@@ -1180,7 +1180,7 @@ for (const lang of ["ru", "en"]) {
   for (const base of [
     "cfg.groups.count",
     "cfg.rules.count",
-    "cfg.routing.apply_blocked",
+    "cfg.apply_blocked_checks",
     "cfg.groups.preview_nodes",
     "cfg.groups.del_rules",
     "cfg.groups.del_groups",

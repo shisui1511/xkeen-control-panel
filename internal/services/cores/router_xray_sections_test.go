@@ -302,6 +302,31 @@ func TestRouterCoresXraySectionsGenerate(t *testing.T) {
 		const socks = `{"tag":"socks-in","listen":"127.0.0.1","port":10808,"protocol":"socks","settings":{"auth":"noauth","udp":true}}`
 		const redirectTproxy = `{"tag":"redirect","port":1181,"protocol":"dokodemo-door","settings":{"network":"tcp","followRedirect":true}},` +
 			`{"tag":"tproxy","port":1181,"protocol":"dokodemo-door","settings":{"network":"udp","followRedirect":true},"streamSettings":{"sockopt":{"tproxy":"tproxy"}}}`
+		const tunnelInbounds = `[` +
+			`{"tag":"redirect","port":1181,"protocol":"tunnel","settings":{"allowedNetwork":"tcp","followRedirect":true}},` +
+			`{"tag":"tproxy","port":1181,"protocol":"tunnel","settings":{"allowedNetwork":"udp","followRedirect":true},"streamSettings":{"sockopt":{"tproxy":"tproxy"}}},` +
+			`{"tag":"force-proxy-redirect","port":1191,"protocol":"tunnel","settings":{"allowedNetwork":["tcp"],"followRedirect":true}},` +
+			`{"tag":"force-proxy-tproxy","port":1191,"protocol":"tunnel","settings":{"allowedNetwork":["udp"],"followRedirect":true},"streamSettings":{"sockopt":{"tproxy":"tproxy"}}}` +
+			`]`
+		t.Run("TCP и UDP на одном порту", func(t *testing.T) {
+			tunnelKeep := []string{"redirect", "tproxy", "force-proxy-redirect", "force-proxy-tproxy"}
+			sections := rtXraySecGood(t, tunnelKeep)
+			sections[configlayer.SectionXrayInbounds] = rtXraySecSectionKeep(t, tunnelInbounds, tunnelKeep)
+			dir := rtXraySecDir(t)
+			rtXraySecWrite(t, dir, rtXraySecGenerate(t, sections))
+			rtXraySecTest(t, dir)
+			in := configlayer.Input{Sections: sections, Mode: configlayer.SourceDraft}
+			if issues := CheckXray(in, installed); len(issues) != 0 {
+				t.Fatalf("TCP и UDP на одном порту отклонены: %+v", issues)
+			}
+
+			conflicting := strings.Replace(tunnelInbounds, `"allowedNetwork":"udp"`, `"allowedNetwork":"udp","network":"tcp"`, 1)
+			sections[configlayer.SectionXrayInbounds] = rtXraySecSectionKeep(t, conflicting, tunnelKeep)
+			issues := CheckXray(in, installed)
+			if len(issues) != 1 || issues[0].Code != configlayer.IssueInboundDuplicate || issues[0].Params["key"] != "tproxy.port" {
+				t.Fatalf("ожидался конфликт tproxy.port при заданном network=tcp, получено %+v", issues)
+			}
+		})
 		cases := []struct {
 			name, section, value, code, key string
 		}{

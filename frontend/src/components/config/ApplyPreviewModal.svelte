@@ -179,7 +179,7 @@
       case 'drift_blocked':
         return $t('cfg.apply_blocked_drift', { k: b.count });
       case 'checks_failed':
-        return $tp('cfg.routing.apply_blocked', b.count);
+        return $tp('cfg.apply_blocked_checks', b.count);
       case 'geodata_busy':
         return $t('cfg.geo.ug_busy');
       default:

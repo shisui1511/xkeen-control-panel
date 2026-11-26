@@ -14,6 +14,7 @@ import {
   layerSnapshot,
   layerStatus
 } from '../../lib/configLayer';
+import { FORM_KEYS } from '../../lib/configCores';
 import { routingBusy } from './routing/routingOwner';
 
 /** Держатель общего замка менеджера geodata (D-11): -ug, уборка записи, запись xkeen.json. */
@@ -41,8 +42,10 @@ export interface ApplyGate {
   applyingOther: boolean;
   /** Кто держит замок geodata; пусто — замок свободен. */
   holder: ApplyHolder;
-  /** Число проблем проверки черновика (пустая группа, нет списка, цикл). */
+  /** Число проблем проверки черновика. */
   checkCount: number;
+  /** Секция ядра, если все проблемы относятся к ней. */
+  checkSection: string;
   /** Число файлов ядер, изменённых вне панели. */
   driftCount: number;
   /** Запущены оба ядра (D-18): окно изменений не открывается. */
@@ -100,7 +103,15 @@ export const applyGate: Readable<ApplyGate> = derived(
     const applyingHere = $applyStartedHere;
     const applyingOther = $applyRunning && !$applyStartedHere;
     const holder = holderOf($geodataHolder);
-    const checkCount = $layerSnapshot?.checks.length ?? 0;
+    const checks = $layerSnapshot?.checks ?? [];
+    const checkCount = checks.length;
+    const firstKey = checks[0]?.key;
+    const section = firstKey?.replace('_', '.') ?? '';
+    const checkSection =
+      Object.prototype.hasOwnProperty.call(FORM_KEYS, section) &&
+      checks.every((issue) => issue.key === firstKey)
+        ? section
+        : '';
     const blockedByConflict = dirty && $conflictVisible;
     const blockedByDrift = dirty && $driftCount > 0;
     const blockedByChecks = dirty && checkCount > 0;
@@ -136,6 +147,7 @@ export const applyGate: Readable<ApplyGate> = derived(
       applyingOther,
       holder,
       checkCount,
+      checkSection,
       driftCount: $driftCount,
       blockedByConflict,
       blockedByDrift,
@@ -161,6 +173,14 @@ export function applyHolderHint(g: ApplyGate, tr: Translate): string {
   }
 }
 
+export function applyCheckHint(g: ApplyGate, tr: Translate): string {
+  if (g.checkSection === '') return tr('cfg.apply_blocked_checks_hint');
+  return tr('cfg.apply_blocked_checks_section', {
+    kernel: g.checkSection.startsWith('xray.') ? 'Xray' : 'Mihomo',
+    section: tr(`cfg.sec.title.${g.checkSection}`)
+  });
+}
+
 /** Подсказка кнопки «Применить»: главная причина блокировки или обычная подпись. */
 export function applyGateHint(g: ApplyGate, tr: Translate): string {
   switch (g.reason) {
@@ -171,7 +191,7 @@ export function applyGateHint(g: ApplyGate, tr: Translate): string {
     case 'holder':
       return applyHolderHint(g, tr);
     case 'checks':
-      return tr('cfg.routing.apply_blocked_hint');
+      return applyCheckHint(g, tr);
     case 'drift':
       return tr('cfg.apply_blocked_drift', { k: g.driftCount });
     default:
