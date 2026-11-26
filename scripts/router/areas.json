@@ -761,6 +761,8 @@
         "go:TestRouterSourcesMyNodesFlow",
         "go:TestRouterSourcesSubscriptionFlow",
         "go:TestRouterSourcesTracer",
+        "go:TestRouterSpeedSpikeFootprint",
+        "go:TestRouterSpeedSpikeTraffic",
         "go:TestRouterStubs",
         "go:TestRouterUsableCountCollapsesDuplicates",
         "go:TestRouterViewDupAndKernelState",
