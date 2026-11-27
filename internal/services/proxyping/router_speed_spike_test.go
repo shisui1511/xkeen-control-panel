@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -98,10 +99,7 @@ func spikeNode(data []byte, index int, format string) (nodes.Node, error) {
 		if err != nil || index > len(parsed.Nodes) {
 			return nodes.Node{}, fmt.Errorf("нет узла с указанным индексом в профиле Mihomo")
 		}
-		node := parsed.Nodes[index-1]
-		// Эмиссия из IR позволяет отрицательному контролю заменить адрес узла.
-		node.Raw = nil
-		return node, nil
+		return parsed.Nodes[index-1], nil
 	}
 	if format != "" && format != "link" {
 		return nodes.Node{}, fmt.Errorf("неизвестный формат стендового узла")
@@ -975,6 +973,24 @@ func (s spikeRun) negative(t *testing.T, kernel string) {
 	t.Helper()
 	dead := s.node
 	dead.Host, dead.Port = "127.0.0.1", pingDeadPort(t)
+	if dead.Origin == nodes.OriginClash && dead.Raw != nil {
+		dead.Raw = maps.Clone(dead.Raw)
+		dead.Raw["server"], dead.Raw["port"] = dead.Host, dead.Port
+		delete(dead.Raw, "ports")
+		if peers, ok := dead.Raw["peers"].([]any); ok {
+			unavailable := make([]any, 0, len(peers))
+			for _, entry := range peers {
+				peer, ok := entry.(map[string]any)
+				if !ok {
+					spikeMissing(t, kernel, s.main, "не удалось заменить адрес peer в отрицательном контроле")
+				}
+				overridden := maps.Clone(peer)
+				overridden["server"], overridden["port"] = dead.Host, dead.Port
+				unavailable = append(unavailable, overridden)
+			}
+			dead.Raw["peers"] = unavailable
+		}
+	}
 	h, problem := spikeStartHelper(s.ctx, t, kernel, dead, 0)
 	if problem != "" {
 		spikeMissing(t, kernel, s.main, "не создан слушатель отрицательного контроля")
