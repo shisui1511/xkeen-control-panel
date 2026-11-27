@@ -26,6 +26,7 @@ GEMINI.md
 .claude
 .gemini
 .codex
+.cursor
 graphify-out
 # Node.js files (frontend build)
 node_modules
