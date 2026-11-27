@@ -726,7 +726,11 @@ func spikeGet(ctx context.Context, client *http.Client, target string) (*http.Re
 }
 
 func spikeDelay(ctx context.Context, client *http.Client, target string) (time.Duration, string) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	return spikeProbe(ctx, client, target, 2*time.Second)
+}
+
+func spikeProbe(ctx context.Context, client *http.Client, target string, budget time.Duration) (time.Duration, string) {
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	resp, first, reason := spikeGet(ctx, client, target)
 	if resp == nil {
@@ -814,6 +818,63 @@ func spikeTimedTransfer(ctx context.Context, duration time.Duration, s spikeRun,
 	ctx, cancel := context.WithTimeout(ctx, duration)
 	defer cancel()
 	return s.transfer(ctx, via, limit, rate)
+}
+
+// measuredTransfer отделяет малый пробный GET от бюджета тела: окно целиком
+// остаётся передаче, а не делится с задержкой до первого байта.
+func (s spikeRun) measuredTransfer(parent context.Context, budget time.Duration, via string, limit, rate int64) spikeTransfer {
+	client, err := spikeHTTP(via)
+	if err != nil {
+		return spikeTransfer{reason: "proxy_config"}
+	}
+	latency, reason := spikeDelay(parent, client, s.in.Latency)
+	ctx, cancel := context.WithTimeout(parent, budget)
+	defer cancel()
+	m := spikeDownload(ctx, client, s.in.Download, limit, rate)
+	m.latency = latency
+	if m.reason == "" {
+		m.reason = reason
+	}
+	return m
+}
+
+// restoreMain ждёт, пока рабочий вход снова примет малый GET. Второй туннель
+// с тем же ключом (временное ядро рядом с основным) сбрасывает сессию узла;
+// без этого ожидания восстановительный контроль читает ноль байт.
+func (s spikeRun) restoreMain(t *testing.T, kernel string) bool {
+	t.Helper()
+	started := time.Now()
+	const attempts = 8
+	last := "timeout"
+	for i := 1; i <= attempts; i++ {
+		if s.ctx.Err() != nil {
+			break
+		}
+		ctx, cancel := context.WithTimeout(s.ctx, 4*time.Second)
+		client, err := spikeHTTP(s.in.MainProxy)
+		var reason string
+		if err != nil {
+			reason = "proxy_config"
+		} else {
+			_, reason = spikeProbe(ctx, client, s.in.Latency, 4*time.Second)
+		}
+		cancel()
+		if reason == "" {
+			spikeFact(t, kernel, s.main, "main_restore_ms", time.Since(started).Milliseconds())
+			spikeFact(t, kernel, s.main, "main_restore_attempts", i)
+			return true
+		}
+		last = reason
+		timer := time.NewTimer(time.Second)
+		select {
+		case <-s.ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+	spikeFact(t, kernel, s.main, "main_restore_reason", last)
+	spikeFact(t, kernel, s.main, "main_restore_ms", time.Since(started).Milliseconds())
+	return false
 }
 
 func (s spikeRun) assertMain(t *testing.T, helper string, resources spikeResources) {
@@ -1014,7 +1075,7 @@ func (s spikeRun) negative(t *testing.T, kernel string) {
 func TestRouterSpeedSpikeFootprint(t *testing.T) {
 	target := routertest.CoreSpecific(t)
 	routertest.Slow(t, "реальная загрузка: парная передача 50 MiB и отрицательный контроль для временного ядра")
-	s := spikeSetup(t, target.Core, 100*time.Second)
+	s := spikeSetup(t, target.Core, 140*time.Second)
 	const window = 12 * time.Second
 	kernel := s.main
 	t.Run(kernel, func(t *testing.T) {
@@ -1026,9 +1087,10 @@ func TestRouterSpeedSpikeFootprint(t *testing.T) {
 		if helperVersion == "unknown" || mainVersion == "unknown" {
 			spikeMissing(t, kernel, s.main, "нужны версии работающего и временного бинарников")
 		}
-		before := spikeTimedTransfer(s.ctx, window, s, s.in.MainProxy, spikeLimit, 0)
+		before := s.measuredTransfer(s.ctx, window, s.in.MainProxy, spikeLimit, 0)
 		if before.bytes != spikeLimit || before.reason != "" {
 			spikeFact(t, kernel, s.main, "main_before_bytes", before.bytes)
+			spikeFact(t, kernel, s.main, "main_before_reason", before.reason)
 			spikeMissing(t, kernel, s.main, "предварительный main-контроль того же узла и сервера не передал 50 MiB")
 		}
 		rulesBefore := spikeReadRules(s.ctx)
@@ -1044,6 +1106,14 @@ func TestRouterSpeedSpikeFootprint(t *testing.T) {
 		if problem == "" {
 			pid := h.cmd.Process.Pid
 			t.Logf("helper sockets before: %v", spikeReadSockets(pid, 0).External)
+			client, cerr := spikeHTTP(h.proxy)
+			var latency time.Duration
+			var latReason string
+			if cerr != nil {
+				latReason = "proxy_config"
+			} else {
+				latency, latReason = spikeDelay(s.ctx, client, s.in.Latency)
+			}
 			start := time.Now().Add(500 * time.Millisecond).Truncate(time.Millisecond)
 			ctx, cancel := context.WithDeadline(s.ctx, start.Add(window))
 			collect := s.monitor(ctx, pid)
@@ -1054,8 +1124,14 @@ func TestRouterSpeedSpikeFootprint(t *testing.T) {
 					StartMS: start.UnixMilli(), WindowMS: window.Milliseconds(),
 				})
 			})
-			if spikeWait(ctx, start) {
-				helper = s.transfer(ctx, h.proxy, spikeLimit, 0)
+			if spikeWait(ctx, start) && client != nil {
+				helper = spikeDownload(ctx, client, s.in.Download, spikeLimit, 0)
+				helper.latency = latency
+				if helper.reason == "" {
+					helper.reason = latReason
+				}
+			} else if latReason != "" {
+				helper.reason = latReason
 			}
 			resources = collect()
 			t.Logf("helper sockets after: %v", spikeReadSockets(pid, 0).External)
@@ -1067,11 +1143,16 @@ func TestRouterSpeedSpikeFootprint(t *testing.T) {
 		t.Logf("helper files after: files=%v geodata_files=%d other_files=%d", filesAfter, geoAfter, otherAfter)
 		h.close()
 		s.recordRoute(t, kernel, rulesBefore, spikeReadRules(s.ctx), route, traced)
-		after := spikeTimedTransfer(s.ctx, window, s, s.in.MainProxy, spikeLimit, 0)
+		restored := s.restoreMain(t, kernel)
+		var after spikeTransfer
+		if restored {
+			after = s.measuredTransfer(s.ctx, window, s.in.MainProxy, spikeLimit, 0)
+		}
 		spikeFact(t, kernel, s.main, "main_before_mbps", before.mbps())
 		spikeFact(t, kernel, s.main, "main_before_bytes", before.bytes)
 		spikeFact(t, kernel, s.main, "main_after_mbps", after.mbps())
 		spikeFact(t, kernel, s.main, "main_after_bytes", after.bytes)
+		spikeFact(t, kernel, s.main, "main_after_reason", after.reason)
 		spikeFact(t, kernel, s.main, "bytes", helper.bytes)
 		spikeFact(t, kernel, s.main, "duration_ms", helper.read.Milliseconds())
 		spikeFact(t, kernel, s.main, "latency_ms", float64(helper.latency)/float64(time.Millisecond))
@@ -1082,6 +1163,9 @@ func TestRouterSpeedSpikeFootprint(t *testing.T) {
 			s.recordResources(t, kernel, resources)
 		}
 		s.assertMain(t, kernel, resources)
+		if !restored {
+			spikeMissing(t, kernel, s.main, "основной путь не принял малый GET после остановки helper")
+		}
 		if after.bytes != spikeLimit || after.reason != "" {
 			spikeMissing(t, kernel, s.main, "восстановительный main-контроль не передал 50 MiB")
 		}
@@ -1209,6 +1293,9 @@ func (s spikeRun) trafficSeries(t *testing.T, kernel string, mitigation spikeMit
 	resources := collect()
 	s.recordResources(t, kernel, resources)
 	h.close()
+	if !s.restoreMain(t, kernel) {
+		spikeMissing(t, kernel, s.main, "основной путь не принял малый GET после остановки helper")
+	}
 	after := s.lanWindow(t, kernel, pair, "after", nil, spikeLimit, 0)
 	spikeFact(t, kernel, s.main, "main_before_mbps", baseline.mbps)
 	spikeFact(t, kernel, s.main, "main_during_mbps", during.mbps)
@@ -1379,7 +1466,7 @@ files:
 func TestRouterSpeedSpikeTraffic(t *testing.T) {
 	target := routertest.CoreSpecific(t)
 	routertest.Slow(t, "реальное время: клиентские окна по 10 секунд, нагрузка и восстановление для временного ядра")
-	s := spikeSetup(t, target.Core, 135*time.Second)
+	s := spikeSetup(t, target.Core, 180*time.Second)
 	t.Log("критерий: окна по 10 с, ноль клиентских ошибок и рестартов, throughput ≥80% baseline, прирост p95 ≤max(20 мс, 25% baseline), MemAvailable ≥64 MiB")
 	t.Run("direct", func(t *testing.T) { s.fallback(t, "direct") })
 	kernel := s.main
