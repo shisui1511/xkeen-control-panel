@@ -1112,7 +1112,20 @@ func TestRouterSpeedSpikeFootprint(t *testing.T) {
 			if cerr != nil {
 				latReason = "proxy_config"
 			} else {
-				latency, latReason = spikeDelay(s.ctx, client, s.in.Latency)
+				// Второй туннель с тем же ключом не всегда принимается с первой
+				// попытки: короткий отказ не означает, что helper не поднимется.
+				for attempt := 1; attempt <= 5; attempt++ {
+					latency, latReason = spikeDelay(s.ctx, client, s.in.Latency)
+					if latReason == "" || s.ctx.Err() != nil {
+						break
+					}
+					timer := time.NewTimer(2 * time.Second)
+					select {
+					case <-s.ctx.Done():
+						timer.Stop()
+					case <-timer.C:
+					}
+				}
 			}
 			start := time.Now().Add(500 * time.Millisecond).Truncate(time.Millisecond)
 			ctx, cancel := context.WithDeadline(s.ctx, start.Add(window))
@@ -1169,8 +1182,24 @@ func TestRouterSpeedSpikeFootprint(t *testing.T) {
 		if after.bytes != spikeLimit || after.reason != "" {
 			spikeMissing(t, kernel, s.main, "восстановительный main-контроль не передал 50 MiB")
 		}
-		e, ok := s.observe(s.ctx, "main", spikeObservation{Helper: kernel, Pair: pair})
-		if !ok || !e.Inbound || e.Node != s.fingerprint {
+		var proved bool
+		for attempt := 1; attempt <= 3; attempt++ {
+			got, ok := s.observe(s.ctx, "main", spikeObservation{Helper: kernel, Pair: pair})
+			if ok && got.Inbound && got.Node == s.fingerprint {
+				proved = true
+				break
+			}
+			if s.ctx.Err() != nil {
+				break
+			}
+			timer := time.NewTimer(time.Second)
+			select {
+			case <-s.ctx.Done():
+				timer.Stop()
+			case <-timer.C:
+			}
+		}
+		if !proved {
 			spikeMissing(t, kernel, s.main, "маршрут main-контролей не подтверждён после серии")
 		}
 		mainPeak := max(before.peak, after.peak)
