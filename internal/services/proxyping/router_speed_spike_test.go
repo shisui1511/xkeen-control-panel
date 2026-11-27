@@ -44,15 +44,14 @@ const (
 	spikeExecPath      = "PATH=/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 )
 
-var spikeKernels = []string{"xray", "mihomo"}
-
 type spikeInput struct {
-	Links     string `json:"links_file"`
-	Line      int    `json:"link_line"`
-	MainProxy string `json:"main_proxy"`
-	Download  string `json:"download_url"`
-	Latency   string `json:"latency_url"`
-	Driver    string `json:"driver"`
+	Links      string `json:"links_file"`
+	Line       int    `json:"link_line"`
+	NodeFormat string `json:"node_format"`
+	MainProxy  string `json:"main_proxy"`
+	Download   string `json:"download_url"`
+	Latency    string `json:"latency_url"`
+	Driver     string `json:"driver"`
 }
 
 type spikeRun struct {
@@ -90,6 +89,30 @@ func spikeEndpoint(raw string) *url.URL {
 	return u
 }
 
+func spikeNode(data []byte, index int, format string) (nodes.Node, error) {
+	if index < 1 {
+		return nodes.Node{}, fmt.Errorf("индекс узла начинается с единицы")
+	}
+	if format == "clash_yaml" {
+		parsed, err := nodes.ParseClash(data)
+		if err != nil || index > len(parsed.Nodes) {
+			return nodes.Node{}, fmt.Errorf("нет узла с указанным индексом в профиле Mihomo")
+		}
+		node := parsed.Nodes[index-1]
+		// Эмиссия из IR позволяет отрицательному контролю заменить адрес узла.
+		node.Raw = nil
+		return node, nil
+	}
+	if format != "" && format != "link" {
+		return nodes.Node{}, fmt.Errorf("неизвестный формат стендового узла")
+	}
+	lines := bytes.Split(data, []byte{'\n'})
+	if index > len(lines) {
+		return nodes.Node{}, fmt.Errorf("нет строки с указанным индексом в файле ссылок")
+	}
+	return nodes.ParseLink(strings.TrimSpace(string(lines[index-1])))
+}
+
 func spikeSetup(t *testing.T, main string, budget time.Duration) spikeRun {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), budget)
@@ -117,16 +140,15 @@ func spikeSetup(t *testing.T, main string, budget time.Duration) spikeRun {
 		spikeMissing(t, "stand", main, "нужен локальный SOCKS-вход работающего ядра с выбором реального узла")
 	}
 	if s.in.Links == "" || filepath.Base(s.in.Links) != s.in.Links || s.in.Links == ".." || s.in.Line < 1 {
-		spikeMissing(t, "stand", main, "нужны файл в LinksDir и номер строки реальной share-ссылки")
+		spikeMissing(t, "stand", main, "нужны файл в LinksDir и индекс реального узла")
 	}
 	data, err := os.ReadFile(filepath.Join(routertest.LinksDir(t), s.in.Links))
-	lines := bytes.Split(data, []byte{'\n'})
-	if err != nil || s.in.Line > len(lines) {
-		spikeMissing(t, "stand", main, "не найдена указанная строка LinksDir")
+	if err != nil {
+		spikeMissing(t, "stand", main, "не читается указанный файл LinksDir")
 	}
-	s.node, err = nodes.ParseLink(strings.TrimSpace(string(lines[s.in.Line-1])))
+	s.node, err = spikeNode(data, s.in.Line, s.in.NodeFormat)
 	if err != nil || nodes.IsStub(s.node) {
-		spikeMissing(t, "stand", main, "реальная share-ссылка не разбирается или является заглушкой")
+		spikeMissing(t, "stand", main, "стендовый узел не разбирается или является заглушкой")
 	}
 	s.fingerprint = spikeDigest([]byte(Fingerprint(s.node)))
 	if !filepath.IsAbs(s.in.Driver) {
@@ -975,104 +997,103 @@ func (s spikeRun) negative(t *testing.T, kernel string) {
 
 func TestRouterSpeedSpikeFootprint(t *testing.T) {
 	target := routertest.CoreSpecific(t)
-	routertest.Slow(t, "реальная загрузка: парные передачи 50 MiB и отрицательный контроль для двух временных ядер")
+	routertest.Slow(t, "реальная загрузка: парная передача 50 MiB и отрицательный контроль для временного ядра")
 	s := spikeSetup(t, target.Core, 100*time.Second)
 	const window = 12 * time.Second
-	for _, kernel := range spikeKernels {
-		t.Run(kernel, func(t *testing.T) {
-			pair := s.pair(t, kernel, "unthrottled", window, spikeLimit, 0)
-			// Версия основного ядра берётся из исполняемого файла живого процесса.
-			mainVersion := spikeReadVersion(s.ctx, "/proc/"+strconv.Itoa(s.mainPID)+"/exe", s.main)
-			helperVersion := spikeReadVersion(s.ctx, spikeBinary(kernel), kernel)
-			spikeFact(t, kernel, s.main, "versions", "helper:"+helperVersion+",main:"+mainVersion)
-			if helperVersion == "unknown" || mainVersion == "unknown" {
-				spikeMissing(t, kernel, s.main, "нужны версии работающего и временного бинарников")
-			}
-			before := spikeTimedTransfer(s.ctx, window, s, s.in.MainProxy, spikeLimit, 0)
-			if before.bytes != spikeLimit || before.reason != "" {
-				spikeFact(t, kernel, s.main, "main_before_bytes", before.bytes)
-				spikeMissing(t, kernel, s.main, "предварительный main-контроль того же узла и сервера не передал 50 MiB")
-			}
-			rulesBefore := spikeReadRules(s.ctx)
-			h, problem := spikeStartHelper(s.ctx, t, kernel, s.node, 0)
-			if h == nil {
-				spikeFact(t, kernel, s.main, "helper_reason", problem)
-				spikeMissing(t, kernel, s.main, "не подготовлен бинарник или минимальная конфигурация helper")
-			}
-			var helper spikeTransfer
-			var resources spikeResources
-			var route spikeEvidence
-			var traced bool
-			if problem == "" {
-				pid := h.cmd.Process.Pid
-				t.Logf("helper sockets before: %v", spikeReadSockets(pid, 0).External)
-				start := time.Now().Add(500 * time.Millisecond).Truncate(time.Millisecond)
-				ctx, cancel := context.WithDeadline(s.ctx, start.Add(window))
-				collect := s.monitor(ctx, pid)
-				var wg sync.WaitGroup
-				wg.Go(func() {
-					route, traced = s.observe(s.ctx, "route", spikeObservation{
-						Helper: kernel, HelperPID: pid, OriginPID: os.Getpid(), Pair: pair,
-						StartMS: start.UnixMilli(), WindowMS: window.Milliseconds(),
-					})
-				})
-				if spikeWait(ctx, start) {
-					helper = s.transfer(ctx, h.proxy, spikeLimit, 0)
-				}
-				resources = collect()
-				t.Logf("helper sockets after: %v", spikeReadSockets(pid, 0).External)
-				wg.Wait()
-				cancel()
-			}
-			diagnosis, geo := spikeHelperDiagnosis(h)
-			filesAfter, geoAfter, otherAfter := spikeFiles(h.dir)
-			t.Logf("helper files after: files=%v geodata_files=%d other_files=%d", filesAfter, geoAfter, otherAfter)
-			h.close()
-			s.recordRoute(t, kernel, rulesBefore, spikeReadRules(s.ctx), route, traced)
-			after := spikeTimedTransfer(s.ctx, window, s, s.in.MainProxy, spikeLimit, 0)
-			spikeFact(t, kernel, s.main, "main_before_mbps", before.mbps())
+	kernel := s.main
+	t.Run(kernel, func(t *testing.T) {
+		pair := s.pair(t, kernel, "unthrottled", window, spikeLimit, 0)
+		// Версия основного ядра берётся из исполняемого файла живого процесса.
+		mainVersion := spikeReadVersion(s.ctx, "/proc/"+strconv.Itoa(s.mainPID)+"/exe", s.main)
+		helperVersion := spikeReadVersion(s.ctx, spikeBinary(kernel), kernel)
+		spikeFact(t, kernel, s.main, "versions", "helper:"+helperVersion+",main:"+mainVersion)
+		if helperVersion == "unknown" || mainVersion == "unknown" {
+			spikeMissing(t, kernel, s.main, "нужны версии работающего и временного бинарников")
+		}
+		before := spikeTimedTransfer(s.ctx, window, s, s.in.MainProxy, spikeLimit, 0)
+		if before.bytes != spikeLimit || before.reason != "" {
 			spikeFact(t, kernel, s.main, "main_before_bytes", before.bytes)
-			spikeFact(t, kernel, s.main, "main_after_mbps", after.mbps())
-			spikeFact(t, kernel, s.main, "main_after_bytes", after.bytes)
-			spikeFact(t, kernel, s.main, "bytes", helper.bytes)
-			spikeFact(t, kernel, s.main, "duration_ms", helper.read.Milliseconds())
-			spikeFact(t, kernel, s.main, "latency_ms", float64(helper.latency)/float64(time.Millisecond))
-			spikeFact(t, kernel, s.main, "throughput_mbps", helper.mbps())
-			spikeFact(t, kernel, s.main, "geodata_download", geo)
-			spikeFact(t, kernel, s.main, "helper_reason", strings.Join([]string{problem, helper.reason, diagnosis}, "/"))
-			if resources.samples > 0 {
-				s.recordResources(t, kernel, resources)
+			spikeMissing(t, kernel, s.main, "предварительный main-контроль того же узла и сервера не передал 50 MiB")
+		}
+		rulesBefore := spikeReadRules(s.ctx)
+		h, problem := spikeStartHelper(s.ctx, t, kernel, s.node, 0)
+		if h == nil {
+			spikeFact(t, kernel, s.main, "helper_reason", problem)
+			spikeMissing(t, kernel, s.main, "не подготовлен бинарник или минимальная конфигурация helper")
+		}
+		var helper spikeTransfer
+		var resources spikeResources
+		var route spikeEvidence
+		var traced bool
+		if problem == "" {
+			pid := h.cmd.Process.Pid
+			t.Logf("helper sockets before: %v", spikeReadSockets(pid, 0).External)
+			start := time.Now().Add(500 * time.Millisecond).Truncate(time.Millisecond)
+			ctx, cancel := context.WithDeadline(s.ctx, start.Add(window))
+			collect := s.monitor(ctx, pid)
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				route, traced = s.observe(s.ctx, "route", spikeObservation{
+					Helper: kernel, HelperPID: pid, OriginPID: os.Getpid(), Pair: pair,
+					StartMS: start.UnixMilli(), WindowMS: window.Milliseconds(),
+				})
+			})
+			if spikeWait(ctx, start) {
+				helper = s.transfer(ctx, h.proxy, spikeLimit, 0)
 			}
-			s.assertMain(t, kernel, resources)
-			if after.bytes != spikeLimit || after.reason != "" {
-				spikeMissing(t, kernel, s.main, "восстановительный main-контроль не передал 50 MiB")
+			resources = collect()
+			t.Logf("helper sockets after: %v", spikeReadSockets(pid, 0).External)
+			wg.Wait()
+			cancel()
+		}
+		diagnosis, geo := spikeHelperDiagnosis(h)
+		filesAfter, geoAfter, otherAfter := spikeFiles(h.dir)
+		t.Logf("helper files after: files=%v geodata_files=%d other_files=%d", filesAfter, geoAfter, otherAfter)
+		h.close()
+		s.recordRoute(t, kernel, rulesBefore, spikeReadRules(s.ctx), route, traced)
+		after := spikeTimedTransfer(s.ctx, window, s, s.in.MainProxy, spikeLimit, 0)
+		spikeFact(t, kernel, s.main, "main_before_mbps", before.mbps())
+		spikeFact(t, kernel, s.main, "main_before_bytes", before.bytes)
+		spikeFact(t, kernel, s.main, "main_after_mbps", after.mbps())
+		spikeFact(t, kernel, s.main, "main_after_bytes", after.bytes)
+		spikeFact(t, kernel, s.main, "bytes", helper.bytes)
+		spikeFact(t, kernel, s.main, "duration_ms", helper.read.Milliseconds())
+		spikeFact(t, kernel, s.main, "latency_ms", float64(helper.latency)/float64(time.Millisecond))
+		spikeFact(t, kernel, s.main, "throughput_mbps", helper.mbps())
+		spikeFact(t, kernel, s.main, "geodata_download", geo)
+		spikeFact(t, kernel, s.main, "helper_reason", strings.Join([]string{problem, helper.reason, diagnosis}, "/"))
+		if resources.samples > 0 {
+			s.recordResources(t, kernel, resources)
+		}
+		s.assertMain(t, kernel, resources)
+		if after.bytes != spikeLimit || after.reason != "" {
+			spikeMissing(t, kernel, s.main, "восстановительный main-контроль не передал 50 MiB")
+		}
+		e, ok := s.observe(s.ctx, "main", spikeObservation{Helper: kernel, Pair: pair})
+		if !ok || !e.Inbound || e.Node != s.fingerprint {
+			spikeMissing(t, kernel, s.main, "маршрут main-контролей не подтверждён после серии")
+		}
+		mainPeak := max(before.peak, after.peak)
+		spikeFact(t, kernel, s.main, "main_peak_mbps", mainPeak)
+		spikeFact(t, kernel, s.main, "helper_peak_mbps", helper.peak)
+		spikeFact(t, kernel, s.main, "helper_main_ratio", helper.peak/mainPeak)
+		if problem == "" {
+			s.negative(t, kernel)
+		} else {
+			spikeFact(t, kernel, s.main, "no_direct_leak", "unverified")
+		}
+		if helper.bytes < spikeLimit {
+			if diagnosis == "" && !(helper.bytes > 0 && helper.reason == "timeout" && resources.cpuSamples > 0) {
+				spikeMissing(t, kernel, s.main, "частичная передача без доказанной причины на helper")
 			}
-			e, ok := s.observe(s.ctx, "main", spikeObservation{Helper: kernel, Pair: pair})
-			if !ok || !e.Inbound || e.Node != s.fingerprint {
-				spikeMissing(t, kernel, s.main, "маршрут main-контролей не подтверждён после серии")
-			}
-			mainPeak := max(before.peak, after.peak)
-			spikeFact(t, kernel, s.main, "main_peak_mbps", mainPeak)
-			spikeFact(t, kernel, s.main, "helper_peak_mbps", helper.peak)
-			spikeFact(t, kernel, s.main, "helper_main_ratio", helper.peak/mainPeak)
-			if problem == "" {
-				s.negative(t, kernel)
-			} else {
-				spikeFact(t, kernel, s.main, "no_direct_leak", "unverified")
-			}
-			if helper.bytes < spikeLimit {
-				if diagnosis == "" && !(helper.bytes > 0 && helper.reason == "timeout" && resources.cpuSamples > 0) {
-					spikeMissing(t, kernel, s.main, "частичная передача без доказанной причины на helper")
-				}
-				spikeFact(t, kernel, s.main, "outcome", "unfit")
-				return
-			}
-			if helper.reason != "" || resources.helperIdle == 0 || resources.cpuSamples == 0 {
-				spikeMissing(t, kernel, s.main, "неполные факты задержки или ресурсов helper")
-			}
-			spikeFact(t, kernel, s.main, "outcome", "fit")
-		})
-	}
+			spikeFact(t, kernel, s.main, "outcome", "unfit")
+			return
+		}
+		if helper.reason != "" || resources.helperIdle == 0 || resources.cpuSamples == 0 {
+			spikeMissing(t, kernel, s.main, "неполные факты задержки или ресурсов helper")
+		}
+		spikeFact(t, kernel, s.main, "outcome", "fit")
+	})
 }
 
 type spikeWindowResult struct {
@@ -1341,38 +1362,34 @@ files:
 
 func TestRouterSpeedSpikeTraffic(t *testing.T) {
 	target := routertest.CoreSpecific(t)
-	routertest.Slow(t, "реальное время: клиентские окна по 10 секунд, нагрузка и восстановление для двух временных ядер")
+	routertest.Slow(t, "реальное время: клиентские окна по 10 секунд, нагрузка и восстановление для временного ядра")
 	s := spikeSetup(t, target.Core, 135*time.Second)
 	t.Log("критерий: окна по 10 с, ноль клиентских ошибок и рестартов, throughput ≥80% baseline, прирост p95 ≤max(20 мс, 25% baseline), MemAvailable ≥64 MiB")
 	t.Run("direct", func(t *testing.T) { s.fallback(t, "direct") })
-	for _, kernel := range spikeKernels {
-		t.Run(kernel, func(t *testing.T) {
-			var baseline spikeWindowResult
-			var baselinePair string
-			series := []spikeMitigation{
-				{name: "unthrottled", bytes: spikeLimit},
-				{name: "rate_cap", bytes: spikeLimit, rate: 40_000_000},
-				{name: "nice", bytes: spikeLimit, rate: 40_000_000, nice: 10},
-				{name: "smaller", bytes: 16 << 20, rate: 40_000_000, nice: 10},
+	kernel := s.main
+	t.Run(kernel, func(t *testing.T) {
+		var baseline spikeWindowResult
+		var baselinePair string
+		series := []spikeMitigation{
+			{name: "unthrottled", bytes: spikeLimit},
+			{name: "rate_cap", bytes: spikeLimit, rate: 40_000_000},
+			{name: "nice", bytes: spikeLimit, rate: 40_000_000, nice: 10},
+			{name: "smaller", bytes: 16 << 20, rate: 40_000_000, nice: 10},
+		}
+		for i, mitigation := range series {
+			deadline, _ := s.ctx.Deadline()
+			// Оставляем время на пакетный пинг.
+			reserve := 20 * time.Second
+			if i > 0 && time.Until(deadline) < reserve+2*spikeWindow+5*time.Second {
+				spikeFact(t, kernel, s.main, "mitigations", "session_budget_exhausted")
+				spikeMissing(t, kernel, s.main, "бюджета сессии не хватило на все ступени D-14")
 			}
-			for i, mitigation := range series {
-				deadline, _ := s.ctx.Deadline()
-				// Оставляем время на второе ядро и пакетный пинг.
-				reserve := 20 * time.Second
-				if kernel == spikeKernels[0] {
-					reserve += 35 * time.Second
-				}
-				if i > 0 && time.Until(deadline) < reserve+2*spikeWindow+5*time.Second {
-					spikeFact(t, kernel, s.main, "mitigations", "session_budget_exhausted")
-					spikeMissing(t, kernel, s.main, "бюджета сессии не хватило на все ступени D-14")
-				}
-				if s.trafficSeries(t, kernel, mitigation, &baseline, &baselinePair) {
-					spikeFact(t, kernel, s.main, "traffic_outcome", mitigation.name)
-					return
-				}
+			if s.trafficSeries(t, kernel, mitigation, &baseline, &baselinePair) {
+				spikeFact(t, kernel, s.main, "traffic_outcome", mitigation.name)
+				return
 			}
-			spikeFact(t, kernel, s.main, "traffic_outcome", "fallback")
-		})
-	}
+		}
+		spikeFact(t, kernel, s.main, "traffic_outcome", "fallback")
+	})
 	t.Run("ping", s.pingMemory)
 }
