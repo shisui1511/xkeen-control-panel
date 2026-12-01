@@ -287,7 +287,7 @@ func spikeBinary(kernel string) string { return filepath.Join("/opt/sbin", kerne
 var spikeVersion = regexp.MustCompile(`v?\d+\.\d+\.\d+(?:[-.][0-9A-Za-z]+)*`)
 
 func spikeReadVersion(ctx context.Context, binary, kernel string) string {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	arg := "version"
 	if kernel == "mihomo" {
