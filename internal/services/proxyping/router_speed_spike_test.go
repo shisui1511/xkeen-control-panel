@@ -1403,9 +1403,14 @@ func (s spikeRun) pingNodes(t *testing.T) []nodes.Node {
 		spikeMissing(t, "ping", s.main, "не удалось подготовить запрос подписки")
 	}
 	req.Header.Set("User-Agent", "Happ/1.0")
-	if hwid := strings.TrimSpace(os.Getenv("XCP_RT_HWID")); hwid != "" {
-		req.Header.Set("X-Hwid", hwid)
+	hwid := strings.TrimSpace(os.Getenv("XCP_RT_HWID"))
+	if hwid == "" {
+		hwid = services.LoadOrGenerateHWID(t.TempDir())
 	}
+	if hwid == "" {
+		spikeMissing(t, "ping", s.main, "не определён идентификатор устройства")
+	}
+	req.Header.Set("X-Hwid", hwid)
 	model, osName, version := services.NewDeviceInfo().Get()
 	req.Header.Set("X-Device-Model", model)
 	req.Header.Set("X-Device-OS", osName)
@@ -1435,7 +1440,8 @@ func (s spikeRun) pingMemory(t *testing.T) {
 	t.Helper()
 	var targets []Target
 	seen := make(map[string]bool)
-	for _, n := range s.pingNodes(t) {
+	subscription := s.pingNodes(t)
+	for _, n := range subscription {
 		if nodes.IsStub(n) || n.WG != nil || !nodes.Support(n, "xray", nodes.CapsLatest()).OK {
 			continue
 		}
@@ -1449,6 +1455,8 @@ func (s spikeRun) pingMemory(t *testing.T) {
 			break
 		}
 	}
+	spikeFact(t, "ping", s.main, "ping_subscription_nodes", len(subscription))
+	spikeFact(t, "ping", s.main, "ping_nodes", len(targets))
 	if len(targets) < 2 {
 		spikeMissing(t, "ping", s.main, "в подписке нужны хотя бы два различных узла для временного Xray")
 	}
@@ -1502,7 +1510,6 @@ func (s spikeRun) pingMemory(t *testing.T) {
 					success++
 				}
 			}
-			spikeFact(t, "ping", s.main, "ping_nodes", len(targets))
 			spikeFact(t, "ping", s.main, "ping_success", success)
 			spikeFact(t, "ping", s.main, "ping_need_mb", float64(peak)/1024)
 			spikeFact(t, "ping", s.main, "ping_batch_state", snap.Batch.State)
