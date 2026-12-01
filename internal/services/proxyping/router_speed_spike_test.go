@@ -35,6 +35,8 @@ import (
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
+	"github.com/shisui1511/xkeen-control-panel/internal/services"
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 const (
@@ -1389,42 +1391,66 @@ func (s spikeRun) fallback(t *testing.T, kernel string) {
 	s.assertMain(t, kernel, spikeResources{})
 }
 
+func (s spikeRun) pingNodes(t *testing.T) []nodes.Node {
+	t.Helper()
+	const maxBody = 10 << 20
+	subscription := strings.TrimSpace(os.Getenv("XCP_RT_SUBSCRIPTION_URL"))
+	if subscription == "" {
+		spikeMissing(t, "ping", s.main, "не задана настоящая подписка стенда")
+	}
+	req, err := http.NewRequestWithContext(s.ctx, http.MethodGet, subscription, nil)
+	if err != nil {
+		spikeMissing(t, "ping", s.main, "не удалось подготовить запрос подписки")
+	}
+	req.Header.Set("User-Agent", "Happ/1.0")
+	if hwid := strings.TrimSpace(os.Getenv("XCP_RT_HWID")); hwid != "" {
+		req.Header.Set("X-Hwid", hwid)
+	}
+	model, osName, version := services.NewDeviceInfo().Get()
+	req.Header.Set("X-Device-Model", model)
+	req.Header.Set("X-Device-OS", osName)
+	req.Header.Set("X-Ver-OS", version)
+	client := utils.SafeHTTPClient(15 * time.Second)
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
+	if err != nil {
+		spikeMissing(t, "ping", s.main, "не удалось скачать подписку стенда")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		spikeMissing(t, "ping", s.main, fmt.Sprintf("подписка стенда вернула HTTP %d", resp.StatusCode))
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil || len(body) > maxBody {
+		spikeMissing(t, "ping", s.main, "не удалось прочитать тело подписки в пределах 10 МиБ")
+	}
+	result, err := nodes.ParseBody(body)
+	if err != nil {
+		spikeMissing(t, "ping", s.main, "не удалось разобрать подписку стенда")
+	}
+	return result.Nodes
+}
+
 func (s spikeRun) pingMemory(t *testing.T) {
 	t.Helper()
-	dir := routertest.LinksDir(t)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		spikeMissing(t, "ping", s.main, "не читаются share-ссылки пачки")
-	}
 	var targets []Target
 	seen := make(map[string]bool)
-files:
-	for _, entry := range entries {
-		if !entry.Type().IsRegular() {
+	for _, n := range s.pingNodes(t) {
+		if nodes.IsStub(n) || n.WG != nil || !nodes.Support(n, "xray", nodes.CapsLatest()).OK {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if err != nil {
+		fp := Fingerprint(n)
+		if seen[fp] {
 			continue
 		}
-		for line := range strings.SplitSeq(string(data), "\n") {
-			n, err := nodes.ParseLink(strings.TrimSpace(line))
-			if err != nil || nodes.IsStub(n) || n.WG != nil || !nodes.Support(n, "xray", nodes.CapsLatest()).OK {
-				continue
-			}
-			fp := Fingerprint(n)
-			if seen[fp] {
-				continue
-			}
-			seen[fp] = true
-			targets = append(targets, Target{Node: n, Ref: strconv.Itoa(len(targets)), Xray: true, Fingerprint: fp})
-			if len(targets) == 48 {
-				break files
-			}
+		seen[fp] = true
+		targets = append(targets, Target{Node: n, Ref: strconv.Itoa(len(targets)), Xray: true, Fingerprint: fp})
+		if len(targets) == 48 {
+			break
 		}
 	}
 	if len(targets) < 2 {
-		spikeMissing(t, "ping", s.main, "требуются хотя бы две различные share-ссылки для пакетного пинга")
+		spikeMissing(t, "ping", s.main, "в подписке нужны хотя бы два различных узла для временного Xray")
 	}
 	root := filepath.Join(t.TempDir(), "ping")
 	r, err := New(Deps{
@@ -1455,7 +1481,7 @@ files:
 	if err != nil {
 		spikeMissing(t, "ping", s.main, "не запустилась пачка реальных узлов")
 	}
-	ctx, cancel := context.WithTimeout(s.ctx, 12*time.Second)
+	ctx, cancel := context.WithTimeout(s.ctx, 65*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(spikeSample)
 	defer ticker.Stop()
@@ -1479,6 +1505,8 @@ files:
 			spikeFact(t, "ping", s.main, "ping_nodes", len(targets))
 			spikeFact(t, "ping", s.main, "ping_success", success)
 			spikeFact(t, "ping", s.main, "ping_need_mb", float64(peak)/1024)
+			spikeFact(t, "ping", s.main, "ping_batch_state", snap.Batch.State)
+			spikeFact(t, "ping", s.main, "ping_fallback", snap.Batch.FallbackReason)
 			if snap.Batch.State != StateDone || success == 0 || helpers == 0 {
 				spikeMissing(t, "ping", s.main, "нет подтверждённого расхода реальной завершённой пачки")
 			}
@@ -1495,7 +1523,7 @@ files:
 func TestRouterSpeedSpikeTraffic(t *testing.T) {
 	target := routertest.CoreSpecific(t)
 	routertest.Slow(t, "реальное время: клиентские окна по 10 секунд, нагрузка и восстановление для временного ядра")
-	s := spikeSetup(t, target.Core, 180*time.Second)
+	s := spikeSetup(t, target.Core, 270*time.Second)
 	t.Log("критерий: окна по 10 с, ноль клиентских ошибок и рестартов, throughput ≥80% baseline, прирост p95 ≤max(20 мс, 25% baseline), MemAvailable ≥64 MiB")
 	t.Run("direct", func(t *testing.T) { s.fallback(t, "direct") })
 	kernel := s.main
@@ -1511,7 +1539,7 @@ func TestRouterSpeedSpikeTraffic(t *testing.T) {
 		for i, mitigation := range series {
 			deadline, _ := s.ctx.Deadline()
 			// Оставляем время на пакетный пинг.
-			reserve := 20 * time.Second
+			reserve := 85 * time.Second
 			if i > 0 && time.Until(deadline) < reserve+2*spikeWindow+5*time.Second {
 				spikeFact(t, kernel, s.main, "mitigations", "session_budget_exhausted")
 				spikeMissing(t, kernel, s.main, "бюджета сессии не хватило на все ступени D-14")
