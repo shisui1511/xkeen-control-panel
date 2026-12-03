@@ -645,6 +645,7 @@ if [ "$OBSERVE_ONLY" != 1 ]; then
     cat <<'EOF'
 L=/opt/var/log/xcp.log
 lg=$(for f in "$L.2" "$L.1" "$L"; do [ ! -f "$f" ] || cat "$f"; done |
+  tr -d '\000' |
   grep -E 'XKeen Control Panel v.* starting\.\.\.|xcp-rt:' |
   awk '/XKeen Control Panel v.* starting\.\.\./ { n = 0; next } { n++; a[n] = $0 } END { for (i = 1; i <= n; i++) print "log:" a[i] }')
 [ -z "$lg" ] || printf '%s\n' "$lg"
