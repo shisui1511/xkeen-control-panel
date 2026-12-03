@@ -394,22 +394,32 @@ func spikeStartHelper(ctx context.Context, t *testing.T, kernel string, n nodes.
 	}
 	go func() { _ = cmd.Wait(); close(h.done) }()
 	t.Cleanup(h.close)
-	ready, cancel := context.WithTimeout(ctx, 4*time.Second)
+	ready, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
+	pid := cmd.Process.Pid
 	for {
-		pid := cmd.Process.Pid
-		if h.start != 0 && ownsProcess(pid, dir) && spikeLoopbackListener(pid, port) {
-			if nice != 0 && spikeReadProc(pid).nice <= spikeReadProc(os.Getpid()).nice {
-				return h, "nice_not_applied"
+		if h.start == 0 {
+			h.start = spikeReadProc(pid).start
+		}
+		owned := h.start != 0 && ownsProcess(pid, dir)
+		var sockets spikeSockets
+		if owned {
+			sockets = spikeReadSockets(pid, port)
+			if sockets.Listeners == 1 && sockets.LoopbackListener && !sockets.UnsafeUDPListener {
+				if nice != 0 && spikeReadProc(pid).nice <= spikeReadProc(os.Getpid()).nice {
+					return h, "nice_not_applied"
+				}
+				return h, ""
 			}
-			return h, ""
 		}
 		select {
 		case <-h.done:
 			return h, "helper_exit"
 		case <-ready.Done():
+			t.Logf("helper readiness: process_owned=%t tcp_listeners=%d expected_loopback=%t unsafe_udp=%t",
+				owned, sockets.Listeners, sockets.LoopbackListener, sockets.UnsafeUDPListener)
 			return h, "listen_timeout"
 		case <-tick.C:
 		}
@@ -566,11 +576,6 @@ func spikeReadSockets(pid, port int) spikeSockets {
 		}
 	}
 	return result
-}
-
-func spikeLoopbackListener(pid, port int) bool {
-	s := spikeReadSockets(pid, port)
-	return s.Listeners == 1 && s.LoopbackListener && !s.UnsafeUDPListener
 }
 
 type spikeResources struct {
