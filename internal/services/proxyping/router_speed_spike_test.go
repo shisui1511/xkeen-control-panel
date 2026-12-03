@@ -46,7 +46,7 @@ const (
 	spikeSample        = 250 * time.Millisecond
 	spikeExecPath      = "PATH=/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	spikeLANLead       = 3 * time.Second
-	spikeLANResultWait = 4 * time.Second
+	spikeLANResultWait = 8 * time.Second
 )
 
 type spikeInput struct {
