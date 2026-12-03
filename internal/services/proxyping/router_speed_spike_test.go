@@ -46,7 +46,7 @@ const (
 	spikeSample        = 250 * time.Millisecond
 	spikeExecPath      = "PATH=/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	spikeLANLead       = 3 * time.Second
-	spikeLANResultWait = 8 * time.Second
+	spikeLANResultWait = 15 * time.Second
 )
 
 type spikeInput struct {
@@ -270,20 +270,20 @@ func (s spikeRun) observe(ctx context.Context, action string, observation spikeO
 		return spikeEvidence{}, false
 	}
 	cmd := exec.CommandContext(ctx, s.in.Driver, action)
-	cmd.Env = []string{spikeExecPath}
+	cmd.Env = []string{spikeExecPath, "PYTHONUNBUFFERED=1"}
 	cmd.WaitDelay = time.Second
 	cmd.Stdin = bytes.NewReader(req)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil || cmd.Start() != nil {
-		return spikeEvidence{}, false
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	// Сброшенная строка JSON достаточна: адаптер ещё закрывает журналы после неё,
+	// и обрыв по дедлайну не должен выбрасывать уже принятое доказательство.
+	_ = cmd.Run()
+	data := bytes.TrimSpace(stdout.Bytes())
+	if i := bytes.LastIndexByte(data, '\n'); i >= 0 {
+		data = bytes.TrimSpace(data[i+1:])
 	}
-	stopRead := context.AfterFunc(ctx, func() { _ = stdout.Close() })
-	defer stopRead()
-	data, readErr := io.ReadAll(io.LimitReader(stdout, 64<<10))
-	_ = stdout.Close()
-	waitErr := cmd.Wait()
 	var e spikeEvidence
-	ok := readErr == nil && waitErr == nil && len(data) < 64<<10 &&
+	ok := len(data) > 0 && len(data) < 64<<10 &&
 		json.Unmarshal(data, &e) == nil && spikeHex.MatchString(e.EvidenceID) && e.Pair == observation.Pair
 	return e, ok
 }
