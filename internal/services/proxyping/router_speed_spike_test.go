@@ -45,6 +45,8 @@ const (
 	spikeWindow        = 10 * time.Second
 	spikeSample        = 250 * time.Millisecond
 	spikeExecPath      = "PATH=/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	spikeLANLead       = 1250 * time.Millisecond
+	spikeLANResultWait = 4 * time.Second
 )
 
 type spikeInput struct {
@@ -248,6 +250,10 @@ func (s spikeRun) observe(ctx context.Context, action string, observation spikeO
 	timeout := 4 * time.Second
 	if observation.WindowMS > 0 {
 		timeout = time.Duration(observation.WindowMS)*time.Millisecond + 3*time.Second
+	}
+	if action == "lan" {
+		timeout = time.Until(time.UnixMilli(observation.StartMS)) +
+			time.Duration(observation.WindowMS)*time.Millisecond + spikeLANResultWait
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -1241,9 +1247,10 @@ type spikeWindowResult struct {
 
 func (s spikeRun) lanWindow(t *testing.T, kernel, pair, name string, h *spikeHelper, limit, rate int64) spikeWindowResult {
 	t.Helper()
-	start := time.Now().Add(750 * time.Millisecond).Truncate(time.Millisecond)
+	// Дать адаптеру время запуститься и передать задание клиенту до окна.
+	start := time.Now().Add(spikeLANLead).Truncate(time.Millisecond)
 	end := start.Add(spikeWindow)
-	ctx, cancel := context.WithDeadline(s.ctx, end.Add(time.Second))
+	ctx, cancel := context.WithDeadline(s.ctx, end.Add(spikeLANResultWait))
 	defer cancel()
 	var helperBytes int64
 	var helperReason string
@@ -1278,6 +1285,9 @@ func (s spikeRun) lanWindow(t *testing.T, kernel, pair, name string, h *spikeHel
 	if !ok || !e.LAN || !e.Inbound || e.Node != s.fingerprint || e.Pair != pair || e.Window != name ||
 		e.WindowMS != spikeWindow.Milliseconds() || e.Bytes < 0 || e.Errors < 0 || len(e.Latency) < 3 ||
 		time.Now().Before(end) {
+		t.Logf("LAN observation: window=%s adapter_ok=%t deadline_elapsed=%t lan=%t inbound=%t node_matches=%t pair_matches=%t window_matches=%t window_ms=%d bytes=%d errors=%d latency_samples=%d completed=%t",
+			name, ok, ctx.Err() == context.DeadlineExceeded, e.LAN, e.Inbound, e.Node == s.fingerprint,
+			e.Pair == pair, e.Window == name, e.WindowMS, e.Bytes, e.Errors, len(e.Latency), !time.Now().Before(end))
 		spikeMissing(t, kernel, s.main, "нужны измеренное окно с отдельного LAN-клиента и подтверждение рабочего inbound/узла")
 	}
 	for _, ms := range e.Latency {
