@@ -45,7 +45,7 @@ const (
 	spikeWindow        = 10 * time.Second
 	spikeSample        = 250 * time.Millisecond
 	spikeExecPath      = "PATH=/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-	spikeLANLead       = 1250 * time.Millisecond
+	spikeLANLead       = 3 * time.Second
 	spikeLANResultWait = 4 * time.Second
 )
 
