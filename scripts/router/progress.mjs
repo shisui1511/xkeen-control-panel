@@ -30,7 +30,7 @@
 //   node scripts/router/progress.mjs [<отчёт>]            снимок хода
 //   node scripts/router/progress.mjs --watch [<отчёт>]    обновление раз в 2 с до конца прогона
 //   node scripts/router/progress.mjs --watch=<режим> [<отчёт>]  изменения хода без перерисовки
-//   node scripts/router/progress.mjs --json [<отчёт>]     состояние JSON (панель хода в приложении)
+//   node scripts/router/progress.mjs --json [<отчёт>]     снимок JSON без изменения отчётов и очереди
 //   node scripts/router/progress.mjs --line [<отчёт>]     одна строка (строка состояния)
 // <отчёт> — путь или имя каталога под build/router основной копии.
 // Код выхода: 0 — снимок напечатан (в том числе «прогонов нет»); 2 — неверные аргументы.
@@ -295,7 +295,7 @@ function fmtDur(sec) {
   return `${s} с`;
 }
 
-async function collect(report, commonDir, agent = false) {
+async function collect(report, commonDir, { agent = false, pruneQueue = !agent } = {}) {
   const now = Math.floor(Date.now() / 1000);
   const state = {
     report,
@@ -323,7 +323,7 @@ async function collect(report, commonDir, agent = false) {
     line: ''
   };
   const root = path.dirname(commonDir);
-  state.queue = queueOf(commonDir, now, !agent);
+  state.queue = queueOf(commonDir, now, pruneQueue);
   state.unattended = unattendedWaiting(root);
   if (!report || !fs.existsSync(report)) {
     state.line = oneLine(state);
@@ -782,7 +782,7 @@ async function main() {
   const root = path.dirname(commonDir);
   const report = resolveReport(root, args.report);
   if (args.mode === 'json') {
-    process.stdout.write(JSON.stringify(await collect(report, commonDir)) + '\n');
+    process.stdout.write(JSON.stringify(await collect(report, commonDir, { pruneQueue: false })) + '\n');
     return;
   }
   if (args.mode === 'line') {
@@ -800,7 +800,7 @@ async function main() {
   let previous = '';
   for (;;) {
     const rep = args.report || agent ? report : resolveReport(root, '');
-    const s = await collect(rep, commonDir, agent);
+    const s = await collect(rep, commonDir, { agent });
     if (agent) {
       const line = agentLine(s);
       if (line !== previous) {
