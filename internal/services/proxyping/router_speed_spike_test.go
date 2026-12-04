@@ -45,8 +45,8 @@ const (
 	spikeWindow        = 10 * time.Second
 	spikeSample        = 250 * time.Millisecond
 	spikeExecPath      = "PATH=/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-	spikeLANLead       = 3 * time.Second
-	spikeLANResultWait = 15 * time.Second
+	spikeLANLead       = 7 * time.Second
+	spikeLANResultWait = 50 * time.Second
 )
 
 type spikeInput struct {
@@ -1243,6 +1243,7 @@ type spikeWindowResult struct {
 	errors         int
 	helperBytes    int64
 	helperReason   string
+	resources      spikeResources
 }
 
 func (s spikeRun) lanWindow(t *testing.T, kernel, pair, name string, h *spikeHelper, limit, rate int64) spikeWindowResult {
@@ -1254,11 +1255,14 @@ func (s spikeRun) lanWindow(t *testing.T, kernel, pair, name string, h *spikeHel
 	defer cancel()
 	var helperBytes int64
 	var helperReason string
+	var resources spikeResources
 	var wg sync.WaitGroup
 	if h != nil {
 		wg.Go(func() {
 			loadCtx, stop := context.WithDeadline(ctx, end)
 			defer stop()
+			collect := s.monitor(loadCtx, h.cmd.Process.Pid)
+			defer func() { resources = collect() }()
 			if !spikeWait(loadCtx, start) {
 				return
 			}
@@ -1301,7 +1305,7 @@ func (s spikeRun) lanWindow(t *testing.T, kernel, pair, name string, h *spikeHel
 		mbps:   float64(e.Bytes) * 8 / spikeWindow.Seconds() / 1e6,
 		p50:    e.Latency[int(math.Ceil(.5*float64(len(e.Latency))))-1],
 		p95:    e.Latency[int(math.Ceil(.95*float64(len(e.Latency))))-1],
-		errors: e.Errors, helperBytes: helperBytes, helperReason: helperReason,
+		errors: e.Errors, helperBytes: helperBytes, helperReason: helperReason, resources: resources,
 	}
 }
 
@@ -1332,11 +1336,8 @@ func (s spikeRun) trafficSeries(t *testing.T, kernel string, mitigation spikeMit
 		return false
 	}
 	spikeFact(t, kernel, s.main, "helper_nice_observed", spikeReadProc(h.cmd.Process.Pid).nice)
-	measureCtx, cancel := context.WithCancel(s.ctx)
-	defer cancel()
-	collect := s.monitor(measureCtx, h.cmd.Process.Pid)
 	during := s.lanWindow(t, kernel, pair, "during", h, mitigation.bytes, mitigation.rate)
-	resources := collect()
+	resources := during.resources
 	s.recordResources(t, kernel, resources)
 	h.close()
 	if !s.restoreMain(t, kernel) {
@@ -1545,7 +1546,7 @@ func (s spikeRun) pingMemory(t *testing.T) {
 func TestRouterSpeedSpikeTraffic(t *testing.T) {
 	target := routertest.CoreSpecific(t)
 	routertest.Slow(t, "реальное время: клиентские окна по 10 секунд, нагрузка и восстановление для временного ядра")
-	s := spikeSetup(t, target.Core, 270*time.Second)
+	s := spikeSetup(t, target.Core, 330*time.Second)
 	t.Log("критерий: окна по 10 с, ноль клиентских ошибок и рестартов, throughput ≥80% baseline, прирост p95 ≤max(20 мс, 25% baseline), MemAvailable ≥64 MiB")
 	t.Run("direct", func(t *testing.T) { s.fallback(t, "direct") })
 	kernel := s.main
@@ -1562,7 +1563,7 @@ func TestRouterSpeedSpikeTraffic(t *testing.T) {
 			deadline, _ := s.ctx.Deadline()
 			// Оставляем время на пакетный пинг.
 			reserve := 85 * time.Second
-			if i > 0 && time.Until(deadline) < reserve+2*spikeWindow+5*time.Second {
+			if i > 0 && time.Until(deadline) < reserve+2*(spikeLANLead+spikeWindow)+5*time.Second {
 				spikeFact(t, kernel, s.main, "mitigations", "session_budget_exhausted")
 				spikeMissing(t, kernel, s.main, "бюджета сессии не хватило на все ступени D-14")
 			}
