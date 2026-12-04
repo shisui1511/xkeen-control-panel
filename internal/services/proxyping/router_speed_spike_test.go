@@ -200,9 +200,15 @@ func spikeSetup(t *testing.T, main string, budget time.Duration) spikeRun {
 		}
 		routertest.WaitKernelReady(t, s.main, 10*time.Second)
 	})
-	if e, ok := s.observe(ctx, "main", spikeObservation{}); !ok || !e.Inbound || e.Node != s.fingerprint {
-		spikeMissing(t, "stand", main, "не доказано соответствие SOCKS-входа, работающего процесса и выбранной share-ссылки")
+	for range 3 {
+		if e, ok := s.observe(ctx, "main", spikeObservation{}); ok && e.Inbound && e.Node == s.fingerprint {
+			return s
+		}
+		if !spikeWait(ctx, time.Now().Add(500*time.Millisecond)) {
+			break
+		}
 	}
+	spikeMissing(t, "stand", main, "не доказано соответствие SOCKS-входа, работающего процесса и выбранной share-ссылки")
 	return s
 }
 
@@ -1333,7 +1339,7 @@ func (s spikeRun) trafficSeries(t *testing.T, kernel string, mitigation spikeMit
 	}
 	if problem != "" {
 		spikeFact(t, kernel, s.main, "traffic_helper_reason", problem)
-		return false
+		spikeMissing(t, kernel, s.main, "не удалось подготовить временное ядро к клиентскому окну")
 	}
 	spikeFact(t, kernel, s.main, "helper_nice_observed", spikeReadProc(h.cmd.Process.Pid).nice)
 	during := s.lanWindow(t, kernel, pair, "during", h, mitigation.bytes, mitigation.rate)
@@ -1559,20 +1565,35 @@ func TestRouterSpeedSpikeTraffic(t *testing.T) {
 			{name: "nice", bytes: spikeLimit, rate: 40_000_000, nice: 10},
 			{name: "smaller", bytes: 16 << 20, rate: 40_000_000, nice: 10},
 		}
-		for i, mitigation := range series {
-			deadline, _ := s.ctx.Deadline()
-			// Оставляем время на пакетный пинг.
-			reserve := 85 * time.Second
-			if i > 0 && time.Until(deadline) < reserve+2*(spikeLANLead+spikeWindow)+5*time.Second {
-				spikeFact(t, kernel, s.main, "mitigations", "session_budget_exhausted")
-				spikeMissing(t, kernel, s.main, "бюджета сессии не хватило на все ступени D-14")
+		tested := 0
+		for _, mitigation := range series {
+			var acceptable bool
+			if !t.Run(mitigation.name, func(t *testing.T) {
+				deadline, _ := s.ctx.Deadline()
+				// Оставляем время на пакетный пинг.
+				reserve := 85 * time.Second
+				if tested > 0 && time.Until(deadline) < reserve+2*(spikeLANLead+spikeWindow)+5*time.Second {
+					spikeFact(t, kernel, s.main, "mitigations", "session_budget_exhausted")
+					spikeMissing(t, kernel, s.main, "бюджета сессии не хватило на все выбранные ступени D-14")
+				}
+				tested++
+				acceptable = s.trafficSeries(t, kernel, mitigation, &baseline, &baselinePair)
+			}) {
+				return
 			}
-			if s.trafficSeries(t, kernel, mitigation, &baseline, &baselinePair) {
+			if acceptable {
 				spikeFact(t, kernel, s.main, "traffic_outcome", mitigation.name)
 				return
 			}
 		}
-		spikeFact(t, kernel, s.main, "traffic_outcome", "fallback")
+		switch tested {
+		case 0:
+			spikeMissing(t, kernel, s.main, "не выбрана ни одна ступень D-14")
+		case len(series):
+			spikeFact(t, kernel, s.main, "traffic_outcome", "fallback")
+		default:
+			spikeFact(t, kernel, s.main, "traffic_outcome", "selected_steps_unacceptable")
+		}
 	})
 	t.Run("ping", s.pingMemory)
 }
