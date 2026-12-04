@@ -19,6 +19,7 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/services/dnstakeover"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/geodata"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/proxyping"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/routerprofile"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing/lists"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/setupwizard"
@@ -44,6 +45,7 @@ type API struct {
 	xrayAccessLogSvc    *services.XrayAccessLogService
 	trafficQuotaSvc     *services.TrafficQuotaService
 	limitsSvc           *services.LimitsService
+	routerProfileSvc    *routerprofile.Service
 	watchdogSvc         *services.WatchdogService
 	xkeenStatus         *services.XKeenStatusCache
 	updateScheduler     *UpdateScheduler

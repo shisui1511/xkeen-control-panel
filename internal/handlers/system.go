@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/services"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/routerprofile"
 )
 
 type SystemStats struct {
@@ -58,14 +59,19 @@ type SystemStats struct {
 	DNSResolving   bool     `json:"dns_resolving"`
 	InvalidConfig  bool     `json:"invalid_config"`
 	// New fields for reference-matching System Info card
-	Platform      string `json:"platform"`
-	KernelVersion string `json:"kernel_version"`
-	IPInterface   string `json:"ip_interface"`
-	Timezone      string `json:"timezone"`
-	ConfigPath    string `json:"config_path"`
-	ConfigLines   int    `json:"config_lines"`
-	BootTime      string `json:"boot_time"`
-	SSLCertDays   int    `json:"ssl_cert_days"`
+	Platform      string                 `json:"platform"`
+	KernelVersion string                 `json:"kernel_version"`
+	IPInterface   string                 `json:"ip_interface"`
+	Timezone      string                 `json:"timezone"`
+	ConfigPath    string                 `json:"config_path"`
+	ConfigLines   int                    `json:"config_lines"`
+	BootTime      string                 `json:"boot_time"`
+	SSLCertDays   int                    `json:"ssl_cert_days"`
+	RouterProfile *routerprofile.Profile `json:"router_profile,omitempty"`
+}
+
+func (a *API) SetRouterProfileService(svc *routerprofile.Service) {
+	a.routerProfileSvc = svc
 }
 
 func (a *API) SystemStats(w http.ResponseWriter, r *http.Request) {
@@ -74,6 +80,10 @@ func (a *API) SystemStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stats := SystemStats{}
+	if a.routerProfileSvc != nil {
+		profile := a.routerProfileSvc.Snapshot()
+		stats.RouterProfile = &profile
+	}
 
 	// Memory from /proc/meminfo
 	if data, err := os.ReadFile("/proc/meminfo"); err == nil {

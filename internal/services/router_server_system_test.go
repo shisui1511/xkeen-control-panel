@@ -6,12 +6,16 @@ package services
 
 import (
 	"context"
+	"os"
 	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/routerprofile"
 )
 
 // Тесты панели как сервера на устройстве: сессия от ПК и разбор вывода ndmc (модель, прошивка,
@@ -70,6 +74,42 @@ func TestRouterNdmcDeviceInfo(t *testing.T) {
 	if vm := rtVendorRe.FindStringSubmatch(raw); vm != nil {
 		routertest.Verdict(t, strings.HasPrefix(osName, vm[1]), routertest.KnownMark{},
 			"название ОС в панели %q не начинается с vendor из ndmc %q", osName, vm[1])
+	}
+
+	meminfo, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`(?m)^MemTotal:[ \t]+(\d+)[ \t]+kB$`).FindSubmatch(meminfo)
+	if match == nil {
+		t.Fatal("MemTotal отсутствует в /proc/meminfo")
+	}
+	kib, err := strconv.ParseUint(string(match[1]), 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stats struct {
+		Model    string                 `json:"router_model"`
+		Platform string                 `json:"platform"`
+		Profile  *routerprofile.Profile `json:"router_profile"`
+	}
+	p := routertest.NewPanel(t)
+	status, err := p.GetJSON("/api/system/stats", &stats)
+	if err != nil || status != 200 || stats.Profile == nil {
+		t.Fatalf("GET /api/system/stats: статус %d, профиль получен %t, ошибка %v", status, stats.Profile != nil, err)
+	}
+	profile := stats.Profile
+	if !profile.MemoryKnown || profile.MemTotalMiB == nil || *profile.MemTotalMiB != (kib+512)/1024 {
+		t.Fatal("объём памяти профиля отличается от MemTotal ядра")
+	}
+	if profile.Arch != tg.Arch || profile.CPUs != runtime.NumCPU() || stats.Platform != runtime.GOOS+"/"+tg.Arch {
+		t.Fatal("архитектура или число процессоров отличаются от ОС")
+	}
+	if stats.Model == "" {
+		t.Fatal("системная статистика не вернула справочную модель")
+	}
+	if profile.Class != routerprofile.Medium || profile.Estimated || profile.Limits.Ping.Parallel != 4 || profile.Limits.Ping.Chunk != 48 {
+		t.Fatalf("профиль arm64 не совпал с калибровкой среднего класса: класс %s, оценка %t, пределы пинга %+v", profile.Class, profile.Estimated, profile.Limits.Ping)
 	}
 }
 

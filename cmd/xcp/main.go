@@ -33,6 +33,7 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/services/geodata"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/legacyarchive"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/proxyping"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/routerprofile"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing/lists"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/setupwizard"
@@ -290,6 +291,8 @@ func main() {
 
 	// API handlers
 	api := handlers.NewAPI(cfg, srv)
+	profileSvc := routerprofile.New()
+	api.SetRouterProfileService(profileSvc)
 	// Гейт по активному ядру для всех защищённых маршрутов ядер (таблица в
 	// handlers/kernel_gate.go); вызывать до регистрации защищённых маршрутов.
 	srv.SetProtectedWrapper(api.KernelRouteWrapper)
