@@ -89,11 +89,12 @@ func (a *API) ConfigSpeedtestSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		DirectURL *string `json:"direct_url"`
+		NodeURL   *string `json:"node_url"`
 	}
 	if !a.decodeSpeedBody(w, r, &req) {
 		return
 	}
-	settings, err := a.speed.UpdateSettings(r.Context(), req.DirectURL)
+	settings, err := a.speed.UpdateSettings(r.Context(), req.DirectURL, req.NodeURL)
 	if err != nil {
 		a.writeSpeedError(w, r, err)
 		return
@@ -115,7 +116,12 @@ func (a *API) writeSpeedError(w http.ResponseWriter, r *http.Request, err error)
 	var confirmation *speedtest.ConfirmationError
 	var busy *speedtest.BusyError
 	var memory *speedtest.MemoryError
+	var unavailable *speedtest.UnavailableError
 	switch {
+	case errors.As(err, &unavailable):
+		JSONErrorCode(w, http.StatusConflict, unavailable.Error(), a.t(r, "configlayer.speedtest."+unavailable.Error()))
+	case errors.Is(err, speedtest.ErrUnknownRef):
+		JSONErrorCode(w, http.StatusNotFound, "unknown_ref", a.t(r, "error.not_found"))
 	case errors.As(err, &confirmation):
 		JSONErrorCodeParamsData(w, http.StatusConflict, "confirmation_required", a.t(r, "configlayer.speedtest.confirmation_required"), nil, confirmation.Profile)
 	case errors.As(err, &busy):

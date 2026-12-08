@@ -92,6 +92,11 @@ func loadState(dir string) (diskState, error) {
 			return diskState{}, errState
 		}
 	}
+	if state.Settings.NodeURL != "" {
+		if _, err := parsePublicURL(state.Settings.NodeURL); err != nil {
+			return diskState{}, errState
+		}
+	}
 	if state.Batch != nil && state.Batch.State == "running" {
 		if state.Running == nil || state.Batch.ID == "" {
 			return diskState{}, errState

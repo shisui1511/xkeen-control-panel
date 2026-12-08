@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log"
+	"regexp"
 	"sync"
 	"time"
 
@@ -23,6 +25,7 @@ var (
 	ErrInvalidURL     = errors.New("invalid_url")
 	ErrURLRequired    = errors.New("direct_url_required")
 	ErrUnverified     = errors.New("route_unverified")
+	ErrUnknownRef     = errors.New("unknown_ref")
 	ErrKernelBusy     = errors.New("kernel_op_in_progress")
 	ErrBatchMismatch  = errors.New("batch_mismatch")
 	ErrStopped        = errors.New("speedtest_unavailable")
@@ -41,8 +44,14 @@ type MemoryError struct{ NeedMiB, FreeMiB uint64 }
 
 func (*MemoryError) Error() string { return "low_memory" }
 
+// DefaultNodeURL — адрес публичного сервера замера для узла, пока свой адрес не задан.
+const DefaultNodeURL = "https://speed.cloudflare.com/__down?bytes=20000000"
+
+var nodeRefRE = regexp.MustCompile(`^(?:my|[0-9a-f]{8})/[0-9a-f]{8}$`)
+
 type Settings struct {
 	DirectURL string `json:"direct_url"`
+	NodeURL   string `json:"node_url"`
 }
 
 type AdapterStatus struct {
@@ -116,6 +125,7 @@ type Deps struct {
 	KernelHelper func() (func(), bool)
 	Publish      func(string)
 	DataDir      string
+	Catalog      func() (Catalog, error)
 }
 
 type job struct {
@@ -164,7 +174,7 @@ func (s *Service) Stop() {
 	s.mu.Unlock()
 	s.wg.Wait()
 	s.mu.Lock()
-	hasState := s.last != nil || len(s.results) != 0 || s.settings.DirectURL != ""
+	hasState := s.last != nil || len(s.results) != 0 || s.settings.DirectURL != "" || s.settings.NodeURL != ""
 	s.mu.Unlock()
 	if hasState {
 		s.persist()
@@ -173,11 +183,15 @@ func (s *Service) Stop() {
 
 func (s *Service) Snapshot() Snapshot {
 	profile := s.d.Profile()
+	catalog, catErr := s.catalog()
+	if catErr != nil {
+		catalog = EmptyCatalog()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := Snapshot{
-		Profile: profile, Heavy: s.d.Guard.Snapshot(), Settings: s.settings,
-		Catalog: EmptyCatalog(),
+		Profile: profile, Heavy: s.d.Guard.Snapshot(), Settings: presentSettings(s.settings),
+		Catalog: catalog,
 		Adapters: map[string]AdapterStatus{
 			"xray":   {State: Unverified, Reason: ReasonAdapterUnverified},
 			"mihomo": {State: Unverified, Reason: ReasonAdapterUnverified},
@@ -201,23 +215,42 @@ func (s *Service) Snapshot() Snapshot {
 	return out
 }
 
-func (s *Service) UpdateSettings(ctx context.Context, directURL *string) (Settings, error) {
-	if directURL == nil {
+func (s *Service) UpdateSettings(ctx context.Context, directURL, nodeURL *string) (Settings, error) {
+	if directURL == nil && nodeURL == nil {
 		return Settings{}, ErrInvalidRequest
 	}
-	value, err := validateSetting(ctx, *directURL)
-	if err != nil {
-		return Settings{}, err
+	var directValue, nodeValue string
+	var err error
+	if directURL != nil {
+		directValue, err = validateSetting(ctx, *directURL)
+		if err != nil {
+			return Settings{}, err
+		}
+	}
+	if nodeURL != nil {
+		// Пустая строка сбрасывает адрес узла к встроенному. Прямой адрес при этом не меняется.
+		nodeValue, err = validateSetting(ctx, *nodeURL)
+		if err != nil {
+			return Settings{}, err
+		}
 	}
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
 	s.mu.Lock()
 	state := s.stateLocked()
 	s.mu.Unlock()
-	if state.Settings.DirectURL == value {
-		return state.Settings, nil
+	next := state.Settings
+	if directURL != nil {
+		next.DirectURL = directValue
 	}
-	state.Settings.DirectURL = value
+	if nodeURL != nil {
+		next.NodeURL = nodeValue
+	}
+	// Уже запущенный замер хранит свой адрес в задаче и этот снимок не подхватывает.
+	if state.Settings == next {
+		return presentSettings(state.Settings), nil
+	}
+	state.Settings = next
 	err = saveState(s.d.DataDir, state)
 	s.mu.Lock()
 	s.recoveryError = err != nil
@@ -230,14 +263,17 @@ func (s *Service) UpdateSettings(ctx context.Context, directURL *string) (Settin
 	if err != nil {
 		return Settings{}, errState
 	}
-	return settings, nil
+	return presentSettings(settings), nil
 }
 
 func (s *Service) Launch(req Request) (Start, error) {
-	if req.Scope == "" {
+	switch req.Scope {
+	case "":
 		return Start{}, ErrInvalidRequest
-	}
-	if req.Scope != Direct {
+	case ScopeNode:
+		return Start{}, s.refuseNode(req)
+	case Direct:
+	default:
 		return Start{}, ErrUnverified
 	}
 	if req.Group != "" || req.Node != "" {
@@ -392,4 +428,65 @@ func (s *Service) publish() {
 	if s.d.Publish != nil {
 		s.d.Publish("speedtest")
 	}
+}
+
+func (s *Service) catalog() (Catalog, error) {
+	if s.d.Catalog == nil {
+		return EmptyCatalog(), nil
+	}
+	loaded, err := s.d.Catalog()
+	if err != nil {
+		log.Printf("speedtest: каталог недоступен")
+		return EmptyCatalog(), err
+	}
+	return normalizeCatalog(loaded), nil
+}
+
+func (s *Service) refuseNode(req Request) error {
+	if req.Group != "" || !nodeRefRE.MatchString(req.Node) {
+		return ErrInvalidRequest
+	}
+	if s.d.Catalog == nil {
+		return &UnavailableError{Reason: ReasonAdapterUnverified}
+	}
+	cat, err := s.catalog()
+	if err != nil {
+		return err
+	}
+	for _, n := range cat.Nodes {
+		if n.Ref != req.Node {
+			continue
+		}
+		reason := n.Availability.Reason
+		if n.Availability.Available || reason == "" {
+			reason = ReasonAdapterUnverified
+		}
+		return &UnavailableError{Reason: reason}
+	}
+	return ErrUnknownRef
+}
+
+func presentSettings(settings Settings) Settings {
+	if settings.NodeURL == "" {
+		settings.NodeURL = DefaultNodeURL
+	}
+	return settings
+}
+
+func normalizeCatalog(cat Catalog) Catalog {
+	if cat.Sources == nil {
+		cat.Sources = []CatalogSource{}
+	}
+	if cat.Groups == nil {
+		cat.Groups = []CatalogGroup{}
+	}
+	if cat.Nodes == nil {
+		cat.Nodes = []CatalogNode{}
+	}
+	for i := range cat.Nodes {
+		if cat.Nodes[i].Groups == nil {
+			cat.Nodes[i].Groups = []string{}
+		}
+	}
+	return cat
 }

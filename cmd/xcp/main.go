@@ -759,7 +759,7 @@ func main() {
 				speedSvc = speedtest.New(speedtest.Deps{
 					Profile: profileSvc.Snapshot, Guard: heavyGuard,
 					KernelHelper: services.TryAcquireKernelHelper, Publish: configLayer.PublishProxies,
-					DataDir: cfg.DataDir,
+					DataDir: cfg.DataDir, Catalog: routingSvc.SpeedCatalog,
 				})
 				var pingErr error
 				pingRunner, pingErr = proxyping.New(proxyping.Deps{

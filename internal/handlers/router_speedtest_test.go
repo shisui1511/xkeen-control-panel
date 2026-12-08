@@ -187,6 +187,164 @@ func TestRouterSpeedtestAPI(t *testing.T) {
 		}
 	})
 	t.Run("direct_client_impact", func(t *testing.T) { rtSpeedClientImpact(t, core) })
+	t.Run("catalog", func(t *testing.T) { rtSpeedCatalog(t, core) })
+}
+
+func rtSpeedCatalog(t *testing.T, core string) {
+	t.Helper()
+	e := rtNewSrc(t)
+	before := rtSpeedSnapshot(t, e.p)
+	t.Cleanup(func() {
+		res := e.call(http.MethodPut, rtSpeedPath+"/settings", map[string]string{"direct_url": before.Settings.DirectURL, "node_url": ""})
+		if res.Status != http.StatusOK {
+			t.Errorf("восстановление настроек: %d %s", res.Status, res.Code)
+		}
+	})
+	raw := e.call(http.MethodGet, rtSpeedPath, nil)
+	if raw.Status != http.StatusOK {
+		t.Fatalf("снимок каталога: %d %s", raw.Status, raw.Code)
+	}
+	var body map[string]any
+	if json.Unmarshal(raw.Data, &body) != nil {
+		t.Fatal("снимок каталога не объект")
+	}
+	catalog, _ := body["catalog"].(map[string]any)
+	nodes, _ := catalog["nodes"].([]any)
+	sources, _ := catalog["sources"].([]any)
+	groups, _ := catalog["groups"].([]any)
+	if nodes == nil || sources == nil || groups == nil {
+		t.Fatal("каталог скрывает списки")
+	}
+	reasons := map[string]bool{
+		"kernel_stopped": true, "not_active_route": true, "route_unverified": true,
+		"quota_unverified": true, "adapter_unverified": true, "measurement_path_missing": true,
+		"unsupported": true, "need_xray": true, "need_mihomo": true,
+	}
+	secret := []string{"node", "raw", "password", "uuid", "credentials", "text", "private_key"}
+	refs := map[string]string{}
+	outside := 0
+	for _, item := range nodes {
+		node, _ := item.(map[string]any)
+		if node == nil {
+			t.Fatal("строка каталога не объект")
+		}
+		for _, key := range secret {
+			if _, ok := node[key]; ok {
+				t.Fatalf("в каталоге секретное поле %s", key)
+			}
+		}
+		ref, _ := node["ref"].(string)
+		sourceID, _ := node["source_id"].(string)
+		fingerprint, _ := node["fingerprint"].(string)
+		if ref == "" || sourceID == "" || fingerprint == "" {
+			t.Fatal("у строки нет ссылки, источника или отпечатка")
+		}
+		groupList, ok := node["groups"].([]any)
+		if !ok {
+			t.Fatal("список групп узла скрыт")
+		}
+		if len(groupList) == 0 {
+			outside++
+		}
+		availability, _ := node["availability"].(map[string]any)
+		reason, _ := availability["reason"].(string)
+		if availability["available"] != false || !reasons[reason] {
+			t.Fatalf("доступность узла: %v %s", availability["available"], reason)
+		}
+		refs[ref] = reason
+	}
+	adapters, _ := body["adapters"].(map[string]any)
+	for _, name := range []string{"xray", "mihomo"} {
+		adapter, _ := adapters[name].(map[string]any)
+		if adapter["state"] != speedtest.Unverified || adapter["reason"] != speedtest.ReasonAdapterUnverified {
+			t.Fatalf("адаптер %s подтверждён без проверки", name)
+		}
+	}
+	proxies := e.call(http.MethodGet, "/api/configlayer/proxies", nil)
+	if proxies.Status != http.StatusOK {
+		t.Fatalf("группы: %d %s", proxies.Status, proxies.Code)
+	}
+	var view struct {
+		Groups []struct {
+			Members []struct {
+				Kind string `json:"kind"`
+				Ref  string `json:"ref"`
+			} `json:"members"`
+		} `json:"groups"`
+	}
+	if json.Unmarshal(proxies.Data, &view) != nil {
+		t.Fatal("не читаются участники групп")
+	}
+	for _, g := range view.Groups {
+		for _, m := range g.Members {
+			if m.Kind == "node" && m.Ref != "" && refs[m.Ref] == "" {
+				t.Fatal("узел группы отсутствует в каталоге")
+			}
+		}
+	}
+	t.Logf("catalog-nodes=%d outside-groups=%d", len(nodes), outside)
+	unknown := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.ScopeNode, Node: "my/00000000"})
+	if unknown.Status != http.StatusNotFound || unknown.Code != "unknown_ref" {
+		t.Fatalf("неизвестный узел: %d %s", unknown.Status, unknown.Code)
+	}
+	idle := rtSpeedSnapshot(t, e.p)
+	for ref, reason := range refs {
+		denied := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.ScopeNode, Node: ref})
+		if denied.Status != http.StatusConflict || denied.Code != reason {
+			t.Fatalf("отказ узла: %d %s", denied.Status, denied.Code)
+		}
+		if after := rtSpeedSnapshot(t, e.p); after.Heavy != idle.Heavy {
+			t.Fatal("отказ узла занял допуск")
+		}
+		break
+	}
+	invalid := e.call(http.MethodPut, rtSpeedPath+"/settings", map[string]string{"node_url": "http://127.0.0.1/"})
+	if invalid.Status != http.StatusBadRequest || invalid.Code != "invalid_url" {
+		t.Fatalf("закрытый адрес узла: %d %s", invalid.Status, invalid.Code)
+	}
+	input := rtReadSpeedInput(t, core)
+	custom := e.call(http.MethodPut, rtSpeedPath+"/settings", map[string]string{"node_url": input.DirectURL})
+	if custom.Status != http.StatusOK {
+		t.Fatalf("адрес узла: %d %s", custom.Status, custom.Code)
+	}
+	var customBody struct {
+		Settings speedtest.Settings `json:"settings"`
+	}
+	if json.Unmarshal(custom.Data, &customBody) != nil || customBody.Settings.NodeURL != input.DirectURL || customBody.Settings.DirectURL != before.Settings.DirectURL {
+		t.Fatal("адрес узла не сохранился отдельно от прямого")
+	}
+	reset := e.call(http.MethodPut, rtSpeedPath+"/settings", map[string]string{"node_url": ""})
+	if reset.Status != http.StatusOK {
+		t.Fatalf("сброс адреса узла: %d %s", reset.Status, reset.Code)
+	}
+	var resetBody struct {
+		Settings speedtest.Settings `json:"settings"`
+	}
+	if json.Unmarshal(reset.Data, &resetBody) != nil || resetBody.Settings.NodeURL == "" || resetBody.Settings.DirectURL != before.Settings.DirectURL {
+		t.Fatal("сброс адреса узла очистил прямой адрес или оставил пустой адрес узла")
+	}
+	rtSpeedSet(t, e, "")
+	cleared := rtSpeedSnapshot(t, e.p)
+	if cleared.Settings.DirectURL != "" || cleared.Settings.NodeURL == "" {
+		t.Fatal("пустой прямой адрес изменил адрес узла")
+	}
+	fresh := false
+	for _, result := range before.Results {
+		if result.Ref == speedtest.Direct && result.Fingerprint != "" && !result.Stale {
+			fresh = true
+		}
+	}
+	if fresh && before.Settings.DirectURL != "" {
+		stale := false
+		for _, result := range cleared.Results {
+			if result.Ref == speedtest.Direct && result.Stale {
+				stale = true
+			}
+		}
+		if !stale {
+			t.Fatal("прямой результат не устарел после смены адреса")
+		}
+	}
 }
 
 func rtSpeedSelection(t *testing.T, e *rtSrc) map[string]string {
