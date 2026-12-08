@@ -1,0 +1,341 @@
+//go:build router
+
+// router-area: routing
+
+package handlers
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/proxyping"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/speedtest"
+)
+
+const rtSpeedPath = "/api/configlayer/proxies/speedtest"
+
+// Входы и клиентский адаптер совпадают с физическим исследованием. Никаких URL
+// или учётных данных в коде и отчётах.
+type rtSpeedInput struct {
+	Links      string `json:"links_file"`
+	Line       int    `json:"link_line"`
+	NodeFormat string `json:"node_format"`
+	MainProxy  string `json:"main_proxy"`
+	Download   string `json:"download_url"`
+	Latency    string `json:"latency_url"`
+	DirectURL  string `json:"direct_url"`
+	Driver     string `json:"driver"`
+}
+
+func rtReadSpeedInput(t *testing.T, core string) rtSpeedInput {
+	t.Helper()
+	const root = "/opt/tmp/xcp-sp153"
+	rootInfo, err := os.Lstat(root)
+	if err != nil || !rootInfo.IsDir() || rootInfo.Mode().Perm() != 0o700 {
+		t.Fatal("missing-evidence: нет закрытого каталога входов стенда")
+	}
+	path := filepath.Join(root, core+".json")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || info.Size() > 8192 {
+		t.Fatal("missing-evidence: нет закрытого файла входов текущего ядра")
+	}
+	var input rtSpeedInput
+	raw, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(raw, &input) != nil {
+		t.Fatal("missing-evidence: входы стенда не читаются")
+	}
+	if input.DirectURL == "" {
+		input.DirectURL = input.Download
+	}
+	if input.DirectURL == "" {
+		t.Fatal("missing-evidence: отсутствует публичный файл для direct")
+	}
+	return input
+}
+
+func rtSpeedSnapshot(t *testing.T, p *routertest.Panel) speedtest.Snapshot {
+	t.Helper()
+	var res struct {
+		Data speedtest.Snapshot `json:"data"`
+	}
+	status, err := p.GetJSON(rtSpeedPath, &res)
+	if status != http.StatusOK || err != nil {
+		t.Fatalf("снимок замера: статус %d", status)
+	}
+	return res.Data
+}
+
+func rtSpeedSet(t *testing.T, e *rtSrc, address string) {
+	t.Helper()
+	res := e.call(http.MethodPut, rtSpeedPath+"/settings", map[string]string{"direct_url": address})
+	if res.Status != http.StatusOK {
+		t.Fatalf("настройки direct: %d %s", res.Status, res.Code)
+	}
+}
+
+func rtSpeedStart(t *testing.T, e *rtSrc) speedtest.Start {
+	t.Helper()
+	res := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.Direct, Confirmed: true})
+	var start speedtest.Start
+	if res.Status != http.StatusAccepted || json.Unmarshal(res.Data, &start) != nil || start.Joined || start.BatchID == "" {
+		t.Fatalf("запуск direct: %d %s", res.Status, res.Code)
+	}
+	return start
+}
+
+func rtSpeedWait(t *testing.T, e *rtSrc, id string) speedtest.Snapshot {
+	t.Helper()
+	var got speedtest.Snapshot
+	routertest.WaitCond(t, 10*time.Second, "завершение замера", func() bool {
+		got = rtSpeedSnapshot(t, e.p)
+		return got.Batch != nil && got.Batch.ID == id && got.Batch.State != "running"
+	})
+	return got
+}
+
+func TestRouterSpeedtestAPI(t *testing.T) {
+	core := routertest.CoreSpecific(t).Core
+	routertest.Slow(t, "три независимых клиентских окна и реальные замеры direct на рабочем ядре")
+	t.Run("direct", func(t *testing.T) {
+		e := rtNewSrc(t)
+		other := routertest.SecondPanel(t)
+		before := rtSpeedSnapshot(t, e.p)
+		t.Cleanup(func() { rtSpeedSet(t, e, before.Settings.DirectURL) })
+		for _, rt := range []struct{ method, path string }{
+			{http.MethodGet, rtSpeedPath}, {http.MethodPost, rtSpeedPath + "/start"},
+			{http.MethodPost, rtSpeedPath + "/cancel"}, {http.MethodPut, rtSpeedPath + "/settings"},
+		} {
+			if code, _, err := e.p.Request(rt.method, rt.path, []byte("{}"), routertest.AuthNone); code != http.StatusUnauthorized || err != nil {
+				t.Fatalf("маршрут без сессии: %s %d", rt.method, code)
+			}
+			if rt.method != http.MethodGet {
+				if code, _, err := e.p.Request(rt.method, rt.path, []byte("{}"), routertest.AuthNoCSRF); code != http.StatusForbidden || err != nil {
+					t.Fatalf("запись без CSRF: %s %d", rt.method, code)
+				}
+			}
+		}
+		rtSpeedSet(t, e, "")
+		if denied := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.Direct}); denied.Code != "direct_url_required" || denied.Status != http.StatusBadRequest {
+			t.Fatalf("пустой адрес: %d %s", denied.Status, denied.Code)
+		}
+		if invalid := e.call(http.MethodPut, rtSpeedPath+"/settings", map[string]any{"direct_url": "", "other": true}); invalid.Status != http.StatusBadRequest || invalid.Code != "invalid_request" {
+			t.Fatalf("постороннее поле: %d %s", invalid.Status, invalid.Code)
+		}
+		for _, invalidURL := range []string{"http://127.0.0.1/", "https://example@192.0.2.1/"} {
+			invalid := e.call(http.MethodPut, rtSpeedPath+"/settings", map[string]string{"direct_url": invalidURL})
+			if invalid.Status != http.StatusBadRequest || invalid.Code != "invalid_url" {
+				t.Fatalf("отказ в настройке адреса: %d %s", invalid.Status, invalid.Code)
+			}
+		}
+		input := rtReadSpeedInput(t, core)
+		rtSpeedSet(t, e, input.DirectURL)
+		events, closeEvents := e.rtRtProxiesEvents(t)
+		defer closeEvents()
+		pids, _ := rtRstKernelPIDs(core)
+		selection := rtSpeedSelection(t, e)
+		start := rtSpeedStart(t, e)
+		select {
+		case <-events:
+		case <-time.After(5 * time.Second):
+			t.Fatal("нет события proxies при замере")
+		}
+		var cancelled struct {
+			Data struct {
+				Batch speedtest.Batch `json:"batch"`
+			} `json:"data"`
+		}
+		code, err := other.PostJSON(rtSpeedPath+"/cancel", map[string]string{"batch_id": start.BatchID}, &cancelled)
+		if code != http.StatusOK || err != nil || cancelled.Data.Batch.ID != start.BatchID || cancelled.Data.Batch.State != "cancelled" {
+			t.Fatalf("отмена из отдельной сессии: %d", code)
+		}
+		if idle := rtSpeedSnapshot(t, e.p); idle.Heavy.Kind != "" {
+			t.Fatal("допуск остался занят после отмены")
+		}
+		start = rtSpeedStart(t, e)
+		finished := rtSpeedWait(t, e, start.BatchID)
+		if finished.Batch.State != "completed" || len(finished.Results) == 0 {
+			t.Fatalf("direct не завершился: state=%s", finished.Batch.State)
+		}
+		result := finished.Results[0]
+		if result.Ref != "direct" || result.Status != "ok" || result.Bytes == 0 || result.Bytes > start.Batch.ExpectedBytes || result.LatencyMS == nil || result.Mbps == nil || result.Bypass != "unverified" || result.QuotaAccounting != "unverified" {
+			t.Fatal("объём, время или статус маршрута direct не соответствует контракту")
+		}
+		if next, _ := rtRstKernelPIDs(core); !slices.Equal(pids, next) || !reflect.DeepEqual(selection, rtSpeedSelection(t, e)) {
+			t.Fatal("direct изменил процессы или выбранные маршруты")
+		}
+	})
+	t.Run("direct_client_impact", func(t *testing.T) { rtSpeedClientImpact(t, core) })
+}
+
+func rtSpeedSelection(t *testing.T, e *rtSrc) map[string]string {
+	t.Helper()
+	res := e.call(http.MethodGet, "/api/configlayer/proxies", nil)
+	if res.Status != http.StatusOK {
+		t.Fatalf("выбранные маршруты: %d %s", res.Status, res.Code)
+	}
+	var view struct {
+		Groups []struct {
+			ID      string `json:"id"`
+			Current string `json:"current"`
+		} `json:"groups"`
+	}
+	if json.Unmarshal(res.Data, &view) != nil {
+		t.Fatal("не читается список групп")
+	}
+	out := make(map[string]string, len(view.Groups))
+	for _, g := range view.Groups {
+		out[g.ID] = g.Current
+	}
+	return out
+}
+
+func rtSpeedFingerprint(t *testing.T, in rtSpeedInput) string {
+	t.Helper()
+	if in.Links == "" || in.Links == ".." || filepath.Base(in.Links) != in.Links || in.Line < 1 {
+		t.Fatal("missing-evidence: не указан реальный узел")
+	}
+	raw, err := os.ReadFile(filepath.Join(routertest.LinksDir(t), in.Links))
+	if err != nil {
+		t.Fatal("missing-evidence: нет набора реальных ссылок")
+	}
+	var node nodes.Node
+	if in.NodeFormat == "clash_yaml" {
+		parsed, err := nodes.ParseClash(raw)
+		if err != nil || in.Line > len(parsed.Nodes) {
+			t.Fatal("missing-evidence: неверный индекс узла")
+		}
+		node = parsed.Nodes[in.Line-1]
+	} else {
+		lines := bytes.Split(raw, []byte{'\n'})
+		if in.Line > len(lines) {
+			t.Fatal("missing-evidence: неверный индекс ссылки")
+		}
+		node, err = nodes.ParseLink(strings.TrimSpace(string(lines[in.Line-1])))
+		if err != nil {
+			t.Fatal("missing-evidence: ссылка не распознана")
+		}
+	}
+	sum := sha256.Sum256([]byte(proxyping.Fingerprint(node)))
+	return hex.EncodeToString(sum[:])
+}
+
+type rtSpeedObservation struct {
+	Evidence string    `json:"evidence_id"`
+	Node     string    `json:"node_fingerprint"`
+	Inbound  bool      `json:"main_inbound"`
+	LAN      bool      `json:"lan"`
+	Pair     string    `json:"pair_id"`
+	Window   string    `json:"window"`
+	WindowMS int64     `json:"window_ms"`
+	Bytes    int64     `json:"bytes"`
+	Errors   int       `json:"errors"`
+	Latency  []float64 `json:"latency_ms"`
+}
+
+func rtSpeedClientImpact(t *testing.T, core string) {
+	t.Helper()
+	e := rtNewSrc(t)
+	input := rtReadSpeedInput(t, core)
+	driver, err := os.Lstat(input.Driver)
+	if err != nil || !filepath.IsAbs(input.Driver) || !driver.Mode().IsRegular() || driver.Mode().Perm()&0o122 != 0o100 {
+		t.Fatal("missing-evidence: нет клиентского адаптера стенда с защищёнными правами")
+	}
+	fingerprint := rtSpeedFingerprint(t, input)
+	pids, _ := rtRstKernelPIDs(core)
+	if len(pids) != 1 {
+		t.Fatal("missing-evidence: рабочее ядро не определено")
+	}
+	beforeSnapshot := rtSpeedSnapshot(t, e.p)
+	rtSpeedSet(t, e, input.DirectURL)
+	t.Cleanup(func() { rtSpeedSet(t, e, beforeSnapshot.Settings.DirectURL) })
+	selection := rtSpeedSelection(t, e)
+	pair := fmt.Sprintf("product-%d", time.Now().UnixNano())
+	type rates struct{ mbps, p95 float64 }
+	const window = 10 * time.Second
+	observe := func(name string) rates {
+		start := time.Now().Add(7 * time.Second).Truncate(time.Millisecond)
+		ctx, cancel := context.WithDeadline(t.Context(), start.Add(window+50*time.Second))
+		defer cancel()
+		done := make(chan rtSpeedObservation, 1)
+		go func() {
+			req, _ := json.Marshal(struct {
+				Main, Helper, MainProxy, DownloadURL, LatencyURL, NodeFingerprint, Pair, Window string
+				MainPID, OriginPID                                                              int
+				StartMS, WindowMS, Limit                                                        int64
+			}{core, core, input.MainProxy, input.Download, input.Latency, fingerprint, pair, name, pids[0], os.Getpid(), start.UnixMilli(), window.Milliseconds(), 50 << 20})
+			cmd := exec.CommandContext(ctx, input.Driver, "lan")
+			cmd.Env = []string{"PATH=/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin", "PYTHONUNBUFFERED=1"}
+			cmd.Stdin = bytes.NewReader(req)
+			cmd.WaitDelay = time.Second
+			var stdout bytes.Buffer
+			cmd.Stdout = &stdout
+			_ = cmd.Run()
+			var result rtSpeedObservation
+			reader := bufio.NewScanner(&stdout)
+			for reader.Scan() {
+				var observation rtSpeedObservation
+				if json.Unmarshal(reader.Bytes(), &observation) == nil {
+					result = observation
+				}
+			}
+			done <- result
+		}()
+		jobID := ""
+		if name == "during" {
+			timer := time.NewTimer(time.Until(start))
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				t.Fatal("missing-evidence: начало окна клиента")
+			}
+			for time.Now().Before(start.Add(window)) {
+				job := rtSpeedStart(t, e)
+				jobID = job.BatchID
+				if completed := rtSpeedWait(t, e, jobID); completed.Batch.State != "completed" || completed.Batch.ActualBytes == 0 {
+					t.Fatal("missing-evidence: в окне клиента продуктовый замер не передал данные")
+				}
+			}
+		}
+		got := <-done
+		if !got.LAN || !got.Inbound || got.Node != fingerprint || got.Pair != pair || got.Window != name || got.WindowMS != window.Milliseconds() || len(got.Evidence) != sha256.Size*2 || got.Bytes <= 0 || len(got.Latency) < 3 || time.Now().Before(start.Add(window)) || (name == "during" && jobID == "") {
+			t.Fatalf("missing-evidence: не подтверждено окно клиента %s", name)
+		}
+		for _, ms := range got.Latency {
+			if math.IsNaN(ms) || math.IsInf(ms, 0) || ms <= 0 {
+				t.Fatal("missing-evidence: не подтверждена задержка клиента")
+			}
+		}
+		slices.Sort(got.Latency)
+		out := rates{mbps: 8 * float64(got.Bytes) / window.Seconds() / 1e6, p95: got.Latency[int(math.Ceil(.95*float64(len(got.Latency))))-1]}
+		current, _ := rtRstKernelPIDs(core)
+		if got.Errors != 0 || !slices.Equal(pids, current) || !reflect.DeepEqual(selection, rtSpeedSelection(t, e)) {
+			t.Fatalf("окно %s: клиентские ошибки, перезапуск или изменение выбора", name)
+		}
+		t.Logf("FACT product_impact_%s_%s_mbps=%.3f p95_ms=%.3f errors=%d restarts=0 pair=%s job=%s", core, name, out.mbps, out.p95, got.Errors, pair, jobID)
+		return out
+	}
+	baseline, during, after := observe("before"), observe("during"), observe("after")
+	for _, item := range []rates{during, after} {
+		if item.mbps < baseline.mbps*.8 || item.p95-baseline.p95 > max(20, baseline.p95*.25) {
+			t.Fatal("клиентский поток вышел из допустимого окна пропускной способности или задержки")
+		}
+	}
+}

@@ -38,6 +38,7 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing/lists"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/setupwizard"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/sources"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/speedtest"
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
@@ -703,6 +704,7 @@ func main() {
 		// /api/configlayer/routing* отвечают 404, панель работает без них.
 		var routingSvc *routing.Service
 		var pingRunner *proxyping.Runner
+		var speedSvc *speedtest.Service
 		var geoSvc *geodata.Service
 		// Индекс dat и хранилище записей geodata — одни на сервисы маршрутизации и
 		// менеджера. Хранилище создаётся без собственного запуска `xkeen -ug`: единственный
@@ -754,6 +756,11 @@ func main() {
 				// Хук групп по умолчанию ставится только после полной регистрации.
 				routingSvc.Attach()
 				heavyGuard := routerprofile.NewGuard(configLayer.PublishProxies)
+				speedSvc = speedtest.New(speedtest.Deps{
+					Profile: profileSvc.Snapshot, Guard: heavyGuard,
+					KernelHelper: services.TryAcquireKernelHelper, Publish: configLayer.PublishProxies,
+					DataDir: cfg.DataDir,
+				})
 				var pingErr error
 				pingRunner, pingErr = proxyping.New(proxyping.Deps{
 					Publish:      configLayer.PublishProxies,
@@ -938,6 +945,11 @@ func main() {
 				api.SetPingRunner(pingRunner)
 				defer stops.run("proxy-ping", pingRunner.Stop)
 			}
+			if speedSvc != nil {
+				speedSvc.Start()
+				api.SetSpeedtest(speedSvc)
+				defer stops.run("speedtest", speedSvc.Stop)
+			}
 		}
 		if coresSvc != nil {
 			// Как и остальные сервисы: стартует после слоя, останавливается раньше него.
@@ -996,6 +1008,10 @@ func main() {
 	srv.HandleProtected("/api/configlayer/proxies/results", api.ConfigProxiesResults)
 	srv.HandleProtected("/api/configlayer/proxies/ping", api.ConfigProxiesPing)
 	srv.HandleProtected("/api/configlayer/proxies/ping/cancel", api.ConfigProxiesPingCancel)
+	srv.HandleProtected("/api/configlayer/proxies/speedtest", api.ConfigSpeedtest)
+	srv.HandleProtected("/api/configlayer/proxies/speedtest/start", api.ConfigSpeedtestStart)
+	srv.HandleProtected("/api/configlayer/proxies/speedtest/cancel", api.ConfigSpeedtestCancel)
+	srv.HandleProtected("/api/configlayer/proxies/speedtest/settings", api.ConfigSpeedtestSettings)
 	srv.HandleProtected("/api/configlayer/proxies/confirm", api.ConfigProxiesConfirm)
 	srv.HandleProtected("/api/configlayer/routing/groups/save", api.ConfigRoutingGroupsSave)
 	srv.HandleProtected("/api/configlayer/routing/groups/preview", api.ConfigRoutingGroupsPreview)

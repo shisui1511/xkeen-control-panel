@@ -238,6 +238,17 @@ type Panel struct {
 // и XCP_RT_CSRF=<токен>) и адрес панели из XCP_RT_PANEL.
 func NewPanel(t testing.TB) *Panel {
 	t.Helper()
+	return newPanel(t, "")
+}
+
+// SecondPanel читает отдельную сессию для проверки межсессионных операций.
+func SecondPanel(t testing.TB) *Panel {
+	t.Helper()
+	return newPanel(t, "_2")
+}
+
+func newPanel(t testing.TB, suffix string) *Panel {
+	t.Helper()
 	base := os.Getenv("XCP_RT_PANEL")
 	file := os.Getenv("XCP_RT_SESSION_FILE")
 	if base == "" || file == "" {
@@ -265,9 +276,9 @@ func NewPanel(t testing.TB) *Panel {
 			continue
 		}
 		switch key {
-		case "XCP_RT_COOKIE":
+		case "XCP_RT_COOKIE" + suffix:
 			p.cookie = val
-		case "XCP_RT_CSRF":
+		case "XCP_RT_CSRF" + suffix:
 			p.csrf = val
 		}
 	}

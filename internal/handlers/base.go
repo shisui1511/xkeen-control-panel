@@ -24,6 +24,7 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing/lists"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/setupwizard"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/sources"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/speedtest"
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
@@ -91,7 +92,8 @@ type API struct {
 	// main.go его не подключил: маршруты /api/configlayer/routing* отвечают 404.
 	routing *routing.Service
 	// ping — общий раннер пинга страницы «Прокси»; жизненным циклом владеет main.go.
-	ping *proxyping.Runner
+	ping  *proxyping.Runner
+	speed *speedtest.Service
 	// cores — сервис секций ядер (владение, форма и «Дополнительно», пресеты); nil,
 	// пока main.go его не подключил: маршруты /api/configlayer/cores* отвечают 404.
 	cores *cores.Service
@@ -317,6 +319,8 @@ func (a *API) SetRoutingService(s *routing.Service) {
 func (a *API) SetPingRunner(r *proxyping.Runner) {
 	a.ping = r
 }
+
+func (a *API) SetSpeedtest(s *speedtest.Service) { a.speed = s }
 
 // SetCoresService подключает сервис секций ядер; создаётся, запускается и
 // останавливается в main.go.
