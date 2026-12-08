@@ -26,6 +26,7 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/proxyping"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/routerprofile"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/speedtest"
 )
 
@@ -187,7 +188,7 @@ func TestRouterSpeedtestAPI(t *testing.T) {
 		}
 	})
 	t.Run("direct_client_impact", func(t *testing.T) { rtSpeedClientImpact(t, core) })
-	t.Run("catalog", func(t *testing.T) { rtSpeedCatalog(t, core) })
+	t.Run("catalog_queue", func(t *testing.T) { rtSpeedCatalog(t, core) })
 }
 
 func rtSpeedCatalog(t *testing.T, core string) {
@@ -344,6 +345,139 @@ func rtSpeedCatalog(t *testing.T, core string) {
 		if !stale {
 			t.Fatal("прямой результат не устарел после смены адреса")
 		}
+	}
+	rtSpeedQueue(t, e, core, refs)
+}
+
+func rtSpeedStartScope(t *testing.T, e *rtSrc, req speedtest.Request) speedtest.Start {
+	t.Helper()
+	res := e.call(http.MethodPost, rtSpeedPath+"/start", req)
+	var start speedtest.Start
+	if res.Code == "low_memory" {
+		t.Fatal("missing-evidence: порог памяти замера не пересечён")
+	}
+	if res.Status != http.StatusAccepted || json.Unmarshal(res.Data, &start) != nil || start.Joined || start.BatchID == "" {
+		t.Fatalf("запуск очереди: %d %s", res.Status, res.Code)
+	}
+	return start
+}
+
+func rtSpeedQueue(t *testing.T, e *rtSrc, core string, reasons map[string]string) {
+	t.Helper()
+	if len(reasons) == 0 {
+		t.Fatal("missing-evidence: в каталоге нет узлов для очереди")
+	}
+	input := rtReadSpeedInput(t, core)
+	rtSpeedSet(t, e, input.DirectURL)
+	selection := rtSpeedSelection(t, e)
+	pids, _ := rtRstKernelPIDs(core)
+	snap := rtSpeedSnapshot(t, e.p)
+	unknown := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.ScopeGroup, Group: "00000000", Confirmed: true})
+	if unknown.Status != http.StatusNotFound || unknown.Code != "unknown_group" {
+		t.Fatalf("неизвестная группа: %d %s", unknown.Status, unknown.Code)
+	}
+	if bad := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.ScopeAll, Group: "00000000", Confirmed: true}); bad.Status != http.StatusBadRequest || bad.Code != "invalid_request" {
+		t.Fatalf("список с группой: %d %s", bad.Status, bad.Code)
+	}
+	start := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeAll, Confirmed: true})
+	if start.Batch.ExpectedBytes != snap.Profile.Limits.Speed.Bytes || start.Batch.Total != len(reasons)+1 || len(start.Batch.Rows) != start.Batch.Total || start.Batch.Rows[0].Ref != speedtest.Direct {
+		t.Fatal("план списка не ставит прямой замер первым и не ограничивает ожидаемый объём")
+	}
+	order := make([]string, 0, len(snap.Catalog.Nodes))
+	for _, node := range snap.Catalog.Nodes {
+		order = append(order, node.Ref)
+	}
+	seen := map[string]bool{}
+	for i, row := range start.Batch.Rows[1:] {
+		if i >= len(order) || row.Ref != order[i] || seen[row.Ref] || reasons[row.Ref] == "" || row.Reason != reasons[row.Ref] || row.ExpectedBytes != 0 || row.QuotaAccounting == speedtest.QuotaExcluded {
+			t.Fatal("строка списка не совпала с каталогом")
+		}
+		seen[row.Ref] = true
+	}
+	if len(seen) != len(reasons) {
+		t.Fatal("список потерял узел каталога")
+	}
+	joined := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.ScopeAll, Confirmed: true})
+	var again speedtest.Start
+	if joined.Status != http.StatusOK || json.Unmarshal(joined.Data, &again) != nil || !again.Joined || again.BatchID != start.BatchID {
+		t.Fatalf("присоединение списка: %d %s", joined.Status, joined.Code)
+	}
+	groupID := ""
+	for _, group := range snap.Catalog.Groups {
+		if group.ID != "" {
+			groupID = group.ID
+			break
+		}
+	}
+	if groupID != "" {
+		busy := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.ScopeGroup, Group: groupID, Confirmed: true})
+		if busy.Status != http.StatusConflict || busy.Code != "heavy_busy" || busy.Params["operation"] != routerprofile.OperationSpeedtest {
+			t.Fatalf("другая очередь: %d %s %s", busy.Status, busy.Code, busy.Params["operation"])
+		}
+	}
+	finished := rtSpeedWait(t, e, start.BatchID)
+	if finished.Batch == nil || (finished.Batch.State != "completed" && finished.Batch.State != "failed") || finished.Heavy.Kind != "" {
+		t.Fatal("список не освободил допуск")
+	}
+	var direct speedtest.QueueRow
+	skipped := 0
+	for _, row := range finished.Batch.Rows {
+		if row.Ref == speedtest.Direct {
+			direct = row
+			continue
+		}
+		if row.Status != "skipped" || row.Reason != reasons[row.Ref] || row.Bytes != 0 || row.QuotaAccounting == speedtest.QuotaExcluded {
+			t.Fatal("недоступный узел измерен или потерял причину")
+		}
+		skipped++
+	}
+	if direct.Status != "ok" || direct.Bytes == 0 || direct.Bytes > finished.Batch.ExpectedBytes || direct.QuotaAccounting != speedtest.Unverified || finished.Batch.Skipped != skipped || finished.Batch.ActualBytes != direct.Bytes || finished.Batch.Done != 1 {
+		t.Fatal("итог списка не совпал с прямым объёмом и пропусками")
+	}
+	if next, _ := rtRstKernelPIDs(core); !slices.Equal(pids, next) || !reflect.DeepEqual(selection, rtSpeedSelection(t, e)) {
+		t.Fatal("очередь изменила процессы или выбранные маршруты")
+	}
+	if groupID == "" {
+		t.Fatal("missing-evidence: нет группы для очереди")
+	}
+	members := make([]string, 0)
+	for _, node := range snap.Catalog.Nodes {
+		for _, id := range node.Groups {
+			if id == groupID {
+				members = append(members, node.Ref)
+				break
+			}
+		}
+	}
+	groupStart := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeGroup, Group: groupID, Confirmed: true})
+	if len(groupStart.Batch.Rows) != len(members)+1 || groupStart.Batch.Rows[0].Ref != speedtest.Direct || groupStart.Batch.ExpectedBytes != snap.Profile.Limits.Speed.Bytes {
+		t.Fatal("план группы не сохранил состав и ожидаемый объём")
+	}
+	for i, row := range groupStart.Batch.Rows[1:] {
+		if row.Ref != members[i] || row.Reason == "" || row.ExpectedBytes != 0 {
+			t.Fatal("группа повторила узел или взяла чужого участника")
+		}
+	}
+	cancelled := e.call(http.MethodPost, rtSpeedPath+"/cancel", map[string]string{"batch_id": groupStart.BatchID})
+	if cancelled.Status != http.StatusOK {
+		t.Fatalf("отмена группы: %d %s", cancelled.Status, cancelled.Code)
+	}
+	after := rtSpeedSnapshot(t, e.p)
+	ready := false
+	for _, result := range after.Results {
+		if result.Ref == speedtest.Direct && result.Status == "ok" && result.Bytes > 0 {
+			ready = true
+		}
+		if result.QuotaAccounting == speedtest.QuotaExcluded {
+			t.Fatal("недоказанный поток помечен исключением из квот")
+		}
+	}
+	if !ready || after.Batch == nil || after.Batch.State != "cancelled" || after.Heavy.Kind != "" || !reflect.DeepEqual(selection, rtSpeedSelection(t, e)) {
+		t.Fatal("отмена группы не сохранила готовый прямой результат или сменила маршрут")
+	}
+	restart := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeGroup, Group: groupID, Confirmed: true})
+	if state := rtSpeedWait(t, e, restart.BatchID).Batch.State; state != "completed" && state != "failed" {
+		t.Fatalf("повтор группы: %s", state)
 	}
 }
 
@@ -563,5 +697,39 @@ func TestRouterSpeedtestLifecycle(t *testing.T) {
 	next := rtSpeedStart(t, e)
 	if state := rtSpeedWait(t, e, next.BatchID).Batch.State; state != "completed" {
 		t.Fatalf("следующий замер: %s", state)
+	}
+	ready := rtSpeedSnapshot(t, e.p)
+	var readyPrint string
+	for _, result := range ready.Results {
+		if result.Ref == speedtest.Direct && result.Status == "ok" && result.Bytes > 0 {
+			readyPrint = result.Fingerprint
+			break
+		}
+	}
+	if readyPrint == "" {
+		t.Fatal("нет готового прямого результата перед очередью")
+	}
+	queued := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeAll, Confirmed: true})
+	routertest.WaitCond(t, 5*time.Second, "частичный объём очереди", func() bool {
+		snapshot := rtSpeedSnapshot(t, e.p)
+		return snapshot.Batch != nil && snapshot.Batch.ID == queued.BatchID && snapshot.Batch.ActualBytes > 0 && snapshot.Batch.State == "running"
+	})
+	code, _, err = other.Call(http.MethodPost, rtSpeedPath+"/cancel", map[string]string{"batch_id": queued.BatchID})
+	if code != http.StatusOK || err != nil {
+		t.Fatalf("отмена очереди: %d", code)
+	}
+	kept := rtSpeedSnapshot(t, e.p)
+	found := false
+	for _, result := range kept.Results {
+		if result.Ref == speedtest.Direct && result.Status == "ok" && result.Fingerprint == readyPrint && result.Bytes > 0 && result.Mbps != nil {
+			found = true
+		}
+	}
+	if !found || kept.Batch == nil || kept.Batch.State != "cancelled" || kept.Heavy.Kind != "" || kept.Results[0].Status != "cancelled" || kept.Results[0].Bytes == 0 {
+		t.Fatal("отмена очереди не сохранила готовый и частичный прямой результат")
+	}
+	restart := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeAll, Confirmed: true})
+	if state := rtSpeedWait(t, e, restart.BatchID).Batch.State; state != "completed" && state != "failed" {
+		t.Fatalf("повтор очереди: %s", state)
 	}
 }

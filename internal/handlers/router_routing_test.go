@@ -31,6 +31,7 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/proxyping"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routerprofile"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/speedtest"
 )
 
 // Проверка API маршрутизации на настоящей панели устройства: маршруты
@@ -2814,7 +2815,7 @@ func TestRouterRoutingProtected(t *testing.T) {
 }
 
 func TestRouterHeavyAdmission(t *testing.T) {
-	routertest.CoreSpecific(t)
+	core := routertest.CoreSpecific(t).Core
 	e := rtNewSrc(t)
 	e.freshDraft()
 	e.rtRstIdle()
@@ -2898,5 +2899,65 @@ func TestRouterHeavyAdmission(t *testing.T) {
 	}
 	if read().Heavy.Kind != "" {
 		t.Fatal("допуск остался занят после отмены")
+	}
+	rtSpeedAdmission(t, e, group, core, profile)
+}
+
+func rtSpeedAdmission(t *testing.T, e *rtSrc, group, core string, profile routerprofile.Profile) {
+	t.Helper()
+	input := rtReadSpeedInput(t, core)
+	before := rtSpeedSnapshot(t, e.p)
+	t.Cleanup(func() { rtSpeedSet(t, e, before.Settings.DirectURL) })
+	rtSpeedSet(t, e, "")
+	if denied := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.Direct, Confirmed: true}); denied.Status != http.StatusBadRequest || denied.Code != "direct_url_required" {
+		t.Fatalf("пустой адрес при свободном допуске: %d %s", denied.Status, denied.Code)
+	}
+	if rtSpeedSnapshot(t, e.p).Heavy.Kind != "" {
+		t.Fatal("ошибка адреса заняла допуск")
+	}
+	rtSpeedSet(t, e, input.DirectURL)
+	start := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.Direct, Confirmed: true})
+	joined := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.Direct, Confirmed: true})
+	var again speedtest.Start
+	if joined.Status != http.StatusOK || json.Unmarshal(joined.Data, &again) != nil || !again.Joined || again.BatchID != start.BatchID {
+		t.Fatalf("присоединение прямого замера: %d %s", joined.Status, joined.Code)
+	}
+	body := map[string]any{"scope": "group", "group": group}
+	if profile.Class == routerprofile.Weak || profile.Class == routerprofile.Minimal {
+		body["confirmed"] = true
+	}
+	if busy := e.call(http.MethodPost, "/api/configlayer/proxies/ping", body); busy.Status != http.StatusConflict || busy.Code != "heavy_busy" || busy.Params["operation"] != routerprofile.OperationSpeedtest {
+		t.Fatalf("пинг при замере: %d %s", busy.Status, busy.Code)
+	}
+	if other := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.ScopeGroup, Group: group, Confirmed: true}); other.Status != http.StatusConflict || other.Code != "heavy_busy" || other.Params["operation"] != routerprofile.OperationSpeedtest {
+		t.Fatalf("другой замер: %d %s", other.Status, other.Code)
+	}
+	if heavy := rtSpeedSnapshot(t, e.p).Heavy; heavy.Kind != routerprofile.OperationSpeedtest || heavy.ID != start.BatchID {
+		t.Fatal("допуск показывает не прямой замер")
+	}
+	if cancelled := e.call(http.MethodPost, rtSpeedPath+"/cancel", map[string]string{"batch_id": start.BatchID}); cancelled.Status != http.StatusOK {
+		t.Fatalf("отмена замера: %d %s", cancelled.Status, cancelled.Code)
+	}
+	if rtSpeedSnapshot(t, e.p).Heavy.Kind != "" {
+		t.Fatal("допуск остался занят после отмены замера")
+	}
+	ping := e.call(http.MethodPost, "/api/configlayer/proxies/ping", body)
+	if ping.Status != http.StatusOK {
+		t.Fatalf("пинг после замера: %d %s", ping.Status, ping.Code)
+	}
+	if ping.object(t)["joined"] == true {
+		t.Fatal("пинг присоединился к уже завершённому замеру")
+	}
+	if againPing := e.call(http.MethodPost, "/api/configlayer/proxies/ping", body); againPing.Status != http.StatusOK || againPing.object(t)["joined"] != true || againPing.object(t)["batch_id"] != ping.object(t)["batch_id"] {
+		t.Fatalf("повтор пинга: %d %s", againPing.Status, againPing.Code)
+	}
+	if blocked := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.Direct, Confirmed: true}); blocked.Status != http.StatusConflict || blocked.Code != "heavy_busy" || blocked.Params["operation"] != routerprofile.OperationPing {
+		t.Fatalf("замер при пинге: %d %s", blocked.Status, blocked.Code)
+	}
+	if cancelled := e.callSlow(http.MethodPost, "/api/configlayer/proxies/ping/cancel", nil); cancelled.Status != http.StatusOK {
+		t.Fatalf("отмена пинга: %d %s", cancelled.Status, cancelled.Code)
+	}
+	if rtSpeedSnapshot(t, e.p).Heavy.Kind != "" {
+		t.Fatal("допуск остался занят после пинга")
 	}
 }
