@@ -14,10 +14,23 @@ export interface SpeedProfile extends PingProfile {
   };
 }
 
+export interface SpeedQueueRow {
+  ref: string;
+  status: string;
+  reason?: string;
+  fingerprint?: string;
+  generation?: string;
+  kernel?: string;
+  bytes?: number;
+  expected_bytes?: number;
+  quota_accounting?: string;
+}
+
 export interface SpeedBatch {
   id: string;
   state: 'running' | 'completed' | 'cancelled' | 'interrupted' | 'failed';
   scope: 'direct' | 'node' | 'group' | 'all';
+  group?: string;
   total: number;
   done: number;
   skipped: number;
@@ -27,6 +40,7 @@ export interface SpeedBatch {
   started_at: string;
   finished_at?: string;
   memory_check: string;
+  rows?: SpeedQueueRow[];
 }
 
 export interface SpeedResult {
@@ -105,7 +119,43 @@ export interface SpeedError {
   code?: string;
   message?: string;
   data?: SpeedProfile;
-  params?: PingMemory;
+  params?: PingMemory & { operation?: string };
+}
+
+export interface SpeedStart {
+  batch_id: string;
+  joined: boolean;
+  batch: SpeedBatch;
+}
+
+export type SpeedLaunch =
+  | { scope: 'direct'; confirmed?: true }
+  | { scope: 'node'; node: string; confirmed?: true }
+  | { scope: 'group'; group: string; confirmed?: true }
+  | { scope: 'all'; confirmed?: true };
+
+const REASONS = new Set([
+  'kernel_stopped',
+  'not_active_route',
+  'route_unverified',
+  'quota_unverified',
+  'adapter_unverified',
+  'measurement_path_missing',
+  'unsupported',
+  'need_xray',
+  'need_mihomo',
+  'timeout',
+  'start_failed',
+  'server_unreachable',
+  'partial',
+  'cancelled',
+  'interrupted',
+  'failed'
+]);
+
+/** Ключ локализованной серверной причины. Неизвестный код не подменяет успех. */
+export function speedReasonKey(code: string): string {
+  return REASONS.has(code) ? `speed.reason.${code}` : 'speed.reason.failed';
 }
 
 export const speedSnapshot = writable<SpeedSnapshot | null>(null);
@@ -129,7 +179,14 @@ export function watchSpeedtest(): () => void {
   void loadSpeedtest();
   const off = onLayerEvent('proxies', (data) => {
     const event = data as { kind?: string } | undefined;
-    if (event?.kind && event.kind !== 'speedtest' && event.kind !== 'heavy') return;
+    if (
+      event?.kind &&
+      event.kind !== 'speedtest' &&
+      event.kind !== 'heavy' &&
+      event.kind !== 'batch' &&
+      event.kind !== 'ping'
+    )
+      return;
     if (refresh !== undefined) return;
     refresh = setTimeout(
       () => {
@@ -145,11 +202,18 @@ export function watchSpeedtest(): () => void {
   };
 }
 
+export function startSpeed(request: SpeedLaunch) {
+  const body: { scope: string; node?: string; group?: string; confirmed?: true } = {
+    scope: request.scope
+  };
+  if ('node' in request && request.node) body.node = request.node;
+  if ('group' in request && request.group) body.group = request.group;
+  if (request.confirmed) body.confirmed = true;
+  return post<SpeedStart>(`${PATH}/start`, body);
+}
+
 export function startDirect(confirmed?: true) {
-  return post<{ batch_id: string; joined: boolean; batch: SpeedBatch }>(`${PATH}/start`, {
-    scope: 'direct',
-    confirmed
-  });
+  return startSpeed({ scope: 'direct', confirmed });
 }
 
 export function cancelSpeedtest(batch_id: string) {

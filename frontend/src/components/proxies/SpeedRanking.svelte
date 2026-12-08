@@ -1,13 +1,19 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import type { SvelteMap } from 'svelte/reactivity';
-  import { t } from '../../i18n';
+  import { t, tp } from '../../i18n';
   import { motion } from '../../lib/motion.svelte';
   import { agoParts } from '../../lib/nodesView';
   import { LATENCY_DEGRADED_MS, LATENCY_FAST_MS } from '../../lib/proxyClassification';
   import { kernelLabel, quotaHeld, quotaHoldParams } from '../../lib/proxyRuntimeAdapter';
   import type { RuntimeClock, RuntimeGroup, RuntimeMember } from '../../lib/configProxies';
-  import { speedSnapshot, type SpeedCatalogNode, type SpeedResult } from '../../lib/speedtest';
+  import {
+    speedReasonKey,
+    speedSnapshot,
+    type SpeedCatalogNode,
+    type SpeedLaunch,
+    type SpeedResult
+  } from '../../lib/speedtest';
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import EmptyState from '../EmptyState.svelte';
@@ -24,7 +30,14 @@
     onSelect = () => {},
     isLocked = () => false,
     focusNode = '',
-    focusGroup = ''
+    focusGroup = '',
+    confirming = false,
+    requesting = false,
+    pendingKind = '',
+    cancelling = false,
+    onMeasureNode = () => {},
+    onMeasureScope = () => {},
+    onCancel = () => {}
   }: {
     groups?: RuntimeGroup[];
     clock?: RuntimeClock;
@@ -33,6 +46,13 @@
     isLocked?: (group: RuntimeGroup) => boolean;
     focusNode?: string;
     focusGroup?: string;
+    confirming?: boolean;
+    requesting?: boolean;
+    pendingKind?: string;
+    cancelling?: boolean;
+    onMeasureNode?: (ref: string) => void;
+    onMeasureScope?: (request: Extract<SpeedLaunch, { scope: 'group' | 'all' }>) => void;
+    onCancel?: () => void;
   } = $props();
 
   const snapshot = $derived($speedSnapshot);
@@ -59,40 +79,7 @@
   }
 
   function reasonText(code: string): string {
-    switch (code) {
-      case 'kernel_stopped':
-        return $t('speed.reason.kernel_stopped');
-      case 'not_active_route':
-        return $t('speed.reason.not_active_route');
-      case 'route_unverified':
-        return $t('speed.reason.route_unverified');
-      case 'quota_unverified':
-        return $t('speed.reason.quota_unverified');
-      case 'adapter_unverified':
-        return $t('speed.reason.adapter_unverified');
-      case 'measurement_path_missing':
-        return $t('speed.reason.measurement_path_missing');
-      case 'unsupported':
-        return $t('speed.reason.unsupported');
-      case 'need_xray':
-        return $t('speed.reason.need_xray');
-      case 'need_mihomo':
-        return $t('speed.reason.need_mihomo');
-      case 'timeout':
-        return $t('speed.reason.timeout');
-      case 'start_failed':
-        return $t('speed.reason.start_failed');
-      case 'server_unreachable':
-        return $t('speed.reason.server_unreachable');
-      case 'partial':
-        return $t('speed.reason.partial');
-      case 'cancelled':
-        return $t('speed.reason.cancelled');
-      case 'interrupted':
-        return $t('speed.reason.interrupted');
-      default:
-        return $t('speed.reason.failed');
-    }
+    return $t(speedReasonKey(code));
   }
 
   function classText(value: string): string {
@@ -236,6 +223,45 @@
 
   const activeGroup = $derived(runtimeGroups.find((group) => group.id === selected));
   const manualGroup = $derived(activeGroup?.mode === 'manual' ? activeGroup : undefined);
+  const scopeRows = $derived(ordered(selected));
+  const eligibleCount = $derived(scopeRows.filter((row) => row.node.availability.available).length);
+  const queueByRef = $derived(new Map((batch?.rows ?? []).map((row) => [row.ref, row])));
+  const jobRunning = $derived(batch?.state === 'running');
+  const pingBusy = $derived(snapshot?.heavy.kind === 'ping');
+  const launchLocked = $derived(jobRunning || pingBusy || confirming || requesting);
+  const batchForList = $derived.by(() => {
+    if (!batch || (batch.scope !== 'group' && batch.scope !== 'all')) return null;
+    if (batch.scope === 'all') return selected === ALL ? batch : null;
+    return batch.group === selected ? batch : null;
+  });
+  const perBytes = $derived(snapshot?.profile.limits.speed.bytes ?? 0);
+  const dominantReason = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const row of scopeRows) {
+      if (row.node.availability.available) continue;
+      const reason = row.node.availability.reason || 'adapter_unverified';
+      counts.set(reason, (counts.get(reason) ?? 0) + 1);
+    }
+    let best = 'adapter_unverified';
+    let seen = 0;
+    for (const [reason, count] of counts) {
+      if (count > seen) {
+        best = reason;
+        seen = count;
+      }
+    }
+    return best;
+  });
+  const skipNames = $derived.by(() => {
+    if (!batchForList) return [];
+    const names: string[] = [];
+    for (const row of batchForList.rows ?? []) {
+      if (row.status !== 'skipped' || row.ref === 'direct') continue;
+      const node = rows.find((item) => item.node.ref === row.ref);
+      if (node?.node.display) names.push(node.node.display);
+    }
+    return names;
+  });
 
   function ordered(sourceId: string): RankRow[] {
     const subset =
@@ -315,7 +341,12 @@
     void token;
     void tick().then(() => {
       if (focusNode !== ref || typeof CSS === 'undefined') return;
-      const row = document.querySelector<HTMLElement>(`[data-speed-row="${CSS.escape(ref)}"]`);
+      let row: HTMLElement | null = null;
+      try {
+        row = document.querySelector<HTMLElement>(`[data-speed-row="${CSS.escape(ref)}"]`);
+      } catch {
+        return;
+      }
       if (!row) return;
       row.scrollIntoView({ block: 'nearest', behavior: motion.reduced ? 'auto' : 'smooth' });
       row.querySelector<HTMLElement>('[data-speed-focus]')?.focus({ preventScroll: true });
@@ -324,11 +355,39 @@
 
   function choose(event: Event) {
     const value = (event.currentTarget as HTMLSelectElement).value;
+    if (!options.some((option) => option.value === value)) return;
     if (value !== selected) {
       extra = 0;
       extraFor = value;
     }
     picked = value;
+  }
+
+  function measureScope() {
+    if (launchLocked || eligibleCount === 0) return;
+    if (selected === ALL) onMeasureScope({ scope: 'all' });
+    else onMeasureScope({ scope: 'group', group: selected });
+  }
+
+  function measureNode(ref: string) {
+    if (launchLocked || ref === '') return;
+    onMeasureNode(ref);
+  }
+
+  function scopeLabel(): string {
+    if (eligibleCount < scopeRows.length) {
+      return $t('speed.run.available', { eligible: eligibleCount, total: scopeRows.length });
+    }
+    if (scopeRows.length === 1) return $t('speed.run.node');
+    return selected === ALL ? $t('speed.run.list') : $t('speed.run.group');
+  }
+
+  function activate(event: MouseEvent, group: RuntimeGroup, member: string) {
+    const row = (event.currentTarget as HTMLElement).closest<HTMLElement>('[data-speed-row]');
+    onSelect(group, member);
+    if (!row) return;
+    row.tabIndex = -1;
+    row.focus();
   }
 
   function width(value: number | null | undefined): number {
@@ -375,6 +434,16 @@
   }
 
   function rowReason(row: RankRow): string {
+    const queued = queueByRef.get(row.node.ref);
+    if (
+      queued?.reason &&
+      (queued.status === 'skipped' ||
+        queued.status === 'failed' ||
+        queued.status === 'cancelled' ||
+        queued.status === 'interrupted')
+    ) {
+      return reasonText(queued.reason);
+    }
     const result = row.result;
     if (result?.reason) return reasonText(result.reason);
     if (result && result.status !== 'ok' && result.status !== 'running')
@@ -410,6 +479,55 @@
       ariaLabel={$t('speed.source.label')}
       onchange={choose}
     />
+
+    <div class="speed-launch">
+      {#if jobRunning && batch && batch.scope !== 'direct'}
+        <Button
+          variant="secondary"
+          class="tap-zone-44"
+          data-testid="speed-cancel"
+          loading={cancelling}
+          onclick={onCancel}
+        >
+          {$t('speed.cancel')}
+        </Button>
+      {:else if eligibleCount > 0}
+        <Button
+          variant="primary"
+          class="tap-zone-44"
+          testid="speed-scope-run"
+          loading={requesting && pendingKind === 'scope'}
+          aria-disabled={launchLocked ? 'true' : undefined}
+          title={pingBusy
+            ? $t('speed.busy_ping')
+            : jobRunning
+              ? $t('speed.busy.status')
+              : undefined}
+          onclick={measureScope}
+        >
+          {scopeLabel()}
+        </Button>
+      {:else if scopeRows.length > 0}
+        <p class="speed-note" data-testid="speed-none-eligible">
+          {$t('speed.none_eligible', { reason: reasonText(dominantReason) })}
+        </p>
+      {/if}
+      {#if eligibleCount > 0 && snapshot?.settings.direct_url}
+        <p class="speed-note" data-testid="speed-queue-direct">{$t('speed.queue.direct_quota')}</p>
+      {/if}
+      {#if batchForList && batchForList.expected_bytes > 0 && perBytes > 0}
+        <p class="speed-note" data-testid="speed-scope-estimate">
+          {$t('speed.estimate.many', {
+            mb: number(perBytes / 1048576, 2),
+            total: number(batchForList.expected_bytes / 1048576, 2)
+          })}
+        </p>
+      {:else if eligibleCount > 0 && perBytes > 0}
+        <p class="speed-note" data-testid="speed-scope-estimate">
+          {$t('speed.estimate.one', { mb: number(perBytes / 1048576, 2) })}
+        </p>
+      {/if}
+    </div>
 
     {#if focusNode !== '' && !knownFocus}
       <p class="speed-note" data-testid="speed-focus-missing">{$t('speed.focus_missing')}</p>
@@ -511,6 +629,7 @@
             data-node={row.node.ref}
             data-rank={row.rank ?? undefined}
             data-unavailable={row.node.availability.available ? undefined : 'true'}
+            data-queue={queueByRef.get(row.node.ref)?.status || undefined}
             data-kernel={row.result?.kernel || undefined}
             aria-current={focusNode === row.node.ref ? 'true' : undefined}
             aria-busy={running(row) ? 'true' : undefined}
@@ -570,7 +689,13 @@
               </span>
             {:else}
               <span class="speed-bar"></span>
-              <span class="speed-mbps">{running(row) ? $t('speed.row.running') : '—'}</span>
+              <span class="speed-mbps">
+                {running(row)
+                  ? $t('speed.row.running')
+                  : queueByRef.get(row.node.ref)?.status === 'pending'
+                    ? $t('speed.row.queued')
+                    : '—'}
+              </span>
               <span class="speed-ms">—</span>
               <span class="speed-cpu">—</span>
             {/if}
@@ -584,9 +709,16 @@
                   size="sm"
                   class="tap-zone-44"
                   data-speed-focus
-                  aria-disabled="true"
+                  data-speed-measure
+                  loading={requesting && pendingKind === `node:${row.node.ref}`}
+                  aria-disabled={launchLocked ? 'true' : undefined}
                   ariaDescribedby={reason ? reasonId : undefined}
-                  title={reason || undefined}
+                  title={pingBusy
+                    ? $t('speed.busy_ping')
+                    : jobRunning
+                      ? $t('speed.row.running')
+                      : reason || undefined}
+                  onclick={() => measureNode(row.node.ref)}
                 >
                   {row.result ? $t('speed.row.rerun') : $t('speed.row.run')}
                 </Button>
@@ -611,7 +743,7 @@
                             quotaHoldParams(manualGroup.hold!, clock)
                           )
                         : undefined}
-                      onclick={() => onSelect(manualGroup, member.member)}
+                      onclick={(event) => activate(event, manualGroup, member.member)}
                     >
                       {$t('speed.activate')}
                     </Button>
@@ -673,6 +805,12 @@
     {#if cpuBound}
       <p class="speed-note" data-testid="speed-cpu-bound-foot">{$t('speed.cpu_bound.hint')}</p>
     {/if}
+    {#if batchForList && batchForList.skipped > 0}
+      <p class="speed-note" data-testid="speed-skipped">
+        {$tp('speed.skipped', batchForList.skipped)}
+        {#if skipNames.length > 0}{skipNames.join(', ')}{/if}
+      </p>
+    {/if}
     {#if batch && batch.actual_bytes > 0}
       <p class="speed-note">
         {$t('speed.transferred', { mb: number(batch.actual_bytes / 1048576, 2) })}
@@ -695,6 +833,11 @@
     color: var(--fg-secondary);
     font-size: var(--font-size-xs);
     font-weight: 600;
+  }
+  .speed-launch {
+    display: grid;
+    gap: var(--spacing-2);
+    min-width: 0;
   }
   .speed-list {
     display: grid;
@@ -820,6 +963,12 @@
   }
 
   @media (max-width: 768px) {
+    .speed-rank,
+    .speed-launch,
+    .speed-actions {
+      --input-h: 44px;
+      --btn-h: 44px;
+    }
     .speed-row {
       grid-template-columns: 2rem minmax(0, 1fr);
     }

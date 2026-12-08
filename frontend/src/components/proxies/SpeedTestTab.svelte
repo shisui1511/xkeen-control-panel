@@ -4,6 +4,7 @@
   import { showConfirm } from '../../stores';
   import type { SvelteMap } from 'svelte/reactivity';
   import type { RuntimeClock, RuntimeGroup } from '../../lib/configProxies';
+  import { agoParts } from '../../lib/nodesView';
   import Button from '../Button.svelte';
   import Input from '../Input.svelte';
   import Skeleton from '../Skeleton.svelte';
@@ -14,10 +15,12 @@
     loadSpeedtest,
     saveSpeedSettings,
     speedReadError,
+    speedReasonKey,
     speedSnapshot,
-    startDirect,
+    startSpeed,
     watchSpeedtest,
     type SpeedError,
+    type SpeedLaunch,
     type SpeedProfile
   } from '../../lib/speedtest';
 
@@ -44,28 +47,71 @@
   } = $props();
 
   const addressId = 'speed-direct-url';
+  const nodeId = 'speed-node-url';
   const hintId = 'speed-direct-hint';
   const statusId = 'speed-direct-status';
+  const THROTTLE_MS = 1000;
   let optionsOpen = $state(false);
-  let starting = $state(false);
+  let confirming = $state(false);
+  let requesting = $state(false);
   let saving = $state(false);
   let cancelling = $state(false);
+  let pendingKind = $state('');
+  let launchTrigger = $state('');
+  let ownBatch = $state('');
+  let joinedId = $state('');
   let addressError = $state('');
+  let nodeError = $state('');
   let startError = $state<SpeedError>();
   let cancelError = $state('');
+  let shownDone = $state(0);
+  let shownBytes = $state(0);
+  let shownName = $state('');
+  let shownAt = 0;
   const snapshot = $derived($speedSnapshot);
   const batch = $derived(snapshot?.batch);
   const running = $derived(batch?.state === 'running');
   const otherBusy = $derived(snapshot?.heavy.kind === 'ping');
   const directAllowed = $derived(Boolean(snapshot?.settings.direct_url));
   const speed = $derived(snapshot?.profile.limits.speed);
-  const recent = $derived(snapshot?.results.find((r) => r.ref === 'direct'));
+  const recent = $derived(snapshot?.results.find((result) => result.ref === 'direct'));
   const weak = $derived(isWeak(snapshot?.profile));
+  const minimal = $derived(snapshot?.profile.class === 'minimal');
+  const directRunning = $derived(running && batch?.scope === 'direct');
+  const scopeRunning = $derived(running && !!batch && batch.scope !== 'direct');
   const unavailable = $derived(
     kernelStopped ? 'kernel_stopped' : noSocket ? 'route_unverified' : 'adapter_unverified'
   );
+  const joined = $derived(running && !!batch && joinedId === batch.id);
 
   onMount(watchSpeedtest);
+
+  $effect(() => {
+    if (confirming || requesting) return;
+    const id = batch?.state === 'running' ? batch.id : '';
+    if (!id || ownBatch === id || joinedId === id) return;
+    joinedId = id;
+  });
+
+  $effect(() => {
+    const done = batch?.done ?? 0;
+    const bytes = batch?.actual_bytes ?? 0;
+    const ref = batch?.current_ref ?? '';
+    const active = running;
+    const wait = THROTTLE_MS - (Date.now() - shownAt);
+    const apply = () => {
+      shownDone = done;
+      shownBytes = bytes;
+      shownName = targetName(ref);
+      shownAt = Date.now();
+    };
+    if (!active || wait <= 0) {
+      apply();
+      return;
+    }
+    const timer = setTimeout(apply, wait);
+    return () => clearTimeout(timer);
+  });
 
   function isWeak(profile?: SpeedProfile) {
     return profile?.class === 'weak' || profile?.class === 'minimal';
@@ -73,6 +119,43 @@
 
   function number(value: number, precision = 1): string {
     return new Intl.NumberFormat(undefined, { maximumFractionDigits: precision }).format(value);
+  }
+
+  function targetName(ref: string): string {
+    if (!ref) return '';
+    if (ref === 'direct') return $t('speed.direct.name');
+    return (
+      snapshot?.catalog.nodes.find((node) => node.ref === ref)?.display || $t('speed.run.node')
+    );
+  }
+
+  function agoText(unit: string, n: number): string {
+    const value = String(n);
+    switch (unit) {
+      case 'minutes':
+        return $t('cfg.nodes.ago_minutes', { n: value });
+      case 'hours':
+        return $t('cfg.nodes.ago_hours', { n: value });
+      case 'days':
+        return $t('cfg.nodes.ago_days', { n: value });
+      default:
+        return $t('cfg.nodes.ago_now');
+    }
+  }
+
+  function lastLabel(): string {
+    const stamps = (snapshot?.results ?? [])
+      .map((result) => Date.parse(result.at))
+      .filter((value) => Number.isFinite(value));
+    if (stamps.length === 0) return '';
+    const ago = agoParts(new Date(Math.max(...stamps)), new Date());
+    return agoText(ago.unit, ago.n);
+  }
+
+  function reasonOf(error: SpeedError): string {
+    if (error.code === 'url_required') return $t('speed.direct.need_url');
+    if (error.code) return $t(speedReasonKey(error.code));
+    return error.message || $t('proxies.rt.reason.unknown');
   }
 
   async function showAddress() {
@@ -91,6 +174,43 @@
       await loadSpeedtest();
     } catch (error) {
       addressError =
+        (error as SpeedError).code === 'invalid_url'
+          ? $t('speed.settings.url_invalid')
+          : $t('speed.settings.save_failed');
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function updateNode(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    saving = true;
+    nodeError = '';
+    try {
+      const { settings } = await saveSpeedSettings({ node_url: input.value });
+      if (input.isConnected) input.value = settings.node_url ?? '';
+      await loadSpeedtest();
+    } catch (error) {
+      nodeError =
+        (error as SpeedError).code === 'invalid_url'
+          ? $t('speed.settings.url_invalid')
+          : $t('speed.settings.save_failed');
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function resetNode() {
+    if (saving) return;
+    saving = true;
+    nodeError = '';
+    try {
+      const { settings } = await saveSpeedSettings({ node_url: '' });
+      const input = document.getElementById(nodeId) as HTMLInputElement | null;
+      if (input) input.value = settings.node_url ?? '';
+      await loadSpeedtest();
+    } catch (error) {
+      nodeError =
         (error as SpeedError).code === 'invalid_url'
           ? $t('speed.settings.url_invalid')
           : $t('speed.settings.save_failed');
@@ -119,43 +239,92 @@
     });
   }
 
-  async function runDirect() {
-    if (!snapshot || running || otherBusy || starting || saving) return;
-    if (!directAllowed || addressError) {
+  function focusCancel() {
+    document.querySelector<HTMLElement>('[data-testid="speed-cancel"]')?.focus();
+  }
+
+  function focusTrigger(trigger = launchTrigger) {
+    if (trigger.startsWith('node:')) {
+      const ref = trigger.slice(5);
+      try {
+        const row = document.querySelector<HTMLElement>(`[data-speed-row="${CSS.escape(ref)}"]`);
+        row?.querySelector<HTMLElement>('[data-speed-measure]')?.focus();
+      } catch {
+        document.querySelector<HTMLElement>('[data-testid="speed-scope-run"]')?.focus();
+      }
+      return;
+    }
+    if (trigger === 'scope') {
+      document.querySelector<HTMLElement>('[data-testid="speed-scope-run"]')?.focus();
+      return;
+    }
+    document.querySelector<HTMLElement>('[data-testid="speed-direct-run"]')?.focus();
+  }
+
+  async function launch(request: SpeedLaunch, trigger: string) {
+    if (!snapshot || running || otherBusy || confirming || requesting || saving) return;
+    if (request.scope === 'direct' && (!directAllowed || addressError)) {
       void showAddress();
       return;
     }
-    starting = true;
+    launchTrigger = trigger;
+    pendingKind = trigger;
     startError = undefined;
+    confirming = true;
     try {
       let confirmed: true | undefined;
       if (weak) {
         if (!(await confirm(snapshot.profile))) return;
         confirmed = true;
       }
-      const started = await startDirect(confirmed).catch(async (error: SpeedError) => {
-        if (confirmed || error.code !== 'confirmation_required' || !error.data) throw error;
-        if (!(await confirm(error.data))) return;
-        return startDirect(true);
-      });
-      if (started) await loadSpeedtest();
+      confirming = false;
+      requesting = true;
+      const started = await startSpeed({ ...request, confirmed }).catch(
+        async (error: SpeedError) => {
+          if (confirmed || error.code !== 'confirmation_required' || !error.data) throw error;
+          requesting = false;
+          confirming = true;
+          if (!(await confirm(error.data))) return;
+          confirming = false;
+          requesting = true;
+          return startSpeed({ ...request, confirmed: true });
+        }
+      );
+      if (!started) return;
+      if (started.joined) joinedId = started.batch_id;
+      else {
+        ownBatch = started.batch_id;
+        joinedId = '';
+      }
+      await loadSpeedtest();
+      if (started.batch?.state === 'running') {
+        await tick();
+        focusCancel();
+      }
     } catch (error) {
       startError = error as SpeedError;
       await loadSpeedtest();
     } finally {
-      starting = false;
+      confirming = false;
+      requesting = false;
+      pendingKind = '';
     }
   }
 
   async function cancel() {
     if (!snapshot?.batch || cancelling) return;
+    const scope = snapshot.batch.scope;
+    const ref = snapshot.batch.current_ref ?? '';
+    const trigger =
+      launchTrigger ||
+      (scope === 'node' && ref ? `node:${ref}` : scope === 'direct' ? 'direct' : 'scope');
     cancelling = true;
     cancelError = '';
     try {
       await cancelSpeedtest(snapshot.batch.id);
       await loadSpeedtest();
       await tick();
-      document.querySelector<HTMLElement>('[data-testid="speed-direct-run"]')?.focus();
+      focusTrigger(trigger);
     } catch {
       cancelError = $t('speed.cancel_failed');
       await loadSpeedtest();
@@ -166,6 +335,12 @@
 </script>
 
 {#if snapshot}
+  {#if $speedReadError}
+    <div class="alert alert-error" role="alert" data-testid="speed-load-error">
+      {$t('speed.load_error')}
+    </div>
+    <Button class="tap-zone-44" onclick={() => loadSpeedtest()}>{$t('app.retry')}</Button>
+  {/if}
   {#if startError}
     <div class="alert alert-error" role="alert" data-testid="speed-start-error">
       {#if startError.code === 'low_memory' && startError.params}
@@ -173,10 +348,12 @@
           need: startError.params.need_mb,
           free: startError.params.free_mb
         })}
+      {:else if startError.code === 'kernel_op_in_progress'}
+        {$t('cfg.geo.err.kernel_op_in_progress')}
+      {:else if startError.code === 'heavy_busy'}
+        {startError.params?.operation === 'speedtest' ? $t('speed.joined') : $t('speed.busy_ping')}
       {:else}
-        {$t('speed.start_failed', {
-          reason: startError.message || $t('proxies.rt.reason.unknown')
-        })}
+        {$t('speed.start_failed', { reason: reasonOf(startError) })}
       {/if}
     </div>
   {/if}
@@ -186,7 +363,15 @@
   {#if snapshot.recovery_error}
     <div class="alert alert-warning" role="status">{$t('speed.recovery_error')}</div>
   {/if}
-  {#if weak && speed}
+  {#if minimal && speed}
+    <div class="alert alert-warning" data-testid="speed-class-notice" data-class="minimal">
+      <Icon name="warning" size={16} />
+      {$t('speed.class_notice_minimal', {
+        mb: number(speed.bytes / 1048576, 2),
+        sec: speed.seconds
+      })}
+    </div>
+  {:else if weak && speed}
     <div
       class="alert alert-warning"
       data-testid="speed-class-notice"
@@ -195,6 +380,36 @@
       <Icon name="warning" size={16} />
       {$t('speed.class_notice', { mb: number(speed.bytes / 1048576, 2), sec: speed.seconds })}
     </div>
+  {/if}
+  <div
+    id={statusId}
+    role="status"
+    aria-live="polite"
+    data-testid="speed-status"
+    data-state={batch?.state}
+    data-scope={batch?.scope}
+  >
+    {#if running && batch}
+      {#if joined}{$t('speed.joined')}{/if}
+      {#if batch.scope === 'direct'}
+        {$t('speed.progress_direct', { mb: number(shownBytes / 1048576, 2) })}
+      {:else}
+        {$t('speed.progress', { done: shownDone, total: batch.total, name: shownName })}
+      {/if}
+    {:else if otherBusy}
+      {$t('speed.busy_ping')}
+    {:else if batch?.state === 'completed'}
+      {batch.scope === 'direct' ? $t('speed.completed') : $tp('speed.done', batch.done)}
+    {:else if batch?.state === 'cancelled'}
+      {$t('speed.cancelled', { done: batch.done, total: batch.total })}
+    {:else if batch?.state === 'interrupted'}
+      {$t('speed.interrupted')}
+    {:else if batch?.state === 'failed'}
+      {$t('speed.failed')}
+    {/if}
+  </div>
+  {#if lastLabel()}
+    <p class="muted speed-age" data-testid="speed-last">{$t('speed.last', { ago: lastLabel() })}</p>
   {/if}
   <div class="card speed-direct" data-testid="speed-direct">
     <div class="speed-main">
@@ -208,7 +423,7 @@
         </p>
       </div>
       <div class="speed-actions">
-        {#if running}
+        {#if directRunning}
           <Button
             variant="secondary"
             class="tap-zone-44"
@@ -223,17 +438,28 @@
             class="tap-zone-44"
             variant="primary"
             data-testid="speed-direct-run"
-            loading={starting}
-            aria-disabled={!directAllowed || !!addressError || otherBusy || saving
+            loading={requesting && pendingKind === 'direct'}
+            aria-disabled={!directAllowed ||
+            !!addressError ||
+            otherBusy ||
+            scopeRunning ||
+            confirming ||
+            saving
               ? 'true'
               : undefined}
-            ariaDescribedby={otherBusy ? statusId : addressError ? `${addressId}-error` : hintId}
+            ariaDescribedby={otherBusy || scopeRunning
+              ? statusId
+              : addressError
+                ? `${addressId}-error`
+                : hintId}
             title={otherBusy
               ? $t('speed.busy_ping')
-              : !directAllowed
-                ? $t('speed.direct.need_url')
-                : undefined}
-            onclick={runDirect}
+              : scopeRunning
+                ? $t('speed.busy.status')
+                : !directAllowed
+                  ? $t('speed.direct.need_url')
+                  : undefined}
+            onclick={() => launch({ scope: 'direct' }, 'direct')}
           >
             {$t('speed.direct.run')}
           </Button>
@@ -255,20 +481,6 @@
         {$t('speed.direct.limits', { mb: number(speed.bytes / 1048576, 2), sec: speed.seconds })}
       </p>
     {/if}
-    {#if otherBusy}<p id={statusId} class="muted">{$t('speed.busy_ping')}</p>{/if}
-    <div role="status" aria-live="polite" data-testid="speed-status" data-state={batch?.state}>
-      {#if running && batch}
-        {$t('speed.progress_direct', { mb: number(batch.actual_bytes / 1048576, 2) })}
-      {:else if batch?.state === 'completed'}
-        {$t('speed.completed')}
-      {:else if batch?.state === 'cancelled'}
-        {$t('speed.cancelled', { done: batch.done, total: batch.total })}
-      {:else if batch?.state === 'interrupted'}
-        {$t('speed.interrupted')}
-      {:else if batch?.state === 'failed'}
-        {$t('speed.failed')}
-      {/if}
-    </div>
     {#if recent && !running}
       <dl class="speed-metrics" data-testid="speed-direct-result">
         <div>
@@ -298,21 +510,66 @@
       {#if recent.cpu_bound}<p class="muted">{$t('speed.cpu_bound.hint')}</p>{/if}
     {/if}
   </div>
-  <SpeedRanking {groups} {clock} {selecting} {onSelect} {isLocked} {focusNode} {focusGroup} />
+  <SpeedRanking
+    {groups}
+    {clock}
+    {selecting}
+    {onSelect}
+    {isLocked}
+    {focusNode}
+    {focusGroup}
+    {confirming}
+    {requesting}
+    {pendingKind}
+    onMeasureNode={(ref) => launch({ scope: 'node', node: ref }, `node:${ref}`)}
+    onMeasureScope={(request) => launch(request, 'scope')}
+    onCancel={cancel}
+    {cancelling}
+  />
   <div class="card speed-settings">
-    <Button
-      variant="ghost"
-      class="tap-zone-44"
-      data-testid="speed-settings-toggle"
-      aria-expanded={optionsOpen}
-      onclick={() => {
-        optionsOpen = !optionsOpen;
-        if (!optionsOpen) addressError = '';
-      }}
-    >
-      {$t('speed.settings.title')}
-    </Button>
+    <div class="speed-actions">
+      <Button
+        variant="ghost"
+        class="tap-zone-44"
+        data-testid="speed-settings-toggle"
+        aria-expanded={optionsOpen}
+        onclick={() => {
+          optionsOpen = !optionsOpen;
+          if (!optionsOpen) {
+            addressError = '';
+            nodeError = '';
+          }
+        }}
+      >
+        {$t('speed.settings.title')}
+      </Button>
+    </div>
     {#if optionsOpen}
+      <Input
+        id={nodeId}
+        testid="speed-node-url"
+        type="url"
+        label={$t('speed.settings.url')}
+        hint={$t('speed.settings.url_hint')}
+        value={snapshot.settings.node_url ?? ''}
+        error={nodeError}
+        readonly={saving}
+        onchange={updateNode}
+        mono
+        autocomplete="off"
+        spellcheck={false}
+      />
+      <div class="speed-actions">
+        <Button
+          variant="ghost"
+          class="tap-zone-44"
+          testid="speed-node-reset"
+          disabled={saving}
+          onclick={resetNode}
+        >
+          {$t('speed.settings.url_reset')}
+        </Button>
+      </div>
       <Input
         id={addressId}
         testid="speed-direct-url"
@@ -333,8 +590,10 @@
     <p class="muted" data-testid="speed-nodes-unverified">{$t(`speed.reason.${unavailable}`)}</p>
   {/if}
 {:else if $speedReadError}
-  <div class="alert alert-error" role="alert">{$t('speed.load_error')}</div>
-  <Button onclick={loadSpeedtest}>{$t('app.retry')}</Button>
+  <div class="alert alert-error" role="alert" data-testid="speed-load-error">
+    {$t('speed.load_error')}
+  </div>
+  <Button class="tap-zone-44" onclick={() => loadSpeedtest()}>{$t('app.retry')}</Button>
 {:else}
   <Skeleton type="card" height="120px" />
 {/if}
@@ -352,11 +611,14 @@
     justify-content: space-between;
     gap: var(--spacing-3);
   }
-  .speed-main p {
+  .speed-main p,
+  .speed-estimate,
+  .speed-age {
     margin: 0;
   }
-  .speed-estimate {
-    margin: 0;
+  .speed-age {
+    color: var(--fg-dim);
+    font-size: var(--font-size-xs);
   }
   [role='status']:empty {
     position: absolute;
@@ -380,5 +642,17 @@
   .speed-metrics dd {
     margin: 0;
     font-variant-numeric: tabular-nums;
+  }
+
+  @media (max-width: 768px) {
+    .speed-direct,
+    .speed-settings,
+    .speed-actions {
+      --input-h: 44px;
+      --btn-h: 44px;
+    }
+    .speed-actions :global(button) {
+      flex: 1 1 auto;
+    }
   }
 </style>
