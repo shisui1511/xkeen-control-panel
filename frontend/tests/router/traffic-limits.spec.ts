@@ -335,6 +335,9 @@ test('traffic-limits: меню, вкладки и прежние адреса', 
   });
   await expect(page.getByTestId('traffic-tab-stats')).toHaveAttribute('aria-selected', 'false');
   await limitsReady(page);
+  await expect(page.getByTestId('traffic-limits-measure-note')).toHaveText(
+    say('speed.limits_note', true)
+  );
 
   // Неизвестное значение tab — «Статистика»
   await openTraffic(page, '#/traffic?tab=bogus');
@@ -382,6 +385,9 @@ test(
       await page.getByTestId('traffic-limit-add').click();
       const modal = page.getByTestId('traffic-limit-modal');
       await expect(modal).toBeVisible({ timeout: T.action });
+      await expect(modal.getByTestId('traffic-limit-measure-note')).toHaveText(
+        say('speed.limits_note', true)
+      );
       const action = page.getByTestId('traffic-limit-field-action');
       expect(
         await action

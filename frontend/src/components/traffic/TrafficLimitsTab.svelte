@@ -279,7 +279,12 @@
 
 <div class="limits-tab" data-testid="traffic-limits">
   <div class="limits-head">
-    <p class="limits-desc">{$t('traffic.limits.header_desc')}</p>
+    <div class="limits-copy">
+      <p class="limits-desc">{$t('traffic.limits.header_desc')}</p>
+      <p class="limits-measure" data-testid="traffic-limits-measure-note">
+        {$t('speed.limits_note')}
+      </p>
+    </div>
     <Button
       variant="primary"
       class="tap-zone-44"
@@ -543,12 +548,27 @@
     gap: var(--spacing-3);
   }
 
+  .limits-copy {
+    display: flex;
+    flex: 1 1 240px;
+    flex-direction: column;
+    gap: var(--spacing-1);
+    min-width: 0;
+  }
+
   .limits-desc {
     margin: 0;
-    flex: 1 1 240px;
     color: var(--fg-secondary);
     font-size: var(--font-size-xs);
     font-weight: 600;
+    line-height: 1.4;
+  }
+
+  .limits-measure {
+    margin: 0;
+    color: var(--fg-dim);
+    font-size: var(--font-size-xs);
+    font-weight: 400;
     line-height: 1.4;
   }
 
