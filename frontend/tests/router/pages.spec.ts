@@ -34,6 +34,28 @@ const VIEWPORTS = [
 // У каждой страницы есть общий заголовок страницы
 const HEADING = '.main-content .page-header h1';
 
+test('page:settings router-class actual device', async ({ page }) => {
+  const response = await page.request.get('/api/system/stats');
+  expect(response.ok()).toBe(true);
+  const { router_profile: profile, router_model: model, platform } = await response.json();
+  expect(profile?.class).toMatch(/^(strong|medium|weak|minimal)$/);
+
+  await page.goto('/#/settings?tab=about');
+  const row = page.getByTestId('router-class-row');
+  await expect(row.getByTestId('router-class-badge')).toHaveAttribute('data-class', profile.class);
+  const detail = row.getByTestId('router-class-detail');
+  await expect(detail).toContainText(profile.arch);
+  await expect(detail).toContainText(String(profile.cpus));
+  await expect(detail).toContainText(String(profile.mem_total_mb));
+  await expect(row.getByTestId('router-class-desc')).not.toBeEmpty();
+  await expect(page.getByTestId('router-class-model')).toHaveText(model);
+  await expect(page.getByTestId('router-class-platform')).toHaveText(platform);
+
+  await page.goto('/#/');
+  await expect(page.locator(HEADING)).toBeVisible();
+  await expect(page.getByTestId('router-class-row')).toHaveCount(0);
+});
+
 // Вкладка раздела «Конфигурация» загружена: адрес цели, вкладка видна, скелетона нет
 function configTabReady(hash: string, testId: string): (page: Page) => Promise<void> {
   return async (page) => {
