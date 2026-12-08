@@ -436,6 +436,7 @@ export function attachProxiesLive(): () => void {
   const offs = [
     onLayerEvent('proxies', (data) => {
       const kind = eventKind(data);
+      if (kind === 'speedtest') return;
       if (kind === 'select' || kind === 'structure') viewSoon();
       else if (kind === 'ping' || kind === 'batch' || kind === 'heavy') resultsSoon();
       else {

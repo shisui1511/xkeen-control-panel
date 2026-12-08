@@ -1682,6 +1682,11 @@ test(
         expect(await readProfile(page, NOSOCK_NONE), 'активация не правит профиль').toBe(noneBytes);
         let guard = attachConsoleGuard(page);
         await expectNoSocketHint(page, '#/proxies');
+        await page.getByTestId('proxies-tab-speedtest').click();
+        await expect(page.getByTestId('speed-direct')).toBeVisible({ timeout: T.page });
+        await expect(page.getByTestId('speed-nodes-unverified')).toHaveText(
+          /Активный маршрут для замера через узел не подтверждён|The active route for a node test is not verified/
+        );
         await guard.assertClean();
 
         // Только TCP: Mihomo слушает порт, панель к нему не подключается

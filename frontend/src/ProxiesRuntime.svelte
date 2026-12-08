@@ -11,6 +11,7 @@
   import { motion } from './lib/motion.svelte';
   import PageHeader from './PageHeader.svelte';
   import Skeleton from './components/Skeleton.svelte';
+  import Tabs from './components/Tabs.svelte';
   import EmptyState from './components/EmptyState.svelte';
   import LatencyHistoryPopover from './components/LatencyHistoryPopover.svelte';
   import ClientExitIpBadge from './components/network/ClientExitIpBadge.svelte';
@@ -584,10 +585,27 @@
   }
 
   let pendingGroup = $state('');
+  let activeTab = $state('groups');
+  let speedOpened = $state(false);
+  const tabs = $derived([
+    {
+      value: 'groups',
+      label: $t('proxies.rt.tabs.groups'),
+      id: 'proxies-tab-groups',
+      testId: 'proxies-tab-groups',
+      controls: 'proxies-groups-panel'
+    },
+    {
+      value: 'speedtest',
+      label: $t('proxies.rt.tabs.speedtest'),
+      id: 'proxies-tab-speedtest',
+      testId: 'proxies-tab-speedtest',
+      controls: 'speedtest-panel'
+    }
+  ]);
 
-  function groupFromHash(): string {
-    const q = window.location.hash.split('?')[1] ?? '';
-    return new URLSearchParams(q).get('group') ?? '';
+  function changeTab(tab: string) {
+    window.location.hash = tab === 'speedtest' ? '#/proxies?tab=speedtest' : '#/proxies';
   }
 
   // Группа из адреса раскрывается, как только загружен вид
@@ -681,8 +699,13 @@
     void reload();
     const detach = attachProxiesLive();
     const onHash = () => {
-      const id = groupFromHash();
-      if (id !== '') pendingGroup = id;
+      const [route, query] = window.location.hash.split('?');
+      if (route !== '#/proxies') return;
+      const params = new URLSearchParams(query);
+      activeTab = params.get('tab') === 'speedtest' ? 'speedtest' : 'groups';
+      if (activeTab === 'speedtest') speedOpened = true;
+      pendingGroup = activeTab === 'groups' ? (params.get('group') ?? '') : '';
+      if (activeTab === 'speedtest') popover = null;
     };
     onHash();
     window.addEventListener('hashchange', onHash);
@@ -735,12 +758,7 @@
 {/snippet}
 
 <div data-testid="proxies-layer-page">
-  {#if noSocket}
-    <div class="container">
-      <PageHeader title={$t('proxies.title')} subtitle={$t('proxies.subtitle')} />
-      <ProxyRuntimeNotice viewState="no_socket" />
-    </div>
-  {:else if view?.state === 'user_profile'}
+  {#if view?.state === 'user_profile' && !noSocket}
     <!-- D-02: свой профиль Mihomo — прежняя страница Clash API запущенного профиля:
          выбор сразу через API, State.Live не пишется -->
     {#await import('./Proxies.svelte')}
@@ -762,93 +780,134 @@
   {:else}
     <div class="container">
       <PageHeader title={$t('proxies.title')} subtitle={$t('proxies.subtitle')}>
-        <ClientExitIpBadge />
+        {#if !noSocket}<ClientExitIpBadge />{/if}
         {#if showModeSwitch}
           <MihomoModeSwitch onchanged={() => void loadRuntime()} />
         {/if}
-        <ProxyFilterBar
-          bind:filterQuery
-          bind:viewMode
-          showViewMode={false}
-          loading={refreshing}
-          onExpandAll={() => shownGroups.forEach((g) => expanded.add(g.id))}
-          onCollapseAll={() => expanded.clear()}
-          onRefresh={() => void reload()}
-        />
+        {#if activeTab === 'groups' && !noSocket}
+          <ProxyFilterBar
+            bind:filterQuery
+            bind:viewMode
+            showViewMode={false}
+            loading={refreshing}
+            onExpandAll={() => shownGroups.forEach((g) => expanded.add(g.id))}
+            onCollapseAll={() => expanded.clear()}
+            onRefresh={() => void reload()}
+          />
+        {/if}
       </PageHeader>
 
-      <div class="pr-body">
-        {#if !view && loadError !== ''}
-          <EmptyState
-            title={$t('cfg.load_error_title')}
-            description={$t('cfg.load_error_body')}
-            ctaText={$t('cfg.load_error_retry')}
-            oncta={() => void reload()}
-          />
-        {:else if !view}
-          <div class="pr-stack" aria-busy="true">
-            <Skeleton type="card" height="120px" />
-            <Skeleton type="card" height="120px" />
-          </div>
-        {:else}
-          {#if view.state === 'stopped' || view.state === 'user_managed' || batch?.fallback_reason}
-            <div class="pr-notices">
-              <ProxyRuntimeNotice
-                viewState={view.state}
-                fallbackReason={batch?.fallback_reason ?? ''}
-                onstarted={() => void loadRuntime()}
+      <div class="pr-body" data-testid="proxies-runtime-tabs">
+        <Tabs
+          items={tabs}
+          value={activeTab}
+          ariaLabel={$t('proxies.rt.tabs.aria')}
+          onchange={changeTab}
+        />
+        <div
+          id="proxies-groups-panel"
+          role="tabpanel"
+          aria-labelledby="proxies-tab-groups"
+          hidden={activeTab !== 'groups'}
+        >
+          <div class="pr-body">
+            {#if noSocket}
+              <ProxyRuntimeNotice viewState="no_socket" />
+            {:else if !view && loadError !== ''}
+              <EmptyState
+                title={$t('cfg.load_error_title')}
+                description={$t('cfg.load_error_body')}
+                ctaText={$t('cfg.load_error_retry')}
+                oncta={() => void reload()}
               />
-            </div>
-          {/if}
+            {:else if !view}
+              <div class="pr-stack" aria-busy="true">
+                <Skeleton type="card" height="120px" />
+                <Skeleton type="card" height="120px" />
+              </div>
+            {:else}
+              {#if view.state === 'stopped' || view.state === 'user_managed' || batch?.fallback_reason}
+                <div class="pr-notices">
+                  <ProxyRuntimeNotice
+                    viewState={view.state}
+                    fallbackReason={batch?.fallback_reason ?? ''}
+                    onstarted={() => void loadRuntime()}
+                  />
+                </div>
+              {/if}
 
-          {#if showEmpty}
-            <EmptyState
-              title={$t('proxies.rt.empty.title')}
-              description={$t('proxies.rt.empty.body')}
-              ctaText={$t('proxies.rt.empty.cta')}
-              ctaVariant="secondary"
-              oncta={() => (window.location.hash = '#/config/groups')}
-            />
-          {:else}
-            <ObservatoryPanel
-              stats={observatoryStats}
-              activeFilter={obsFilter}
-              onFilterChange={(f) => (obsFilter = f)}
-            />
-
-            <ProxyPingBar
-              {batch}
-              {lastAt}
-              {joined}
-              weakClass={weakPingClass}
-              {speedBusy}
-              {memoryError}
-              errorReason={pingErrorReason}
-              restarting={$runtimeRestarting}
-              kernel={kernelLabel(kernel)}
-              onpingall={() => void runPing('all')}
-              oncancel={stopPing}
-            />
-
-            <div class="pr-stack">
-              {#each shownGroups as g (g.id)}
-                <ProxyGroupCard
-                  group={g}
-                  role="core"
-                  panel={panelOf(g, view)}
-                  isCollapsed={!expanded.has(g.id)}
-                  onToggleCollapse={toggleCollapse}
-                  groupFilter={groupFilters.get(g.id) ?? 'all'}
-                  onSetGroupFilter={(id, f) => groupFilters.set(id, f)}
-                  renderLimit={renderLimits.get(g.id) ?? RENDER_STEP}
-                  onIncreaseRenderLimit={(id) =>
-                    renderLimits.set(id, (renderLimits.get(id) ?? RENDER_STEP) + RENDER_STEP)}
-                  bind:cardEl={cardEls[g.id]}
+              {#if showEmpty}
+                <EmptyState
+                  title={$t('proxies.rt.empty.title')}
+                  description={$t('proxies.rt.empty.body')}
+                  ctaText={$t('proxies.rt.empty.cta')}
+                  ctaVariant="secondary"
+                  oncta={() => (window.location.hash = '#/config/groups')}
                 />
-              {/each}
-            </div>
+              {:else}
+                <ObservatoryPanel
+                  stats={observatoryStats}
+                  activeFilter={obsFilter}
+                  onFilterChange={(f) => (obsFilter = f)}
+                />
+
+                <ProxyPingBar
+                  {batch}
+                  {lastAt}
+                  {joined}
+                  weakClass={weakPingClass}
+                  {speedBusy}
+                  {memoryError}
+                  errorReason={pingErrorReason}
+                  restarting={$runtimeRestarting}
+                  kernel={kernelLabel(kernel)}
+                  onpingall={() => void runPing('all')}
+                  oncancel={stopPing}
+                />
+
+                <div class="pr-stack">
+                  {#each shownGroups as g (g.id)}
+                    <ProxyGroupCard
+                      group={g}
+                      role="core"
+                      panel={panelOf(g, view)}
+                      isCollapsed={!expanded.has(g.id)}
+                      onToggleCollapse={toggleCollapse}
+                      groupFilter={groupFilters.get(g.id) ?? 'all'}
+                      onSetGroupFilter={(id, f) => groupFilters.set(id, f)}
+                      renderLimit={renderLimits.get(g.id) ?? RENDER_STEP}
+                      onIncreaseRenderLimit={(id) =>
+                        renderLimits.set(id, (renderLimits.get(id) ?? RENDER_STEP) + RENDER_STEP)}
+                      bind:cardEl={cardEls[g.id]}
+                    />
+                  {/each}
+                </div>
+              {/if}
+            {/if}
+          </div>
+        </div>
+        <div
+          id="speedtest-panel"
+          data-testid="speedtest-panel"
+          role="tabpanel"
+          aria-labelledby="proxies-tab-speedtest"
+          hidden={activeTab !== 'speedtest'}
+        >
+          {#if speedOpened}
+            {#await import('./components/proxies/SpeedTestTab.svelte')}
+              <Skeleton type="card" height="120px" />
+            {:then { default: SpeedTestTab }}
+              <SpeedTestTab kernelStopped={view?.state === 'stopped'} {noSocket} />
+            {:catch}
+              <EmptyState
+                title={$t('app.chunk_load_failed')}
+                description=""
+                ctaText={$t('app.retry')}
+                oncta={() => window.location.reload()}
+              />
+            {/await}
           {/if}
-        {/if}
+        </div>
       </div>
     </div>
   {/if}

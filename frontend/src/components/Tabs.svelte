@@ -4,6 +4,8 @@
     label: string;
     disabled?: boolean;
     testId?: string;
+    id?: string;
+    controls?: string;
   }
 
   /**
@@ -75,13 +77,37 @@
     value = next;
     onchange?.(next);
   }
+
+  function moveFocus(event: KeyboardEvent, item: TabItem) {
+    const enabled = items.filter((tab) => !tab.disabled);
+    const index = enabled.indexOf(item);
+    const last = enabled.length - 1;
+    let next: TabItem;
+    switch (event.key) {
+      case 'ArrowLeft':
+        next = enabled[index > 0 ? index - 1 : last];
+        break;
+      case 'ArrowRight':
+        next = enabled[index < last ? index + 1 : 0];
+        break;
+      case 'Home':
+        next = enabled[0];
+        break;
+      case 'End':
+        next = enabled[last];
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    if (next.id) document.getElementById(next.id)?.focus();
+    handleClick(next);
+  }
 </script>
 
 {#if items.length > 0}
   <div
-    class="tabs"
-    class:tabs-pill={variant === 'pill'}
-    class:tabs-line={variant !== 'pill'}
+    class={['tabs', variant === 'pill' ? 'tabs-pill' : 'tabs-line']}
     role="tablist"
     aria-label={ariaLabel}
     {@attach slidingIndicator('.tab-btn.active')}
@@ -92,12 +118,15 @@
       <button
         type="button"
         role="tab"
+        id={item.id}
+        aria-controls={item.controls}
         aria-selected={item.value === value}
-        class="tab-btn"
-        class:active={item.value === value}
+        tabindex={item.controls ? (item.value === value ? 0 : -1) : undefined}
+        class={['tab-btn', { active: item.value === value }]}
         disabled={item.disabled}
         data-testid={item.testId}
         onclick={() => handleClick(item)}
+        onkeydown={item.controls ? (event) => moveFocus(event, item) : undefined}
       >
         {item.label}
       </button>

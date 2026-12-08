@@ -21,6 +21,7 @@ export const randomPort = (): number => randomInt(20000, 40000);
 export interface ApiResult {
   status: number;
   data: Record<string, unknown> | null;
+  code?: string;
 }
 
 /** Запрос к API панели из страницы с её сессией и токеном CSRF; тело ответа — конверт data. */
@@ -41,13 +42,15 @@ export async function api(
         body: body === undefined ? undefined : JSON.stringify(body)
       });
       let data: Record<string, unknown> | null = null;
+      let code: string | undefined;
       try {
         const payload = await res.json();
         data = payload && typeof payload === 'object' ? (payload.data ?? payload) : null;
+        if (typeof payload?.code === 'string') code = payload.code;
       } catch {
-        data = null;
+        // У ответа без JSON есть только HTTP-статус.
       }
-      return { status: res.status, data };
+      return { status: res.status, data, code };
     },
     { method, path, body }
   );
