@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -86,11 +87,46 @@ const wsReadDeadline = 30 * time.Second
 // kernelAsleepPollInterval bounds sleep duration before rechecking kernel liveness (D-24).
 const kernelAsleepPollInterval = 15 * time.Second
 
-// mihomoConnMetadata holds metadata about connection protocol and client
+// mihomoConnMetadata holds metadata about connection protocol and client.
+// InboundName заполняется только если в объекте есть ключ inboundName.
+// Учёт доверяет ему лишь после отдельной сверки версии ядра.
 type mihomoConnMetadata struct {
-	Network  string `json:"network"`
-	SourceIP string `json:"sourceIP"`
-	Host     string `json:"host"`
+	Network     string `json:"network"`
+	SourceIP    string `json:"sourceIP"`
+	Host        string `json:"host"`
+	InboundName string `json:"-"`
+	inboundSeen bool
+}
+
+func (m *mihomoConnMetadata) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if v, ok := raw["network"]; ok {
+		if err := json.Unmarshal(v, &m.Network); err != nil {
+			return err
+		}
+	}
+	if v, ok := raw["sourceIP"]; ok {
+		if err := json.Unmarshal(v, &m.SourceIP); err != nil {
+			return err
+		}
+	}
+	if v, ok := raw["host"]; ok {
+		if err := json.Unmarshal(v, &m.Host); err != nil {
+			return err
+		}
+	}
+	v, ok := raw["inboundName"]
+	if !ok || string(v) == "null" {
+		if ok {
+			m.inboundSeen = true
+		}
+		return nil
+	}
+	m.inboundSeen = true
+	return json.Unmarshal(v, &m.InboundName)
 }
 
 // mihomoConn is a single connection entry from the Mihomo /connections stream.
@@ -104,10 +140,27 @@ type mihomoConn struct {
 
 // ConnDelta — прирост байтов одного соединения Mihomo между снимками /connections:
 // Chains — цепочка исходящих соединения как в снимке, Bytes — upload+download.
-// Соединения DIRECT и REJECT тоже входят: их отбрасывает получатель.
+// ConnectionID и Inbound сохраняют личность снимка до источника квоты.
+// Generation и MeasurementIdentity задаёт только зарегистрированное задание;
+// у обычного потока они пустые. Соединения DIRECT и REJECT тоже входят:
+// их отбрасывает получатель.
 type ConnDelta struct {
-	Chains []string
-	Bytes  int64
+	Chains              []string
+	Bytes               int64
+	ConnectionID        string
+	Inbound             string
+	Generation          string
+	MeasurementIdentity string
+}
+
+// MeasurementBinding — приватная личность одного замера: имя подготовленного
+// слушателя, PID и поколение процесса. Адрес клиента, URL и префикс имени
+// личностью не являются.
+type MeasurementBinding struct {
+	Listener   string
+	PID        int
+	Generation string
+	Start      string
 }
 
 // Состояния потока /connections (StreamState).
@@ -171,6 +224,12 @@ type TrafficQuotaService struct {
 	// вызывается вне s.mu. Защищено s.mu.
 	connDeltaHook func([]ConnDelta)
 
+	// measure — зарегистрированное задание замера. nil — исключения нет.
+	// inboundContract сообщает, сериализует ли установленная версия имя входа.
+	// Обратный вызов не должен брать s.mu.
+	measure         *MeasurementBinding
+	inboundContract func() bool
+
 	// wsLinks — состояние потоков WS по метке ("connections", "traffic").
 	wsLinksMu sync.Mutex
 	wsLinks   map[string]*wsLinkState
@@ -204,6 +263,66 @@ func (s *TrafficQuotaService) SetConnDeltaHook(fn func([]ConnDelta)) {
 	s.mu.Lock()
 	s.connDeltaHook = fn
 	s.mu.Unlock()
+}
+
+// SetInboundContract задаёт сверку версии: true — ключ inboundName в снимке
+// можно читать. nil и false оставляют имя входа пустым, и поток учитывается
+// по прежним правилам. Обратный вызов не должен брать замок службы.
+func (s *TrafficQuotaService) SetInboundContract(fn func() bool) {
+	s.mu.Lock()
+	s.inboundContract = fn
+	s.mu.Unlock()
+}
+
+// RegisterMeasurement запоминает личность задания. Неполный набор полей не
+// записывается и прежнюю личность не стирает.
+func (s *TrafficQuotaService) RegisterMeasurement(b MeasurementBinding) {
+	if b.Listener == "" || b.PID <= 0 || b.Generation == "" || b.Start == "" {
+		return
+	}
+	s.mu.Lock()
+	s.measure = &b
+	s.mu.Unlock()
+}
+
+// ClearMeasurement снимает задание этого поколения. Пустое поколение снимает
+// любое: так перезапуск панели и смена процесса не оставляют исключение по
+// одному имени входа.
+func (s *TrafficQuotaService) ClearMeasurement(generation string) {
+	s.mu.Lock()
+	if s.measure != nil && (generation == "" || s.measure.Generation == generation) {
+		s.measure = nil
+	}
+	s.mu.Unlock()
+}
+
+func (s *TrafficQuotaService) inboundTrustedLocked() bool {
+	if s.inboundContract == nil {
+		return false
+	}
+	return s.inboundContract()
+}
+
+// processStartToken — поле starttime из /proc/<pid>/stat. Пусто, если процесс
+// уже не тот. Совпадение с личностью задания не даёт исключать поток после
+// перезапуска процесса.
+func processStartToken(pid int) string {
+	if pid <= 0 {
+		return ""
+	}
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return ""
+	}
+	end := strings.LastIndexByte(string(data), ')')
+	if end < 0 || end+1 >= len(data) {
+		return ""
+	}
+	fields := strings.Fields(string(data[end+1:]))
+	if len(fields) < 20 {
+		return ""
+	}
+	return fields[19]
 }
 
 // StreamState сообщает состояние потока /connections: no_socket — у профиля Mihomo
@@ -718,6 +837,17 @@ func (s *TrafficQuotaService) processConnSnapshot(connections []mihomoConn) {
 	// конечный исходящий и привязку к группам решает она (D-02).
 	var deltas []ConnDelta
 	hook := s.connDeltaHook
+	trusted := false
+	var bound *MeasurementBinding
+	if s.measure != nil && s.inboundTrustedLocked() && processStartToken(s.measure.PID) == s.measure.Start {
+		copy := *s.measure
+		bound = &copy
+		trusted = true
+	} else if s.measure != nil && s.inboundTrustedLocked() {
+		// PID или время старта процесса сменились: исключение снимается до нового
+		// задания. Уже накопленная обычная статистика не обнуляется.
+		s.measure = nil
+	}
 
 	for _, conn := range connections {
 		activeIDs[conn.ID] = true
@@ -743,8 +873,22 @@ func (s *TrafficQuotaService) processConnSnapshot(connections []mihomoConn) {
 		}
 		s.connectionTracker.Store(conn.ID, connStats{Upload: conn.Upload, Download: conn.Download})
 
+		inbound := ""
+		if trusted && conn.Metadata.inboundSeen {
+			inbound = conn.Metadata.InboundName
+		}
+		// Только точное имя подготовленного слушателя. Префикс, адрес клиента и
+		// URL заданием не являются. Такой поток не входит ни в статистику прокси,
+		// ни в дельты квоты.
+		if bound != nil && inbound != "" && inbound == bound.Listener {
+			continue
+		}
+
 		if hook != nil && deltaUp+deltaDown > 0 && len(conn.Chains) > 0 {
-			deltas = append(deltas, ConnDelta{Chains: conn.Chains, Bytes: deltaUp + deltaDown})
+			deltas = append(deltas, ConnDelta{
+				Chains: conn.Chains, Bytes: deltaUp + deltaDown,
+				ConnectionID: conn.ID, Inbound: inbound,
+			})
 		}
 
 		// Учёт по прокси (proxyStats) пропускает DIRECT и REJECT, как прежде.

@@ -164,9 +164,15 @@ type Service struct {
 	// нет, версия ядра ещё не подтверждена. speedMu защищает файл состояния и
 	// причину отказа; speedOwner — владелец этого процесса панели.
 	speedXrayFixture atomic.Bool
-	speedMu          sync.Mutex
-	speedOwner       string
-	speedRefusal     string
+	// speedMihomoFixture — такая же закрытая подготовка слушателя Mihomo.
+	// Обычный выпуск выключен, пока отдельная проверка не докажет контракт.
+	speedMihomoFixture  atomic.Bool
+	speedMu             sync.Mutex
+	speedOwner          string
+	speedRefusal        string
+	speedMihomoRefusal  string
+	speedMihomoRegister func(services.MeasurementBinding)
+	speedMihomoClear    func(string)
 }
 
 // New создаёт сервис. Слой, сервис источников и источник «установленных ядер»
@@ -243,6 +249,7 @@ func (s *Service) Stop() {
 		// Секреты пути замера живут только вместе со службой. Объекты уже
 		// запущенного ядра здесь не снимаются: их убирает следующий штатный Apply.
 		s.deleteSpeedXrayState()
+		s.deleteSpeedMihomoState()
 		s.lmu.Lock()
 		s.stopped = true
 		s.lmu.Unlock()

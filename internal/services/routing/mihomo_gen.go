@@ -134,6 +134,8 @@ type mihomoBuild struct {
 	// которую их ведут строки IN-NAME первыми. Пусто или nil — строк нет.
 	forceNames []string
 	forceGroup *Group
+	// speed — слушатель замера. nil — обычный профиль, без отдельного входа.
+	speed *speedMihomoEmit
 
 	byID      map[string]*Group
 	nodeByRef map[string]sources.CatalogNode
@@ -829,6 +831,9 @@ func (b *mihomoBuild) profile() ([]byte, error) {
 			root.Content = append(root.Content, sec.Content...)
 		}
 	}
+	if b.speed != nil && b.speed.ready() {
+		attachSpeedMihomoListener(root, *b.speed)
+	}
 	doc := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{root}}
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
@@ -876,12 +881,21 @@ func (s *Service) generateMihomo(in configlayer.Input, installed configlayer.Ins
 	if g, ok := forceProxyTarget(in, groups.Items, configlayer.KernelMihomo); ok && len(forceNames) > 0 {
 		forceGroup = &g
 	}
+	// Подготовка замера не меняет обычный профиль: флаг выключен, слушатель
+	// не пишется. Отказ подготовки не валит «Применить».
+	var speedEmit speedMihomoEmit
+	if s.speedMihomoAllowed() {
+		speedEmit = s.syncSpeedMihomo(groups.Items, cat.Mihomo, liveSelection(in.Live), cores.MihomoListenerNames(in.Sections))
+	}
 	b := newMihomoBuild(mihomoBuild{
 		groups: groups.Items, rules: rules, probe: probe, catalog: cat.Mihomo,
 		ports: in.Routing.Mihomo, groupsOK: s.mihomoGroupsAvailable(),
 		sections: in.Sections, live: in.Live, tail: readHiddenTail(in.Live),
 		forceNames: forceNames, forceGroup: forceGroup,
 	})
+	if speedEmit.ready() {
+		b.speed = &speedEmit
+	}
 	if err := b.collectLists(s.d.Lists); err != nil {
 		return nil, err
 	}
