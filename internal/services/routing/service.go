@@ -75,7 +75,8 @@ type Deps struct {
 	XrayBalancer func(ctx context.Context, tag string) (target string, known bool, err error)
 	// InRestart подключает main.go; nil — перезапуск не известен.
 	InRestart func() bool
-	// Probe подключает main.go к общему раннеру; nil — прежняя проверка узлов.
+	// Probe подключает main.go к общему раннеру. Пустая функция оставляет прежнюю
+	// проверку узлов. Результат nil от подключённой функции откладывает repick.
 	Probe func(ctx context.Context, req proxyping.Request) map[string]proxyping.PingResult
 	// XrayAPIPort — порт API Xray из настроек панели: блок api панели слушает
 	// 127.0.0.1:<порт>. nil или значение не больше нуля — 10085.

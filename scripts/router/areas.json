@@ -748,6 +748,7 @@
         "go:TestRouterRoutingAPIFlow",
         "go:TestRouterRoutingPresetsAndLists",
         "go:TestRouterRoutingProviderTargeted",
+        "go:TestRouterHeavyAdmission",
         "go:TestRouterRoutingSelectLive",
         "go:TestRouterRoutingSelectScale",
         "go:TestRouterRoutingView",

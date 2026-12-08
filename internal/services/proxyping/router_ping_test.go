@@ -26,6 +26,7 @@ import (
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/routerprofile"
 )
 
 // Новый механизм: изолированный Xray и реальные loopback-туннели на устройстве.
@@ -124,6 +125,57 @@ func TestRouterPingTempXray(t *testing.T) {
 			t.Fatal("ready_result_lost")
 		}
 		pingGone(t, pid, dir)
+	})
+
+	t.Run("profile_admission", func(t *testing.T) {
+		profile := routerprofile.New()
+		guard := routerprofile.NewGuard(nil)
+		r, _ := pingRunner(t, func(d *Deps) {
+			d.Profile, d.Guard, d.Limits = profile.Snapshot, guard, nil
+		})
+		hung := pingSOCKS(t, true)
+		req := Request{
+			Scope: ScopeAll, Kernel: "xray", Method: MethodXray,
+			Targets: pingTargets(hung.port, 1), URL: pingHTTP(t, 0),
+		}
+		actual := profile.Snapshot()
+		if !actual.MemoryKnown {
+			t.Fatal("недостаточно данных о реальной памяти роутера")
+		}
+		start, err := r.Launch(req)
+		if actual.Class == routerprofile.Weak || actual.Class == routerprofile.Minimal {
+			var confirmation *ConfirmationError
+			if !errors.As(err, &confirmation) || confirmation.Profile.Class != actual.Class {
+				t.Fatal("нет подтверждения для фактического класса")
+			}
+			req.Confirmed = true
+			start, err = r.Launch(req)
+		}
+		if err != nil {
+			t.Fatalf("запуск пинга: %v", err)
+		}
+		t.Cleanup(func() { _, _ = r.Cancel() })
+		pid, dir := pingWaitProcess(t, r.d.TmpRoot)
+		snapshot := r.Snapshot()
+		if snapshot.Profile.Class != actual.Class || snapshot.Profile.Limits != actual.Limits ||
+			snapshot.Heavy != (routerprofile.Operation{Kind: routerprofile.OperationPing, ID: start.BatchID}) {
+			t.Fatal("снимок не отражает фактический профиль и активный допуск")
+		}
+		req.Confirmed = false
+		if joined, err := r.Launch(req); err != nil || !joined.Joined || joined.BatchID != start.BatchID {
+			t.Fatal("повторный запрос не присоединился")
+		}
+		if results := r.Probe(context.Background(), req); results != nil {
+			t.Fatal("повторный выбор обошёл занятый допуск")
+		}
+		if batch, err := r.Cancel(); err != nil || batch.State != StateCancelled || guard.Snapshot().Kind != "" {
+			t.Fatal("отмена не освободила допуск")
+		}
+		pingGone(t, pid, dir)
+
+		t.Run("low_memory", func(t *testing.T) {
+			rtPingLowMemory(t, r, req, actual.Limits)
+		})
 	})
 
 	t.Run("kernel_changed", func(t *testing.T) {
@@ -323,22 +375,13 @@ func TestRouterPingTempXray(t *testing.T) {
 		_, port, _ := net.SplitHostPort(server.Listener.Addr().String())
 		n, _ := strconv.Atoi(port)
 		targets := pingTargets(n, 1)
-		for _, reason := range []string{FallbackNoXrayBinary, FallbackLowMemory} {
-			t.Run(reason, func(t *testing.T) {
-				r, _ := pingRunner(t, func(d *Deps) {
-					if reason == FallbackNoXrayBinary {
-						d.XrayBin = func() string { return "/opt/tmp/xcp-ping-absent/xray" }
-					} else {
-						d.Limits = func() Limits { return Limits{2, 64 << 20, 64, "test"} }
-						d.MemAvailable = func() (uint64, bool) { return 1 << 20, true }
-					}
-				})
-				pingLaunch(t, r, targets, server.URL)
-				s := pingWaitBatch(t, r, StateDone, 5*time.Second)
-				if s.Batch.FallbackReason != reason || s.Results[targets[0].Ref].Method != MethodTLS || s.Results[targets[0].Ref].Status != StatusOK {
-					t.Fatalf("fallback: reason=%s method=%s status=%s", s.Batch.FallbackReason, s.Results[targets[0].Ref].Method, s.Results[targets[0].Ref].Status)
-				}
-			})
+		r, _ := pingRunner(t, func(d *Deps) {
+			d.XrayBin = func() string { return "/opt/tmp/xcp-ping-absent/xray" }
+		})
+		pingLaunch(t, r, targets, server.URL)
+		s := pingWaitBatch(t, r, StateDone, 5*time.Second)
+		if s.Batch.FallbackReason != FallbackNoXrayBinary || s.Results[targets[0].Ref].Method != MethodTLS || s.Results[targets[0].Ref].Status != StatusOK {
+			t.Fatalf("fallback: reason=%s method=%s status=%s", s.Batch.FallbackReason, s.Results[targets[0].Ref].Method, s.Results[targets[0].Ref].Status)
 		}
 	})
 
@@ -416,6 +459,50 @@ func TestRouterPingTempXray(t *testing.T) {
 			})
 		}
 	})
+}
+
+func rtPingLowMemory(t *testing.T, r *Runner, req Request, l routerprofile.Limits) {
+	t.Helper()
+	const mib = routerprofile.MiB
+	need := (l.Ping.NeedMiB + l.ReserveMiB) * mib
+	floor := (l.ReserveMiB + 4) * mib
+	// Ограничиваем расход самого теста и оставляем запас сверх профиля.
+	const maxPages = 16
+	for i := 0; ; i++ {
+		free, ok := routerprofile.MemAvailable()
+		if !ok || free < floor+mib {
+			t.Skip("missing evidence: нет безопасного запаса для фактической проверки памяти")
+		}
+		if free < need {
+			break
+		}
+		if i >= maxPages || free-need >= uint64(maxPages-i)*mib {
+			t.Skip("missing evidence: порог допуска недостижим в безопасном бюджете теста")
+		}
+		memory, err := syscall.Mmap(-1, 0, mib, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
+		if err != nil {
+			t.Fatalf("аллокация проверочного буфера: %v", err)
+		}
+		t.Cleanup(func() { _ = syscall.Munmap(memory) })
+		for offset := 0; offset < len(memory); offset += os.Getpagesize() {
+			memory[offset] = 1
+		}
+	}
+	req.Confirmed = true
+	before := r.Snapshot()
+	if _, err := r.Launch(req); err != nil {
+		var low *MemoryError
+		if !errors.As(err, &low) || low.NeedMiB != need/mib || low.FreeMiB >= low.NeedMiB {
+			t.Fatalf("отказ по фактической памяти: %v", err)
+		}
+	} else {
+		_, _ = r.Cancel()
+		t.Fatal("пачка запустилась при нехватке памяти")
+	}
+	after := r.Snapshot()
+	if before.Batch.ID != after.Batch.ID || after.Heavy.Kind != "" {
+		t.Fatal("отказ заменил пачку или оставил занятый допуск")
+	}
 }
 
 func pingRunner(t *testing.T, edit func(*Deps)) (*Runner, *atomic.Value) {

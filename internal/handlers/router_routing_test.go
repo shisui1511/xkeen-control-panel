@@ -29,6 +29,8 @@ import (
 
 	"github.com/shisui1511/xkeen-control-panel/internal/config"
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/proxyping"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/routerprofile"
 )
 
 // Проверка API маршрутизации на настоящей панели устройства: маршруты
@@ -1978,13 +1980,13 @@ func TestRouterRoutingSelectLive(t *testing.T) {
 	// Результаты прежних пачек (в том числе другого ядра) хранятся в раннере;
 	// проверки ниже касаются только записей, появившихся или сменившихся в этой пачке.
 	prior, _ := readResults("proxies/results/prior")["results"].(map[string]any)
-	pingBody := map[string]string{"scope": "group", "group": gid}
+	pingBody := map[string]any{"scope": "group", "group": gid, "confirmed": true}
 	launch := func(path string) map[string]any {
 		// Пачка во время окна перезапуска XKeen (60 с после «Применить» этого теста)
 		// отвечает 409 kernel_restarting: ждём конца окна, любой другой отказ — сразу.
 		restartDeadline := time.Now().Add(75 * time.Second)
 		r := e.call(http.MethodPost, "/api/configlayer/proxies/ping", pingBody)
-		for r.Status == http.StatusConflict && r.Code == "kernel_restarting" && time.Now().Before(restartDeadline) {
+		for r.Status == http.StatusConflict && (r.Code == "kernel_restarting" || r.Code == "kernel_op_in_progress") && time.Now().Before(restartDeadline) {
 			time.Sleep(time.Second)
 			r = e.call(http.MethodPost, "/api/configlayer/proxies/ping", pingBody)
 		}
@@ -2808,5 +2810,93 @@ func TestRouterRoutingProtected(t *testing.T) {
 	// Снятые маршруты — обычный 404 общего обработчика.
 	for _, path := range []string{"/api/smart-proxy/profiles", "/api/traffic/quotas", "/api/traffic/alerts"} {
 		e.rtRtExpect("снятый маршрут "+path, e.call(http.MethodGet, path, nil), http.StatusNotFound, "")
+	}
+}
+
+func TestRouterHeavyAdmission(t *testing.T) {
+	routertest.CoreSpecific(t)
+	e := rtNewSrc(t)
+	e.freshDraft()
+	e.rtRstIdle()
+	e.rtRtPurge()
+
+	const pingPath = "/api/configlayer/proxies/ping"
+	const resultsPath = "/api/configlayer/proxies/results"
+	var owned bool
+	t.Cleanup(func() {
+		if owned {
+			r := e.call(http.MethodPost, rtRoutingBase+"/release", map[string]int64{"revision": e.rtRtRevision()})
+			if r.Status != http.StatusOK {
+				t.Errorf("возврат маршрутизации: %d %s", r.Status, r.Code)
+			} else {
+				e.rtRtApplyOK("возврат маршрутизации")
+			}
+		}
+		e.rtRtPurge()
+	})
+	hole := rtRtBlackhole(t)
+	e.rtRstAddMyNode(rtRtLinkAt(t, "vless_ws", hole))
+	saved := e.call(http.MethodPost, rtRoutingBase+"/groups/save", map[string]any{
+		"revision": e.rtRtRevision(),
+		"group": map[string]any{
+			"name": "Проверка допуска", "mode": "manual",
+			"sources": map[string]bool{"all": true},
+			"members": []map[string]string{},
+		},
+	})
+	if saved.Status != http.StatusOK {
+		t.Fatalf("группа проверки: %d %s", saved.Status, saved.Code)
+	}
+	group := saved.object(t)["group"].(map[string]any)["id"].(string)
+	taken := e.call(http.MethodPost, rtRoutingBase+"/take", map[string]int64{"revision": e.rtRtRevision()})
+	if taken.Status != http.StatusOK {
+		t.Fatalf("взятие маршрутизации: %d %s", taken.Status, taken.Code)
+	}
+	owned = true
+	e.rtRtApplyOK("группа проверки допуска")
+	e.rtRstIdle()
+	t.Cleanup(func() { _ = e.callSlow(http.MethodPost, pingPath+"/cancel", nil) })
+
+	read := func() proxyping.PingSnapshot {
+		t.Helper()
+		r := e.call(http.MethodGet, resultsPath, nil)
+		var snapshot proxyping.PingSnapshot
+		if r.Status != http.StatusOK || json.Unmarshal(r.Data, &snapshot) != nil {
+			t.Fatalf("снимок пинга: %d %s", r.Status, r.Code)
+		}
+		return snapshot
+	}
+	profile := routerprofile.New().Snapshot()
+	if actual := read().Profile; actual.Class != profile.Class || actual.Limits != profile.Limits || !actual.MemoryKnown {
+		t.Fatal("снимок пинга не совпадает с профилем устройства")
+	}
+	body := map[string]any{"scope": "group", "group": group}
+	r := e.call(http.MethodPost, pingPath, body)
+	if profile.Class == routerprofile.Weak || profile.Class == routerprofile.Minimal {
+		if r.Status != http.StatusConflict || r.Code != "confirmation_required" || r.Params["class"] != string(profile.Class) {
+			t.Fatalf("подтверждение: %d %s", r.Status, r.Code)
+		}
+		body["confirmed"] = true
+		r = e.call(http.MethodPost, pingPath, body)
+		delete(body, "confirmed")
+	}
+	if r.Status != http.StatusOK {
+		t.Fatalf("пуск проверки: %d %s", r.Status, r.Code)
+	}
+	id := r.object(t)["batch_id"]
+	if joined := e.call(http.MethodPost, pingPath, body); joined.Status != http.StatusOK || joined.object(t)["joined"] != true || joined.object(t)["batch_id"] != id {
+		t.Fatalf("присоединение: %d %s", joined.Status, joined.Code)
+	}
+	if busy := e.call(http.MethodPost, pingPath, map[string]string{"scope": "all"}); busy.Status != http.StatusConflict || busy.Code != "heavy_busy" || busy.Params["operation"] != routerprofile.OperationPing {
+		t.Fatalf("занятый допуск: %d %s", busy.Status, busy.Code)
+	}
+	if heavy := read().Heavy; heavy.Kind != routerprofile.OperationPing || heavy.ID != id {
+		t.Fatal("снимок не показывает владельца допуска")
+	}
+	if cancelled := e.callSlow(http.MethodPost, pingPath+"/cancel", nil); cancelled.Status != http.StatusOK || cancelled.object(t)["id"] != id {
+		t.Fatalf("отмена: %d %s", cancelled.Status, cancelled.Code)
+	}
+	if read().Heavy.Kind != "" {
+		t.Fatal("допуск остался занят после отмены")
 	}
 }

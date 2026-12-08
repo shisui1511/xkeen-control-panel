@@ -1959,6 +1959,10 @@ func (s *Service) repickOne(ctx context.Context, gid string) {
 	}
 
 	picked, answered, method := s.pickAlive(ctx, g, am, rp)
+	if method == "" {
+		// Допуск занят или ресурсов недостаточно: оставляем маркер повторного выбора.
+		return
+	}
 	cur := liveSelection(st.Live)[gid]
 	failed := false
 	if picked != "" && picked != cur {
@@ -2197,6 +2201,7 @@ func (s *Service) pickAlive(ctx context.Context, g Group, am appliedModel, p rep
 			}
 			return first, false, method
 		}
+		return "", false, ""
 	}
 	goarch := s.d.GOARCH
 	if goarch == "" {

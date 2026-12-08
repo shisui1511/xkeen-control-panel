@@ -57,8 +57,11 @@ type Service struct{}
 func New() *Service { return &Service{} }
 
 func (s *Service) Snapshot() Profile {
-	arch, cpus := runtime.GOARCH, runtime.NumCPU()
-	profile := Profile{Arch: arch, CPUs: cpus, Class: Unknown, Limits: limitsByRank[0], Estimated: true}
+	return Detect(runtime.GOARCH, runtime.NumCPU())
+}
+
+func Detect(arch string, cpus int) Profile {
+	profile := Profile{Arch: arch, CPUs: cpus, Class: Unknown, Limits: MinimalLimits(), Estimated: true}
 	total, ok := readMemory("MemTotal:")
 	if !ok || total == 0 {
 		return profile
@@ -75,6 +78,8 @@ func (s *Service) Snapshot() Profile {
 	profile.Estimated = profile.Class != Medium
 	return profile
 }
+
+func MinimalLimits() Limits { return limitsByRank[0] }
 
 var classes = [...]Class{Minimal, Weak, Medium, Strong}
 

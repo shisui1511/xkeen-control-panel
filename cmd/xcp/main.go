@@ -753,6 +753,7 @@ func main() {
 			if routeErr == nil {
 				// Хук групп по умолчанию ставится только после полной регистрации.
 				routingSvc.Attach()
+				heavyGuard := routerprofile.NewGuard(configLayer.PublishProxies)
 				var pingErr error
 				pingRunner, pingErr = proxyping.New(proxyping.Deps{
 					Publish:      configLayer.PublishProxies,
@@ -762,6 +763,8 @@ func main() {
 					XrayBin:      func() string { return installedKernelBinary(kernelSvc, "xray") },
 					Fingerprints: routingSvc.NodeFingerprints,
 					KernelHelper: services.TryAcquireKernelHelper,
+					Profile:      profileSvc.Snapshot,
+					Guard:        heavyGuard,
 				})
 				if pingErr != nil {
 					log.Printf("Раннер пинга не создан, маршруты /api/configlayer/proxies/ping* отвечают 404: %v", pingErr)
