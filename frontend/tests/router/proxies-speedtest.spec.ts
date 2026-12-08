@@ -217,3 +217,185 @@ test('speed-viewport: адрес, клавиатура и ширина вкла�
   }
   await guard.assertClean();
 });
+
+interface SpeedMember {
+  member: string;
+  kind: string;
+  ref?: string;
+}
+
+interface SpeedGroup {
+  id: string;
+  mode: string;
+  current: string;
+  members: SpeedMember[];
+  hold?: { kind?: string };
+}
+
+async function proxyGroups(page: Page): Promise<SpeedGroup[]> {
+  const res = await api(page, 'GET', '/api/configlayer/proxies');
+  expect(res.status, 'вид прокси').toBe(200);
+  return ((res.data?.groups ?? []) as SpeedGroup[]).map((group) => ({
+    ...group,
+    current: group.current ?? '',
+    members: group.members ?? []
+  }));
+}
+
+async function servicePid(page: Page): Promise<number> {
+  const res = await api(page, 'GET', '/api/service/status');
+  expect(res.status, 'состояние службы').toBe(200);
+  return Number(res.data?.pid ?? 0);
+}
+
+async function speedBatch(page: Page): Promise<{ id: string; state: string } | null> {
+  const res = await api(page, 'GET', SPEED);
+  expect(res.status, 'снимок замера').toBe(200);
+  const batch = res.data?.batch as { id?: string; state?: string } | null | undefined;
+  if (!batch?.id || !batch.state) return null;
+  return { id: batch.id, state: batch.state };
+}
+
+test(
+  'speed-selection: переход из плитки не выбирает узел и не запускает замер',
+  { tag: CORE_TAG },
+  async ({ page }) => {
+    test.setTimeout(T.save * 4);
+    const groups = await proxyGroups(page);
+    const manual = groups.find(
+      (group) =>
+        group.mode === 'manual' &&
+        group.members.filter((member) => member.kind === 'node' && member.ref).length >= 2
+    );
+    if (!manual) throw new Error('На стенде нет ручной группы с двумя узлами.');
+    const nodes = manual.members.flatMap((member, index) =>
+      member.kind === 'node' && member.ref ? [{ ...member, index, ref: member.ref }] : []
+    );
+    const target = nodes.find((member) => member.member !== manual.current) ?? nodes[0];
+    const other = nodes.find((member) => member.member !== manual.current);
+    if (!other) throw new Error('В ручной группе нечего выбрать.');
+    const beforePid = await servicePid(page);
+    const beforeBatch = await speedBatch(page);
+    let changed = false;
+    try {
+      await page.goto(`/#/proxies?group=${encodeURIComponent(manual.id)}`, {
+        waitUntil: 'domcontentloaded'
+      });
+      const gauge = page.getByTestId(`proxy-node-speed-${manual.id}-${target.index}`);
+      await expect(gauge).toBeVisible({ timeout: T.page });
+      await gauge.click();
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
+            return {
+              tab: params.get('tab') ?? '',
+              node: params.get('node') ?? '',
+              group: params.get('group') ?? ''
+            };
+          })
+        )
+        .toEqual({ tab: 'speedtest', node: target.ref, group: manual.id });
+      await expect(page.getByTestId('speed-source')).toHaveValue(manual.id);
+      await expect
+        .poll(() =>
+          page.locator('[data-testid="speed-row"]').evaluateAll((els, node) => {
+            return (els as HTMLElement[]).some(
+              (el) =>
+                el.getAttribute('data-node') === node &&
+                (el === document.activeElement || el.contains(document.activeElement))
+            );
+          }, target.ref)
+        )
+        .toBe(true);
+      expect(await servicePid(page), 'PID после перехода').toBe(beforePid);
+      const same = (await proxyGroups(page)).find((group) => group.id === manual.id);
+      expect(same?.current, 'выбор после перехода').toBe(manual.current);
+      const batch = await speedBatch(page);
+      if (beforeBatch?.state === 'running') expect(batch?.id).toBe(beforeBatch.id);
+      else expect(batch?.state).not.toBe('running');
+      await expect(page.getByTestId('speed-rank-direct')).toBeVisible();
+      await expect(page.getByTestId('speed-rank-direct')).not.toHaveAttribute('data-rank');
+      await expect(page.getByTestId('speed-rank-direct')).toContainText(
+        /Обход прокси не подтверждён|Proxy bypass is unverified/
+      );
+
+      await page.goto(
+        `/#/proxies?tab=speedtest&node=${encodeURIComponent('speed-missing')}&group=${encodeURIComponent(manual.id)}`,
+        { waitUntil: 'domcontentloaded' }
+      );
+      await expect(page.getByTestId('speed-direct')).toBeVisible({ timeout: T.page });
+      await expect(page.getByTestId('speed-focus-missing')).toBeVisible();
+      await expect(page.getByTestId('speed-rank')).toBeVisible();
+
+      await page.goto(
+        `/#/proxies?tab=speedtest&node=${encodeURIComponent(other.ref)}&group=${encodeURIComponent(manual.id)}`,
+        { waitUntil: 'domcontentloaded' }
+      );
+      const activate = page.locator('[data-speed-activate]');
+      let buttonIndex = -1;
+      const count = await activate.count();
+      for (let i = 0; i < count; i += 1) {
+        if ((await activate.nth(i).getAttribute('data-node')) === other.ref) buttonIndex = i;
+      }
+      if (buttonIndex < 0) throw new Error('Кнопка выбора узла не найдена.');
+      const button = activate.nth(buttonIndex);
+      const held = manual.hold?.kind === 'quota';
+      if (held) await expect(button).toHaveAttribute('aria-disabled', 'true');
+      await button.click();
+      await expect
+        .poll(
+          async () => (await proxyGroups(page)).find((group) => group.id === manual.id)?.current,
+          {
+            timeout: T.save
+          }
+        )
+        .toBe(held ? manual.current : other.member);
+      changed = !held;
+
+      const snap = await api(page, 'GET', SPEED);
+      const catalog = (snap.data?.catalog ?? {}) as {
+        nodes?: { availability?: { available?: boolean } }[];
+      };
+      const measured = (snap.data?.results ?? []) as {
+        ref?: string;
+        status?: string;
+        mbps?: number | null;
+        stale?: boolean;
+      }[];
+      const proven =
+        (catalog.nodes ?? []).some((node) => node.availability?.available) &&
+        measured.some(
+          (result) =>
+            result.ref !== 'direct' &&
+            result.status === 'ok' &&
+            result.mbps != null &&
+            !result.stale
+        );
+      if (proven) {
+        await expect(page.locator('[data-rank="1"]')).toBeVisible();
+      } else {
+        const unavailable = page.locator('[data-unavailable="true"]');
+        if ((await unavailable.count()) > 0) await expect(unavailable.first()).toBeVisible();
+        else await expect(page.getByTestId('speed-nodes-unverified')).toBeVisible();
+        test.info().annotations.push({
+          type: 'limitation',
+          description:
+            'adapter-unavailable: положительный результат узла не подтверждён, строка остаётся с причиной'
+        });
+      }
+    } finally {
+      if (changed) {
+        expect(
+          (
+            await api(page, 'POST', '/api/configlayer/routing/select', {
+              group: manual.id,
+              member: manual.current
+            })
+          ).status,
+          'возврат прежнего узла'
+        ).toBe(200);
+      }
+    }
+  }
+);

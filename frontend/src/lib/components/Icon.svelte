@@ -42,6 +42,7 @@
   import Grip from './icons/Grip.svelte';
   import ArrowRight from './icons/ArrowRight.svelte';
   import Folder from './icons/Folder.svelte';
+  import Gauge from './icons/Gauge.svelte';
 
   let {
     name,
@@ -140,4 +141,6 @@
   <ArrowRight {size} {color} class={className} />
 {:else if name === 'folder'}
   <Folder {size} {color} class={className} />
+{:else if name === 'gauge'}
+  <Gauge {size} {color} class={className} />
 {/if}

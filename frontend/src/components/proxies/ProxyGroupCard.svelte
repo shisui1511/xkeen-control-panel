@@ -674,15 +674,39 @@
                     {:else}
                       <span></span>
                     {/if}
-                    {#if busy}
-                      <Spinner size={12} tone="current" />
-                    {:else if g.mode === 'manual'}
-                      <span class="selector-dot" class:active={current} aria-hidden="true">
-                        {current ? '●' : '○'}
-                      </span>
-                    {:else if pAutoLike && current}
-                      <span class="selector-dot pc-auto-dot" aria-hidden="true">●</span>
-                    {/if}
+                    <span class="p-tail">
+                      {#if m.kind === 'node' && m.ref}
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          iconOnly
+                          class="tap-zone-44"
+                          ariaLabel={$t('speed.tile.aria', { name: m.name })}
+                          title={$t('speed.tile.aria', { name: m.name })}
+                          testid={`proxy-node-speed-${g.id}-${idx}`}
+                          onclick={(event) => {
+                            event.stopPropagation();
+                            const params = new URLSearchParams({
+                              tab: 'speedtest',
+                              node: m.ref ?? '',
+                              group: g.id
+                            });
+                            window.location.hash = `#/proxies?${params.toString()}`;
+                          }}
+                        >
+                          <Icon name="gauge" size={14} />
+                        </Button>
+                      {/if}
+                      {#if busy}
+                        <Spinner size={12} tone="current" />
+                      {:else if g.mode === 'manual'}
+                        <span class="selector-dot" class:active={current} aria-hidden="true">
+                          {current ? '●' : '○'}
+                        </span>
+                      {:else if pAutoLike && current}
+                        <span class="selector-dot pc-auto-dot" aria-hidden="true">●</span>
+                      {/if}
+                    </span>
                   </div>
                 </div>
               {/each}
@@ -1981,7 +2005,14 @@
   .pc-tile .p-footer {
     position: relative;
     z-index: 1;
+    gap: var(--spacing-5);
     pointer-events: none;
+  }
+  .p-tail {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-5);
+    margin-left: auto;
   }
   .pc-tile .p-footer > :global(*) {
     pointer-events: auto;
