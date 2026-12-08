@@ -419,11 +419,11 @@
               data-testid="proxy-group-ping-{g.id}"
               data-stop-head-click
               ariaLabel={$t('proxies.rt.ping.group_aria', { name: g.name })}
-              aria-disabled={p.batchRunning ? 'true' : undefined}
-              title={p.batchRunning ? $t('proxies.rt.ping.busy') : undefined}
+              aria-disabled={p.pingBlockedTitle ? 'true' : undefined}
+              title={p.pingBlockedTitle}
               onclick={(e: MouseEvent) => {
                 e.stopPropagation();
-                if (!p.batchRunning) p.onPing();
+                if (!p.pingBlockedTitle) p.onPing();
               }}
             >
               {$t('proxies.rt.ping.group')}
@@ -601,10 +601,10 @@
                   variant="secondary"
                   size="sm"
                   class="tap-zone-44"
-                  aria-disabled={p.batchRunning ? 'true' : undefined}
-                  title={p.batchRunning ? $t('proxies.rt.ping.busy') : undefined}
+                  aria-disabled={p.pingBlockedTitle ? 'true' : undefined}
+                  title={p.pingBlockedTitle}
                   onclick={() => {
-                    if (!p.batchRunning) p.onPing();
+                    if (!p.pingBlockedTitle) p.onPing();
                   }}
                 >
                   {$t('proxies.rt.ping_again')}

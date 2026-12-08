@@ -139,8 +139,23 @@ export interface NowDelay {
 }
 
 export interface PingSnapshot {
+  profile?: PingProfile;
+  heavy?: { kind: '' | 'ping' | 'speedtest'; id: string };
   batch?: PingBatch;
   results: Record<string, PingResult>;
+}
+
+export interface PingProfile {
+  class: 'strong' | 'medium' | 'weak' | 'minimal' | 'unknown';
+  limits: {
+    ping: { parallel: number; chunk: number; mem_need_mb: number };
+    memory_reserve_mb: number;
+  };
+}
+
+export interface PingMemory {
+  need_mb: number | string;
+  free_mb: number | string;
 }
 
 export interface PingBatch {
@@ -155,6 +170,8 @@ export interface PingBatch {
   excluded: number;
   fallback_reason?: 'no_xray_binary' | 'low_memory' | 'xray_rejected';
   reason_code?: string;
+  memory_check?: 'known' | 'unknown';
+  memory_error?: PingMemory;
   started_at: string;
   finished_at?: string;
 }
@@ -327,11 +344,12 @@ export async function restoreSchedule(group: string): Promise<SelectResult> {
 }
 
 /** Запуск пачки пинга: всех групп или одной; повтор во время пачки присоединяется к ней. */
-export function startPing(scope: 'all' | 'group', group?: string): Promise<PingStart> {
-  return post<PingStart>(
-    `${PROXIES_BASE}/ping`,
-    scope === 'group' ? { scope, group: group ?? '' } : { scope }
-  );
+export function startPing(
+  scope: 'all' | 'group',
+  group?: string,
+  confirmed?: true
+): Promise<PingStart> {
+  return post<PingStart>(`${PROXIES_BASE}/ping`, { scope, group, confirmed });
 }
 
 /** Отмена общей пачки (из любой вкладки); готовые результаты остаются. */
@@ -377,7 +395,7 @@ export function proxiesErrorText(
 /** Дебаунс перечитывания по событиям слоя. */
 export const PROXIES_DEBOUNCE_MS = 300;
 
-/** Вид события proxies: select, structure, ping или batch; без данных — ''. */
+/** Вид события proxies. */
 function eventKind(data: unknown): string {
   const kind = (data as { kind?: unknown } | null | undefined)?.kind;
   return typeof kind === 'string' ? kind : '';
@@ -419,7 +437,7 @@ export function attachProxiesLive(): () => void {
     onLayerEvent('proxies', (data) => {
       const kind = eventKind(data);
       if (kind === 'select' || kind === 'structure') viewSoon();
-      else if (kind === 'ping' || kind === 'batch') resultsSoon();
+      else if (kind === 'ping' || kind === 'batch' || kind === 'heavy') resultsSoon();
       else {
         viewSoon();
         resultsSoon();

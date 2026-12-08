@@ -98,6 +98,8 @@ async function startBatch(page: Page, testId: string, prevId: string): Promise<s
         }
         if (now.state !== 'running' && (await button.getAttribute('aria-disabled')) !== 'true') {
           await button.click();
+          const confirm = page.getByRole('button', { name: /Запустить всё равно|Run anyway/ });
+          if (await confirm.isVisible()) await confirm.click();
         }
         return `пачка не началась (${now.state || 'нет'})`;
       },
@@ -232,6 +234,81 @@ test.afterAll(async ({ browser }) => {
     });
   }
 });
+
+test(
+  'profile ping admission',
+  {
+    tag: CORE_TAG,
+    annotation: {
+      type: SLOW_ANNOTATION,
+      description: 'реальное окно запуска после применения и сохранение предыдущих замеров'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 3);
+    await openProxies(page);
+    const stats = await page.request.get('/api/system/stats');
+    expect(stats.ok()).toBe(true);
+    const { router_profile: profile } = await stats.json();
+    expect(profile?.class).toMatch(/^(strong|medium|weak|minimal)$/);
+    const weak = profile.class === 'weak' || profile.class === 'minimal';
+    const notice = page.getByTestId('ping-class-notice');
+    if (weak) await expect(notice).toHaveAttribute('data-class', profile.class);
+    else await expect(notice).toHaveCount(0);
+
+    const resultsPath = '/api/configlayer/proxies/results';
+    const pingPath = '/api/configlayer/proxies/ping';
+    const check = 'proxies-ping-all';
+    const previous = await startBatch(page, check, (await lastBatch(page)).id);
+    await expect.poll(async () => (await lastBatch(page)).state, { timeout: T.save }).toBe('done');
+    const before = await api(page, 'GET', resultsPath);
+    expect(before.status).toBe(200);
+    expect(Object.keys(before.data?.results ?? {}).length).toBeGreaterThan(0);
+
+    const second = await page.context().newPage();
+    try {
+      await openProxies(second);
+      let expectedBatch = previous;
+      let joined = false;
+      for (let attempt = 0; attempt < 3 && !joined; attempt++) {
+        const id = await startBatch(page, check, expectedBatch);
+        const reply = await api(second, 'POST', pingPath, { scope: 'all' });
+        if (weak && reply.status === 409 && reply.code === 'confirmation_required') {
+          expectedBatch = id;
+          continue;
+        }
+        expect(reply.status).toBe(200);
+        expectedBatch = String(reply.data?.batch_id ?? '');
+        expect(expectedBatch).not.toBe('');
+        joined = reply.data?.joined === true && expectedBatch === id;
+        if (!joined) {
+          await expect
+            .poll(async () => (await lastBatch(page)).state, { timeout: T.save })
+            .not.toBe('running');
+        }
+      }
+      expect(joined, 'вторая вкладка присоединилась к той же пачке').toBe(true);
+      if (!weak) await expect(page.getByRole('dialog')).toHaveCount(0);
+
+      await second.getByTestId('proxies-ping-cancel').click({ timeout: T.action });
+      await expect
+        .poll(() => lastBatch(page), { timeout: T.action })
+        .toEqual({ id: expectedBatch, state: 'cancelled' });
+      const after = await api(page, 'GET', resultsPath);
+      expect(after.status).toBe(200);
+      expect(after.data?.heavy).toEqual({ kind: '', id: '' });
+      for (const ref of Object.keys(before.data?.results ?? {})) {
+        expect(Object.hasOwn(after.data?.results ?? {}, ref), 'предыдущий замер сохранился').toBe(
+          true
+        );
+      }
+      await expect(page.getByTestId(check)).not.toHaveAttribute('aria-disabled', 'true');
+    } finally {
+      await api(page, 'POST', `${pingPath}/cancel`, {});
+      await second.close();
+    }
+  }
+);
 
 test(
   'proxies-runtime: страница при слое — группы панели, «Сейчас», плитки и строка несовместимых',

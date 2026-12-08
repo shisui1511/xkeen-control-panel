@@ -6,7 +6,7 @@
   import { writable } from 'svelte/store';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { t } from './i18n';
-  import { activeKernelName, capabilities, runningKernels, showToast } from './stores';
+  import { activeKernelName, capabilities, runningKernels, showConfirm, showToast } from './stores';
   import { usePoller } from './lib/poller';
   import { motion } from './lib/motion.svelte';
   import PageHeader from './PageHeader.svelte';
@@ -38,6 +38,8 @@
     attachProxiesLive,
     proxiesErrorText,
     type PingBatch,
+    type PingMemory,
+    type PingProfile,
     type ProxyKernel,
     type RuntimeGroup,
     type RuntimeMember,
@@ -86,6 +88,19 @@
   const results = $derived($pingSnapshot?.results ?? {});
   const batch: PingBatch | undefined = $derived($pingSnapshot?.batch);
   const batchRunning = $derived(batch?.state === 'running');
+  const pingProfile = $derived($pingSnapshot?.profile);
+  const pingClass = $derived(pingProfile?.class);
+  const weakPingClass = $derived(
+    pingClass === 'weak' || pingClass === 'minimal' ? pingClass : undefined
+  );
+  const speedBusy = $derived($pingSnapshot?.heavy?.kind === 'speedtest');
+  const pingBlockedTitle = $derived(
+    speedBusy
+      ? $t('proxies.rt.ping.busy_speed')
+      : batchRunning
+        ? $t('proxies.rt.ping.busy')
+        : undefined
+  );
 
   // Активное ядро карточек: при остановленных ядрах — '' (видны узлы обоих ядер)
   const kernel: ActiveKernel = $derived(
@@ -383,6 +398,9 @@
 
   let joined = $state(false);
   let pingError = $state('');
+  let pingMemoryError = $state<PingMemory>();
+  let retriedBatchId = $state('');
+  let startingPing = false;
 
   /** Причина отказа для строки «Не удалось запустить проверку: …» без точки в конце. */
   function reasonText(code: string | undefined): string {
@@ -408,23 +426,67 @@
   }
 
   function setBatch(b: PingBatch) {
-    pingSnapshot.update((s) => ({ results: s?.results ?? {}, batch: b }));
+    pingSnapshot.update((s) => ({ ...s, results: s?.results ?? {}, batch: b }));
+    void loadResults();
+  }
+
+  function confirmPing(profile: PingProfile) {
+    return showConfirm({
+      variant: 'warning',
+      title: $t('proxies.rt.ping.confirm_title'),
+      message: $t('proxies.rt.ping.confirm_message', {
+        parallel: profile.limits.ping.parallel,
+        mem: profile.limits.ping.mem_need_mb
+      }),
+      consequence: $t('speed.confirm.consequence'),
+      confirmLabel: $t('speed.confirm.confirm')
+    });
   }
 
   async function runPing(scope: 'all' | 'group', group?: string) {
-    if (batchRunning) return;
+    if (startingPing || speedBusy || batchRunning) return;
+    startingPing = true;
     pingError = '';
+    pingMemoryError = undefined;
+    retriedBatchId = batch?.id ?? '';
     joined = false;
     try {
-      const res = await startPing(scope, group);
+      let confirmed: true | undefined;
+      if (pingProfile && weakPingClass) {
+        if (!(await confirmPing(pingProfile))) return;
+        confirmed = true;
+      }
+      const res = await startPing(scope, group, confirmed).catch(async (err: unknown) => {
+        if (confirmed || codeOf(err) !== 'confirmation_required') throw err;
+        const fresh = (err as { data?: PingProfile }).data;
+        if (!fresh?.limits?.ping) throw err;
+        pingSnapshot.update((s) => ({ ...s, results: s?.results ?? {}, profile: fresh }));
+        if (!(await confirmPing(fresh))) return;
+        return startPing(scope, group, true);
+      });
+      if (!res) return;
       joined = res.joined;
       setBatch(res.batch);
       // Пачка стартовала — окно перезапуска закончилось: прежний 409 не держит строку
       runtimeRestarting.set(false);
     } catch (e) {
       const code = codeOf(e);
-      if (code === 'kernel_restarting') runtimeRestarting.set(true);
-      else pingError = reasonText(code);
+      if (code === 'kernel_restarting' || code === 'kernel_op_in_progress') {
+        runtimeRestarting.set(true);
+      } else if (code === 'low_memory') {
+        const { params } = e as { params?: PingMemory };
+        if (params && params.need_mb !== undefined && params.free_mb !== undefined)
+          pingMemoryError = params;
+        else pingError = reasonText(code);
+      } else if (code === 'heavy_busy') {
+        const operation = (e as { params?: { operation?: string } }).params?.operation;
+        if (operation !== 'speedtest') pingError = reasonText('ping_busy');
+        void loadResults();
+      } else {
+        pingError = reasonText(code);
+      }
+    } finally {
+      startingPing = false;
     }
   }
 
@@ -438,22 +500,16 @@
   }
 
   const pingErrorReason = $derived(
-    pingError !== ''
+    (batch?.id ?? '') === retriedBatchId && pingError !== ''
       ? pingError
-      : batch?.state === 'failed'
+      : batch?.state === 'failed' && batch.reason_code !== 'low_memory'
         ? batchReasonText(batch.reason_code)
         : ''
   );
-
-  // Отказ запуска относится к своей попытке: новая пачка (в том числе из другой вкладки)
-  // не должна возвращать его рядом с итогом «Проверено N узлов»
-  let seenBatch = '';
-  $effect(() => {
-    const id = batch?.id ?? '';
-    if (id === seenBatch) return;
-    seenBatch = id;
-    untrack(() => (pingError = ''));
-  });
+  const memoryError = $derived(
+    ((batch?.id ?? '') === retriedBatchId ? pingMemoryError : undefined) ??
+      (batch?.state === 'failed' && batch.id !== retriedBatchId ? batch.memory_error : undefined)
+  );
 
   const lastAt = $derived.by(() => {
     let max: number | undefined;
@@ -557,7 +613,7 @@
       locked: lockedBy(g, v),
       pinging: pingCovers(g),
       pingSince: pingCovers(g) ? batch?.started_at : undefined,
-      batchRunning,
+      pingBlockedTitle,
       sorted: sortedGroups.has(g.id),
       onSelect: (member) => void onSelect(g, member),
       onPing: () => void runPing('group', g.id),
@@ -764,6 +820,9 @@
               {batch}
               {lastAt}
               {joined}
+              weakClass={weakPingClass}
+              {speedBusy}
+              {memoryError}
               errorReason={pingErrorReason}
               restarting={$runtimeRestarting}
               kernel={kernelLabel(kernel)}

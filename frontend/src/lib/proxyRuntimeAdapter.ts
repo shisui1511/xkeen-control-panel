@@ -38,8 +38,8 @@ export interface PanelCard {
   pinging: boolean;
   /** Начало этой пачки (started_at): узлы без замера новее показывают спиннер. */
   pingSince?: string;
-  /** На роутере идёт пачка пинга (любая): кнопка «Проверить» недоступна. */
-  batchRunning: boolean;
+  /** Причина недоступности кнопки «Проверить», пока роутер занят. */
+  pingBlockedTitle?: string;
   /** Узлы отсортированы по задержке. */
   sorted: boolean;
   onSelect(member: string): void;
