@@ -226,6 +226,10 @@ type xrayBuild struct {
 	visiting  map[string]bool
 	// loopRules — правила loopback ручных групп, выбравших «авто»/«резерв».
 	loopRules []any
+	// speed — заранее подготовленный путь замера. nil — обычные файлы без него.
+	// Само поле расчёта диск не трогает: секрет и порт готовит служба до сборки
+	// и только когда закрытая подготовка разрешена.
+	speed *speedXrayEmit
 }
 
 // newXrayBuild готовит расчёт: состав каждой группы по списку узлов Xray и
@@ -415,6 +419,11 @@ func (b *xrayBuild) build() ([]configlayer.GeneratedFile, error) {
 			outbounds = append(outbounds, b.groupOutbound(g))
 		}
 	}
+	if b.speed != nil {
+		// Клон стоит среди исходящих панели, но не первым в файле: первым остаётся
+		// прямой выход, а файл .tail и так не становится исходящим по умолчанию.
+		outbounds = append(outbounds, b.speed.Outbound)
+	}
 	if dns != nil {
 		// Исходящий dns — в конце файла .tail: исходящим по умолчанию он не станет.
 		outbounds = append(outbounds, dns.outbound)
@@ -441,6 +450,15 @@ func (b *xrayBuild) build() ([]configlayer.GeneratedFile, error) {
 		// force_proxy_group_missing.
 		field, tag := b.xrayTarget(Target{Kind: KindGroup, ID: b.forceGroup.ID})
 		rules = append(rules, map[string]any{"inboundTag": b.forceTags, field: tag})
+	}
+	if b.speed != nil {
+		// Правило только на свой входящий и раньше правил пользователя: чужое
+		// правило без входящего не должно забрать измерительный поток, а само
+		// правило не совпадает ни с одним клиентским входящим.
+		rules = append(rules, map[string]any{
+			"inboundTag":  []string{b.speed.InboundTag},
+			"outboundTag": b.speed.OutboundTag,
+		})
 	}
 	rules = append(rules, b.loopRules...)
 	for i, r := range b.rules.Items {
@@ -529,6 +547,15 @@ func (b *xrayBuild) build() ([]configlayer.GeneratedFile, error) {
 			configlayer.GeneratedFile{Kernel: configlayer.KernelXray, RelPath: xrayDNSInboundsFile, Kind: configlayer.KindXrayJSON, Content: inJSON},
 			configlayer.GeneratedFile{Kernel: configlayer.KernelXray, RelPath: xrayDNSFile, Kind: configlayer.KindXrayJSON, Content: dns.dnsFile},
 		)
+	}
+	if b.speed != nil {
+		inJSON, err := xrayJSON(map[string]any{"inbounds": []any{b.speed.inbound()}})
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, configlayer.GeneratedFile{
+			Kernel: configlayer.KernelXray, RelPath: speedXrayInboundFile, Kind: configlayer.KindXrayJSON, Content: inJSON,
+		})
 	}
 	return files, nil
 }
@@ -747,6 +774,14 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 	for _, n := range cat.Xray {
 		parts = append(parts, n.Ref, n.XrayTag, n.Node.Name, n.Node.Text)
 	}
+	// Подготовка замера не входит в обычный ключ. Пока версия не подтверждена,
+	// флаг выключен и файлы совпадают с прежним генератором. Отказ подготовки
+	// не валит «Применить»: путь просто не пишется.
+	var speedEmit speedXrayEmit
+	if s.speedXrayAllowed() {
+		speedEmit = s.syncSpeedXray(groups.Items, cat.Xray, liveSelection(in.Live))
+		parts = append(parts, "speed-xray", speedEmit.Generation)
+	}
 	key := hashParts(parts...)
 	if files, ok := s.genGet(key); ok {
 		return slices.Clone(files), nil
@@ -762,6 +797,9 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 		apiOK: apiOK, apiPort: apiPort,
 		sections: in.Sections, dnsLive: dnsLive, dnsOn: dnsOn,
 	})
+	if speedEmit.ready() {
+		b.speed = &speedEmit
+	}
 	files, err := b.build()
 	if err != nil {
 		return nil, err

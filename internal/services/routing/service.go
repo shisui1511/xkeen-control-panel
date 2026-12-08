@@ -158,6 +158,15 @@ type Service struct {
 	// schedNotes — уведомления арбитра routing_schedule по группам (узел окна
 	// пропал, ядро не приняло выбор).
 	schedNotes groupNotes
+
+	// speedXrayFixture — закрытая подготовка измерительного пути Xray для
+	// физического gate. Обычная служба его не включает: публичного переключателя
+	// нет, версия ядра ещё не подтверждена. speedMu защищает файл состояния и
+	// причину отказа; speedOwner — владелец этого процесса панели.
+	speedXrayFixture atomic.Bool
+	speedMu          sync.Mutex
+	speedOwner       string
+	speedRefusal     string
 }
 
 // New создаёт сервис. Слой, сервис источников и источник «установленных ядер»
@@ -231,6 +240,9 @@ func (s *Service) Start() {
 // Stop останавливает фоновые задачи и ждёт их завершения. Идемпотентен.
 func (s *Service) Stop() {
 	s.stopOnce.Do(func() {
+		// Секреты пути замера живут только вместе со службой. Объекты уже
+		// запущенного ядра здесь не снимаются: их убирает следующий штатный Apply.
+		s.deleteSpeedXrayState()
 		s.lmu.Lock()
 		s.stopped = true
 		s.lmu.Unlock()

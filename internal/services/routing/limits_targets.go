@@ -94,19 +94,23 @@ func (s *Service) TrafficTargets() (services.TrafficTargets, error) {
 			if out.XrayManaged {
 				tag := GroupTag(g.ID)
 				gt.XrayTags = []string{tag}
-				if !gt.Direct && final == memberNode {
+				if !gt.Direct && final == memberNode && !speedXrayExcludedTag(tag) {
 					global[tag] = true
 				}
 			}
 		} else if out.XrayManaged {
 			gt.XrayTags = nodeTags[g.ID]
 			for _, t := range gt.XrayTags {
+				if speedXrayExcludedTag(t) {
+					continue
+				}
 				global[t] = true
 				if tagGroups[t] > 1 {
 					gt.Approx = true
 				}
 			}
 		}
+		gt.XrayTags = speedXrayDropTags(gt.XrayTags)
 		out.Groups[g.ID] = gt
 	}
 
