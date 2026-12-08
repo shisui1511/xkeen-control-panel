@@ -587,6 +587,8 @@
   let pendingGroup = $state('');
   let activeTab = $state('groups');
   let speedOpened = $state(false);
+  let speedNode = $state('');
+  let speedGroup = $state('');
   const tabs = $derived([
     {
       value: 'groups',
@@ -705,6 +707,8 @@
       activeTab = params.get('tab') === 'speedtest' ? 'speedtest' : 'groups';
       if (activeTab === 'speedtest') speedOpened = true;
       pendingGroup = activeTab === 'groups' ? (params.get('group') ?? '') : '';
+      speedNode = activeTab === 'speedtest' ? (params.get('node') ?? '') : '';
+      speedGroup = activeTab === 'speedtest' ? (params.get('group') ?? '') : '';
       if (activeTab === 'speedtest') popover = null;
     };
     onHash();
@@ -897,7 +901,17 @@
             {#await import('./components/proxies/SpeedTestTab.svelte')}
               <Skeleton type="card" height="120px" />
             {:then { default: SpeedTestTab }}
-              <SpeedTestTab kernelStopped={view?.state === 'stopped'} {noSocket} />
+              <SpeedTestTab
+                kernelStopped={view?.state === 'stopped'}
+                {noSocket}
+                groups={view?.groups ?? []}
+                clock={view?.clock}
+                {selecting}
+                {onSelect}
+                isLocked={(group) => (view ? lockedBy(group, view) : false)}
+                focusNode={speedNode}
+                focusGroup={speedGroup}
+              />
             {:catch}
               <EmptyState
                 title={$t('app.chunk_load_failed')}

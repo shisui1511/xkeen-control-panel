@@ -2,10 +2,13 @@
   import { onMount, tick } from 'svelte';
   import { t, tp } from '../../i18n';
   import { showConfirm } from '../../stores';
+  import type { SvelteMap } from 'svelte/reactivity';
+  import type { RuntimeClock, RuntimeGroup } from '../../lib/configProxies';
   import Button from '../Button.svelte';
   import Input from '../Input.svelte';
   import Skeleton from '../Skeleton.svelte';
   import Icon from '../../lib/components/Icon.svelte';
+  import SpeedRanking from './SpeedRanking.svelte';
   import {
     cancelSpeedtest,
     loadSpeedtest,
@@ -18,8 +21,27 @@
     type SpeedProfile
   } from '../../lib/speedtest';
 
-  let { kernelStopped = false, noSocket = false }: { kernelStopped?: boolean; noSocket?: boolean } =
-    $props();
+  let {
+    kernelStopped = false,
+    noSocket = false,
+    groups = [],
+    clock,
+    selecting,
+    onSelect = () => {},
+    isLocked = () => false,
+    focusNode = '',
+    focusGroup = ''
+  }: {
+    kernelStopped?: boolean;
+    noSocket?: boolean;
+    groups?: RuntimeGroup[];
+    clock?: RuntimeClock;
+    selecting?: SvelteMap<string, string>;
+    onSelect?: (group: RuntimeGroup, member: string) => void;
+    isLocked?: (group: RuntimeGroup) => boolean;
+    focusNode?: string;
+    focusGroup?: string;
+  } = $props();
 
   const addressId = 'speed-direct-url';
   const hintId = 'speed-direct-hint';
@@ -178,13 +200,12 @@
     <div class="speed-main">
       <div>
         <strong>{$t('speed.direct.name')}</strong>
-        {#if directAllowed}
-          <p id={hintId} class="muted">
-            {$t('speed.direct.maybe_proxied')} · {$t('speed.direct.quota_unknown')}
-          </p>
-        {:else}
-          <p id={hintId} class="muted">{$t('speed.direct.need_url')}</p>
-        {/if}
+        <p id={hintId} class="muted">
+          {#if !directAllowed}{$t('speed.direct.need_url')}
+          {/if}
+          {$t('speed.direct.maybe_proxied')}. {$t('speed.direct.unfair_note')}
+          {$t('speed.direct.quota_unknown')}.
+        </p>
       </div>
       <div class="speed-actions">
         {#if running}
@@ -275,11 +296,9 @@
       </dl>
       {#if recent.stale}<p class="muted">{$t('speed.stale')}</p>{/if}
       {#if recent.cpu_bound}<p class="muted">{$t('speed.cpu_bound.hint')}</p>{/if}
-      {#if !directAllowed}
-        <p class="muted">{$t('speed.direct.maybe_proxied')} · {$t('speed.direct.quota_unknown')}</p>
-      {/if}
     {/if}
   </div>
+  <SpeedRanking {groups} {clock} {selecting} {onSelect} {isLocked} {focusNode} {focusGroup} />
   <div class="card speed-settings">
     <Button
       variant="ghost"

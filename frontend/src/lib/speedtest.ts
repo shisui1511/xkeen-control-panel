@@ -54,13 +54,49 @@ export interface SpeedSettings {
   node_url?: string;
 }
 
+export interface SpeedAvailability {
+  available: boolean;
+  reason?: string;
+  kernel?: string;
+  route_generation?: string;
+}
+
+export interface SpeedCatalogSource {
+  id: string;
+  name: string;
+  enabled: boolean;
+}
+
+export interface SpeedCatalogGroup {
+  id: string;
+  name: string;
+  mode: string;
+}
+
+export interface SpeedCatalogNode {
+  ref: string;
+  source_id: string;
+  source_name: string;
+  display: string;
+  protocol: string;
+  fingerprint: string;
+  groups: string[];
+  availability: SpeedAvailability;
+}
+
+export interface SpeedCatalog {
+  sources: SpeedCatalogSource[];
+  groups: SpeedCatalogGroup[];
+  nodes: SpeedCatalogNode[];
+}
+
 export interface SpeedSnapshot {
   profile: SpeedProfile;
   settings: SpeedSettings;
   heavy: { kind: '' | 'ping' | 'speedtest'; id: string };
   batch: SpeedBatch | null;
   results: SpeedResult[];
-  catalog: { sources: unknown[]; groups: unknown[]; nodes: unknown[] };
+  catalog: SpeedCatalog;
   adapters: Record<string, { state: string; reason?: string }>;
   recovery_error?: boolean;
 }
