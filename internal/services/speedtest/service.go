@@ -45,15 +45,9 @@ type Settings struct {
 	DirectURL string `json:"direct_url"`
 }
 
-type Adapter struct {
+type AdapterStatus struct {
 	State  string `json:"state"`
 	Reason string `json:"reason"`
-}
-
-type Catalog struct {
-	Sources []any `json:"sources"`
-	Groups  []any `json:"groups"`
-	Nodes   []any `json:"nodes"`
 }
 
 type Request struct {
@@ -100,14 +94,14 @@ type Result struct {
 }
 
 type Snapshot struct {
-	Profile       routerprofile.Profile   `json:"profile"`
-	Heavy         routerprofile.Operation `json:"heavy"`
-	Settings      Settings                `json:"settings"`
-	Catalog       Catalog                 `json:"catalog"`
-	Batch         *Batch                  `json:"batch"`
-	Results       []Result                `json:"results"`
-	Adapters      map[string]Adapter      `json:"adapters"`
-	RecoveryError bool                    `json:"recovery_error,omitempty"`
+	Profile       routerprofile.Profile    `json:"profile"`
+	Heavy         routerprofile.Operation  `json:"heavy"`
+	Settings      Settings                 `json:"settings"`
+	Catalog       Catalog                  `json:"catalog"`
+	Batch         *Batch                   `json:"batch"`
+	Results       []Result                 `json:"results"`
+	Adapters      map[string]AdapterStatus `json:"adapters"`
+	RecoveryError bool                     `json:"recovery_error,omitempty"`
 }
 
 type Start struct {
@@ -183,10 +177,10 @@ func (s *Service) Snapshot() Snapshot {
 	defer s.mu.Unlock()
 	out := Snapshot{
 		Profile: profile, Heavy: s.d.Guard.Snapshot(), Settings: s.settings,
-		Catalog: Catalog{Sources: []any{}, Groups: []any{}, Nodes: []any{}},
-		Adapters: map[string]Adapter{
-			"xray":   {State: Unverified, Reason: "adapter_unverified"},
-			"mihomo": {State: Unverified, Reason: "adapter_unverified"},
+		Catalog: EmptyCatalog(),
+		Adapters: map[string]AdapterStatus{
+			"xray":   {State: Unverified, Reason: ReasonAdapterUnverified},
+			"mihomo": {State: Unverified, Reason: ReasonAdapterUnverified},
 		},
 		Results:       append([]Result{}, s.results...),
 		RecoveryError: s.recoveryError,
