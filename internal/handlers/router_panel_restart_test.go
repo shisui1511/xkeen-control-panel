@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -438,6 +440,62 @@ func TestRouterPanelRestartWithOpenStreams(t *testing.T) {
 		upd, layer = streamEnd(updDone), streamEnd(layerDone)
 	})
 	rtPanelRestartVerdict(t, old, res, "потоки: обновление "+upd+", слой "+layer)
+}
+
+func TestRouterSpeedtestPanelRestart(t *testing.T) {
+	core := routertest.CoreSpecific(t).Core
+	routertest.Slow(t, "реальный перезапуск панели в независимом клиентском окне")
+	e := rtNewSrc(t)
+	setup := rtReadSpeedInput(t, core)
+	rtSpeedCheckDriver(t, setup)
+	before := rtSpeedSnapshot(t, e.p)
+	t.Cleanup(func() { rtSpeedSet(t, e, before.Settings.DirectURL) })
+	rtSpeedSet(t, e, setup.DirectURL)
+	first := rtSpeedStart(t, e)
+	finished := rtSpeedWait(t, e, first.BatchID)
+	if finished.Batch.State != "completed" || len(finished.Results) == 0 {
+		t.Fatal("перед перезапуском нужен завершённый замер")
+	}
+	rtSpeedSet(t, e, setup.CancelURL)
+	old := rtPanelCurrent(t, e.p)
+	pids, _ := rtRstKernelPIDs(core)
+	if len(pids) != 1 {
+		t.Fatal("missing-evidence: рабочее ядро не определено")
+	}
+	selected := rtSpeedSelection(t, e)
+	_, closeStream := e.rtRtProxiesEvents(t)
+	defer closeStream()
+
+	fingerprint := rtSpeedFingerprint(t, setup)
+	pair := fmt.Sprintf("product-restart-%d", time.Now().UnixNano())
+	firstByteWindow := time.Now().Add(7 * time.Second).Truncate(time.Millisecond)
+	clientCtx, cancel := context.WithDeadline(t.Context(), firstByteWindow.Add(rtSpeedClientWindow+50*time.Second))
+	defer cancel()
+	observation := rtSpeedObserve(clientCtx, setup, core, fingerprint, pair, "during", pids[0], firstByteWindow)
+	rtSpeedWaitWindow(t, clientCtx, firstByteWindow)
+	job := rtSpeedStart(t, e)
+	restart := rtPanelRestart(t, e.p, old, nil)
+	rtPanelRestartVerdict(t, old, restart, "прерван прямой замер")
+	client := <-observation
+	rtSpeedRequireObservation(t, client, fingerprint, pair, "during", firstByteWindow)
+	if client.Errors != 0 {
+		t.Fatal("во время перезапуска прервался клиентский поток")
+	}
+	restored := rtSpeedSnapshot(t, e.p)
+	if restored.Settings.DirectURL != setup.CancelURL || restored.Batch == nil || restored.Batch.ID != job.BatchID ||
+		restored.Batch.State != "interrupted" || restored.Heavy.Kind != "" || len(restored.Results) < 2 ||
+		restored.Results[0].Status != "interrupted" || restored.Results[1].Fingerprint != finished.Results[0].Fingerprint {
+		t.Fatal("после перезапуска не восстановлены настройка и результаты")
+	}
+	if after, _ := rtRstKernelPIDs(core); !slices.Equal(pids, after) || !reflect.DeepEqual(selected, rtSpeedSelection(t, e)) {
+		t.Fatal("перезапуск панели затронул рабочий маршрут")
+	}
+	t.Logf("FACT speedtest_restart_core=%s interrupted=true results=%d cleanup=true", core, len(restored.Results))
+	rtSpeedSet(t, e, setup.DirectURL)
+	next := rtSpeedStart(t, e)
+	if state := rtSpeedWait(t, e, next.BatchID).Batch.State; state != "completed" {
+		t.Fatalf("первый замер после перезапуска: %s", state)
+	}
 }
 
 // Перезапуск, пока на раздел панели идёт большая запись (rtStartDirtyLoad). Остановка

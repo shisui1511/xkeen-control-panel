@@ -532,6 +532,7 @@
           ],
           "tests": [
             "go:TestRouterPanelRestartWithOpenStreams",
+            "go:TestRouterSpeedtestPanelRestart",
             "go:TestRouterPanelRestartWithDirtyDisk",
             "go:TestRouterPanelRestartDuringXKeenStatus",
             "go:TestRouterPanelRestartDuringWatchdogRulesCheck",
@@ -752,6 +753,7 @@
         "go:TestRouterRoutingProviderTargeted",
         "go:TestRouterHeavyAdmission",
         "go:TestRouterSpeedtestAPI",
+        "go:TestRouterSpeedtestPanelRestart",
         "go:TestRouterRoutingSelectLive",
         "go:TestRouterRoutingSelectScale",
         "go:TestRouterRoutingView",

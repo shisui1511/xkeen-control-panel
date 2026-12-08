@@ -41,6 +41,7 @@ type rtSpeedInput struct {
 	Download   string `json:"download_url"`
 	Latency    string `json:"latency_url"`
 	DirectURL  string `json:"direct_url"`
+	CancelURL  string `json:"cancel_url"`
 	Driver     string `json:"driver"`
 }
 
@@ -63,6 +64,9 @@ func rtReadSpeedInput(t *testing.T, core string) rtSpeedInput {
 	}
 	if input.DirectURL == "" {
 		input.DirectURL = input.Download
+	}
+	if input.CancelURL == "" {
+		input.CancelURL = input.DirectURL
 	}
 	if input.DirectURL == "" {
 		t.Fatal("missing-evidence: отсутствует публичный файл для direct")
@@ -145,7 +149,7 @@ func TestRouterSpeedtestAPI(t *testing.T) {
 			}
 		}
 		input := rtReadSpeedInput(t, core)
-		rtSpeedSet(t, e, input.DirectURL)
+		rtSpeedSet(t, e, input.CancelURL)
 		events, closeEvents := e.rtRtProxiesEvents(t)
 		defer closeEvents()
 		pids, _ := rtRstKernelPIDs(core)
@@ -168,6 +172,7 @@ func TestRouterSpeedtestAPI(t *testing.T) {
 		if idle := rtSpeedSnapshot(t, e.p); idle.Heavy.Kind != "" {
 			t.Fatal("допуск остался занят после отмены")
 		}
+		rtSpeedSet(t, e, input.DirectURL)
 		start = rtSpeedStart(t, e)
 		finished := rtSpeedWait(t, e, start.BatchID)
 		if finished.Batch.State != "completed" || len(finished.Results) == 0 {
@@ -249,14 +254,67 @@ type rtSpeedObservation struct {
 	Latency  []float64 `json:"latency_ms"`
 }
 
-func rtSpeedClientImpact(t *testing.T, core string) {
+const rtSpeedClientWindow = 10 * time.Second
+
+func rtSpeedObserve(ctx context.Context, input rtSpeedInput, core, fingerprint, pair, name string, pid int, start time.Time) <-chan rtSpeedObservation {
+	done := make(chan rtSpeedObservation, 1)
+	go func() {
+		req, _ := json.Marshal(struct {
+			Main, Helper, MainProxy, DownloadURL, LatencyURL, NodeFingerprint, Pair, Window string
+			MainPID, OriginPID                                                              int
+			StartMS, WindowMS, Limit                                                        int64
+		}{core, core, input.MainProxy, input.Download, input.Latency, fingerprint, pair, name, pid, os.Getpid(), start.UnixMilli(), rtSpeedClientWindow.Milliseconds(), 50 << 20})
+		cmd := exec.CommandContext(ctx, input.Driver, "lan")
+		cmd.Env = []string{"PATH=/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin", "PYTHONUNBUFFERED=1"}
+		cmd.Stdin = bytes.NewReader(req)
+		cmd.WaitDelay = time.Second
+		var stdout bytes.Buffer
+		cmd.Stdout = &stdout
+		_ = cmd.Run()
+		var result rtSpeedObservation
+		reader := bufio.NewScanner(&stdout)
+		for reader.Scan() {
+			var observation rtSpeedObservation
+			if json.Unmarshal(reader.Bytes(), &observation) == nil {
+				result = observation
+			}
+		}
+		done <- result
+	}()
+	return done
+}
+
+func rtSpeedWaitWindow(t *testing.T, ctx context.Context, at time.Time) {
 	t.Helper()
-	e := rtNewSrc(t)
-	input := rtReadSpeedInput(t, core)
+	timer := time.NewTimer(time.Until(at))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		t.Fatal("missing-evidence: начало окна клиента")
+	}
+}
+
+func rtSpeedRequireObservation(t *testing.T, got rtSpeedObservation, fingerprint, pair, name string, start time.Time) {
+	t.Helper()
+	if !got.LAN || !got.Inbound || got.Node != fingerprint || got.Pair != pair || got.Window != name || got.WindowMS != rtSpeedClientWindow.Milliseconds() || len(got.Evidence) != sha256.Size*2 || got.Bytes <= 0 || len(got.Latency) < 3 || time.Now().Before(start.Add(rtSpeedClientWindow)) {
+		t.Fatalf("missing-evidence: не подтверждено окно клиента %s", name)
+	}
+}
+
+func rtSpeedCheckDriver(t *testing.T, input rtSpeedInput) {
+	t.Helper()
 	driver, err := os.Lstat(input.Driver)
 	if err != nil || !filepath.IsAbs(input.Driver) || !driver.Mode().IsRegular() || driver.Mode().Perm()&0o122 != 0o100 {
 		t.Fatal("missing-evidence: нет клиентского адаптера стенда с защищёнными правами")
 	}
+}
+
+func rtSpeedClientImpact(t *testing.T, core string) {
+	t.Helper()
+	e := rtNewSrc(t)
+	input := rtReadSpeedInput(t, core)
+	rtSpeedCheckDriver(t, input)
 	fingerprint := rtSpeedFingerprint(t, input)
 	pids, _ := rtRstKernelPIDs(core)
 	if len(pids) != 1 {
@@ -268,44 +326,15 @@ func rtSpeedClientImpact(t *testing.T, core string) {
 	selection := rtSpeedSelection(t, e)
 	pair := fmt.Sprintf("product-%d", time.Now().UnixNano())
 	type rates struct{ mbps, p95 float64 }
-	const window = 10 * time.Second
+	const window = rtSpeedClientWindow
 	observe := func(name string) rates {
 		start := time.Now().Add(7 * time.Second).Truncate(time.Millisecond)
 		ctx, cancel := context.WithDeadline(t.Context(), start.Add(window+50*time.Second))
 		defer cancel()
-		done := make(chan rtSpeedObservation, 1)
-		go func() {
-			req, _ := json.Marshal(struct {
-				Main, Helper, MainProxy, DownloadURL, LatencyURL, NodeFingerprint, Pair, Window string
-				MainPID, OriginPID                                                              int
-				StartMS, WindowMS, Limit                                                        int64
-			}{core, core, input.MainProxy, input.Download, input.Latency, fingerprint, pair, name, pids[0], os.Getpid(), start.UnixMilli(), window.Milliseconds(), 50 << 20})
-			cmd := exec.CommandContext(ctx, input.Driver, "lan")
-			cmd.Env = []string{"PATH=/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin", "PYTHONUNBUFFERED=1"}
-			cmd.Stdin = bytes.NewReader(req)
-			cmd.WaitDelay = time.Second
-			var stdout bytes.Buffer
-			cmd.Stdout = &stdout
-			_ = cmd.Run()
-			var result rtSpeedObservation
-			reader := bufio.NewScanner(&stdout)
-			for reader.Scan() {
-				var observation rtSpeedObservation
-				if json.Unmarshal(reader.Bytes(), &observation) == nil {
-					result = observation
-				}
-			}
-			done <- result
-		}()
+		done := rtSpeedObserve(ctx, input, core, fingerprint, pair, name, pids[0], start)
 		jobID := ""
 		if name == "during" {
-			timer := time.NewTimer(time.Until(start))
-			select {
-			case <-timer.C:
-			case <-ctx.Done():
-				timer.Stop()
-				t.Fatal("missing-evidence: начало окна клиента")
-			}
+			rtSpeedWaitWindow(t, ctx, start)
 			for time.Now().Before(start.Add(window)) {
 				job := rtSpeedStart(t, e)
 				jobID = job.BatchID
@@ -313,11 +342,12 @@ func rtSpeedClientImpact(t *testing.T, core string) {
 					t.Fatal("missing-evidence: в окне клиента продуктовый замер не передал данные")
 				}
 			}
+			if jobID == "" {
+				t.Fatal("missing-evidence: окно клиента не пересеклось с замером")
+			}
 		}
 		got := <-done
-		if !got.LAN || !got.Inbound || got.Node != fingerprint || got.Pair != pair || got.Window != name || got.WindowMS != window.Milliseconds() || len(got.Evidence) != sha256.Size*2 || got.Bytes <= 0 || len(got.Latency) < 3 || time.Now().Before(start.Add(window)) || (name == "during" && jobID == "") {
-			t.Fatalf("missing-evidence: не подтверждено окно клиента %s", name)
-		}
+		rtSpeedRequireObservation(t, got, fingerprint, pair, name, start)
 		for _, ms := range got.Latency {
 			if math.IsNaN(ms) || math.IsInf(ms, 0) || ms <= 0 {
 				t.Fatal("missing-evidence: не подтверждена задержка клиента")
@@ -337,5 +367,43 @@ func rtSpeedClientImpact(t *testing.T, core string) {
 		if item.mbps < baseline.mbps*.8 || item.p95-baseline.p95 > max(20, baseline.p95*.25) {
 			t.Fatal("клиентский поток вышел из допустимого окна пропускной способности или задержки")
 		}
+	}
+}
+
+func TestRouterSpeedtestLifecycle(t *testing.T) {
+	core := routertest.CoreSpecific(t).Core
+	e := rtNewSrc(t)
+	input := rtReadSpeedInput(t, core)
+	other := routertest.SecondPanel(t)
+	before := rtSpeedSnapshot(t, e.p)
+	t.Cleanup(func() { rtSpeedSet(t, e, before.Settings.DirectURL) })
+
+	rtSpeedSet(t, e, input.DirectURL)
+	seed := rtSpeedStart(t, e)
+	completed := rtSpeedWait(t, e, seed.BatchID)
+	if completed.Batch.State != "completed" || len(completed.Results) == 0 {
+		t.Fatal("не удалось получить завершённый замер")
+	}
+	fingerprint := completed.Results[0].Fingerprint
+	rtSpeedSet(t, e, input.CancelURL)
+	_, closeStream := e.rtRtProxiesEvents(t)
+	job := rtSpeedStart(t, e)
+	closeStream()
+	routertest.WaitCond(t, 5*time.Second, "частичный объём direct", func() bool {
+		snapshot := rtSpeedSnapshot(t, e.p)
+		return snapshot.Batch != nil && snapshot.Batch.ID == job.BatchID && snapshot.Batch.ActualBytes > 0 && snapshot.Batch.State == "running"
+	})
+	code, _, err := other.Call(http.MethodPost, rtSpeedPath+"/cancel", map[string]string{"batch_id": job.BatchID})
+	if code != http.StatusOK || err != nil {
+		t.Fatalf("отмена из отдельной сессии: %d", code)
+	}
+	current := rtSpeedSnapshot(t, e.p)
+	if current.Batch.State != "cancelled" || current.Heavy.Kind != "" || len(current.Results) < 2 || current.Results[0].Status != "cancelled" || current.Results[0].Bytes == 0 || current.Results[0].Mbps != nil || current.Results[1].Status != "ok" || current.Results[1].Fingerprint != fingerprint {
+		t.Fatal("отмена не сохранила завершённый и частичный результат или не освободила допуск")
+	}
+	rtSpeedSet(t, e, input.DirectURL)
+	next := rtSpeedStart(t, e)
+	if state := rtSpeedWait(t, e, next.BatchID).Batch.State; state != "completed" {
+		t.Fatalf("следующий замер: %s", state)
 	}
 }
