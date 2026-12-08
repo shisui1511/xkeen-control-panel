@@ -403,8 +403,9 @@ function eventKind(data: unknown): string {
 
 /**
  * Подписка страницы на события слоя через общий поток SSE (второго потока нет).
- * proxies: выбор и состав — перечитать вид, пинг и пачка — результаты, без данных
- * (восстановление связи) — оба; routing и sources — вид. Перечитывание с дебаунсом
+ * proxies: выбор и состав — перечитать вид; пинг, пачка, занятость и замер скорости —
+ * результаты (общий heavy, без перезагрузки вида). Без данных (восстановление связи) —
+ * оба; routing и sources — вид. Перечитывание с дебаунсом
  * 300 мс; событие до первой загрузки вида откладывается до её конца (первое чтение
  * могло уйти раньше события). Возвращает отписку для ухода со страницы.
  */
@@ -436,9 +437,9 @@ export function attachProxiesLive(): () => void {
   const offs = [
     onLayerEvent('proxies', (data) => {
       const kind = eventKind(data);
-      if (kind === 'speedtest') return;
       if (kind === 'select' || kind === 'structure') viewSoon();
-      else if (kind === 'ping' || kind === 'batch' || kind === 'heavy') resultsSoon();
+      else if (kind === 'ping' || kind === 'batch' || kind === 'heavy' || kind === 'speedtest')
+        resultsSoon();
       else {
         viewSoon();
         resultsSoon();

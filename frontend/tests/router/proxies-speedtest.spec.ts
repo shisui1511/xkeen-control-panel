@@ -54,7 +54,7 @@ async function snapshot(page: Page) {
   const res = await api(page, 'GET', SPEED);
   expect(res.status, 'снимок теста скорости').toBe(200);
   return res.data as {
-    settings: { direct_url: string };
+    settings: { direct_url: string; node_url?: string };
     profile: { class: string };
     batch: { id: string; state: string; actual_bytes: number } | null;
   };
@@ -70,6 +70,30 @@ async function setAddress(page: Page, address: string) {
   });
   await input.press('Tab');
   return (await response).status();
+}
+
+async function replaceNodeAddress(page: Page, custom: string) {
+  await page.getByTestId('speed-settings-toggle').click();
+  const input = page.getByTestId('speed-node-url');
+  await expect(input).toBeVisible();
+  const saved = page.waitForResponse(
+    (res) => res.url().endsWith(SPEED + '/settings') && res.request().method() === 'PUT'
+  );
+  await input.fill(custom);
+  await input.press('Tab');
+  expect([200, 400]).toContain((await saved).status());
+  const reset = page.waitForResponse(
+    (res) => res.url().endsWith(SPEED + '/settings') && res.request().method() === 'PUT'
+  );
+  await page.getByTestId('speed-node-reset').click();
+  expect((await reset).status()).toBe(200);
+  await expect
+    .poll(async () => {
+      const next = String((await snapshot(page)).settings.node_url ?? '');
+      return next.length > 0 && next !== custom;
+    })
+    .toBe(true);
+  await page.getByTestId('speed-settings-toggle').click();
 }
 
 async function startDirect(page: Page) {
@@ -94,6 +118,7 @@ test(
     const urls = await addresses(core);
     await openSpeed(page);
     const previousURL = (await snapshot(page)).settings.direct_url;
+    let previousNode: string | undefined;
     const second = await context.newPage();
     let startingPage: Page | undefined;
     let stopped = false;
@@ -122,6 +147,12 @@ test(
       await openSpeed(startingPage);
       await startDirect(startingPage);
       await expect(second.getByTestId('speed-status')).toHaveAttribute('data-state', 'running');
+      await second.getByTestId('proxies-tab-groups').click();
+      await expect(second.getByTestId('proxies-ping-all')).toHaveAttribute('aria-disabled', 'true');
+      await expect(
+        second.getByTestId('proxies-ping-status').getByRole('link', { name: /Открыть|Open/ })
+      ).toBeVisible();
+      await second.getByTestId('proxies-tab-speedtest').click();
       await startingPage.close();
       await second.getByTestId('speed-cancel').click();
       await expect(second.getByTestId('speed-status')).toHaveAttribute('data-state', 'cancelled');
@@ -130,6 +161,12 @@ test(
       const status = page.getByTestId('speed-status');
       await expect(status).toHaveAttribute('data-state', 'cancelled');
       await expect(page.getByTestId('speed-direct-result')).toBeVisible();
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(page.getByTestId('speed-direct')).toBeVisible({ timeout: T.page });
+      await expect(status).toHaveAttribute('data-state', 'cancelled');
+      await expect(page.getByTestId('speed-direct-result')).toBeVisible();
+      previousNode = String((await snapshot(page)).settings.node_url ?? '');
+      await replaceNodeAddress(page, urls.direct);
 
       await page.getByTestId('speed-settings-toggle').click();
       expect(await setAddress(page, urls.direct)).toBe(200);
@@ -159,6 +196,11 @@ test(
         const { batch } = await snapshot(page);
         if (batch?.state === 'running') {
           await api(page, 'POST', SPEED + '/cancel', { batch_id: batch.id });
+        }
+        if (previousNode !== undefined) {
+          expect(
+            (await api(page, 'PUT', SPEED + '/settings', { node_url: previousNode })).status
+          ).toBe(200);
         }
         expect(
           (await api(page, 'PUT', SPEED + '/settings', { direct_url: previousURL })).status
@@ -207,14 +249,74 @@ test('speed-viewport: адрес, клавиатура и ширина вкла�
   await groups.press('ArrowRight');
   await expect(speed).toBeFocused();
   await expect(page).toHaveURL(/#\/proxies\?tab=speedtest$/);
-  await page.getByTestId('speed-settings-toggle').click();
-  for (const width of [390, 768, 1280]) {
-    await page.setViewportSize({ width, height: 900 });
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => localStorage.setItem('theme', value), theme);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(panel).toBeVisible({ timeout: T.page });
+    await page.getByTestId('speed-settings-toggle').click();
     await expect(page.getByTestId('speed-direct-url')).toBeVisible();
-    await expect
-      .poll(() => panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1))
-      .toBe(true);
+    for (const width of [390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      const layout = await panel.evaluate((element, narrow) => {
+        const nodes = [...element.querySelectorAll('button, a, input, select')].filter((node) => {
+          const box = node.getBoundingClientRect();
+          const style = getComputedStyle(node);
+          return (
+            style.display !== 'none' &&
+            style.visibility !== 'hidden' &&
+            box.width > 0 &&
+            box.height > 0
+          );
+        });
+        const boxes = nodes.map((node) => {
+          const box = node.getBoundingClientRect();
+          return {
+            tag: node.tagName,
+            top: box.top,
+            right: box.right,
+            bottom: box.bottom,
+            left: box.left,
+            height: box.height
+          };
+        });
+        let overlap = false;
+        for (let i = 0; i < boxes.length; i += 1) {
+          for (let j = i + 1; j < boxes.length; j += 1) {
+            const a = boxes[i];
+            const b = boxes[j];
+            const widthOverlap = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            const heightOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            if (widthOverlap > 1 && heightOverlap > 1) overlap = true;
+          }
+        }
+        const shortButton = narrow && boxes.some((box) => box.tag === 'BUTTON' && box.height < 44);
+        return {
+          overlap,
+          shortButton,
+          count: boxes.length,
+          overflow: element.scrollWidth <= element.clientWidth + 1
+        };
+      }, width <= 768);
+      expect(layout.overflow).toBe(true);
+      expect(layout.overlap).toBe(false);
+      expect(layout.shortButton).toBe(false);
+      expect(layout.count).toBeGreaterThan(0);
+    }
   }
+  test.info().annotations.push(
+    {
+      type: 'limitation',
+      description: 'CPU: отдельная ветка ограничения процессором на стенде не создаётся'
+    },
+    {
+      type: 'limitation',
+      description: 'MIPS: отдельный профиль мощности не создаётся'
+    },
+    {
+      type: 'limitation',
+      description: '60 узлов: шаг страницы не наполняется синтетическими узлами'
+    }
+  );
   await guard.assertClean();
 });
 
@@ -248,6 +350,99 @@ async function servicePid(page: Page): Promise<number> {
   return Number(res.data?.pid ?? 0);
 }
 
+interface CatalogNode {
+  ref?: string;
+  groups?: string[];
+  availability?: { available?: boolean };
+}
+
+async function runSkipped(
+  page: Page,
+  body: { scope: 'group'; group: string } | { scope: 'all' },
+  source: string
+) {
+  if (!(await page.getByTestId('speed-source').isVisible())) await openSpeed(page);
+  const select = page.getByTestId('speed-source');
+  if ((await select.inputValue()) !== source) await select.selectOption(source);
+  const started = await api(page, 'POST', SPEED + '/start', { ...body, confirmed: true });
+  expect([200, 202]).toContain(started.status);
+  await expect
+    .poll(async () => (await speedBatch(page))?.state ?? '', { timeout: T.save })
+    .not.toBe('running');
+  const snap = await api(page, 'GET', SPEED);
+  const batch = snap.data?.batch as {
+    scope?: string;
+    skipped?: number;
+    rows?: { ref?: string; status?: string; reason?: string }[];
+  } | null;
+  expect(batch?.scope).toBe(body.scope);
+  const nodes = (batch?.rows ?? []).filter((row) => row.ref && row.ref !== 'direct');
+  expect(nodes.length).toBeGreaterThan(0);
+  expect(nodes.every((row) => row.status === 'skipped' && (row.reason ?? '') !== '')).toBe(true);
+  await expect(page.getByTestId('speed-skipped')).toBeVisible({ timeout: T.page });
+}
+
+async function queueSkips(page: Page, groupId: string) {
+  const snap = await api(page, 'GET', SPEED);
+  expect(snap.status).toBe(200);
+  const nodes = (snap.data?.catalog as { nodes?: CatalogNode[] } | undefined)?.nodes ?? [];
+  const groupNodes = nodes.filter((node) => (node.groups ?? []).includes(groupId) && node.ref);
+  const previous = String(
+    (snap.data?.settings as { direct_url?: string } | undefined)?.direct_url ?? ''
+  );
+  if ((snap.data?.batch as { state?: string } | null)?.state === 'running') {
+    test.info().annotations.push({
+      type: 'limitation',
+      description: 'очередь группы и списка не запускалась: уже идёт другой замер'
+    });
+    return;
+  }
+  try {
+    expect((await api(page, 'PUT', SPEED + '/settings', { direct_url: '' })).status).toBe(200);
+    if (groupNodes.length === 0 || groupNodes.some((node) => node.availability?.available)) {
+      test.info().annotations.push({
+        type: 'limitation',
+        description:
+          'очередь группы не запускалась: нет недоступных узлов или адаптер уже допускает замер'
+      });
+    } else {
+      await runSkipped(page, { scope: 'group', group: groupId }, groupId);
+    }
+    if (nodes.length === 0 || nodes.some((node) => node.availability?.available)) {
+      test.info().annotations.push({
+        type: 'limitation',
+        description:
+          'очередь всего списка не запускалась: нет недоступных узлов или адаптер уже допускает замер'
+      });
+    } else {
+      await runSkipped(page, { scope: 'all' }, '__all__');
+    }
+  } finally {
+    expect((await api(page, 'PUT', SPEED + '/settings', { direct_url: previous })).status).toBe(
+      200
+    );
+    const batch = await speedBatch(page);
+    if (batch?.state === 'running') {
+      await api(page, 'POST', SPEED + '/cancel', { batch_id: batch.id });
+    }
+  }
+}
+
+async function keepGroupFilter(page: Page, groupId: string) {
+  await page.goto(`/#/proxies?group=${encodeURIComponent(groupId)}`, {
+    waitUntil: 'domcontentloaded'
+  });
+  const card = page.getByTestId(`proxy-group-${groupId}`);
+  await expect(card).toBeVisible({ timeout: T.page });
+  const chip = card.getByRole('button', { name: /Рабочие|Working/ });
+  await chip.click();
+  await expect(chip).toHaveClass(/active/);
+  await page.getByTestId('proxies-tab-speedtest').click();
+  await expect(page.getByTestId('speed-direct')).toBeVisible();
+  await page.getByTestId('proxies-tab-groups').click();
+  await expect(card.getByRole('button', { name: /Рабочие|Working/ })).toHaveClass(/active/);
+}
+
 async function speedBatch(page: Page): Promise<{ id: string; state: string } | null> {
   const res = await api(page, 'GET', SPEED);
   expect(res.status, 'снимок замера').toBe(200);
@@ -260,7 +455,7 @@ test(
   'speed-selection: переход из плитки не выбирает узел и не запускает замер',
   { tag: CORE_TAG },
   async ({ page }) => {
-    test.setTimeout(T.save * 4);
+    test.setTimeout(T.save * 6);
     const groups = await proxyGroups(page);
     const manual = groups.find(
       (group) =>
@@ -384,6 +579,8 @@ test(
             'adapter-unavailable: положительный результат узла не подтверждён, строка остаётся с причиной'
         });
       }
+      await queueSkips(page, manual.id);
+      await keepGroupFilter(page, manual.id);
     } finally {
       if (changed) {
         expect(
