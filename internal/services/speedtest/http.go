@@ -125,11 +125,19 @@ func dialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
 }
 
 func measureDirect(parent context.Context, address string, limits routerprofile.Limits, result *Result, progress func(uint64)) {
+	measureDownload(parent, address, limits, result, progress, nil, nil)
+}
+
+func measureDownload(parent context.Context, address string, limits routerprofile.Limits, result *Result, progress func(uint64), dial func(context.Context, string, string) (net.Conn, error), before func(string) error) {
 	ctx, cancel := context.WithTimeout(parent, time.Duration(limits.Speed.Seconds)*time.Second)
 	defer cancel()
 	client := utils.SafeHTTPClient(0)
 	transport := client.Transport.(*http.Transport)
-	transport.DialContext = dialPublic
+	if dial != nil {
+		transport.DialContext = dial
+	} else {
+		transport.DialContext = dialPublic
+	}
 	transport.DisableCompression = true
 	transport.DisableKeepAlives = true
 	transport.MaxResponseHeaderBytes = 32 << 10
@@ -143,8 +151,13 @@ func measureDirect(parent context.Context, address string, limits routerprofile.
 		sampleCPU(result, cpu)
 		result.CPUBound = result.CPUPeakPct != nil && *result.CPUPeakPct >= float64(limits.CPUBoundPct)
 	}()
-	resp, err := openDownload(ctx, client, address)
+	resp, err := openDownload(ctx, client, address, before)
 	if err != nil {
+		if errors.Is(err, errRouteChanged) {
+			result.Status = "interrupted"
+			result.Reason = "interrupted"
+			return
+		}
 		result.Reason = "server_unreachable"
 		if errors.Is(err, ErrInvalidURL) {
 			result.Reason = ErrInvalidURL.Error()
@@ -212,8 +225,13 @@ func measureDirect(parent context.Context, address string, limits routerprofile.
 }
 
 // Следуем переходам явно, чтобы промежуточные ответы не тратили бюджет тела.
-func openDownload(ctx context.Context, client *http.Client, address string) (*http.Response, error) {
+func openDownload(ctx context.Context, client *http.Client, address string, before func(string) error) (*http.Response, error) {
 	for redirects := 0; ; redirects++ {
+		if before != nil {
+			if err := before(address); err != nil {
+				return nil, err
+			}
+		}
 		u, err := parsePublicURL(address)
 		if err != nil {
 			return nil, err

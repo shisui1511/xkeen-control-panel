@@ -1,6 +1,9 @@
 package speedtest
 
-import "context"
+import (
+	"context"
+	"net"
+)
 
 const (
 	ScopeNode  = "node"
@@ -82,6 +85,9 @@ type RouteEvidence struct {
 	Kernel      string `json:"kernel,omitempty"`
 	Route       string `json:"route,omitempty"`
 	Attribution string `json:"attribution,omitempty"`
+	// QuotaExcluded — поток доказан отделённым от квот до агрегации.
+	// Без этого признака расход узла не помечается исключением.
+	QuotaExcluded bool `json:"quota_excluded,omitempty"`
 }
 
 // Adapter проверяет и открывает защищённый путь одного ядра.
@@ -92,9 +98,11 @@ type Adapter interface {
 }
 
 // RouteLease — владение одного замера. Monitor завершается при смене маршрута.
+// DialContext открывает соединение только этого владения в том же процессе ядра.
 // Close освобождает только это владение и не останавливает рабочее ядро.
 type RouteLease interface {
 	Monitor(ctx context.Context) error
+	DialContext(ctx context.Context, network, addr string) (net.Conn, error)
 	Close() error
 }
 

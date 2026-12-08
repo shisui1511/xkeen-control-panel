@@ -122,6 +122,8 @@ func (a *API) writeSpeedError(w http.ResponseWriter, r *http.Request, err error)
 		JSONErrorCode(w, http.StatusConflict, unavailable.Error(), a.t(r, "configlayer.speedtest."+unavailable.Error()))
 	case errors.Is(err, speedtest.ErrUnknownRef):
 		JSONErrorCode(w, http.StatusNotFound, "unknown_ref", a.t(r, "error.not_found"))
+	case errors.Is(err, speedtest.ErrUnknownGroup):
+		JSONErrorCode(w, http.StatusNotFound, "unknown_group", a.t(r, "configlayer.routing.group_not_found"))
 	case errors.As(err, &confirmation):
 		JSONErrorCodeParamsData(w, http.StatusConflict, "confirmation_required", a.t(r, "configlayer.speedtest.confirmation_required"), nil, confirmation.Profile)
 	case errors.As(err, &busy):

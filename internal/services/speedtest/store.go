@@ -105,6 +105,17 @@ func loadState(dir string) (diskState, error) {
 		result := *state.Running
 		result.Status, result.Reason, result.At = "interrupted", "interrupted", now
 		state.Batch.State, state.Batch.CurrentRef, state.Batch.FinishedAt = "interrupted", "", &now
+		for i := range state.Batch.Rows {
+			row := &state.Batch.Rows[i]
+			switch row.Status {
+			case "pending", "running", "":
+				if row.ExpectedBytes == 0 && row.Reason != "" && row.Ref != Direct {
+					row.Status = "skipped"
+				} else {
+					row.Status, row.Reason = "interrupted", "interrupted"
+				}
+			}
+		}
 		state.Results = appendResult(state.Results, result)
 	}
 	state.Running = nil
@@ -137,13 +148,23 @@ func (s *Service) stateLocked() diskState {
 	state := diskState{Version: 1, Settings: s.settings, Results: slices.Clone(s.results)}
 	if s.active != nil {
 		job := s.active
-		batch := job.batch
+		batch := cloneBatch(job.batch)
 		state.Batch = &batch
-		result := directResult(job.url, job.class)
-		result.Bytes, result.Status = batch.ActualBytes, "running"
-		state.Running = &result
+		switch {
+		case job.partial != nil:
+			result := *job.partial
+			result.Status = "running"
+			state.Running = &result
+		case job.batch.Scope == Direct:
+			result := directResult(job.url, job.class)
+			result.Bytes, result.Status = batch.ActualBytes, "running"
+			state.Running = &result
+		default:
+			result := Result{Ref: batch.CurrentRef, Status: "running"}
+			state.Running = &result
+		}
 	} else if s.last != nil {
-		batch := *s.last
+		batch := cloneBatch(*s.last)
 		state.Batch = &batch
 	}
 	return state

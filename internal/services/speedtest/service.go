@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log"
+	"net"
 	"regexp"
 	"sync"
 	"time"
@@ -26,10 +27,12 @@ var (
 	ErrURLRequired    = errors.New("direct_url_required")
 	ErrUnverified     = errors.New("route_unverified")
 	ErrUnknownRef     = errors.New("unknown_ref")
+	ErrUnknownGroup   = errors.New("unknown_group")
 	ErrKernelBusy     = errors.New("kernel_op_in_progress")
 	ErrBatchMismatch  = errors.New("batch_mismatch")
 	ErrStopped        = errors.New("speedtest_unavailable")
 	errCancelled      = errors.New("speedtest_cancelled")
+	errRouteChanged   = errors.New("route_changed")
 )
 
 type ConfirmationError struct{ Profile routerprofile.Profile }
@@ -80,6 +83,20 @@ type Batch struct {
 	FinishedAt    *time.Time `json:"finished_at,omitempty"`
 	CurrentRef    string     `json:"current_ref,omitempty"`
 	MemoryCheck   string     `json:"memory_check"`
+	Rows          []QueueRow `json:"rows,omitempty"`
+}
+
+// QueueRow — строка плана очереди. Недоступная цель хранит причину и не является успешным замером.
+type QueueRow struct {
+	Ref             string `json:"ref"`
+	Status          string `json:"status"`
+	Reason          string `json:"reason,omitempty"`
+	Fingerprint     string `json:"fingerprint,omitempty"`
+	Generation      string `json:"generation,omitempty"`
+	Kernel          string `json:"kernel,omitempty"`
+	Bytes           uint64 `json:"bytes,omitempty"`
+	ExpectedBytes   uint64 `json:"expected_bytes,omitempty"`
+	QuotaAccounting string `json:"quota_accounting,omitempty"`
 }
 
 type Result struct {
@@ -99,6 +116,7 @@ type Result struct {
 	QuotaAccounting string              `json:"quota_accounting"`
 	Status          string              `json:"status"`
 	Reason          string              `json:"reason,omitempty"`
+	Generation      string              `json:"generation,omitempty"`
 	Stale           bool                `json:"stale,omitempty"`
 }
 
@@ -126,14 +144,23 @@ type Deps struct {
 	Publish      func(string)
 	DataDir      string
 	Catalog      func() (Catalog, error)
+	// Adapters — адаптеры ядер. Пустая карта оставляет узлы недоступными,
+	// пока отдельная проверка не передаст подтверждённую реализацию.
+	Adapters map[string]Adapter
 }
 
 type job struct {
-	batch  Batch
-	url    string
-	class  routerprofile.Class
-	cancel context.CancelCauseFunc
-	done   chan struct{}
+	batch       Batch
+	url         string
+	nodeURL     string
+	generation  string
+	class       routerprofile.Class
+	cancel      context.CancelCauseFunc
+	done        chan struct{}
+	targets     []queueTarget
+	baseBytes   uint64
+	partial     *Result
+	coreVersion map[string]string
 }
 
 type Service struct {
@@ -200,16 +227,26 @@ func (s *Service) Snapshot() Snapshot {
 		RecoveryError: s.recoveryError,
 	}
 	if s.active != nil {
-		batch := s.active.batch
+		batch := cloneBatch(s.active.batch)
 		out.Batch = &batch
 	} else if s.last != nil {
-		batch := *s.last
+		batch := cloneBatch(*s.last)
 		out.Batch = &batch
+	}
+	byRef := make(map[string]CatalogNode, len(out.Catalog.Nodes))
+	for _, node := range out.Catalog.Nodes {
+		byRef[node.Ref] = node
 	}
 	fingerprint := directFingerprint(out.Settings.DirectURL)
 	for i := range out.Results {
-		if out.Results[i].Ref == Direct {
-			out.Results[i].Stale = out.Results[i].Fingerprint != fingerprint
+		result := &out.Results[i]
+		if result.Ref == Direct {
+			result.Stale = result.Fingerprint != fingerprint
+			continue
+		}
+		node, ok := byRef[result.Ref]
+		if !ok || node.Fingerprint != result.Fingerprint || (result.Generation != "" && node.Availability.RouteGeneration != result.Generation) || (result.Kernel != "" && node.Availability.Kernel != "" && result.Kernel != node.Availability.Kernel) {
+			result.Stale = true
 		}
 	}
 	return out
@@ -272,6 +309,8 @@ func (s *Service) Launch(req Request) (Start, error) {
 		return Start{}, ErrInvalidRequest
 	case ScopeNode:
 		return Start{}, s.refuseNode(req)
+	case ScopeGroup, ScopeAll:
+		return s.launchQueue(req)
 	case Direct:
 	default:
 		return Start{}, ErrUnverified
@@ -295,8 +334,11 @@ func (s *Service) prepare(req Request, profile routerprofile.Profile) (Start, fu
 	if !s.started || s.ctx.Err() != nil {
 		return Start{}, nil, ErrStopped
 	}
-	if s.active != nil && s.active.url == s.settings.DirectURL {
-		return Start{BatchID: s.active.batch.ID, Joined: true, Batch: s.active.batch}, nil, nil
+	if s.active != nil {
+		if s.active.batch.Scope == Direct && s.active.url == s.settings.DirectURL {
+			return Start{BatchID: s.active.batch.ID, Joined: true, Batch: cloneBatch(s.active.batch)}, nil, nil
+		}
+		return Start{}, nil, &BusyError{Operation: s.d.Guard.Snapshot()}
 	}
 	if s.settings.DirectURL == "" {
 		return Start{}, nil, ErrURLRequired
@@ -440,6 +482,450 @@ func (s *Service) catalog() (Catalog, error) {
 		return EmptyCatalog(), err
 	}
 	return normalizeCatalog(loaded), nil
+}
+
+func (s *Service) launchQueue(req Request) (Start, error) {
+	if req.Node != "" || (req.Scope == ScopeAll && req.Group != "") || (req.Scope == ScopeGroup && !groupIDRE.MatchString(req.Group)) {
+		return Start{}, ErrInvalidRequest
+	}
+	cat, err := s.catalog()
+	if err != nil {
+		return Start{}, err
+	}
+	profile := s.d.Profile()
+	s.mu.Lock()
+	settings := s.settings
+	plan, err := resolveQueue(cat, req, settings, profile.Limits, s.d.Adapters)
+	if err != nil {
+		s.mu.Unlock()
+		return Start{}, err
+	}
+	start, run, err := s.prepareQueue(req, profile, settings, plan)
+	s.mu.Unlock()
+	if err != nil {
+		return start, err
+	}
+	if start.Joined {
+		return start, nil
+	}
+	s.persist()
+	s.publish()
+	if run != nil {
+		go run()
+	}
+	return start, nil
+}
+
+func (s *Service) prepareQueue(req Request, profile routerprofile.Profile, settings Settings, plan queuePlan) (Start, func(), error) {
+	if !s.started || s.ctx.Err() != nil {
+		return Start{}, nil, ErrStopped
+	}
+	if s.active != nil {
+		job := s.active
+		if job.batch.Scope == req.Scope && job.batch.Group == req.Group && job.url == settings.DirectURL && job.nodeURL == settings.NodeURL && job.generation == plan.Generation {
+			return Start{BatchID: job.batch.ID, Joined: true, Batch: cloneBatch(job.batch)}, nil, nil
+		}
+		return Start{}, nil, &BusyError{Operation: s.d.Guard.Snapshot()}
+	}
+	var token [16]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return Start{}, nil, ErrStopped
+	}
+	id := hex.EncodeToString(token[:])
+	release, busy := s.d.Guard.TryAcquire(routerprofile.OperationSpeedtest, id)
+	if release == nil {
+		return Start{}, nil, &BusyError{Operation: busy}
+	}
+	launched := false
+	defer func() {
+		if !launched {
+			release()
+		}
+	}()
+	eligible := plan.hasEligible()
+	if eligible && !req.Confirmed && (profile.Class == routerprofile.Weak || profile.Class == routerprofile.Minimal) {
+		return Start{}, nil, &ConfirmationError{Profile: profile}
+	}
+	memoryCheck := ""
+	var limits routerprofile.Limits
+	if eligible {
+		if s.d.KernelHelper != nil {
+			unlock, ok := s.d.KernelHelper()
+			if !ok {
+				return Start{}, nil, ErrKernelBusy
+			}
+			unlock()
+		}
+		var err error
+		limits, memoryCheck, err = speedLimits(profile.Limits)
+		if err != nil {
+			return Start{}, nil, err
+		}
+	}
+	now := time.Now()
+	batch := Batch{
+		ID: id, State: "running", Scope: req.Scope, Group: req.Group, Total: len(plan.Targets),
+		ExpectedBytes: plan.ExpectedBytes, StartedAt: now, MemoryCheck: memoryCheck, Rows: queueRows(plan.Targets),
+	}
+	if len(plan.Targets) == 0 {
+		batch.State = "completed"
+		batch.FinishedAt = &now
+		s.last = &batch
+		launched = true
+		release()
+		return Start{BatchID: id, Batch: cloneBatch(batch)}, nil, nil
+	}
+	ctx, cancel := context.WithCancelCause(s.ctx)
+	first := plan.Targets[0]
+	partial := Result{Ref: first.Ref, Kernel: first.Kernel, Fingerprint: first.Fingerprint, Generation: first.Generation, RouterClass: profile.Class, Status: "running"}
+	if first.Direct {
+		partial = directResult(settings.DirectURL, profile.Class)
+		partial.Status = "running"
+	}
+	j := &job{
+		url: settings.DirectURL, nodeURL: settings.NodeURL, generation: plan.Generation, class: profile.Class,
+		cancel: cancel, done: make(chan struct{}), targets: plan.Targets, batch: batch, partial: &partial,
+		coreVersion: map[string]string{},
+	}
+	s.active = j
+	s.wg.Add(1)
+	launched = true
+	return Start{BatchID: id, Batch: cloneBatch(batch)}, func() { s.runQueue(ctx, j, limits, release) }, nil
+}
+
+func (s *Service) runQueue(ctx context.Context, j *job, limits routerprofile.Limits, release func()) {
+	defer s.wg.Done()
+	defer j.cancel(nil)
+	final := "completed"
+	defer func() {
+		s.finishQueue(j, final)
+		release()
+		s.persist()
+		close(j.done)
+		s.publish()
+	}()
+	for i := range j.targets {
+		if errors.Is(context.Cause(ctx), errCancelled) {
+			s.sealRest(j, i, true)
+			final = "cancelled"
+			return
+		}
+		if ctx.Err() != nil {
+			s.sealRest(j, i, false)
+			final = "interrupted"
+			return
+		}
+		target := j.targets[i]
+		s.mu.Lock()
+		j.batch.CurrentRef = target.Ref
+		if i < len(j.batch.Rows) {
+			j.batch.Rows[i].Status = "running"
+		}
+		partial := Result{Ref: target.Ref, Kernel: target.Kernel, Fingerprint: target.Fingerprint, Generation: target.Generation, RouterClass: j.class, Status: "running"}
+		if target.Direct {
+			partial = directResult(j.url, j.class)
+			partial.Status = "running"
+		}
+		j.partial = &partial
+		s.mu.Unlock()
+		s.publish()
+		if !target.Eligible {
+			s.recordSkip(j, i, target)
+			continue
+		}
+		if target.Direct {
+			s.measureQueuedDirect(ctx, j, i, limits)
+		} else if s.measureQueuedNode(ctx, j, i, limits, target) {
+			s.sealRest(j, i+1, false)
+			final = "interrupted"
+			return
+		}
+		if errors.Is(context.Cause(ctx), errCancelled) {
+			s.sealRest(j, i+1, true)
+			final = "cancelled"
+			return
+		}
+		if ctx.Err() != nil {
+			s.sealRest(j, i+1, false)
+			final = "interrupted"
+			return
+		}
+	}
+	if final == "completed" && queueHasFailure(j) {
+		final = "failed"
+	}
+}
+
+func queueHasFailure(j *job) bool {
+	ok := false
+	failed := false
+	for _, row := range j.batch.Rows {
+		switch row.Status {
+		case "ok":
+			ok = true
+		case "failed":
+			failed = true
+		}
+	}
+	return failed && !ok
+}
+
+func (s *Service) measureQueuedDirect(ctx context.Context, j *job, index int, limits routerprofile.Limits) {
+	result := directResult(j.url, j.class)
+	s.measureQueued(ctx, j, index, limits, j.url, &result, nil, nil)
+}
+
+// measureQueuedNode меряет узел только через владение адаптера.
+// Отказ или смена маршрута не переключается на прямой замер и не меняет выбор.
+// true означает, что оставшиеся цели нужно прервать.
+func (s *Service) measureQueuedNode(ctx context.Context, j *job, index int, limits routerprofile.Limits, target queueTarget) bool {
+	evidence, err := s.recheckTarget(ctx, j, target)
+	if err != nil {
+		s.recordTerminal(j, index, target, "interrupted", "interrupted", 0)
+		return true
+	}
+	adapter := s.d.Adapters[target.Kernel]
+	if adapter == nil {
+		s.recordTerminal(j, index, target, "skipped", ReasonAdapterUnverified, 0)
+		return false
+	}
+	lease, err := adapter.Open(ctx, target.Ref)
+	if err != nil || lease == nil {
+		s.recordTerminal(j, index, target, "skipped", ReasonMeasurementPathMissing, 0)
+		return false
+	}
+	defer lease.Close()
+	measureCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	go func() {
+		monitorErr := lease.Monitor(measureCtx)
+		if measureCtx.Err() != nil {
+			return
+		}
+		if monitorErr == nil || !errors.Is(monitorErr, context.Canceled) {
+			cancel(errRouteChanged)
+		}
+	}()
+	quota := Unverified
+	if evidence.QuotaExcluded {
+		quota = QuotaExcluded
+	}
+	result := Result{
+		Ref: target.Ref, Kernel: target.Kernel, KernelVersion: evidence.Version,
+		Fingerprint: target.Fingerprint, Generation: target.Generation, RouterClass: j.class,
+		Bypass: Unverified, QuotaAccounting: quota,
+	}
+	address := j.nodeURL
+	if address == "" {
+		address = DefaultNodeURL
+	}
+	before := func(string) error { _, err := s.recheckTarget(measureCtx, j, target); return err }
+	s.measureQueued(measureCtx, j, index, limits, address, &result, lease.DialContext, before)
+	// Смена маршрута, поколения или ядра обрывает хвост очереди. Отмена пользователя
+	// помечает текущую строку сама и оставляет хвост на отмену в runQueue.
+	return result.Status == "interrupted" && !errors.Is(context.Cause(ctx), errCancelled)
+}
+
+func (s *Service) measureQueued(ctx context.Context, j *job, index int, limits routerprofile.Limits, address string, result *Result, dial func(context.Context, string, string) (net.Conn, error), before func(string) error) {
+	var last time.Time
+	measureDownload(ctx, address, limits, result, func(bytes uint64) {
+		s.mu.Lock()
+		result.Bytes = bytes
+		if index < len(j.batch.Rows) {
+			j.batch.Rows[index].Bytes = bytes
+			j.batch.Rows[index].Status = "running"
+		}
+		j.batch.ActualBytes = j.baseBytes + bytes
+		cp := *result
+		cp.Status = "running"
+		cp.Bytes = bytes
+		j.partial = &cp
+		s.mu.Unlock()
+		if time.Since(last) >= 5*time.Second {
+			s.persist()
+			last = time.Now()
+		}
+		s.publish()
+	}, dial, before)
+	cause := context.Cause(ctx)
+	switch {
+	case errors.Is(cause, errCancelled):
+		result.Status, result.Reason, result.Mbps = "cancelled", "cancelled", nil
+	case cause != nil:
+		result.Status, result.Reason, result.Mbps = "interrupted", "interrupted", nil
+	}
+	if result.Status == "" {
+		result.Status = "failed"
+		if result.Reason == "" {
+			result.Reason = "download_failed"
+		}
+	}
+	if result.QuotaAccounting == QuotaExcluded && result.Status != "ok" {
+		result.QuotaAccounting = Unverified
+	}
+	s.recordRow(j, index, *result)
+}
+
+func (s *Service) recheckTarget(ctx context.Context, j *job, target queueTarget) (RouteEvidence, error) {
+	cat, err := s.catalog()
+	if err != nil {
+		return RouteEvidence{}, errRouteChanged
+	}
+	if queueGeneration(cat, Settings{DirectURL: j.url, NodeURL: j.nodeURL}, j.batch.Scope, j.batch.Group) != j.generation {
+		return RouteEvidence{}, errRouteChanged
+	}
+	var node *CatalogNode
+	for i := range cat.Nodes {
+		if cat.Nodes[i].Ref == target.Ref {
+			node = &cat.Nodes[i]
+			break
+		}
+	}
+	if node == nil || node.Fingerprint != target.Fingerprint || node.Availability.RouteGeneration != target.Generation || !node.Availability.Available {
+		return RouteEvidence{}, errRouteChanged
+	}
+	adapter := s.d.Adapters[target.Kernel]
+	if adapter == nil {
+		return RouteEvidence{}, errRouteChanged
+	}
+	evidence, availability, err := adapter.Inspect(ctx, target.Ref)
+	if err != nil || !availability.Available {
+		return RouteEvidence{}, errRouteChanged
+	}
+	if (evidence.Fingerprint != "" && evidence.Fingerprint != target.Fingerprint) || (evidence.Generation != "" && evidence.Generation != target.Generation) || (evidence.Ref != "" && evidence.Ref != target.Ref) || (evidence.Kernel != "" && target.Kernel != "" && evidence.Kernel != target.Kernel) {
+		return RouteEvidence{}, errRouteChanged
+	}
+	if evidence.Version != "" {
+		s.mu.Lock()
+		prev, ok := j.coreVersion[target.Ref]
+		if !ok {
+			j.coreVersion[target.Ref] = evidence.Version
+		} else if prev != evidence.Version {
+			s.mu.Unlock()
+			return RouteEvidence{}, errRouteChanged
+		}
+		s.mu.Unlock()
+	}
+	return evidence, nil
+}
+
+func (s *Service) recordSkip(j *job, index int, target queueTarget) {
+	reason := target.Reason
+	if reason == "" {
+		reason = ReasonAdapterUnverified
+	}
+	s.recordTerminal(j, index, target, "skipped", reason, 0)
+}
+
+func (s *Service) recordTerminal(j *job, index int, target queueTarget, status, reason string, bytes uint64) {
+	result := Result{
+		Ref: target.Ref, Kernel: target.Kernel, Fingerprint: target.Fingerprint, Generation: target.Generation,
+		RouterClass: j.class, Status: status, Reason: reason, Bytes: bytes,
+	}
+	if target.Direct {
+		result.Kernel = Direct
+		result.Fingerprint = directFingerprint(j.url)
+		result.Bypass = Unverified
+		result.QuotaAccounting = Unverified
+	}
+	s.recordRow(j, index, result)
+}
+
+func (s *Service) recordRow(j *job, index int, result Result) {
+	s.mu.Lock()
+	result.At = time.Now()
+	if index < len(j.batch.Rows) {
+		row := &j.batch.Rows[index]
+		row.Status = result.Status
+		row.Reason = result.Reason
+		row.Bytes = result.Bytes
+		row.QuotaAccounting = result.QuotaAccounting
+		if row.Fingerprint == "" {
+			row.Fingerprint = result.Fingerprint
+		}
+	}
+	switch result.Status {
+	case "skipped":
+		j.batch.Skipped++
+	case "ok":
+		j.batch.Done++
+	}
+	j.baseBytes += result.Bytes
+	j.batch.ActualBytes = j.baseBytes
+	j.partial = nil
+	// Пропуски живут в строках пачки целиком. Журнал хранит только состоявшиеся замеры,
+	// иначе длинный список вытеснит готовый прямой результат.
+	if result.Status != "skipped" {
+		s.results = appendResult(s.results, result)
+	}
+	s.mu.Unlock()
+	s.publish()
+}
+
+func (s *Service) sealRest(j *job, from int, cancelled bool) {
+	s.mu.Lock()
+	now := time.Now()
+	for i := from; i < len(j.targets); i++ {
+		if i < len(j.batch.Rows) {
+			status := j.batch.Rows[i].Status
+			if status != "pending" && status != "running" && status != "" {
+				continue
+			}
+		}
+		target := j.targets[i]
+		result := Result{
+			Ref: target.Ref, Kernel: target.Kernel, Fingerprint: target.Fingerprint, Generation: target.Generation,
+			RouterClass: j.class, At: now,
+		}
+		if target.Direct {
+			result.Kernel = Direct
+			result.Fingerprint = directFingerprint(j.url)
+			result.Bypass = Unverified
+			result.QuotaAccounting = Unverified
+		}
+		switch {
+		case !target.Eligible:
+			result.Status = "skipped"
+			result.Reason = target.Reason
+			if result.Reason == "" {
+				result.Reason = ReasonAdapterUnverified
+			}
+			j.batch.Skipped++
+		case cancelled:
+			result.Status = "cancelled"
+			result.Reason = "cancelled"
+		default:
+			result.Status = "interrupted"
+			result.Reason = "interrupted"
+		}
+		if i < len(j.batch.Rows) {
+			j.batch.Rows[i].Status = result.Status
+			j.batch.Rows[i].Reason = result.Reason
+		}
+		if result.Status != "skipped" {
+			s.results = appendResult(s.results, result)
+		}
+	}
+	s.mu.Unlock()
+}
+
+func (s *Service) finishQueue(j *job, state string) {
+	s.mu.Lock()
+	now := time.Now()
+	j.batch.FinishedAt = &now
+	j.batch.CurrentRef = ""
+	j.batch.State = state
+	j.partial = nil
+	s.last = &j.batch
+	s.active = nil
+	s.mu.Unlock()
+}
+
+func cloneBatch(batch Batch) Batch {
+	if batch.Rows != nil {
+		batch.Rows = append([]QueueRow(nil), batch.Rows...)
+	}
+	return batch
 }
 
 func (s *Service) refuseNode(req Request) error {
