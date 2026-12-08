@@ -380,6 +380,19 @@ func rtSpeedQueue(t *testing.T, e *rtSrc, core string, reasons map[string]string
 		t.Fatalf("список с группой: %d %s", bad.Status, bad.Code)
 	}
 	start := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeAll, Confirmed: true})
+	// Прямой замер на быстром канале укладывается в сотню миллисекунд. Проверка плана
+	// после этого уже застаёт завершённую пачку, и повторный запуск открывает новую.
+	// Присоединение уходит сразу, пока пачка ещё идёт.
+	type joinHTTP struct {
+		status int
+		raw    []byte
+		err    error
+	}
+	joinCh := make(chan joinHTTP, 1)
+	go func() {
+		status, raw, err := e.p.Call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.ScopeAll, Confirmed: true})
+		joinCh <- joinHTTP{status, raw, err}
+	}()
 	if start.Batch.ExpectedBytes != snap.Profile.Limits.Speed.Bytes || start.Batch.Total != len(reasons)+1 || len(start.Batch.Rows) != start.Batch.Total || start.Batch.Rows[0].Ref != speedtest.Direct {
 		t.Fatal("план списка не ставит прямой замер первым и не ограничивает ожидаемый объём")
 	}
@@ -397,7 +410,11 @@ func rtSpeedQueue(t *testing.T, e *rtSrc, core string, reasons map[string]string
 	if len(seen) != len(reasons) {
 		t.Fatal("список потерял узел каталога")
 	}
-	joined := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.ScopeAll, Confirmed: true})
+	got := <-joinCh
+	if got.err != nil {
+		t.Fatalf("присоединение списка: %v", got.err)
+	}
+	joined := e.decode(got.status, got.raw)
 	var again speedtest.Start
 	if joined.Status != http.StatusOK || json.Unmarshal(joined.Data, &again) != nil || !again.Joined || again.BatchID != start.BatchID {
 		t.Fatalf("присоединение списка: %d %s", joined.Status, joined.Code)
