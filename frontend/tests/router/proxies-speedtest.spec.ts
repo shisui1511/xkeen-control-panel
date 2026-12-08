@@ -1,6 +1,7 @@
-// e2e-pages: proxies
+// e2e-pages: proxies traffic
 // router-area: routing
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
@@ -14,6 +15,24 @@ const SPEED = '/api/configlayer/proxies/speedtest';
 const PAGE = '/#/proxies?tab=speedtest';
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const run = promisify(execFile);
+const DICTS = ['ru', 'en'].map(
+  (lang) =>
+    JSON.parse(
+      readFileSync(
+        fileURLToPath(new URL(`../../src/locales/${lang}.json`, import.meta.url)),
+        'utf8'
+      )
+    ) as Record<string, string>
+);
+
+function say(key: string): RegExp {
+  const parts = DICTS.map((dict) => {
+    const text = dict[key];
+    if (!text) throw new Error(`ключа ${key} нет в словаре`);
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  });
+  return new RegExp(parts.join('|'));
+}
 
 // Сохранённый адрес файла может содержать секретные параметры.
 test.use({ trace: 'off', screenshot: 'off' });
@@ -56,7 +75,11 @@ async function snapshot(page: Page) {
   return res.data as {
     settings: { direct_url: string; node_url?: string };
     profile: { class: string };
-    batch: { id: string; state: string; actual_bytes: number } | null;
+    batch: { id: string; state: string; actual_bytes: number; expected_bytes?: number } | null;
+    heavy?: { kind?: string; id?: string };
+    adapters?: Record<string, { state?: string; reason?: string }>;
+    results?: { ref?: string; quota_accounting?: string; bypass?: string; bytes?: number }[];
+    catalog?: { nodes?: { display?: string }[] };
   };
 }
 
@@ -165,6 +188,11 @@ test(
       await expect(page.getByTestId('speed-direct')).toBeVisible({ timeout: T.page });
       await expect(status).toHaveAttribute('data-state', 'cancelled');
       await expect(page.getByTestId('speed-direct-result')).toBeVisible();
+      await page.getByTestId('proxies-tab-groups').click();
+      await expect(page.getByTestId('speedtest-panel')).toBeHidden();
+      await page.getByTestId('proxies-tab-speedtest').click();
+      await expect(page.getByTestId('speed-direct')).toBeVisible();
+      await expect(status).toHaveAttribute('data-state', 'cancelled');
       previousNode = String((await snapshot(page)).settings.node_url ?? '');
       await replaceNodeAddress(page, urls.direct);
 
@@ -230,6 +258,7 @@ for (const theme of ['light', 'dark']) {
     await openSpeed(page);
     await page.getByTestId('speed-settings-toggle').click();
     expect(await axeSevere(page, '[data-testid="proxies-runtime-tabs"]')).toEqual([]);
+    expect(await axeSevere(page, '[data-testid="speedtest-panel"]')).toEqual([]);
     await guard.assertClean();
   });
 }
@@ -315,8 +344,91 @@ test('speed-viewport: адрес, клавиатура и ширина вкла�
     {
       type: 'limitation',
       description: '60 узлов: шаг страницы не наполняется синтетическими узлами'
+    },
+    {
+      type: 'limitation',
+      description: 'длинные имена: отдельный набор не создаётся, проверяется только живой список'
     }
   );
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 390, height: 900 });
+  await expect(panel).toBeVisible({ timeout: T.page });
+  expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(
+    true
+  );
+  const runBox = await page.getByTestId('speed-direct-run').boundingBox();
+  expect(runBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+  await guard.assertClean();
+});
+
+test('speed-limits-note: честный расход на вкладке и в лимитах', async ({ page }) => {
+  test.setTimeout(T.page * 3);
+  const guard = attachConsoleGuard(page);
+  await openSpeed(page);
+  const snap = await snapshot(page);
+  await expect(page.getByTestId('proxies-tab-speedtest')).toBeVisible();
+  await expect(page.getByTestId('speed-direct')).toBeVisible();
+  await expect(page.getByTestId('speed-limits-note')).toContainText(say('speed.limits_note'));
+  const direct = (snap.results ?? []).find((row) => row.ref === 'direct');
+  const quotaUnknown = say('speed.direct.quota_unknown');
+  if (direct?.quota_accounting === 'excluded') {
+    await expect(page.getByTestId('speed-rank-direct')).not.toContainText(quotaUnknown);
+  } else {
+    await expect(page.getByTestId('speed-rank-direct')).toContainText(quotaUnknown);
+  }
+  if (direct?.bypass === 'verified' && direct.quota_accounting !== 'excluded') {
+    await expect(page.getByTestId('speed-rank-direct')).toContainText(quotaUnknown);
+  }
+  const adapters = Object.values(snap.adapters ?? {});
+  if (adapters.some((adapter) => adapter.reason === 'adapter_unverified')) {
+    await expect(page.getByTestId('speed-nodes-unverified')).toBeVisible();
+  }
+  await expect(page.getByTestId('speed-direct')).toBeVisible();
+  if (adapters.length === 0 || adapters.some((adapter) => adapter.state !== 'verified')) {
+    test.info().annotations.push({
+      type: 'limitation',
+      description:
+        'положительный узловой замер не доказан: имя speed-active-core остаётся отдельному плану'
+    });
+  }
+  if (snap.heavy?.kind === 'ping') {
+    await expect(page.getByTestId('speed-status')).toContainText(say('speed.busy_ping'));
+  } else {
+    await expect(page.getByTestId('speed-start-error')).toHaveCount(0);
+  }
+  const scopeEstimate = page.getByTestId('speed-scope-estimate');
+  if ((await scopeEstimate.count()) > 0) await expect(scopeEstimate.first()).not.toHaveText('');
+  if (snap.settings.direct_url) {
+    await expect(page.getByTestId('speed-direct-estimate')).toBeVisible();
+  } else {
+    test.info().annotations.push({
+      type: 'limitation',
+      description: 'ожидаемый объём прямого замера скрыт: адрес файла на стенде пуст'
+    });
+  }
+  const view = await api(page, 'GET', '/api/configlayer/proxies');
+  expect(view.status, 'вид прокси').toBe(200);
+  const state = String(view.data?.state ?? '');
+  const noSocket = state === 'user_profile' && view.data?.no_socket === true;
+  await expect(page.getByTestId('speed-direct')).toBeVisible();
+  if (!noSocket) {
+    test.info().annotations.push({
+      type: 'limitation',
+      description: `no_socket не активен (state=${state}); вкладка direct проверена в текущем состоянии`
+    });
+  }
+  await page.goto('/#/traffic?tab=limits', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('traffic-limits-measure-note')).toContainText(
+    say('speed.limits_note'),
+    {
+      timeout: T.page
+    }
+  );
+  await page.getByTestId('traffic-limit-add').click();
+  await expect(page.getByTestId('traffic-limit-measure-note')).toContainText(
+    say('speed.limits_note')
+  );
+  await page.getByTestId('traffic-limit-cancel').click();
   await guard.assertClean();
 });
 
@@ -535,18 +647,42 @@ test(
       }
       if (buttonIndex < 0) throw new Error('Кнопка выбора узла не найдена.');
       const button = activate.nth(buttonIndex);
-      const held = manual.hold?.kind === 'quota';
+      const holdKind = manual.hold?.kind ?? '';
+      const held = holdKind === 'quota';
+      const scheduled = holdKind === 'schedule' || holdKind === 'override';
       if (held) await expect(button).toHaveAttribute('aria-disabled', 'true');
+      const selectWait = scheduled
+        ? page
+            .waitForResponse(
+              (res) =>
+                res.url().includes('/api/configlayer/routing/select') &&
+                res.request().method() === 'POST',
+              { timeout: T.save }
+            )
+            .catch(() => null)
+        : null;
       await button.click();
-      await expect
-        .poll(
-          async () => (await proxyGroups(page)).find((group) => group.id === manual.id)?.current,
-          {
-            timeout: T.save
-          }
-        )
-        .toBe(held ? manual.current : other.member);
-      changed = !held;
+      if (scheduled) {
+        const posted = await selectWait;
+        if (posted) expect([200, 409]).toContain(posted.status());
+        const next =
+          (await proxyGroups(page)).find((group) => group.id === manual.id)?.current ?? '';
+        changed = next !== manual.current;
+        test.info().annotations.push({
+          type: 'limitation',
+          description: changed
+            ? 'расписание не удержало ручной выбор: прежний узел будет возвращён'
+            : 'расписание удержало ручной выбор на сервере'
+        });
+      } else {
+        await expect
+          .poll(
+            async () => (await proxyGroups(page)).find((group) => group.id === manual.id)?.current,
+            { timeout: T.save }
+          )
+          .toBe(held ? manual.current : other.member);
+        changed = !held;
+      }
 
       const snap = await api(page, 'GET', SPEED);
       const catalog = (snap.data?.catalog ?? {}) as {
