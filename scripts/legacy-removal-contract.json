@@ -977,9 +977,9 @@
     },
     "docs-current": {
       "files": [
-        ".claude/docs/api.md",
-        ".claude/docs/architecture.md",
-        ".claude/docs/build.md",
+        "docs/api.md",
+        "docs/architecture.md",
+        "docs/build.md",
         "README.md"
       ],
       "forbid": [
@@ -988,39 +988,39 @@
       ],
       "required": [
         {
-          "file": ".claude/docs/api.md",
+          "file": "docs/api.md",
           "pattern": "/api/configlayer/legacy"
         },
         {
-          "file": ".claude/docs/architecture.md",
+          "file": "docs/architecture.md",
           "pattern": "legacyarchive"
         },
         {
-          "file": ".claude/docs/api.md",
+          "file": "docs/api.md",
           "pattern": "/api/configlayer/legacy/close"
         },
         {
-          "file": ".claude/docs/api.md",
+          "file": "docs/api.md",
           "pattern": "/api/configlayer/legacy/clean"
         },
         {
-          "file": ".claude/docs/api.md",
+          "file": "docs/api.md",
           "pattern": "`no_socket`"
         },
         {
-          "file": ".claude/docs/api.md",
+          "file": "docs/api.md",
           "pattern": "removed_routes"
         },
         {
-          "file": ".claude/docs/architecture.md",
+          "file": "docs/architecture.md",
           "pattern": "IsLegacyArchivePath"
         },
         {
-          "file": ".claude/docs/architecture.md",
+          "file": "docs/architecture.md",
           "pattern": "SchemaVersion"
         },
         {
-          "file": ".claude/docs/build.md",
+          "file": "docs/build.md",
           "pattern": "/opt/etc/xcp/legacy/"
         },
         {
