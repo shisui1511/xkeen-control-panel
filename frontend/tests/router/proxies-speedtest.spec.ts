@@ -246,7 +246,7 @@ test(
       await expect(page.getByTestId('speed-nodes-unverified')).toBeVisible();
       const denied = await api(page, 'POST', SPEED + '/start', {
         scope: 'node',
-        node: 'unknown',
+        node: 'my/00000000',
         confirmed: true
       });
       expect([404, 409]).toContain(denied.status);
@@ -351,7 +351,7 @@ for (const theme of ['light', 'dark']) {
 }
 
 test('speed-viewport: адрес, клавиатура и ширина вкладки', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
+  let guard = attachConsoleGuard(page);
   await openSpeed(page);
   const groups = page.getByTestId('proxies-tab-groups');
   const speed = page.getByTestId('proxies-tab-speedtest');
@@ -367,7 +367,9 @@ test('speed-viewport: адрес, клавиатура и ширина вкла�
   await expect(page).toHaveURL(/#\/proxies\?tab=speedtest$/);
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => localStorage.setItem('theme', value), theme);
+    await guard.assertClean();
     await page.reload({ waitUntil: 'domcontentloaded' });
+    guard = attachConsoleGuard(page);
     await expect(panel).toBeVisible({ timeout: T.page });
     await page.getByTestId('speed-settings-toggle').click();
     await expect(page.getByTestId('speed-direct-url')).toBeVisible();
@@ -655,6 +657,7 @@ test(
   { tag: CORE_TAG },
   async ({ page }) => {
     test.setTimeout(T.save * 6);
+    await page.goto('/#/proxies', { waitUntil: 'domcontentloaded' });
     const groups = await proxyGroups(page);
     const manual = groups.find(
       (group) =>
@@ -805,16 +808,31 @@ test(
       await queueSkips(page, manual.id);
       await keepGroupFilter(page, manual.id);
     } finally {
-      if (changed) {
-        expect(
-          (
-            await api(page, 'POST', '/api/configlayer/routing/select', {
-              group: manual.id,
-              member: manual.current
-            })
-          ).status,
-          'возврат прежнего узла'
-        ).toBe(200);
+      if (changed && manual.current) {
+        await expect
+          .poll(
+            async () => {
+              const res = await api(page, 'POST', '/api/configlayer/routing/select', {
+                group: manual.id,
+                member: manual.current
+              });
+              if (res.status === 200) return 'ok';
+              if (
+                res.status === 409 &&
+                [
+                  'select_busy',
+                  'apply_busy',
+                  'kernel_restarting',
+                  'kernel_op_in_progress'
+                ].includes(String(res.code ?? ''))
+              ) {
+                return 'busy';
+              }
+              return `${res.status}:${res.code ?? ''}`;
+            },
+            { message: 'возврат прежнего узла', timeout: T.save, intervals: [1000] }
+          )
+          .toBe('ok');
       }
     }
   }
