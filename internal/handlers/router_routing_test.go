@@ -2816,6 +2816,7 @@ func TestRouterRoutingProtected(t *testing.T) {
 
 func TestRouterHeavyAdmission(t *testing.T) {
 	core := routertest.CoreSpecific(t).Core
+	routertest.Slow(t, "применение группы маршрутизации и окно перезапуска ядра перед проверкой общего допуска")
 	e := rtNewSrc(t)
 	e.freshDraft()
 	e.rtRstIdle()
@@ -2872,13 +2873,22 @@ func TestRouterHeavyAdmission(t *testing.T) {
 		t.Fatal("снимок пинга не совпадает с профилем устройства")
 	}
 	body := map[string]any{"scope": "group", "group": group}
-	r := e.call(http.MethodPost, pingPath, body)
+	callPing := func(payload map[string]any) rtSrcResp {
+		deadline := time.Now().Add(75 * time.Second)
+		res := e.call(http.MethodPost, pingPath, payload)
+		for res.Status == http.StatusConflict && (res.Code == "kernel_restarting" || res.Code == "kernel_op_in_progress") && time.Now().Before(deadline) {
+			time.Sleep(time.Second)
+			res = e.call(http.MethodPost, pingPath, payload)
+		}
+		return res
+	}
+	r := callPing(body)
 	if profile.Class == routerprofile.Weak || profile.Class == routerprofile.Minimal {
 		if r.Status != http.StatusConflict || r.Code != "confirmation_required" || r.Params["class"] != string(profile.Class) {
 			t.Fatalf("подтверждение: %d %s", r.Status, r.Code)
 		}
 		body["confirmed"] = true
-		r = e.call(http.MethodPost, pingPath, body)
+		r = callPing(body)
 		delete(body, "confirmed")
 	}
 	if r.Status != http.StatusOK {
