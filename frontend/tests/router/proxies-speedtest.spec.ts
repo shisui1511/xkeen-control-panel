@@ -303,9 +303,11 @@ test(
           { timeout: T.save }
         )
         .toBe(false);
-      await openSpeed(page);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(page.getByTestId('speed-direct')).toBeVisible({ timeout: T.page });
       await expect(page.getByTestId('speed-nodes-unverified')).toHaveText(
-        /Рабочее ядро остановлено|The working kernel is stopped/
+        /Рабочее ядро остановлено|The working kernel is stopped/,
+        { timeout: T.page }
       );
       await startDirect(page);
       await expect(status).toHaveAttribute('data-state', 'completed', { timeout: T.save });
