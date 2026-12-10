@@ -217,24 +217,29 @@ func (l *xraySpeedLease) DialContext(ctx context.Context, network, addr string) 
 
 func (l *xraySpeedLease) Close() error {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	if l.closed {
+		l.mu.Unlock()
 		return nil
 	}
 	l.closed = true
+	conns := l.conns
+	l.conns = nil
+	l.mu.Unlock()
 	var err error
-	for _, c := range l.conns {
+	for _, c := range conns {
 		if e := c.Close(); e != nil && err == nil {
 			err = e
 		}
 	}
-	l.conns = nil
 	return err
 }
 
 func (l *xraySpeedLease) forget(c net.Conn) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.closed {
+		return
+	}
 	for i, cur := range l.conns {
 		if cur == c {
 			l.conns = append(l.conns[:i], l.conns[i+1:]...)
