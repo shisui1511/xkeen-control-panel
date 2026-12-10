@@ -488,6 +488,28 @@ func (s *Service) launchQueue(req Request) (Start, error) {
 	if req.Node != "" || (req.Scope == ScopeAll && req.Group != "") || (req.Scope == ScopeGroup && !groupIDRE.MatchString(req.Group)) {
 		return Start{}, ErrInvalidRequest
 	}
+	s.mu.Lock()
+	if !s.started || s.ctx.Err() != nil {
+		s.mu.Unlock()
+		return Start{}, ErrStopped
+	}
+	if s.active != nil {
+		job := s.active
+		settings := s.settings
+		if job.batch.Scope == req.Scope && job.batch.Group == req.Group && job.url == settings.DirectURL && job.nodeURL == settings.NodeURL {
+			start := Start{BatchID: job.batch.ID, Joined: true, Batch: cloneBatch(job.batch)}
+			s.mu.Unlock()
+			return start, nil
+		}
+		busy := s.d.Guard.Snapshot()
+		s.mu.Unlock()
+		return Start{}, &BusyError{Operation: busy}
+	}
+	if busy := s.d.Guard.Snapshot(); busy.Kind != "" {
+		s.mu.Unlock()
+		return Start{}, &BusyError{Operation: busy}
+	}
+	s.mu.Unlock()
 	cat, err := s.catalog()
 	if err != nil {
 		return Start{}, err

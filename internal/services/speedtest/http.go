@@ -183,6 +183,7 @@ func measureDownload(parent context.Context, address string, limits routerprofil
 		}
 	}()
 	lastUpdate := window
+	lastProgress := window
 	for body.N > 0 {
 		n, readErr := body.Read(buf)
 		if n > 0 {
@@ -195,13 +196,17 @@ func measureDownload(parent context.Context, address string, limits routerprofil
 					result.Reason = "invalid_response"
 					return
 				}
+				lastProgress = time.Now()
+				progress(result.Bytes)
+			} else if time.Since(lastProgress) >= 250*time.Millisecond {
+				lastProgress = time.Now()
+				progress(result.Bytes)
 			}
 			paceDownload(ctx, window, result.Bytes, limits.Speed.RateCapBPS)
 		}
 		if time.Since(lastUpdate) >= time.Second {
 			lastUpdate = time.Now()
 			cpu = sampleCPU(result, cpu)
-			progress(result.Bytes)
 		}
 		if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			result.Reason = "download_failed"
