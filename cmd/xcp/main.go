@@ -648,19 +648,16 @@ func main() {
 				Mihomo: installedKernelBinary(kernelSvc, "mihomo") != "",
 			}
 		}
-		// Нужна версия (UA подписки Mihomo, ворота функций): при пустом кеше Get
-		// ждёт конца операции XKeen, не дольше kernelHelperWait.
+		// Нужна версия (UA подписки Mihomo, ворота функций): при пустом кеше Version
+		// ждёт конца операции XKeen, не дольше kernelHelperWait, без обхода /proc и бэкапов.
 		kernelVersion := func(kernel string) string {
-			info := kernelSvc.Get(kernel)
-			if info == nil {
-				return ""
-			}
+			v := kernelSvc.Version(kernel)
 			// Служебные значения вместо версии — версия не определена.
-			switch info.CurrentVersion {
+			switch v {
 			case "not installed", "error", "unknown":
 				return ""
 			}
-			return info.CurrentVersion
+			return v
 		}
 		kernelRunning := func(kernel string) bool {
 			for _, st := range kernelSvc.ProcessStates() {

@@ -15,12 +15,12 @@ const (
 // версия её не исключает (неопределённая версия, в том числе alpha, считается
 // «доступно», T-144-05). Для неустановленного ядра берётся «последняя известная
 // версия», чтобы метки «только <ядро>» были стабильными.
-func (s *Service) gateFor(kernel string, f configlayer.Feature, installed bool, latest nodes.Gate) nodes.Gate {
+func gateFor(kernel, version string, f configlayer.Feature, installed bool, latest nodes.Gate) nodes.Gate {
 	if !installed {
 		return latest
 	}
 	return nodes.Gate{
-		OK:  configlayer.FeatureAvailable(kernel, s.d.KernelVersion(kernel), f) != configlayer.Unavailable,
+		OK:  configlayer.FeatureAvailable(kernel, version, f) != configlayer.Unavailable,
 		Min: configlayer.FeatureMinVersion(f),
 	}
 }
@@ -29,14 +29,21 @@ func (s *Service) gateFor(kernel string, f configlayer.Feature, installed bool, 
 func (s *Service) caps(installed configlayer.InstalledKernels) nodes.Caps {
 	latest := nodes.CapsLatest()
 	x, m := installed.Xray, installed.Mihomo
+	var xVer, mVer string
+	if x {
+		xVer = s.d.KernelVersion(kernelXray)
+	}
+	if m {
+		mVer = s.d.KernelVersion(kernelMihomo)
+	}
 	return nodes.Caps{
-		XrayXHTTP:        s.gateFor(kernelXray, configlayer.FeatureXrayXHTTP, x, latest.XrayXHTTP),
-		XraySessionID:    s.gateFor(kernelXray, configlayer.FeatureXraySessionIDFields, x, latest.XraySessionID),
-		MihomoXHTTP:      s.gateFor(kernelMihomo, configlayer.FeatureMihomoXHTTP, m, latest.MihomoXHTTP),
-		MihomoXHTTPReuse: s.gateFor(kernelMihomo, configlayer.FeatureMihomoXHTTPReuse, m, latest.MihomoXHTTPReuse),
-		MihomoAWG:        s.gateFor(kernelMihomo, configlayer.FeatureMihomoAWG, m, latest.MihomoAWG),
-		MihomoAWG15:      s.gateFor(kernelMihomo, configlayer.FeatureMihomoAWG15, m, latest.MihomoAWG15),
-		MihomoAWG20:      s.gateFor(kernelMihomo, configlayer.FeatureMihomoAWG20, m, latest.MihomoAWG20),
-		MihomoAWG3:       s.gateFor(kernelMihomo, configlayer.FeatureMihomoAWG3, m, latest.MihomoAWG3),
+		XrayXHTTP:        gateFor(kernelXray, xVer, configlayer.FeatureXrayXHTTP, x, latest.XrayXHTTP),
+		XraySessionID:    gateFor(kernelXray, xVer, configlayer.FeatureXraySessionIDFields, x, latest.XraySessionID),
+		MihomoXHTTP:      gateFor(kernelMihomo, mVer, configlayer.FeatureMihomoXHTTP, m, latest.MihomoXHTTP),
+		MihomoXHTTPReuse: gateFor(kernelMihomo, mVer, configlayer.FeatureMihomoXHTTPReuse, m, latest.MihomoXHTTPReuse),
+		MihomoAWG:        gateFor(kernelMihomo, mVer, configlayer.FeatureMihomoAWG, m, latest.MihomoAWG),
+		MihomoAWG15:      gateFor(kernelMihomo, mVer, configlayer.FeatureMihomoAWG15, m, latest.MihomoAWG15),
+		MihomoAWG20:      gateFor(kernelMihomo, mVer, configlayer.FeatureMihomoAWG20, m, latest.MihomoAWG20),
+		MihomoAWG3:       gateFor(kernelMihomo, mVer, configlayer.FeatureMihomoAWG3, m, latest.MihomoAWG3),
 	}
 }

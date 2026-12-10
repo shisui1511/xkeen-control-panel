@@ -202,7 +202,7 @@ export function watchSpeedtest(): () => void {
     if (wait === 0) {
       clearTimeout(refresh);
       refresh = undefined;
-      if (isSpeed) lastSpeedAt = Date.now();
+      if (isSpeed || event?.kind === 'heavy') lastSpeedAt = Date.now();
       void loadSpeedtest();
       return;
     }
