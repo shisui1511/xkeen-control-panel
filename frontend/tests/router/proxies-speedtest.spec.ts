@@ -4,15 +4,102 @@ import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
 import { CORE_TAG } from './lib/known';
-import { api } from './lib/nodes-api';
+import {
+  addToDraft,
+  api,
+  nodeLink,
+  randomPort,
+  resetDraft,
+  waitApplyIdle,
+  withPanel
+} from './lib/nodes-api';
+import {
+  myEntryIds,
+  restoreRouting,
+  routingInfo,
+  takeAndApply,
+  type RoutingStand
+} from './lib/routing-api';
 
 const SPEED = '/api/configlayer/proxies/speedtest';
 const PAGE = '/#/proxies?tab=speedtest';
+const PREFIX = 'RTSP-';
+const stand: RoutingStand = { groupIds: [], myBefore: [], wasManaged: false };
+let standPrepared = false;
+
+test.describe.configure({ mode: 'serial' });
+
+async function prepareSpeedStand(browser: Browser): Promise<void> {
+  await withPanel(browser, async (page) => {
+    await resetDraft(page);
+    const info = await routingInfo(page);
+    const view = await api(page, 'GET', '/api/configlayer/proxies');
+    const groups = (view.data?.groups ?? []) as {
+      mode?: string;
+      members?: { kind?: string; ref?: string }[];
+    }[];
+    const hasManual = groups.some(
+      (g) =>
+        g.mode === 'manual' &&
+        (g.members ?? []).filter((m) => m.kind === 'node' && m.ref).length >= 2
+    );
+    if (info.desired && String(view.data?.state ?? '') === 'panel' && hasManual) return;
+    stand.wasManaged = info.desired;
+    stand.myBefore = await myEntryIds(page);
+    standPrepared = true;
+    const port = randomPort();
+    await addToDraft(
+      page,
+      [
+        nodeLink('vless_ws.txt', port, `${PREFIX}a`),
+        nodeLink('trojan_grpc.txt', port + 1, `${PREFIX}b`)
+      ].join('\n')
+    );
+    const saved = await api(page, 'POST', '/api/configlayer/routing/groups/save', {
+      revision: (await routingInfo(page)).revision,
+      group: {
+        id: '',
+        name: 'RT Скорость',
+        mode: 'manual',
+        sources: { all: false, ids: ['my'] },
+        include: [PREFIX],
+        exclude: [],
+        regex: false,
+        picks: [],
+        members: [],
+        reserve: ''
+      }
+    });
+    expect(saved.status, 'группа теста скорости').toBe(200);
+    const groupId = String((saved.data?.group as { id?: string } | undefined)?.id ?? '');
+    expect(groupId, 'идентификатор группы теста скорости').not.toBe('');
+    stand.groupIds = [groupId];
+    await takeAndApply(page);
+  });
+}
+
+test.beforeAll(async ({ browser }) => {
+  test.setTimeout(T.save * 8);
+  await prepareSpeedStand(browser);
+});
+
+test.afterAll(async ({ browser }) => {
+  test.setTimeout(T.save * 6);
+  if (!standPrepared) return;
+  try {
+    await withPanel(browser, (page) => restoreRouting(page, stand));
+  } finally {
+    await withPanel(browser, async (page) => {
+      await waitApplyIdle(page, 'перед сбросом черновика');
+      await resetDraft(page);
+    });
+  }
+});
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const run = promisify(execFile);
 const DICTS = ['ru', 'en'].map(
