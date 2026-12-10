@@ -271,7 +271,22 @@ test(
       let expectedBatch = previous;
       let joined = false;
       for (let attempt = 0; attempt < 3 && !joined; attempt++) {
-        const id = await startBatch(page, check, expectedBatch);
+        const started = page.waitForResponse(
+          (res) => res.url().endsWith(pingPath) && res.request().method() === 'POST',
+          { timeout: T.action }
+        );
+        await page.getByTestId(check).click();
+        const confirm = page.getByRole('button', { name: /Запустить всё равно|Run anyway/ });
+        if (await confirm.isVisible()) await confirm.click();
+        const first = await started;
+        if (first.status() === 409) {
+          await page.waitForTimeout(1000);
+          continue;
+        }
+        expect(first.status()).toBe(200);
+        const firstBody = (await first.json()) as { data?: { batch_id?: string } };
+        const id = String(firstBody.data?.batch_id ?? '');
+        expect(id).not.toBe('');
         const reply = await api(second, 'POST', pingPath, { scope: 'all' });
         if (weak && reply.status === 409 && reply.code === 'confirmation_required') {
           expectedBatch = id;
