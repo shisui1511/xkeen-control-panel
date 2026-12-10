@@ -185,6 +185,7 @@ export function loadSpeedtest(): Promise<void> {
 
 export function watchSpeedtest(): () => void {
   let refresh: ReturnType<typeof setTimeout> | undefined;
+  let lastSpeedAt = 0;
   void loadSpeedtest();
   const off = onLayerEvent('proxies', (data) => {
     const event = data as { kind?: string } | undefined;
@@ -196,14 +197,21 @@ export function watchSpeedtest(): () => void {
       event.kind !== 'ping'
     )
       return;
+    const isSpeed = event?.kind === 'speedtest';
+    const wait = isSpeed ? Math.max(0, 1000 - (Date.now() - lastSpeedAt)) : 0;
+    if (wait === 0) {
+      clearTimeout(refresh);
+      refresh = undefined;
+      if (isSpeed) lastSpeedAt = Date.now();
+      void loadSpeedtest();
+      return;
+    }
     if (refresh !== undefined) return;
-    refresh = setTimeout(
-      () => {
-        refresh = undefined;
-        void loadSpeedtest();
-      },
-      event?.kind === 'speedtest' ? 1000 : 0
-    );
+    refresh = setTimeout(() => {
+      refresh = undefined;
+      lastSpeedAt = Date.now();
+      void loadSpeedtest();
+    }, wait);
   });
   return () => {
     clearTimeout(refresh);
