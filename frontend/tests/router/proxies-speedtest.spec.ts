@@ -134,7 +134,7 @@ async function addresses(core: string) {
         '-c',
         '. scripts/router/lib.sh && rt_load_targets && rt_ssh arm64 "$1"',
         'sh',
-        `test -f '${file}' && test ! -L '${file}' && test "$(stat -c %a '${file}')" = 600 && cat '${file}'`
+        `test -f '${file}' && test ! -L '${file}' && case "$(ls -ld '${file}')" in -rw-------\\ *) cat '${file}' ;; *) exit 1 ;; esac`
       ],
       { cwd: repo, env: { ...process.env, ROUTERS: 'arm64' }, timeout: T.page, maxBuffer: 8192 }
     );
