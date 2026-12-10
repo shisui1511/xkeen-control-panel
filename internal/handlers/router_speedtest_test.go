@@ -95,9 +95,19 @@ func rtSpeedSet(t *testing.T, e *rtSrc, address string) {
 	}
 }
 
+func rtSpeedCallStart(e *rtSrc, req speedtest.Request) rtSrcResp {
+	deadline := time.Now().Add(60 * time.Second)
+	res := e.call(http.MethodPost, rtSpeedPath+"/start", req)
+	for res.Status == http.StatusConflict && res.Code == "kernel_op_in_progress" && time.Now().Before(deadline) {
+		time.Sleep(time.Second)
+		res = e.call(http.MethodPost, rtSpeedPath+"/start", req)
+	}
+	return res
+}
+
 func rtSpeedStart(t *testing.T, e *rtSrc) speedtest.Start {
 	t.Helper()
-	res := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.Direct, Confirmed: true})
+	res := rtSpeedCallStart(e, speedtest.Request{Scope: speedtest.Direct, Confirmed: true})
 	var start speedtest.Start
 	if res.Status != http.StatusAccepted || json.Unmarshal(res.Data, &start) != nil || start.Joined || start.BatchID == "" {
 		t.Fatalf("запуск direct: %d %s", res.Status, res.Code)
@@ -410,7 +420,7 @@ func rtSpeedCatalog(t *testing.T, core string) {
 
 func rtSpeedStartScope(t *testing.T, e *rtSrc, req speedtest.Request) speedtest.Start {
 	t.Helper()
-	res := e.call(http.MethodPost, rtSpeedPath+"/start", req)
+	res := rtSpeedCallStart(e, req)
 	var start speedtest.Start
 	if res.Code == "low_memory" {
 		t.Fatal("missing-evidence: порог памяти замера не пересечён")
