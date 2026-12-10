@@ -970,14 +970,14 @@
       --btn-h: 44px;
     }
     .speed-row {
-      grid-template-columns: 2rem minmax(0, 1fr);
+      grid-template-columns: 2rem minmax(0, 1fr) auto auto;
     }
     .speed-rank-no {
       grid-column: 1;
       grid-row: 1;
     }
     .speed-id {
-      grid-column: 2;
+      grid-column: 2 / -1;
       grid-row: 1;
     }
     .speed-bar,
@@ -989,15 +989,16 @@
     .speed-ms,
     .speed-cpu {
       grid-row: 3;
+      white-space: nowrap;
     }
     .speed-mbps {
-      grid-column: 1;
+      grid-column: 1 / 3;
     }
     .speed-ms {
-      grid-column: 2;
+      grid-column: 3;
     }
     .speed-cpu {
-      grid-column: 2;
+      grid-column: 4;
       justify-self: end;
     }
     .speed-actions {
