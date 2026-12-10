@@ -306,7 +306,7 @@ test(
           expectedBatch = id;
           continue;
         }
-        expect(reply.status()).toBe(200);
+        expect(reply.status).toBe(200);
         expectedBatch = String(reply.data?.batch_id ?? '');
         expect(expectedBatch).not.toBe('');
         joined =
