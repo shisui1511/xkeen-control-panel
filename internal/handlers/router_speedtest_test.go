@@ -193,25 +193,57 @@ func TestRouterSpeedtestAPI(t *testing.T) {
 
 func rtSpeedEnsureCatalogNode(t *testing.T, e *rtSrc) {
 	t.Helper()
-	if snap := rtSpeedSnapshot(t, e.p); len(snap.Catalog.Nodes) > 0 {
+	snap := rtSpeedSnapshot(t, e.p)
+	if len(snap.Catalog.Nodes) > 0 && len(snap.Catalog.Groups) > 0 {
 		return
 	}
 	e.rtRstIdle()
 	e.resetDraft()
-	hole := rtRtBlackhole(t)
-	e.rtRstAddMyNode(rtRtLinkAt(t, "vless_ws", hole))
-	entryID := e.rtRstMyEntry()
-	e.rtRtApplyOK("засев узла каталога замера")
-	e.rtRstIdle()
+	var entryID, groupID string
+	if len(snap.Catalog.Nodes) == 0 {
+		hole := rtRtBlackhole(t)
+		e.rtRstAddMyNode(rtRtLinkAt(t, "vless_ws", hole))
+		entryID = e.rtRstMyEntry()
+	}
+	if len(snap.Catalog.Groups) == 0 {
+		r := e.call(http.MethodGet, rtRoutingBase, nil)
+		if r.Status != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", rtRoutingBase, r.Status, r.Code)
+		}
+		groups, _ := r.object(t)["groups"].([]any)
+		if len(groups) == 0 {
+			saved := e.call(http.MethodPost, rtRoutingBase+"/groups/save", map[string]any{
+				"revision": e.rtRtRevision(),
+				"group": map[string]any{
+					"name": "Каталог замера", "mode": "manual",
+					"sources": map[string]bool{"all": true},
+					"members": []map[string]string{},
+				},
+			})
+			if saved.Status != http.StatusOK {
+				t.Fatalf("группа каталога замера: %d %s", saved.Status, saved.Code)
+			}
+			groupID, _ = saved.object(t)["group"].(map[string]any)["id"].(string)
+		}
+	}
+	if e.rtRtDraftChanges() > 0 {
+		e.rtRtApplyOK("засев узла каталога замера")
+		e.rtRstIdle()
+	}
 	t.Cleanup(func() {
 		c := e.with(t)
 		c.rtRstIdle()
 		c.resetDraft()
+		if groupID != "" {
+			_ = c.call(http.MethodPost, rtRoutingBase+"/groups/delete", map[string]any{
+				"revision": c.rtRtRevision(), "id": groupID, "cascade": map[string]string{"mode": ""},
+			})
+		}
 		if entryID != "" {
 			c.rtRstDeleteMyNode(entryID)
-			if c.rtRtDraftChanges() > 0 {
-				c.rtRtApplyOK("уборка узла каталога замера")
-			}
+		}
+		if c.rtRtDraftChanges() > 0 {
+			c.rtRtApplyOK("уборка узла каталога замера")
 			c.rtRstIdle()
 		}
 	})

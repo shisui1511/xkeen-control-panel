@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/shisui1511/xkeen-control-panel/internal/services/routing"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/speedtest"
 )
 
@@ -22,31 +21,15 @@ func (a *API) requireSpeedService(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-func (a *API) requireSpeedRoute(w http.ResponseWriter, r *http.Request) bool {
-	if !a.requireSpeedService(w, r) {
-		return false
-	}
-	view, err := a.routing.RuntimeView()
-	if err != nil {
-		a.writeRoutingError(w, r, err)
-		return false
-	}
-	if view.State == routing.RuntimeStateUserProfile || view.State == routing.RuntimeStateConflict {
-		JSONErrorCode(w, http.StatusNotFound, "not_found", a.t(r, "error.not_found"))
-		return false
-	}
-	return true
-}
-
 func (a *API) ConfigSpeedtest(w http.ResponseWriter, r *http.Request) {
-	if !a.requireMethod(w, r, http.MethodGet) || !a.requireSpeedRoute(w, r) {
+	if !a.requireMethod(w, r, http.MethodGet) || !a.requireSpeedService(w, r) {
 		return
 	}
 	JSONSuccess(w, a.speed.Snapshot())
 }
 
 func (a *API) ConfigSpeedtestStart(w http.ResponseWriter, r *http.Request) {
-	if !a.requireMethod(w, r, http.MethodPost) || !a.requireSpeedRoute(w, r) {
+	if !a.requireMethod(w, r, http.MethodPost) || !a.requireSpeedService(w, r) {
 		return
 	}
 	var req speedtest.Request
@@ -84,7 +67,7 @@ func (a *API) ConfigSpeedtestCancel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) ConfigSpeedtestSettings(w http.ResponseWriter, r *http.Request) {
-	if !a.requireMethod(w, r, http.MethodPut) || !a.requireSpeedRoute(w, r) {
+	if !a.requireMethod(w, r, http.MethodPut) || !a.requireSpeedService(w, r) {
 		return
 	}
 	var req struct {
