@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -216,7 +217,7 @@ func (g *rtxspGate) routeQuota(t *testing.T) {
 	g.groupExcluded = true
 	g.globalExcluded = true
 
-	if !g.waitUsed(t, 0) {
+	if !g.waitUsed(t, 0, 0) {
 		t.Fatalf("базовая линия группы не снята по кумулятивным счётчикам")
 	}
 	before := rtxsCounters(t, g.grpc)
@@ -323,8 +324,8 @@ func (g *rtxspGate) failures(t *testing.T) {
 
 	g.cleanupOK = g.sameProc() && g.clientWorks(t)
 	g.pidStable = g.pidStable && g.sameProc()
-	usedG := rtlmUsed(g.limits, g.groupLimit.ID)
-	if !g.clientWorks(t) || !g.waitUsed(t, usedG) {
+	usedG, usedAll := rtlmUsed(g.limits, g.groupLimit.ID), rtlmUsed(g.limits, g.allLimit.ID)
+	if !g.clientWorks(t) || !g.waitUsed(t, usedG, usedAll) {
 		t.Fatalf("после cleanup учёт клиента не продолжился")
 	}
 	g.groupExcluded = g.groupExcluded && !speedXrayTargetsContain(mustTargets(t, g.e), speedXrayOutboundTag)
@@ -343,8 +344,8 @@ func (g *rtxspGate) safeRefusal(t *testing.T, step string) {
 	if !g.clientWorks(t) || !g.sameProc() || rtlmSel(t, g.e, g.group) != g.selection {
 		t.Fatalf("%s: безопасный отказ изменил клиента, процесс или выбор", step)
 	}
-	used := rtlmUsed(g.limits, g.groupLimit.ID)
-	if !g.waitUsed(t, used) {
+	usedG, usedAll := rtlmUsed(g.limits, g.groupLimit.ID), rtlmUsed(g.limits, g.allLimit.ID)
+	if !g.waitUsed(t, usedG, usedAll) {
 		t.Fatalf("%s: учёт клиента не продолжился при отказе пути", step)
 	}
 	g.clientOK = true
@@ -417,10 +418,12 @@ func (g *rtxspGate) observe(t *testing.T, step string, before map[string]int64, 
 	}
 }
 
-func (g *rtxspGate) waitUsed(t *testing.T, floor int64) bool {
+func (g *rtxspGate) waitUsed(t *testing.T, floorG, floorAll int64) bool {
 	t.Helper()
-	return rtlmUntil(35*time.Second, func() bool {
-		return rtlmUsed(g.limits, g.groupLimit.ID) > floor && rtlmUsed(g.limits, g.allLimit.ID) > floor
+	return rtlmTraffic(35*time.Second, func() {
+		_, _ = rtlmFetch(g.clientPort, g.blobURL, 5*time.Second)
+	}, func() bool {
+		return rtlmUsed(g.limits, g.groupLimit.ID) > floorG && rtlmUsed(g.limits, g.allLimit.ID) > floorAll
 	})
 }
 
@@ -534,11 +537,11 @@ func rtxspWriteClient(t *testing.T, dir string, port int, groupTag string) {
 }
 
 func rtxspToken(s string) string {
-	s = strconv.Quote(s)
+	s = strings.TrimSpace(strings.SplitN(strings.TrimSpace(s), "\n", 2)[0])
 	if len(s) > 80 {
-		return s[:80]
+		s = s[:80]
 	}
-	return s
+	return strconv.Quote(s)
 }
 
 func mustTargets(t *testing.T, e *rtEnv) services.TrafficTargets {
