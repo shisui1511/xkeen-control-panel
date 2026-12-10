@@ -252,11 +252,18 @@ test(
       expect([404, 409]).toContain(denied.status);
       expect(await setAddress(page, urls.cancel)).toBe(200);
       await expect(page.getByTestId('speed-direct-estimate')).toBeVisible();
+      const secondStream = second.waitForResponse(
+        (res) => res.url().includes('/api/configlayer/events') && res.status() === 200,
+        { timeout: T.page }
+      );
       await openSpeed(second);
+      await secondStream;
       startingPage = await context.newPage();
       await openSpeed(startingPage);
       await startDirect(startingPage);
-      await expect(second.getByTestId('speed-status')).toHaveAttribute('data-state', 'running');
+      await expect(second.getByTestId('speed-status')).toHaveAttribute('data-state', 'running', {
+        timeout: T.page
+      });
       await second.getByTestId('proxies-tab-groups').click();
       await expect(second.getByTestId('proxies-ping-all')).toHaveAttribute('aria-disabled', 'true');
       await expect(
