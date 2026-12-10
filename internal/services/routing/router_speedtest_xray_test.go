@@ -35,7 +35,6 @@ import (
 // а не пропуск. Безопасный отказ до передачи — verdict=unavailable и approval=false.
 
 func TestRouterSpeedtestXrayGate(t *testing.T) {
-	routertest.Slow(t, "опрос счётчиков Xray раз в 10 с, два цикла на каждую границу квоты и реальная передача через подготовленный путь")
 	routertest.Tier(t, routertest.Full, "внесение сбоя: потеря API, внешний выбор узла, перезапуск процесса и обрыв потока")
 	routertest.CoreSpecific(t)
 	rtNeedBins(t, rtXrayBin)

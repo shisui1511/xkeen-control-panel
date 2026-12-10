@@ -33,8 +33,7 @@ import (
 // контракта — провал.
 
 func TestRouterSpeedtestMihomoGate(t *testing.T) {
-	routertest.Slow(t, "реальный клиентский поток через группу, обе квоты и отказ измерительного пути до передачи")
-	routertest.Tier(t, routertest.Full, "отказ аутентификации, внешний выбор узла, снятие состояния и короткий неоткрытый поток")
+	routertest.Tier(t, routertest.Full, "внесение сбоя: отказ аутентификации, внешний выбор узла, снятие состояния и короткий неоткрытый поток")
 	routertest.CoreSpecific(t)
 	rtNeedBins(t, rtXrayBin, rtMihomoBin)
 
