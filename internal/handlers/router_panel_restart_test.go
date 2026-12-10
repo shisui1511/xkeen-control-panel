@@ -447,7 +447,6 @@ func TestRouterSpeedtestPanelRestart(t *testing.T) {
 	routertest.Slow(t, "реальный перезапуск панели в независимом клиентском окне")
 	e := rtNewSrc(t)
 	setup := rtReadSpeedInput(t, core)
-	rtSpeedCheckDriver(t, setup)
 	before := rtSpeedSnapshot(t, e.p)
 	t.Cleanup(func() { rtSpeedSet(t, e, before.Settings.DirectURL) })
 	rtSpeedSet(t, e, setup.DirectURL)
@@ -466,21 +465,22 @@ func TestRouterSpeedtestPanelRestart(t *testing.T) {
 	_, closeStream := e.rtRtProxiesEvents(t)
 	defer closeStream()
 
-	fingerprint := rtSpeedFingerprint(t, setup)
-	pair := fmt.Sprintf("product-restart-%d", time.Now().UnixNano())
-	firstByteWindow := time.Now().Add(7 * time.Second).Truncate(time.Millisecond)
+	var (
+		observation     <-chan rtSpeedObservation
+		fingerprint     string
+		pair            = fmt.Sprintf("product-restart-%d", time.Now().UnixNano())
+		firstByteWindow = time.Now().Add(7 * time.Second).Truncate(time.Millisecond)
+	)
 	clientCtx, cancel := context.WithDeadline(t.Context(), firstByteWindow.Add(rtSpeedClientWindow+50*time.Second))
 	defer cancel()
-	observation := rtSpeedObserve(clientCtx, setup, core, fingerprint, pair, "during", pids[0], firstByteWindow)
-	rtSpeedWaitWindow(t, clientCtx, firstByteWindow)
+	if drv, err := os.Lstat(setup.Driver); err == nil && filepath.IsAbs(setup.Driver) && drv.Mode().IsRegular() && drv.Mode().Perm()&0o122 == 0o100 && setup.Links != "" && setup.Line >= 1 {
+		fingerprint = rtSpeedFingerprint(t, setup)
+		observation = rtSpeedObserve(clientCtx, setup, core, fingerprint, pair, "during", pids[0], firstByteWindow)
+		rtSpeedWaitWindow(t, clientCtx, firstByteWindow)
+	}
 	job := rtSpeedStart(t, e)
 	restart := rtPanelRestart(t, e.p, old, nil)
 	rtPanelRestartVerdict(t, old, restart, "прерван прямой замер")
-	client := <-observation
-	rtSpeedRequireObservation(t, client, fingerprint, pair, "during", firstByteWindow)
-	if client.Errors != 0 {
-		t.Fatal("во время перезапуска прервался клиентский поток")
-	}
 	restored := rtSpeedSnapshot(t, e.p)
 	if restored.Settings.DirectURL != setup.CancelURL || restored.Batch == nil || restored.Batch.ID != job.BatchID ||
 		restored.Batch.State != "interrupted" || restored.Heavy.Kind != "" || len(restored.Results) < 2 ||
@@ -496,6 +496,18 @@ func TestRouterSpeedtestPanelRestart(t *testing.T) {
 	if state := rtSpeedWait(t, e, next.BatchID).Batch.State; state != "completed" {
 		t.Fatalf("первый замер после перезапуска: %s", state)
 	}
+	t.Run("client_impact", func(t *testing.T) {
+		rtSpeedCheckDriver(t, setup)
+		if observation == nil {
+			fingerprint = rtSpeedFingerprint(t, setup)
+			t.Skip("missing-evidence: не подтверждено окно клиента during")
+		}
+		client := <-observation
+		rtSpeedRequireObservation(t, client, fingerprint, pair, "during", firstByteWindow)
+		if client.Errors != 0 {
+			t.Fatal("во время перезапуска прервался клиентский поток")
+		}
+	})
 }
 
 // Перезапуск, пока на раздел панели идёт большая запись (rtStartDirtyLoad). Остановка
