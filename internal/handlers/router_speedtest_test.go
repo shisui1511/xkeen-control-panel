@@ -368,7 +368,7 @@ func rtSpeedQueue(t *testing.T, e *rtSrc, core string, reasons map[string]string
 		t.Fatal("missing-evidence: в каталоге нет узлов для очереди")
 	}
 	input := rtReadSpeedInput(t, core)
-	rtSpeedSet(t, e, input.DirectURL)
+	rtSpeedSet(t, e, input.CancelURL)
 	selection := rtSpeedSelection(t, e)
 	pids, _ := rtRstKernelPIDs(core)
 	snap := rtSpeedSnapshot(t, e.p)
@@ -492,6 +492,7 @@ func rtSpeedQueue(t *testing.T, e *rtSrc, core string, reasons map[string]string
 	if !ready || after.Batch == nil || after.Batch.State != "cancelled" || after.Heavy.Kind != "" || !reflect.DeepEqual(selection, rtSpeedSelection(t, e)) {
 		t.Fatal("отмена группы не сохранила готовый прямой результат или сменила маршрут")
 	}
+	rtSpeedSet(t, e, input.DirectURL)
 	restart := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeGroup, Group: groupID, Confirmed: true})
 	if state := rtSpeedWait(t, e, restart.BatchID).Batch.State; state != "completed" && state != "failed" {
 		t.Fatalf("повтор группы: %s", state)
