@@ -191,9 +191,36 @@ func TestRouterSpeedtestAPI(t *testing.T) {
 	t.Run("catalog_queue", func(t *testing.T) { rtSpeedCatalog(t, core) })
 }
 
+func rtSpeedEnsureCatalogNode(t *testing.T, e *rtSrc) {
+	t.Helper()
+	if snap := rtSpeedSnapshot(t, e.p); len(snap.Catalog.Nodes) > 0 {
+		return
+	}
+	e.rtRstIdle()
+	e.resetDraft()
+	hole := rtRtBlackhole(t)
+	e.rtRstAddMyNode(rtRtLinkAt(t, "vless_ws", hole))
+	entryID := e.rtRstMyEntry()
+	e.rtRtApplyOK("засев узла каталога замера")
+	e.rtRstIdle()
+	t.Cleanup(func() {
+		c := e.with(t)
+		c.rtRstIdle()
+		c.resetDraft()
+		if entryID != "" {
+			c.rtRstDeleteMyNode(entryID)
+			if c.rtRtDraftChanges() > 0 {
+				c.rtRtApplyOK("уборка узла каталога замера")
+			}
+			c.rtRstIdle()
+		}
+	})
+}
+
 func rtSpeedCatalog(t *testing.T, core string) {
 	t.Helper()
 	e := rtNewSrc(t)
+	rtSpeedEnsureCatalogNode(t, e)
 	before := rtSpeedSnapshot(t, e.p)
 	t.Cleanup(func() {
 		res := e.call(http.MethodPut, rtSpeedPath+"/settings", map[string]string{"direct_url": before.Settings.DirectURL, "node_url": ""})
