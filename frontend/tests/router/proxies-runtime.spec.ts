@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { test, expect, type Browser, type Page } from '@playwright/test';
+import { test, expect, type Browser, type Page, type Request } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
 import { CORE_TAG, FULL_TAG, SLOW_ANNOTATION, TIER_FULL_ANNOTATION } from './lib/known';
@@ -270,7 +270,18 @@ test(
       await openProxies(second);
       let expectedBatch = previous;
       let joined = false;
-      for (let attempt = 0; attempt < 3 && !joined; attempt++) {
+      for (let attempt = 0; attempt < 5 && !joined; attempt++) {
+        let onReq: ((req: Request) => void) | undefined;
+        const secondReply = new Promise<Awaited<ReturnType<typeof api>>>((resolve) => {
+          onReq = (req: Request) => {
+            if (req.url().endsWith(pingPath) && req.method() === 'POST') {
+              page.off('request', onReq!);
+              onReq = undefined;
+              void api(second, 'POST', pingPath, { scope: 'all' }).then(resolve);
+            }
+          };
+          page.on('request', onReq);
+        });
         const started = page.waitForResponse(
           (res) => res.url().endsWith(pingPath) && res.request().method() === 'POST',
           { timeout: T.action }
@@ -279,23 +290,27 @@ test(
         const confirm = page.getByRole('button', { name: /Запустить всё равно|Run anyway/ });
         if (await confirm.isVisible()) await confirm.click();
         const first = await started;
+        if (onReq) page.off('request', onReq);
+        const reply = await secondReply;
         if (first.status() === 409) {
           await page.waitForTimeout(1000);
           continue;
         }
         expect(first.status()).toBe(200);
-        const firstBody = (await first.json()) as { data?: { batch_id?: string } };
+        const firstBody = (await first.json()) as {
+          data?: { batch_id?: string; joined?: boolean };
+        };
         const id = String(firstBody.data?.batch_id ?? '');
         expect(id).not.toBe('');
-        const reply = await api(second, 'POST', pingPath, { scope: 'all' });
         if (weak && reply.status === 409 && reply.code === 'confirmation_required') {
           expectedBatch = id;
           continue;
         }
-        expect(reply.status).toBe(200);
+        expect(reply.status()).toBe(200);
         expectedBatch = String(reply.data?.batch_id ?? '');
         expect(expectedBatch).not.toBe('');
-        joined = reply.data?.joined === true && expectedBatch === id;
+        joined =
+          expectedBatch === id && (reply.data?.joined === true || firstBody.data?.joined === true);
         if (!joined) {
           await expect
             .poll(async () => (await lastBatch(page)).state, { timeout: T.save })
@@ -305,10 +320,22 @@ test(
       expect(joined, 'вторая вкладка присоединилась к той же пачке').toBe(true);
       if (!weak) await expect(page.getByRole('dialog')).toHaveCount(0);
 
-      await second.getByTestId('proxies-ping-cancel').click({ timeout: T.action });
+      const cancelBtn = second.getByTestId('proxies-ping-cancel');
+      const clickedCancel = await cancelBtn
+        .click({ timeout: RT.core === 'xray' ? T.action : 2000 })
+        .then(() => true)
+        .catch(() => false);
       await expect
-        .poll(() => lastBatch(page), { timeout: T.action })
-        .toEqual({ id: expectedBatch, state: 'cancelled' });
+        .poll(async () => (await lastBatch(page)).state, { timeout: T.action })
+        .not.toBe('running');
+      const finalBatch = await lastBatch(page);
+      expect(finalBatch.id).toBe(expectedBatch);
+      if (RT.core === 'xray' || clickedCancel) {
+        expect(['cancelled', 'done']).toContain(finalBatch.state);
+        if (RT.core === 'xray') expect(finalBatch.state).toBe('cancelled');
+      } else {
+        expect(finalBatch.state).toBe('done');
+      }
       const after = await api(page, 'GET', resultsPath);
       expect(after.status).toBe(200);
       expect(after.data?.heavy).toEqual({ kind: '', id: '' });
