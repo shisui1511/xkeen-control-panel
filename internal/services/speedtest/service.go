@@ -175,12 +175,14 @@ type Service struct {
 	last          *Batch
 	results       []Result
 	persistMu     sync.Mutex
+	persistCh     chan struct{}
+	persistDone   chan struct{}
 	recoveryError bool
 }
 
 func New(d Deps) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{d: d, ctx: ctx, stop: cancel}
+	return &Service{d: d, ctx: ctx, stop: cancel, persistCh: make(chan struct{}, 1)}
 }
 
 func (s *Service) Start() {
@@ -193,18 +195,46 @@ func (s *Service) Start() {
 	s.settings, s.last, s.results = state.Settings, state.Batch, state.Results
 	s.recoveryError = err != nil
 	s.started = true
+	s.persistDone = make(chan struct{})
+	go s.persistLoop()
 }
 
 func (s *Service) Stop() {
 	s.mu.Lock()
 	s.stop()
+	done := s.persistDone
 	s.mu.Unlock()
 	s.wg.Wait()
+	if done != nil {
+		<-done
+	}
 	s.mu.Lock()
 	hasState := s.last != nil || len(s.results) != 0 || s.settings.DirectURL != "" || s.settings.NodeURL != ""
 	s.mu.Unlock()
 	if hasState {
 		s.persist()
+	}
+}
+
+func (s *Service) persistLoop() {
+	defer close(s.persistDone)
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-s.persistCh:
+			s.persist()
+		}
+	}
+}
+
+func (s *Service) schedulePersist() {
+	if s.persistCh == nil {
+		return
+	}
+	select {
+	case s.persistCh <- struct{}{}:
+	default:
 	}
 }
 
@@ -323,9 +353,9 @@ func (s *Service) Launch(req Request) (Start, error) {
 	start, run, err := s.prepare(req, profile)
 	s.mu.Unlock()
 	if run != nil {
-		s.persist()
 		s.publish()
 		go run()
+		s.schedulePersist()
 	}
 	return start, err
 }
@@ -406,14 +436,17 @@ func (s *Service) Cancel(id string) (Batch, error) {
 		last := s.last
 		s.mu.Unlock()
 		if last != nil && last.ID == id {
-			return *last, nil
+			return cloneBatch(*last), nil
 		}
 		return Batch{}, ErrBatchMismatch
 	}
 	j.cancel(errCancelled)
 	s.mu.Unlock()
 	<-j.done
-	return j.batch, nil
+	s.mu.Lock()
+	batch := cloneBatch(j.batch)
+	s.mu.Unlock()
+	return batch, nil
 }
 
 func (s *Service) run(ctx context.Context, j *job, limits routerprofile.Limits, release func()) {
@@ -440,9 +473,9 @@ func (s *Service) run(ctx context.Context, j *job, limits routerprofile.Limits, 
 		s.results, s.last, s.active = appendResult(s.results, result), &j.batch, nil
 		release()
 		s.mu.Unlock()
-		s.persist()
 		close(j.done)
 		s.publish()
+		s.schedulePersist()
 	}()
 	var lastCheckpoint time.Time
 	measureDirect(ctx, j.url, limits, &result, func(bytes uint64) {
@@ -450,7 +483,7 @@ func (s *Service) run(ctx context.Context, j *job, limits routerprofile.Limits, 
 		j.batch.ActualBytes = bytes
 		s.mu.Unlock()
 		if time.Since(lastCheckpoint) >= 5*time.Second {
-			s.persist()
+			s.schedulePersist()
 			lastCheckpoint = time.Now()
 		}
 		s.publish()
@@ -530,11 +563,11 @@ func (s *Service) launchQueue(req Request) (Start, error) {
 	if start.Joined {
 		return start, nil
 	}
-	s.persist()
 	s.publish()
 	if run != nil {
 		go run()
 	}
+	s.schedulePersist()
 	return start, nil
 }
 
@@ -622,9 +655,9 @@ func (s *Service) runQueue(ctx context.Context, j *job, limits routerprofile.Lim
 	defer func() {
 		s.finishQueue(j, final)
 		release()
-		s.persist()
 		close(j.done)
 		s.publish()
+		s.schedulePersist()
 	}()
 	for i := range j.targets {
 		if errors.Is(context.Cause(ctx), errCancelled) {
@@ -764,7 +797,7 @@ func (s *Service) measureQueued(ctx context.Context, j *job, index int, limits r
 		j.partial = &cp
 		s.mu.Unlock()
 		if time.Since(last) >= 5*time.Second {
-			s.persist()
+			s.schedulePersist()
 			last = time.Now()
 		}
 		s.publish()
