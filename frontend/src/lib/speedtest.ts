@@ -161,17 +161,26 @@ export function speedReasonKey(code: string): string {
 export const speedSnapshot = writable<SpeedSnapshot | null>(null);
 export const speedReadError = writable(false);
 let snapshotRequest = 0;
+let latestSnapshot: Promise<void> = Promise.resolve();
 
-export async function loadSpeedtest(): Promise<void> {
+export function loadSpeedtest(): Promise<void> {
   const request = ++snapshotRequest;
-  try {
-    const value = await apiFetchJSON<SpeedSnapshot>(PATH);
-    if (request !== snapshotRequest) return;
-    speedSnapshot.set(value);
-    speedReadError.set(false);
-  } catch {
-    if (request === snapshotRequest) speedReadError.set(true);
-  }
+  const current = (async () => {
+    try {
+      const value = await apiFetchJSON<SpeedSnapshot>(PATH);
+      if (request !== snapshotRequest) {
+        await latestSnapshot;
+        return;
+      }
+      speedSnapshot.set(value);
+      speedReadError.set(false);
+    } catch {
+      if (request === snapshotRequest) speedReadError.set(true);
+      else await latestSnapshot;
+    }
+  })();
+  latestSnapshot = current;
+  return current;
 }
 
 export function watchSpeedtest(): () => void {
