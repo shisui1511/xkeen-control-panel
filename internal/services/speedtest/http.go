@@ -110,7 +110,7 @@ func dialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	var dialer net.Dialer
+	dialer := net.Dialer{Timeout: 1500 * time.Millisecond}
 	for _, ip := range ips {
 		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
 		if dialErr == nil {
@@ -128,15 +128,41 @@ func measureDirect(parent context.Context, address string, limits routerprofile.
 	measureDownload(parent, address, limits, result, progress, nil, nil)
 }
 
+type boundConn struct {
+	net.Conn
+	stop func() bool
+}
+
+func (c *boundConn) Close() error {
+	if c.stop != nil {
+		c.stop()
+	}
+	_ = c.Conn.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	return c.Conn.Close()
+}
+
 func measureDownload(parent context.Context, address string, limits routerprofile.Limits, result *Result, progress func(uint64), dial func(context.Context, string, string) (net.Conn, error), before func(string) error) {
 	ctx, cancel := context.WithTimeout(parent, time.Duration(limits.Speed.Seconds)*time.Second)
 	defer cancel()
 	client := utils.SafeHTTPClient(0)
 	transport := client.Transport.(*http.Transport)
+	baseDial := dialPublic
 	if dial != nil {
-		transport.DialContext = dial
-	} else {
-		transport.DialContext = dialPublic
+		baseDial = dial
+	}
+	transport.DialContext = func(dialCtx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := baseDial(dialCtx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		if ctx.Err() != nil {
+			_ = conn.Close()
+			return nil, ctx.Err()
+		}
+		stop := context.AfterFunc(ctx, func() {
+			_ = conn.SetDeadline(time.Now())
+		})
+		return &boundConn{Conn: conn, stop: stop}, nil
 	}
 	transport.DisableCompression = true
 	transport.DisableKeepAlives = true
