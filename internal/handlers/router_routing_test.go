@@ -2915,7 +2915,7 @@ func rtSpeedAdmission(t *testing.T, e *rtSrc, group, core string, profile router
 	if rtSpeedSnapshot(t, e.p).Heavy.Kind != "" {
 		t.Fatal("ошибка адреса заняла допуск")
 	}
-	rtSpeedSet(t, e, input.DirectURL)
+	rtSpeedSet(t, e, input.CancelURL)
 	start := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.Direct, Confirmed: true})
 	joined := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.Direct, Confirmed: true})
 	var again speedtest.Start

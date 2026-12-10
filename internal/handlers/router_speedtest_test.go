@@ -726,6 +726,7 @@ func TestRouterSpeedtestLifecycle(t *testing.T) {
 	if readyPrint == "" {
 		t.Fatal("нет готового прямого результата перед очередью")
 	}
+	rtSpeedSet(t, e, input.CancelURL)
 	queued := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeAll, Confirmed: true})
 	routertest.WaitCond(t, 5*time.Second, "частичный объём очереди", func() bool {
 		snapshot := rtSpeedSnapshot(t, e.p)
@@ -745,6 +746,7 @@ func TestRouterSpeedtestLifecycle(t *testing.T) {
 	if !found || kept.Batch == nil || kept.Batch.State != "cancelled" || kept.Heavy.Kind != "" || kept.Results[0].Status != "cancelled" || kept.Results[0].Bytes == 0 {
 		t.Fatal("отмена очереди не сохранила готовый и частичный прямой результат")
 	}
+	rtSpeedSet(t, e, input.DirectURL)
 	restart := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeAll, Confirmed: true})
 	if state := rtSpeedWait(t, e, restart.BatchID).Batch.State; state != "completed" && state != "failed" {
 		t.Fatalf("повтор очереди: %s", state)
