@@ -798,6 +798,7 @@
         "tests/router/config-setup.spec.ts",
         "tests/router/proxies-runtime.spec.ts",
         "tests/router/proxies-schedule.spec.ts",
+        "tests/router/proxies-speedtest.spec.ts",
         "tests/router/traffic-limits.spec.ts"
       ]
     },

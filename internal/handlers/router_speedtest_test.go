@@ -285,13 +285,11 @@ func rtSpeedCatalog(t *testing.T, core string) {
 	if nodes == nil || sources == nil || groups == nil {
 		t.Fatal("каталог скрывает списки")
 	}
-	reasons := map[string]bool{
-		"kernel_stopped": true, "not_active_route": true, "route_unverified": true,
-		"quota_unverified": true, "adapter_unverified": true, "measurement_path_missing": true,
-		"unsupported": true, "need_xray": true, "need_mihomo": true,
-	}
+	reasons := rtSpeedKnownRefusalReasons()
 	secret := []string{"node", "raw", "password", "uuid", "credentials", "text", "private_key"}
-	refs := map[string]string{}
+	_, xrayAllowed := rtSpeedCheckRegistry(t, before, "xray")
+	rtSpeedCheckRegistry(t, before, "mihomo")
+	availByRef := map[string]speedtest.Availability{}
 	outside := 0
 	for _, item := range nodes {
 		node, _ := item.(map[string]any)
@@ -317,18 +315,27 @@ func rtSpeedCatalog(t *testing.T, core string) {
 			outside++
 		}
 		availability, _ := node["availability"].(map[string]any)
+		avail, _ := availability["available"].(bool)
 		reason, _ := availability["reason"].(string)
-		if availability["available"] != false || !reasons[reason] {
-			t.Fatalf("доступность узла: %v %s", availability["available"], reason)
+		kernel, _ := availability["kernel"].(string)
+		routeGen, _ := availability["route_generation"].(string)
+		if avail {
+			if !xrayAllowed || core != "xray" || kernel != "xray" || reason != "" || routeGen == "" {
+				t.Fatalf("неожиданная доступность узла %s: core=%s kernel=%s reason=%s gen=%s", ref, core, kernel, reason, routeGen)
+			}
+		} else if !reasons[reason] {
+			t.Fatalf("неизвестная причина отказа узла %s: %q", ref, reason)
 		}
-		refs[ref] = reason
+		availByRef[ref] = speedtest.Availability{
+			Available:       avail,
+			Reason:          reason,
+			Kernel:          kernel,
+			RouteGeneration: routeGen,
+		}
 	}
 	adapters, _ := body["adapters"].(map[string]any)
-	for _, name := range []string{"xray", "mihomo"} {
-		adapter, _ := adapters[name].(map[string]any)
-		if adapter["state"] != speedtest.Unverified || adapter["reason"] != speedtest.ReasonAdapterUnverified {
-			t.Fatalf("адаптер %s подтверждён без проверки", name)
-		}
+	if adapters == nil || adapters["xray"] == nil || adapters["mihomo"] == nil {
+		t.Fatal("в снимке отсутствуют статусы адаптеров xray/mihomo")
 	}
 	proxies := e.call(http.MethodGet, "/api/configlayer/proxies", nil)
 	if proxies.Status != http.StatusOK {
@@ -347,8 +354,10 @@ func rtSpeedCatalog(t *testing.T, core string) {
 	}
 	for _, g := range view.Groups {
 		for _, m := range g.Members {
-			if m.Kind == "node" && m.Ref != "" && refs[m.Ref] == "" {
-				t.Fatal("узел группы отсутствует в каталоге")
+			if m.Kind == "node" && m.Ref != "" {
+				if _, ok := availByRef[m.Ref]; !ok {
+					t.Fatal("узел группы отсутствует в каталоге")
+				}
 			}
 		}
 	}
@@ -357,15 +366,11 @@ func rtSpeedCatalog(t *testing.T, core string) {
 	if unknown.Status != http.StatusNotFound || unknown.Code != "unknown_ref" {
 		t.Fatalf("неизвестный узел: %d %s", unknown.Status, unknown.Code)
 	}
-	idle := rtSpeedSnapshot(t, e.p)
-	for ref, reason := range refs {
-		denied := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.ScopeNode, Node: ref})
-		if denied.Status != http.StatusConflict || denied.Code != reason {
-			t.Fatalf("отказ узла: %d %s", denied.Status, denied.Code)
+	for ref, avail := range availByRef {
+		if avail.Available {
+			continue
 		}
-		if after := rtSpeedSnapshot(t, e.p); after.Heavy != idle.Heavy {
-			t.Fatal("отказ узла занял допуск")
-		}
+		rtSpeedVerifyDeniedNode(t, e, ref, avail.Reason)
 		break
 	}
 	invalid := e.call(http.MethodPut, rtSpeedPath+"/settings", map[string]string{"node_url": "http://127.0.0.1/"})
@@ -415,7 +420,7 @@ func rtSpeedCatalog(t *testing.T, core string) {
 			t.Fatal("прямой результат не устарел после смены адреса")
 		}
 	}
-	rtSpeedQueue(t, e, core, refs)
+	rtSpeedQueue(t, e, core, availByRef)
 }
 
 func rtSpeedStartScope(t *testing.T, e *rtSrc, req speedtest.Request) speedtest.Start {
@@ -431,9 +436,9 @@ func rtSpeedStartScope(t *testing.T, e *rtSrc, req speedtest.Request) speedtest.
 	return start
 }
 
-func rtSpeedQueue(t *testing.T, e *rtSrc, core string, reasons map[string]string) {
+func rtSpeedQueue(t *testing.T, e *rtSrc, core string, availByRef map[string]speedtest.Availability) {
 	t.Helper()
-	if len(reasons) == 0 {
+	if len(availByRef) == 0 {
 		t.Fatal("missing-evidence: в каталоге нет узлов для очереди")
 	}
 	input := rtReadSpeedInput(t, core)
@@ -447,6 +452,15 @@ func rtSpeedQueue(t *testing.T, e *rtSrc, core string, reasons map[string]string
 	}
 	if bad := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.ScopeAll, Group: "00000000", Confirmed: true}); bad.Status != http.StatusBadRequest || bad.Code != "invalid_request" {
 		t.Fatalf("список с группой: %d %s", bad.Status, bad.Code)
+	}
+	eligibleNodes := 0
+	for _, avail := range availByRef {
+		if avail.Available {
+			eligibleNodes++
+		}
+	}
+	if core == "mihomo" && eligibleNodes != 0 {
+		t.Fatalf("на mihomo обнаружены доступные узлы (%d) при закрытом адаптере", eligibleNodes)
 	}
 	start := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeAll, Confirmed: true})
 	// Прямой замер на быстром канале укладывается в сотню миллисекунд. Проверка плана
@@ -462,8 +476,9 @@ func rtSpeedQueue(t *testing.T, e *rtSrc, core string, reasons map[string]string
 		status, raw, err := e.p.Call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.ScopeAll, Confirmed: true})
 		joinCh <- joinHTTP{status, raw, err}
 	}()
-	if start.Batch.ExpectedBytes != snap.Profile.Limits.Speed.Bytes || start.Batch.Total != len(reasons)+1 || len(start.Batch.Rows) != start.Batch.Total || start.Batch.Rows[0].Ref != speedtest.Direct {
-		t.Fatal("план списка не ставит прямой замер первым и не ограничивает ожидаемый объём")
+	wantExpected := snap.Profile.Limits.Speed.Bytes * uint64(1+eligibleNodes)
+	if start.Batch.ExpectedBytes != wantExpected || start.Batch.Total != len(availByRef)+1 || len(start.Batch.Rows) != start.Batch.Total || start.Batch.Rows[0].Ref != speedtest.Direct {
+		t.Fatalf("план списка: expected=%d want=%d total=%d rows=%d", start.Batch.ExpectedBytes, wantExpected, start.Batch.Total, len(start.Batch.Rows))
 	}
 	order := make([]string, 0, len(snap.Catalog.Nodes))
 	for _, node := range snap.Catalog.Nodes {
@@ -471,12 +486,25 @@ func rtSpeedQueue(t *testing.T, e *rtSrc, core string, reasons map[string]string
 	}
 	seen := map[string]bool{}
 	for i, row := range start.Batch.Rows[1:] {
-		if i >= len(order) || row.Ref != order[i] || seen[row.Ref] || reasons[row.Ref] == "" || row.Reason != reasons[row.Ref] || row.ExpectedBytes != 0 || row.QuotaAccounting == speedtest.QuotaExcluded {
-			t.Fatal("строка списка не совпала с каталогом")
+		if i >= len(order) || row.Ref != order[i] || seen[row.Ref] {
+			t.Fatal("строка списка не совпала с порядком каталога")
+		}
+		avail, ok := availByRef[row.Ref]
+		if !ok {
+			t.Fatalf("неизвестная ссылка в плане списка: %s", row.Ref)
+		}
+		if avail.Available {
+			if row.ExpectedBytes != snap.Profile.Limits.Speed.Bytes || row.Kernel != "xray" {
+				t.Fatalf("доступный узел %s в плане: expected=%d kernel=%s", row.Ref, row.ExpectedBytes, row.Kernel)
+			}
+		} else {
+			if row.Reason != avail.Reason || row.ExpectedBytes != 0 || row.QuotaAccounting == speedtest.QuotaExcluded {
+				t.Fatalf("недоступный узел %s в плане: reason=%s expected=%d quota=%s", row.Ref, row.Reason, row.ExpectedBytes, row.QuotaAccounting)
+			}
 		}
 		seen[row.Ref] = true
 	}
-	if len(seen) != len(reasons) {
+	if len(seen) != len(availByRef) {
 		t.Fatal("список потерял узел каталога")
 	}
 	got := <-joinCh
@@ -507,18 +535,40 @@ func rtSpeedQueue(t *testing.T, e *rtSrc, core string, reasons map[string]string
 	}
 	var direct speedtest.QueueRow
 	skipped := 0
+	doneCount := 0
+	var actualSum uint64
 	for _, row := range finished.Batch.Rows {
 		if row.Ref == speedtest.Direct {
 			direct = row
+			actualSum += row.Bytes
+			if row.Status == "ok" || row.Status == "failed" || row.Status == "interrupted" || row.Status == "cancelled" {
+				doneCount++
+			}
 			continue
 		}
-		if row.Status != "skipped" || row.Reason != reasons[row.Ref] || row.Bytes != 0 || row.QuotaAccounting == speedtest.QuotaExcluded {
-			t.Fatal("недоступный узел измерен или потерял причину")
+		avail := availByRef[row.Ref]
+		if !avail.Available {
+			if row.Status != "skipped" || row.Reason != avail.Reason || row.Bytes != 0 || row.QuotaAccounting == speedtest.QuotaExcluded {
+				t.Fatalf("недоступный узел %s измерен или потерял причину: %+v", row.Ref, row)
+			}
+			skipped++
+			continue
 		}
-		skipped++
+		actualSum += row.Bytes
+		if row.Status == "skipped" {
+			skipped++
+		} else {
+			doneCount++
+		}
+		if row.Status == "ok" && (row.Bytes == 0 || row.Kernel != "xray" || row.QuotaAccounting != speedtest.QuotaExcluded) {
+			t.Fatalf("успешный узел %s без подписи/исключения квот: %+v", row.Ref, row)
+		}
+		if row.Status != "ok" && row.QuotaAccounting == speedtest.QuotaExcluded {
+			t.Fatalf("неуспешный узел %s помечен исключением из квот: %+v", row.Ref, row)
+		}
 	}
-	if direct.Status != "ok" || direct.Bytes == 0 || direct.Bytes > finished.Batch.ExpectedBytes || direct.QuotaAccounting != speedtest.Unverified || finished.Batch.Skipped != skipped || finished.Batch.ActualBytes != direct.Bytes || finished.Batch.Done != 1 {
-		t.Fatal("итог списка не совпал с прямым объёмом и пропусками")
+	if direct.Status != "ok" || direct.Bytes == 0 || direct.Bytes > snap.Profile.Limits.Speed.Bytes || direct.QuotaAccounting != speedtest.Unverified || finished.Batch.Skipped != skipped || finished.Batch.ActualBytes != actualSum || finished.Batch.Done != doneCount {
+		t.Fatalf("итог списка не совпал: direct=%+v batch=%+v skipped=%d done=%d sum=%d", direct, finished.Batch, skipped, doneCount, actualSum)
 	}
 	if next, _ := rtRstKernelPIDs(core); !slices.Equal(pids, next) || !reflect.DeepEqual(selection, rtSpeedSelection(t, e)) {
 		t.Fatal("очередь изменила процессы или выбранные маршруты")
@@ -527,21 +577,34 @@ func rtSpeedQueue(t *testing.T, e *rtSrc, core string, reasons map[string]string
 		t.Fatal("missing-evidence: нет группы для очереди")
 	}
 	members := make([]string, 0)
+	groupEligible := 0
 	for _, node := range snap.Catalog.Nodes {
 		for _, id := range node.Groups {
 			if id == groupID {
 				members = append(members, node.Ref)
+				if availByRef[node.Ref].Available {
+					groupEligible++
+				}
 				break
 			}
 		}
 	}
 	groupStart := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeGroup, Group: groupID, Confirmed: true})
-	if len(groupStart.Batch.Rows) != len(members)+1 || groupStart.Batch.Rows[0].Ref != speedtest.Direct || groupStart.Batch.ExpectedBytes != snap.Profile.Limits.Speed.Bytes {
-		t.Fatal("план группы не сохранил состав и ожидаемый объём")
+	wantGroupExpected := snap.Profile.Limits.Speed.Bytes * uint64(1+groupEligible)
+	if len(groupStart.Batch.Rows) != len(members)+1 || groupStart.Batch.Rows[0].Ref != speedtest.Direct || groupStart.Batch.ExpectedBytes != wantGroupExpected {
+		t.Fatalf("план группы: rows=%d want=%d expected=%d wantExpected=%d", len(groupStart.Batch.Rows), len(members)+1, groupStart.Batch.ExpectedBytes, wantGroupExpected)
 	}
 	for i, row := range groupStart.Batch.Rows[1:] {
-		if row.Ref != members[i] || row.Reason == "" || row.ExpectedBytes != 0 {
+		avail := availByRef[row.Ref]
+		if row.Ref != members[i] {
 			t.Fatal("группа повторила узел или взяла чужого участника")
+		}
+		if avail.Available {
+			if row.ExpectedBytes != snap.Profile.Limits.Speed.Bytes {
+				t.Fatalf("доступный участник группы %s без expected_bytes", row.Ref)
+			}
+		} else if row.Reason == "" || row.ExpectedBytes != 0 {
+			t.Fatalf("недоступный участник группы %s: reason=%q expected=%d", row.Ref, row.Reason, row.ExpectedBytes)
 		}
 	}
 	cancelled := e.call(http.MethodPost, rtSpeedPath+"/cancel", map[string]string{"batch_id": groupStart.BatchID})
@@ -555,7 +618,9 @@ func rtSpeedQueue(t *testing.T, e *rtSrc, core string, reasons map[string]string
 			ready = true
 		}
 		if result.QuotaAccounting == speedtest.QuotaExcluded {
-			t.Fatal("недоказанный поток помечен исключением из квот")
+			if result.Ref == speedtest.Direct || result.Status != "ok" || result.Kernel != "xray" {
+				t.Fatalf("недоказанный поток помечен исключением из квот: %+v", result)
+			}
 		}
 	}
 	if !ready || after.Batch == nil || after.Batch.State != "cancelled" || after.Heavy.Kind != "" || !reflect.DeepEqual(selection, rtSpeedSelection(t, e)) {
@@ -820,5 +885,111 @@ func TestRouterSpeedtestLifecycle(t *testing.T) {
 	restart := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeAll, Confirmed: true})
 	if state := rtSpeedWait(t, e, restart.BatchID).Batch.State; state != "completed" && state != "failed" {
 		t.Fatalf("повтор очереди: %s", state)
+	}
+}
+
+func rtSpeedKnownRefusalReasons() map[string]bool {
+	return map[string]bool{
+		speedtest.ReasonKernelStopped:          true,
+		speedtest.ReasonNotActiveRoute:         true,
+		speedtest.ReasonRouteUnverified:        true,
+		speedtest.ReasonQuotaUnverified:        true,
+		speedtest.ReasonAdapterUnverified:      true,
+		speedtest.ReasonMeasurementPathMissing: true,
+		speedtest.ReasonUnsupported:            true,
+		speedtest.ReasonNeedXray:               true,
+		speedtest.ReasonNeedMihomo:             true,
+	}
+}
+
+// rtSpeedCheckRegistry сверяет статусы адаптеров в снимке с фактической политикой
+// допуска (153-21: Xray 26.11.9 arm64 approved; 153-22: Mihomo unavailable).
+// Подмена регистра или тестовый обход защиты не допускаются.
+func rtSpeedCheckRegistry(t *testing.T, snap speedtest.Snapshot, core string) (speedtest.AdapterStatus, bool) {
+	t.Helper()
+	st, ok := snap.Adapters[core]
+	if !ok {
+		t.Fatalf("в снимке нет статуса адаптера %s", core)
+	}
+	switch core {
+	case "mihomo":
+		if st.State != speedtest.Unavailable || st.Reason != speedtest.ReasonAdapterUnverified {
+			t.Fatalf("адаптер mihomo должен быть закрыт (unavailable/adapter_unverified), получено %+v", st)
+		}
+		return st, false
+	case "xray":
+		switch st.State {
+		case speedtest.Approved:
+			if st.Reason != "" {
+				t.Fatalf("подтверждённый адаптер xray не должен нести причину отказа: %+v", st)
+			}
+			return st, true
+		case speedtest.Unverified, speedtest.Unavailable:
+			if st.Reason == "" {
+				t.Fatalf("неподтверждённый адаптер xray без причины отказа: %+v", st)
+			}
+			return st, false
+		default:
+			t.Fatalf("неизвестное состояние адаптера xray: %+v", st)
+		}
+	default:
+		t.Fatalf("неизвестное ядро для проверки адаптера: %s", core)
+	}
+	return speedtest.AdapterStatus{}, false
+}
+
+// rtSpeedVerifyDeniedNode проверяет, что недоступный узел в scope=node возвращает
+// HTTP 409 с ожидаемой причиной, не занимает допуск, не меняет выбор клиента и не
+// подменяет результат прямым замером.
+func rtSpeedVerifyDeniedNode(t *testing.T, e *rtSrc, ref, expectedReason string) {
+	t.Helper()
+	before := rtSpeedSnapshot(t, e.p)
+	selectionBefore := rtSpeedSelection(t, e)
+	denied := e.call(http.MethodPost, rtSpeedPath+"/start", speedtest.Request{Scope: speedtest.ScopeNode, Node: ref})
+	if denied.Status != http.StatusConflict {
+		t.Fatalf("отказ узла %s: ожидался 409, получено %d %s", ref, denied.Status, denied.Code)
+	}
+	if expectedReason != "" && denied.Code != expectedReason {
+		t.Fatalf("отказ узла %s: ожидалась причина %q, получено %q", ref, expectedReason, denied.Code)
+	}
+	if !rtSpeedKnownRefusalReasons()[denied.Code] {
+		t.Fatalf("отказ узла %s вернул неизвестный код %q", ref, denied.Code)
+	}
+	after := rtSpeedSnapshot(t, e.p)
+	if after.Heavy != before.Heavy {
+		t.Fatalf("отказ узла %s занял допуск: %+v", ref, after.Heavy)
+	}
+	if !reflect.DeepEqual(selectionBefore, rtSpeedSelection(t, e)) {
+		t.Fatalf("отказ узла %s изменил выбор клиента", ref)
+	}
+	if len(after.Results) != len(before.Results) {
+		t.Fatalf("отказ узла %s записал результат (подмена на прямой замер запрещена): было %d, стало %d", ref, len(before.Results), len(after.Results))
+	}
+}
+
+// rtSpeedVerifyAllowedNodeResult проверяет подпись завершённого замера узла,
+// выполненного через разрешённый адаптер активного ядра.
+func rtSpeedVerifyAllowedNodeResult(t *testing.T, res speedtest.Result, core, ref, fingerprint, generation string) {
+	t.Helper()
+	if res.Ref != ref || res.Status != "ok" {
+		t.Fatalf("результат узла %s: status=%s reason=%s", ref, res.Status, res.Reason)
+	}
+	if res.Kernel != core || strings.TrimSpace(res.KernelVersion) == "" {
+		t.Fatalf("подпись ядра узла %s: kernel=%q version=%q (ожидалось %q)", ref, res.Kernel, res.KernelVersion, core)
+	}
+	if fingerprint != "" && res.Fingerprint != fingerprint {
+		t.Fatalf("отпечаток результата узла %s: %q != %q", ref, res.Fingerprint, fingerprint)
+	}
+	if generation != "" && res.Generation != generation {
+		t.Fatalf("поколение маршрута узла %s: %q != %q", ref, res.Generation, generation)
+	}
+	if res.Bytes == 0 || res.ElapsedMS <= 0 || res.Mbps == nil || *res.Mbps <= 0 {
+		t.Fatalf("некорректные метрики узла %s: bytes=%d ms=%d mbps=%v", ref, res.Bytes, res.ElapsedMS, res.Mbps)
+	}
+	if res.CPUPeakPct == nil {
+		t.Fatalf("отсутствует CPUPeakPct у результата узла %s", ref)
+	}
+	if res.QuotaAccounting != speedtest.QuotaExcluded {
+		t.Fatalf("исключение из квот узла %s: %q != %q", ref, res.QuotaAccounting, speedtest.QuotaExcluded)
 	}
 }
