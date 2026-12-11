@@ -274,7 +274,7 @@ func (l *xraySpeedLease) DialContext(ctx context.Context, network, addr string) 
 	if closed {
 		return nil, net.ErrClosed
 	}
-	dialer, err := proxy.SOCKS5("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(st.Port)), &proxy.Auth{User: st.User, Password: st.Pass}, proxy.Direct)
+	dialer, err := proxy.SOCKS5("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(st.Port)), &proxy.Auth{User: st.User, Password: st.Pass}, &net.Dialer{Timeout: 1500 * time.Millisecond})
 	if err != nil {
 		return nil, &speedtest.UnavailableError{Reason: reasonSpeedAPI}
 	}

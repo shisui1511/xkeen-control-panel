@@ -747,6 +747,10 @@ func (s *Service) measureQueuedDirect(ctx context.Context, j *job, index int, li
 func (s *Service) measureQueuedNode(ctx context.Context, j *job, index int, limits routerprofile.Limits, target queueTarget) bool {
 	evidence, err := s.recheckTarget(ctx, j, target)
 	if err != nil {
+		if errors.Is(context.Cause(ctx), errCancelled) {
+			s.recordTerminal(j, index, target, "cancelled", "cancelled", 0)
+			return false
+		}
 		s.recordTerminal(j, index, target, "interrupted", "interrupted", 0)
 		return true
 	}
@@ -757,6 +761,10 @@ func (s *Service) measureQueuedNode(ctx context.Context, j *job, index int, limi
 	}
 	lease, err := adapter.Open(ctx, target.Ref)
 	if err != nil || lease == nil {
+		if errors.Is(context.Cause(ctx), errCancelled) {
+			s.recordTerminal(j, index, target, "cancelled", "cancelled", 0)
+			return false
+		}
 		reason := ReasonRouteUnverified
 		var unavail *UnavailableError
 		if errors.As(err, &unavail) && unavail.Reason != "" {
@@ -771,8 +779,13 @@ func (s *Service) measureQueuedNode(ctx context.Context, j *job, index int, limi
 	}
 	defer lease.Close()
 	measureCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
+	monitorDone := make(chan struct{})
+	defer func() {
+		cancel(nil)
+		<-monitorDone
+	}()
 	go func() {
+		defer close(monitorDone)
 		monitorErr := lease.Monitor(measureCtx)
 		if measureCtx.Err() != nil {
 			return

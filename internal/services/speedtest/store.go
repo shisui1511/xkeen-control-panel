@@ -103,7 +103,10 @@ func loadState(dir string) (diskState, error) {
 		}
 		now := time.Now()
 		result := *state.Running
-		result.Status, result.Reason, result.At = "interrupted", "interrupted", now
+		result.Status, result.Reason, result.Mbps, result.At = "interrupted", "interrupted", nil, now
+		if result.QuotaAccounting == QuotaExcluded {
+			result.QuotaAccounting = Unverified
+		}
 		state.Batch.State, state.Batch.CurrentRef, state.Batch.FinishedAt = "interrupted", "", &now
 		for i := range state.Batch.Rows {
 			row := &state.Batch.Rows[i]
@@ -113,6 +116,9 @@ func loadState(dir string) (diskState, error) {
 					row.Status = "skipped"
 				} else {
 					row.Status, row.Reason = "interrupted", "interrupted"
+					if row.QuotaAccounting == QuotaExcluded {
+						row.QuotaAccounting = Unverified
+					}
 				}
 			}
 		}
