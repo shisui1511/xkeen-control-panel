@@ -153,7 +153,8 @@
   }
 
   function reasonOf(error: SpeedError): string {
-    if (error.code === 'url_required') return $t('speed.direct.need_url');
+    if (error.code === 'direct_url_required') return $t('speed.direct.need_url');
+    if (error.code === 'invalid_url') return $t('speed.settings.url_invalid');
     if (error.code) return $t(speedReasonKey(error.code));
     return error.message || $t('proxies.rt.reason.unknown');
   }
