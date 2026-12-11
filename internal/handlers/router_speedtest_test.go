@@ -1454,6 +1454,8 @@ func rtSpeedPrepareActivePath(t *testing.T, e *rtSrc, core string, input rtSpeed
 					})
 				}
 				rtSpeedSelectMember(t, e, g.ID, chosen)
+				snap = rtSpeedSnapshot(t, e.p)
+				env.snap = snap
 			}
 			var other string
 			for _, m := range g.Members {

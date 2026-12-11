@@ -919,13 +919,23 @@ test(
       // 3. Ветка подтверждённого адаптера (Xray 26.11.9 arm64, manual_node).
       // После рестарта панели в предыдущем проходе готовим путь штатным Select + Apply.
       let readySnap = await snapshot(page);
+      const isStubNode = (ref?: string) => {
+        if (!ref) return false;
+        const cat = (readySnap.catalog?.nodes ?? []).find((n) => n.ref === ref);
+        return (cat?.display ?? '').startsWith(PREFIX);
+      };
       let activeNode = (readySnap.catalog?.nodes ?? []).find(
-        (node) => node.availability?.available === true && (node.groups ?? []).includes(manual.id)
+        (node) =>
+          node.availability?.available === true &&
+          (node.groups ?? []).includes(manual.id) &&
+          !(node.display ?? '').startsWith(PREFIX)
       );
       if (!activeNode) {
         const manualNodes = manual.members.filter((member) => member.kind === 'node' && member.ref);
-        const curNode = manualNodes.find((member) => member.member === manual.current);
-        const target = curNode ?? manualNodes[0];
+        const realNodes = manualNodes.filter((member) => !isStubNode(member.ref));
+        const pool = realNodes.length > 0 ? realNodes : manualNodes;
+        const curNode = pool.find((member) => member.member === manual.current);
+        const target = curNode ?? pool[0];
         if (!target?.ref) throw new Error('В ручной группе нет узла для подготовки active-core.');
         if (manual.current !== target.member) {
           await selectMemberSafe(page, manual.id, target.member);

@@ -178,10 +178,6 @@ func (s *Service) speedAvailability(n sources.SpeedNode, selected bool, generati
 		}
 		return base
 	}
-	if !selected {
-		base.Reason = speedtest.ReasonNotActiveRoute
-		return base
-	}
 	var adapter speedtest.Adapter
 	switch kernel {
 	case configlayer.KernelXray:
@@ -190,6 +186,17 @@ func (s *Service) speedAvailability(n sources.SpeedNode, selected bool, generati
 		adapter = s.MihomoSpeedAdapter()
 	default:
 		base.Reason = speedtest.ReasonAdapterUnverified
+		return base
+	}
+	if ast := adapter.Status(); ast.State != speedtest.Approved {
+		base.Reason = ast.Reason
+		if base.Reason == "" {
+			base.Reason = speedtest.ReasonAdapterUnverified
+		}
+		return base
+	}
+	if !selected {
+		base.Reason = speedtest.ReasonNotActiveRoute
 		return base
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
