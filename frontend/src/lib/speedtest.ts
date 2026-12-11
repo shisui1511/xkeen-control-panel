@@ -186,36 +186,46 @@ export function loadSpeedtest(): Promise<void> {
 export function watchSpeedtest(): () => void {
   let refresh: ReturnType<typeof setTimeout> | undefined;
   let lastSpeedAt = 0;
+  const refreshNow = (recordStamp = false) => {
+    clearTimeout(refresh);
+    refresh = undefined;
+    if (recordStamp) lastSpeedAt = Date.now();
+    void loadSpeedtest();
+  };
   void loadSpeedtest();
-  const off = onLayerEvent('proxies', (data) => {
-    const event = data as { kind?: string } | undefined;
-    if (
-      event?.kind &&
-      event.kind !== 'speedtest' &&
-      event.kind !== 'heavy' &&
-      event.kind !== 'batch' &&
-      event.kind !== 'ping'
-    )
-      return;
-    const isSpeed = event?.kind === 'speedtest';
-    const wait = isSpeed ? Math.max(0, 1000 - (Date.now() - lastSpeedAt)) : 0;
-    if (wait === 0) {
-      clearTimeout(refresh);
-      refresh = undefined;
-      if (isSpeed || event?.kind === 'heavy') lastSpeedAt = Date.now();
-      void loadSpeedtest();
-      return;
-    }
-    if (refresh !== undefined) return;
-    refresh = setTimeout(() => {
-      refresh = undefined;
-      lastSpeedAt = Date.now();
-      void loadSpeedtest();
-    }, wait);
-  });
+  const offs = [
+    onLayerEvent('proxies', (data) => {
+      const event = data as { kind?: string } | undefined;
+      if (
+        event?.kind &&
+        event.kind !== 'speedtest' &&
+        event.kind !== 'heavy' &&
+        event.kind !== 'batch' &&
+        event.kind !== 'ping' &&
+        event.kind !== 'select' &&
+        event.kind !== 'structure'
+      )
+        return;
+      const isSpeed = event?.kind === 'speedtest';
+      const wait = isSpeed ? Math.max(0, 1000 - (Date.now() - lastSpeedAt)) : 0;
+      if (wait === 0) {
+        refreshNow(isSpeed || event?.kind === 'heavy');
+        return;
+      }
+      if (refresh !== undefined) return;
+      refresh = setTimeout(() => {
+        refresh = undefined;
+        lastSpeedAt = Date.now();
+        void loadSpeedtest();
+      }, wait);
+    }),
+    onLayerEvent('routing', () => refreshNow()),
+    onLayerEvent('sources', () => refreshNow())
+  ];
   return () => {
     clearTimeout(refresh);
-    off();
+    refresh = undefined;
+    for (const off of offs) off();
   };
 }
 
