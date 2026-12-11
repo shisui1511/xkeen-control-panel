@@ -1,9 +1,9 @@
 import { writable } from 'svelte/store';
 import { apiFetchJSON } from './api';
 import { onLayerEvent, post } from './configLayer';
-import { PROXIES_BASE, type PingMemory, type PingProfile } from './configProxies';
+import type { PingMemory, PingProfile } from './configProxies';
 
-const PATH = `${PROXIES_BASE}/speedtest`;
+const PATH = '/api/configlayer/proxies/speedtest';
 
 export interface SpeedProfile extends PingProfile {
   arch: string;

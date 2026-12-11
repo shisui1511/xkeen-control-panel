@@ -138,9 +138,14 @@ export interface NowDelay {
   at: string;
 }
 
+export interface Operation {
+  kind: '' | 'ping' | 'speedtest';
+  id: string;
+}
+
 export interface PingSnapshot {
-  profile?: PingProfile;
-  heavy?: { kind: '' | 'ping' | 'speedtest'; id: string };
+  profile: PingProfile;
+  heavy: Operation;
   batch?: PingBatch;
   results: Record<string, PingResult>;
 }
@@ -153,10 +158,12 @@ export interface PingProfile {
   };
 }
 
-export interface PingMemory {
+export interface MemoryError {
   need_mb: number | string;
   free_mb: number | string;
 }
+
+export type PingMemory = MemoryError;
 
 export interface PingBatch {
   id: string;
@@ -171,7 +178,7 @@ export interface PingBatch {
   fallback_reason?: 'no_xray_binary' | 'low_memory' | 'xray_rejected';
   reason_code?: string;
   memory_check?: 'known' | 'unknown';
-  memory_error?: PingMemory;
+  memory_error?: MemoryError;
   started_at: string;
   finished_at?: string;
 }
@@ -267,7 +274,11 @@ export async function loadResults(): Promise<void> {
   try {
     const data = await apiFetchJSON<PingSnapshot>(`${PROXIES_BASE}/results`);
     if (seq !== resultsSeq) return;
-    pingSnapshot.set({ ...data, results: data.results ?? {} });
+    pingSnapshot.set({
+      ...data,
+      heavy: data.heavy ?? { kind: '', id: '' },
+      results: data.results ?? {}
+    });
   } catch {
     // Результаты прежних замеров не стираются: следующее событие перечитает их снова
   }

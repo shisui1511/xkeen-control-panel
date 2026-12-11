@@ -38,6 +38,7 @@
     confirmGroup,
     attachProxiesLive,
     proxiesErrorText,
+    type Operation,
     type PingBatch,
     type PingMemory,
     type PingProfile,
@@ -83,6 +84,11 @@
   // Опрос «Сейчас» авто- и резервных групп (D-14)
   const NOW_POLL_MS = 12000;
   const RENDER_STEP = 60;
+  const UNKNOWN_PING_PROFILE: PingProfile = {
+    class: 'unknown',
+    limits: { ping: { parallel: 1, chunk: 1, mem_need_mb: 0 }, memory_reserve_mb: 0 }
+  };
+  const IDLE_HEAVY: Operation = { kind: '', id: '' };
 
   const view = $derived($runtimeView);
   const loadError = $derived($runtimeLoadError);
@@ -427,7 +433,13 @@
   }
 
   function setBatch(b: PingBatch) {
-    pingSnapshot.update((s) => ({ ...s, results: s?.results ?? {}, batch: b }));
+    pingSnapshot.update((s) => ({
+      ...(s ?? {}),
+      profile: s?.profile ?? UNKNOWN_PING_PROFILE,
+      heavy: s?.heavy ?? IDLE_HEAVY,
+      results: s?.results ?? {},
+      batch: b
+    }));
     void loadResults();
   }
 
@@ -461,7 +473,12 @@
         if (confirmed || codeOf(err) !== 'confirmation_required') throw err;
         const fresh = (err as { data?: PingProfile }).data;
         if (!fresh?.limits?.ping) throw err;
-        pingSnapshot.update((s) => ({ ...s, results: s?.results ?? {}, profile: fresh }));
+        pingSnapshot.update((s) => ({
+          ...(s ?? {}),
+          profile: fresh,
+          heavy: s?.heavy ?? IDLE_HEAVY,
+          results: s?.results ?? {}
+        }));
         if (!(await confirmPing(fresh))) return;
         return startPing(scope, group, true);
       });
