@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1330,11 +1331,54 @@ func rtSpeedEnsureActiveStand(t *testing.T, e *rtSrc, core string, input rtSpeed
 		}
 		took = true
 	}
+	tookMihomoInbounds := false
+	if core == "mihomo" && took && input.MainProxy != "" {
+		if u, err := url.Parse(input.MainProxy); err == nil && u.Host != "" {
+			if _, portStr, err := net.SplitHostPort(u.Host); err == nil {
+				if port, err := strconv.Atoi(portStr); err == nil && port > 0 {
+					ct := e.call(http.MethodPost, rtCoresBase+"/take", map[string]any{
+						"revision":     e.rtRtRevision(),
+						"kernel":       "mihomo",
+						"sections":     []string{"inbounds"},
+						"ack_comments": true,
+					})
+					if ct.Status != http.StatusOK {
+						t.Fatalf("взятие inbounds mihomo для контрольного прокси: %d %s", ct.Status, ct.Code)
+					}
+					tookMihomoInbounds = true
+					cs := e.call(http.MethodPost, rtCoresBase+"/save", map[string]any{
+						"revision": e.rtRtRevision(),
+						"kernel":   "mihomo",
+						"section":  "inbounds",
+						"form": map[string]any{
+							"listeners": []map[string]any{{
+								"name":   "rt-speed-ctrl",
+								"type":   "socks",
+								"listen": "127.0.0.1",
+								"port":   port,
+							}},
+						},
+						"advanced": "",
+					})
+					if cs.Status != http.StatusOK {
+						t.Fatalf("сохранение контрольного socks-слушателя mihomo: %d %s", cs.Status, cs.Code)
+					}
+				}
+			}
+		}
+	}
 
 	t.Cleanup(func() {
 		c := e.with(t)
 		c.rtRstIdle()
 		c.resetDraft()
+		if tookMihomoInbounds {
+			_ = c.call(http.MethodPost, rtCoresBase+"/release", map[string]any{
+				"revision": c.rtRtRevision(),
+				"kernel":   "mihomo",
+				"section":  "inbounds",
+			})
+		}
 		if took {
 			rl := c.call(http.MethodPost, rtRoutingBase+"/release", map[string]int64{"revision": c.rtRtRevision()})
 			if rl.Status != http.StatusOK {
