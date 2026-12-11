@@ -1102,33 +1102,80 @@ func rtSpeedNodeURL(in rtSpeedInput) string {
 	return in.DirectURL
 }
 
-func rtSpeedTryFingerprint(t *testing.T, in rtSpeedInput) string {
+func rtSpeedStandNodeText(t *testing.T, in rtSpeedInput) (string, string) {
 	t.Helper()
 	if in.Links == "" || in.Links == ".." || filepath.Base(in.Links) != in.Links || in.Line < 1 {
-		return ""
+		return "", ""
 	}
 	raw, err := os.ReadFile(filepath.Join(routertest.LinksDir(t), in.Links))
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	var node nodes.Node
 	if in.NodeFormat == "clash_yaml" {
 		parsed, err := nodes.ParseClash(raw)
 		if err != nil || in.Line > len(parsed.Nodes) {
-			return ""
+			return "", ""
 		}
-		node = parsed.Nodes[in.Line-1]
-	} else {
-		lines := bytes.Split(raw, []byte{'\n'})
-		if in.Line > len(lines) {
-			return ""
+		node := parsed.Nodes[in.Line-1]
+		if len(node.Raw) == 0 {
+			return "", ""
 		}
-		node, err = nodes.ParseLink(strings.TrimSpace(string(lines[in.Line-1])))
+		b, err := json.Marshal(map[string]any{"proxies": []any{node.Raw}})
 		if err != nil {
-			return ""
+			return "", ""
+		}
+		return string(b), proxyping.Fingerprint(node)
+	}
+	lines := bytes.Split(raw, []byte{'\n'})
+	if in.Line > len(lines) {
+		return "", ""
+	}
+	line := strings.TrimSpace(string(lines[in.Line-1]))
+	if line == "" {
+		return "", ""
+	}
+	node, err := nodes.ParseLink(line)
+	if err != nil {
+		return "", ""
+	}
+	return line, proxyping.Fingerprint(node)
+}
+
+func rtSpeedTryFingerprint(t *testing.T, in rtSpeedInput) string {
+	t.Helper()
+	_, fp := rtSpeedStandNodeText(t, in)
+	return fp
+}
+
+func rtSpeedMyEntryIDs(t *testing.T, e *rtSrc) map[string]bool {
+	t.Helper()
+	r := e.call(http.MethodGet, rtSourcesBase, nil)
+	if r.Status != http.StatusOK {
+		t.Fatalf("GET %s: %d %s", rtSourcesBase, r.Status, r.Code)
+	}
+	var view struct {
+		Sources []struct {
+			ID    string `json:"id"`
+			Nodes []struct {
+				EntryID string `json:"entry_id"`
+			} `json:"nodes"`
+		} `json:"sources"`
+	}
+	if json.Unmarshal(r.Data, &view) != nil {
+		t.Fatal("не читается список источников")
+	}
+	out := map[string]bool{}
+	for _, s := range view.Sources {
+		if s.ID != "my" {
+			continue
+		}
+		for _, n := range s.Nodes {
+			if n.EntryID != "" {
+				out[n.EntryID] = true
+			}
 		}
 	}
-	return proxyping.Fingerprint(node)
+	return out
 }
 
 func rtSpeedActiveKernelFromAPI(t *testing.T, e *rtSrc) string {
@@ -1178,13 +1225,157 @@ func rtSpeedFindCatalogNode(snap speedtest.Snapshot, ref string) (speedtest.Cata
 	return speedtest.CatalogNode{}, false
 }
 
+// rtSpeedEnsureActiveStand берёт управление маршрутизацией и засевает реальный
+// рабочий узел стенда + запасной узел в ручную группу с final-правилом, если на
+// стенде ещё нет управляемой ручной группы с нужными узлами. В cleanup возвращает
+// стенд в исходное состояние.
+func rtSpeedEnsureActiveStand(t *testing.T, e *rtSrc, core string, input rtSpeedInput, allowed bool) {
+	t.Helper()
+	realText, wantFP := rtSpeedStandNodeText(t, input)
+	viewState, groups := rtSpeedProxyGroups(t, e)
+	snap := rtSpeedSnapshot(t, e.p)
+
+	hasReadyManual := false
+	if viewState == "panel" {
+		for _, g := range groups {
+			if g.Mode != "manual" {
+				continue
+			}
+			nodeCount := 0
+			hasWant := wantFP == "" || !allowed
+			for _, m := range g.Members {
+				if m.Kind != "node" || m.Ref == "" {
+					continue
+				}
+				nodeCount++
+				if !hasWant {
+					if cn, ok := rtSpeedFindCatalogNode(snap, m.Ref); ok && cn.Fingerprint == wantFP {
+						hasWant = true
+					}
+				}
+			}
+			if nodeCount >= 2 && hasWant {
+				hasReadyManual = true
+				break
+			}
+		}
+	}
+	if hasReadyManual {
+		return
+	}
+	if allowed && realText == "" {
+		t.Fatal("missing-evidence: не удалось загрузить реальный узел стенда для active-core замера")
+	}
+
+	e.rtRstIdle()
+	e.resetDraft()
+	wasDesired, _ := e.rtRtOwnership(core)
+	beforeMy := rtSpeedMyEntryIDs(t, e)
+
+	// Добавляем реальный узел (если есть) и второй узел для проверки inactiveRef / смены выбора.
+	if realText != "" {
+		e.rtRstAddMyNode(realText)
+	} else {
+		hole1 := rtRtBlackhole(t)
+		e.rtRstAddMyNode(rtRtLinkAt(t, "vless_ws", hole1))
+	}
+	hole2 := rtRtBlackhole(t)
+	e.rtRstAddMyNode(rtRtLinkAt(t, "trojan_grpc", hole2))
+
+	// Проверяем, есть ли уже ручная группа (например, созданная по умолчанию);
+	// не плодим вторую ручную группу, чтобы resolveSpeedXray не считал форму неоднозначной.
+	var targetGroupID, createdGroupID string
+	rGroups, _ := e.rtRtView()["groups"].([]any)
+	for _, rawG := range rGroups {
+		gm, _ := rawG.(map[string]any)
+		if gm["mode"] == "manual" {
+			if id, _ := gm["id"].(string); id != "" {
+				targetGroupID = id
+				break
+			}
+		}
+	}
+	if targetGroupID == "" {
+		saved := e.call(http.MethodPost, rtRoutingBase+"/groups/save", map[string]any{
+			"revision": e.rtRtRevision(),
+			"group": map[string]any{
+				"name":    "Активный путь замера",
+				"mode":    "manual",
+				"sources": map[string]bool{"all": true},
+				"members": []map[string]string{},
+			},
+		})
+		if saved.Status != http.StatusOK {
+			t.Fatalf("создание ручной группы замера: %d %s", saved.Status, saved.Code)
+		}
+		targetGroupID, _ = saved.object(t)["group"].(map[string]any)["id"].(string)
+		createdGroupID = targetGroupID
+	}
+	if targetGroupID != "" {
+		if fin := e.call(http.MethodPost, rtRoutingBase+"/final", map[string]any{
+			"revision": e.rtRtRevision(),
+			"target":   map[string]string{"kind": "group", "id": targetGroupID},
+		}); fin.Status != http.StatusOK {
+			t.Fatalf("назначение final на группу замера: %d %s", fin.Status, fin.Code)
+		}
+	}
+	took := false
+	if !wasDesired {
+		tk := e.call(http.MethodPost, rtRoutingBase+"/take", map[string]int64{"revision": e.rtRtRevision()})
+		if tk.Status != http.StatusOK {
+			t.Fatalf("взятие маршрутизации для active-core: %d %s", tk.Status, tk.Code)
+		}
+		took = true
+	}
+
+	t.Cleanup(func() {
+		c := e.with(t)
+		c.rtRstIdle()
+		c.resetDraft()
+		if took {
+			rl := c.call(http.MethodPost, rtRoutingBase+"/release", map[string]int64{"revision": c.rtRtRevision()})
+			if rl.Status != http.StatusOK {
+				t.Errorf("очистка active-core: release: %d %s", rl.Status, rl.Code)
+			} else {
+				c.rtRtApplyOK("очистка active-core: возврат маршрутизации")
+			}
+		}
+		if len(beforeMy) == 0 && !wasDesired {
+			c.rtRtPurge()
+			return
+		}
+		if createdGroupID != "" {
+			_ = c.call(http.MethodPost, rtRoutingBase+"/groups/delete", map[string]any{
+				"revision": c.rtRtRevision(), "id": createdGroupID, "cascade": map[string]string{"mode": ""},
+			})
+		}
+		for id := range rtSpeedMyEntryIDs(t, c) {
+			if !beforeMy[id] {
+				c.rtRstDeleteMyNode(id)
+			}
+		}
+		if c.rtRtDraftChanges() > 0 {
+			c.rtRtApplyOK("очистка active-core: уборка узлов")
+		}
+		c.rtRstIdle()
+	})
+
+	if e.rtRtDraftChanges() > 0 {
+		e.rtRtApplyOK("подготовка стенда active-core замера")
+	}
+	e.rtRtRebuildReleased()
+	e.rtRstIdle()
+}
+
 // rtSpeedPrepareActivePath готовит рабочий ручной маршрут через штатный Apply/Select
-// без тестового включения регистра. На закрытом адаптере Apply не запускает.
+// без тестового включения регистра. На закрытом адаптере Apply замера не запускает.
 func rtSpeedPrepareActivePath(t *testing.T, e *rtSrc, core string, input rtSpeedInput) rtSpeedActiveEnv {
 	t.Helper()
-	rtSpeedEnsureCatalogNode(t, e)
+	initialSnap := rtSpeedSnapshot(t, e.p)
+	st, allowed := rtSpeedCheckRegistry(t, initialSnap, core)
+	rtSpeedEnsureActiveStand(t, e, core, input, allowed)
 	snap := rtSpeedSnapshot(t, e.p)
-	st, allowed := rtSpeedCheckRegistry(t, snap, core)
+	st, allowed = rtSpeedCheckRegistry(t, snap, core)
 	env := rtSpeedActiveEnv{core: core, allowed: allowed, adapter: st, snap: snap}
 
 	_, groups := rtSpeedProxyGroups(t, e)
@@ -1330,9 +1521,12 @@ func rtSpeedPrepareActivePath(t *testing.T, e *rtSrc, core string, input rtSpeed
 			})
 			rtSpeedSelectMember(t, e, pickedGroup.ID, targetMember)
 		}
-		e.rtRstIdle()
-		e.rtRtApplyOK("подготовка active-core пути замера")
-		e.rtRstIdle()
+		snap = rtSpeedSnapshot(t, e.p)
+		if curNode, ok := rtSpeedFindCatalogNode(snap, targetRef); !ok || !curNode.Availability.Available {
+			e.rtRstIdle()
+			e.rtRtApplyOK("подготовка active-core пути замера")
+			e.rtRstIdle()
+		}
 		routertest.WaitCond(t, 25*time.Second, "готовность подготовленного active-core пути", func() bool {
 			snap = rtSpeedSnapshot(t, e.p)
 			n, ok := rtSpeedFindCatalogNode(snap, targetRef)
@@ -1694,10 +1888,21 @@ func rtSpeedActiveProductPath(t *testing.T, core string) {
 			t.Fatalf("клиентское окно before не прошло: bytes=%d err=%v", nBefore, err)
 		}
 		clientBefore = "ok"
-		if !rtRtPoll(20*time.Second, func() bool {
+		retried := false
+		startedPoll := time.Now()
+		if !rtRtPoll(30*time.Second, func() bool {
 			gNow, _, _ := rtSpeedLimitUsed(t, e, groupLimitID)
 			aNow, _, _ := rtSpeedLimitUsed(t, e, allLimitID)
-			return gNow > g0 && aNow > a0
+			if gNow > g0 && aNow > a0 {
+				return true
+			}
+			// Первое наблюдение нового счётчика Xray может снять базовую линию (delta=0):
+			// подаём второй короткий клиентский запрос после первого тика LimitsService.
+			if !retried && time.Since(startedPoll) >= 11*time.Second {
+				retried = true
+				_, _, _ = rtSpeedFetchViaProxy(input.MainProxy, nodeURL, 128<<10, 10*time.Second)
+			}
+			return false
 		}) {
 			t.Fatal("обычный клиентский поток не учтён в групповой и общей квотах")
 		}
@@ -1985,10 +2190,19 @@ func rtSpeedActiveFailuresRecovery(t *testing.T, core string) {
 		}
 		clientAfter = "ok"
 		if core == "xray" {
-			if !rtRtPoll(20*time.Second, func() bool {
+			retriedAfter := false
+			startedAfter := time.Now()
+			if !rtRtPoll(30*time.Second, func() bool {
 				gNow, _, _ := rtSpeedLimitUsed(t, e, groupLimitID)
 				aNow, _, _ := rtSpeedLimitUsed(t, e, allLimitID)
-				return gNow > g0 && aNow > a0
+				if gNow > g0 && aNow > a0 {
+					return true
+				}
+				if !retriedAfter && time.Since(startedAfter) >= 11*time.Second {
+					retriedAfter = true
+					_, _, _ = rtSpeedFetchViaProxy(input.MainProxy, rtSpeedNodeURL(input), 128<<10, 10*time.Second)
+				}
+				return false
 			}) {
 				t.Fatal("обычный учёт клиента не восстановился после cleanup")
 			}

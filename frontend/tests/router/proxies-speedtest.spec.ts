@@ -35,6 +35,49 @@ let standPrepared = false;
 
 test.describe.configure({ mode: 'serial' });
 
+async function standNodeLink(core: string): Promise<string | null> {
+  if (core !== 'xray' && core !== 'mihomo') return null;
+  const file = `/opt/tmp/xcp-sp153/${core}.json`;
+  try {
+    const { stdout } = await run(
+      'sh',
+      [
+        '-c',
+        '. scripts/router/lib.sh && rt_load_targets && rt_ssh arm64 "$1"',
+        'sh',
+        `test -f '${file}' && test ! -L '${file}' && case "$(ls -ld '${file}')" in -rw-------\\ *) cat '${file}' ;; *) exit 1 ;; esac`
+      ],
+      { cwd: repo, env: { ...process.env, ROUTERS: 'arm64' }, timeout: T.page, maxBuffer: 8192 }
+    );
+    const fixture = JSON.parse(stdout) as {
+      links_file?: string;
+      link_line?: number;
+      node_format?: string;
+    };
+    const name = fixture.links_file ?? '';
+    const lineNo = Number(fixture.link_line ?? 0);
+    if (
+      !name ||
+      name === '..' ||
+      name.includes('/') ||
+      name.includes('\\') ||
+      !Number.isInteger(lineNo) ||
+      lineNo < 1 ||
+      fixture.node_format === 'clash_yaml'
+    ) {
+      return null;
+    }
+    const raw = readFileSync(
+      fileURLToPath(new URL(`../../../internal/nodes/testdata/links/${name}`, import.meta.url)),
+      'utf8'
+    );
+    const line = raw.split(/\r?\n/)[lineNo - 1]?.trim() ?? '';
+    return line || null;
+  } catch {
+    return null;
+  }
+}
+
 async function prepareSpeedStand(browser: Browser): Promise<void> {
   await withPanel(browser, async (page) => {
     await resetDraft(page);
@@ -54,32 +97,39 @@ async function prepareSpeedStand(browser: Browser): Promise<void> {
     stand.myBefore = await myEntryIds(page);
     standPrepared = true;
     const port = randomPort();
+    const realLink = await standNodeLink(RT.core);
     await addToDraft(
       page,
       [
-        nodeLink('vless_ws.txt', port, `${PREFIX}a`),
+        realLink ?? nodeLink('vless_ws.txt', port, `${PREFIX}a`),
         nodeLink('trojan_grpc.txt', port + 1, `${PREFIX}b`)
       ].join('\n')
     );
-    const saved = await api(page, 'POST', '/api/configlayer/routing/groups/save', {
-      revision: (await routingInfo(page)).revision,
-      group: {
-        id: '',
-        name: 'RT Скорость',
-        mode: 'manual',
-        sources: { all: false, ids: ['my'] },
-        include: [PREFIX],
-        exclude: [],
-        regex: false,
-        picks: [],
-        members: [],
-        reserve: ''
-      }
-    });
-    expect(saved.status, 'группа теста скорости').toBe(200);
-    const groupId = String((saved.data?.group as { id?: string } | undefined)?.id ?? '');
-    expect(groupId, 'идентификатор группы теста скорости').not.toBe('');
-    stand.groupIds = [groupId];
+    const afterAdd = await routingInfo(page);
+    const existingManual = afterAdd.groups.find((g) => g.mode === 'manual');
+    if (existingManual) {
+      stand.groupIds = [];
+    } else {
+      const saved = await api(page, 'POST', '/api/configlayer/routing/groups/save', {
+        revision: afterAdd.revision,
+        group: {
+          id: '',
+          name: 'RT Скорость',
+          mode: 'manual',
+          sources: { all: false, ids: ['my'] },
+          include: [],
+          exclude: [],
+          regex: false,
+          picks: [],
+          members: [],
+          reserve: ''
+        }
+      });
+      expect(saved.status, 'группа теста скорости').toBe(200);
+      const groupId = String((saved.data?.group as { id?: string } | undefined)?.id ?? '');
+      expect(groupId, 'идентификатор группы теста скорости').not.toBe('');
+      stand.groupIds = [groupId];
+    }
     await takeAndApply(page);
   });
 }
@@ -752,11 +802,21 @@ test(
     const previousDirect = initial.settings.direct_url;
     const previousNode = initial.settings.node_url ?? '';
     const groups = await proxyGroups(page);
-    const manual = groups.find(
-      (group) =>
-        group.mode === 'manual' &&
-        group.members.filter((member) => member.kind === 'node' && member.ref).length >= 2
+    const availNodes = (initial.catalog?.nodes ?? []).filter(
+      (node) => node.availability?.available === true
     );
+    const manual =
+      groups.find(
+        (group) =>
+          group.mode === 'manual' &&
+          group.members.filter((member) => member.kind === 'node' && member.ref).length >= 2 &&
+          availNodes.some((node) => (node.groups ?? []).includes(group.id))
+      ) ??
+      groups.find(
+        (group) =>
+          group.mode === 'manual' &&
+          group.members.filter((member) => member.kind === 'node' && member.ref).length >= 2
+      );
     if (!manual) throw new Error('На стенде нет ручной группы с двумя узлами.');
     const origCurrent = manual.current;
     let changedSelection = false;
