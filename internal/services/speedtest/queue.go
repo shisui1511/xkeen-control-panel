@@ -126,7 +126,11 @@ func nodeTarget(node CatalogNode, adapters map[string]Adapter, per uint64) queue
 		Ref: node.Ref, Fingerprint: node.Fingerprint, Generation: node.Availability.RouteGeneration,
 		Kernel: node.Availability.Kernel, Reason: node.Availability.Reason,
 	}
-	adapterReady := node.Availability.Available && target.Reason == "" && adapters != nil && adapters[target.Kernel] != nil
+	var adapter Adapter
+	if adapters != nil {
+		adapter = adapters[target.Kernel]
+	}
+	adapterReady := node.Availability.Available && target.Reason == "" && adapter != nil && adapter.Status().State == Approved
 	if adapterReady {
 		target.Eligible = true
 		target.ExpectedBytes = per

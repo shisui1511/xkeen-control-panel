@@ -93,6 +93,7 @@ type RouteEvidence struct {
 // Adapter проверяет и открывает защищённый путь одного ядра.
 // Реализацию передаёт сборка процесса, чтобы каталог не зависел от маршрутизации.
 type Adapter interface {
+	Status() AdapterStatus
 	Inspect(ctx context.Context, ref string) (RouteEvidence, Availability, error)
 	Open(ctx context.Context, ref string) (RouteLease, error)
 }

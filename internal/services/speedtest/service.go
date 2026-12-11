@@ -17,8 +17,10 @@ import (
 )
 
 const (
-	Direct     = "direct"
-	Unverified = "unverified"
+	Direct      = "direct"
+	Unverified  = "unverified"
+	Approved    = "approved"
+	Unavailable = "unavailable"
 )
 
 var (
@@ -59,7 +61,7 @@ type Settings struct {
 
 type AdapterStatus struct {
 	State  string `json:"state"`
-	Reason string `json:"reason"`
+	Reason string `json:"reason,omitempty"`
 }
 
 type Request struct {
@@ -150,17 +152,17 @@ type Deps struct {
 }
 
 type job struct {
-	batch       Batch
-	url         string
-	nodeURL     string
-	generation  string
-	class       routerprofile.Class
-	cancel      context.CancelCauseFunc
-	done        chan struct{}
-	targets     []queueTarget
-	baseBytes   uint64
-	partial     *Result
-	coreVersion map[string]string
+	batch        Batch
+	url          string
+	nodeURL      string
+	generation   string
+	class        routerprofile.Class
+	cancel       context.CancelCauseFunc
+	done         chan struct{}
+	targets      []queueTarget
+	baseBytes    uint64
+	partial      *Result
+	coreEvidence map[string]RouteEvidence
 }
 
 type Service struct {
@@ -247,12 +249,11 @@ func (s *Service) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := Snapshot{
-		Profile: profile, Heavy: s.d.Guard.Snapshot(), Settings: presentSettings(s.settings),
-		Catalog: catalog,
-		Adapters: map[string]AdapterStatus{
-			"xray":   {State: Unverified, Reason: ReasonAdapterUnverified},
-			"mihomo": {State: Unverified, Reason: ReasonAdapterUnverified},
-		},
+		Profile:       profile,
+		Heavy:         s.d.Guard.Snapshot(),
+		Settings:      presentSettings(s.settings),
+		Catalog:       catalog,
+		Adapters:      s.adapterStatuses(),
 		Results:       append([]Result{}, s.results...),
 		RecoveryError: s.recoveryError,
 	}
@@ -338,7 +339,7 @@ func (s *Service) Launch(req Request) (Start, error) {
 	case "":
 		return Start{}, ErrInvalidRequest
 	case ScopeNode:
-		return Start{}, s.refuseNode(req)
+		return s.launchNode(req)
 	case ScopeGroup, ScopeAll:
 		return s.launchQueue(req)
 	case Direct:
@@ -577,7 +578,7 @@ func (s *Service) prepareQueue(req Request, profile routerprofile.Profile, setti
 	}
 	if s.active != nil {
 		job := s.active
-		if job.batch.Scope == req.Scope && job.batch.Group == req.Group && job.url == settings.DirectURL && job.nodeURL == settings.NodeURL && job.generation == plan.Generation {
+		if sameQueueRequest(job, req, settings, plan.Generation) {
 			return Start{BatchID: job.batch.ID, Joined: true, Batch: cloneBatch(job.batch)}, nil, nil
 		}
 		return Start{}, nil, &BusyError{Operation: s.d.Guard.Snapshot()}
@@ -616,6 +617,16 @@ func (s *Service) prepareQueue(req Request, profile routerprofile.Profile, setti
 		if err != nil {
 			return Start{}, nil, err
 		}
+		if limits.Speed.Bytes != profile.Limits.Speed.Bytes {
+			var expected uint64
+			for i := range plan.Targets {
+				if plan.Targets[i].Eligible {
+					plan.Targets[i].ExpectedBytes = limits.Speed.Bytes
+					expected += limits.Speed.Bytes
+				}
+			}
+			plan.ExpectedBytes = expected
+		}
 	}
 	now := time.Now()
 	batch := Batch{
@@ -640,7 +651,7 @@ func (s *Service) prepareQueue(req Request, profile routerprofile.Profile, setti
 	j := &job{
 		url: settings.DirectURL, nodeURL: settings.NodeURL, generation: plan.Generation, class: profile.Class,
 		cancel: cancel, done: make(chan struct{}), targets: plan.Targets, batch: batch, partial: &partial,
-		coreVersion: map[string]string{},
+		coreEvidence: map[string]RouteEvidence{},
 	}
 	s.active = j
 	s.wg.Add(1)
@@ -740,13 +751,22 @@ func (s *Service) measureQueuedNode(ctx context.Context, j *job, index int, limi
 		return true
 	}
 	adapter := s.d.Adapters[target.Kernel]
-	if adapter == nil {
+	if adapter == nil || adapter.Status().State != Approved {
 		s.recordTerminal(j, index, target, "skipped", ReasonAdapterUnverified, 0)
 		return false
 	}
 	lease, err := adapter.Open(ctx, target.Ref)
 	if err != nil || lease == nil {
-		s.recordTerminal(j, index, target, "skipped", ReasonMeasurementPathMissing, 0)
+		reason := ReasonRouteUnverified
+		var unavail *UnavailableError
+		if errors.As(err, &unavail) && unavail.Reason != "" {
+			reason = unavail.Reason
+		}
+		if j.batch.Scope == ScopeNode {
+			s.recordTerminal(j, index, target, "interrupted", reason, 0)
+			return true
+		}
+		s.recordTerminal(j, index, target, "skipped", reason, 0)
 		return false
 	}
 	defer lease.Close()
@@ -759,6 +779,7 @@ func (s *Service) measureQueuedNode(ctx context.Context, j *job, index int, limi
 		}
 		if monitorErr == nil || !errors.Is(monitorErr, context.Canceled) {
 			cancel(errRouteChanged)
+			_ = lease.Close()
 		}
 	}()
 	quota := Unverified
@@ -766,8 +787,8 @@ func (s *Service) measureQueuedNode(ctx context.Context, j *job, index int, limi
 		quota = QuotaExcluded
 	}
 	result := Result{
-		Ref: target.Ref, Kernel: target.Kernel, KernelVersion: evidence.Version,
-		Fingerprint: target.Fingerprint, Generation: target.Generation, RouterClass: j.class,
+		Ref: target.Ref, Kernel: evidence.Kernel, KernelVersion: evidence.Version,
+		Fingerprint: target.Fingerprint, Generation: evidence.Generation, RouterClass: j.class,
 		Bypass: Unverified, QuotaAccounting: quota,
 	}
 	address := j.nodeURL
@@ -826,7 +847,11 @@ func (s *Service) recheckTarget(ctx context.Context, j *job, target queueTarget)
 	if err != nil {
 		return RouteEvidence{}, errRouteChanged
 	}
-	if queueGeneration(cat, Settings{DirectURL: j.url, NodeURL: j.nodeURL}, j.batch.Scope, j.batch.Group) != j.generation {
+	scopeKey := j.batch.Group
+	if j.batch.Scope == ScopeNode && len(j.targets) == 1 {
+		scopeKey = j.targets[0].Ref
+	}
+	if queueGeneration(cat, Settings{DirectURL: j.url, NodeURL: j.nodeURL}, j.batch.Scope, scopeKey) != j.generation {
 		return RouteEvidence{}, errRouteChanged
 	}
 	var node *CatalogNode
@@ -836,31 +861,32 @@ func (s *Service) recheckTarget(ctx context.Context, j *job, target queueTarget)
 			break
 		}
 	}
-	if node == nil || node.Fingerprint != target.Fingerprint || node.Availability.RouteGeneration != target.Generation || !node.Availability.Available {
+	if node == nil || node.Fingerprint != target.Fingerprint || node.Availability.RouteGeneration != target.Generation || !node.Availability.Available || node.Availability.Kernel != target.Kernel {
 		return RouteEvidence{}, errRouteChanged
 	}
 	adapter := s.d.Adapters[target.Kernel]
-	if adapter == nil {
+	if adapter == nil || adapter.Status().State != Approved {
 		return RouteEvidence{}, errRouteChanged
 	}
 	evidence, availability, err := adapter.Inspect(ctx, target.Ref)
-	if err != nil || !availability.Available {
+	if err != nil || !availability.Available || !evidence.QuotaExcluded {
 		return RouteEvidence{}, errRouteChanged
 	}
-	if (evidence.Fingerprint != "" && evidence.Fingerprint != target.Fingerprint) || (evidence.Generation != "" && evidence.Generation != target.Generation) || (evidence.Ref != "" && evidence.Ref != target.Ref) || (evidence.Kernel != "" && target.Kernel != "" && evidence.Kernel != target.Kernel) {
+	if evidence.PID <= 0 || evidence.StartTime == "" || evidence.Version == "" || evidence.Generation == "" || evidence.Route == "" || evidence.Attribution == "" {
 		return RouteEvidence{}, errRouteChanged
 	}
-	if evidence.Version != "" {
-		s.mu.Lock()
-		prev, ok := j.coreVersion[target.Ref]
-		if !ok {
-			j.coreVersion[target.Ref] = evidence.Version
-		} else if prev != evidence.Version {
-			s.mu.Unlock()
-			return RouteEvidence{}, errRouteChanged
-		}
+	if evidence.Fingerprint != target.Fingerprint || evidence.Generation != target.Generation || evidence.Ref != target.Ref || evidence.Kernel != target.Kernel {
+		return RouteEvidence{}, errRouteChanged
+	}
+	s.mu.Lock()
+	prev, ok := j.coreEvidence[target.Ref]
+	if !ok {
+		j.coreEvidence[target.Ref] = evidence
+	} else if prev.PID != evidence.PID || prev.StartTime != evidence.StartTime || prev.Version != evidence.Version || prev.Generation != evidence.Generation || prev.Route != evidence.Route || prev.Attribution != evidence.Attribution || prev.Kernel != evidence.Kernel || prev.Fingerprint != evidence.Fingerprint {
 		s.mu.Unlock()
+		return RouteEvidence{}, errRouteChanged
 	}
+	s.mu.Unlock()
 	return evidence, nil
 }
 
@@ -983,28 +1009,142 @@ func cloneBatch(batch Batch) Batch {
 	return batch
 }
 
-func (s *Service) refuseNode(req Request) error {
-	if req.Group != "" || !nodeRefRE.MatchString(req.Node) {
-		return ErrInvalidRequest
+func (s *Service) adapterStatuses() map[string]AdapterStatus {
+	out := map[string]AdapterStatus{
+		"xray":   {State: Unverified, Reason: ReasonAdapterUnverified},
+		"mihomo": {State: Unverified, Reason: ReasonAdapterUnverified},
 	}
+	for name, adapter := range s.d.Adapters {
+		if adapter == nil {
+			continue
+		}
+		st := adapter.Status()
+		if st.State == "" {
+			st.State = Unverified
+		}
+		if st.State != Approved && st.Reason == "" {
+			st.Reason = ReasonAdapterUnverified
+		}
+		out[name] = st
+	}
+	return out
+}
+
+func sameQueueRequest(job *job, req Request, settings Settings, generation string) bool {
+	if job.batch.Scope != req.Scope || job.batch.Group != req.Group || job.url != settings.DirectURL || job.nodeURL != settings.NodeURL {
+		return false
+	}
+	if req.Scope == ScopeNode {
+		if len(job.targets) != 1 || job.targets[0].Ref != req.Node {
+			return false
+		}
+	}
+	if generation != "" && job.generation != generation {
+		return false
+	}
+	return true
+}
+
+func (s *Service) launchNode(req Request) (Start, error) {
+	if req.Group != "" || !nodeRefRE.MatchString(req.Node) {
+		return Start{}, ErrInvalidRequest
+	}
+	s.mu.Lock()
+	if !s.started || s.ctx.Err() != nil {
+		s.mu.Unlock()
+		return Start{}, ErrStopped
+	}
+	if s.active != nil {
+		if sameQueueRequest(s.active, req, s.settings, "") {
+			start := Start{BatchID: s.active.batch.ID, Joined: true, Batch: cloneBatch(s.active.batch)}
+			s.mu.Unlock()
+			return start, nil
+		}
+		busy := s.d.Guard.Snapshot()
+		s.mu.Unlock()
+		return Start{}, &BusyError{Operation: busy}
+	}
+	if busy := s.d.Guard.Snapshot(); busy.Kind != "" {
+		s.mu.Unlock()
+		return Start{}, &BusyError{Operation: busy}
+	}
+	s.mu.Unlock()
 	if s.d.Catalog == nil {
-		return &UnavailableError{Reason: ReasonAdapterUnverified}
+		return Start{}, &UnavailableError{Reason: ReasonAdapterUnverified}
 	}
 	cat, err := s.catalog()
 	if err != nil {
-		return err
+		return Start{}, err
 	}
-	for _, n := range cat.Nodes {
-		if n.Ref != req.Node {
-			continue
+	var node *CatalogNode
+	for i := range cat.Nodes {
+		if cat.Nodes[i].Ref == req.Node {
+			node = &cat.Nodes[i]
+			break
 		}
-		reason := n.Availability.Reason
-		if n.Availability.Available || reason == "" {
+	}
+	if node == nil {
+		return Start{}, ErrUnknownRef
+	}
+	if !node.Availability.Available {
+		reason := node.Availability.Reason
+		if reason == "" {
 			reason = ReasonAdapterUnverified
 		}
-		return &UnavailableError{Reason: reason}
+		return Start{}, &UnavailableError{Reason: reason}
 	}
-	return ErrUnknownRef
+	var adapter Adapter
+	if s.d.Adapters != nil {
+		adapter = s.d.Adapters[node.Availability.Kernel]
+	}
+	if adapter == nil || adapter.Status().State != Approved {
+		return Start{}, &UnavailableError{Reason: ReasonAdapterUnverified}
+	}
+	inspectCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	evidence, avail, err := adapter.Inspect(inspectCtx, node.Ref)
+	cancel()
+	if err != nil {
+		return Start{}, &UnavailableError{Reason: ReasonRouteUnverified}
+	}
+	if !avail.Available || !evidence.QuotaExcluded || evidence.PID <= 0 || evidence.StartTime == "" || evidence.Version == "" || evidence.Generation == "" || evidence.Route == "" || evidence.Attribution == "" || evidence.Ref != node.Ref || evidence.Fingerprint != node.Fingerprint || evidence.Kernel != node.Availability.Kernel {
+		reason := avail.Reason
+		if reason == "" {
+			if !evidence.QuotaExcluded {
+				reason = ReasonQuotaUnverified
+			} else {
+				reason = ReasonRouteUnverified
+			}
+		}
+		return Start{}, &UnavailableError{Reason: reason}
+	}
+	profile := s.d.Profile()
+	s.mu.Lock()
+	settings := s.settings
+	target := nodeTarget(*node, s.d.Adapters, profile.Limits.Speed.Bytes)
+	target.Generation = evidence.Generation
+	if !target.Eligible {
+		s.mu.Unlock()
+		return Start{}, &UnavailableError{Reason: target.Reason}
+	}
+	plan := queuePlan{
+		Generation:    queueGeneration(cat, settings, ScopeNode, node.Ref),
+		Targets:       []queueTarget{target},
+		ExpectedBytes: target.ExpectedBytes,
+	}
+	start, run, err := s.prepareQueue(req, profile, settings, plan)
+	s.mu.Unlock()
+	if err != nil {
+		return start, err
+	}
+	if start.Joined {
+		return start, nil
+	}
+	s.publish()
+	if run != nil {
+		go run()
+	}
+	s.schedulePersist()
+	return start, nil
 }
 
 func presentSettings(settings Settings) Settings {

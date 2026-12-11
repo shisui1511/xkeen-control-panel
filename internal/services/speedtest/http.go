@@ -101,7 +101,10 @@ func publicAddresses(ctx context.Context, host string) ([]netip.Addr, error) {
 	return ips, nil
 }
 
-func dialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
+func dialPinnedPublic(ctx context.Context, network, addr string, underlying func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	if network != "tcp" && network != "tcp4" && network != "tcp6" {
+		return nil, ErrInvalidURL
+	}
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, ErrInvalidURL
@@ -110,9 +113,8 @@ func dialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	dialer := net.Dialer{Timeout: 1500 * time.Millisecond}
 	for _, ip := range ips {
-		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+		conn, dialErr := underlying(ctx, "tcp", net.JoinHostPort(ip.Unmap().String(), port))
 		if dialErr == nil {
 			return conn, nil
 		}
@@ -146,12 +148,18 @@ func measureDownload(parent context.Context, address string, limits routerprofil
 	defer cancel()
 	client := utils.SafeHTTPClient(0)
 	transport := client.Transport.(*http.Transport)
-	baseDial := dialPublic
+	baseDial := func(dialCtx context.Context, network, pinnedAddr string) (net.Conn, error) {
+		dialer := net.Dialer{Timeout: 1500 * time.Millisecond}
+		return dialer.DialContext(dialCtx, network, pinnedAddr)
+	}
 	if dial != nil {
 		baseDial = dial
 	}
+	// Единый защищённый транспорт: и прямой путь, и SOCKS-канал активного ядра
+	// всегда разрешают имя на роутере, проверяют все IP как публичные и передают
+	// в DialContext только закреплённый IP (Host и TLS ServerName остаются исходными).
 	transport.DialContext = func(dialCtx context.Context, network, addr string) (net.Conn, error) {
-		conn, err := baseDial(dialCtx, network, addr)
+		conn, err := dialPinnedPublic(dialCtx, network, addr, baseDial)
 		if err != nil {
 			return nil, err
 		}
@@ -179,7 +187,8 @@ func measureDownload(parent context.Context, address string, limits routerprofil
 	}()
 	resp, err := openDownload(ctx, client, address, before)
 	if err != nil {
-		if errors.Is(err, errRouteChanged) {
+		var unavailable *UnavailableError
+		if errors.Is(err, errRouteChanged) || errors.As(err, &unavailable) {
 			result.Status = "interrupted"
 			result.Reason = "interrupted"
 			return

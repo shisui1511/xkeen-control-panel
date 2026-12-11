@@ -18,11 +18,11 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
-// speedMihomoProduction — обычное применение не готовит измерительный слушатель,
-// пока отдельная проверка не подтвердит непрерывный контракт личности соединения.
-// Закрытый флаг испытания включает тот же генератор заранее. Публичного
-// переключателя нет. Пользовательский замер слушатель не создаёт и выбор группы
-// не переписывает.
+// speedMihomoProduction — отключено по итогам физического gate 153-22
+// (arm64, Mihomo 1.19.34: verdict=unavailable, approval=false, reason=adapter_unverified).
+// Обычное применение не готовит измерительный слушатель. Закрытый флаг испытания
+// включает тот же генератор только для стендового gate. Публичного переключателя нет.
+// Пользовательский замер слушатель не создаёт и выбор группы не переписывает.
 const speedMihomoProduction = false
 
 const (
@@ -136,9 +136,21 @@ func (s *Service) clearSpeedMihomoJob() {
 	}
 }
 
-func (s *Service) mihomoSpeedAdapter() speedtest.Adapter { return mihomoSpeedAdapter{s: s} }
+// MihomoSpeedAdapter возвращает безопасный закрытый адаптер Mihomo для сборки
+// процесса. После отрицательного gate 153-22 (adapter_unverified) он всегда
+// остаётся unavailable и не открывает измерительную передачу.
+func (s *Service) MihomoSpeedAdapter() speedtest.Adapter { return mihomoSpeedAdapter{s: s} }
+
+func (s *Service) mihomoSpeedAdapter() speedtest.Adapter { return s.MihomoSpeedAdapter() }
 
 type mihomoSpeedAdapter struct{ s *Service }
+
+func (a mihomoSpeedAdapter) Status() speedtest.AdapterStatus {
+	return speedtest.AdapterStatus{
+		State:  speedtest.Unavailable,
+		Reason: speedtest.ReasonAdapterUnverified,
+	}
+}
 
 func (a mihomoSpeedAdapter) Inspect(ctx context.Context, ref string) (speedtest.RouteEvidence, speedtest.Availability, error) {
 	proof, err := a.s.assessSpeedMihomo(ctx, ref)
@@ -147,7 +159,7 @@ func (a mihomoSpeedAdapter) Inspect(ctx context.Context, ref string) (speedtest.
 	}
 	return proof.Evidence, speedtest.Availability{
 		Available:       false,
-		Reason:          proof.Reason,
+		Reason:          publicSpeedReason(proof.Reason),
 		Kernel:          configlayer.KernelMihomo,
 		RouteGeneration: proof.Evidence.Generation,
 	}, nil
@@ -176,7 +188,7 @@ func (a mihomoSpeedAdapter) Open(ctx context.Context, ref string) (speedtest.Rou
 	if reason == "" {
 		reason = speedtest.ReasonAdapterUnverified
 	}
-	return nil, &speedtest.UnavailableError{Reason: reason}
+	return nil, &speedtest.UnavailableError{Reason: publicSpeedReason(reason)}
 }
 
 func (s *Service) syncSpeedMihomo(groups []Group, catalog []sources.CatalogNode, live map[string]string, listenerNames []string) speedMihomoEmit {
@@ -306,6 +318,9 @@ func resolveSpeedMihomo(groups []Group, catalog []sources.CatalogNode, live map[
 func (s *Service) assessSpeedMihomo(ctx context.Context, ref string) (speedMihomoProof, error) {
 	ev := speedtest.RouteEvidence{Kernel: configlayer.KernelMihomo, Attribution: "unproven"}
 	if !s.speedMihomoAllowed() {
+		if !speedMihomoLifetimeProven() {
+			return speedMihomoProof{Evidence: ev, Reason: speedtest.ReasonAdapterUnverified}, nil
+		}
 		return speedMihomoProof{Evidence: ev, Reason: speedtest.ReasonMeasurementPathMissing}, nil
 	}
 	version := ""

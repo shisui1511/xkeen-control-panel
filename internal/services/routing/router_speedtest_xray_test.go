@@ -193,8 +193,9 @@ func (g *rtxspGate) routeQuota(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
-	if av.Available {
-		t.Fatalf("каталоговая доступность включена до подтверждения версии")
+	wantAvail := speedXrayPolicyCompatible(g.version, g.e.svc.d.GOARCH)
+	if av.Available != wantAvail {
+		t.Fatalf("каталоговая доступность=%v не совпала с политикой допуска=%v", av.Available, wantAvail)
 	}
 	if !ev.QuotaExcluded || ev.PID != g.pid || ev.StartTime == "" || ev.Ref != g.ref || ev.Route != speedXrayOutboundTag {
 		g.failClosed(t, "inspect_incomplete")

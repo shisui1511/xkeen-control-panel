@@ -25,10 +25,16 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/xrayapi"
 )
 
-// speedXrayProduction — обычное применение не готовит измерительный путь,
-// пока отдельная проверка не подтвердит версию и форму ядра. Закрытый флаг
-// испытания включает тот же генератор заранее. Публичного переключателя нет.
-const speedXrayProduction = false
+// speedXrayProduction — выпуск подготовленного пути разрешён по итогам
+// физического gate 153-21 (arm64, Xray 26.11.9, форма manual_node).
+// При обычном Apply выпуск идёт только при совпадении узкой политики версии
+// и архитектуры; для неподтверждённой версии или mipsle путь не создаётся.
+// Публичного переключателя или чтения локальных отчётов нет.
+const (
+	speedXrayProduction      = true
+	speedXrayVerifiedVersion = "26.11.9"
+	speedXrayVerifiedArch    = "arm64"
+)
 
 const (
 	speedXrayTagPrefix   = "xcp-spd-"
@@ -105,6 +111,55 @@ type speedXrayProof struct {
 	Start    string
 }
 
+// speedXrayPolicyCompatible фиксирует узкую политику допуска по gate 153-21:
+// подтверждена только версия Xray 26.11.9 на arm64. Другие версии, pre-release
+// и другие архитектуры (включая mipsle) остаются adapter_unverified.
+func speedXrayPolicyCompatible(version, goarch string) bool {
+	return goarch == speedXrayVerifiedArch && speedXrayVersionToken(version) == speedXrayVerifiedVersion
+}
+
+func speedXrayVersionToken(raw string) string {
+	line := strings.TrimSpace(raw)
+	if nl := strings.IndexByte(line, '\n'); nl >= 0 {
+		line = strings.TrimSpace(line[:nl])
+	}
+	if line == "" {
+		return ""
+	}
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return ""
+	}
+	tok := fields[0]
+	if strings.EqualFold(tok, "xray") && len(fields) >= 2 {
+		tok = fields[1]
+	}
+	tok = strings.TrimPrefix(tok, "v")
+	tok = strings.TrimPrefix(tok, "V")
+	return tok
+}
+
+func publicSpeedReason(reason string) string {
+	switch reason {
+	case speedtest.ReasonKernelStopped,
+		speedtest.ReasonNotActiveRoute,
+		speedtest.ReasonRouteUnverified,
+		speedtest.ReasonQuotaUnverified,
+		speedtest.ReasonAdapterUnverified,
+		speedtest.ReasonMeasurementPathMissing,
+		speedtest.ReasonUnsupported,
+		speedtest.ReasonNeedXray,
+		speedtest.ReasonNeedMihomo:
+		return reason
+	case reasonSpeedVersion, reasonMihomoVersion:
+		return speedtest.ReasonAdapterUnverified
+	case reasonSpeedState, reasonMihomoState:
+		return speedtest.ReasonMeasurementPathMissing
+	default:
+		return speedtest.ReasonRouteUnverified
+	}
+}
+
 // speedXrayAllowed сообщает, можно ли готовить путь этим процессом.
 func (s *Service) speedXrayAllowed() bool {
 	return speedXrayProduction || s.speedXrayFixture.Load()
@@ -113,24 +168,42 @@ func (s *Service) speedXrayAllowed() bool {
 // enableSpeedXrayFixture включает подготовку только для физического gate.
 func (s *Service) enableSpeedXrayFixture() { s.speedXrayFixture.Store(true) }
 
-// xraySpeedAdapter — адаптер Xray. Сборка процесса его пока не регистрирует:
-// до подтверждения версии строка каталога остаётся недоступной.
-func (s *Service) xraySpeedAdapter() speedtest.Adapter { return xraySpeedAdapter{s: s} }
+// XraySpeedAdapter возвращает адаптер Xray для сборки процесса. Доступность
+// открывается только для подтверждённых версии, архитектуры и живого маршрута.
+func (s *Service) XraySpeedAdapter() speedtest.Adapter { return xraySpeedAdapter{s: s} }
+
+func (s *Service) xraySpeedAdapter() speedtest.Adapter { return s.XraySpeedAdapter() }
 
 type xraySpeedAdapter struct{ s *Service }
+
+func (a xraySpeedAdapter) Status() speedtest.AdapterStatus {
+	version := ""
+	if a.s.d.KernelVersion != nil {
+		version = strings.TrimSpace(a.s.d.KernelVersion(configlayer.KernelXray))
+	}
+	if speedXrayProduction && speedXrayPolicyCompatible(version, a.s.d.GOARCH) {
+		return speedtest.AdapterStatus{State: speedtest.Approved}
+	}
+	return speedtest.AdapterStatus{State: speedtest.Unverified, Reason: speedtest.ReasonAdapterUnverified}
+}
 
 func (a xraySpeedAdapter) Inspect(ctx context.Context, ref string) (speedtest.RouteEvidence, speedtest.Availability, error) {
 	proof, err := a.s.assessSpeedXray(ctx, ref)
 	if err != nil {
 		return speedtest.RouteEvidence{}, speedtest.Availability{}, err
 	}
-	reason := proof.Reason
-	if proof.Proven {
-		// Путь доказан для gate, но пользователю ещё не отдаётся.
-		reason = speedtest.ReasonAdapterUnverified
+	compatible := speedXrayPolicyCompatible(proof.Evidence.Version, a.s.d.GOARCH)
+	available := proof.Proven && proof.Evidence.QuotaExcluded && compatible
+	reason := ""
+	if !available {
+		if proof.Proven && !compatible {
+			reason = speedtest.ReasonAdapterUnverified
+		} else {
+			reason = publicSpeedReason(proof.Reason)
+		}
 	}
 	return proof.Evidence, speedtest.Availability{
-		Available:       false,
+		Available:       available,
 		Reason:          reason,
 		Kernel:          configlayer.KernelXray,
 		RouteGeneration: proof.Evidence.Generation,
@@ -142,10 +215,19 @@ func (a xraySpeedAdapter) Open(ctx context.Context, ref string) (speedtest.Route
 	if err != nil {
 		return nil, err
 	}
-	if !proof.Proven {
-		return nil, &speedtest.UnavailableError{Reason: proof.Reason}
+	compatible := speedXrayPolicyCompatible(proof.Evidence.Version, a.s.d.GOARCH)
+	if !proof.Proven || !proof.Evidence.QuotaExcluded || (!a.s.speedXrayFixture.Load() && !compatible) {
+		reason := publicSpeedReason(proof.Reason)
+		if proof.Proven && !compatible {
+			reason = speedtest.ReasonAdapterUnverified
+		}
+		return nil, &speedtest.UnavailableError{Reason: reason}
 	}
-	return &xraySpeedLease{s: a.s, state: proof.State, pid: proof.PID, start: proof.Start, ref: proof.State.Ref, fingerprint: proof.State.Fingerprint, generation: proof.State.Generation}, nil
+	return &xraySpeedLease{
+		s: a.s, state: proof.State, pid: proof.PID, start: proof.Start,
+		version: proof.Evidence.Version, ref: proof.State.Ref,
+		fingerprint: proof.State.Fingerprint, generation: proof.State.Generation,
+	}, nil
 }
 
 type xraySpeedLease struct {
@@ -153,6 +235,7 @@ type xraySpeedLease struct {
 	state       speedXrayState
 	pid         int
 	start       string
+	version     string
 	ref         string
 	fingerprint string
 	generation  string
@@ -253,15 +336,22 @@ func (l *xraySpeedLease) check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !proof.Proven || proof.PID != l.pid || proof.Start != l.start || proof.State.Generation != l.generation || proof.State.Ref != l.ref || proof.State.Fingerprint != l.fingerprint {
-		reason := proof.Reason
-		if reason == "" || proof.Proven {
+	compatible := l.s.speedXrayFixture.Load() || speedXrayPolicyCompatible(proof.Evidence.Version, l.s.d.GOARCH)
+	if !proof.Proven || !proof.Evidence.QuotaExcluded || !compatible ||
+		proof.PID != l.pid || proof.Start != l.start ||
+		proof.Evidence.Version != l.version ||
+		proof.State.Generation != l.generation ||
+		proof.State.Ref != l.ref ||
+		proof.State.Fingerprint != l.fingerprint ||
+		proof.State.Selection != l.state.Selection {
+		reason := publicSpeedReason(proof.Reason)
+		if proof.Proven {
 			reason = speedtest.ReasonRouteUnverified
+			if !compatible {
+				reason = speedtest.ReasonAdapterUnverified
+			}
 		}
 		return &speedtest.UnavailableError{Reason: reason}
-	}
-	if err := l.s.speedXrayCounters(ctx); err != nil {
-		return &speedtest.UnavailableError{Reason: reasonSpeedAPI}
 	}
 	return nil
 }
@@ -286,6 +376,15 @@ func (c *speedXrayConn) Close() error {
 func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, live map[string]string) speedXrayEmit {
 	s.speedMu.Lock()
 	defer s.speedMu.Unlock()
+	version := ""
+	if s.d.KernelVersion != nil {
+		version = strings.TrimSpace(s.d.KernelVersion(configlayer.KernelXray))
+	}
+	if !s.speedXrayFixture.Load() && !speedXrayPolicyCompatible(version, s.d.GOARCH) {
+		s.dropSpeedStateLocked()
+		s.speedRefusal = speedtest.ReasonAdapterUnverified
+		return speedXrayEmit{}
+	}
 	cand, reason := resolveSpeedXray(groups, catalog, live)
 	if reason != "" {
 		s.dropSpeedStateLocked()
@@ -505,9 +604,51 @@ func (s *Service) assessSpeedXray(ctx context.Context, ref string) (speedXrayPro
 	if !s.speedXrayAllowed() {
 		return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonMeasurementPathMissing}, nil
 	}
+	if s.d.KernelState != nil {
+		active := s.d.KernelState()
+		if !kernelProcessUp(active, configlayer.KernelXray) {
+			return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonKernelStopped}, nil
+		}
+		if active.Conflict || active.Kernel != configlayer.KernelXray {
+			return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonRouteUnverified}, nil
+		}
+	}
+	rawVersion := ""
+	if s.d.KernelVersion != nil {
+		rawVersion = strings.TrimSpace(s.d.KernelVersion(configlayer.KernelXray))
+	}
+	if rawVersion == "" {
+		return speedXrayProof{Evidence: ev, Reason: reasonSpeedVersion}, nil
+	}
+	if tok := speedXrayVersionToken(rawVersion); tok != "" {
+		ev.Version = tok
+	} else {
+		ev.Version = rawVersion
+	}
+	if !s.speedXrayFixture.Load() && !speedXrayPolicyCompatible(rawVersion, s.d.GOARCH) {
+		return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonAdapterUnverified}, nil
+	}
 	view, err := s.d.Layer.ReadState()
 	if err != nil {
 		return speedXrayProof{}, err
+	}
+	if !configlayer.DesiredRouting(view.Applied).ManagedFor(configlayer.KernelXray) || !view.Routing.XrayTaken || !s.d.Installed().Xray {
+		return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonRouteUnverified}, nil
+	}
+	groups, err := parseGroups(view.Applied[GroupsSection])
+	if err != nil {
+		return speedXrayProof{}, err
+	}
+	cat, err := s.d.Sources.Catalog(appliedInput(view), s.d.Installed())
+	if err != nil {
+		return speedXrayProof{}, err
+	}
+	cand, candReason := resolveSpeedXray(groups.Items, cat.Xray, liveSelection(view.Live))
+	if candReason != "" {
+		return speedXrayProof{Evidence: ev, Reason: candReason}, nil
+	}
+	if ref != cand.Ref {
+		return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonNotActiveRoute}, nil
 	}
 	saved, loadErr := s.readSpeedXrayState()
 	if loadErr != nil || saved.Owner != s.speedOwnerToken() || saved.Port <= 0 || saved.OutboundTag == "" {
@@ -520,26 +661,8 @@ func (s *Service) assessSpeedXray(ctx context.Context, ref string) (speedXrayPro
 	ev.Generation = saved.Generation
 	ev.Ref = saved.Ref
 	ev.Fingerprint = saved.Fingerprint
-	if ref != saved.Ref {
-		return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonNotActiveRoute, State: saved}, nil
-	}
-	if !configlayer.DesiredRouting(view.Applied).ManagedFor(configlayer.KernelXray) || !s.d.Installed().Xray {
-		return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonRouteUnverified, State: saved}, nil
-	}
-	groups, err := parseGroups(view.Applied[GroupsSection])
-	if err != nil {
-		return speedXrayProof{}, err
-	}
-	cat, err := s.d.Sources.Catalog(appliedInput(view), s.d.Installed())
-	if err != nil {
-		return speedXrayProof{}, err
-	}
-	cand, reason := resolveSpeedXray(groups.Items, cat.Xray, liveSelection(view.Live))
-	if reason != "" || cand.Ref != saved.Ref || cand.Fingerprint != saved.Fingerprint || cand.Selection != saved.Selection || cand.GroupID != saved.GroupID || cand.Canonical != saved.Canonical {
-		if reason == "" {
-			reason = speedtest.ReasonRouteUnverified
-		}
-		return speedXrayProof{Evidence: ev, Reason: reason, State: saved}, nil
+	if saved.Ref != cand.Ref || saved.Fingerprint != cand.Fingerprint || saved.Selection != cand.Selection || saved.GroupID != cand.GroupID || saved.Canonical != cand.Canonical {
+		return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonMeasurementPathMissing, State: saved}, nil
 	}
 	bind := speedXrayBindOf(saved.Port)
 	if bind.Other > 0 {
@@ -554,14 +677,6 @@ func (s *Service) assessSpeedXray(ctx context.Context, ref string) (speedXrayPro
 	}
 	ev.PID = pid
 	ev.StartTime = start
-	version := ""
-	if s.d.KernelVersion != nil {
-		version = strings.TrimSpace(s.d.KernelVersion(configlayer.KernelXray))
-	}
-	if version == "" {
-		return speedXrayProof{Evidence: ev, Reason: reasonSpeedVersion, State: saved}, nil
-	}
-	ev.Version = version
 	targets, err := s.TrafficTargets()
 	if err != nil || speedXrayTargetsContain(targets, saved.OutboundTag) || speedXrayTargetsContain(targets, saved.InboundTag) {
 		return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonQuotaUnverified, State: saved}, nil

@@ -1,9 +1,11 @@
 package routing
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/services"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
@@ -61,7 +63,7 @@ func (s *Service) SpeedCatalog() (speedtest.Catalog, error) {
 		out.Nodes = append(out.Nodes, speedtest.CatalogNode{
 			Ref: n.Ref, SourceID: n.SourceID, SourceName: n.SourceName, Display: n.Display,
 			Protocol: n.Protocol, Fingerprint: proxyping.Fingerprint(n.Node), Groups: groupsOf,
-			Availability: speedAvailability(n, selected[n.Ref], generation, installed, active, st),
+			Availability: s.speedAvailability(n, selected[n.Ref], generation, installed, active, st),
 		})
 	}
 	return out, nil
@@ -150,7 +152,7 @@ func speedGeneration(st configlayer.StateView, active services.ActiveKernelState
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func speedAvailability(n sources.SpeedNode, selected bool, generation string, installed configlayer.InstalledKernels, active services.ActiveKernelState, st configlayer.StateView) speedtest.Availability {
+func (s *Service) speedAvailability(n sources.SpeedNode, selected bool, generation string, installed configlayer.InstalledKernels, active services.ActiveKernelState, st configlayer.StateView) speedtest.Availability {
 	if !n.XrayOK && !n.MihomoOK {
 		return speedtest.Availability{Reason: speedtest.ReasonUnsupported}
 	}
@@ -180,22 +182,33 @@ func speedAvailability(n sources.SpeedNode, selected bool, generation string, in
 		base.Reason = speedtest.ReasonNotActiveRoute
 		return base
 	}
-	// Подготовленного отдельного пути ещё нет. Квоты и адаптер тоже не подтверждены,
-	// но первой закрытой проверкой остаётся отсутствие самого пути.
-	pathReady := false
-	quotaExcluded := false
-	adapterApproved := false
-	switch {
-	case !pathReady:
-		base.Reason = speedtest.ReasonMeasurementPathMissing
-	case !quotaExcluded:
-		base.Reason = speedtest.ReasonQuotaUnverified
-	case !adapterApproved:
-		base.Reason = speedtest.ReasonAdapterUnverified
+	var adapter speedtest.Adapter
+	switch kernel {
+	case configlayer.KernelXray:
+		adapter = s.XraySpeedAdapter()
+	case configlayer.KernelMihomo:
+		adapter = s.MihomoSpeedAdapter()
 	default:
 		base.Reason = speedtest.ReasonAdapterUnverified
+		return base
 	}
-	return base
+	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+	defer cancel()
+	_, avail, err := adapter.Inspect(ctx, n.Ref)
+	if err != nil {
+		base.Reason = speedtest.ReasonRouteUnverified
+		return base
+	}
+	if avail.Kernel == "" {
+		avail.Kernel = kernel
+	}
+	if avail.RouteGeneration == "" {
+		avail.RouteGeneration = generation
+	}
+	if !avail.Available && avail.Reason == "" {
+		avail.Reason = speedtest.ReasonRouteUnverified
+	}
+	return avail
 }
 
 func chooseSpeedKernel(n sources.SpeedNode, installed configlayer.InstalledKernels, active services.ActiveKernelState) (string, bool) {
