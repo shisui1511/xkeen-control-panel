@@ -2108,7 +2108,16 @@ func rtSpeedActiveFailuresRecovery(t *testing.T, core string) {
 		case <-ev2:
 		case <-time.After(5 * time.Second):
 		}
+		afterCancel := rtSpeedWaitTimeout(t, e, job.BatchID, 20*time.Second)
+		if afterCancel.Heavy.Kind != "" || afterCancel.Batch == nil || (afterCancel.Batch.State != "cancelled" && afterCancel.Batch.State != "completed") {
+			t.Fatalf("после отмены direct при закрытом адаптере не освобождён допуск: %+v", afterCancel.Batch)
+		}
 		rtSpeedSet(t, e, input.DirectURL)
+		reBase := rtSpeedStart(t, e)
+		reDone := rtSpeedWaitTimeout(t, e, reBase.BatchID, 30*time.Second)
+		if reDone.Batch == nil || reDone.Batch.State != "completed" {
+			t.Fatalf("восстановление direct результата после отмены при закрытом адаптере: %+v", reDone.Batch)
+		}
 		if env.activeRef != "" {
 			rtSpeedVerifyDeniedNode(t, e, env.activeRef, env.activeNode.Availability.Reason)
 		}
