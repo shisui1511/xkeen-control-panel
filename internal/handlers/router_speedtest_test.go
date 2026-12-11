@@ -1477,8 +1477,9 @@ func rtSpeedPrepareActivePath(t *testing.T, e *rtSrc, core string, input rtSpeed
 	}
 
 	// Проверяем, не готов ли уже живой маршрут в текущем процессе панели.
+	wantFP := rtSpeedTryFingerprint(t, input)
 	for _, n := range snap.Catalog.Nodes {
-		if n.Availability.Available {
+		if n.Availability.Available && (wantFP == "" || n.Fingerprint == wantFP) {
 			env.activeRef = n.Ref
 			env.activeNode = n
 			if g, cur, other, ok := findGroup(n.Ref); ok {
@@ -1493,7 +1494,6 @@ func rtSpeedPrepareActivePath(t *testing.T, e *rtSrc, core string, input rtSpeed
 	if env.activeRef == "" {
 		// Готовим живой ручной путь штатным Select + Apply (после перезапуска/деплоя
 		// у нового процесса панели свой токен владельца speed-xray.json).
-		wantFP := rtSpeedTryFingerprint(t, input)
 		var pickedGroup rtSpeedProxyGroup
 		var targetMember, targetRef, otherMember string
 		for _, g := range groups {
@@ -1766,7 +1766,7 @@ func rtSpeedActiveProductPath(t *testing.T, core string) {
 	directStart := rtSpeedStart(t, e)
 	directDone := rtSpeedWaitTimeout(t, e, directStart.BatchID, 30*time.Second)
 	if directDone.Batch == nil || directDone.Batch.State != "completed" {
-		t.Fatalf("обязательный direct замер не завершился: %+v", directDone.Batch)
+		t.Fatalf("обязательный direct замер не завершился: batch=%+v results=%+v", directDone.Batch, directDone.Results)
 	}
 	directRes, ok := rtSpeedFindResult(directDone.Results, speedtest.Direct)
 	if !ok || directRes.Status != "ok" || directRes.Bytes == 0 || directRes.Bytes > directStart.Batch.ExpectedBytes ||
