@@ -371,17 +371,37 @@ func (c *speedXrayConn) Close() error {
 	return err
 }
 
+// speedXrayCanMint разрешает выпуск нового speed-xray.json только при штатных
+// триггерах применения Xray (или прямом вызове генератора в фикстуре gate).
+// Предпросмотр, стартовая сверка, Select и проходы, ограниченные другим ядром
+// (например, TriggerLimitTail / TriggerDatRefresh для Mihomo), не выпускают путь.
+func speedXrayCanMint(in configlayer.Input) bool {
+	if in.Preview {
+		return false
+	}
+	if in.Kernel != "" && in.Kernel != configlayer.KernelXray {
+		return false
+	}
+	switch in.Trigger {
+	case "", configlayer.TriggerUser, configlayer.TriggerRebuild, configlayer.TriggerKernelInstalled, configlayer.TriggerSourceRefresh:
+		return true
+	default:
+		return false
+	}
+}
+
 // syncSpeedXray готовит или переиспользует путь под текущий вход генератора.
 // Несовместимый маршрут не меняет остальные файлы: возвращается пустой набор.
-// Предпросмотр (in.Preview) и стартовая сверка (TriggerStartup) не выпускают
-// новый путь и не меняют speed-xray.json: если на диске уже лежит прежний
-// слушатель, его параметры переиспользуются без diff, чтобы перезапуск панели
-// не перезапускал рабочее ядро Xray и не открывал путь до следующего Apply.
+// Вне разрешённых триггеров применения Xray (предпросмотр, стартовая сверка,
+// фоновые проходы Mihomo) speed-xray.json не создаётся и не удаляется: если на
+// диске уже лежит прежний слушатель, его параметры переиспользуются без diff,
+// чтобы перезапуск панели не перезапускал ядро Xray и не открывал путь до Apply.
 func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, live map[string]string, in configlayer.Input) speedXrayEmit {
 	s.speedMu.Lock()
 	defer s.speedMu.Unlock()
-	readOnly := in.Preview || in.Trigger == configlayer.TriggerStartup
-	selectOnly := in.Trigger == configlayer.TriggerSelect
+	canMint := speedXrayCanMint(in)
+	selectOnly := !in.Preview && in.Trigger == configlayer.TriggerSelect && (in.Kernel == "" || in.Kernel == configlayer.KernelXray)
+	readOnly := !canMint && !selectOnly
 	version := ""
 	if s.d.KernelVersion != nil {
 		version = strings.TrimSpace(s.d.KernelVersion(configlayer.KernelXray))

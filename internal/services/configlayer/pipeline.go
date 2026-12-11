@@ -842,6 +842,7 @@ func (p *Pipeline) buildPlan(snap State, req *ApplyRequest, installed InstalledK
 		Mode:     req.Source,
 		Routing:  routingFacts(p.d.Roots, snap.Routing),
 		Trigger:  req.Trigger,
+		Kernel:   req.Kernel,
 		Preview:  req.Preview,
 	}
 	var (
