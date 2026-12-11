@@ -2167,10 +2167,18 @@ func rtSpeedActiveFailuresRecovery(t *testing.T, core string) {
 	}
 	if env.allowed {
 		// Новый процесс панели имеет новый токен владельца — прежний подготовленный путь
-		// обязан закрыться (measurement_path_missing) до следующего штатного Apply.
-		if n, ok := rtSpeedFindCatalogNode(reopened, env.activeRef); !ok || n.Availability.Available || n.Availability.Reason != speedtest.ReasonMeasurementPathMissing {
+		// обязан оставаться закрытым; после прогрева кэша статуса ядра причина — measurement_path_missing.
+		if n, ok := rtSpeedFindCatalogNode(reopened, env.activeRef); !ok || n.Availability.Available {
 			t.Fatalf("после перезапуска панели старый путь остался открыт: %+v", n.Availability)
 		}
+		routertest.WaitCond(t, 15*time.Second, "причина measurement_path_missing после прогрева статуса ядра", func() bool {
+			s := rtSpeedSnapshot(t, e.p)
+			n, ok := rtSpeedFindCatalogNode(s, env.activeRef)
+			if !ok || n.Availability.Available {
+				t.Fatalf("после перезапуска панели старый путь открылся без Apply: %+v", n.Availability)
+			}
+			return n.Availability.Reason == speedtest.ReasonMeasurementPathMissing
+		})
 		rtSpeedVerifyDeniedNode(t, e, env.activeRef, speedtest.ReasonMeasurementPathMissing)
 	} else {
 		rtSpeedCheckRegistry(t, reopened, core)
@@ -2315,9 +2323,17 @@ func rtSpeedActiveRestart(t *testing.T) {
 		t.Fatal("перезапуск панели во время узлового замера затронул рабочее ядро или выбор")
 	}
 	// После перезапуска старый подготовленный путь не принимается без нового штатного Apply.
-	if n, ok := rtSpeedFindCatalogNode(restored, env.activeRef); !ok || n.Availability.Available || n.Availability.Reason != speedtest.ReasonMeasurementPathMissing {
+	if n, ok := rtSpeedFindCatalogNode(restored, env.activeRef); !ok || n.Availability.Available {
 		t.Fatalf("старый путь остался доступен после перезапуска панели: %+v", n.Availability)
 	}
+	routertest.WaitCond(t, 15*time.Second, "причина measurement_path_missing после прогрева статуса ядра", func() bool {
+		s := rtSpeedSnapshot(t, e.p)
+		n, ok := rtSpeedFindCatalogNode(s, env.activeRef)
+		if !ok || n.Availability.Available {
+			t.Fatalf("старый путь открылся после перезапуска панели без Apply: %+v", n.Availability)
+		}
+		return n.Availability.Reason == speedtest.ReasonMeasurementPathMissing
+	})
 	rtSpeedVerifyDeniedNode(t, e, env.activeRef, speedtest.ReasonMeasurementPathMissing)
 	nextDirect := rtSpeedStart(t, e)
 	if st := rtSpeedWaitTimeout(t, e, nextDirect.BatchID, 30*time.Second).Batch.State; st != "completed" {
