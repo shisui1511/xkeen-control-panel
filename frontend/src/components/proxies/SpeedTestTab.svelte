@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { t, tp } from '../../i18n';
-  import { showConfirm } from '../../stores';
+  import { activeKernelName, kernelKnown, showConfirm } from '../../stores';
   import type { SvelteMap } from 'svelte/reactivity';
   import type { RuntimeClock, RuntimeGroup } from '../../lib/configProxies';
   import { agoParts } from '../../lib/nodesView';
@@ -81,6 +81,17 @@
   const scopeRunning = $derived(running && !!batch && batch.scope !== 'direct');
   const unavailable = $derived(
     kernelStopped ? 'kernel_stopped' : noSocket ? 'route_unverified' : 'adapter_unverified'
+  );
+  const activeAdapter = $derived(
+    $activeKernelName ? snapshot?.adapters[$activeKernelName] : undefined
+  );
+  const activeUnverified = $derived(
+    activeAdapter
+      ? activeAdapter.reason === 'adapter_unverified'
+      : $kernelKnown &&
+          Object.values(snapshot?.adapters ?? {}).some(
+            (adapter) => adapter.reason === 'adapter_unverified'
+          )
   );
   const joined = $derived(running && !!batch && joinedId === batch.id);
 
@@ -587,7 +598,7 @@
       />
     {/if}
   </div>
-  {#if kernelStopped || noSocket || Object.values(snapshot.adapters).some((adapter) => adapter.reason === 'adapter_unverified')}
+  {#if kernelStopped || noSocket || activeUnverified}
     <p class="muted" data-testid="speed-nodes-unverified">{$t(`speed.reason.${unavailable}`)}</p>
   {/if}
 {:else if $speedReadError}

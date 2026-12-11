@@ -265,6 +265,32 @@ async function snapshot(page: Page) {
   };
 }
 
+async function expectUnverifiedBanner(
+  page: Page,
+  snap?: Awaited<ReturnType<typeof snapshot>>
+): Promise<boolean> {
+  const current = snap ?? (await snapshot(page));
+  const view = await api(page, 'GET', '/api/configlayer/proxies');
+  const state = String(view.data?.state ?? '');
+  if (state === 'stopped' || (state === 'user_profile' && view.data?.no_socket === true)) {
+    return true;
+  }
+  const caps = await api(page, 'GET', '/api/capabilities');
+  const activeKernel =
+    caps.status === 200
+      ? !caps.data?.kernel_conflict &&
+        (caps.data?.active_kernel === 'xray' || caps.data?.active_kernel === 'mihomo')
+        ? String(caps.data.active_kernel)
+        : ''
+      : RT.core;
+  const activeAdapter = activeKernel ? current.adapters?.[activeKernel] : undefined;
+  return activeAdapter
+    ? activeAdapter.reason === 'adapter_unverified'
+    : Object.values(current.adapters ?? {}).some(
+        (adapter) => adapter.reason === 'adapter_unverified'
+      );
+}
+
 async function setAddress(page: Page, address: string) {
   const response = page.waitForResponse(
     (res) => res.url().endsWith(SPEED + '/settings') && res.request().method() === 'PUT'
@@ -338,7 +364,11 @@ test(
       await expect(input).toHaveValue('');
       expect(await setAddress(page, 'invalid')).toBe(400);
       await expect(input).toHaveAttribute('aria-invalid', 'true');
-      await expect(page.getByTestId('speed-nodes-unverified')).toBeVisible();
+      if (await expectUnverifiedBanner(page)) {
+        await expect(page.getByTestId('speed-nodes-unverified')).toBeVisible();
+      } else {
+        await expect(page.getByTestId('speed-nodes-unverified')).toHaveCount(0);
+      }
       const denied = await api(page, 'POST', SPEED + '/start', {
         scope: 'node',
         node: 'my/00000000',
@@ -573,8 +603,10 @@ test('speed-limits-note: честный расход на вкладке и в �
     await expect(page.getByTestId('speed-rank-direct')).toContainText(quotaUnknown);
   }
   const adapters = Object.values(snap.adapters ?? {});
-  if (adapters.some((adapter) => adapter.reason === 'adapter_unverified')) {
+  if (await expectUnverifiedBanner(page, snap)) {
     await expect(page.getByTestId('speed-nodes-unverified')).toBeVisible();
+  } else {
+    await expect(page.getByTestId('speed-nodes-unverified')).toHaveCount(0);
   }
   await expect(page.getByTestId('speed-direct')).toBeVisible();
   if (adapters.length === 0 || adapters.some((adapter) => adapter.state !== 'verified')) {
