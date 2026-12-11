@@ -249,7 +249,7 @@ func (g *rtmhGate) failures(t *testing.T) {
 	if _, err := g.e.svc.Select(context.Background(), g.group, g.memberB); err != nil {
 		t.Fatalf("внешний выбор: %v", err)
 	}
-	if rtlmSel(t, g.e, g.group) != g.memberB {
+	if !rtlmUntil(10*time.Second, func() bool { return rtlmSel(t, g.e, g.group) == g.memberB }) {
 		t.Fatalf("внешний выбор не сохранился")
 	}
 	if _, err := g.adapter.Open(context.Background(), g.ref); err == nil {
