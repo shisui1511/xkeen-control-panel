@@ -19,6 +19,7 @@ import {
   withPanel
 } from './lib/nodes-api';
 import {
+  applyAndWait,
   myEntryIds,
   restoreRouting,
   routingInfo,
@@ -144,7 +145,10 @@ async function addresses(core: string) {
       cancel_url?: string;
     };
     const direct = fixture.direct_url || fixture.download_url;
-    if (direct && fixture.cancel_url) return { direct, cancel: fixture.cancel_url };
+    const download = fixture.download_url || direct;
+    if (direct && download && fixture.cancel_url) {
+      return { direct, download, cancel: fixture.cancel_url };
+    }
   } catch {
     throw new Error('Не удалось прочитать закрытые входы замера на стенде.');
   }
@@ -161,12 +165,53 @@ async function snapshot(page: Page) {
   expect(res.status, 'снимок теста скорости').toBe(200);
   return res.data as {
     settings: { direct_url: string; node_url?: string };
-    profile: { class: string };
-    batch: { id: string; state: string; actual_bytes: number; expected_bytes?: number } | null;
+    profile: { class: string; limits?: { speed?: { bytes?: number } } };
+    batch: {
+      id: string;
+      state: string;
+      scope?: string;
+      actual_bytes: number;
+      expected_bytes?: number;
+      rows?: {
+        ref?: string;
+        status?: string;
+        reason?: string;
+        bytes?: number;
+        kernel?: string;
+        quota_accounting?: string;
+      }[];
+    } | null;
     heavy?: { kind?: string; id?: string };
     adapters?: Record<string, { state?: string; reason?: string }>;
-    results?: { ref?: string; quota_accounting?: string; bypass?: string; bytes?: number }[];
-    catalog?: { nodes?: { display?: string }[] };
+    results?: {
+      ref?: string;
+      kernel?: string;
+      kernel_version?: string;
+      status?: string;
+      reason?: string;
+      quota_accounting?: string;
+      bypass?: string;
+      bytes?: number;
+      mbps?: number | null;
+      latency_ms?: number | null;
+      cpu_peak_pct?: number | null;
+      stale?: boolean;
+      generation?: string;
+    }[];
+    catalog?: {
+      nodes?: {
+        ref?: string;
+        display?: string;
+        groups?: string[];
+        fingerprint?: string;
+        availability?: {
+          available?: boolean;
+          reason?: string;
+          kernel?: string;
+          route_generation?: string;
+        };
+      }[];
+    };
   };
 }
 
@@ -660,6 +705,395 @@ async function speedBatch(page: Page): Promise<{ id: string; state: string } | n
   if (!batch?.id || !batch.state) return null;
   return { id: batch.id, state: batch.state };
 }
+
+async function confirmIfWeak(page: Page, profileClass: string) {
+  if (profileClass === 'weak' || profileClass === 'minimal') {
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: /Запустить всё равно|Run anyway/ })
+      .click();
+  }
+}
+
+async function selectMemberSafe(page: Page, groupId: string, member: string) {
+  await expect
+    .poll(
+      async () => {
+        const res = await api(page, 'POST', '/api/configlayer/routing/select', {
+          group: groupId,
+          member
+        });
+        if (res.status === 200) return 'ok';
+        if (
+          res.status === 409 &&
+          ['select_busy', 'apply_busy', 'kernel_restarting', 'kernel_op_in_progress'].includes(
+            String(res.code ?? '')
+          )
+        ) {
+          return 'busy';
+        }
+        return `${res.status}:${res.code ?? ''}`;
+      },
+      { message: 'переключение узла группы', timeout: T.save, intervals: [1000] }
+    )
+    .toBe('ok');
+}
+
+test(
+  'speed-active-core: продуктовый путь узла, отказ адаптера, очередь и выбор',
+  { tag: CORE_TAG },
+  async ({ page }) => {
+    test.setTimeout(T.save * 8);
+    const guard = attachConsoleGuard(page);
+    const core = RT.core;
+    const urls = await addresses(core);
+    await openSpeed(page);
+    const initial = await snapshot(page);
+    const previousDirect = initial.settings.direct_url;
+    const previousNode = initial.settings.node_url ?? '';
+    const groups = await proxyGroups(page);
+    const manual = groups.find(
+      (group) =>
+        group.mode === 'manual' &&
+        group.members.filter((member) => member.kind === 'node' && member.ref).length >= 2
+    );
+    if (!manual) throw new Error('На стенде нет ручной группы с двумя узлами.');
+    const origCurrent = manual.current;
+    let changedSelection = false;
+
+    const adapter = initial.adapters?.[core];
+    expect(adapter, `статус адаптера ${core}`).toBeTruthy();
+    if (core === 'mihomo') {
+      expect(adapter?.state, 'mihomo должен быть unavailable').toBe('unavailable');
+      expect(adapter?.reason, 'причина закрытия mihomo').toBe('adapter_unverified');
+    }
+    const approved = adapter?.state === 'approved';
+
+    try {
+      // 1. Обязательный direct замер выполняется независимо от состояния адаптеров.
+      expect(
+        (await api(page, 'PUT', SPEED + '/settings', { direct_url: urls.direct })).status
+      ).toBe(200);
+      await openSpeed(page);
+      await startDirect(page);
+      await expect(page.getByTestId('speed-status')).toHaveAttribute('data-state', 'completed', {
+        timeout: T.save
+      });
+      const directRow = page.getByTestId('speed-rank-direct');
+      await expect(directRow).toBeVisible();
+      await expect(directRow).not.toHaveAttribute('data-rank');
+      await expect(directRow).toContainText(say('speed.direct.maybe_proxied'));
+      await expect(directRow).toContainText(say('speed.direct.quota_unknown'));
+      await expect(page.getByTestId('speed-direct-cpu')).not.toHaveText('');
+      const afterDirect = await snapshot(page);
+      const directRes = (afterDirect.results ?? []).find((row) => row.ref === 'direct');
+      expect(directRes?.status).toBe('ok');
+      expect(directRes?.bytes ?? 0).toBeGreaterThan(0);
+      expect(directRes?.bypass).toBe('unverified');
+      expect(directRes?.quota_accounting).toBe('unverified');
+
+      // 2. Ветка запрещённого/закрытого адаптера (например, Mihomo).
+      if (!approved) {
+        await page.getByTestId('speed-source').selectOption(manual.id);
+        await expect(page.getByTestId('speed-nodes-unverified')).toBeVisible();
+        await expect(page.getByTestId('speed-none-eligible')).toBeVisible();
+        await expect(page.getByTestId('speed-scope-run')).toHaveCount(0);
+        const rows = page.locator('[data-testid="speed-row"]');
+        const rowCount = await rows.count();
+        expect(rowCount).toBeGreaterThan(0);
+        for (let i = 0; i < rowCount; i += 1) {
+          await expect(rows.nth(i)).toHaveAttribute('data-unavailable', 'true');
+          await expect(rows.nth(i).locator('.speed-reason')).not.toHaveText('');
+        }
+        // Клик по замеру узла в UI обязан получить 409 без скачивания узла и без подмены на direct.
+        const resultsBeforeDenied = (await snapshot(page)).results?.length ?? 0;
+        const startRespPromise = page.waitForResponse(
+          (res) => res.url().endsWith(SPEED + '/start') && res.request().method() === 'POST',
+          { timeout: T.page }
+        );
+        await rows.first().locator('[data-speed-measure]').click();
+        const startResp = await startRespPromise;
+        expect(startResp.status()).toBe(409);
+        await expect(page.getByTestId('speed-start-error')).toBeVisible({ timeout: T.page });
+        const afterDenied = await snapshot(page);
+        expect(afterDenied.results?.length ?? 0).toBe(resultsBeforeDenied);
+        expect(afterDenied.batch?.scope).not.toBe('node');
+        await expect(page.locator('[data-rank]')).toHaveCount(0);
+        await expect(directRow).toBeVisible();
+        // Очередь группы при закрытом адаптере: direct проходит, все узлы skipped с причиной.
+        const qStart = await api(page, 'POST', SPEED + '/start', {
+          scope: 'group',
+          group: manual.id,
+          confirmed: true
+        });
+        expect([200, 202]).toContain(qStart.status);
+        await expect
+          .poll(async () => (await snapshot(page)).batch?.state ?? '', { timeout: T.save })
+          .not.toBe('running');
+        const qSnap = await snapshot(page);
+        expect(qSnap.batch?.scope).toBe('group');
+        const qRows = qSnap.batch?.rows ?? [];
+        const qDirect = qRows.find((row) => row.ref === 'direct');
+        const qNodes = qRows.filter((row) => row.ref && row.ref !== 'direct');
+        expect(qDirect?.status).toBe('ok');
+        expect(qDirect?.quota_accounting).toBe('unverified');
+        expect(qNodes.length).toBeGreaterThan(0);
+        expect(
+          qNodes.every(
+            (row) =>
+              row.status === 'skipped' &&
+              row.reason === adapter?.reason &&
+              (row.bytes ?? 0) === 0 &&
+              row.quota_accounting !== 'excluded'
+          )
+        ).toBe(true);
+        await expect(page.getByTestId('speed-skipped')).toBeVisible({ timeout: T.page });
+        test.info().annotations.push({
+          type: 'limitation',
+          description: `adapter-unavailable (${core}/${adapter?.reason ?? 'unknown'}): положительный узловой замер не поддержан и не зачтён`
+        });
+        await guard.assertClean();
+        return;
+      }
+
+      // 3. Ветка подтверждённого адаптера (Xray 26.11.9 arm64, manual_node).
+      // После рестарта панели в предыдущем проходе готовим путь штатным Select + Apply.
+      let readySnap = await snapshot(page);
+      let activeNode = (readySnap.catalog?.nodes ?? []).find(
+        (node) => node.availability?.available === true && (node.groups ?? []).includes(manual.id)
+      );
+      if (!activeNode) {
+        const manualNodes = manual.members.filter((member) => member.kind === 'node' && member.ref);
+        const curNode = manualNodes.find((member) => member.member === manual.current);
+        const target = curNode ?? manualNodes[0];
+        if (!target?.ref) throw new Error('В ручной группе нет узла для подготовки active-core.');
+        if (manual.current !== target.member) {
+          await selectMemberSafe(page, manual.id, target.member);
+          changedSelection = true;
+        }
+        await waitApplyIdle(page, 'перед штатной подготовкой active-core пути');
+        await applyAndWait(page);
+        await expect
+          .poll(
+            async () => {
+              readySnap = await snapshot(page);
+              return (readySnap.catalog?.nodes ?? []).some(
+                (node) =>
+                  node.ref === target.ref &&
+                  node.availability?.available === true &&
+                  (node.groups ?? []).includes(manual.id)
+              );
+            },
+            { timeout: T.save * 2, intervals: [1000] }
+          )
+          .toBe(true);
+        activeNode = (readySnap.catalog?.nodes ?? []).find((node) => node.ref === target.ref);
+      }
+      if (!activeNode?.ref)
+        throw new Error('Подтверждённый узел active-core не найден в каталоге.');
+      const activeRef = activeNode.ref;
+
+      expect(
+        (await api(page, 'PUT', SPEED + '/settings', { node_url: urls.download })).status
+      ).toBe(200);
+      await openSpeed(page);
+      await page.getByTestId('speed-source').selectOption(manual.id);
+      const activeRow = page.locator(`[data-speed-row="${activeRef}"]`);
+      await expect(activeRow).toBeVisible({ timeout: T.page });
+      await expect(activeRow).not.toHaveAttribute('data-unavailable', 'true');
+
+      // Неактивный узел вне живого маршрута обязан отказывать 409 и не превращаться в direct.
+      const inactiveNode = (readySnap.catalog?.nodes ?? []).find(
+        (node) =>
+          node.ref &&
+          node.ref !== activeRef &&
+          (node.groups ?? []).includes(manual.id) &&
+          node.availability?.available !== true
+      );
+      if (inactiveNode?.ref) {
+        const inactiveRow = page.locator(`[data-speed-row="${inactiveNode.ref}"]`);
+        await expect(inactiveRow).toHaveAttribute('data-unavailable', 'true');
+        await expect(inactiveRow.locator('.speed-reason')).not.toHaveText('');
+        const deniedPromise = page.waitForResponse(
+          (res) => res.url().endsWith(SPEED + '/start') && res.request().method() === 'POST',
+          { timeout: T.page }
+        );
+        await inactiveRow.locator('[data-speed-measure]').click();
+        expect((await deniedPromise).status()).toBe(409);
+        await expect(page.getByTestId('speed-start-error')).toBeVisible({ timeout: T.page });
+        const afterInactive = await snapshot(page);
+        expect(afterInactive.batch?.scope).not.toBe('node');
+      }
+
+      // Штатный UI-запуск текущего подтверждённого узла.
+      const profileClass = (await snapshot(page)).profile.class;
+      await activeRow.locator('[data-speed-measure]').click();
+      await confirmIfWeak(page, profileClass);
+      await expect(page.getByTestId('speed-status')).toHaveAttribute('data-state', 'completed', {
+        timeout: T.save * 2
+      });
+      const measuredSnap = await snapshot(page);
+      expect(measuredSnap.batch?.scope).toBe('node');
+      expect(measuredSnap.batch?.actual_bytes ?? 0).toBeGreaterThan(0);
+      const measuredNode = (measuredSnap.results ?? []).find((row) => row.ref === activeRef);
+      expect(measuredNode?.status).toBe('ok');
+      expect(measuredNode?.kernel).toBe(core);
+      expect((measuredNode?.kernel_version ?? '').trim()).not.toBe('');
+      expect(measuredNode?.bytes ?? 0).toBeGreaterThan(0);
+      expect(measuredNode?.mbps ?? 0).toBeGreaterThan(0);
+      expect(measuredNode?.latency_ms ?? 0).toBeGreaterThan(0);
+      expect(measuredNode?.cpu_peak_pct).not.toBeNull();
+      expect(measuredNode?.quota_accounting).toBe('excluded');
+      await expect(activeRow).toHaveAttribute('data-rank', '1');
+      await expect(activeRow).toHaveAttribute('data-kernel', core);
+      await expect(activeRow.locator('.speed-version')).not.toHaveText('');
+      await expect(activeRow.locator('.speed-mbps')).not.toHaveText('—');
+      await expect(activeRow.locator('.speed-ms')).not.toHaveText('—');
+      await expect(activeRow.locator('.speed-cpu')).not.toHaveText('—');
+      await expect(directRow).not.toHaveAttribute('data-rank');
+
+      // Единственная последовательная очередь группы через UI: active ok, остальные skipped.
+      await expect(page.getByTestId('speed-scope-run')).toBeVisible();
+      await page.getByTestId('speed-scope-run').click();
+      await confirmIfWeak(page, profileClass);
+      await expect(page.getByTestId('speed-status')).toHaveAttribute('data-state', 'completed', {
+        timeout: T.save * 2
+      });
+      const groupSnap = await snapshot(page);
+      expect(groupSnap.batch?.scope).toBe('group');
+      const gRows = groupSnap.batch?.rows ?? [];
+      expect(gRows.find((row) => row.ref === 'direct')?.status).toBe('ok');
+      const gActive = gRows.find((row) => row.ref === activeRef);
+      expect(gActive?.status).toBe('ok');
+      expect(gActive?.quota_accounting).toBe('excluded');
+      const gOthers = gRows.filter(
+        (row) => row.ref && row.ref !== 'direct' && row.ref !== activeRef
+      );
+      expect(gOthers.length).toBeGreaterThan(0);
+      expect(
+        gOthers.every(
+          (row) =>
+            row.status === 'skipped' &&
+            (row.bytes ?? 0) === 0 &&
+            (row.reason ?? '') !== '' &&
+            row.quota_accounting !== 'excluded'
+        )
+      ).toBe(true);
+      await expect(page.getByTestId('speed-skipped')).toBeVisible({ timeout: T.page });
+
+      // Cancel + reopen + фактические байты.
+      expect((await api(page, 'PUT', SPEED + '/settings', { node_url: urls.cancel })).status).toBe(
+        200
+      );
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(page.getByTestId('speed-direct')).toBeVisible({ timeout: T.page });
+      await page.getByTestId('speed-source').selectOption(manual.id);
+      await activeRow.locator('[data-speed-measure]').click();
+      await confirmIfWeak(page, profileClass);
+      const cancelBtn = page.getByTestId('speed-cancel');
+      if (await cancelBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
+        await cancelBtn.click();
+      }
+      await expect
+        .poll(async () => (await snapshot(page)).batch?.state ?? '', { timeout: T.save * 2 })
+        .not.toBe('running');
+      const afterCancelState = (await snapshot(page)).batch?.state ?? '';
+      expect(['cancelled', 'completed']).toContain(afterCancelState);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(page.getByTestId('speed-status')).toHaveAttribute(
+        'data-state',
+        afterCancelState,
+        { timeout: T.page }
+      );
+      await expect(page.getByTestId('speed-direct-result')).toBeVisible();
+
+      // Возвращаем быстрый node_url и фиксируем свежий результат перед ручным onSelect.
+      expect(
+        (await api(page, 'PUT', SPEED + '/settings', { node_url: urls.download })).status
+      ).toBe(200);
+      await page.getByTestId('speed-source').selectOption(manual.id);
+      await activeRow.locator('[data-speed-measure]').click();
+      await confirmIfWeak(page, profileClass);
+      await expect(page.getByTestId('speed-status')).toHaveAttribute('data-state', 'completed', {
+        timeout: T.save * 2
+      });
+      await expect(activeRow).toHaveAttribute('data-rank', '1');
+
+      // Ручной onSelect со штатным учётом квот/расписания: не запускает второй замер,
+      // не перезапускает ядро и при смене узла помечает прошлый результат stale.
+      const liveManual = (await proxyGroups(page)).find((group) => group.id === manual.id);
+      const otherMember = liveManual?.members.find(
+        (member) => member.kind === 'node' && member.ref && member.ref !== activeRef
+      );
+      if (liveManual && otherMember?.ref) {
+        const beforePid = await servicePid(page);
+        const beforeBatchId = (await snapshot(page)).batch?.id ?? '';
+        const activateBtn = page.locator(`[data-speed-activate][data-node="${otherMember.ref}"]`);
+        await expect(activateBtn).toBeVisible({ timeout: T.page });
+        const holdKind = liveManual.hold?.kind ?? '';
+        const held = holdKind === 'quota';
+        const scheduled = holdKind === 'schedule' || holdKind === 'override';
+        if (held) await expect(activateBtn).toHaveAttribute('aria-disabled', 'true');
+        const selectWait = scheduled
+          ? page
+              .waitForResponse(
+                (res) =>
+                  res.url().includes('/api/configlayer/routing/select') &&
+                  res.request().method() === 'POST',
+                { timeout: T.save }
+              )
+              .catch(() => null)
+          : null;
+        await activateBtn.click();
+        let moved = false;
+        if (scheduled) {
+          const posted = await selectWait;
+          if (posted) expect([200, 409]).toContain(posted.status());
+          const nextCurrent =
+            (await proxyGroups(page)).find((group) => group.id === manual.id)?.current ?? '';
+          moved = nextCurrent === otherMember.member;
+        } else if (!held) {
+          await expect
+            .poll(
+              async () =>
+                (await proxyGroups(page)).find((group) => group.id === manual.id)?.current,
+              { timeout: T.save }
+            )
+            .toBe(otherMember.member);
+          moved = true;
+        }
+        if (moved) changedSelection = true;
+        expect(await servicePid(page), 'PID ядра после ручного выбора').toBe(beforePid);
+        const afterSelect = await snapshot(page);
+        expect(afterSelect.batch?.id ?? '', 'ручной выбор не запускает второй замер').toBe(
+          beforeBatchId
+        );
+        expect(afterSelect.batch?.state).not.toBe('running');
+        if (moved) {
+          const staleNode = (afterSelect.results ?? []).find((row) => row.ref === activeRef);
+          expect(staleNode?.stale).toBe(true);
+          await expect(activeRow).toContainText(say('speed.stale'));
+        }
+      }
+      await guard.assertClean();
+    } finally {
+      try {
+        const cur = await snapshot(page);
+        if (cur.batch?.state === 'running') {
+          await api(page, 'POST', SPEED + '/cancel', { batch_id: cur.batch.id });
+        }
+        if (changedSelection && origCurrent) {
+          await selectMemberSafe(page, manual.id, origCurrent);
+        }
+      } finally {
+        await api(page, 'PUT', SPEED + '/settings', {
+          direct_url: previousDirect,
+          node_url: previousNode
+        });
+      }
+    }
+  }
+);
 
 test(
   'speed-selection: переход из плитки не выбирает узел и не запускает замер',
