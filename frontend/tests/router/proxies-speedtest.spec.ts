@@ -830,22 +830,45 @@ test(
     const approved = adapter?.state === 'approved';
 
     try {
+      const launchAndComplete = async (trigger: () => Promise<void>, profileClass?: string) => {
+        const startResp = page.waitForResponse(
+          (res) => res.url().endsWith(SPEED + '/start') && res.request().method() === 'POST',
+          { timeout: T.page }
+        );
+        await trigger();
+        if (profileClass) await confirmIfWeak(page, profileClass);
+        const started = await startResp;
+        expect([200, 202]).toContain(started.status());
+        const body = (await started.json()) as { data?: { batch_id?: string } };
+        const startedId = String(body.data?.batch_id ?? '');
+        expect(startedId, 'batch_id запущенного замера').not.toBe('');
+        await expect
+          .poll(
+            async () => {
+              const s = await snapshot(page);
+              return s.batch?.id === startedId ? (s.batch?.state ?? '') : '';
+            },
+            { timeout: T.save * 2, intervals: [500] }
+          )
+          .toBe('completed');
+        await expect(page.getByTestId('speed-status')).toHaveAttribute('data-state', 'completed', {
+          timeout: T.page
+        });
+        return snapshot(page);
+      };
+
       // 1. Обязательный direct замер выполняется независимо от состояния адаптеров.
       expect(
         (await api(page, 'PUT', SPEED + '/settings', { direct_url: urls.direct })).status
       ).toBe(200);
       await openSpeed(page);
-      await startDirect(page);
-      await expect(page.getByTestId('speed-status')).toHaveAttribute('data-state', 'completed', {
-        timeout: T.save
-      });
+      const afterDirect = await launchAndComplete(() => startDirect(page));
       const directRow = page.getByTestId('speed-rank-direct');
       await expect(directRow).toBeVisible();
       await expect(directRow).not.toHaveAttribute('data-rank');
       await expect(directRow).toContainText(say('speed.direct.maybe_proxied'));
       await expect(directRow).toContainText(say('speed.direct.quota_unknown'));
       await expect(page.getByTestId('speed-direct-cpu')).not.toHaveText('');
-      const afterDirect = await snapshot(page);
       const directRes = (afterDirect.results ?? []).find((row) => row.ref === 'direct');
       expect(directRes?.status).toBe('ok');
       expect(directRes?.bytes ?? 0).toBeGreaterThan(0);
@@ -997,12 +1020,10 @@ test(
 
       // Штатный UI-запуск текущего подтверждённого узла.
       const profileClass = (await snapshot(page)).profile.class;
-      await activeRow.locator('[data-speed-measure]').click();
-      await confirmIfWeak(page, profileClass);
-      await expect(page.getByTestId('speed-status')).toHaveAttribute('data-state', 'completed', {
-        timeout: T.save * 2
-      });
-      const measuredSnap = await snapshot(page);
+      const measuredSnap = await launchAndComplete(
+        () => activeRow.locator('[data-speed-measure]').click(),
+        profileClass
+      );
       expect(measuredSnap.batch?.scope).toBe('node');
       expect(measuredSnap.batch?.actual_bytes ?? 0).toBeGreaterThan(0);
       const measuredNode = (measuredSnap.results ?? []).find((row) => row.ref === activeRef);
@@ -1024,12 +1045,10 @@ test(
 
       // Единственная последовательная очередь группы через UI: active ok, остальные skipped.
       await expect(page.getByTestId('speed-scope-run')).toBeVisible();
-      await page.getByTestId('speed-scope-run').click();
-      await confirmIfWeak(page, profileClass);
-      await expect(page.getByTestId('speed-status')).toHaveAttribute('data-state', 'completed', {
-        timeout: T.save * 2
-      });
-      const groupSnap = await snapshot(page);
+      const groupSnap = await launchAndComplete(
+        () => page.getByTestId('speed-scope-run').click(),
+        profileClass
+      );
       expect(groupSnap.batch?.scope).toBe('group');
       const gRows = groupSnap.batch?.rows ?? [];
       expect(gRows.find((row) => row.ref === 'direct')?.status).toBe('ok');
@@ -1058,14 +1077,30 @@ test(
       await page.reload({ waitUntil: 'domcontentloaded' });
       await expect(page.getByTestId('speed-direct')).toBeVisible({ timeout: T.page });
       await page.getByTestId('speed-source').selectOption(manual.id);
+      const cancelStartResp = page.waitForResponse(
+        (res) => res.url().endsWith(SPEED + '/start') && res.request().method() === 'POST',
+        { timeout: T.page }
+      );
       await activeRow.locator('[data-speed-measure]').click();
       await confirmIfWeak(page, profileClass);
+      const cancelStarted = await cancelStartResp;
+      expect([200, 202]).toContain(cancelStarted.status());
+      const cancelId = String(
+        ((await cancelStarted.json()) as { data?: { batch_id?: string } }).data?.batch_id ?? ''
+      );
+      expect(cancelId, 'batch_id отменяемого замера').not.toBe('');
       const cancelBtn = page.getByTestId('speed-cancel');
       if (await cancelBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
         await cancelBtn.click();
       }
       await expect
-        .poll(async () => (await snapshot(page)).batch?.state ?? '', { timeout: T.save * 2 })
+        .poll(
+          async () => {
+            const s = await snapshot(page);
+            return s.batch?.id === cancelId ? (s.batch?.state ?? '') : 'running';
+          },
+          { timeout: T.save * 2, intervals: [500] }
+        )
         .not.toBe('running');
       const afterCancelState = (await snapshot(page)).batch?.state ?? '';
       expect(['cancelled', 'completed']).toContain(afterCancelState);
@@ -1082,11 +1117,10 @@ test(
         (await api(page, 'PUT', SPEED + '/settings', { node_url: urls.download })).status
       ).toBe(200);
       await page.getByTestId('speed-source').selectOption(manual.id);
-      await activeRow.locator('[data-speed-measure]').click();
-      await confirmIfWeak(page, profileClass);
-      await expect(page.getByTestId('speed-status')).toHaveAttribute('data-state', 'completed', {
-        timeout: T.save * 2
-      });
+      await launchAndComplete(
+        () => activeRow.locator('[data-speed-measure]').click(),
+        profileClass
+      );
       await expect(activeRow).toHaveAttribute('data-rank', '1');
 
       // Ручной onSelect со штатным учётом квот/расписания: не запускает второй замер,
