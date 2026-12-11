@@ -753,6 +753,7 @@
         "go:TestRouterRoutingProviderTargeted",
         "go:TestRouterHeavyAdmission",
         "go:TestRouterSpeedtestAPI",
+        "go:TestRouterSpeedtestActiveCoreAPI",
         "go:TestRouterSpeedtestPanelRestart",
         "go:TestRouterRoutingSelectLive",
         "go:TestRouterRoutingSelectScale",

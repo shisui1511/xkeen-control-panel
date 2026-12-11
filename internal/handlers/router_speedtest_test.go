@@ -12,8 +12,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,11 +26,16 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/proxy"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/config"
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
+	"github.com/shisui1511/xkeen-control-panel/internal/services"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/proxyping"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routerprofile"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/speedtest"
+	"github.com/shisui1511/xkeen-control-panel/internal/xrayapi"
 )
 
 const rtSpeedPath = "/api/configlayer/proxies/speedtest"
@@ -117,8 +125,13 @@ func rtSpeedStart(t *testing.T, e *rtSrc) speedtest.Start {
 
 func rtSpeedWait(t *testing.T, e *rtSrc, id string) speedtest.Snapshot {
 	t.Helper()
+	return rtSpeedWaitTimeout(t, e, id, 10*time.Second)
+}
+
+func rtSpeedWaitTimeout(t *testing.T, e *rtSrc, id string, limit time.Duration) speedtest.Snapshot {
+	t.Helper()
 	var got speedtest.Snapshot
-	routertest.WaitCond(t, 10*time.Second, "завершение замера", func() bool {
+	routertest.WaitCond(t, limit, "завершение замера", func() bool {
 		got = rtSpeedSnapshot(t, e.p)
 		return got.Batch != nil && got.Batch.ID == id && got.Batch.State != "running"
 	})
@@ -992,4 +1005,1104 @@ func rtSpeedVerifyAllowedNodeResult(t *testing.T, res speedtest.Result, core, re
 	if res.QuotaAccounting != speedtest.QuotaExcluded {
 		t.Fatalf("исключение из квот узла %s: %q != %q", ref, res.QuotaAccounting, speedtest.QuotaExcluded)
 	}
+}
+
+type rtSpeedProxyMember struct {
+	Kind   string `json:"kind"`
+	Member string `json:"member"`
+	Ref    string `json:"ref"`
+}
+
+type rtSpeedProxyGroup struct {
+	ID      string               `json:"id"`
+	Mode    string               `json:"mode"`
+	Current string               `json:"current"`
+	Members []rtSpeedProxyMember `json:"members"`
+}
+
+type rtSpeedActiveEnv struct {
+	core          string
+	allowed       bool
+	adapter       speedtest.AdapterStatus
+	snap          speedtest.Snapshot
+	groupID       string
+	activeRef     string
+	activeNode    speedtest.CatalogNode
+	inactiveRef   string
+	inactiveAvail speedtest.Availability
+	currentMember string
+	otherMember   string
+}
+
+func rtSpeedProxyGroups(t *testing.T, e *rtSrc) (string, []rtSpeedProxyGroup) {
+	t.Helper()
+	res := e.call(http.MethodGet, "/api/configlayer/proxies", nil)
+	if res.Status != http.StatusOK {
+		t.Fatalf("вид прокси: %d %s", res.Status, res.Code)
+	}
+	var view struct {
+		State  string              `json:"state"`
+		Groups []rtSpeedProxyGroup `json:"groups"`
+	}
+	if json.Unmarshal(res.Data, &view) != nil {
+		t.Fatal("не читается вид прокси")
+	}
+	return view.State, view.Groups
+}
+
+func rtSpeedSetNodeURL(t *testing.T, e *rtSrc, address string) {
+	t.Helper()
+	res := e.call(http.MethodPut, rtSpeedPath+"/settings", map[string]string{"node_url": address})
+	if res.Status != http.StatusOK {
+		t.Fatalf("настройка node_url: %d %s", res.Status, res.Code)
+	}
+}
+
+func rtSpeedRestoreSettings(t *testing.T, e *rtSrc, before speedtest.Settings) {
+	t.Helper()
+	nodeURL := before.NodeURL
+	if nodeURL == speedtest.DefaultNodeURL {
+		nodeURL = ""
+	}
+	res := e.call(http.MethodPut, rtSpeedPath+"/settings", map[string]string{
+		"direct_url": before.DirectURL,
+		"node_url":   nodeURL,
+	})
+	if res.Status != http.StatusOK {
+		t.Errorf("восстановление настроек замера: %d %s", res.Status, res.Code)
+	}
+}
+
+func rtSpeedSelectMember(t *testing.T, e *rtSrc, groupID, member string) {
+	t.Helper()
+	deadline := time.Now().Add(45 * time.Second)
+	for {
+		res := e.call(http.MethodPost, "/api/configlayer/routing/select", map[string]string{
+			"group":  groupID,
+			"member": member,
+		})
+		if res.Status == http.StatusOK {
+			break
+		}
+		retryable := res.Status == http.StatusConflict && (res.Code == "select_busy" || res.Code == "apply_busy" || res.Code == "kernel_restarting" || res.Code == "kernel_op_in_progress")
+		if !retryable || time.Now().After(deadline) {
+			t.Fatalf("выбор узла в группе %s: %d %s", groupID, res.Status, res.Code)
+		}
+		time.Sleep(time.Second)
+	}
+	if !e.rtRtWaitSettled(groupID) {
+		t.Fatalf("выбор в группе %s не установился", groupID)
+	}
+}
+
+func rtSpeedNodeURL(in rtSpeedInput) string {
+	if in.Download != "" {
+		return in.Download
+	}
+	return in.DirectURL
+}
+
+func rtSpeedTryFingerprint(t *testing.T, in rtSpeedInput) string {
+	t.Helper()
+	if in.Links == "" || in.Links == ".." || filepath.Base(in.Links) != in.Links || in.Line < 1 {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(routertest.LinksDir(t), in.Links))
+	if err != nil {
+		return ""
+	}
+	var node nodes.Node
+	if in.NodeFormat == "clash_yaml" {
+		parsed, err := nodes.ParseClash(raw)
+		if err != nil || in.Line > len(parsed.Nodes) {
+			return ""
+		}
+		node = parsed.Nodes[in.Line-1]
+	} else {
+		lines := bytes.Split(raw, []byte{'\n'})
+		if in.Line > len(lines) {
+			return ""
+		}
+		node, err = nodes.ParseLink(strings.TrimSpace(string(lines[in.Line-1])))
+		if err != nil {
+			return ""
+		}
+	}
+	return proxyping.Fingerprint(node)
+}
+
+func rtSpeedActiveKernelFromAPI(t *testing.T, e *rtSrc) string {
+	t.Helper()
+	res := e.call(http.MethodGet, "/api/service/status", nil)
+	if res.Status != http.StatusOK {
+		t.Fatalf("статус службы: %d %s", res.Status, res.Code)
+	}
+	var st struct {
+		ActiveKernel string `json:"active_kernel"`
+	}
+	if json.Unmarshal(res.Data, &st) != nil || (st.ActiveKernel != "xray" && st.ActiveKernel != "mihomo") {
+		t.Fatalf("активное ядро стенда не определено: %q", st.ActiveKernel)
+	}
+	return st.ActiveKernel
+}
+
+func rtSpeedKernelVersion(t *testing.T, e *rtSrc, core string) string {
+	t.Helper()
+	res := e.call(http.MethodGet, "/api/version", nil)
+	if res.Status != http.StatusOK {
+		return ""
+	}
+	var v map[string]any
+	if json.Unmarshal(res.Data, &v) != nil {
+		return ""
+	}
+	if s, _ := v[core+"_version"].(string); strings.TrimSpace(s) != "" {
+		return strings.TrimSpace(strings.SplitN(s, "\n", 2)[0])
+	}
+	if kernels, _ := v["kernels"].(map[string]any); kernels != nil {
+		if k, _ := kernels[core].(map[string]any); k != nil {
+			if s, _ := k["version"].(string); strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(strings.SplitN(s, "\n", 2)[0])
+			}
+		}
+	}
+	return ""
+}
+
+func rtSpeedFindCatalogNode(snap speedtest.Snapshot, ref string) (speedtest.CatalogNode, bool) {
+	for _, n := range snap.Catalog.Nodes {
+		if n.Ref == ref {
+			return n, true
+		}
+	}
+	return speedtest.CatalogNode{}, false
+}
+
+// rtSpeedPrepareActivePath готовит рабочий ручной маршрут через штатный Apply/Select
+// без тестового включения регистра. На закрытом адаптере Apply не запускает.
+func rtSpeedPrepareActivePath(t *testing.T, e *rtSrc, core string, input rtSpeedInput) rtSpeedActiveEnv {
+	t.Helper()
+	rtSpeedEnsureCatalogNode(t, e)
+	snap := rtSpeedSnapshot(t, e.p)
+	st, allowed := rtSpeedCheckRegistry(t, snap, core)
+	env := rtSpeedActiveEnv{core: core, allowed: allowed, adapter: st, snap: snap}
+
+	_, groups := rtSpeedProxyGroups(t, e)
+	findGroup := func(ref string) (rtSpeedProxyGroup, string, string, bool) {
+		for _, g := range groups {
+			if g.Mode != "manual" {
+				continue
+			}
+			var matched, other string
+			for _, m := range g.Members {
+				if m.Kind != "node" || m.Ref == "" {
+					continue
+				}
+				if m.Ref == ref {
+					matched = m.Member
+				} else if other == "" {
+					other = m.Member
+				}
+			}
+			if matched != "" {
+				return g, matched, other, true
+			}
+		}
+		return rtSpeedProxyGroup{}, "", "", false
+	}
+
+	if !allowed {
+		for _, n := range snap.Catalog.Nodes {
+			if n.Availability.Available {
+				t.Fatalf("закрытый адаптер %s пометил узел %s доступным", core, n.Ref)
+			}
+			if env.activeRef == "" {
+				env.activeRef = n.Ref
+				env.activeNode = n
+			}
+		}
+		for _, g := range groups {
+			if g.Mode != "manual" {
+				continue
+			}
+			var cur, other, curRef string
+			for _, m := range g.Members {
+				if m.Kind != "node" || m.Ref == "" {
+					continue
+				}
+				if m.Member == g.Current {
+					cur = m.Member
+					curRef = m.Ref
+				} else if other == "" {
+					other = m.Member
+				}
+			}
+			if cur == "" {
+				for _, m := range g.Members {
+					if m.Kind == "node" && m.Ref != "" {
+						cur = m.Member
+						curRef = m.Ref
+						break
+					}
+				}
+			}
+			if curRef != "" {
+				env.groupID = g.ID
+				env.currentMember = g.Current
+				env.otherMember = other
+				if n, ok := rtSpeedFindCatalogNode(snap, curRef); ok {
+					env.activeRef = n.Ref
+					env.activeNode = n
+				}
+				break
+			}
+		}
+		return env
+	}
+
+	// Проверяем, не готов ли уже живой маршрут в текущем процессе панели.
+	for _, n := range snap.Catalog.Nodes {
+		if n.Availability.Available {
+			env.activeRef = n.Ref
+			env.activeNode = n
+			if g, cur, other, ok := findGroup(n.Ref); ok {
+				env.groupID = g.ID
+				env.currentMember = cur
+				env.otherMember = other
+			}
+			break
+		}
+	}
+
+	if env.activeRef == "" {
+		// Готовим живой ручной путь штатным Select + Apply (после перезапуска/деплоя
+		// у нового процесса панели свой токен владельца speed-xray.json).
+		wantFP := rtSpeedTryFingerprint(t, input)
+		var pickedGroup rtSpeedProxyGroup
+		var targetMember, targetRef, otherMember string
+		for _, g := range groups {
+			if g.Mode != "manual" {
+				continue
+			}
+			var firstMember, firstRef, curMember, curRef, fpMember, fpRef string
+			for _, m := range g.Members {
+				if m.Kind != "node" || m.Ref == "" {
+					continue
+				}
+				if firstMember == "" {
+					firstMember, firstRef = m.Member, m.Ref
+				}
+				if m.Member == g.Current {
+					curMember, curRef = m.Member, m.Ref
+				}
+				if wantFP != "" {
+					if cn, ok := rtSpeedFindCatalogNode(snap, m.Ref); ok && cn.Fingerprint == wantFP {
+						fpMember, fpRef = m.Member, m.Ref
+					}
+				}
+			}
+			switch {
+			case fpRef != "":
+				pickedGroup, targetMember, targetRef = g, fpMember, fpRef
+			case curRef != "":
+				pickedGroup, targetMember, targetRef = g, curMember, curRef
+			case firstRef != "":
+				pickedGroup, targetMember, targetRef = g, firstMember, firstRef
+			}
+			if targetRef != "" {
+				for _, m := range g.Members {
+					if m.Kind == "node" && m.Ref != "" && m.Member != targetMember {
+						otherMember = m.Member
+						break
+					}
+				}
+				break
+			}
+		}
+		if pickedGroup.ID == "" || targetRef == "" {
+			t.Fatal("missing-evidence: на стенде нет ручной группы с узлом для штатной подготовки active-core пути")
+		}
+		origCurrent := pickedGroup.Current
+		if origCurrent != "" && origCurrent != targetMember {
+			t.Cleanup(func() {
+				c := e.with(t)
+				rtSpeedSelectMember(t, c, pickedGroup.ID, origCurrent)
+			})
+			rtSpeedSelectMember(t, e, pickedGroup.ID, targetMember)
+		}
+		e.rtRstIdle()
+		e.rtRtApplyOK("подготовка active-core пути замера")
+		e.rtRstIdle()
+		routertest.WaitCond(t, 25*time.Second, "готовность подготовленного active-core пути", func() bool {
+			snap = rtSpeedSnapshot(t, e.p)
+			n, ok := rtSpeedFindCatalogNode(snap, targetRef)
+			return ok && n.Availability.Available
+		})
+		n, ok := rtSpeedFindCatalogNode(snap, targetRef)
+		if !ok || !n.Availability.Available {
+			t.Fatalf("подготовленный active-core путь не стал доступен после штатного Apply (reason=%q)", n.Availability.Reason)
+		}
+		env.snap = snap
+		env.groupID = pickedGroup.ID
+		env.activeRef = targetRef
+		env.activeNode = n
+		env.currentMember = targetMember
+		env.otherMember = otherMember
+	}
+
+	// Выбираем неактивный узел для обязательной проверки отказа 409 без сети.
+	for _, n := range env.snap.Catalog.Nodes {
+		if n.Ref != env.activeRef && !n.Availability.Available {
+			env.inactiveRef = n.Ref
+			env.inactiveAvail = n.Availability
+			break
+		}
+	}
+	return env
+}
+
+func rtSpeedXrayOutboundStats(t *testing.T, e *rtSrc) (map[string]int64, bool) {
+	t.Helper()
+	res := e.call(http.MethodGet, "/api/xray/stats", nil)
+	if res.Status != http.StatusOK {
+		return nil, false
+	}
+	var stats xrayapi.TrafficStats
+	if json.Unmarshal(res.Data, &stats) != nil {
+		return nil, false
+	}
+	out := make(map[string]int64, len(stats.Outbounds))
+	for tag, cur := range stats.Outbounds {
+		out[tag] = cur.Uplink + cur.Downlink
+	}
+	return out, true
+}
+
+func rtSpeedCreateControlLimits(t *testing.T, e *rtSrc, groupID string) (groupLimitID, allLimitID string) {
+	t.Helper()
+	save := func(l services.TrafficLimit) string {
+		res := e.call(http.MethodPost, "/api/traffic/limits/save", l)
+		if res.Status != http.StatusOK {
+			t.Fatalf("создание контрольного лимита %s: %d %s", l.TargetType, res.Status, res.Code)
+		}
+		var saved services.TrafficLimit
+		if json.Unmarshal(res.Data, &saved) != nil || saved.ID == "" {
+			t.Fatalf("контрольный лимит %s без идентификатора", l.TargetType)
+		}
+		t.Cleanup(func() {
+			_ = e.with(t).call(http.MethodPost, "/api/traffic/limits/delete", map[string]string{"id": saved.ID})
+		})
+		return saved.ID
+	}
+	const bigLimit int64 = 1 << 40
+	if groupID != "" {
+		groupLimitID = save(services.TrafficLimit{
+			Name:       "rtsp-active-group",
+			TargetType: services.LimitTargetGroup,
+			TargetID:   groupID,
+			LimitBytes: bigLimit,
+			Period:     "monthly",
+			Threshold:  80,
+			Action:     services.LimitActionNotify,
+			Enabled:    true,
+		})
+	}
+	allLimitID = save(services.TrafficLimit{
+		Name:       "rtsp-active-all",
+		TargetType: services.LimitTargetAll,
+		LimitBytes: bigLimit,
+		Period:     "monthly",
+		Threshold:  80,
+		Action:     services.LimitActionNotify,
+		Enabled:    true,
+	})
+	return groupLimitID, allLimitID
+}
+
+func rtSpeedLimitUsed(t *testing.T, e *rtSrc, id string) (int64, string, bool) {
+	t.Helper()
+	if id == "" {
+		return 0, "", false
+	}
+	res := e.call(http.MethodGet, "/api/traffic/limits", nil)
+	if res.Status != http.StatusOK {
+		return 0, "", false
+	}
+	var view services.LimitsView
+	if json.Unmarshal(res.Data, &view) != nil {
+		return 0, "", false
+	}
+	for _, l := range view.Limits {
+		if l.ID == id {
+			return l.UsedBytes, view.Data, true
+		}
+	}
+	return 0, view.Data, false
+}
+
+func rtSpeedFetchViaProxy(proxyAddr, targetURL string, maxBytes int64, timeout time.Duration) (int64, time.Duration, error) {
+	u, err := url.Parse(proxyAddr)
+	if err != nil || u.Host == "" {
+		u, err = url.Parse("socks5://" + proxyAddr)
+		if err != nil || u.Host == "" {
+			return 0, 0, fmt.Errorf("некорректный адрес прокси")
+		}
+	}
+	tr := &http.Transport{DisableKeepAlives: true}
+	defer tr.CloseIdleConnections()
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		tr.Proxy = http.ProxyURL(u)
+	case "socks5", "socks5h":
+		var auth *proxy.Auth
+		if u.User != nil {
+			pass, _ := u.User.Password()
+			auth = &proxy.Auth{User: u.User.Username(), Password: pass}
+		}
+		d, err := proxy.SOCKS5("tcp", u.Host, auth, &net.Dialer{Timeout: 3 * time.Second})
+		if err != nil {
+			return 0, 0, err
+		}
+		cd, ok := d.(proxy.ContextDialer)
+		if !ok {
+			return 0, 0, fmt.Errorf("socks5 без контекста")
+		}
+		tr.DialContext = cd.DialContext
+	default:
+		return 0, 0, fmt.Errorf("неподдерживаемая схема прокси %s", u.Scheme)
+	}
+	client := &http.Client{Transport: tr, Timeout: timeout}
+	started := time.Now()
+	resp, err := client.Get(targetURL)
+	if err != nil {
+		return 0, time.Since(started), err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return 0, time.Since(started), fmt.Errorf("статус %d", resp.StatusCode)
+	}
+	n, err := io.Copy(io.Discard, io.LimitReader(resp.Body, maxBytes))
+	return n, time.Since(started), err
+}
+
+func rtSpeedFindResult(results []speedtest.Result, ref string) (speedtest.Result, bool) {
+	for _, r := range results {
+		if r.Ref == ref {
+			return r, true
+		}
+	}
+	return speedtest.Result{}, false
+}
+
+// TestRouterSpeedtestActiveCoreAPI проверяет конечный продуктовый путь active-core:
+// обязательный прямой контрольный замер, отказ закрытого/неактивного адаптера без сети,
+// положительный замер разрешённого адаптера с квотами/клиентом и сценарии восстановления.
+func TestRouterSpeedtestActiveCoreAPI(t *testing.T) {
+	core := routertest.CoreSpecific(t).Core
+	routertest.Slow(t, "продуктовый active-core замер скорости, контроль квот и восстановление")
+	t.Run("product_path", func(t *testing.T) { rtSpeedActiveProductPath(t, core) })
+	t.Run("failures_recovery", func(t *testing.T) { rtSpeedActiveFailuresRecovery(t, core) })
+}
+
+func rtSpeedActiveProductPath(t *testing.T, core string) {
+	t.Helper()
+	e := rtNewSrc(t)
+	input := rtReadSpeedInput(t, core)
+	before := rtSpeedSnapshot(t, e.p)
+	t.Cleanup(func() { rtSpeedRestoreSettings(t, e, before.Settings) })
+
+	// 1. Защита сессии, CSRF, запрет скрытого включения адаптера и безопасного URL.
+	for _, rt := range []struct{ method, path string }{
+		{http.MethodGet, rtSpeedPath}, {http.MethodPost, rtSpeedPath + "/start"},
+		{http.MethodPost, rtSpeedPath + "/cancel"}, {http.MethodPut, rtSpeedPath + "/settings"},
+	} {
+		if code, _, err := e.p.Request(rt.method, rt.path, []byte("{}"), routertest.AuthNone); code != http.StatusUnauthorized || err != nil {
+			t.Fatalf("маршрут без сессии: %s %d", rt.method, code)
+		}
+		if rt.method != http.MethodGet {
+			if code, _, err := e.p.Request(rt.method, rt.path, []byte("{}"), routertest.AuthNoCSRF); code != http.StatusForbidden || err != nil {
+				t.Fatalf("запись без CSRF: %s %d", rt.method, code)
+			}
+		}
+	}
+	if override := e.call(http.MethodPut, rtSpeedPath+"/settings", map[string]any{"node_url": "", "enable_adapter": true}); override.Status != http.StatusBadRequest || override.Code != "invalid_request" {
+		t.Fatalf("попытка постороннего флага настроек: %d %s", override.Status, override.Code)
+	}
+	for _, badURL := range []string{"http://127.0.0.1/", "http://169.254.169.254/", "https://user@192.0.2.1/"} {
+		if denied := e.call(http.MethodPut, rtSpeedPath+"/settings", map[string]string{"node_url": badURL}); denied.Status != http.StatusBadRequest || denied.Code != "invalid_url" {
+			t.Fatalf("небезопасный node_url принят: %d %s", denied.Status, denied.Code)
+		}
+	}
+
+	env := rtSpeedPrepareActivePath(t, e, core, input)
+	version := rtSpeedKernelVersion(t, e, core)
+	pidsBefore, _ := rtRstKernelPIDs(core)
+	if len(pidsBefore) != 1 {
+		t.Fatalf("рабочее ядро %s не определено: %v", core, pidsBefore)
+	}
+	selBefore := rtSpeedSelection(t, e)
+
+	// 2. Обязательный прямой контрольный замер работает при любом состоянии адаптеров.
+	rtSpeedSet(t, e, input.DirectURL)
+	directStart := rtSpeedStart(t, e)
+	directDone := rtSpeedWaitTimeout(t, e, directStart.BatchID, 30*time.Second)
+	if directDone.Batch == nil || directDone.Batch.State != "completed" {
+		t.Fatalf("обязательный direct замер не завершился: %+v", directDone.Batch)
+	}
+	directRes, ok := rtSpeedFindResult(directDone.Results, speedtest.Direct)
+	if !ok || directRes.Status != "ok" || directRes.Bytes == 0 || directRes.Bytes > directStart.Batch.ExpectedBytes ||
+		directRes.LatencyMS == nil || directRes.Mbps == nil ||
+		directRes.Bypass != speedtest.Unverified || directRes.QuotaAccounting != speedtest.Unverified {
+		t.Fatalf("нарушен контракт direct результата: %+v", directRes)
+	}
+	if next, _ := rtRstKernelPIDs(core); !slices.Equal(pidsBefore, next) || !reflect.DeepEqual(selBefore, rtSpeedSelection(t, e)) {
+		t.Fatal("direct изменил процессы или выбор клиента")
+	}
+
+	// 3. Ветка закрытого/неподтверждённого адаптера: тест НЕ пропускается целиком,
+	// проверяются отказ 409 без сети, direct, очереди group/all и отметка not-supported.
+	if !env.allowed {
+		if env.activeRef == "" {
+			t.Fatal("missing-evidence: нет узла каталога для проверки отказа адаптера")
+		}
+		rtSpeedVerifyDeniedNode(t, e, env.activeRef, env.activeNode.Availability.Reason)
+		for _, scopeReq := range []speedtest.Request{
+			{Scope: speedtest.ScopeGroup, Group: env.groupID, Confirmed: true},
+			{Scope: speedtest.ScopeAll, Confirmed: true},
+		} {
+			if scopeReq.Scope == speedtest.ScopeGroup && scopeReq.Group == "" {
+				continue
+			}
+			qStart := rtSpeedStartScope(t, e, scopeReq)
+			if qStart.Batch.ExpectedBytes != env.snap.Profile.Limits.Speed.Bytes {
+				t.Fatalf("ожидаемый объём %s при закрытом адаптере: %d != %d", scopeReq.Scope, qStart.Batch.ExpectedBytes, env.snap.Profile.Limits.Speed.Bytes)
+			}
+			qDone := rtSpeedWaitTimeout(t, e, qStart.BatchID, 30*time.Second)
+			if qDone.Batch == nil || qDone.Batch.State != "completed" || qDone.Heavy.Kind != "" {
+				t.Fatalf("очередь %s не завершилась штатно: %+v", scopeReq.Scope, qDone.Batch)
+			}
+			for _, row := range qDone.Batch.Rows {
+				if row.Ref == speedtest.Direct {
+					if row.Status != "ok" || row.Bytes == 0 || row.QuotaAccounting != speedtest.Unverified {
+						t.Fatalf("direct в очереди %s нарушил контракт: %+v", scopeReq.Scope, row)
+					}
+					continue
+				}
+				if row.Status != "skipped" || row.Reason != env.adapter.Reason || row.Bytes != 0 || row.QuotaAccounting == speedtest.QuotaExcluded {
+					t.Fatalf("узел %s в очереди %s при закрытом адаптере: %+v", row.Ref, scopeReq.Scope, row)
+				}
+			}
+		}
+		clientState := "no_proxy_fixture"
+		if input.MainProxy != "" {
+			if n, _, err := rtSpeedFetchViaProxy(input.MainProxy, rtSpeedNodeURL(input), 128<<10, 10*time.Second); err != nil || n == 0 {
+				t.Fatalf("независимый клиент не прошёл при закрытом адаптере: %v", err)
+			}
+			clientState = "ok"
+		}
+		if next, _ := rtRstKernelPIDs(core); !slices.Equal(pidsBefore, next) || !reflect.DeepEqual(selBefore, rtSpeedSelection(t, e)) {
+			t.Fatal("отказ адаптера изменил процессы или выбор клиента")
+		}
+		t.Logf("FACT adapter=%s core=%s state=%s version=%q product_path=not-supported positive_coverage=false direct_ok=true negative_409=true group_quota_excluded=not-supported global_quota_excluded=not-supported client_control=%s gate_reason=%s",
+			core, core, env.adapter.State, version, clientState, env.adapter.Reason)
+		return
+	}
+
+	// 4. Ветка разрешённого адаптера (Xray 26.11.9 arm64, manual_node).
+	if env.inactiveRef != "" {
+		rtSpeedVerifyDeniedNode(t, e, env.inactiveRef, env.inactiveAvail.Reason)
+	}
+	nodeURL := rtSpeedNodeURL(input)
+	rtSpeedSetNodeURL(t, e, nodeURL)
+	groupLimitID, allLimitID := rtSpeedCreateControlLimits(t, e, env.groupID)
+
+	// Контроль «только замер»: реальный scope=node + SSE + квоты + Xray счётчики.
+	statsBefore, hasStats := rtSpeedXrayOutboundStats(t, e)
+	if !hasStats {
+		t.Fatal("GET /api/xray/stats недоступен на подтверждённом адаптере xray")
+	}
+	groupUsedBefore, limitsState, hasGroupLim := rtSpeedLimitUsed(t, e, groupLimitID)
+	allUsedBefore, _, hasAllLim := rtSpeedLimitUsed(t, e, allLimitID)
+	if !hasGroupLim || !hasAllLim {
+		t.Fatalf("контрольные лимиты недоступны (data=%s)", limitsState)
+	}
+
+	events, closeEvents := e.rtRtProxiesEvents(t)
+	defer closeEvents()
+	nodeStart := rtSpeedStartScope(t, e, speedtest.Request{
+		Scope:     speedtest.ScopeNode,
+		Node:      env.activeRef,
+		Confirmed: true,
+	})
+	if nodeStart.Batch.Scope != speedtest.ScopeNode || nodeStart.Batch.Total != 1 || nodeStart.Batch.ExpectedBytes != env.snap.Profile.Limits.Speed.Bytes {
+		t.Fatalf("план замера узла: %+v", nodeStart.Batch)
+	}
+	select {
+	case <-events:
+	case <-time.After(10 * time.Second):
+		t.Fatal("нет события SSE proxies при активном замере узла")
+	}
+	nodeDone := rtSpeedWaitTimeout(t, e, nodeStart.BatchID, 60*time.Second)
+	if nodeDone.Batch == nil || nodeDone.Batch.State != "completed" || nodeDone.Batch.Done != 1 || nodeDone.Batch.Skipped != 0 ||
+		nodeDone.Batch.ActualBytes == 0 || nodeDone.Batch.ActualBytes > nodeStart.Batch.ExpectedBytes || nodeDone.Heavy.Kind != "" {
+		t.Fatalf("замер узла не завершился штатно: %+v", nodeDone.Batch)
+	}
+	nodeRes, ok := rtSpeedFindResult(nodeDone.Results, env.activeRef)
+	if !ok {
+		t.Fatal("в снимке нет результата завершённого замера узла")
+	}
+	rtSpeedVerifyAllowedNodeResult(t, nodeRes, core, env.activeRef, env.activeNode.Fingerprint, env.activeNode.Availability.RouteGeneration)
+	if nodeRes.LatencyMS == nil || *nodeRes.LatencyMS <= 0 || nodeRes.Bytes != nodeDone.Batch.ActualBytes {
+		t.Fatalf("некорректные latency/bytes узла: latency=%v bytes=%d actual=%d", nodeRes.LatencyMS, nodeRes.Bytes, nodeDone.Batch.ActualBytes)
+	}
+	if next, _ := rtRstKernelPIDs(core); !slices.Equal(pidsBefore, next) || !reflect.DeepEqual(selBefore, rtSpeedSelection(t, e)) {
+		t.Fatal("замер узла изменил процессы или выбор клиента")
+	}
+
+	// Ждём полный цикл опроса LimitsService (10 с + запас) для проверки исключения из обеих квот.
+	time.Sleep(12 * time.Second)
+	statsAfter, hasStatsAfter := rtSpeedXrayOutboundStats(t, e)
+	if !hasStatsAfter {
+		t.Fatal("GET /api/xray/stats пропал после замера узла")
+	}
+	groupTag := "xcp-g-" + env.groupID
+	measureTagDelta := statsAfter["xcp-spd-out"] - statsBefore["xcp-spd-out"]
+	groupTagDelta := statsAfter[groupTag] - statsBefore[groupTag]
+	groupUsedAfter, _, _ := rtSpeedLimitUsed(t, e, groupLimitID)
+	allUsedAfter, _, _ := rtSpeedLimitUsed(t, e, allLimitID)
+	groupQuotaDelta := groupUsedAfter - groupUsedBefore
+	allQuotaDelta := allUsedAfter - allUsedBefore
+	halfMeasured := int64(nodeRes.Bytes / 2)
+	if measureTagDelta <= 0 {
+		t.Fatalf("счётчик xcp-spd-out не вырос после продуктового замера узла (delta=%d)", measureTagDelta)
+	}
+	if groupTagDelta >= halfMeasured || groupQuotaDelta >= halfMeasured || allQuotaDelta >= halfMeasured {
+		t.Fatalf("трафик замера узла (%d Б) попал в учёт: тег группы=%d, квота группы=%d, общая квота=%d",
+			nodeRes.Bytes, groupTagDelta, groupQuotaDelta, allQuotaDelta)
+	}
+
+	// 5. Независимый клиент before/during/after и подтверждение учёта обычного потока.
+	clientBefore, clientDuring, clientAfter := "no_proxy_fixture", "no_proxy_fixture", "no_proxy_fixture"
+	ordinaryQuotaOK := "not_exercised"
+	if input.MainProxy != "" {
+		// before: клиентский поток работает и учитывается в обеих квотах, не трогая xcp-spd-out.
+		s0, _ := rtSpeedXrayOutboundStats(t, e)
+		g0, _, _ := rtSpeedLimitUsed(t, e, groupLimitID)
+		a0, _, _ := rtSpeedLimitUsed(t, e, allLimitID)
+		nBefore, _, err := rtSpeedFetchViaProxy(input.MainProxy, nodeURL, 256<<10, 15*time.Second)
+		if err != nil || nBefore == 0 {
+			t.Fatalf("клиентское окно before не прошло: bytes=%d err=%v", nBefore, err)
+		}
+		clientBefore = "ok"
+		if !rtRtPoll(20*time.Second, func() bool {
+			gNow, _, _ := rtSpeedLimitUsed(t, e, groupLimitID)
+			aNow, _, _ := rtSpeedLimitUsed(t, e, allLimitID)
+			return gNow > g0 && aNow > a0
+		}) {
+			t.Fatal("обычный клиентский поток не учтён в групповой и общей квотах")
+		}
+		if s1, ok := rtSpeedXrayOutboundStats(t, e); ok && s1["xcp-spd-out"]-s0["xcp-spd-out"] > 0 {
+			t.Fatalf("обычный клиентский поток попал в тег замера xcp-spd-out (delta=%d)", s1["xcp-spd-out"]-s0["xcp-spd-out"])
+		}
+		ordinaryQuotaOK = "true"
+
+		// during: параллельный продуктовый замер узла + независимый клиент.
+		concStart := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeNode, Node: env.activeRef, Confirmed: true})
+		nDuring, _, errDuring := rtSpeedFetchViaProxy(input.MainProxy, nodeURL, 256<<10, 15*time.Second)
+		concDone := rtSpeedWaitTimeout(t, e, concStart.BatchID, 60*time.Second)
+		if errDuring != nil || nDuring == 0 {
+			t.Fatalf("клиентское окно during не прошло во время замера: bytes=%d err=%v", nDuring, errDuring)
+		}
+		if concDone.Batch == nil || concDone.Batch.State != "completed" {
+			t.Fatalf("совместный замер узла не завершился: %+v", concDone.Batch)
+		}
+		clientDuring = "ok"
+
+		// after: независимый клиент продолжает работать после cleanup замера.
+		nAfter, _, errAfter := rtSpeedFetchViaProxy(input.MainProxy, nodeURL, 256<<10, 15*time.Second)
+		if errAfter != nil || nAfter == 0 {
+			t.Fatalf("клиентское окно after не прошло: bytes=%d err=%v", nAfter, errAfter)
+		}
+		clientAfter = "ok"
+	}
+
+	// 6. Очередь группы с разрешённым узлом и пропуском остальных вне живого маршрута.
+	if env.groupID != "" {
+		gStart := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeGroup, Group: env.groupID, Confirmed: true})
+		gDone := rtSpeedWaitTimeout(t, e, gStart.BatchID, 60*time.Second)
+		if gDone.Batch == nil || gDone.Batch.State != "completed" || gDone.Heavy.Kind != "" {
+			t.Fatalf("очередь группы с разрешённым узлом: %+v", gDone.Batch)
+		}
+		var sawDirect, sawActive bool
+		var rowSum uint64
+		for _, row := range gDone.Batch.Rows {
+			rowSum += row.Bytes
+			switch row.Ref {
+			case speedtest.Direct:
+				sawDirect = true
+				if row.Status != "ok" || row.Bytes == 0 || row.QuotaAccounting != speedtest.Unverified {
+					t.Fatalf("direct в очереди группы: %+v", row)
+				}
+			case env.activeRef:
+				sawActive = true
+				if row.Status != "ok" || row.Bytes == 0 || row.Kernel != core || row.QuotaAccounting != speedtest.QuotaExcluded {
+					t.Fatalf("активный узел в очереди группы: %+v", row)
+				}
+			default:
+				if row.Status != "skipped" || row.Bytes != 0 || row.QuotaAccounting == speedtest.QuotaExcluded || row.Reason == "" {
+					t.Fatalf("неактивный узел в очереди группы не пропущен: %+v", row)
+				}
+			}
+		}
+		if !sawDirect || !sawActive || gDone.Batch.ActualBytes != rowSum {
+			t.Fatalf("итог очереди группы не совпал: direct=%v active=%v actual=%d sum=%d", sawDirect, sawActive, gDone.Batch.ActualBytes, rowSum)
+		}
+	}
+
+	if next, _ := rtRstKernelPIDs(core); !slices.Equal(pidsBefore, next) || !reflect.DeepEqual(selBefore, rtSpeedSelection(t, e)) {
+		t.Fatal("продуктовый путь изменил процессы или выбор клиента")
+	}
+	t.Logf("FACT adapter=%s core=%s state=%s version=%q product_path=ok positive_coverage=true direct_ok=true node_bytes=%d node_mbps=%.2f latency_ms=%d cpu_peak=%.1f measure_tag_delta=%d group_tag_delta=%d group_quota_delta=%d all_quota_delta=%d group_quota_excluded=true global_quota_excluded=true ordinary_quota_ok=%s client_before=%s client_during=%s client_after=%s lan_impact=missing-evidence pid_stable=true selection_stable=true",
+		core, core, env.adapter.State, version, nodeRes.Bytes, *nodeRes.Mbps, *nodeRes.LatencyMS, *nodeRes.CPUPeakPct,
+		measureTagDelta, groupTagDelta, groupQuotaDelta, allQuotaDelta, ordinaryQuotaOK, clientBefore, clientDuring, clientAfter)
+}
+
+func rtSpeedActiveFailuresRecovery(t *testing.T, core string) {
+	t.Helper()
+	e := rtNewSrc(t)
+	other := routertest.SecondPanel(t)
+	input := rtReadSpeedInput(t, core)
+	before := rtSpeedSnapshot(t, e.p)
+	t.Cleanup(func() { rtSpeedRestoreSettings(t, e, before.Settings) })
+
+	env := rtSpeedPrepareActivePath(t, e, core, input)
+	version := rtSpeedKernelVersion(t, e, core)
+	pidsBefore, _ := rtRstKernelPIDs(core)
+	if len(pidsBefore) != 1 {
+		t.Fatalf("рабочее ядро %s не определено: %v", core, pidsBefore)
+	}
+	selBefore := rtSpeedSelection(t, e)
+
+	// Базовый завершённый direct результат перед отказами.
+	rtSpeedSet(t, e, input.DirectURL)
+	baseStart := rtSpeedStart(t, e)
+	baseDone := rtSpeedWaitTimeout(t, e, baseStart.BatchID, 30*time.Second)
+	if baseDone.Batch == nil || baseDone.Batch.State != "completed" {
+		t.Fatalf("базовый direct перед отказами: %+v", baseDone.Batch)
+	}
+	baseDirect, ok := rtSpeedFindResult(baseDone.Results, speedtest.Direct)
+	if !ok || baseDirect.Status != "ok" {
+		t.Fatal("нет базового direct результата")
+	}
+
+	// 1. Отмена / частичный поток (для разрешённого — на узле; для закрытого — на direct + 409 на узле).
+	if env.allowed {
+		rtSpeedSetNodeURL(t, e, input.CancelURL)
+		ev1, closeEv1 := e.rtRtProxiesEvents(t)
+		job := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeNode, Node: env.activeRef, Confirmed: true})
+		select {
+		case <-ev1:
+		case <-time.After(5 * time.Second):
+		}
+		// Потеря SSE-потока и переподключение до отмены.
+		closeEv1()
+		ev2, closeEv2 := e.rtRtProxiesEvents(t)
+		defer closeEv2()
+		var cancelled struct {
+			Data struct {
+				Batch speedtest.Batch `json:"batch"`
+			} `json:"data"`
+		}
+		code, err := other.PostJSON(rtSpeedPath+"/cancel", map[string]string{"batch_id": job.BatchID}, &cancelled)
+		if code != http.StatusOK || err != nil || cancelled.Data.Batch.ID != job.BatchID {
+			t.Fatalf("отмена узлового замера из отдельной сессии: %d %v", code, err)
+		}
+		select {
+		case <-ev2:
+		case <-time.After(5 * time.Second):
+		}
+		afterCancel := rtSpeedSnapshot(t, e.p)
+		if afterCancel.Heavy.Kind != "" || afterCancel.Batch == nil || (afterCancel.Batch.State != "cancelled" && afterCancel.Batch.State != "completed") {
+			t.Fatalf("после отмены узла не освобождён допуск: %+v", afterCancel.Batch)
+		}
+		if afterCancel.Batch.State == "cancelled" {
+			if nr, ok := rtSpeedFindResult(afterCancel.Results, env.activeRef); !ok || nr.Status != "cancelled" || nr.Mbps != nil || nr.QuotaAccounting == speedtest.QuotaExcluded {
+				t.Fatalf("отменённый результат узла нарушил контракт: %+v", nr)
+			}
+		}
+		if dr, ok := rtSpeedFindResult(afterCancel.Results, speedtest.Direct); !ok || dr.Fingerprint != baseDirect.Fingerprint || dr.Status != "ok" {
+			t.Fatal("отмена узла затёрла прежний direct результат")
+		}
+	} else {
+		rtSpeedSet(t, e, input.CancelURL)
+		ev1, closeEv1 := e.rtRtProxiesEvents(t)
+		job := rtSpeedStart(t, e)
+		select {
+		case <-ev1:
+		case <-time.After(5 * time.Second):
+		}
+		closeEv1()
+		ev2, closeEv2 := e.rtRtProxiesEvents(t)
+		defer closeEv2()
+		code, _, err := other.Call(http.MethodPost, rtSpeedPath+"/cancel", map[string]string{"batch_id": job.BatchID})
+		if code != http.StatusOK || err != nil {
+			t.Fatalf("отмена direct при закрытом адаптере: %d %v", code, err)
+		}
+		select {
+		case <-ev2:
+		case <-time.After(5 * time.Second):
+		}
+		rtSpeedSet(t, e, input.DirectURL)
+		if env.activeRef != "" {
+			rtSpeedVerifyDeniedNode(t, e, env.activeRef, env.activeNode.Availability.Reason)
+		}
+	}
+
+	// 2. Внешняя смена выбора маршрута / поколения: без отката нового выбора, без рестарта ядра, без direct fallback.
+	externalChecked := false
+	if env.groupID != "" && env.otherMember != "" && env.currentMember != "" {
+		origCurrent := env.currentMember
+		t.Cleanup(func() {
+			rtSpeedSelectMember(t, e.with(t), env.groupID, origCurrent)
+		})
+		if env.allowed {
+			rtSpeedSetNodeURL(t, e, input.CancelURL)
+			job := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeNode, Node: env.activeRef, Confirmed: true})
+			rtSpeedSelectMember(t, e, env.groupID, env.otherMember)
+			done := rtSpeedWaitTimeout(t, e, job.BatchID, 30*time.Second)
+			if done.Heavy.Kind != "" {
+				t.Fatalf("допуск остался занят после внешней смены маршрута: %+v", done.Heavy)
+			}
+			if done.Batch.State == "interrupted" {
+				if nr, ok := rtSpeedFindResult(done.Results, env.activeRef); !ok || nr.Status != "interrupted" || nr.Mbps != nil || nr.QuotaAccounting == speedtest.QuotaExcluded {
+					t.Fatalf("прерванный сменой маршрута результат нарушил контракт: %+v", nr)
+				}
+			}
+			// Внешний выбор сохранён и не откатился; прежний узел больше не доступен (409, без direct fallback).
+			curSel := rtSpeedSelection(t, e)
+			if curSel[env.groupID] != env.otherMember {
+				t.Fatalf("внешний выбор откатился: got=%s want=%s", curSel[env.groupID], env.otherMember)
+			}
+			snapChanged := rtSpeedSnapshot(t, e.p)
+			if n, ok := rtSpeedFindCatalogNode(snapChanged, env.activeRef); !ok || n.Availability.Available {
+				t.Fatalf("после внешней смены выбора прежний узел остался доступен: %+v", n.Availability)
+			}
+			rtSpeedVerifyDeniedNode(t, e, env.activeRef, "")
+		} else {
+			rtSpeedSelectMember(t, e, env.groupID, env.otherMember)
+			if curSel := rtSpeedSelection(t, e); curSel[env.groupID] != env.otherMember {
+				t.Fatalf("внешний выбор не сохранился при закрытом адаптере: %s", curSel[env.groupID])
+			}
+			if env.activeRef != "" {
+				rtSpeedVerifyDeniedNode(t, e, env.activeRef, env.adapter.Reason)
+			}
+		}
+		if next, _ := rtRstKernelPIDs(core); !slices.Equal(pidsBefore, next) {
+			t.Fatal("внешняя смена маршрута во время проверки вызвала перезапуск рабочего ядра")
+		}
+		rtSpeedSelectMember(t, e, env.groupID, origCurrent)
+		externalChecked = true
+	}
+
+	// 3. Потеря и возврат состояния/телеметрии подготовленного пути на разрешённом адаптере.
+	stateRecoveryChecked := false
+	if env.allowed {
+		statePath := filepath.Join(config.Default().DataDir, "speed-xray.json")
+		bakPath := statePath + ".rtbak"
+		if err := os.Rename(statePath, bakPath); err == nil {
+			restoredFile := false
+			t.Cleanup(func() {
+				if !restoredFile {
+					_ = os.Rename(bakPath, statePath)
+				}
+			})
+			lostSnap := rtSpeedSnapshot(t, e.p)
+			if n, ok := rtSpeedFindCatalogNode(lostSnap, env.activeRef); !ok || n.Availability.Available || n.Availability.Reason != speedtest.ReasonMeasurementPathMissing {
+				t.Fatalf("потеря speed-xray.json не закрыла путь с measurement_path_missing: %+v", n.Availability)
+			}
+			rtSpeedVerifyDeniedNode(t, e, env.activeRef, speedtest.ReasonMeasurementPathMissing)
+			if err := os.Rename(bakPath, statePath); err != nil {
+				t.Fatalf("возврат speed-xray.json: %v", err)
+			}
+			restoredFile = true
+			routertest.WaitCond(t, 10*time.Second, "восстановление подготовленного пути после возврата состояния", func() bool {
+				s := rtSpeedSnapshot(t, e.p)
+				n, ok := rtSpeedFindCatalogNode(s, env.activeRef)
+				return ok && n.Availability.Available
+			})
+			rtSpeedSetNodeURL(t, e, rtSpeedNodeURL(input))
+			recStart := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeNode, Node: env.activeRef, Confirmed: true})
+			recDone := rtSpeedWaitTimeout(t, e, recStart.BatchID, 60*time.Second)
+			if recDone.Batch == nil || recDone.Batch.State != "completed" {
+				t.Fatalf("замер после восстановления состояния не прошёл: %+v", recDone.Batch)
+			}
+			stateRecoveryChecked = true
+		}
+	}
+
+	// 4. Перезапуск панели той же версии, reopen настроек и результатов.
+	old := rtPanelCurrent(t, e.p)
+	restart := rtPanelRestart(t, e.p, old, nil)
+	rtPanelRestartVerdict(t, old, restart, "перезапуск панели в active-core failures_recovery")
+	reopened := rtSpeedSnapshot(t, e.p)
+	if reopened.Settings.DirectURL != input.DirectURL || reopened.Heavy.Kind != "" {
+		t.Fatalf("после перезапуска панели настройки или допуск не восстановились: settings=%+v heavy=%+v", reopened.Settings, reopened.Heavy)
+	}
+	if dr, ok := rtSpeedFindResult(reopened.Results, speedtest.Direct); !ok || dr.Status != "ok" {
+		t.Fatal("после перезапуска панели потерян прежний direct результат")
+	}
+	if next, _ := rtRstKernelPIDs(core); !slices.Equal(pidsBefore, next) || !reflect.DeepEqual(selBefore, rtSpeedSelection(t, e)) {
+		t.Fatal("перезапуск панели затронул рабочее ядро или выбор клиента")
+	}
+	if env.allowed {
+		// Новый процесс панели имеет новый токен владельца — прежний подготовленный путь
+		// обязан закрыться (measurement_path_missing) до следующего штатного Apply.
+		if n, ok := rtSpeedFindCatalogNode(reopened, env.activeRef); !ok || n.Availability.Available || n.Availability.Reason != speedtest.ReasonMeasurementPathMissing {
+			t.Fatalf("после перезапуска панели старый путь остался открыт: %+v", n.Availability)
+		}
+		rtSpeedVerifyDeniedNode(t, e, env.activeRef, speedtest.ReasonMeasurementPathMissing)
+	} else {
+		rtSpeedCheckRegistry(t, reopened, core)
+		if env.activeRef != "" {
+			rtSpeedVerifyDeniedNode(t, e, env.activeRef, env.adapter.Reason)
+		}
+	}
+	// После перезапуска direct остаётся рабочим.
+	afterDirect := rtSpeedStart(t, e)
+	if st := rtSpeedWaitTimeout(t, e, afterDirect.BatchID, 30*time.Second).Batch.State; st != "completed" {
+		t.Fatalf("direct после перезапуска панели: %s", st)
+	}
+
+	// 5. Независимый клиент и обычный учёт после cleanup.
+	clientAfter := "no_proxy_fixture"
+	ordinaryAfter := "not_exercised"
+	if input.MainProxy != "" {
+		groupLimitID, allLimitID := rtSpeedCreateControlLimits(t, e, env.groupID)
+		g0, _, _ := rtSpeedLimitUsed(t, e, groupLimitID)
+		a0, _, _ := rtSpeedLimitUsed(t, e, allLimitID)
+		if n, _, err := rtSpeedFetchViaProxy(input.MainProxy, rtSpeedNodeURL(input), 256<<10, 15*time.Second); err != nil || n == 0 {
+			t.Fatalf("независимый клиент после cleanup не прошёл: %v", err)
+		}
+		clientAfter = "ok"
+		if core == "xray" {
+			if !rtRtPoll(20*time.Second, func() bool {
+				gNow, _, _ := rtSpeedLimitUsed(t, e, groupLimitID)
+				aNow, _, _ := rtSpeedLimitUsed(t, e, allLimitID)
+				return gNow > g0 && aNow > a0
+			}) {
+				t.Fatal("обычный учёт клиента не восстановился после cleanup")
+			}
+			ordinaryAfter = "true"
+		}
+	}
+
+	t.Logf("FACT adapter=%s core=%s state=%s version=%q failures_recovery=ok positive_coverage=%v external_select=%v state_recovery=%v panel_restart=ok direct_after_restart=ok client_after=%s ordinary_quota_after=%s pid_stable=true selection_stable=true reason=%s",
+		core, core, env.adapter.State, version, env.allowed, externalChecked, stateRecoveryChecked, clientAfter, ordinaryAfter, env.adapter.Reason)
+}
+
+// rtSpeedActiveRestart выполняется как подтест TestRouterPanelRestartWithOpenStreams/speedtest_active_restart.
+// Ядро читается из API панели, чтобы канарейка области server не зависела от метки CoreSpecific.
+func rtSpeedActiveRestart(t *testing.T) {
+	e := rtNewSrc(t)
+	core := rtSpeedActiveKernelFromAPI(t, e)
+	input := rtReadSpeedInput(t, core)
+	before := rtSpeedSnapshot(t, e.p)
+	t.Cleanup(func() { rtSpeedRestoreSettings(t, e, before.Settings) })
+
+	env := rtSpeedPrepareActivePath(t, e, core, input)
+	version := rtSpeedKernelVersion(t, e, core)
+	pidsBefore, _ := rtRstKernelPIDs(core)
+	if len(pidsBefore) != 1 {
+		t.Fatalf("рабочее ядро %s не определено: %v", core, pidsBefore)
+	}
+	selBefore := rtSpeedSelection(t, e)
+
+	// Базовый завершённый direct результат до перезапуска панели.
+	rtSpeedSet(t, e, input.DirectURL)
+	baseStart := rtSpeedStart(t, e)
+	baseDone := rtSpeedWaitTimeout(t, e, baseStart.BatchID, 30*time.Second)
+	if baseDone.Batch == nil || baseDone.Batch.State != "completed" {
+		t.Fatalf("direct до перезапуска: %+v", baseDone.Batch)
+	}
+	baseDirect, ok := rtSpeedFindResult(baseDone.Results, speedtest.Direct)
+	if !ok || baseDirect.Status != "ok" {
+		t.Fatal("нет завершённого direct результата до перезапуска")
+	}
+
+	_, closeStream := e.rtRtProxiesEvents(t)
+	defer closeStream()
+
+	if !env.allowed {
+		// Закрытый адаптер: подтверждаем отказ до и после перезапуска, сохранение direct
+		// и не выдаём это за положительное восстановление узла.
+		if env.activeRef != "" {
+			rtSpeedVerifyDeniedNode(t, e, env.activeRef, env.adapter.Reason)
+		}
+		old := rtPanelCurrent(t, e.p)
+		restart := rtPanelRestart(t, e.p, old, nil)
+		rtPanelRestartVerdict(t, old, restart, "перезапуск панели при закрытом адаптере замера")
+		restored := rtSpeedSnapshot(t, e.p)
+		rtSpeedCheckRegistry(t, restored, core)
+		if restored.Settings.DirectURL != input.DirectURL || restored.Heavy.Kind != "" {
+			t.Fatalf("настройки или допуск после перезапуска при закрытом адаптере: %+v", restored.Heavy)
+		}
+		if dr, ok := rtSpeedFindResult(restored.Results, speedtest.Direct); !ok || dr.Status != "ok" || dr.Fingerprint != baseDirect.Fingerprint {
+			t.Fatal("после перезапуска потерян прежний direct результат")
+		}
+		if env.activeRef != "" {
+			rtSpeedVerifyDeniedNode(t, e, env.activeRef, env.adapter.Reason)
+		}
+		if next, _ := rtRstKernelPIDs(core); !slices.Equal(pidsBefore, next) || !reflect.DeepEqual(selBefore, rtSpeedSelection(t, e)) {
+			t.Fatal("перезапуск панели затронул рабочее ядро или выбор")
+		}
+		nextDirect := rtSpeedStart(t, e)
+		if st := rtSpeedWaitTimeout(t, e, nextDirect.BatchID, 30*time.Second).Batch.State; st != "completed" {
+			t.Fatalf("direct после перезапуска: %s", st)
+		}
+		t.Logf("FACT subtest=speedtest_active_restart adapter=%s core=%s state=%s version=%q node_recovery=not-supported positive_coverage=false unavailable_preserved=true direct_preserved=true direct_after_restart=ok pid_stable=true selection_stable=true reason=%s",
+			core, core, env.adapter.State, version, env.adapter.Reason)
+		return
+	}
+
+	// Разрешённый адаптер: прерываем настоящий active-core замер узла перезапуском панели.
+	rtSpeedSetNodeURL(t, e, input.CancelURL)
+	old := rtPanelCurrent(t, e.p)
+	job := rtSpeedStartScope(t, e, speedtest.Request{
+		Scope:     speedtest.ScopeNode,
+		Node:      env.activeRef,
+		Confirmed: true,
+	})
+	restart := rtPanelRestart(t, e.p, old, nil)
+	rtPanelRestartVerdict(t, old, restart, "прерван active-core замер узла")
+	restored := rtSpeedSnapshot(t, e.p)
+	if restored.Settings.DirectURL != input.DirectURL || restored.Settings.NodeURL != input.CancelURL ||
+		restored.Heavy.Kind != "" || restored.Batch == nil || restored.Batch.ID != job.BatchID {
+		t.Fatalf("после перезапуска не восстановлены настройки/пачка узла: settings=%+v heavy=%+v batch=%+v", restored.Settings, restored.Heavy, restored.Batch)
+	}
+	if restored.Batch.State != "interrupted" && restored.Batch.State != "completed" {
+		t.Fatalf("неожиданное состояние пачки узла после перезапуска: %s", restored.Batch.State)
+	}
+	if restored.Batch.State == "interrupted" {
+		nr, ok := rtSpeedFindResult(restored.Results, env.activeRef)
+		if !ok || nr.Status != "interrupted" || nr.Mbps != nil || nr.QuotaAccounting == speedtest.QuotaExcluded {
+			t.Fatalf("прерванный перезапуском результат узла нарушил контракт: %+v", nr)
+		}
+	}
+	if dr, ok := rtSpeedFindResult(restored.Results, speedtest.Direct); !ok || dr.Status != "ok" || dr.Fingerprint != baseDirect.Fingerprint {
+		t.Fatal("после перезапуска во время узлового замера потерян прежний direct результат")
+	}
+	if next, _ := rtRstKernelPIDs(core); !slices.Equal(pidsBefore, next) || !reflect.DeepEqual(selBefore, rtSpeedSelection(t, e)) {
+		t.Fatal("перезапуск панели во время узлового замера затронул рабочее ядро или выбор")
+	}
+	// После перезапуска старый подготовленный путь не принимается без нового штатного Apply.
+	if n, ok := rtSpeedFindCatalogNode(restored, env.activeRef); !ok || n.Availability.Available || n.Availability.Reason != speedtest.ReasonMeasurementPathMissing {
+		t.Fatalf("старый путь остался доступен после перезапуска панели: %+v", n.Availability)
+	}
+	rtSpeedVerifyDeniedNode(t, e, env.activeRef, speedtest.ReasonMeasurementPathMissing)
+	nextDirect := rtSpeedStart(t, e)
+	if st := rtSpeedWaitTimeout(t, e, nextDirect.BatchID, 30*time.Second).Batch.State; st != "completed" {
+		t.Fatalf("direct после перезапуска панели: %s", st)
+	}
+	t.Logf("FACT subtest=speedtest_active_restart adapter=%s core=%s state=%s version=%q batch_state=%s positive_coverage=true direct_preserved=true direct_after_restart=ok pid_stable=true selection_stable=true",
+		core, core, env.adapter.State, version, restored.Batch.State)
 }

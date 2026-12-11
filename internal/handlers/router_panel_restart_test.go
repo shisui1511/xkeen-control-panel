@@ -440,6 +440,7 @@ func TestRouterPanelRestartWithOpenStreams(t *testing.T) {
 		upd, layer = streamEnd(updDone), streamEnd(layerDone)
 	})
 	rtPanelRestartVerdict(t, old, res, "потоки: обновление "+upd+", слой "+layer)
+	t.Run("speedtest_active_restart", rtSpeedActiveRestart)
 }
 
 func TestRouterSpeedtestPanelRestart(t *testing.T) {
