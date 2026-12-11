@@ -149,7 +149,10 @@
   }
 
   const rows = $derived.by(() => {
-    const byRef = new Map(results.map((result) => [result.ref, result]));
+    const byRef = new Map<string, SpeedResult>();
+    for (const result of results) {
+      if (!byRef.has(result.ref)) byRef.set(result.ref, result);
+    }
     const nodes = catalog.nodes.filter((node) => node.ref !== '');
     const ranked = nodes
       .map((node, catalogIndex) => ({
