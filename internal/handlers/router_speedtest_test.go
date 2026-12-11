@@ -1195,22 +1195,28 @@ func rtSpeedActiveKernelFromAPI(t *testing.T, e *rtSrc) string {
 
 func rtSpeedKernelVersion(t *testing.T, e *rtSrc, core string) string {
 	t.Helper()
-	res := e.call(http.MethodGet, "/api/version", nil)
+	res := e.call(http.MethodGet, "/api/kernels", nil)
 	if res.Status != http.StatusOK {
 		return ""
 	}
-	var v map[string]any
-	if json.Unmarshal(res.Data, &v) != nil {
+	var list []struct {
+		Name           string `json:"name"`
+		CurrentVersion string `json:"current_version"`
+		Version        string `json:"version"`
+	}
+	if json.Unmarshal(res.Data, &list) != nil {
 		return ""
 	}
-	if s, _ := v[core+"_version"].(string); strings.TrimSpace(s) != "" {
-		return strings.TrimSpace(strings.SplitN(s, "\n", 2)[0])
-	}
-	if kernels, _ := v["kernels"].(map[string]any); kernels != nil {
-		if k, _ := kernels[core].(map[string]any); k != nil {
-			if s, _ := k["version"].(string); strings.TrimSpace(s) != "" {
-				return strings.TrimSpace(strings.SplitN(s, "\n", 2)[0])
-			}
+	for _, k := range list {
+		if k.Name != core {
+			continue
+		}
+		v := strings.TrimSpace(k.CurrentVersion)
+		if v == "" {
+			v = strings.TrimSpace(k.Version)
+		}
+		if v != "" {
+			return strings.TrimSpace(strings.SplitN(v, "\n", 2)[0])
 		}
 	}
 	return ""

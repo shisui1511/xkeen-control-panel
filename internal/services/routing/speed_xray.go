@@ -393,12 +393,14 @@ func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, l
 	}
 	prev, _ := s.loadSpeedStateLocked()
 	owner := s.ownerLocked()
-	reuse := prev.Owner == owner && prev.GroupID == cand.GroupID && prev.Ref == cand.Ref &&
-		prev.Fingerprint == cand.Fingerprint && prev.Selection == cand.Selection &&
-		prev.Canonical == cand.Canonical && prev.Port > 0 && prev.User != "" && prev.Pass != "" &&
+	// В пределах одного процесса панели сохраняем локальный слушатель (порт и
+	// пароль): смена выбора через Select меняет только 04_outbounds.xcp-groups.json
+	// (xcp-g-<id> и xcp-spd-out), 03_inbounds.xcp-speed.json остаётся неизменным
+	// и горячая замена Xray проходит без перезапуска рабочего ядра.
+	reuseListener := prev.Owner == owner && prev.Port > 0 && prev.User != "" && prev.Pass != "" &&
 		speedXrayPortReusable(prev.Port)
 	port, user, pass := prev.Port, prev.User, prev.Pass
-	if !reuse {
+	if !reuseListener {
 		var err error
 		port, err = speedXrayAllocatePort()
 		if err != nil {
