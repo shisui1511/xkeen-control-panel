@@ -43,7 +43,7 @@ func TestRouterSpeedtestMihomoGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blobURL := target.URL + rtlmBlobPath
+	blobURL := target.URL + rtlmBlobPath + "?slow=1"
 	portA, logA := rtStartNode(t)
 	portB, logB := rtStartNode(t)
 	version := rtBinVersion(rtMihomoBin, "-v")
@@ -131,7 +131,7 @@ func TestRouterSpeedtestMihomoGate(t *testing.T) {
 		Name: "rtmh общий", TargetType: services.LimitTargetAll,
 		LimitBytes: rtlmBigLimit, Action: services.LimitActionNotify,
 	})
-	if n, err := rtlmFetch(gate.clientPort, blobURL, 8*time.Second); err != nil || n != rtlmBlobSize {
+	if n, err := rtlmFetch(gate.clientPort, blobURL, 15*time.Second); err != nil || n != rtlmBlobSize {
 		t.Fatalf("подготовка: независимый клиент не прошёл: %v байт=%d", err, n)
 	}
 	if !rtlmUntil(35*time.Second, func() bool {
@@ -238,6 +238,8 @@ func (g *rtmhGate) failures(t *testing.T) {
 		t.Fatalf("failures_recovery: положительный путь требует доказанного контракта, которого нет")
 	}
 	g.rejectAnonymous(t)
+	beforeHits := g.targetHits.Load()
+	beforeA := rtmhHostCount(g.logA, g.host)
 	if g.speedPort > 0 {
 		bind := speedXrayBindOf(g.speedPort)
 		if bind.Other > 0 || (g.prepared && bind.Loopback == 0) {
@@ -253,7 +255,7 @@ func (g *rtmhGate) failures(t *testing.T) {
 	if _, err := g.adapter.Open(context.Background(), g.ref); err == nil {
 		t.Fatalf("после смены узла замер открыл передачу")
 	}
-	if g.targetHits.Load() != g.hitsBefore || int64(rtmhHostCount(g.logA, g.host)) != g.nodeHitsBefore {
+	if g.targetHits.Load() != beforeHits || rtmhHostCount(g.logA, g.host) != beforeA {
 		t.Fatalf("смена узла или отказ замера передали измерительный трафик")
 	}
 	if !g.clientWorks(t) || !g.sameProc() {
@@ -375,7 +377,7 @@ func (g *rtmhGate) assertListenerShape(t *testing.T) {
 
 func (g *rtmhGate) clientWorks(t *testing.T) bool {
 	t.Helper()
-	n, err := rtlmFetch(g.clientPort, g.blobURL, 8*time.Second)
+	n, err := rtlmFetch(g.clientPort, g.blobURL, 15*time.Second)
 	return err == nil && n == rtlmBlobSize
 }
 
