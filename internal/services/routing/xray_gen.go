@@ -779,7 +779,7 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 	// не валит «Применить»: путь просто не пишется.
 	var speedEmit speedXrayEmit
 	if s.speedXrayAllowed() {
-		speedEmit = s.syncSpeedXray(groups.Items, cat.Xray, liveSelection(in.Live))
+		speedEmit = s.syncSpeedXray(groups.Items, cat.Xray, liveSelection(in.Live), in)
 		parts = append(parts, "speed-xray", speedEmit.Generation)
 	}
 	key := hashParts(parts...)

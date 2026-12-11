@@ -114,7 +114,7 @@ func (l *Layer) PreviewApply() (ApplyPreview, error) {
 	}
 
 	kernels := l.previewKernels(installed)
-	req := ApplyRequest{Trigger: TriggerUser, Source: SourceDraft}
+	req := ApplyRequest{Trigger: TriggerUser, Source: SourceDraft, Preview: true}
 	plan, _, err := l.pipeline.buildPlan(st, &req, installed)
 	var de *driftBlockedError
 	var be *BuildError

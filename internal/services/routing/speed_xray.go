@@ -373,32 +373,70 @@ func (c *speedXrayConn) Close() error {
 
 // syncSpeedXray готовит или переиспользует путь под текущий вход генератора.
 // Несовместимый маршрут не меняет остальные файлы: возвращается пустой набор.
-func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, live map[string]string) speedXrayEmit {
+// Предпросмотр (in.Preview) и стартовая сверка (TriggerStartup) не выпускают
+// новый путь и не меняют speed-xray.json: если на диске уже лежит прежний
+// слушатель, его параметры переиспользуются без diff, чтобы перезапуск панели
+// не перезапускал рабочее ядро Xray и не открывал путь до следующего Apply.
+func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, live map[string]string, in configlayer.Input) speedXrayEmit {
 	s.speedMu.Lock()
 	defer s.speedMu.Unlock()
+	readOnly := in.Preview || in.Trigger == configlayer.TriggerStartup
+	selectOnly := in.Trigger == configlayer.TriggerSelect
 	version := ""
 	if s.d.KernelVersion != nil {
 		version = strings.TrimSpace(s.d.KernelVersion(configlayer.KernelXray))
 	}
 	if !s.speedXrayFixture.Load() && !speedXrayPolicyCompatible(version, s.d.GOARCH) {
-		s.dropSpeedStateLocked()
+		if !readOnly {
+			s.dropSpeedStateLocked()
+		}
 		s.speedRefusal = speedtest.ReasonAdapterUnverified
 		return speedXrayEmit{}
 	}
 	cand, reason := resolveSpeedXray(groups, catalog, live)
 	if reason != "" {
-		s.dropSpeedStateLocked()
+		if !readOnly {
+			s.dropSpeedStateLocked()
+		}
 		s.speedRefusal = reason
 		return speedXrayEmit{}
 	}
-	prev, _ := s.loadSpeedStateLocked()
+	prev, prevErr := s.loadSpeedStateLocked()
 	owner := s.ownerLocked()
+	if readOnly {
+		port, user, pass := prev.Port, prev.User, prev.Pass
+		if prevErr != nil || port <= 0 || user == "" || pass == "" {
+			var ok bool
+			port, user, pass, ok = s.readSpeedXrayInboundLocked()
+			if !ok {
+				return speedXrayEmit{}
+			}
+		}
+		gen := hashParts("preserved", cand.GroupID, cand.Ref, cand.Fingerprint, cand.Selection, cand.Canonical, strconv.Itoa(port), user, pass)
+		return speedXrayEmit{
+			Generation: gen, InboundTag: speedXrayInboundTag, OutboundTag: speedXrayOutboundTag,
+			Port: port, User: user, Pass: pass, Outbound: cand.Outbound,
+		}
+	}
 	// В пределах одного процесса панели сохраняем локальный слушатель (порт и
 	// пароль): смена выбора через Select меняет только 04_outbounds.xcp-groups.json
 	// (xcp-g-<id> и xcp-spd-out), 03_inbounds.xcp-speed.json остаётся неизменным
 	// и горячая замена Xray проходит без перезапуска рабочего ядра.
-	reuseListener := prev.Owner == owner && prev.Port > 0 && prev.User != "" && prev.Pass != "" &&
+	reuseListener := prevErr == nil && prev.Owner == owner && prev.Port > 0 && prev.User != "" && prev.Pass != "" &&
 		speedXrayPortReusable(prev.Port)
+	if selectOnly && !reuseListener {
+		// Select после перезапуска панели (до штатного Apply) не выпускает новый
+		// speed-xray.json и не меняет прежний 03_inbounds.xcp-speed.json на диске.
+		port, user, pass, ok := s.readSpeedXrayInboundLocked()
+		if !ok {
+			return speedXrayEmit{}
+		}
+		gen := hashParts("preserved", cand.GroupID, cand.Ref, cand.Fingerprint, cand.Selection, cand.Canonical, strconv.Itoa(port), user, pass)
+		return speedXrayEmit{
+			Generation: gen, InboundTag: speedXrayInboundTag, OutboundTag: speedXrayOutboundTag,
+			Port: port, User: user, Pass: pass, Outbound: cand.Outbound,
+		}
+	}
 	port, user, pass := prev.Port, prev.User, prev.Pass
 	if !reuseListener {
 		var err error
@@ -838,6 +876,55 @@ func (s *Service) dropSpeedStateLocked() {
 		return
 	}
 	_ = os.Remove(path)
+}
+
+// readSpeedXrayInboundLocked читает параметры уже лежащего на диске слушателя
+// 03_inbounds.xcp-speed.json (без создания speed-xray.json), чтобы стартовая
+// сборка и предпросмотр не вносили diff и не перезапускали ядро Xray.
+func (s *Service) readSpeedXrayInboundLocked() (int, string, string, bool) {
+	if s.d.Layer == nil {
+		return 0, "", "", false
+	}
+	dir := s.d.Layer.Roots().Xray
+	if dir == "" {
+		return 0, "", "", false
+	}
+	path, err := utils.NewPathValidator([]string{dir}).ValidateUnder(dir+"/"+speedXrayInboundFile, dir)
+	if err != nil {
+		return 0, "", "", false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, "", "", false
+	}
+	var doc struct {
+		Inbounds []struct {
+			Tag      string `json:"tag"`
+			Listen   string `json:"listen"`
+			Port     int    `json:"port"`
+			Protocol string `json:"protocol"`
+			Settings struct {
+				Auth     string `json:"auth"`
+				Accounts []struct {
+					User string `json:"user"`
+					Pass string `json:"pass"`
+				} `json:"accounts"`
+			} `json:"settings"`
+		} `json:"inbounds"`
+	}
+	if json.Unmarshal(data, &doc) != nil || len(doc.Inbounds) != 1 {
+		return 0, "", "", false
+	}
+	inb := doc.Inbounds[0]
+	if inb.Tag != speedXrayInboundTag || inb.Listen != "127.0.0.1" || inb.Protocol != "socks" ||
+		inb.Port <= 0 || inb.Settings.Auth != "password" || len(inb.Settings.Accounts) != 1 {
+		return 0, "", "", false
+	}
+	acc := inb.Settings.Accounts[0]
+	if acc.User == "" || acc.Pass == "" {
+		return 0, "", "", false
+	}
+	return inb.Port, acc.User, acc.Pass, true
 }
 
 func speedXrayCreds() (string, string, error) {
