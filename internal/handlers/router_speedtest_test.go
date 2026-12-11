@@ -1117,14 +1117,11 @@ func rtSpeedStandNodeText(t *testing.T, in rtSpeedInput) (string, string) {
 			return "", ""
 		}
 		node := parsed.Nodes[in.Line-1]
-		if len(node.Raw) == 0 {
+		text := strings.TrimSpace(node.Text)
+		if text == "" {
 			return "", ""
 		}
-		b, err := json.Marshal(map[string]any{"proxies": []any{node.Raw}})
-		if err != nil {
-			return "", ""
-		}
-		return string(b), proxyping.Fingerprint(node)
+		return text, proxyping.Fingerprint(node)
 	}
 	lines := bytes.Split(raw, []byte{'\n'})
 	if in.Line > len(lines) {
@@ -1409,6 +1406,7 @@ func rtSpeedPrepareActivePath(t *testing.T, e *rtSrc, core string, input rtSpeed
 	}
 
 	if !allowed {
+		wantFP := rtSpeedTryFingerprint(t, input)
 		for _, n := range snap.Catalog.Nodes {
 			if n.Availability.Available {
 				t.Fatalf("закрытый адаптер %s пометил узел %s доступным", core, n.Ref)
@@ -1422,37 +1420,56 @@ func rtSpeedPrepareActivePath(t *testing.T, e *rtSrc, core string, input rtSpeed
 			if g.Mode != "manual" {
 				continue
 			}
-			var cur, other, curRef string
+			var cur, curRef, fpMember, fpRef, firstMember, firstRef string
 			for _, m := range g.Members {
 				if m.Kind != "node" || m.Ref == "" {
 					continue
 				}
-				if m.Member == g.Current {
-					cur = m.Member
-					curRef = m.Ref
-				} else if other == "" {
-					other = m.Member
+				if firstRef == "" {
+					firstMember, firstRef = m.Member, m.Ref
 				}
-			}
-			if cur == "" {
-				for _, m := range g.Members {
-					if m.Kind == "node" && m.Ref != "" {
-						cur = m.Member
-						curRef = m.Ref
-						break
+				if m.Member == g.Current {
+					cur, curRef = m.Member, m.Ref
+				}
+				if wantFP != "" {
+					if cn, ok := rtSpeedFindCatalogNode(snap, m.Ref); ok && cn.Fingerprint == wantFP {
+						fpMember, fpRef = m.Member, m.Ref
 					}
 				}
 			}
-			if curRef != "" {
-				env.groupID = g.ID
-				env.currentMember = g.Current
-				env.otherMember = other
-				if n, ok := rtSpeedFindCatalogNode(snap, curRef); ok {
-					env.activeRef = n.Ref
-					env.activeNode = n
-				}
-				break
+			chosen, chosenRef := cur, curRef
+			if fpRef != "" {
+				chosen, chosenRef = fpMember, fpRef
+			} else if chosenRef == "" {
+				chosen, chosenRef = firstMember, firstRef
 			}
+			if chosenRef == "" {
+				continue
+			}
+			if chosen != "" && g.Current != chosen {
+				origCurrent := g.Current
+				if origCurrent != "" {
+					t.Cleanup(func() {
+						rtSpeedSelectMember(t, e.with(t), g.ID, origCurrent)
+					})
+				}
+				rtSpeedSelectMember(t, e, g.ID, chosen)
+			}
+			var other string
+			for _, m := range g.Members {
+				if m.Kind == "node" && m.Ref != "" && m.Member != chosen {
+					other = m.Member
+					break
+				}
+			}
+			env.groupID = g.ID
+			env.currentMember = chosen
+			env.otherMember = other
+			if n, ok := rtSpeedFindCatalogNode(snap, chosenRef); ok {
+				env.activeRef = n.Ref
+				env.activeNode = n
+			}
+			break
 		}
 		return env
 	}
