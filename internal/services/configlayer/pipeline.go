@@ -992,6 +992,7 @@ func (bt *buildTimes) log(trigger Trigger) {
 func (p *Pipeline) listenerFileKeys(used Input, snap State, installed InstalledKernels, req ApplyRequest, files []GeneratedFile) ([]string, error) {
 	before := used
 	before.Live = snap.Live
+	before.Preview = true
 	prev, err := p.d.Registry.Build(before, installed)
 	if err != nil {
 		return nil, err

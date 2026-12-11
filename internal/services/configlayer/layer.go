@@ -497,7 +497,7 @@ func (l *Layer) evaluate(st State) FilesEvent {
 	// Pending: файл, которого нет в манифесте, или чей хэш у черновика отличается
 	// от записи манифеста при совпадающем диске. Ошибка сборки здесь не важна:
 	// «Применить» покажет её сам.
-	if generated, err := l.registry.Build(Input{Sections: st.Draft, Live: st.Live, Mode: SourceDraft, Routing: routingFacts(l.opts.Roots, st.Routing)}, l.installed()); err == nil {
+	if generated, err := l.registry.Build(Input{Sections: st.Draft, Live: st.Live, Mode: SourceDraft, Routing: routingFacts(l.opts.Roots, st.Routing), Preview: true}, l.installed()); err == nil {
 		for _, g := range generated {
 			key := g.Key()
 			i, known := index[key]

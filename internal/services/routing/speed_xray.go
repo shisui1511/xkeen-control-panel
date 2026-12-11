@@ -371,11 +371,11 @@ func (c *speedXrayConn) Close() error {
 	return err
 }
 
-// speedXrayCanMint разрешает выпуск нового speed-xray.json только при штатных
-// триггерах применения Xray (или прямом вызове генератора в фикстуре gate).
-// Предпросмотр, стартовая сверка, Select и проходы, ограниченные другим ядром
-// (например, TriggerLimitTail / TriggerDatRefresh для Mihomo), не выпускают путь.
-func speedXrayCanMint(in configlayer.Input) bool {
+// speedXrayCanMint разрешает выпуск нового speed-xray.json только при явных
+// штатных триггерах применения Xray (в фикстуре gate допускается пустой триггер
+// прямого вызова генератора). Предпросмотр, фоновая сверка дрейфа, diff,
+// стартовая сверка, Select и проходы, ограниченные другим ядром, не выпускают путь.
+func speedXrayCanMint(in configlayer.Input, fixture bool) bool {
 	if in.Preview {
 		return false
 	}
@@ -383,8 +383,10 @@ func speedXrayCanMint(in configlayer.Input) bool {
 		return false
 	}
 	switch in.Trigger {
-	case "", configlayer.TriggerUser, configlayer.TriggerRebuild, configlayer.TriggerKernelInstalled, configlayer.TriggerSourceRefresh:
+	case configlayer.TriggerUser, configlayer.TriggerRebuild, configlayer.TriggerKernelInstalled, configlayer.TriggerSourceRefresh:
 		return true
+	case "":
+		return fixture
 	default:
 		return false
 	}
@@ -392,14 +394,15 @@ func speedXrayCanMint(in configlayer.Input) bool {
 
 // syncSpeedXray готовит или переиспользует путь под текущий вход генератора.
 // Несовместимый маршрут не меняет остальные файлы: возвращается пустой набор.
-// Вне разрешённых триггеров применения Xray (предпросмотр, стартовая сверка,
-// фоновые проходы Mihomo) speed-xray.json не создаётся и не удаляется: если на
-// диске уже лежит прежний слушатель, его параметры переиспользуются без diff,
-// чтобы перезапуск панели не перезапускал ядро Xray и не открывал путь до Apply.
+// Вне разрешённых триггеров применения Xray (предпросмотр, сверка дрейфа, diff,
+// стартовая сверка, фоновые проходы Mihomo) speed-xray.json не создаётся и не
+// удаляется: если на диске уже лежит прежний слушатель, его параметры
+// переиспользуются без diff, чтобы перезапуск панели не перезапускал ядро Xray
+// и не открывал путь до Apply.
 func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, live map[string]string, in configlayer.Input) speedXrayEmit {
 	s.speedMu.Lock()
 	defer s.speedMu.Unlock()
-	canMint := speedXrayCanMint(in)
+	canMint := speedXrayCanMint(in, s.speedXrayFixture.Load())
 	selectOnly := !in.Preview && in.Trigger == configlayer.TriggerSelect && (in.Kernel == "" || in.Kernel == configlayer.KernelXray)
 	readOnly := !canMint && !selectOnly
 	version := ""
