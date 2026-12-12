@@ -151,7 +151,7 @@ func rtTplProfileCount() int {
 // заглушки подписки, настоящий mihomo -t принял; затем предпросмотр, занятое имя (409),
 // шаблон вне списка (400) и профиль без единого источника.
 func TestRouterProfileTemplates(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "создание профилей из шаблонов и проверка mihomo -t не зависят от активного ядра; применение профиля на обоих ядрах покрывает TestRouterProfileActivatePID", "TestRouterProfileActivatePID")
 	if _, err := os.Stat(rtSaveBinary); err != nil {
 		t.Skip("Mihomo не установлен на стенде")
 	}
@@ -369,7 +369,7 @@ func rtCpExists(path string) bool {
 // побайтная. Метки ядра нет: взятие идёт при любом активном ядре.
 func TestRouterProfileCopyPanel(t *testing.T) {
 	routertest.Slow(t, "взятие маршрутизации Mihomo с «Применить», перезапуском и проверками mihomo -t")
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "копирование профиля панели Mihomo и проверка mihomo -t не зависят от активного ядра; применение профиля на обоих ядрах покрывает TestRouterProfileActivatePID", "TestRouterProfileActivatePID")
 	if _, err := os.Stat(rtSaveBinary); err != nil {
 		t.Skip("Mihomo не установлен на стенде")
 	}
@@ -627,7 +627,7 @@ func rtDepNames(t *testing.T, r rtSrcResp) []string {
 // удаление не блокируется, файл rt-dep-a не меняется побайтно. Метки ядра нет: поиск
 // только читает файлы профилей.
 func TestRouterProfileDeps(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "проверка зависимостей профилей Mihomo по файлам не зависит от активного ядра; применение профиля на обоих ядрах покрывает TestRouterProfileActivatePID", "TestRouterProfileActivatePID")
 	if _, err := os.Stat(rtSaveBinary); err != nil {
 		t.Skip("Mihomo не установлен на стенде")
 	}
@@ -698,18 +698,28 @@ func (e *rtSrc) rtFillSniffer() (value map[string]any, dirty bool) {
 	return value, dirty
 }
 
-// rtFillDropSaved удаляет сохранённые значения секций Mihomo из черновика и
-// применяет, если они там были. Секции под управлением панели не трогаются.
-func (e *rtSrc) rtFillDropSaved() {
+// rtFillDropSavedDraft удаляет сохранённые значения секций Mihomo из черновика
+// без «Применить». Секции под управлением панели не трогаются.
+func (e *rtSrc) rtFillDropSavedDraft() bool {
 	e.t.Helper()
 	if _, taken := e.rtRtOwnership("mihomo"); taken {
-		return
+		return false
 	}
 	for _, id := range configlayer.MihomoSectionIDs {
 		r := e.call(http.MethodPost, "/api/configlayer/draft", map[string]any{"revision": e.revision(), "section": configlayer.CoreSectionName(configlayer.KernelMihomo, id), "value": nil})
 		if r.Status != http.StatusOK {
 			e.t.Fatalf("удаление сохранённой секции Mihomo %s: %d %s", id, r.Status, r.Code)
 		}
+	}
+	return true
+}
+
+// rtFillDropSaved удаляет сохранённые значения секций Mihomo из черновика и
+// применяет, если они там были. Секции под управлением панели не трогаются.
+func (e *rtSrc) rtFillDropSaved() {
+	e.t.Helper()
+	if !e.rtFillDropSavedDraft() {
+		return
 	}
 	if e.rtRtDraftChanges() > 0 {
 		e.rtRtApplyOK("сброс сохранённых секций Mihomo")
@@ -737,7 +747,7 @@ func rtFillHasSkip(sniffer map[string]any) bool {
 // при любом активном ядре.
 func TestRouterCoresFill(t *testing.T) {
 	routertest.Slow(t, "«Применить» с перезапуском Mihomo после fill шаблона и отпускание")
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "заполнение секций Mihomo из шаблона и проверка mihomo -t не зависят от активного ядра; применение профиля на обоих ядрах покрывает TestRouterProfileActivatePID", "TestRouterProfileActivatePID")
 	if _, err := os.Stat(rtSaveBinary); err != nil {
 		t.Skip("Mihomo не установлен на стенде")
 	}
@@ -813,4 +823,5 @@ func TestRouterCoresFill(t *testing.T) {
 	if r := e.rtCoresPost("/fill", map[string]any{"template": file}); r.Status != http.StatusConflict || r.Code != "section_not_managed" {
 		t.Errorf("fill при отпущенном Mihomo: %d %q, ожидалось 409 section_not_managed", r.Status, r.Code)
 	}
+	e.rtFillDropSavedDraft()
 }
