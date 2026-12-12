@@ -38,6 +38,7 @@ type Target struct {
 // Current читает цель из окружения. Без переменных тест запущен мимо make router-test.
 func Current(t testing.TB) Target {
 	t.Helper()
+	stopRequested(t)
 	tg := Target{
 		Arch:    os.Getenv("XCP_RT_ARCH"),
 		Core:    os.Getenv("XCP_RT_CORE"),
@@ -235,19 +236,39 @@ type Panel struct {
 }
 
 // NewPanel читает сессию из XCP_RT_SESSION_FILE (строки XCP_RT_COOKIE=<имя>=<значение>
-// и XCP_RT_CSRF=<токен>) и адрес панели из XCP_RT_PANEL.
+// и XCP_RT_CSRF=<токен>) и адрес панели из XCP_RT_PANEL. Проверяет флаг мягкой остановки
+// сессии и снимает активную подготовку других семейств.
 func NewPanel(t testing.TB) *Panel {
 	t.Helper()
-	return newPanel(t, "")
+	stopRequested(t)
+	ExitFamiliesExcept(t, "")
+	return newPanelRaw(t, "")
+}
+
+// NewPanelForFamily читает сессию панели для теста из семейства family: проверяет флаг
+// мягкой остановки и снимает активную подготовку всех семейств, кроме family.
+func NewPanelForFamily(t testing.TB, family string) *Panel {
+	t.Helper()
+	stopRequested(t)
+	ExitFamiliesExcept(t, family)
+	return newPanelRaw(t, "")
+}
+
+// NewPanelNoStop читает сессию панели без проверки флага остановки и без выхода из семейств.
+// Используется исключительно в Cleanup семейств и TestRouterZZFamilyCleanup (D-14).
+func NewPanelNoStop(t testing.TB) *Panel {
+	t.Helper()
+	return newPanelRaw(t, "")
 }
 
 // SecondPanel читает отдельную сессию для проверки межсессионных операций.
 func SecondPanel(t testing.TB) *Panel {
 	t.Helper()
-	return newPanel(t, "_2")
+	stopRequested(t)
+	return newPanelRaw(t, "_2")
 }
 
-func newPanel(t testing.TB, suffix string) *Panel {
+func newPanelRaw(t testing.TB, suffix string) *Panel {
 	t.Helper()
 	base := os.Getenv("XCP_RT_PANEL")
 	file := os.Getenv("XCP_RT_SESSION_FILE")
