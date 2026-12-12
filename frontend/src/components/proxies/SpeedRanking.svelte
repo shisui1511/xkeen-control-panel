@@ -148,48 +148,6 @@
     return latencyLeft - latencyRight;
   }
 
-  const rows = $derived.by(() => {
-    const byRef = new Map<string, SpeedResult>();
-    for (const result of results) {
-      if (!byRef.has(result.ref)) byRef.set(result.ref, result);
-    }
-    const nodes = catalog.nodes.filter((node) => node.ref !== '');
-    const ranked = nodes
-      .map((node, catalogIndex) => ({
-        node,
-        result: byRef.get(node.ref),
-        rank: null as number | null,
-        catalogIndex
-      }))
-      .filter((row) => comparable(row.node, row.result))
-      .sort(bySpeed);
-    const rankOf = new Map(ranked.map((row, index) => [row.node.ref, index + 1]));
-    return nodes.map((node, catalogIndex) => ({
-      node,
-      result: byRef.get(node.ref),
-      rank: rankOf.get(node.ref) ?? null,
-      catalogIndex
-    }));
-  });
-
-  const directResult = $derived(results.find((result) => result.ref === 'direct'));
-  const directComparable = $derived(
-    !!directResult &&
-      directResult.status === 'ok' &&
-      !directResult.stale &&
-      finite(directResult.mbps)
-  );
-  const maxMbps = $derived.by(() => {
-    let max = 0;
-    for (const row of rows) {
-      const mbps = row.result?.mbps;
-      if (row.rank != null && finite(mbps)) max = Math.max(max, mbps);
-    }
-    const directMbps = directResult?.mbps;
-    if (directComparable && finite(directMbps)) max = Math.max(max, directMbps);
-    return max;
-  });
-
   const runtimeGroups = $derived(
     groups.filter(
       (group) => group.mode === 'manual' || group.mode === 'auto' || group.mode === 'fallback'
@@ -224,9 +182,62 @@
     return options.find((option) => option.value !== ALL)?.value ?? ALL;
   });
 
+  const catalogNodes = $derived(catalog.nodes.filter((node) => node.ref !== ''));
+
+  const rows = $derived.by(() => {
+    const byRef = new Map<string, SpeedResult>();
+    for (const result of results) {
+      if (!byRef.has(result.ref)) byRef.set(result.ref, result);
+    }
+    const subset =
+      selected === ALL
+        ? catalogNodes
+        : catalogNodes.filter((node) => node.groups.includes(selected));
+    const ranked = subset
+      .map((node, catalogIndex) => ({
+        node,
+        result: byRef.get(node.ref),
+        rank: null as number | null,
+        catalogIndex
+      }))
+      .filter((row) => comparable(row.node, row.result))
+      .sort(bySpeed);
+    const rankOf = new Map(ranked.map((row, index) => [row.node.ref, index + 1]));
+    return subset.map((node, catalogIndex) => ({
+      node,
+      result: byRef.get(node.ref),
+      rank: rankOf.get(node.ref) ?? null,
+      catalogIndex
+    }));
+  });
+
+  const directResult = $derived(results.find((result) => result.ref === 'direct'));
+  const directComparable = $derived(
+    !!directResult &&
+      directResult.status === 'ok' &&
+      !directResult.stale &&
+      finite(directResult.mbps)
+  );
+  const maxMbps = $derived.by(() => {
+    let max = 0;
+    for (const row of rows) {
+      const mbps = row.result?.mbps;
+      if (row.rank != null && finite(mbps)) max = Math.max(max, mbps);
+    }
+    const directMbps = directResult?.mbps;
+    if (directComparable && finite(directMbps)) max = Math.max(max, directMbps);
+    return max;
+  });
+
   const activeGroup = $derived(runtimeGroups.find((group) => group.id === selected));
   const manualGroup = $derived(activeGroup?.mode === 'manual' ? activeGroup : undefined);
-  const scopeRows = $derived(ordered(selected));
+  const scopeRows = $derived.by(() => {
+    const ranked = rows
+      .filter((row) => row.rank != null)
+      .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
+    const rest = rows.filter((row) => row.rank == null);
+    return [...ranked, ...rest];
+  });
   const eligibleCount = $derived(scopeRows.filter((row) => row.node.availability.available).length);
   const queueByRef = $derived(new Map((batch?.rows ?? []).map((row) => [row.ref, row])));
   const jobRunning = $derived(batch?.state === 'running');
@@ -263,24 +274,14 @@
     const names: string[] = [];
     for (const row of batchForList.rows ?? []) {
       if (row.status !== 'skipped' || row.ref === 'direct') continue;
-      const node = rows.find((item) => item.node.ref === row.ref);
-      if (node?.node.display) names.push(node.node.display);
+      const node = catalogNodes.find((item) => item.ref === row.ref);
+      if (node?.display) names.push(node.display);
     }
     return names;
   });
 
-  function ordered(sourceId: string): RankRow[] {
-    const subset =
-      sourceId === ALL ? rows : rows.filter((row) => row.node.groups.includes(sourceId));
-    const ranked = subset
-      .filter((row) => row.rank != null)
-      .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
-    const rest = subset.filter((row) => row.rank == null);
-    return [...ranked, ...rest];
-  }
-
   const focusIndex = $derived(
-    focusNode === '' ? -1 : ordered(selected).findIndex((row) => row.node.ref === focusNode)
+    focusNode === '' ? -1 : scopeRows.findIndex((row) => row.node.ref === focusNode)
   );
   const shown = $derived(
     Math.max(extraFor === selected ? PAGE + extra : PAGE, focusIndex >= 0 ? focusIndex + 1 : PAGE)
@@ -289,18 +290,17 @@
   const blocks = $derived.by(() => {
     const limit = shown;
     if (selected !== ALL) {
-      const all = ordered(selected);
       return [
         {
           id: selected,
           title: '',
-          total: all.length,
-          rows: all.slice(0, limit)
+          total: scopeRows.length,
+          rows: scopeRows.slice(0, limit)
         }
       ] satisfies Block[];
     }
     const groupsOf: Record<string, RankRow[]> = {};
-    for (const row of ordered(ALL)) {
+    for (const row of scopeRows) {
       const id = row.node.source_id || row.node.source_name || row.node.ref;
       (groupsOf[id] ??= []).push(row);
     }
@@ -330,10 +330,12 @@
     return visible;
   });
 
-  const totalRows = $derived(ordered(selected).length);
+  const totalRows = $derived(scopeRows.length);
   const shownRows = $derived(blocks.reduce((sum, block) => sum + block.rows.length, 0));
   const more = $derived(Math.max(0, totalRows - shownRows));
-  const knownFocus = $derived(focusNode === '' || rows.some((row) => row.node.ref === focusNode));
+  const knownFocus = $derived(
+    focusNode === '' || catalogNodes.some((node) => node.ref === focusNode)
+  );
   const cpuBound = $derived(
     rows.some((row) => row.result?.cpu_bound === true) || directResult?.cpu_bound === true
   );
