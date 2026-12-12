@@ -666,12 +666,18 @@ EOF
   if [ "$rc" != 0 ]; then
     chk FAIL rt-env "проверка блока xcp-rt не выполнилась (код ssh $rc)"
   elif [ "${RT_EXPECT_RT_ENV:-0}" = 1 ]; then
-    # Подтверждение — только строка принятого значения с тем же числом, что в блоке
+    # Сверка полноты блока xcp-rt со всей таблицей RT_RTENV_VALUES (из lib.sh):
+    # паника go test -timeout посреди RealTime-теста может оставить xcp.env без части строк.
+    rte_absent=""
+    for rte_w in $RT_RTENV_VALUES; do
+      printf '%s\n' "$rte_vars" | grep -qxF "$rte_w" || rte_absent="$rte_absent $rte_w"
+    done
+    # Подтверждение — только строка принятого значения с тем же числом, что в таблице
     # («xcp-rt: <имя>=<секунды> (по умолчанию …)», rtenv.Var.Parse). Строка «… отклонено: …»
     # значит, что панель работает на сроке по умолчанию: это FAIL с текстом строки, не PASS.
     rte_miss=""
     rte_rej=""
-    for rte_kv in $rte_vars; do
+    for rte_kv in $RT_RTENV_VALUES; do
       rte_n=${rte_kv%%=*}
       rte_v=${rte_kv#*=}
       if printf '%s\n' "$rte_log" | grep -qE "xcp-rt: ${rte_n}=.* отклонено"; then
@@ -690,6 +696,8 @@ EOF
       chk FAIL rt-env "прогон записал блок xcp-rt, а в xcp.env его нет"
     elif [ -z "$rte_vars" ]; then
       chk FAIL rt-env "блок xcp-rt в xcp.env без переменных"
+    elif [ -n "$rte_absent" ]; then
+      chk FAIL rt-env "блок xcp-rt неполный или отличается от RT_RTENV_VALUES: нет$rte_absent (в файле: ${rte_vlist:-пусто})"
     elif [ -n "$rte_rej" ]; then
       rte_rlines=$(printf '%s\n' "$rte_log" | grep -E "xcp-rt: XCP_RT_[A-Z0-9_]+=.* отклонено" |
         sed 's/.*xcp-rt: */xcp-rt: /' | cut -c1-160 | tr '\n' '|' | sed 's/|*$//')
