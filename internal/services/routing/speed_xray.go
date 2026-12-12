@@ -558,7 +558,7 @@ type speedXrayCandidate struct {
 
 func resolveSpeedXray(groups []Group, catalog []sources.CatalogNode, live map[string]string) (speedXrayCandidate, string) {
 	byRef := make(map[string]sources.CatalogNode, len(catalog))
-	tags := make([]string, 0, len(catalog)+len(groups)+8)
+	var tags []string
 	for _, n := range catalog {
 		byRef[n.Ref] = n
 		if n.XrayTag != "" {

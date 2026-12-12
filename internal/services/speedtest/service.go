@@ -728,7 +728,7 @@ func (s *Service) runQueue(ctx context.Context, j *job, limits routerprofile.Lim
 			return
 		}
 	}
-	if final == "completed" && queueHasFailure(j) {
+	if queueHasFailure(j) {
 		final = "failed"
 	}
 }
