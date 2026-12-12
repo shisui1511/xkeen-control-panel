@@ -1679,7 +1679,7 @@
         {/if}
 
         <!-- CodeMirror editor component -->
-        <div style="flex: 1; min-height: 0; position:relative; background: var(--cm-bg);">
+        <div class="editor-cm-host">
           {#if loading}
             <div
               style="display:grid;place-items:center;height:100%;position:absolute;inset:0;background:color-mix(in srgb, var(--bg-card) 75%, transparent);z-index:10;"
@@ -1870,6 +1870,16 @@
     position: relative;
   }
 
+  .editor-cm-host {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 160px;
+    position: relative;
+    overflow: hidden;
+    background: var(--cm-bg);
+  }
+
   .editor-empty-card {
     flex: 1;
     min-width: 0;
@@ -1962,8 +1972,12 @@
 
   @media (max-width: 768px) {
     .editor-embedded .editor-workspace {
-      height: max(420px, 70dvh);
+      height: auto;
       min-height: max(420px, 70dvh);
+    }
+
+    .editor-embedded .editor-main-card {
+      height: auto;
     }
 
     .editor-empty-card {

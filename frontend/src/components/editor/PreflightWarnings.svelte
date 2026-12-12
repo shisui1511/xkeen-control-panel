@@ -91,6 +91,10 @@
 <style>
   .preflight-warnings {
     margin-bottom: var(--spacing-2);
+    flex-shrink: 0;
+    max-height: 140px;
+    overflow-y: auto;
+    scrollbar-width: thin;
   }
 
   .preflight-warnings-content {
