@@ -57,7 +57,7 @@ test('page:settings router-class actual device', async ({ page }) => {
 });
 
 test('page:dashboard theme:light sw-clean-and-theme-init', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
+  let guard = attachConsoleGuard(page);
   const themeInitStatuses: number[] = [];
   const onResponse = (res: { url(): string; status(): number }) => {
     try {
@@ -89,14 +89,17 @@ test('page:dashboard theme:light sw-clean-and-theme-init', async ({ page }) => {
       localStorage.setItem('theme', 'light');
     });
 
-    await page.goto('/#/dashboard', { timeout: T.page, waitUntil: 'load' });
+    await page.goto('/#/dashboard', { timeout: T.page });
     await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
-    await page.evaluate(() => document.fonts.ready);
+    await page.waitForLoadState('networkidle', { timeout: T.network }).catch(() => {});
     await assertLightTheme('до перезагрузки');
+    // Контракт ConsoleGuard: assertClean до навигации открепляет сборщики перед reload
+    await guard.assertClean();
 
-    await page.reload({ timeout: T.page, waitUntil: 'load' });
+    guard = attachConsoleGuard(page);
+    await page.reload({ timeout: T.page });
     await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
-    await page.evaluate(() => document.fonts.ready);
+    await page.waitForLoadState('networkidle', { timeout: T.network }).catch(() => {});
     await assertLightTheme('после перезагрузки');
 
     expect(
@@ -130,11 +133,11 @@ test('page:dashboard theme:light sw-clean-and-theme-init', async ({ page }) => {
         { message: 'устаревшие кэши xcp-v* отсутствуют (G8)', timeout: T.action }
       )
       .toEqual([]);
+    await guard.assertClean();
   } finally {
+    guard.detach();
     page.off('response', onResponse);
   }
-
-  await guard.assertClean();
 });
 
 // Вкладка раздела «Конфигурация» загружена: адрес цели, вкладка видна, скелетона нет
