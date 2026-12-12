@@ -346,7 +346,7 @@ func spikeStartHelper(ctx context.Context, t *testing.T, kernel string, n nodes.
 	port := listener.Addr().(*net.TCPAddr).Port
 	config := filepath.Join(dir, "probe.json")
 	args := []string{"run", "-confdir", dir}
-	doc := map[string]any{}
+	var doc map[string]any
 	if kernel == "xray" {
 		out, e := nodes.XrayOutbound(n, "probe")
 		if e != nil {

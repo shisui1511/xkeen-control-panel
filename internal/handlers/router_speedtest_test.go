@@ -1401,10 +1401,10 @@ func rtSpeedEnsureActiveStand(t *testing.T, e *rtSrc, core string, input rtSpeed
 func rtSpeedPrepareActivePath(t *testing.T, e *rtSrc, core string, input rtSpeedInput) rtSpeedActiveEnv {
 	t.Helper()
 	initialSnap := rtSpeedSnapshot(t, e.p)
-	st, allowed := rtSpeedCheckRegistry(t, initialSnap, core)
+	_, allowed := rtSpeedCheckRegistry(t, initialSnap, core)
 	rtSpeedEnsureActiveStand(t, e, core, input, allowed)
 	snap := rtSpeedSnapshot(t, e.p)
-	st, allowed = rtSpeedCheckRegistry(t, snap, core)
+	st, allowed := rtSpeedCheckRegistry(t, snap, core)
 	env := rtSpeedActiveEnv{core: core, allowed: allowed, adapter: st, snap: snap}
 
 	_, groups := rtSpeedProxyGroups(t, e)
