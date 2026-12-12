@@ -211,6 +211,17 @@ func rtAccReleaseLog(t *testing.T, e *rtSrc, want map[string]string) {
 	}
 }
 
+// rtAccClearLastAccess сбрасывает неуправляемую запись xray_log (запомненный
+// last_access) в черновике через POST /api/configlayer/draft с value: nil.
+func (e *rtSrc) rtAccClearLastAccess() rtSrcResp {
+	e.t.Helper()
+	return e.call(http.MethodPost, "/api/configlayer/draft", map[string]any{
+		"revision": e.revision(),
+		"section":  configlayer.CoreSectionName(configlayer.KernelXray, "log"),
+		"value":    nil,
+	})
+}
+
 // Трасса: секция log взята и применена, значение access сведено к none; в
 // черновике правка другой секции (dns или policy) ждёт «Применить» → POST
 // access-log enabled:true: итог применён, Xray перезапущен (ветка xray, новый PID)
@@ -243,12 +254,7 @@ func TestRouterAccessLogEnable(t *testing.T) {
 	// /take, чтобы первое включение проверяло путь по умолчанию (D-33).
 	// Правка access в состоянии pending объединяется со взятием в один Apply.
 	if st := e.rtAccStatus(); st["will_write"] != services.DefaultXrayAccessLog {
-		r := e.call(http.MethodPost, "/api/configlayer/draft", map[string]any{
-			"revision": e.revision(),
-			"section":  configlayer.CoreSectionName(configlayer.KernelXray, "log"),
-			"value":    nil,
-		})
-		if r.Status != http.StatusOK {
+		if r := e.rtAccClearLastAccess(); r.Status != http.StatusOK {
 			t.Fatalf("сброс запомненного пути access-лога: %d %s", r.Status, r.Code)
 		}
 	}
@@ -601,20 +607,22 @@ func TestRouterAccessLogEmptyAccess(t *testing.T) {
 	// Убирается последним: сначала возврат секции log прежнему владельцу, затем сброс
 	// запомненного тестового пути, чтобы соседние тесты видели путь по умолчанию.
 	t.Cleanup(func() {
+		defer func() {
+			_ = os.RemoveAll(rtAccEmptyDir)
+			if err := os.Remove(rtAccDeniedPath); err == nil {
+				t.Logf("журнал по пути вне /opt/var/log убран при выходе (ядро %s)", core)
+			}
+		}()
 		c := e.with(t)
+		c.rtRstIdle()
 		if st := c.rtAccStatus(); st["will_write"] == rtAccEmptyPathA || st["will_write"] == rtAccEmptyPathB || st["will_write"] == rtAccDeniedPath {
-			r := c.call(http.MethodPost, "/api/configlayer/draft", map[string]any{
-				"revision": c.revision(),
-				"section":  configlayer.CoreSectionName(configlayer.KernelXray, "log"),
-				"value":    nil,
-			})
-			if r.Status == http.StatusOK && c.rtRtDraftChanges() > 0 {
+			if r := c.rtAccClearLastAccess(); r.Status != http.StatusOK {
+				t.Errorf("очистка: сброс запомненного пути access-лога: %d %s", r.Status, r.Code)
+				return
+			}
+			if c.rtRtDraftChanges() > 0 {
 				c.rtRtApplyOK("сброс запомненного пути access-лога")
 			}
-		}
-		_ = os.RemoveAll(rtAccEmptyDir)
-		if err := os.Remove(rtAccDeniedPath); err == nil {
-			t.Logf("журнал по пути вне /opt/var/log убран при выходе (ядро %s)", core)
 		}
 	})
 	t.Cleanup(func() { rtAccReleaseLog(t, e, orig) })
