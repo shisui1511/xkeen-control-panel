@@ -23,6 +23,25 @@ function walk(dir, out = []) {
   return out;
 }
 
+function toAsciiLower(text) {
+  return text.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+}
+
+function isAsciiLetter(code) {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function isTagNameChar(code) {
+  return (
+    isAsciiLetter(code) ||
+    (code >= 48 && code <= 57) ||
+    code === 45 || // -
+    code === 46 || // .
+    code === 58 || // :
+    code === 95 // _
+  );
+}
+
 function isTagBoundary(ch) {
   return (
     ch === '>' ||
@@ -58,87 +77,150 @@ function findTagEnd(text, from) {
   return -1;
 }
 
-function stripTagBlocks(text, tagName) {
-  const lower = text.toLowerCase();
-  const openPrefix = '<' + tagName.toLowerCase();
-  const closePrefix = '</' + tagName.toLowerCase();
+function findHtmlTagEnd(text, from) {
+  let quote = '';
+  let braceDepth = 0;
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i];
+    if (braceDepth > 0) {
+      if (quote) {
+        if (ch === '\\') {
+          i++;
+        } else if (ch === quote) {
+          quote = '';
+        }
+      } else if (ch === '"' || ch === "'" || ch === '`') {
+        quote = ch;
+      } else if (ch === '{') {
+        braceDepth++;
+      } else if (ch === '}') {
+        braceDepth--;
+      }
+      continue;
+    }
+
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '{') {
+      braceDepth = 1;
+    } else if (ch === '>') {
+      return i;
+    } else if (ch === '<' || ch === '}') {
+      return -1;
+    }
+  }
+  return -1;
+}
+
+function matchTargetTag(lower, lt, tags) {
+  for (const tag of tags) {
+    if (!lower.startsWith(tag, lt + 1)) continue;
+    const afterOpen = lower[lt + 1 + tag.length];
+    if (afterOpen && isTagBoundary(afterOpen)) return tag;
+  }
+  return null;
+}
+
+function stripTagBlocks(text, tagNames) {
+  const tags = (Array.isArray(tagNames) ? tagNames : [tagNames]).map((t) => toAsciiLower(t));
+  if (tags.length === 0) return text;
+
+  const lower = toAsciiLower(text);
   const out = [];
+  let copyFrom = 0;
   let pos = 0;
 
   while (pos < text.length) {
-    const start = lower.indexOf(openPrefix, pos);
-    if (start === -1) {
-      out.push(text.slice(pos));
-      break;
-    }
+    const lt = text.indexOf('<', pos);
+    if (lt === -1) break;
 
     // Не воспринимаем <script>/<style> внутри HTML-комментария <!-- ... -->
-    const commentStart = lower.indexOf('<!--', pos);
-    if (commentStart !== -1 && commentStart < start) {
-      const commentEnd = lower.indexOf('-->', commentStart + 4);
-      if (commentEnd === -1) {
-        out.push(text.slice(pos));
-        break;
-      }
-      out.push(text.slice(pos, commentEnd + 3));
+    if (text.startsWith('<!--', lt)) {
+      const commentEnd = text.indexOf('-->', lt + 4);
+      if (commentEnd === -1) break;
       pos = commentEnd + 3;
       continue;
     }
 
-    const afterOpen = lower[start + openPrefix.length];
-    if (!afterOpen || !isTagBoundary(afterOpen)) {
-      out.push(text.slice(pos, start + openPrefix.length));
-      pos = start + openPrefix.length;
-      continue;
-    }
+    const tag = matchTargetTag(lower, lt, tags);
+    if (tag) {
+      const openEnd = findTagEnd(text, lt + 1 + tag.length);
+      if (openEnd === -1) {
+        // Незакрытый открывающий тег до конца файла — вырезаем хвост с сохранением \n
+        out.push(text.slice(copyFrom, lt), '\n'.repeat(countNewlines(text.slice(lt))));
+        copyFrom = text.length;
+        break;
+      }
 
-    const openEnd = findTagEnd(text, start + openPrefix.length);
-    if (openEnd === -1) {
-      // Незакрытый открывающий тег до конца файла — вырезаем хвост с сохранением \n
-      out.push(text.slice(pos, start), '\n'.repeat(countNewlines(text.slice(start))));
-      break;
-    }
-
-    // Самозакрывающийся тег вида <script ... />
-    if (text[openEnd - 1] === '/') {
-      out.push(text.slice(pos, start), '\n'.repeat(countNewlines(text.slice(start, openEnd + 1))));
-      pos = openEnd + 1;
-      continue;
-    }
-
-    // Закрывающий тег </tagName ...> в любом регистре, с пробелами/атрибутами перед '>'
-    let searchFrom = openEnd + 1;
-    let blockEnd = -1;
-    while (searchFrom < text.length) {
-      const closeIdx = lower.indexOf(closePrefix, searchFrom);
-      if (closeIdx === -1) break;
-      const afterClose = lower[closeIdx + closePrefix.length];
-      if (!afterClose || !isTagBoundary(afterClose)) {
-        searchFrom = closeIdx + closePrefix.length;
+      // Самозакрывающийся тег вида <script ... />
+      if (text[openEnd - 1] === '/') {
+        out.push(text.slice(copyFrom, lt), '\n'.repeat(countNewlines(text.slice(lt, openEnd + 1))));
+        pos = openEnd + 1;
+        copyFrom = pos;
         continue;
       }
-      const closeEnd = lower.indexOf('>', closeIdx + closePrefix.length);
-      if (closeEnd === -1) break;
-      blockEnd = closeEnd + 1;
-      break;
+
+      // Закрывающий тег </tag ...> в любом регистре, с пробелами/атрибутами перед '>'
+      const closePrefix = '</' + tag;
+      let searchFrom = openEnd + 1;
+      let blockEnd = -1;
+      while (searchFrom < text.length) {
+        const closeIdx = lower.indexOf(closePrefix, searchFrom);
+        if (closeIdx === -1) break;
+        const afterClose = lower[closeIdx + closePrefix.length];
+        if (!afterClose || !isTagBoundary(afterClose)) {
+          searchFrom = closeIdx + closePrefix.length;
+          continue;
+        }
+        const closeEnd = findTagEnd(text, closeIdx + closePrefix.length);
+        if (closeEnd === -1) break;
+        blockEnd = closeEnd + 1;
+        break;
+      }
+
+      if (blockEnd === -1) {
+        // Незакрытый блок <script>/<style> до конца файла — вырезаем с сохранением \n
+        out.push(text.slice(copyFrom, lt), '\n'.repeat(countNewlines(text.slice(lt))));
+        copyFrom = text.length;
+        break;
+      }
+
+      out.push(text.slice(copyFrom, lt), '\n'.repeat(countNewlines(text.slice(lt, blockEnd))));
+      pos = blockEnd;
+      copyFrom = pos;
+      continue;
     }
 
-    if (blockEnd === -1) {
-      // Незакрытый блок <script>/<style> до конца файла — вырезаем с сохранением \n
-      out.push(text.slice(pos, start), '\n'.repeat(countNewlines(text.slice(start))));
-      break;
+    // Обычный HTML/Svelte-тег: пропускаем атрибуты целиком (с учётом кавычек и {...}),
+    // чтобы '<!--' или '<script>' внутри значения атрибута не ломали разбор
+    if (lt + 1 < text.length && isAsciiLetter(text.charCodeAt(lt + 1))) {
+      let nameEnd = lt + 2;
+      while (nameEnd < text.length && isTagNameChar(text.charCodeAt(nameEnd))) {
+        nameEnd++;
+      }
+      if (nameEnd < text.length && isTagBoundary(text[nameEnd])) {
+        const tagEnd = findHtmlTagEnd(text, nameEnd);
+        if (tagEnd !== -1) {
+          pos = tagEnd + 1;
+          continue;
+        }
+      }
     }
 
-    out.push(text.slice(pos, start), '\n'.repeat(countNewlines(text.slice(start, blockEnd))));
-    pos = blockEnd;
+    pos = lt + 1;
   }
 
+  if (copyFrom < text.length) {
+    out.push(text.slice(copyFrom));
+  }
   return out.join('');
 }
 
 function markup(text) {
   // Скрипт и стиль компонента не проверяются: style="…" в строках шаблонов JS — не атрибут
-  return stripTagBlocks(stripTagBlocks(text, 'script'), 'style');
+  return stripTagBlocks(text, ['script', 'style']);
 }
 
 // База читается напрямую без предварительной проверки существования (без TOCTOU):
