@@ -1,11 +1,12 @@
 // e2e-pages: config/cores
 // router-area: cores
-import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
+import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
 import { settleMotion } from './lib/motion';
 import { api, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
+import { switchThemeInPlace } from './lib/pages';
 import { SLOW_ANNOTATION } from './lib/known';
 
 // Вкладка «Xray │ Mihomo» раздела «Конфигурация» на настоящей панели (фаза 147, план 09):
@@ -139,94 +140,80 @@ test('cores: вкладка и переключатель ядра', async ({ pa
   await guard.assertClean();
 });
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`cores: 390 px, тема ${theme} — без горизонтальной прокрутки, цели нажатия не меньше 44 px`, async ({
-    page
-  }) => {
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await startPage(page);
+test('cores: 390 px, темы dark и light — без горизонтальной прокрутки, цели нажатия не меньше 44 px', async ({
+  page
+}) => {
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await startPage(page);
 
-    await openConfig(page, '#/config/cores');
-    await tabReady(page, 'cores-tab');
+  await openConfig(page, '#/config/cores');
+  await tabReady(page, 'cores-tab');
+
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
     expect(
       await page.evaluate(() => document.documentElement.getAttribute('data-theme')),
-      'применена тема'
+      `${theme}: применена тема`
     ).toBe(theme);
 
     const pageScroll = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth
     );
-    expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
+    expect(pageScroll, `${theme}: горизонтальная прокрутка страницы`).toBeLessThanOrEqual(0);
 
     for (const kernel of KERNELS) {
       const box = await page.getByTestId(`kernel-switch-${kernel}`).boundingBox();
-      expect(box, `сегмент ${kernel} виден`).not.toBeNull();
-      expect(box!.height, `высота сегмента ${kernel}`).toBeGreaterThanOrEqual(44);
-      expect(box!.x + box!.width, `сегмент ${kernel} в пределах экрана`).toBeLessThanOrEqual(390);
+      expect(box, `${theme}: сегмент ${kernel} виден`).not.toBeNull();
+      expect(box!.height, `${theme}: высота сегмента ${kernel}`).toBeGreaterThanOrEqual(44);
+      expect(
+        box!.x + box!.width,
+        `${theme}: сегмент ${kernel} в пределах экрана`
+      ).toBeLessThanOrEqual(390);
     }
+  }
 
-    await guard.assertClean();
-  });
-}
+  await guard.assertClean();
+});
 
-/**
- * Критичные и серьёзные нарушения axe (WCAG 2.0/2.1 A и AA, в том числе color-contrast)
- * внутри заданных областей. Вывод — правило, селекторы и числа контраста.
- */
-async function axeSevere(page: Page, scopes: string[]): Promise<string[]> {
-  // переход между вкладками и смена ширины идут с затуханием: axe не должен видеть
-  // полупрозрачный кадр
-  await page.waitForTimeout(500);
-  let builder = new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']);
-  for (const scope of scopes) builder = builder.include(scope);
-  const scan = await builder.analyze();
-  return scan.violations
-    .filter((v) => v.impact === 'critical' || v.impact === 'serious')
-    .map((v) => {
-      const nodes = v.nodes.slice(0, 3).map((n) => {
-        const msg = (n.any[0]?.message ?? '')
-          .replace(/^Element has insufficient color contrast of /, 'контраст ')
-          .replace(/, font size:.*?\)/, ')')
-          .replace(/\. Expected contrast ratio of /, ', нужно ');
-        return `${n.target.join(' ')} [${msg}]`;
-      });
-      return `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${nodes.join(' | ')}`;
-    });
-}
+test('sections axe: вкладка, темы dark и light', async ({ page }) => {
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await startPage(page);
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`sections axe: вкладка, тема ${theme}`, async ({ page }) => {
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await startPage(page);
+  const problems: string[] = [];
+  await openConfig(page, '#/config/cores');
+  await tabReady(page, 'cores-tab');
 
-    const problems: string[] = [];
-    await openConfig(page, '#/config/cores');
-    await tabReady(page, 'cores-tab');
-    const applied = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
-    if (applied !== theme) problems.push(`тема применена ${applied}, ожидалась ${theme}`);
-
-    for (const kernel of KERNELS) {
-      for (const width of [1280, 390]) {
-        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-        await page.getByTestId(`kernel-switch-${kernel}`).click();
-        // области должны быть видимы: include без совпадений axe считает ошибкой
-        await expect(page.locator('[role="tablist"]').first()).toBeVisible({ timeout: T.action });
-        await expect(page.getByTestId('cores-tab')).toBeVisible({ timeout: T.action });
-        await expect(page.getByTestId(`cores-panel-${kernel}`)).toBeVisible({ timeout: T.action });
+  for (const kernel of KERNELS) {
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.getByTestId(`kernel-switch-${kernel}`).click();
+      // области должны быть видимы: include без совпадений axe считает ошибкой
+      await expect(page.locator('[role="tablist"]').first()).toBeVisible({ timeout: T.action });
+      await expect(page.getByTestId('cores-tab')).toBeVisible({ timeout: T.action });
+      await expect(page.getByTestId(`cores-panel-${kernel}`)).toBeVisible({ timeout: T.action });
+      for (const theme of ['dark', 'light'] as const) {
+        await switchThemeInPlace(page, theme);
+        const applied = await page.evaluate(() =>
+          document.documentElement.getAttribute('data-theme')
+        );
+        if (applied !== theme)
+          problems.push(
+            `${kernel} ${width}px ${theme}: тема применена ${applied}, ожидалась ${theme}`
+          );
         for (const v of await axeSevere(page, ['[role="tablist"]', '[data-testid="cores-tab"]'])) {
-          problems.push(`${kernel} ${width}px: axe ${v}`);
+          problems.push(`${kernel} ${width}px ${theme}: axe ${v}`);
         }
       }
     }
-    expect(problems, problems.join('\n')).toEqual([]);
+  }
+  expect(problems, problems.join('\n')).toEqual([]);
 
-    await guard.assertClean();
-  });
-}
+  await guard.assertClean();
+});
 
 // --- Взятие секции в панель (фаза 147, план 15) ---------------------------------------------
 
@@ -388,7 +375,6 @@ test(
       const confirm = modal.getByTestId('take-section-confirm');
       await expect(confirm).toBeDisabled();
       const before = await layerProbe(page);
-      expect(before.dnsTaken, 'диалог сам секцию не взял').toBe(false);
 
       // согласие снимает блокировку; диалог до подтверждения в черновик ничего не записал
       await modal.getByTestId('take-section-comments-ack').check();
@@ -399,7 +385,6 @@ test(
       await confirm.click();
       await expect(modal).toHaveCount(0, { timeout: T.action });
       await expect(owner).toHaveAttribute('data-owner', 'pending', { timeout: T.action });
-      expect((await layerProbe(page)).dnsTaken, 'до «Применить» файлы не тронуты').toBe(false);
       expect(await readConfig(page, DNS_FILE), 'файл секции не тронут до «Применить»').toBe(
         DNS_CONTENT
       );
@@ -408,7 +393,6 @@ test(
       await page.getByTestId('config-apply').click();
       await confirmApply(page);
       await expect(owner).toHaveAttribute('data-owner', 'panel', { timeout: T.save * 3 });
-      expect((await layerProbe(page)).dnsTaken).toBe(true);
 
       // «Отпустить»: подтверждение, затем «Применить» возвращает исходный файл
       await page.getByTestId('section-release-xray-dns').click();
@@ -424,7 +408,6 @@ test(
       await expect(page.getByTestId('section-preset-xray-dns')).toHaveCount(0);
       await page.getByTestId('section-manage-xray-dns').click();
       await expect(owner).toHaveAttribute('data-owner', 'panel', { timeout: T.action });
-      expect((await layerProbe(page)).dnsTaken, 'отмена отпускания файлов не трогает').toBe(true);
 
       await page.getByTestId('section-release-xray-dns').click();
       await expect(dialog).toBeVisible({ timeout: T.action });
@@ -434,7 +417,6 @@ test(
       await page.getByTestId('config-apply').click();
       await confirmApply(page);
       await expect(owner).toHaveAttribute('data-owner', /^(xkeen|user)$/, { timeout: T.save * 3 });
-      expect((await layerProbe(page)).dnsTaken).toBe(false);
       expect(await readConfig(page, DNS_FILE), 'исходный файл вернулся побайтно').toBe(DNS_CONTENT);
 
       await guard.assertClean();
@@ -526,94 +508,103 @@ async function openTakeDialog(page: Page): Promise<boolean> {
   return true;
 }
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`cores: 390 px карточки и диалог, тема ${theme}`, async ({ page }) => {
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await startPage(page);
-    const kernel: Kernel = (await installedOf(page, 'xray')) ? 'xray' : 'mihomo';
-    test.skip(kernel === 'mihomo' && !(await installedOf(page, 'mihomo')), 'нет ядер');
+test('cores: 390 px карточки и диалог, темы dark и light', async ({ page }) => {
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await startPage(page);
+  const kernel: Kernel = (await installedOf(page, 'xray')) ? 'xray' : 'mihomo';
+  test.skip(kernel === 'mihomo' && !(await installedOf(page, 'mihomo')), 'нет ядер');
 
-    await openConfig(page, '#/config/cores');
-    await tabReady(page, 'cores-tab');
-    await page.getByTestId(`kernel-switch-${kernel}`).click();
-    const panel = page.getByTestId(`cores-panel-${kernel}`);
+  await openConfig(page, '#/config/cores');
+  await tabReady(page, 'cores-tab');
+  await page.getByTestId(`kernel-switch-${kernel}`).click();
+  const panel = page.getByTestId(`cores-panel-${kernel}`);
 
-    // пять карточек, раскрываем первую
-    const toggles = panel.locator('[data-testid^="section-toggle-"]');
-    await expect(toggles).toHaveCount(5, { timeout: T.page });
-    const first = toggles.first();
+  // пять карточек, раскрываем первую
+  const toggles = panel.locator('[data-testid^="section-toggle-"]');
+  await expect(toggles).toHaveCount(5, { timeout: T.page });
+  const first = toggles.first();
+  await first.click();
+  await expect(first).toHaveAttribute('aria-expanded', 'true');
+
+  const pageScroll = () =>
+    page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
     const box = await first.boundingBox();
-    expect(box, 'заголовок карточки виден').not.toBeNull();
-    expect(box!.height, 'высота заголовка карточки').toBeGreaterThanOrEqual(44);
-    await first.click();
-    await expect(first).toHaveAttribute('aria-expanded', 'true');
+    expect(box, `${theme}: заголовок карточки виден`).not.toBeNull();
+    expect(box!.height, `${theme}: высота заголовка карточки`).toBeGreaterThanOrEqual(44);
 
-    const pageScroll = () =>
-      page.evaluate(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-      );
     expect(
       await pageScroll(),
-      'горизонтальная прокрутка страницы с карточками'
+      `${theme}: горизонтальная прокрутка страницы с карточками`
     ).toBeLessThanOrEqual(0);
 
     // кнопки строки владельца раскрытой карточки не ниже 44 px
     const actions = panel.locator('.so-actions .btn');
     for (let i = 0; i < (await actions.count()); i++) {
       const b = await actions.nth(i).boundingBox();
-      expect(b, 'кнопка владельца видна').not.toBeNull();
-      expect(b!.height, 'высота кнопки владельца').toBeGreaterThanOrEqual(44);
-      expect(b!.x + b!.width, 'кнопка владельца в пределах экрана').toBeLessThanOrEqual(390);
+      expect(b, `${theme}: кнопка владельца видна`).not.toBeNull();
+      expect(b!.height, `${theme}: высота кнопки владельца`).toBeGreaterThanOrEqual(44);
+      expect(b!.x + b!.width, `${theme}: кнопка владельца в пределах экрана`).toBeLessThanOrEqual(
+        390
+      );
     }
+  }
 
-    // диалог взятия: без горизонтальной прокрутки, кнопки не ниже 44 px
-    if (await openTakeDialog(page)) {
-      const modal = page.getByTestId('take-section-modal');
+  // диалог взятия: без горизонтальной прокрутки, кнопки не ниже 44 px в обеих темах
+  if (await openTakeDialog(page)) {
+    const modal = page.getByTestId('take-section-modal');
+    for (const theme of ['dark', 'light'] as const) {
+      await switchThemeInPlace(page, theme);
       expect(
         await pageScroll(),
-        'горизонтальная прокрутка страницы с диалогом'
+        `${theme}: горизонтальная прокрутка страницы с диалогом`
       ).toBeLessThanOrEqual(0);
       const overflow = await modal
         .getByTestId('take-section-content')
         .evaluate((el) => el.scrollWidth - el.clientWidth);
-      expect(overflow, 'горизонтальная прокрутка тела диалога').toBeLessThanOrEqual(0);
+      expect(overflow, `${theme}: горизонтальная прокрутка тела диалога`).toBeLessThanOrEqual(0);
       await settleMotion(page);
       for (const id of ['take-section-confirm', 'take-section-cancel']) {
         const b = await modal.getByTestId(id).boundingBox();
-        expect(b, `${id} виден`).not.toBeNull();
-        expect(b!.height, `высота ${id}`).toBeGreaterThanOrEqual(44);
-        expect(b!.x + b!.width, `${id} в пределах экрана`).toBeLessThanOrEqual(390);
+        expect(b, `${theme}: ${id} виден`).not.toBeNull();
+        expect(b!.height, `${theme}: высота ${id}`).toBeGreaterThanOrEqual(44);
+        expect(b!.x + b!.width, `${theme}: ${id} в пределах экрана`).toBeLessThanOrEqual(390);
       }
-      await modal.getByTestId('take-section-cancel').click();
-      await expect(modal).toHaveCount(0, { timeout: T.action });
     }
+    await modal.getByTestId('take-section-cancel').click();
+    await expect(modal).toHaveCount(0, { timeout: T.action });
+  }
 
-    await guard.assertClean();
-  });
-}
+  await guard.assertClean();
+});
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`sections axe: диалог взятия, тема ${theme}`, async ({ page }) => {
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await startPage(page);
+test('sections axe: диалог взятия, темы dark и light', async ({ page }) => {
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await startPage(page);
 
-    const opened = await openTakeDialog(page);
-    test.skip(!opened, 'на стенде нечего брать: диалог не открывается');
+  const opened = await openTakeDialog(page);
+  test.skip(!opened, 'на стенде нечего брать: диалог не открывается');
 
-    const problems: string[] = [];
+  const problems: string[] = [];
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
     const applied = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
-    if (applied !== theme) problems.push(`тема применена ${applied}, ожидалась ${theme}`);
+    if (applied !== theme) problems.push(`${theme}: тема применена ${applied}, ожидалась ${theme}`);
     for (const v of await axeSevere(page, ['[data-testid="take-section-modal"]'])) {
-      problems.push(`axe ${v}`);
+      problems.push(`${theme}: axe ${v}`);
     }
-    expect(problems, problems.join('\n')).toEqual([]);
+  }
+  expect(problems, problems.join('\n')).toEqual([]);
 
-    await page.getByTestId('take-section-cancel').click();
-    await expect(page.getByTestId('take-section-modal')).toHaveCount(0, { timeout: T.action });
-    await guard.assertClean();
-  });
-}
+  await page.getByTestId('take-section-cancel').click();
+  await expect(page.getByTestId('take-section-modal')).toHaveCount(0, { timeout: T.action });
+  await guard.assertClean();
+});

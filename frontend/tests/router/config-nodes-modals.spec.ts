@@ -16,6 +16,7 @@ import {
   waitApplyIdle,
   withPanel
 } from './lib/nodes-api';
+import { switchThemeInPlace } from './lib/pages';
 import {
   applyAndWait,
   draftChanges,
@@ -1143,79 +1144,82 @@ test('modals: Esc закрывает, фокус заперт и возвращ�
   await guard.assertClean();
 });
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`modals: 390 px, тема ${theme} — модали без горизонтальной прокрутки и в пределах экрана`, async ({
-    page
-  }) => {
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await startPage(page);
-    const port = randomPort();
-    await addToDraft(
-      page,
-      [LONG_SUB, nodeLink('vless_ws.txt', port, 'NarrowLongNameNarrowLongNameNarrowLongName')].join(
-        '\n'
-      )
-    );
-    const id = await subId(page);
+test('modals: 390 px, темы dark и light — модали без горизонтальной прокрутки и в пределах экрана', async ({
+  page
+}) => {
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await startPage(page);
+  const port = randomPort();
+  await addToDraft(
+    page,
+    [LONG_SUB, nodeLink('vless_ws.txt', port, 'NarrowLongNameNarrowLongNameNarrowLongName')].join(
+      '\n'
+    )
+  );
+  const id = await subId(page);
 
-    await openNodes(page, 390);
-    await expandCard(page, 'my');
+  await openNodes(page, 390);
+  await expandCard(page, 'my');
 
-    const fits = async (name: string) => {
-      const m = await page.evaluate(() => {
-        const d = document.querySelector('[role="dialog"]') as HTMLElement | null;
-        const r = d?.getBoundingClientRect();
-        return {
-          page: document.documentElement.scrollWidth,
-          inner: window.innerWidth,
-          dialogScroll: d ? d.scrollWidth - d.clientWidth : 0,
-          left: r?.left ?? 0,
-          right: r?.right ?? 0
-        };
-      });
-      expect(m.page, `${name}: страница шире окна`).toBeLessThanOrEqual(m.inner + 1);
-      expect(m.dialogScroll, `${name}: диалог прокручивается по горизонтали`).toBeLessThanOrEqual(
-        1
-      );
-      expect(m.left, `${name}: диалог левее экрана`).toBeGreaterThanOrEqual(-1);
-      expect(m.right, `${name}: диалог правее экрана`).toBeLessThanOrEqual(m.inner + 1);
-    };
+  const fits = async (name: string) => {
+    const m = await page.evaluate(() => {
+      const d = document.querySelector('[role="dialog"]') as HTMLElement | null;
+      const r = d?.getBoundingClientRect();
+      return {
+        page: document.documentElement.scrollWidth,
+        inner: window.innerWidth,
+        dialogScroll: d ? d.scrollWidth - d.clientWidth : 0,
+        left: r?.left ?? 0,
+        right: r?.right ?? 0
+      };
+    });
+    expect(m.page, `${name}: страница шире окна`).toBeLessThanOrEqual(m.inner + 1);
+    expect(m.dialogScroll, `${name}: диалог прокручивается по горизонтали`).toBeLessThanOrEqual(1);
+    expect(m.left, `${name}: диалог левее экрана`).toBeGreaterThanOrEqual(-1);
+    expect(m.right, `${name}: диалог правее экрана`).toBeLessThanOrEqual(m.inner + 1);
+  };
 
-    // настройки: полный длинный адрес и длинный HWID переносятся
-    await page.getByTestId(`nodes-settings-${id}`).click();
-    const settings = page.getByTestId('nodes-settings-modal');
-    await expect(settings).toBeVisible({ timeout: T.action });
-    await page.getByTestId('nodes-settings-url-reveal').click();
-    await expect(page.getByTestId('nodes-settings-url-input')).toBeVisible({ timeout: T.action });
-    await advanced(settings).locator('summary').click();
-    await settings.locator('input[id$="-hwid"]').fill('H'.repeat(120));
-    await fits('настройки');
-    await page.keyboard.press('Escape');
-    await expect(settings).toHaveCount(0);
+  const fitsBothThemes = async (name: string) => {
+    for (const theme of ['dark', 'light'] as const) {
+      await switchThemeInPlace(page, theme);
+      await fits(`${name} (${theme})`);
+    }
+  };
 
-    // диагностика
-    await page.getByTestId(`nodes-diag-${id}`).click();
-    await expect(page.getByTestId('nodes-diag-modal')).toBeVisible({ timeout: T.action });
-    await diagSettled(page);
-    await fits('диагностика');
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('nodes-diag-modal')).toHaveCount(0);
+  // настройки: полный длинный адрес и длинный HWID переносятся
+  await page.getByTestId(`nodes-settings-${id}`).click();
+  const settings = page.getByTestId('nodes-settings-modal');
+  await expect(settings).toBeVisible({ timeout: T.action });
+  await page.getByTestId('nodes-settings-url-reveal').click();
+  await expect(page.getByTestId('nodes-settings-url-input')).toBeVisible({ timeout: T.action });
+  await advanced(settings).locator('summary').click();
+  await settings.locator('input[id$="-hwid"]').fill('H'.repeat(120));
+  await fitsBothThemes('настройки');
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
 
-    // правка узла: длинная ссылка без пробелов переносится внутри поля
-    await page
-      .locator('.node-row')
-      .filter({ hasText: `:${port}` })
-      .first()
-      .locator('[data-testid^="nodes-edit-"]')
-      .click();
-    await expect(page.getByTestId('nodes-edit-text')).toBeVisible({ timeout: T.action });
-    await expect(page.getByTestId('nodes-edit-save')).toBeEnabled({ timeout: T.action });
-    await fits('правка узла');
+  // диагностика
+  await page.getByTestId(`nodes-diag-${id}`).click();
+  await expect(page.getByTestId('nodes-diag-modal')).toBeVisible({ timeout: T.action });
+  await diagSettled(page);
+  await fitsBothThemes('диагностика');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('nodes-diag-modal')).toHaveCount(0);
 
-    await guard.assertClean();
-  });
-}
+  // правка узла: длинная ссылка без пробелов переносится внутри поля
+  await page
+    .locator('.node-row')
+    .filter({ hasText: `:${port}` })
+    .first()
+    .locator('[data-testid^="nodes-edit-"]')
+    .click();
+  await expect(page.getByTestId('nodes-edit-text')).toBeVisible({ timeout: T.action });
+  await expect(page.getByTestId('nodes-edit-save')).toBeEnabled({ timeout: T.action });
+  await fitsBothThemes('правка узла');
+
+  await guard.assertClean();
+});
 
 interface RoutingRuleBrief {
   id: string;

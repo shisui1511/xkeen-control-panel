@@ -1,7 +1,7 @@
 // e2e-pages: config/cores
 // router-area: cores
-import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
+import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
 import {
@@ -13,6 +13,7 @@ import {
   waitApplyIdle,
   withPanel
 } from './lib/nodes-api';
+import { switchThemeInPlace } from './lib/pages';
 
 // Формы секций Mihomo на настоящей панели (фаза 147, план 23): «Основное», DNS,
 // «Входящие/TUN» и Sniffer правят профиль панели через общие блоки форм, ключи вне формы
@@ -376,79 +377,57 @@ test('cores: Mihomo — listener force-proxy переживает правку �
   }
 });
 
-/**
- * Критичные и серьёзные нарушения axe (WCAG 2.0/2.1 A и AA, в том числе color-contrast)
- * внутри заданных областей. Вывод — правило, селекторы и числа контраста.
- */
-async function axeSevere(page: Page, scopes: string[]): Promise<string[]> {
-  // раскрытие карточки идёт с затуханием: axe не должен видеть полупрозрачный кадр
-  await page.waitForTimeout(500);
-  let builder = new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']);
-  for (const scope of scopes) builder = builder.include(scope);
-  const scan = await builder.analyze();
-  return scan.violations
-    .filter((v) => v.impact === 'critical' || v.impact === 'serious')
-    .map((v) => {
-      const nodes = v.nodes.slice(0, 3).map((n) => {
-        const msg = (n.any[0]?.message ?? '')
-          .replace(/^Element has insufficient color contrast of /, 'контраст ')
-          .replace(/, font size:.*?\)/, ')')
-          .replace(/\. Expected contrast ratio of /, ', нужно ');
-        return `${n.target.join(' ')} [${msg}]`;
-      });
-      return `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${nodes.join(' | ')}`;
-    });
-}
-
 const FORM_SECTIONS = ['main', 'dns', 'inbounds', 'sniffer'];
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`sections axe: формы Mihomo, тема ${theme}`, async ({ page }) => {
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await startPage(page);
-    test.skip(!(await mihomoView(page)).installed, 'Mihomo не установлен');
+test('sections axe: формы Mihomo, темы dark и light', async ({ page }) => {
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await startPage(page);
+  test.skip(!(await mihomoView(page)).installed, 'Mihomo не установлен');
 
-    await openCores(page);
-    for (const id of FORM_SECTIONS) await expandSection(page, id);
-    for (const id of FORM_SECTIONS) {
-      await expect(page.getByTestId(`section-form-mihomo-${id}`)).toBeVisible({
-        timeout: T.action
-      });
-    }
+  await openCores(page);
+  for (const id of FORM_SECTIONS) await expandSection(page, id);
+  for (const id of FORM_SECTIONS) {
+    await expect(page.getByTestId(`section-form-mihomo-${id}`)).toBeVisible({
+      timeout: T.action
+    });
+  }
 
-    const problems: string[] = [];
+  const problems: string[] = [];
+  const scopes = FORM_SECTIONS.map((id) => `[data-testid="section-card-mihomo-${id}"]`);
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
     const applied = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
-    if (applied !== theme) problems.push(`тема применена ${applied}, ожидалась ${theme}`);
-    const scopes = FORM_SECTIONS.map((id) => `[data-testid="section-card-mihomo-${id}"]`);
-    for (const v of await axeSevere(page, scopes)) problems.push(`axe ${v}`);
-    expect(problems, problems.join('\n')).toEqual([]);
+    if (applied !== theme) problems.push(`${theme}: тема применена ${applied}, ожидалась ${theme}`);
+    for (const v of await axeSevere(page, scopes)) problems.push(`${theme}: axe ${v}`);
+  }
+  expect(problems, problems.join('\n')).toEqual([]);
 
-    await guard.assertClean();
-  });
-}
+  await guard.assertClean();
+});
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`cores: 390 px формы Mihomo, тема ${theme}`, async ({ page }) => {
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await startPage(page);
-    test.skip(!(await mihomoView(page)).installed, 'Mihomo не установлен');
+test('cores: 390 px формы Mihomo, темы dark и light', async ({ page }) => {
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await startPage(page);
+  test.skip(!(await mihomoView(page)).installed, 'Mihomo не установлен');
 
-    await openCores(page);
-    for (const id of FORM_SECTIONS) await expandSection(page, id);
-    for (const id of FORM_SECTIONS) {
-      await expect(page.getByTestId(`section-form-mihomo-${id}`)).toBeVisible({
-        timeout: T.action
-      });
-    }
+  await openCores(page);
+  for (const id of FORM_SECTIONS) await expandSection(page, id);
+  for (const id of FORM_SECTIONS) {
+    await expect(page.getByTestId(`section-form-mihomo-${id}`)).toBeVisible({
+      timeout: T.action
+    });
+  }
 
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
     const pageScroll = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth
     );
-    expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
+    expect(pageScroll, `${theme}: горизонтальная прокрутка страницы`).toBeLessThanOrEqual(0);
 
     // поля и кнопки умещаются в экран, кнопки строк не ниже 44 px
     const boxes = await page
@@ -467,10 +446,10 @@ for (const theme of ['dark', 'light'] as const) {
           })
       );
     for (const b of boxes) {
-      expect(b.right, `${b.id} в пределах экрана`).toBeLessThanOrEqual(390);
-      if (b.button) expect(b.height, `${b.id}: высота кнопки`).toBeGreaterThanOrEqual(44);
+      expect(b.right, `${theme}: ${b.id} в пределах экрана`).toBeLessThanOrEqual(390);
+      if (b.button) expect(b.height, `${theme}: ${b.id}: высота кнопки`).toBeGreaterThanOrEqual(44);
     }
+  }
 
-    await guard.assertClean();
-  });
-}
+  await guard.assertClean();
+});

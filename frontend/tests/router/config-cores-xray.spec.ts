@@ -1,10 +1,11 @@
 // e2e-pages: config/cores
 // router-area: cores
-import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
+import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
 import { api, randomPort, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
+import { switchThemeInPlace } from './lib/pages';
 import { SLOW_ANNOTATION } from './lib/known';
 
 // Формы секций Xray на настоящей панели (фаза 147, план 22): DNS, «Лог», «Политики» и
@@ -778,93 +779,74 @@ test('cores: Xray входящие — группа force-proxy', async ({ page 
   }
 });
 
-/**
- * Критичные и серьёзные нарушения axe (WCAG 2.0/2.1 A и AA, в том числе color-contrast)
- * внутри заданных областей. Вывод — правило, селекторы и числа контраста.
- */
-async function axeSevere(page: Page, scopes: string[]): Promise<string[]> {
-  // раскрытие карточки идёт с затуханием: axe не должен видеть полупрозрачный кадр
-  await page.waitForTimeout(500);
-  let builder = new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']);
-  for (const scope of scopes) builder = builder.include(scope);
-  const scan = await builder.analyze();
-  return scan.violations
-    .filter((v) => v.impact === 'critical' || v.impact === 'serious')
-    .map((v) => {
-      const nodes = v.nodes.slice(0, 3).map((n) => {
-        const msg = (n.any[0]?.message ?? '')
-          .replace(/^Element has insufficient color contrast of /, 'контраст ')
-          .replace(/, font size:.*?\)/, ')')
-          .replace(/\. Expected contrast ratio of /, ', нужно ');
-        return `${n.target.join(' ')} [${msg}]`;
-      });
-      return `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${nodes.join(' | ')}`;
-    });
-}
-
 const FORM_SECTIONS = ['dns', 'inbounds', 'policy'] as const;
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`sections axe: формы Xray, тема ${theme}`, async ({ page }) => {
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await startPage(page);
-    test.skip(!(await xrayView(page)).installed, 'Xray не установлен');
+test('sections axe: формы Xray, темы dark и light', async ({ page }) => {
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await startPage(page);
+  test.skip(!(await xrayView(page)).installed, 'Xray не установлен');
 
-    await openCores(page);
-    for (const id of FORM_SECTIONS) await expandSection(page, id);
-    for (const id of FORM_SECTIONS) {
-      await expect(page.getByTestId(`section-form-xray-${id}`)).toBeVisible({ timeout: T.action });
-    }
+  await openCores(page);
+  for (const id of FORM_SECTIONS) await expandSection(page, id);
+  for (const id of FORM_SECTIONS) {
+    await expect(page.getByTestId(`section-form-xray-${id}`)).toBeVisible({ timeout: T.action });
+  }
 
-    const problems: string[] = [];
+  const problems: string[] = [];
+  const scopes = FORM_SECTIONS.map((id) => `[data-testid="section-card-xray-${id}"]`);
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
     const applied = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
-    if (applied !== theme) problems.push(`тема применена ${applied}, ожидалась ${theme}`);
-    const scopes = FORM_SECTIONS.map((id) => `[data-testid="section-card-xray-${id}"]`);
-    for (const v of await axeSevere(page, scopes)) problems.push(`axe ${v}`);
-    expect(problems, problems.join('\n')).toEqual([]);
+    if (applied !== theme) problems.push(`${theme}: тема применена ${applied}, ожидалась ${theme}`);
+    for (const v of await axeSevere(page, scopes)) problems.push(`${theme}: axe ${v}`);
+  }
+  expect(problems, problems.join('\n')).toEqual([]);
 
-    await guard.assertClean();
+  await guard.assertClean();
+});
+
+test('cores: 390 px формы Xray, темы dark и light', async ({ page }) => {
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await startPage(page);
+  test.skip(!(await xrayView(page)).installed, 'Xray не установлен');
+
+  await openCores(page);
+  for (const id of FORM_SECTIONS) await expandSection(page, id);
+  await expect(page.getByTestId('section-form-xray-inbounds')).toBeVisible({
+    timeout: T.action
   });
-}
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`cores: 390 px формы Xray, тема ${theme}`, async ({ page }) => {
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await startPage(page);
-    test.skip(!(await xrayView(page)).installed, 'Xray не установлен');
-
-    await openCores(page);
-    for (const id of FORM_SECTIONS) await expandSection(page, id);
-    await expect(page.getByTestId('section-form-xray-inbounds')).toBeVisible({
-      timeout: T.action
-    });
-    await page.waitForTimeout(500);
-
+  const buttons = page.locator(
+    [
+      '[data-testid^="section-field-xray-inbounds-remove-"]',
+      '[data-testid="section-field-xray-inbounds-add"]',
+      '[data-testid^="section-field-xray-dns-servers-remove-"]',
+      '[data-testid="section-field-xray-dns-servers-add"]'
+    ].join(', ')
+  );
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
     const pageScroll = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth
     );
-    expect(pageScroll, 'горизонтальная прокрутка страницы с формами').toBeLessThanOrEqual(0);
+    expect(pageScroll, `${theme}: горизонтальная прокрутка страницы с формами`).toBeLessThanOrEqual(
+      0
+    );
 
     // кнопки строк и полей не ниже 44 px и в пределах экрана
-    const buttons = page.locator(
-      [
-        '[data-testid^="section-field-xray-inbounds-remove-"]',
-        '[data-testid="section-field-xray-inbounds-add"]',
-        '[data-testid^="section-field-xray-dns-servers-remove-"]',
-        '[data-testid="section-field-xray-dns-servers-add"]'
-      ].join(', ')
-    );
     for (let i = 0; i < (await buttons.count()); i++) {
       const box = await buttons.nth(i).boundingBox();
-      expect(box, 'кнопка формы видна').not.toBeNull();
-      expect(box!.height, 'высота кнопки формы').toBeGreaterThanOrEqual(44);
-      expect(box!.x + box!.width, 'кнопка формы в пределах экрана').toBeLessThanOrEqual(390);
+      expect(box, `${theme}: кнопка формы видна`).not.toBeNull();
+      expect(box!.height, `${theme}: высота кнопки формы`).toBeGreaterThanOrEqual(44);
+      expect(box!.x + box!.width, `${theme}: кнопка формы в пределах экрана`).toBeLessThanOrEqual(
+        390
+      );
     }
+  }
 
-    await guard.assertClean();
-  });
-}
+  await guard.assertClean();
+});

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { test, expect, type Browser, type Locator, type Page } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
+import { switchThemeInPlace } from './lib/pages';
 
 // Список источников и узлов на вкладке «Узлы» настоящей панели (фаза 145, план 14): карточки,
 // сегмент «Xray │ Mihomo», пометки «только <ядро>», включатель источника, замаскированный адрес
@@ -486,42 +487,45 @@ test('nodes-list: подписка — замаскированный адрес
   }
 });
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`nodes-list: 390 px, тема ${theme} — без горизонтальной прокрутки, кнопки не обрезаны`, async ({
-    page
-  }) => {
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await page.goto('/', { timeout: T.page, waitUntil: 'domcontentloaded' });
-    await page.locator('.main-content').first().waitFor({ state: 'visible', timeout: T.page });
-    await resetDraft(page);
-    const base = randomPort();
-    await addToDraft(
-      page,
-      [
-        BAD_SUB,
-        nodeLink('tuic.txt', base, 'NarrowLongNameNarrowLongNameNarrowLongNameNarrowLongName'),
-        nodeLink('vless_ws.txt', base + 1, 'Narrow')
-      ].join('\n')
-    );
+test('nodes-list: 390 px, темы dark и light — без горизонтальной прокрутки, кнопки не обрезаны', async ({
+  page
+}) => {
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await page.goto('/', { timeout: T.page, waitUntil: 'domcontentloaded' });
+  await page.locator('.main-content').first().waitFor({ state: 'visible', timeout: T.page });
+  await resetDraft(page);
+  const base = randomPort();
+  await addToDraft(
+    page,
+    [
+      BAD_SUB,
+      nodeLink('tuic.txt', base, 'NarrowLongNameNarrowLongNameNarrowLongNameNarrowLongName'),
+      nodeLink('vless_ws.txt', base + 1, 'Narrow')
+    ].join('\n')
+  );
 
-    await openNodes(page, 390);
-    await expect(cards(page).first()).toBeVisible({ timeout: T.action });
-    for (let i = 0; i < (await cards(page).count()); i++) {
-      await expandCard(cards(page).nth(i));
-    }
+  await openNodes(page, 390);
+  await expect(cards(page).first()).toBeVisible({ timeout: T.action });
+  for (let i = 0; i < (await cards(page).count()); i++) {
+    await expandCard(cards(page).nth(i));
+  }
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
     const metrics = await page.evaluate(() => {
       const root = document.documentElement;
-      const theme = root.getAttribute('data-theme');
+      const applied = root.getAttribute('data-theme');
       const small = [...document.querySelectorAll('article.source-card button')]
         .map((el) => (el as HTMLElement).getBoundingClientRect())
         .filter((r) => r.width > 0 && r.height > 0 && (r.height < 32 || r.width < 32)).length;
-      return { theme, pageScroll: root.scrollWidth - root.clientWidth, small };
+      return { theme: applied, pageScroll: root.scrollWidth - root.clientWidth, small };
     });
-    expect(metrics.theme, 'применена тема').toBe(theme);
-    expect(metrics.pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
-    expect(metrics.small, 'кнопки карточки не крохотные').toBe(0);
+    expect(metrics.theme, `${theme}: применена тема`).toBe(theme);
+    expect(metrics.pageScroll, `${theme}: горизонтальная прокрутка страницы`).toBeLessThanOrEqual(
+      0
+    );
+    expect(metrics.small, `${theme}: кнопки карточки не крохотные`).toBe(0);
+  }
 
-    await guard.assertClean();
-  });
-}
+  await guard.assertClean();
+});

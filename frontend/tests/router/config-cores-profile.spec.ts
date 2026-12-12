@@ -1,12 +1,13 @@
 // e2e-pages: config/cores
 // router-area: profiles
-import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
+import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { T } from './lib/env';
 import { api, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
+import { switchThemeInPlace } from './lib/pages';
 
 // Плашка профиля Mihomo над секциями ядра (фаза 147, план 20): владелец профиля, «Управлять
 // в панели» через диалог взятия маршрутизации со строкой о переносе секций, причина
@@ -241,26 +242,6 @@ test('cores: причина блока api Xray', async ({ page }) => {
   await guard.assertClean();
 });
 
-/**
- * Критичные и серьёзные нарушения axe (WCAG 2.0/2.1 A и AA, в том числе color-contrast)
- * внутри заданных областей.
- */
-async function axeSevere(page: Page, scopes: string[]): Promise<string[]> {
-  // переход между вкладками идёт с затуханием: axe не должен видеть полупрозрачный кадр
-  await page.waitForTimeout(500);
-  let builder = new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']);
-  for (const scope of scopes) builder = builder.include(scope);
-  const scan = await builder.analyze();
-  return scan.violations
-    .filter((v) => v.impact === 'critical' || v.impact === 'serious')
-    .map((v) => {
-      const nodes = v.nodes
-        .slice(0, 3)
-        .map((n) => `${n.target.join(' ')} [${n.any[0]?.message ?? ''}]`);
-      return `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${nodes.join(' | ')}`;
-    });
-}
-
 /** Открывает вид Mihomo с плашкой профиля; без Mihomo тест пропускается. */
 async function openMihomoNotice(page: Page, theme: 'dark' | 'light', width: number) {
   await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
@@ -281,43 +262,47 @@ async function openMihomoNotice(page: Page, theme: 'dark' | 'light', width: numb
   return notice;
 }
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`sections axe: плашка профиля, тема ${theme}`, async ({ page }) => {
-    const guard = attachConsoleGuard(page);
-    await openMihomoNotice(page, theme, 1280);
+test('sections axe: плашка профиля, темы dark и light', async ({ page }) => {
+  const guard = attachConsoleGuard(page);
+  await openMihomoNotice(page, 'dark', 1280);
 
-    const problems: string[] = [];
+  const problems: string[] = [];
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
     for (const v of await axeSevere(page, ['[data-testid="mihomo-profile-notice"]'])) {
-      problems.push(`axe ${v}`);
+      problems.push(`${theme}: axe ${v}`);
     }
-    expect(problems, problems.join('\n')).toEqual([]);
+  }
+  expect(problems, problems.join('\n')).toEqual([]);
 
-    await guard.assertClean();
-  });
-}
+  await guard.assertClean();
+});
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`cores: 390 px плашка профиля, тема ${theme} — без горизонтальной прокрутки, кнопка не меньше 44 px`, async ({
-    page
-  }) => {
-    const guard = attachConsoleGuard(page);
-    const notice = await openMihomoNotice(page, theme, 390);
+test('cores: 390 px плашка профиля, темы dark и light — без горизонтальной прокрутки, кнопка не меньше 44 px', async ({
+  page
+}) => {
+  const guard = attachConsoleGuard(page);
+  const notice = await openMihomoNotice(page, 'dark', 390);
 
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
     const pageScroll = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth
     );
-    expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
+    expect(pageScroll, `${theme}: горизонтальная прокрутка страницы`).toBeLessThanOrEqual(0);
 
     // когда взятие ждёт «Применить», кнопок в плашке нет
     const buttons = notice.getByRole('button');
     const count = await buttons.count();
     for (let i = 0; i < count; i++) {
       const box = await buttons.nth(i).boundingBox();
-      expect(box, `кнопка ${i} видна`).not.toBeNull();
-      expect(box!.height, `высота кнопки ${i}`).toBeGreaterThanOrEqual(44);
-      expect(box!.x + box!.width, `кнопка ${i} в пределах экрана`).toBeLessThanOrEqual(390);
+      expect(box, `${theme}: кнопка ${i} видна`).not.toBeNull();
+      expect(box!.height, `${theme}: высота кнопки ${i}`).toBeGreaterThanOrEqual(44);
+      expect(box!.x + box!.width, `${theme}: кнопка ${i} в пределах экрана`).toBeLessThanOrEqual(
+        390
+      );
     }
+  }
 
-    await guard.assertClean();
-  });
-}
+  await guard.assertClean();
+});
