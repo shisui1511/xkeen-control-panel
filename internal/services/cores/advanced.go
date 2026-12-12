@@ -93,7 +93,7 @@ func rawDetail(err error) string {
 	return rawQuoted.ReplaceAllString(err.Error(), "…")
 }
 
-// Error описывает ошибку; *RawError возвращает MergeForm при ошибке разбора.
+// Error описывает ошибку; *RawError возвращает mergeForm при ошибке разбора.
 func (e *RawError) Error() string {
 	return fmt.Sprintf("строка %d: %s", e.Line, e.Detail)
 }

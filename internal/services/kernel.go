@@ -537,10 +537,6 @@ type KernelService struct {
 	opsActive   atomic.Int32
 	busyKernels map[string]bool
 
-	// statFunc is used to check if a file exists; defaults to os.Stat.
-	// Overridable in tests to verify TTL caching without touching the filesystem.
-	statFunc func(string) (os.FileInfo, error)
-
 	// mihomoConfigDir — каталог конфигурации Mihomo, создаваемый при установке ядра.
 	mihomoConfigDir string
 
@@ -609,7 +605,6 @@ func NewKernelService(dataDir string) *KernelService {
 	svc := &KernelService{
 		kernels:     make(map[string]*KernelInfo),
 		busyKernels: make(map[string]bool),
-		statFunc:    os.Stat,
 		dataDir:     dataDir,
 	}
 
@@ -704,7 +699,6 @@ func (s *KernelService) resolveBinaryPath(k *KernelInfo) {
 	if time.Since(k.binaryPathCachedAt) <= 60*time.Second {
 		return
 	}
-	// Use statFunc (injectable for tests) to probe paths
 	found := ""
 	var paths []string
 	switch k.Name {
@@ -717,12 +711,12 @@ func (s *KernelService) resolveBinaryPath(k *KernelInfo) {
 		return
 	}
 	for _, p := range paths {
-		if _, err := s.statFunc(p); err == nil {
+		if _, err := os.Stat(p); err == nil {
 			found = p
 			break
 		}
 	}
-	// Fallback to exec.LookPath if statFunc didn't find anything
+	// Fallback to exec.LookPath if probing known paths didn't find anything
 	if found == "" {
 		if p, err := exec.LookPath(k.Name); err == nil {
 			found = p
@@ -2114,7 +2108,7 @@ func (s *KernelService) GetDebugInfo() KernelDebugInfo {
 }
 
 func (s *KernelService) checkPathDebug(p string) KernelPathDebug {
-	fi, err := s.statFunc(p)
+	fi, err := os.Stat(p)
 	if err != nil {
 		return KernelPathDebug{
 			Path:       p,
