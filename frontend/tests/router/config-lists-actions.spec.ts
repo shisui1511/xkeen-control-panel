@@ -1284,6 +1284,9 @@ test.describe('удаление источника', () => {
       await expect(restore).toBeVisible();
       await page.getByTestId('config-apply').click();
       const preview = page.getByTestId('apply-preview-modal');
+      const nodesOnly = page.getByTestId('take-routing-nodes-only');
+      await expect(preview.or(nodesOnly)).toBeVisible({ timeout: T.action });
+      if (await nodesOnly.isVisible()) await nodesOnly.click();
       await expect(preview).toBeVisible({ timeout: T.action });
       const listsGroup = preview.getByTestId('apply-preview-group-lists');
       await expect(listsGroup).toBeVisible({ timeout: T.action });
@@ -1426,6 +1429,9 @@ test.describe('удаление источника', () => {
       });
       await page.getByTestId('config-apply').click();
       const preview = page.getByTestId('apply-preview-modal');
+      const nodesOnly = page.getByTestId('take-routing-nodes-only');
+      await expect(preview.or(nodesOnly)).toBeVisible({ timeout: T.action });
+      if (await nodesOnly.isVisible()) await nodesOnly.click();
       await expect(preview).toBeVisible({ timeout: T.action });
       const listsGroup = preview.getByTestId('apply-preview-group-lists');
       await expect(listsGroup).toBeVisible({ timeout: T.action });
