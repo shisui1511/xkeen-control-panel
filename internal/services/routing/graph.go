@@ -115,7 +115,7 @@ func ruleSummary(r Rule) string {
 		return ""
 	}
 	c := r.Conds[0]
-	vals := make([]string, 0, len(c.Values)+len(c.Lists))
+	var vals []string
 	vals = append(vals, c.Values...)
 	for _, l := range c.Lists {
 		vals = append(vals, l.File+":"+l.Tag)
