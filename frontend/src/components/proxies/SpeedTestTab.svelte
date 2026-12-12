@@ -4,6 +4,7 @@
   import { activeKernelName, kernelKnown, showConfirm } from '../../stores';
   import type { SvelteMap } from 'svelte/reactivity';
   import type { RuntimeClock, RuntimeGroup } from '../../lib/configProxies';
+  import { ageTick } from '../../lib/clockTick';
   import { agoParts } from '../../lib/nodesView';
   import Button from '../Button.svelte';
   import EmptyState from '../EmptyState.svelte';
@@ -246,20 +247,26 @@
     }
   }
 
-  function lastLabel(): string {
+  const lastAgo = $derived.by(() => {
+    void $ageTick;
     const stamps = (snapshot?.results ?? [])
       .map((result) => Date.parse(result.at))
       .filter((value) => Number.isFinite(value));
     if (stamps.length === 0) return '';
     const ago = agoParts(new Date(Math.max(...stamps)), new Date());
     return agoText(ago.unit, ago.n);
-  }
+  });
 
   function reasonOf(error: SpeedError): string {
-    if (error.code === 'direct_url_required') return $t('speed.direct.need_url');
-    if (error.code === 'invalid_url') return $t('speed.settings.url_invalid');
-    if (error.code) return $t(speedReasonKey(error.code));
-    return error.message || $t('proxies.rt.reason.unknown');
+    const text =
+      error.code === 'direct_url_required'
+        ? $t('speed.direct.need_url')
+        : error.code === 'invalid_url'
+          ? $t('speed.settings.url_invalid')
+          : error.code
+            ? $t(speedReasonKey(error.code))
+            : error.message || $t('proxies.rt.reason.unknown');
+    return text.replace(/\.+$/, '');
   }
 
   function choose(event: Event) {
@@ -603,10 +610,14 @@
               {/if}
               {#if batchForList && batchForList.expected_bytes > 0 && perBytes > 0}
                 <p class="speed-dense-note" data-testid="speed-scope-estimate">
-                  {$t('speed.estimate.many', {
-                    mb: number(perBytes / 1048576, 2),
-                    total: number(batchForList.expected_bytes / 1048576, 2)
-                  })}
+                  {batchForList.expected_bytes > perBytes
+                    ? $t('speed.estimate.many', {
+                        mb: number(perBytes / 1048576, 2),
+                        total: number(batchForList.expected_bytes / 1048576, 2)
+                      })
+                    : $t('speed.estimate.one', {
+                        mb: number(batchForList.expected_bytes / 1048576, 2)
+                      })}
                 </p>
               {:else if perBytes > 0}
                 <p class="speed-dense-note" data-testid="speed-scope-estimate">
@@ -653,9 +664,9 @@
             {$t('speed.failed')}
           {/if}
         </div>
-        {#if lastLabel()}
+        {#if lastAgo}
           <p class="speed-age" data-testid="speed-last">
-            {$t('speed.last', { ago: lastLabel() })}
+            {$t('speed.last', { ago: lastAgo })}
           </p>
         {/if}
       </div>

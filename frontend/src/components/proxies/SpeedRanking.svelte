@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import type { SvelteMap } from 'svelte/reactivity';
   import { t, tp } from '../../i18n';
+  import { ageTick } from '../../lib/clockTick';
   import { motion } from '../../lib/motion.svelte';
   import { agoParts } from '../../lib/nodesView';
   import { LATENCY_DEGRADED_MS, LATENCY_FAST_MS } from '../../lib/proxyClassification';
@@ -79,6 +80,7 @@
   } = $props();
 
   const snapshot = $derived($speedSnapshot);
+  const ageStamp = $derived($ageTick);
   const catalog = $derived(snapshot?.catalog ?? { sources: [], groups: [], nodes: [] });
   const results = $derived(snapshot?.results ?? []);
   const batch = $derived(snapshot?.batch ?? null);
@@ -370,6 +372,7 @@
   }
 
   function meta(result?: SpeedResult): string {
+    void ageStamp;
     if (!result?.at) return '';
     const at = new Date(result.at);
     if (Number.isNaN(at.getTime())) return '';
@@ -884,9 +887,8 @@
       {/if}
       {#if batchForList && batchForList.skipped > 0}
         <p class="speed-note" data-testid="speed-skipped">
-          {$tp('speed.skipped', batchForList.skipped)}{#if skipNames.length > 0}: {skipNames.join(
-              ', '
-            )}{/if}
+          {$tp('speed.skipped', batchForList.skipped)}{#if skipNames.length > 0}
+            — {skipNames.join(', ')}{/if}
         </p>
       {/if}
       {#if batch && batch.actual_bytes > 0}
@@ -1020,6 +1022,11 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--spacing-2);
+  }
+  .p-type {
+    color: var(--fg-dim);
+    font-size: var(--font-size-xs);
+    font-family: var(--font-family-mono);
   }
   .speed-action {
     display: flex;
