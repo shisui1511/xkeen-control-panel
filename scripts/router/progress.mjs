@@ -579,11 +579,66 @@ async function collect(report, commonDir, { agent = false, pruneQueue = !agent }
   // сессия: последняя строка журнала сессии
   const slog = readText(path.join(report, 'session.log')).split('\n');
   const sline = slog.filter((l) => l.startsWith('session: ')).pop() || '';
-  state.session = sline.slice('session: '.length, 'session: '.length + 200);
-  if (running) applyNestedSessionProgress(state, report, root, now);
+  const fullSession = sline.slice('session: '.length);
+  state.session = fullSession.slice(0, 200);
+  if (running) applyNestedSessionProgress(state, report, fullSession, now);
 
   state.line = oneLine(state);
   return state;
+}
+
+function childSessionDirs(baseDir, subName) {
+  try {
+    return fs
+      .readdirSync(baseDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && e.name.startsWith(`${subName}-`))
+      .map((e) => path.join(baseDir, e.name));
+  } catch {
+    return [];
+  }
+}
+
+function nestedSessionDirs(report, reportName, fullSession) {
+  const arrow = fullSession.lastIndexOf(' → ');
+  if (arrow === -1) return [];
+  const subRel = fullSession.slice(arrow + ' → '.length).trim();
+  if (!subRel || subRel.split(/[\\/]/).includes('..')) return [];
+  const subName = path.basename(subRel);
+  if (!subName.startsWith(`${reportName}-`)) return [];
+  const baseDir = path.dirname(report);
+  const subDir = path.join(baseDir, subName);
+  if (path.dirname(subDir) !== baseDir || !fs.existsSync(subDir)) return [];
+  return [subDir, ...childSessionDirs(baseDir, subName)];
+}
+
+function collectNestedOpenStages(subEvents) {
+  const open = new Map();
+  for (const e of subEvents) {
+    const key = `${e.file}\t${e.f[0]}\t${e.f[1]}\t${e.f[2]}`;
+    if (e.kind === 'stage+') open.set(key, e);
+    else if (e.kind === 'stage-') open.delete(key);
+  }
+  return open;
+}
+
+function isOpenGoStage(subOpen, e) {
+  const want = `go-run-${e.f[2]}`;
+  for (const s of subOpen.values()) {
+    if (s.file === e.file && s.f[0] === e.f[0] && s.f[1] === e.f[1] && s.f[2] === want) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function nestedLastEventTime(subEvents, subOpen) {
+  let lastT = subEvents[subEvents.length - 1].t;
+  for (const e of subEvents) {
+    if (e.kind === 'go' && e.f[4] && isOpenGoStage(subOpen, e)) {
+      lastT = Math.max(lastT, mtimeS(e.f[4]));
+    }
+  }
+  return lastT;
 }
 
 /**
@@ -592,25 +647,9 @@ async function collect(report, commonDir, { agent = false, pruneQueue = !agent }
  * открытые этапы активного вложенного прогона (не смешивая его `res`/`fails` с внешней сессией,
  * чтобы намеренные FAIL самопроверок не краснили сводку внешней сессии).
  */
-function applyNestedSessionProgress(state, report, root, now) {
-  const arrow = state.session.indexOf(' → ');
-  if (arrow === -1) return;
-  const subRel = state.session.slice(arrow + ' → '.length).trim();
-  if (!subRel) return;
-  const baseDir = path.dirname(report);
-  const subDir = path.resolve(root, subRel);
-  const subName = path.basename(subDir);
-  if (path.dirname(subDir) !== baseDir || !subName.startsWith(`${state.name}-`) || !fs.existsSync(subDir)) {
-    return;
-  }
-  const subDirs = [subDir];
-  try {
-    for (const e of fs.readdirSync(baseDir, { withFileTypes: true })) {
-      if (e.isDirectory() && e.name.startsWith(`${subName}-`)) subDirs.push(path.join(baseDir, e.name));
-    }
-  } catch {
-    // каталог отчётов уже проверен выше
-  }
+function applyNestedSessionProgress(state, report, fullSession, now) {
+  const subDirs = nestedSessionDirs(report, state.name, fullSession);
+  if (!subDirs.length) return;
   const subEvents = subDirs
     .flatMap((d) => findFiles(d, 'progress.tsv'))
     .flatMap(readEvents)
@@ -618,20 +657,8 @@ function applyNestedSessionProgress(state, report, root, now) {
     .sort((a, b) => a.t - b.t);
   if (!subEvents.length) return;
 
-  const subOpen = new Map();
-  for (const e of subEvents) {
-    const key = `${e.file}\t${e.f[0]}\t${e.f[1]}\t${e.f[2]}`;
-    if (e.kind === 'stage+') subOpen.set(key, e);
-    else if (e.kind === 'stage-') subOpen.delete(key);
-  }
-  let subLastT = subEvents[subEvents.length - 1].t;
-  for (const e of subEvents) {
-    if (e.kind !== 'go') continue;
-    const goOpen = [...subOpen.values()].some(
-      (s) => s.file === e.file && s.f[0] === e.f[0] && s.f[1] === e.f[1] && s.f[2] === `go-run-${e.f[2]}`
-    );
-    if (goOpen && e.f[4]) subLastT = Math.max(subLastT, goRaw(e.f[4]).mtime);
-  }
+  const subOpen = collectNestedOpenStages(subEvents);
+  const subLastT = nestedLastEventTime(subEvents, subOpen);
   state.idleSec = Math.min(state.idleSec, Math.max(0, now - subLastT));
   if (state.stages.length === 0 && subOpen.size > 0) {
     state.stages = [...subOpen.values()]
