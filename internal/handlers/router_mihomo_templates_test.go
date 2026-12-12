@@ -366,7 +366,8 @@ func rtCpExists(path string) bool {
 // proxy_providers/xcp-*; отказ `mihomo -t` не оставляет ни профиля, ни копий; отпускание
 // удаляет файлы xcp-* списков, копия и её списки остаются и принимаются mihomo -t;
 // при отпущенном — 409 panel_absent; копия профиля пользователя и обычного config.yaml
-// побайтная. Метки ядра нет: взятие идёт при любом активном ядре.
+// побайтная. Метка OneCore (покрытие CoreSpecific — TestRouterProfileActivatePID):
+// взятие и копирование профиля не зависят от активного ядра.
 func TestRouterProfileCopyPanel(t *testing.T) {
 	routertest.Slow(t, "взятие маршрутизации Mihomo с «Применить», перезапуском и проверками mihomo -t")
 	tg := routertest.OneCore(t, "копирование профиля панели Mihomo и проверка mihomo -t не зависят от активного ядра; применение профиля на обоих ядрах покрывает TestRouterProfileActivatePID", "TestRouterProfileActivatePID")
@@ -624,8 +625,8 @@ func rtDepNames(t *testing.T, r rtSrcResp) []string {
 // Трасса: профили rt-dep-a (ссылка на xcp-my), rt-dep-b (без неё) и профиль с битым
 // YAML со строкой path proxy_providers/xcp-my.yaml → deps?source=my называет a и битый,
 // all=1 — тех же, неверный source — 400; источник «Мои узлы» удаляется и применяется,
-// удаление не блокируется, файл rt-dep-a не меняется побайтно. Метки ядра нет: поиск
-// только читает файлы профилей.
+// удаление не блокируется, файл rt-dep-a не меняется побайтно. Метка OneCore
+// (покрытие CoreSpecific — TestRouterProfileActivatePID): поиск только читает файлы профилей.
 func TestRouterProfileDeps(t *testing.T) {
 	routertest.OneCore(t, "проверка зависимостей профилей Mihomo по файлам не зависит от активного ядра; применение профиля на обоих ядрах покрывает TestRouterProfileActivatePID", "TestRouterProfileActivatePID")
 	if _, err := os.Stat(rtSaveBinary); err != nil {
@@ -765,8 +766,8 @@ func rtFillHasSkip(sniffer map[string]any) bool {
 // sniffer шаблона и нет его proxy-providers (заглушка подписки) → неизвестный шаблон,
 // профиль и пустой запрос — 400 invalid_input → Mihomo отпущен: fill — 409
 // section_not_managed. Взят шаблон smart-antifilter: у zkeen в sniffer есть ссылка на
-// набор правил rule-set:..., которого в профиле панели нет. Метки ядра нет: взятие идёт
-// при любом активном ядре.
+// набор правил rule-set:..., которого в профиле панели нет. Метка OneCore (покрытие
+// CoreSpecific — TestRouterProfileActivatePID): заполнение секций не зависит от активного ядра.
 func TestRouterCoresFill(t *testing.T) {
 	routertest.Slow(t, "«Применить» с перезапуском Mihomo после fill шаблона и отпускание")
 	tg := routertest.OneCore(t, "заполнение секций Mihomo из шаблона и проверка mihomo -t не зависят от активного ядра; применение профиля на обоих ядрах покрывает TestRouterProfileActivatePID", "TestRouterProfileActivatePID")

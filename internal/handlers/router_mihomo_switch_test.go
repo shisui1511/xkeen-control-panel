@@ -516,7 +516,8 @@ func TestRouterMihomoSwitchRollback(t *testing.T) {
 // меняются, правка Xray не применяется. Неизвестные профили и действие отклоняются
 // кодами profile_unknown и action_invalid. После сброса черновика release проходит.
 // Область взятия: неизвестное значение scope — 400 scope_invalid, допустимые
-// принимаются; без X-CSRF-Token — 403. Без метки ядра: исход не зависит от активного.
+// принимаются; без X-CSRF-Token — 403. Метка OneCore (покрытие CoreSpecific —
+// TestRouterMihomoSwitch): исход проверок не зависит от активного ядра.
 func TestRouterMihomoSwitchDraftOpen(t *testing.T) {
 	routertest.Slow(t, "серия отказов при открытом черновике и release с перезапуском Mihomo")
 	tg := routertest.OneCore(t, "отказы draft_open/scope и сброс черновика не зависят от активного ядра; переключение Mihomo на обоих ядрах покрывает TestRouterMihomoSwitch", "TestRouterMihomoSwitch")

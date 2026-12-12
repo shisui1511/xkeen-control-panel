@@ -28,7 +28,9 @@ import (
 // -test` и `mihomo -t` в «Применить», настоящий сервис маршрутизации и сервис
 // менеджера с хуком AfterApply. Файлы dat — копии настоящих dat стенда во временном
 // каталоге; xkeen.json — файл во временном каталоге. Каталог dat, xkeen.json и ядро
-// стенда тест не трогает и не переключает — метки ядра нет.
+// стенда тесты не трогают и не переключают: TestRouterGeodataRemoveAfterApply —
+// канарейка области geodata, остальные тесты файла идут с меткой OneCore (покрытие
+// CoreSpecific — TestRouterGeodataEnableStandard).
 
 const (
 	rtRemoveXrayBin   = "/opt/sbin/xray"

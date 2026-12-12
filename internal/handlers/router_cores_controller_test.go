@@ -27,9 +27,9 @@ import (
 // secret не печатается. Буквальный ключ «<<» в кавычках (T-147-19) панель
 // отклоняет в корне секции (raw_reserved) и пишет в профиль в кавычках во
 // вложенном отображении: без кавычек Mihomo прочёл бы его слиянием и подмешал
-// бы вложенный external-controller в корень без secret. Метка ядра: при активном Mihomo профиль с контроллером
-// идёт перезагрузкой ядра, при Xray пишутся только файлы, а помощник взятия
-// сверяет возврат по ядру цели.
+// бы вложенный external-controller в корень без secret. Метка OneCore (покрытие
+// CoreSpecific — TestRouterCoresRetakeBeforeApply): проверка ключей контроллера и
+// secret профиля Mihomo не зависит от активного ядра.
 
 // rtCoresCtlSecret — непустая строка-фикстура secret.
 const rtCoresCtlSecret = "xcp-ctl-fixture"

@@ -23,8 +23,8 @@ import (
 
 // Одно задание менеджера за раз, шаг удаления под учётом Stop и запись xkeen.json под
 // исключительным замком (REVIEW WR-02, WR-04, WR-08) на устройстве: настоящий слой,
-// настоящие xkeen и opkg, файлы теста во временном каталоге. Ядро тест не читает и не
-// переключает — метки ядра нет.
+// настоящие xkeen и opkg, файлы теста во временном каталоге. Метка OneCore (покрытие
+// CoreSpecific — TestRouterGeodataEnableStandard): ядро тест не читает и не переключает.
 
 // rtJobsJobNow — текущее задание сервиса (под s.mu).
 func rtJobsJobNow(s *Service) (running bool, job string) {

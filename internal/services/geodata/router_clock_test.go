@@ -12,7 +12,7 @@ import (
 
 // Признак синхронизации часов от настоящего ndmc устройства (WR-06): планировщик
 // получает слот расписания, а не отказывается считать его по «несинхронным» часам.
-// Ядро тест не читает и не переключает — метки ядра нет.
+// Метка OneCore (покрытие CoreSpecific — TestRouterGeodataEnableStandard): ядро тест не читает и не переключает.
 func TestRouterGeodataClockSync(t *testing.T) {
 	routertest.OneCore(t, "проверка синхронизации часов ndmc и SetSchedule не зависит от активного ядра; работу geodata с активным ядром покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	svc, _ := rtCronSetup(t)
