@@ -2543,7 +2543,7 @@ class Session {
         if (existsSync(f.replace(/\.parsed$/, '.raw'))) continue;
         readParsed(f);
       }
-      if (found && !sent && live.some((f) => existsSync(f))) signal();
+      if (found && !sent && !pendingRoot && live.some((f) => existsSync(f))) signal();
     };
     return {
       drainIf: () => sent,
