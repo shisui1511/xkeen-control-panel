@@ -584,78 +584,82 @@ test('speed-viewport: адрес, клавиатура и ширина вкла�
   await guard.assertClean();
 });
 
-test('speed-limits-note: честный расход на вкладке и в лимитах', async ({ page }) => {
-  test.setTimeout(T.page * 3);
-  const guard = attachConsoleGuard(page);
-  await openSpeed(page);
-  const snap = await snapshot(page);
-  await expect(page.getByTestId('proxies-tab-speedtest')).toBeVisible();
-  await expect(page.getByTestId('speed-direct')).toBeVisible();
-  await expect(page.getByTestId('speed-limits-note')).toContainText(say('speed.limits_note'));
-  const direct = (snap.results ?? []).find((row) => row.ref === 'direct');
-  const quotaUnknown = say('speed.direct.quota_unknown');
-  if (direct?.quota_accounting === 'excluded') {
-    await expect(page.getByTestId('speed-rank-direct')).not.toContainText(quotaUnknown);
-  } else {
-    await expect(page.getByTestId('speed-rank-direct')).toContainText(quotaUnknown);
-  }
-  if (direct?.bypass === 'verified' && direct.quota_accounting !== 'excluded') {
-    await expect(page.getByTestId('speed-rank-direct')).toContainText(quotaUnknown);
-  }
-  const adapters = Object.values(snap.adapters ?? {});
-  if (await expectUnverifiedBanner(page, snap)) {
-    await expect(page.getByTestId('speed-nodes-unverified')).toBeVisible();
-  } else {
-    await expect(page.getByTestId('speed-nodes-unverified')).toHaveCount(0);
-  }
-  await expect(page.getByTestId('speed-direct')).toBeVisible();
-  if (adapters.length === 0 || adapters.some((adapter) => adapter.state !== 'verified')) {
-    test.info().annotations.push({
-      type: 'limitation',
-      description:
-        'положительный узловой замер не доказан: имя speed-active-core остаётся отдельному плану'
-    });
-  }
-  if (snap.heavy?.kind === 'ping') {
-    await expect(page.getByTestId('speed-status')).toContainText(say('speed.busy_ping'));
-  } else {
-    await expect(page.getByTestId('speed-start-error')).toHaveCount(0);
-  }
-  const scopeEstimate = page.getByTestId('speed-scope-estimate');
-  if ((await scopeEstimate.count()) > 0) await expect(scopeEstimate.first()).not.toHaveText('');
-  if (snap.settings.direct_url) {
-    await expect(page.getByTestId('speed-direct-estimate')).toBeVisible();
-  } else {
-    test.info().annotations.push({
-      type: 'limitation',
-      description: 'ожидаемый объём прямого замера скрыт: адрес файла на стенде пуст'
-    });
-  }
-  const view = await api(page, 'GET', '/api/configlayer/proxies');
-  expect(view.status, 'вид прокси').toBe(200);
-  const state = String(view.data?.state ?? '');
-  const noSocket = state === 'user_profile' && view.data?.no_socket === true;
-  await expect(page.getByTestId('speed-direct')).toBeVisible();
-  if (!noSocket) {
-    test.info().annotations.push({
-      type: 'limitation',
-      description: `no_socket не активен (state=${state}); вкладка direct проверена в текущем состоянии`
-    });
-  }
-  await page.goto('/#/traffic?tab=limits', { waitUntil: 'domcontentloaded' });
-  await expect(page.getByTestId('traffic-limits-measure-note')).toContainText(
-    say('speed.limits_note'),
-    {
-      timeout: T.page
+test(
+  'speed-limits-note: честный расход на вкладке и в лимитах',
+  { tag: CORE_TAG },
+  async ({ page }) => {
+    test.setTimeout(T.page * 3);
+    const guard = attachConsoleGuard(page);
+    await openSpeed(page);
+    const snap = await snapshot(page);
+    await expect(page.getByTestId('proxies-tab-speedtest')).toBeVisible();
+    await expect(page.getByTestId('speed-direct')).toBeVisible();
+    await expect(page.getByTestId('speed-limits-note')).toContainText(say('speed.limits_note'));
+    const direct = (snap.results ?? []).find((row) => row.ref === 'direct');
+    const quotaUnknown = say('speed.direct.quota_unknown');
+    if (direct?.quota_accounting === 'excluded') {
+      await expect(page.getByTestId('speed-rank-direct')).not.toContainText(quotaUnknown);
+    } else {
+      await expect(page.getByTestId('speed-rank-direct')).toContainText(quotaUnknown);
     }
-  );
-  await page.getByTestId('traffic-limit-add').click();
-  await expect(page.getByTestId('traffic-limit-measure-note')).toContainText(
-    say('speed.limits_note')
-  );
-  await page.getByTestId('traffic-limit-cancel').click();
-  await guard.assertClean();
-});
+    if (direct?.bypass === 'verified' && direct.quota_accounting !== 'excluded') {
+      await expect(page.getByTestId('speed-rank-direct')).toContainText(quotaUnknown);
+    }
+    const adapters = Object.values(snap.adapters ?? {});
+    if (await expectUnverifiedBanner(page, snap)) {
+      await expect(page.getByTestId('speed-nodes-unverified')).toBeVisible();
+    } else {
+      await expect(page.getByTestId('speed-nodes-unverified')).toHaveCount(0);
+    }
+    await expect(page.getByTestId('speed-direct')).toBeVisible();
+    if (adapters.length === 0 || adapters.some((adapter) => adapter.state !== 'verified')) {
+      test.info().annotations.push({
+        type: 'limitation',
+        description:
+          'положительный узловой замер не доказан: имя speed-active-core остаётся отдельному плану'
+      });
+    }
+    if (snap.heavy?.kind === 'ping') {
+      await expect(page.getByTestId('speed-status')).toContainText(say('speed.busy_ping'));
+    } else {
+      await expect(page.getByTestId('speed-start-error')).toHaveCount(0);
+    }
+    const scopeEstimate = page.getByTestId('speed-scope-estimate');
+    if ((await scopeEstimate.count()) > 0) await expect(scopeEstimate.first()).not.toHaveText('');
+    if (snap.settings.direct_url) {
+      await expect(page.getByTestId('speed-direct-estimate')).toBeVisible();
+    } else {
+      test.info().annotations.push({
+        type: 'limitation',
+        description: 'ожидаемый объём прямого замера скрыт: адрес файла на стенде пуст'
+      });
+    }
+    const view = await api(page, 'GET', '/api/configlayer/proxies');
+    expect(view.status, 'вид прокси').toBe(200);
+    const state = String(view.data?.state ?? '');
+    const noSocket = state === 'user_profile' && view.data?.no_socket === true;
+    await expect(page.getByTestId('speed-direct')).toBeVisible();
+    if (!noSocket) {
+      test.info().annotations.push({
+        type: 'limitation',
+        description: `no_socket не активен (state=${state}); вкладка direct проверена в текущем состоянии`
+      });
+    }
+    await page.goto('/#/traffic?tab=limits', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('traffic-limits-measure-note')).toContainText(
+      say('speed.limits_note'),
+      {
+        timeout: T.page
+      }
+    );
+    await page.getByTestId('traffic-limit-add').click();
+    await expect(page.getByTestId('traffic-limit-measure-note')).toContainText(
+      say('speed.limits_note')
+    );
+    await page.getByTestId('traffic-limit-cancel').click();
+    await guard.assertClean();
+  }
+);
 
 interface SpeedMember {
   member: string;
