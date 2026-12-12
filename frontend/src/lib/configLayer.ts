@@ -791,16 +791,6 @@ export function applyDraftAck(ack: DraftAck): void {
   layerSnapshot.update((s) => reduceLayerEvent(s, 'draft', ack));
 }
 
-/** Правка секции черновика. Ошибки (в т. ч. draft_conflict) пробрасываются: разбирает handleLayerError. */
-export async function editDraft(section: string, value: unknown): Promise<void> {
-  const ack = await post<DraftAck>('/api/configlayer/draft', {
-    revision: currentRevision(),
-    section,
-    value
-  });
-  applyDraftAck(ack);
-}
-
 export async function resetDraft(): Promise<void> {
   const ack = await post<DraftAck>('/api/configlayer/draft/reset', {
     revision: currentRevision()

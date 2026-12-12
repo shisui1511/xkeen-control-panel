@@ -46,14 +46,6 @@ function tr(key: string, params?: Record<string, string | number>): string {
   return get(t)(key, params);
 }
 
-/** Capabilities' prediction: true only when Apply will really restart the kernel. */
-export function willRestartOnApply(
-  caps: { apply_restarts?: Record<string, boolean> } | null | undefined,
-  kernel: string
-): boolean {
-  return caps?.apply_restarts?.[kernel] === true;
-}
-
 /**
  * Applies already written files to the kernel. The files are on disk by then,
  * so two gate refusals are returned as outcomes instead of being thrown (D-06:

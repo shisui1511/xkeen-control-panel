@@ -113,13 +113,6 @@ export async function renameConfigFile(
   if (!res.ok) throw await readConfigOpError(res);
 }
 
-export async function listConfigFiles(dir: string): Promise<ConfigFileInfo[]> {
-  const res = await apiFetch(`/api/config/list?dir=${encodeURIComponent(dir)}`);
-  if (!res.ok) return [];
-  const data = await res.json();
-  return Array.isArray(data) ? data : [];
-}
-
 /**
  * Список каталога для вкладки «Файлы» (D-04): сервер отдаёт только три каталога и владельца
  * файлов. Ответ не 2xx — ошибка со статусом, а не пустой список: «файлов нет» и «список не
