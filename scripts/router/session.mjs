@@ -337,7 +337,16 @@ const RT_ENV_FILE = '/opt/etc/xcp/xcp.env';
 const RT_ENV_BEGIN = '# xcp-rt begin';
 const RT_ENV_TEST = 'rt-env: блок xcp-rt';
 // Служебные строки этапов: всегда расхождение, если их FAIL не ожидался явно.
-const SERVICE = new Set(['pw:run', 'pw:setup']);
+const SERVICE = new Set(['pw:run', 'pw:setup', 'go:TestRouterZZFamilyCleanup']);
+// Страховочный предел ожидания мягкой остановки Go-этапа (файл-флаг stop → SIGTERM, D-14).
+const SOFT_STOP_TIMEOUT_MS = 180_000;
+// Маркеры строк вывода Go-тестов, распознаваемые сторожем goWatch.
+const GO_WATCH_MARKS = [
+  ['known', /KNOWN-FAILURE slug=[a-z0-9-]+/],
+  ['xpass', /XPASS slug=[a-z0-9-]+/],
+  ['quarantine', /QUARANTINE slug=[a-z0-9-]+/],
+  ['softskip', /сессия остановлена/]
+];
 // Окно истории для медиан длительности (дни); проверки без строк в окне берут всю историю.
 const HISTORY_DAYS = 30;
 // Медиана длительности проверки — по последним прогонам, не по всему окну.
@@ -655,6 +664,162 @@ function loadSuitePass(p, where, earlier, ctx) {
   };
 }
 
+function parsePassVersion(p, where) {
+  if (p.version === undefined) return null;
+  if (p.product) die(`${where}: version и product не сочетаются`);
+  if (typeof p.version !== 'string' || (p.version !== 'latest' && !RELEASE_TAG.test(p.version))) {
+    die(`${where}.version: latest или тег vX.Y.Z[-<суффикс>.N] вышедшего релиза`);
+  }
+  if (p.version !== 'latest' && !localTagExists(p.version)) {
+    die(`${where}.version: тега ${p.version} нет — нужен номер вышедшего релиза (git fetch --tags)`);
+  }
+  return p.version;
+}
+
+function parsePassTree(p, where, version) {
+  if (p.tree === undefined) return { tree: null, treeSha: null };
+  if (p.product || version !== null) die(`${where}: tree не сочетается с product и version`);
+  if (typeof p.tree !== 'string' || !SAFE_REF.test(p.tree)) {
+    die(`${where}.tree: недопустимая ссылка`);
+  }
+  try {
+    const treeSha = git('rev-parse', '--verify', '--quiet', `${p.tree}^{commit}`);
+    return { tree: p.tree, treeSha };
+  } catch {
+    die(`${where}.tree: коммит ${p.tree} не найден`);
+  }
+}
+
+function parsePassProduct(p, where) {
+  if (!p.product) return null;
+  const { ref, files } = p.product;
+  if (typeof ref !== 'string' || !SAFE_REF.test(ref))
+    die(`${where}.product.ref: недопустимая ссылка`);
+  let sha;
+  try {
+    sha = git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  } catch {
+    die(`${where}.product.ref: коммит ${ref} не найден`);
+  }
+  if (!Array.isArray(files) || !files.length) die(`${where}.product.files: непустой список`);
+  for (const f of files) {
+    if (typeof f !== 'string' || !SAFE_PATH.test(f) || f.includes('..')) {
+      die(`${where}.product.files: недопустимый путь ${f}`);
+    }
+    if (spawnSync('git', ['cat-file', '-e', `${sha}:${f}`]).status !== 0) {
+      die(`${where}.product.files: ${f} нет в ${ref}`);
+    }
+  }
+  return { ref, sha, files: [...new Set(files)] };
+}
+
+function parsePassGo(p, where) {
+  if (!p.go) return null;
+  const pkgs = String(p.go.pkgs || '');
+  if (!pkgs.split(' ').every((s) => SAFE_PATH.test(s)))
+    die(`${where}.go.pkgs: пакеты через пробел`);
+  const run = p.go.run === undefined ? '' : String(p.go.run);
+  if (/[\n\r]/.test(run)) die(`${where}.go.run: одна строка`);
+  return { pkgs, run };
+}
+
+function parsePassSpecs(p, where, root, tree, treeSha) {
+  const specs = p.specs ?? [];
+  if (!Array.isArray(specs)) die(`${where}.specs: список путей от frontend/`);
+  for (const s of specs) {
+    // спек прохода tree берётся из дерева коммита: в HEAD его может уже не быть
+    const validPath = typeof s === 'string' && SAFE_PATH.test(s) && !s.includes('..');
+    const present = validPath
+      ? treeSha
+        ? spawnSync('git', ['cat-file', '-e', `${treeSha}:frontend/${s}`]).status === 0
+        : existsSync(path.join(root, 'frontend', s))
+      : false;
+    if (!present) die(`${where}.specs: нет спека frontend/${s}${treeSha ? ` в ${tree}` : ''}`);
+  }
+  return specs;
+}
+
+function parsePassExpect(p, where) {
+  const e = p.expect ?? {};
+  const expect = { count: null, def: null, tests: new Map() };
+  if (e.count !== undefined) {
+    if (!Number.isInteger(e.count) || e.count < 1) die(`${where}.expect.count: целое больше 0`);
+    expect.count = e.count;
+  }
+  if (e.default !== undefined) expect.def = parseStatus(e.default, `${where}.expect.default`);
+  for (const [name, t] of Object.entries(e.tests ?? {})) {
+    if (!/^(pw|go):./.test(name))
+      die(`${where}.expect.tests: имя «${name}» должно начинаться с pw: или go:`);
+    const tw = `${where}.expect.tests["${name}"]`;
+    const status = parseStatus(typeof t === 'string' ? t : t.status, tw);
+    const detail = typeof t === 'object' && t.detail !== undefined ? String(t.detail) : null;
+    expect.tests.set(name, { status, detail });
+  }
+  if (!expect.def && !expect.tests.size && expect.count === null) {
+    die(`${where}.expect: нужен хотя бы один из count, default, tests`);
+  }
+  return expect;
+}
+
+function parsePassCores(p, where) {
+  if (p.cores === undefined) return null;
+  if (!Array.isArray(p.cores) || !p.cores.length || p.cores.some((c) => !CORES.includes(c))) {
+    die(`${where}.cores: непустой список из ${CORES.join(', ')}`);
+  }
+  if (new Set(p.cores).size !== p.cores.length) die(`${where}.cores: ядро указано дважды`);
+  return [...p.cores];
+}
+
+function parseWorkPass(p, where, root) {
+  const version = parsePassVersion(p, where);
+  // дерево коммита: продукт и тесты из коммита (worktree), обвязка (скрипты этапов) — из HEAD
+  const { tree, treeSha } = parsePassTree(p, where, version);
+  const product = parsePassProduct(p, where);
+  const go = parsePassGo(p, where);
+  const specs = parsePassSpecs(p, where, root, tree, treeSha);
+  const grep = p.grep === undefined ? '' : String(p.grep);
+  if (/[\n\r]/.test(grep)) die(`${where}.grep: одна строка`);
+  if (grep && !specs.length) die(`${where}.grep без specs: укажите спеки явно`);
+  if (!go && !specs.length) die(`${where}: нечего запускать (нет go и specs)`);
+  const expect = parsePassExpect(p, where);
+  // ядра прохода: перекрывают правило «ядра как в гейте» — все тесты на каждом из них
+  const pcores = parsePassCores(p, where);
+  return { name: p.name, version, tree, treeSha, product, go, specs, grep, expect, cores: pcores };
+}
+
+function loadPasses(spec, root, file, nested) {
+  const names = new Set();
+  const suites = [];
+  const runs = [];
+  return spec.passes.map((p, i) => {
+    const where = `passes[${i}]`;
+    if (typeof p.name !== 'string' || !SAFE_NAME.test(p.name)) die(`${where}.name: [a-z0-9-]`);
+    if (names.has(p.name)) die(`${where}.name: «${p.name}» повторяется`);
+    names.add(p.name);
+    if (p.suite === undefined && p.interrupt !== undefined) {
+      die(`${where}.interrupt: только у прохода-прогона`);
+    }
+    if (p.suite !== undefined && p.cores !== undefined) {
+      die(`${where}.cores: только у прохода go/specs`);
+    }
+    if (p.suite !== undefined) {
+      const sp = loadSuitePass(p, where, suites, {
+        root,
+        specFile: file,
+        nested,
+        target: spec.target,
+        runs
+      });
+      // same_failures_as сравнивает строки results.tsv прогонов наборов; у вложенной сессии их нет
+      if (sp.suite !== 'session') suites.push(sp.name);
+      // rerun.from ссылается на любой более ранний проход-прогон, в том числе на вложенную сессию
+      runs.push(sp.name);
+      return sp;
+    }
+    return parseWorkPass(p, where, root);
+  });
+}
+
 // nested — спека прохода-прогона session (глубина вложения 1: своих session у неё нет).
 function loadSpec(file, root, nested = false) {
   let spec;
@@ -683,140 +848,7 @@ function loadSpec(file, root, nested = false) {
     budgetReason = r.trim();
   }
   if (!Array.isArray(spec.passes) || !spec.passes.length) die('passes: непустой список');
-  const names = new Set();
-  const suites = [];
-  const runs = [];
-  const passes = spec.passes.map((p, i) => {
-    const where = `passes[${i}]`;
-    if (typeof p.name !== 'string' || !SAFE_NAME.test(p.name)) die(`${where}.name: [a-z0-9-]`);
-    if (names.has(p.name)) die(`${where}.name: «${p.name}» повторяется`);
-    names.add(p.name);
-    if (p.suite === undefined && p.interrupt !== undefined) {
-      die(`${where}.interrupt: только у прохода-прогона`);
-    }
-    if (p.suite !== undefined && p.cores !== undefined) {
-      die(`${where}.cores: только у прохода go/specs`);
-    }
-    if (p.suite !== undefined) {
-      const sp = loadSuitePass(p, where, suites, {
-        root,
-        specFile: file,
-        nested,
-        target: spec.target,
-        runs
-      });
-      // same_failures_as сравнивает строки results.tsv прогонов наборов; у вложенной сессии их нет
-      if (sp.suite !== 'session') suites.push(sp.name);
-      // rerun.from ссылается на любой более ранний проход-прогон, в том числе на вложенную сессию
-      runs.push(sp.name);
-      return sp;
-    }
-    let version = null;
-    if (p.version !== undefined) {
-      if (p.product) die(`${where}: version и product не сочетаются`);
-      if (typeof p.version !== 'string' || (p.version !== 'latest' && !RELEASE_TAG.test(p.version))) {
-        die(`${where}.version: latest или тег vX.Y.Z[-<суффикс>.N] вышедшего релиза`);
-      }
-      if (p.version !== 'latest' && !localTagExists(p.version)) {
-        die(
-          `${where}.version: тега ${p.version} нет — нужен номер вышедшего релиза (git fetch --tags)`
-        );
-      }
-      version = p.version;
-    }
-    // дерево коммита: продукт и тесты из коммита (worktree), обвязка (скрипты этапов) — из HEAD
-    let tree = null;
-    let treeSha = null;
-    if (p.tree !== undefined) {
-      if (p.product || version !== null) die(`${where}: tree не сочетается с product и version`);
-      if (typeof p.tree !== 'string' || !SAFE_REF.test(p.tree)) {
-        die(`${where}.tree: недопустимая ссылка`);
-      }
-      try {
-        treeSha = git('rev-parse', '--verify', '--quiet', `${p.tree}^{commit}`);
-      } catch {
-        die(`${where}.tree: коммит ${p.tree} не найден`);
-      }
-      tree = p.tree;
-    }
-    let product = null;
-    if (p.product) {
-      const { ref, files } = p.product;
-      if (typeof ref !== 'string' || !SAFE_REF.test(ref))
-        die(`${where}.product.ref: недопустимая ссылка`);
-      let sha;
-      try {
-        sha = git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
-      } catch {
-        die(`${where}.product.ref: коммит ${ref} не найден`);
-      }
-      if (!Array.isArray(files) || !files.length) die(`${where}.product.files: непустой список`);
-      for (const f of files) {
-        if (typeof f !== 'string' || !SAFE_PATH.test(f) || f.includes('..')) {
-          die(`${where}.product.files: недопустимый путь ${f}`);
-        }
-        if (spawnSync('git', ['cat-file', '-e', `${sha}:${f}`]).status !== 0) {
-          die(`${where}.product.files: ${f} нет в ${ref}`);
-        }
-      }
-      product = { ref, sha, files: [...new Set(files)] };
-    }
-    let go = null;
-    if (p.go) {
-      const pkgs = String(p.go.pkgs || '');
-      if (!pkgs.split(' ').every((s) => SAFE_PATH.test(s)))
-        die(`${where}.go.pkgs: пакеты через пробел`);
-      const run = p.go.run === undefined ? '' : String(p.go.run);
-      if (/[\n\r]/.test(run)) die(`${where}.go.run: одна строка`);
-      go = { pkgs, run };
-    }
-    const specs = p.specs ?? [];
-    if (!Array.isArray(specs)) die(`${where}.specs: список путей от frontend/`);
-    for (const s of specs) {
-      // спек прохода tree берётся из дерева коммита: в HEAD его может уже не быть
-      const present =
-        typeof s === 'string' && SAFE_PATH.test(s) && !s.includes('..')
-          ? treeSha
-            ? spawnSync('git', ['cat-file', '-e', `${treeSha}:frontend/${s}`]).status === 0
-            : existsSync(path.join(root, 'frontend', s))
-          : false;
-      if (!present) {
-        die(`${where}.specs: нет спека frontend/${s}${treeSha ? ` в ${tree}` : ''}`);
-      }
-    }
-    const grep = p.grep === undefined ? '' : String(p.grep);
-    if (/[\n\r]/.test(grep)) die(`${where}.grep: одна строка`);
-    if (grep && !specs.length) die(`${where}.grep без specs: укажите спеки явно`);
-    if (!go && !specs.length) die(`${where}: нечего запускать (нет go и specs)`);
-    const e = p.expect ?? {};
-    const expect = { count: null, def: null, tests: new Map() };
-    if (e.count !== undefined) {
-      if (!Number.isInteger(e.count) || e.count < 1) die(`${where}.expect.count: целое больше 0`);
-      expect.count = e.count;
-    }
-    if (e.default !== undefined) expect.def = parseStatus(e.default, `${where}.expect.default`);
-    for (const [name, t] of Object.entries(e.tests ?? {})) {
-      if (!/^(pw|go):./.test(name))
-        die(`${where}.expect.tests: имя «${name}» должно начинаться с pw: или go:`);
-      const tw = `${where}.expect.tests["${name}"]`;
-      const status = parseStatus(typeof t === 'string' ? t : t.status, tw);
-      const detail = typeof t === 'object' && t.detail !== undefined ? String(t.detail) : null;
-      expect.tests.set(name, { status, detail });
-    }
-    if (!expect.def && !expect.tests.size && expect.count === null) {
-      die(`${where}.expect: нужен хотя бы один из count, default, tests`);
-    }
-    // ядра прохода: перекрывают правило «ядра как в гейте» — все тесты на каждом из них
-    let pcores = null;
-    if (p.cores !== undefined) {
-      if (!Array.isArray(p.cores) || !p.cores.length || p.cores.some((c) => !CORES.includes(c))) {
-        die(`${where}.cores: непустой список из ${CORES.join(', ')}`);
-      }
-      if (new Set(p.cores).size !== p.cores.length) die(`${where}.cores: ядро указано дважды`);
-      pcores = [...p.cores];
-    }
-    return { name: p.name, version, tree, treeSha, product, go, specs, grep, expect, cores: pcores };
-  });
+  const passes = loadPasses(spec, root, file, nested);
   return { target: spec.target, cores, keepGoing, budgetReason, passes };
 }
 
@@ -833,6 +865,23 @@ function coreOrder(cores, cur) {
 // Имя — только по шаблону TestRouter[A-Za-z0-9_]+ (оно идёт в -test.run). Итог — { legacy: null,
 // tests: [{ pkg, test, marked }] } (marked — метка ядра по goMarks) или { legacy: причина }:
 // состав не определить, Go-часть идёт прежним способом на всех ядрах.
+function collectGoTestsFromFile(root, f, pkg, re, seen, tests) {
+  let text;
+  try {
+    text = readFileSync(path.join(root, f), 'utf8');
+  } catch {
+    return;
+  }
+  if (text.split('\n', 1)[0].trim() !== '//go:build router') return;
+  for (const m of text.matchAll(/^func (TestRouter[A-Za-z0-9_]+)\(/gm)) {
+    if (m[1] === 'TestRouterZZFamilyCleanup') continue;
+    const key = `${pkg}\t${m[1]}`;
+    if (seen.has(key) || !re.test(m[1])) continue;
+    seen.add(key);
+    tests.push({ pkg, test: m[1], marked: false });
+  }
+}
+
 function goFacts(root, go) {
   const pkgs = go.pkgs
     .split(' ')
@@ -858,20 +907,7 @@ function goFacts(root, go) {
   const seen = new Set();
   for (const f of files) {
     const pkg = path.posix.dirname(f);
-    if (want && !want.has(pkg)) continue;
-    let text;
-    try {
-      text = readFileSync(path.join(root, f), 'utf8');
-    } catch {
-      continue;
-    }
-    if (text.split('\n', 1)[0].trim() !== '//go:build router') continue;
-    for (const m of text.matchAll(/^func (TestRouter[A-Za-z0-9_]+)\(/gm)) {
-      const key = `${pkg}\t${m[1]}`;
-      if (seen.has(key) || !re.test(m[1])) continue;
-      seen.add(key);
-      tests.push({ pkg, test: m[1], marked: false });
-    }
+    if (!want || want.has(pkg)) collectGoTestsFromFile(root, f, pkg, re, seen, tests);
   }
   if (!tests.length) return { legacy: 'регэксп go.run не нашёл тестов в пакетах' };
   const marks = new Set(
@@ -904,7 +940,7 @@ function passFacts(p, root) {
 // Медианы длительности из истории прогонов (history.mjs): окно HISTORY_DAYS и вся история.
 // Истории нет или она не читается — медиан нет, все тесты неизвестные.
 function loadMedians() {
-  let rows = [];
+  let rows;
   try {
     rows = readHistory();
   } catch {
@@ -939,7 +975,7 @@ function pwList(root, specs, grep, core) {
     env.XCP_CORE = core;
     const args = ['test', '-c', 'playwright.router.config.ts', '--list', '--reporter=json'];
     if (grep) args.push('--grep', grep);
-    let text = '';
+    let text;
     try {
       text = execFileSync(bin, [...args, ...specs], {
         cwd: frontend,
@@ -1152,7 +1188,7 @@ function readVersionFile(dir) {
 // suspect. Нет файла — { stop: null, notrun: [], suspect: 0 }.
 function readVersionStop(file) {
   const out = { stop: null, notrun: [], suspect: 0 };
-  let text = '';
+  let text;
   try {
     text = readFileSync(file, 'utf8');
   } catch {
@@ -1180,7 +1216,7 @@ function readVersionStop(file) {
 // <NN>-<этап> (отчёт сессии).
 function hasVersionStop(dir, target) {
   if (readVersionStop(path.join(dir, target, 'version-stop.tsv')).stop) return true;
-  let ents = [];
+  let ents;
   try {
     ents = readdirSync(dir, { withFileTypes: true });
   } catch {
@@ -1394,6 +1430,181 @@ function dryRun(spec, specFile, root) {
   const plan = planSession(spec, specFile, root);
   process.stdout.write(plan.lines.join('\n') + '\n');
   return plan;
+}
+
+// --- помощники сторожа Go и сверки результатов --------------------------------
+
+function listGoArtifacts(art) {
+  const out = [];
+  const walk = (d, depth) => {
+    let ents;
+    try {
+      ents = readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of ents) {
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) {
+        if (depth === 0) walk(f, 1);
+      } else if (/^go-.+\.(raw|parsed)$/.test(e.name)) {
+        out.push(f);
+      }
+    }
+  };
+  walk(art, 0);
+  return out;
+}
+
+function hasGoMark(st, name, kind) {
+  return st.marks.get(name)?.has(kind) ?? false;
+}
+
+function hasGoAncestorMark(st, name, kind) {
+  const parts = name.split('/');
+  return parts.some((_, i) => hasGoMark(st, parts.slice(0, i + 1).join('/'), kind));
+}
+
+function recordGoMarks(st, line) {
+  if (!st.cur) return;
+  for (const [kind, re] of GO_WATCH_MARKS) {
+    if (!re.test(line)) continue;
+    if (!st.marks.has(st.cur)) st.marks.set(st.cur, new Set());
+    st.marks.get(st.cur).add(kind);
+  }
+}
+
+function classifyGoFail(st, name) {
+  // родитель, упавший из-за подтеста, отдельно не сверяется (badchild в go-parse.awk)
+  const byChild = [...st.failed].some((f) => f.startsWith(`${name}/`));
+  st.failed.add(name);
+  if (byChild) return null;
+  if (hasGoMark(st, name, 'xpass')) return 'XPASS';
+  if (hasGoAncestorMark(st, name, 'quarantine')) return 'QFAIL';
+  return 'FAIL';
+}
+
+function classifyGoPassOrSkip(st, kind, name) {
+  let status = kind;
+  if (kind === 'PASS') {
+    if (hasGoMark(st, name, 'known')) status = 'KNOWN';
+    else if (hasGoAncestorMark(st, name, 'quarantine')) status = 'QPASS';
+  }
+  const softSkip = kind === 'SKIP' && hasGoAncestorMark(st, name, 'softskip');
+  return { status, detail: softSkip ? 'сессия остановлена' : '' };
+}
+
+function readGoRawLines(f, raws) {
+  let st = raws.get(f);
+  if (!st) {
+    st = { pos: 0, dec: new StringDecoder('utf8'), rest: '', cur: '', marks: new Map(), failed: new Set() };
+    raws.set(f, st);
+  }
+  let fd;
+  try {
+    fd = openSync(f, 'r');
+  } catch {
+    return null;
+  }
+  try {
+    const size = fstatSync(fd).size;
+    while (st.pos < size) {
+      const buf = Buffer.alloc(Math.min(size - st.pos, 1 << 20));
+      const n = readSync(fd, buf, 0, buf.length, st.pos);
+      if (n <= 0) break;
+      st.pos += n;
+      st.rest += st.dec.write(buf.subarray(0, n));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  const lines = st.rest.split('\n');
+  st.rest = lines.pop();
+  return { st, lines };
+}
+
+function readGoParsedEntries(f) {
+  let text;
+  try {
+    text = readFileSync(f, 'utf8');
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const line of text.split('\n')) {
+    const [status, name = ''] = line.split('\t');
+    if (name.startsWith('go:')) out.push([status, name.slice(3)]);
+  }
+  return out;
+}
+
+function isReadyParsed(f, parsedDone) {
+  return f.endsWith('.parsed') && !parsedDone.has(f) && !existsSync(f.replace(/\.parsed$/, '.raw'));
+}
+
+function readStageResults(dirs, target, root) {
+  const got = new Map();
+  const extra = [];
+  for (const dir of dirs) {
+    const file = path.join(dir, target, 'results.tsv');
+    if (!existsSync(file)) continue;
+    const rel = path.relative(root, dir);
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      if (!line) continue;
+      const [status, , check, detail = ''] = line.split('\t');
+      if (/^(pw|go):/.test(check)) {
+        // служебная строка (pw:run) есть у каждого запуска pw-suite: FAIL не затирается
+        if (!(SERVICE.has(check) && got.get(check)?.status === 'FAIL')) {
+          got.set(check, { status, detail, rel });
+        }
+      } else if (status === 'FAIL' || status === 'XPASS') {
+        extra.push({ check, status, detail, rel });
+      }
+    }
+  }
+  return { got, extra };
+}
+
+function pushExpectedVerdict(name, want, r, ctx) {
+  if (!r || ctx.isSoftSkipped(r)) {
+    if (ctx.halted) return;
+    if (ctx.notOnCore(name)) {
+      ctx.push(name, want.status, 'не шёл', 'не шёл на ядре — ядро не важно', true);
+      return;
+    }
+    ctx.push(name, want.status, 'нет', 'тест не запускался: имя или --grep', false);
+    return;
+  }
+  const okStatus = want.status.includes(r.status);
+  const okDetail = want.detail === null || r.detail.includes(want.detail);
+  const why = okStatus && !okDetail ? `в детали нет «${want.detail}»: ${r.detail}` : r.detail;
+  ctx.push(name, want.status, r.status, why, okStatus && okDetail, r.rel);
+}
+
+function pushUnexpectedVerdict(name, r, expect, push) {
+  if (SERVICE.has(name)) {
+    push(name, ['PASS'], r.status, r.detail, r.status === 'PASS', r.rel);
+  } else if (QUARANTINE.has(r.status)) {
+    // карантин (D-17): исход виден, на итог не влияет
+    push(name, ['карантин'], r.status, r.detail, true, r.rel);
+  } else if (expect.def) {
+    push(name, expect.def, r.status, r.detail, expect.def.includes(r.status), r.rel);
+  } else if (r.status === 'FAIL' || r.status === 'XPASS') {
+    push(name, ['справочно'], r.status, `неожиданное падение: ${r.detail}`, false, r.rel);
+  } else {
+    push(name, ['справочно'], r.status, r.detail, true, r.rel);
+  }
+}
+
+function pushCountVerdict(got, count, comp, push) {
+  // count — по тестам, шедшим на ядре; на ядре без полного состава (только тесты с меткой
+  // ядра) число справочное: count задаёт число тестов прохода целиком
+  const n = [...got.keys()].filter((k) => !SERVICE.has(k)).length;
+  if (comp && !comp.full) {
+    push(`число тестов`, ['справочно'], String(n), 'только тесты с меткой ядра', true);
+  } else {
+    push(`число тестов`, [String(count)], String(n), '', n === count);
+  }
 }
 
 // --- сессия -------------------------------------------------------------------
@@ -2173,8 +2384,9 @@ class Session {
         if (m) this.setStopped({ pass: p.name, core, ...m, how: 'после этапа go', live: false });
       }
       if (this.stopped) {
-        // этап остановлен посреди пакета: тестовый бинарник на цели мог пережить обрыв ssh
-        if (this.stopped.live) this.killRemoteTests();
+        // при мягкой остановке бинарник на цели завершил себя сам после TestRouterZZFamilyCleanup;
+        // если сработала страховка TERM (soft === false) — добить оставшиеся тестовые процессы
+        if (this.stopped.live && !this.stopped.soft) this.killRemoteTests();
         if (comp.specs.length) {
           this.stopped.todo.push(
             `проход ${p.name} на ${core}: спеки ${comp.specs.map((s) => path.basename(s.spec)).join(', ')}`
@@ -2304,35 +2516,77 @@ class Session {
     return null;
   }
 
+  // Асинхронно выставляет файл-флаг stop на цели (D-14). При ошибке запуска или
+  // ненулевом коде вызывает onFail ровно один раз для перехода к страховке SIGTERM.
+  spawnStandStop(onFail) {
+    let failed = false;
+    const fail = () => {
+      if (failed) return;
+      failed = true;
+      onFail();
+    };
+    try {
+      const proc = spawn('sh', [path.join(SCRIPT_DIR, 'stand-stop.sh'), this.t], {
+        cwd: this.root,
+        env: { ...process.env, ROUTERS: this.t },
+        stdio: 'ignore'
+      });
+      proc.on('error', fail);
+      proc.on('close', (code) => {
+        if (code !== 0) fail();
+      });
+    } catch {
+      fail();
+    }
+  }
+
   // Сторож Go-этапа: раз в секунду дочитывает go-*.raw в <этап>/<цель>/<ядро>/ (и на уровень
   // ниже) с запомненной позиции и разбирает маркеры теста; готовые go-*.parsed (их .raw уже
-  // удалён) сверяет целиком. Несовпадение — this.stopped и TERM группе этапа; если бинарник
-  // в этот момент не работает (между пакетами), сигнал уходит, как только появится следующий
-  // .raw. Возвращает opts для run.
+  // удалён) сверяет целиком. Несовпадение — this.stopped и мягкая остановка по флагу stop
+  // (D-14) со страховкой TERM по таймеру; если бинарник в этот момент не работает (между
+  // пакетами), сигнал уходит, как только появится следующий .raw. Возвращает opts для run.
   goWatch(p, core, dir) {
     const art = path.join(dir, this.t, core);
     const raws = new Map();
     const parsedDone = new Set();
-    // статусы тестов, увиденные в go-*.raw: при остановке этапа go-suite.sh гибнет по TERM до
-    // разбора, results.tsv этапа не появляется — сессия дописывает их сама (перепрогон rerun
-    // и отчёт берут упавшие оттуда)
+    // статусы тестов, увиденные в go-*.raw: при срабатывании страховки TERM go-suite.sh может
+    // погибнуть до разбора, results.tsv этапа не появляется — сессия дописывает их сама
     const seen = new Map();
-    // тест верхнего уровня, чьё несовпадение найдено, пока он ещё идёт (упал подтест): TERM
-    // уходит только после строки «--- » самого теста — его t.Cleanup успевает вернуть стенд
+    // тест верхнего уровня, чьё несовпадение найдено, пока он ещё идёт (упал подтест): флаг stop
+    // пишется только после строки «--- » самого теста — его t.Cleanup успевает вернуть стенд
     let pendingRoot = '';
     let found = false;
     let sent = false;
+    let fellBack = false;
+    let softTimer = null;
     let child = null;
-    const MARKS = [
-      ['xpass', /XPASS slug=[a-z0-9-]+/],
-      ['quarantine', /QUARANTINE slug=[a-z0-9-]+/]
-    ];
+    const clearSoftTimer = () => {
+      if (!softTimer) return;
+      clearTimeout(softTimer);
+      softTimer = null;
+    };
+    const fallbackTerm = (why) => {
+      if (fellBack || !child) return;
+      fellBack = true;
+      clearSoftTimer();
+      this.stopped.soft = false;
+      this.say(`этап go не завершился мягко (${why}) — страховка TERM группе этапа`);
+      this.signalChild('SIGTERM');
+    };
     const signal = () => {
       if (sent || !child) return;
       sent = true;
       this.stopped.live = true;
-      this.say('этап go останавливается: TERM группе этапа');
-      this.signalChild('SIGTERM');
+      this.stopped.soft = true;
+      this.say(
+        'этап go останавливается: файл-флаг stop на цели (текущий тест доработает, уборщик снимет подготовку)'
+      );
+      softTimer = setTimeout(
+        () => fallbackTerm('истёк таймаут мягкой остановки 180 с'),
+        SOFT_STOP_TIMEOUT_MS
+      );
+      softTimer.unref?.();
+      this.spawnStandStop(() => fallbackTerm('stand-stop.sh вернул ошибку'));
     };
     const check = (name, status, hasRaw) => {
       if (found || this.aborted) return;
@@ -2353,40 +2607,17 @@ class Session {
       if (root !== name) pendingRoot = root;
       else signal();
     };
-    const list = () => {
-      const out = [];
-      const walk = (d, depth) => {
-        let ents;
-        try {
-          ents = readdirSync(d, { withFileTypes: true });
-        } catch {
-          return;
-        }
-        for (const e of ents) {
-          const f = path.join(d, e.name);
-          if (e.isDirectory()) {
-            if (depth === 0) walk(f, 1);
-          } else if (/^go-.+\.(raw|parsed)$/.test(e.name)) {
-            out.push(f);
-          }
-        }
-      };
-      walk(art, 0);
-      return out;
-    };
-    const onFail = (st, name) => {
-      // родитель, упавший из-за подтеста, отдельно не сверяется (badchild в go-parse.awk)
-      const byChild = [...st.failed].some((f) => f.startsWith(`${name}/`));
-      st.failed.add(name);
-      if (byChild) return;
-      const has = (t, k) => st.marks.get(t)?.has(k) ?? false;
-      const parts = name.split('/');
-      const ancestors = parts.map((_, i) => parts.slice(0, i + 1).join('/'));
-      let status = 'FAIL';
-      if (has(name, 'xpass')) status = 'XPASS';
-      else if (ancestors.some((a) => has(a, 'quarantine'))) status = 'QFAIL';
-      seen.set(name, status);
-      check(name, status, true);
+    const onResult = (st, kind, name) => {
+      if (kind === 'FAIL') {
+        const status = classifyGoFail(st, name);
+        if (!status) return;
+        seen.set(name, { status, detail: '' });
+        check(name, status, true);
+        return;
+      }
+      const entry = classifyGoPassOrSkip(st, kind, name);
+      seen.set(name, entry);
+      check(name, entry.status, true);
     };
     const rawLine = (st, line) => {
       // вывод -test.v=test2json: служебные строки начинаются с \x16, у подтестов — с отступом
@@ -2400,69 +2631,24 @@ class Session {
       }
       m = l.match(/^--- (FAIL|PASS|SKIP): (\S+)/);
       if (m) {
-        if (m[1] === 'FAIL') onFail(st, m[2]);
-        else seen.set(m[2], m[1]);
+        onResult(st, m[1], m[2]);
         if (pendingRoot && m[2] === pendingRoot) signal();
         return;
       }
-      if (!st.cur) return;
-      for (const [kind, re] of MARKS) {
-        if (!re.test(l)) continue;
-        if (!st.marks.has(st.cur)) st.marks.set(st.cur, new Set());
-        st.marks.get(st.cur).add(kind);
-      }
+      recordGoMarks(st, l);
     };
     const readRaw = (f) => {
-      let st = raws.get(f);
-      if (!st) {
-        st = {
-          pos: 0,
-          dec: new StringDecoder('utf8'),
-          rest: '',
-          cur: '',
-          marks: new Map(),
-          failed: new Set()
-        };
-        raws.set(f, st);
-      }
-      let fd;
-      try {
-        fd = openSync(f, 'r');
-      } catch {
-        return;
-      }
-      try {
-        const size = fstatSync(fd).size;
-        while (st.pos < size) {
-          const buf = Buffer.alloc(Math.min(size - st.pos, 1 << 20));
-          const n = readSync(fd, buf, 0, buf.length, st.pos);
-          if (n <= 0) break;
-          st.pos += n;
-          st.rest += st.dec.write(buf.subarray(0, n));
-        }
-      } finally {
-        closeSync(fd);
-      }
-      const lines = st.rest.split('\n');
-      st.rest = lines.pop();
-      for (const line of lines) rawLine(st, line);
+      const chunk = readGoRawLines(f, raws);
+      if (!chunk) return;
+      for (const line of chunk.lines) rawLine(chunk.st, line);
     };
     const readParsed = (f) => {
       parsedDone.add(f);
-      let text = '';
-      try {
-        text = readFileSync(f, 'utf8');
-      } catch {
-        return;
-      }
-      for (const line of text.split('\n')) {
-        const [status, name = ''] = line.split('\t');
-        if (name.startsWith('go:')) check(name.slice(3), status, false);
-      }
+      for (const [status, name] of readGoParsedEntries(f)) check(name, status, false);
     };
     const poll = () => {
       if (sent || this.aborted) return;
-      const files = list();
+      const files = listGoArtifacts(art);
       const live = files.filter((f) => f.endsWith('.raw'));
       if (found && pendingRoot) {
         // упал подтест: дочитывать вывод до конца теста верхнего уровня (сигнал — в rawLine)
@@ -2477,11 +2663,9 @@ class Session {
       for (const f of live) readRaw(f);
       for (const f of files) {
         if (found) break;
-        if (!f.endsWith('.parsed') || parsedDone.has(f)) continue;
-        if (existsSync(f.replace(/\.parsed$/, '.raw'))) continue;
-        readParsed(f);
+        if (isReadyParsed(f, parsedDone)) readParsed(f);
       }
-      if (found && !sent && live.some((f) => existsSync(f))) signal();
+      if (found && !sent && !pendingRoot && live.some((f) => existsSync(f))) signal();
     };
     return {
       drainIf: () => sent,
@@ -2490,8 +2674,12 @@ class Session {
         const timer = setInterval(poll, 1000);
         return () => {
           clearInterval(timer);
+          clearSoftTimer();
           child = null;
-          if (sent) this.writeSeen(dir, core, seen);
+          if (sent) {
+            for (const f of listGoArtifacts(art)) if (f.endsWith('.raw')) readRaw(f);
+            this.writeSeen(dir, core, seen);
+          }
         };
       }
     };
@@ -2514,7 +2702,11 @@ class Session {
     });
     if (has) return;
     const why = 'этап остановлен сессией на первом несовпадении';
-    const rows = [...seen].map(([name, status]) => `${status}\t${core}\tgo:${name}\t${why}`);
+    const rows = [...seen].map(([name, entry]) => {
+      const status = typeof entry === 'string' ? entry : entry.status;
+      const detail = typeof entry === 'object' && entry.detail ? entry.detail : why;
+      return `${status}\t${core}\tgo:${name}\t${detail}`;
+    });
     mkdirSync(path.dirname(file), { recursive: true });
     appendFileSync(file, rows.join('\n') + '\n');
     this.say(`результаты остановленного этапа go: строк ${rows.length} в ${path.relative(this.root, file)}`);
@@ -3078,7 +3270,7 @@ class Session {
   // исходное ядро (оно же активное ядро внешней сессии на момент прохода). Код 3 — сбой связи.
   nestedEnd(p, dir, rc) {
     if (rc === 3) this.network = true;
-    let j = null;
+    let j;
     try {
       j = JSON.parse(readFileSync(path.join(dir, 'session.json'), 'utf8'));
     } catch {
@@ -3218,25 +3410,7 @@ class Session {
   // ожиданиями прохода. comp — состав прохода на ядре.
   judge(p, core, dirs, comp = null) {
     const rel0 = dirs.length ? path.relative(this.root, dirs[0]) : '-';
-    const got = new Map();
-    const extra = [];
-    for (const dir of dirs) {
-      const file = path.join(dir, this.t, 'results.tsv');
-      if (!existsSync(file)) continue;
-      const rel = path.relative(this.root, dir);
-      for (const line of readFileSync(file, 'utf8').split('\n')) {
-        if (!line) continue;
-        const [status, , check, detail = ''] = line.split('\t');
-        if (/^(pw|go):/.test(check)) {
-          // служебная строка (pw:run) есть у каждого запуска pw-suite: FAIL не затирается
-          if (!(SERVICE.has(check) && got.get(check)?.status === 'FAIL')) {
-            got.set(check, { status, detail, rel });
-          }
-        } else if (status === 'FAIL' || status === 'XPASS') {
-          extra.push({ check, status, detail, rel });
-        }
-      }
-    }
+    const { got, extra } = readStageResults(dirs, this.t, this.root);
     const push = (test, expected, actual, detail, ok, rel = rel0) =>
       this.verdicts.push({
         pass: p.name,
@@ -3255,6 +3429,8 @@ class Session {
     const stop = st && st.live && st.pass === p.name && st.core === core ? st : null;
     // проход на этом ядре остановлен (по ходу Go или между этапами): невыполненное не сверяется
     const halted = Boolean(st && st.pass === p.name && st.core === core);
+    const isSoftSkipped = (r) =>
+      halted && r && r.status === 'SKIP' && String(r.detail || '').includes('сессия остановлена');
     if (stop) {
       push(
         stop.test,
@@ -3264,48 +3440,23 @@ class Session {
         false
       );
     }
+    const expCtx = {
+      halted,
+      isSoftSkipped,
+      notOnCore: (name) => this.notOnCore(comp, name),
+      push
+    };
     for (const [name, want] of expect.tests) {
       if (stop && name === stop.test) continue;
-      const r = got.get(name);
-      if (!r) {
-        if (halted) continue;
-        if (this.notOnCore(comp, name)) {
-          push(name, want.status, 'не шёл', 'не шёл на ядре — ядро не важно', true);
-          continue;
-        }
-        push(name, want.status, 'нет', 'тест не запускался: имя или --grep', false);
-        continue;
-      }
-      const okStatus = want.status.includes(r.status);
-      const okDetail = want.detail === null || r.detail.includes(want.detail);
-      const why = okStatus && !okDetail ? `в детали нет «${want.detail}»: ${r.detail}` : r.detail;
-      push(name, want.status, r.status, why, okStatus && okDetail, r.rel);
+      pushExpectedVerdict(name, want, got.get(name), expCtx);
     }
     for (const [name, r] of got) {
-      if (expect.tests.has(name) || (stop && name === stop.test)) continue;
-      if (SERVICE.has(name)) {
-        push(name, ['PASS'], r.status, r.detail, r.status === 'PASS', r.rel);
-      } else if (QUARANTINE.has(r.status)) {
-        // карантин (D-17): исход виден, на итог не влияет
-        push(name, ['карантин'], r.status, r.detail, true, r.rel);
-      } else if (expect.def) {
-        push(name, expect.def, r.status, r.detail, expect.def.includes(r.status), r.rel);
-      } else if (r.status === 'FAIL' || r.status === 'XPASS') {
-        push(name, ['справочно'], r.status, `неожиданное падение: ${r.detail}`, false, r.rel);
-      } else {
-        push(name, ['справочно'], r.status, r.detail, true, r.rel);
-      }
+      if (expect.tests.has(name) || (stop && name === stop.test) || isSoftSkipped(r)) continue;
+      pushUnexpectedVerdict(name, r, expect, push);
     }
     for (const e of extra) push(e.check, ['PASS'], e.status, e.detail, false, e.rel);
     if (expect.count !== null && !halted) {
-      // count — по тестам, шедшим на ядре; на ядре без полного состава (только тесты с меткой
-      // ядра) число справочное: count задаёт число тестов прохода целиком
-      const n = [...got.keys()].filter((k) => !SERVICE.has(k)).length;
-      if (comp && !comp.full) {
-        push(`число тестов`, ['справочно'], String(n), 'только тесты с меткой ядра', true);
-      } else {
-        push(`число тестов`, [String(expect.count)], String(n), '', n === expect.count);
-      }
+      pushCountVerdict(got, expect.count, comp, push);
     }
   }
 

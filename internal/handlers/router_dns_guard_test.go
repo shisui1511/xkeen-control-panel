@@ -135,7 +135,7 @@ func TestRouterDNSGuard(t *testing.T) {
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
 	routertest.RealTime(t, rtenv.DNSGuardBusyGrace)
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 	e.rtDNSEnableOK()
 	t.Cleanup(func() {
@@ -182,74 +182,6 @@ func TestRouterDNSGuard(t *testing.T) {
 	}
 	if o := rtDNSOutcome(v); o != nil {
 		t.Errorf("после подъёма ядра сторожем исход %v, ожидалось без исхода (DNS прошивке не возвращался)", o)
-	}
-}
-
-// Трасса: подготовка (оба ядра установлены, иначе пропуск) → включение и
-// «Оставить» на активном ядре → конец паузы сторожа → смена ядра командой XKeen
-// (`xkeen -<другое>`, мимо панели) → в пределах 30 с state off, desired=false,
-// исход kernel_changed с from и to и toast_pending, :53 у прошивки и она отвечает,
-// override как до включения, в файлах прежнего ядра нет слушателя. Стенд
-// возвращает исходное ядро через API служб и выключает перехват. Метка ядра:
-// сценарий меняет активное ядро.
-func TestRouterDNSGuardKernelChanged(t *testing.T) {
-	routertest.Slow(t, "смена ядра командой XKeen и возврат исходного ядра через API служб")
-	tg := routertest.CoreSpecific(t)
-	kernel := tg.Core
-	other := rtDNSOtherKernel(t, kernel)
-	e := rtNewSrc(t)
-	rtDNSPrepare(t, e, kernel)
-	if installed, _ := e.rtCoresView(other)["installed"].(bool); !installed {
-		t.Skipf("%s не установлен на стенде: ядро некуда сменить", other)
-	}
-	overrideBefore := rtDNSOverrideOn(t)
-	e.rtDNSEnableOK()
-	t.Cleanup(func() {
-		c := e.with(t)
-		c.rtDNSEnsureOff()
-		if _, last := rtSwitchRaceSettled(kernel, other, time.Second); last == "" {
-			return
-		}
-		_ = c.callSlow(http.MethodPost, rtDNSSwitchPath+kernel, nil)
-		if _, last := rtSwitchRaceSettled(kernel, other, rtSwitchRaceWait); last != "" {
-			t.Errorf("очистка: ядро %s не вернулось за %v: %s", kernel, rtSwitchRaceWait, last)
-		}
-		c.rtDNSEnsureOff()
-	})
-	e.rtDNSGuardQuiet()
-
-	rtDNSXKeen(t, "-"+other)
-	v := e.rtDNSWaitState("off", rtDNSGuardChangedWait)
-	if desired, _ := v["desired"].(bool); desired {
-		t.Error("после смены ядра мимо панели desired=true")
-	}
-	o := rtDNSOutcome(v)
-	if kind, _ := o["kind"].(string); kind != "kernel_changed" {
-		t.Errorf("исход после смены ядра мимо панели %v, ожидался kind=kernel_changed", o)
-	}
-	if from, _ := o["from"].(string); from != kernel {
-		t.Errorf("outcome.from %q, ожидалось %s", from, kernel)
-	}
-	if to, _ := o["to"].(string); to != other {
-		t.Errorf("outcome.to %q, ожидалось %s", to, other)
-	}
-	if pending, _ := o["toast_pending"].(bool); !pending {
-		t.Errorf("исход kernel_changed без toast_pending: %v", o)
-	}
-	if got := dnstakeover.PortOwner(); got.Kind != dnstakeover.OwnerFirmware {
-		t.Errorf("после смены ядра мимо панели порт 53 держит %q/%q, ожидалась прошивка", got.Kind, got.Kernel)
-	}
-	if !rtDNSResolves(dnstakeover.DefaultCheckName) {
-		t.Error("после смены ядра мимо панели прошивка не отвечает через 127.0.0.1:53")
-	}
-	if got := rtDNSOverrideOn(t); got != overrideBefore {
-		t.Errorf("после смены ядра мимо панели override=%v, до включения был %v", got, overrideBefore)
-	}
-	if rtDNSKernelHasListener(kernel) {
-		t.Errorf("после смены ядра мимо панели в файлах %s остался слушатель :53", kernel)
-	}
-	if !e.rtDNSOutcomeNoticeShown() {
-		t.Errorf("после смены ядра мимо панели в снимке слоя нет уведомления %s*", rtDNSOutcomeNotice)
 	}
 }
 
@@ -328,7 +260,7 @@ func TestRouterDNSStartReconcile(t *testing.T) {
 	// у ядра, ядро запущено, внешнее имя разрешается, в истории действий — сверка
 	// на старте. t.Cleanup: override исходный, панель запущена, перехват выключен.
 	t.Run("reboot", func(t *testing.T) {
-		e := rtNewSrc(t)
+		e := rtNewSrcIn(t, "dns")
 		rtDNSPrepare(t, e, kernel)
 		overrideBefore := rtDNSOverrideOn(t)
 		e.rtDNSEnableOK()
@@ -395,7 +327,7 @@ func TestRouterDNSStartReconcile(t *testing.T) {
 	// 127.0.0.1:53, в истории действий — снятие override, признак снят. t.Cleanup:
 	// override исходный, панель запущена.
 	t.Run("stale_override", func(t *testing.T) {
-		e := rtNewSrc(t)
+		e := rtNewSrcIn(t, "dns")
 		e.freshDraft()
 		e.rtRstIdle()
 		e.rtDNSEnsureOff()
@@ -444,7 +376,7 @@ func TestRouterDNSStartReconcile(t *testing.T) {
 	// rtDNSReconcileForeignWait override по-прежнему включён, в истории действий нет
 	// записи о снятии override. t.Cleanup: override исходный, панель запущена.
 	t.Run("foreign_override", func(t *testing.T) {
-		e := rtNewSrc(t)
+		e := rtNewSrcIn(t, "dns")
 		e.freshDraft()
 		e.rtRstIdle()
 		e.rtDNSEnsureOff()

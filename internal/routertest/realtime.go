@@ -46,6 +46,7 @@ const (
 // RealTime срабатывает последней, после уборки самого теста.
 func RealTime(t *testing.T, vars ...rtenv.Var) {
 	t.Helper()
+	stopRequested(t)
 	if len(vars) == 0 {
 		t.Fatalf("RealTime без переменных: нужен хотя бы один срок rtenv")
 	}
@@ -75,7 +76,7 @@ func RealTime(t *testing.T, vars ...rtenv.Var) {
 	if len(pids) != 1 {
 		t.Fatalf("реальное время: процессов панели %d, ожидался один (pidof: %s)", len(pids), out)
 	}
-	p := NewPanel(t)
+	p := newPanelRaw(t, "")
 	t.Cleanup(func() {
 		if err := rtEnvWrite(orig); err != nil {
 			t.Errorf("реальное время: прежний %s не записан: %v", rtEnvFile, err)

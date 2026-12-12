@@ -55,62 +55,6 @@ func (e *rtSrc) rtDNSExpectKernelStopped(kernel string, overrideBefore bool) map
 	return v
 }
 
-// Трасса: подготовка → включение и «Оставить» → остановка ядра через API служб →
-// state waiting (kernel_stopped), desired=true, :53 у прошивки, override прежний,
-// файлы ядра без слушателя → запуск ядра через API служб → в пределах 120 с state
-// on без промежуточного окна, :53 у ядра, проба возврата (source auto) по двум
-// группам успешна — служебный домен разрешён через прошивку, адрес резолвера в
-// возвращённой конфигурации актуален. Метка ядра: сценарий останавливает и
-// запускает активное ядро.
-func TestRouterDNSKernelStop(t *testing.T) {
-	routertest.Slow(t, "остановка и запуск ядра, возврат перехвата DNS в пределах 120 с")
-	tg := routertest.CoreSpecific(t)
-	kernel := tg.Core
-	e := rtNewSrc(t)
-	rtDNSPrepare(t, e, kernel)
-	overrideBefore := rtDNSOverrideOn(t)
-	e.rtDNSEnableOK()
-	t.Cleanup(func() {
-		c := e.with(t)
-		if pids, _ := rtRstKernelPIDs(kernel); len(pids) == 0 {
-			c.rtDNSServiceControl("start")
-			rtCoresLiveWaitStatus(t)
-		}
-		c.rtDNSEnsureOff()
-	})
-
-	e.rtDNSServiceControl("stop")
-	stopped := e.rtDNSExpectKernelStopped(kernel, overrideBefore)
-	before := rtDNSLastCheckAt(stopped)
-
-	e.rtDNSServiceControl("start")
-	deadline := time.Now().Add(rtDNSRestoreWait)
-	sawWindow := false
-	var v map[string]any
-	for {
-		v = e.rtDNSView()
-		st, _ := v["state"].(string)
-		if st == "window" {
-			sawWindow = true
-		}
-		if st == "on" {
-			break
-		}
-		if time.Now().After(deadline) {
-			code, detail := rtDNSFailure(v)
-			t.Fatalf("перехват не вернулся за %v после запуска ядра: state %q, сбой %q %.300s; шаги %v", rtDNSRestoreWait, st, code, detail, v["steps"])
-		}
-		time.Sleep(time.Second)
-	}
-	if sawWindow {
-		t.Error("возврат перехвата после запуска ядра прошёл через окно подтверждения")
-	}
-	e.rtDNSExpectOn(v, kernel)
-	if at := rtDNSLastCheckAt(v); at <= before {
-		t.Errorf("проба возврата не записана: last_check.at_ms %d, до запуска %d", at, before)
-	}
-}
-
 // rtDNSSwitchPath — смена ядра через API служб.
 const rtDNSSwitchPath = "/api/service/control?action=switch_kernel&kernel="
 
@@ -178,10 +122,16 @@ func rtDNSKernelSwitchPrepare(t *testing.T, e *rtSrc, kernel string) string {
 			t.Fatalf("take dns (xray): %d %s", r.Status, r.Code)
 		}
 		t.Cleanup(func() {
+			defer func() {
+				if t.Failed() {
+					rtDNSFamily.MarkDirty()
+				}
+			}()
 			c := e.with(t)
 			c.rtRstIdle()
 			if r := c.rtCoresPost("/release", map[string]any{"kernel": "xray", "section": "dns"}); r.Status != http.StatusOK {
 				t.Errorf("очистка: release dns (xray): %d %s", r.Status, r.Code)
+				rtDNSFamily.MarkDirty()
 			}
 			if c.rtRtDraftChanges() > 0 {
 				c.rtRtApplyOK("очистка: DNS-секция второго ядра")
@@ -193,6 +143,11 @@ func rtDNSKernelSwitchPrepare(t *testing.T, e *rtSrc, kernel string) string {
 		t.Fatalf("DNS-секция %s у %q, ожидалась panel", other, owner)
 	}
 	t.Cleanup(func() {
+		defer func() {
+			if t.Failed() {
+				rtDNSFamily.MarkDirty()
+			}
+		}()
 		c := e.with(t)
 		c.rtDNSEnsureOff()
 		if _, last := rtSwitchRaceSettled(kernel, other, time.Second); last == "" {
@@ -201,6 +156,7 @@ func rtDNSKernelSwitchPrepare(t *testing.T, e *rtSrc, kernel string) string {
 		_ = c.callSlow(http.MethodPost, rtDNSSwitchPath+kernel, nil)
 		if _, last := rtSwitchRaceSettled(kernel, other, rtSwitchRaceWait); last != "" {
 			t.Errorf("очистка: ядро %s не вернулось за %v: %s", kernel, rtSwitchRaceWait, last)
+			rtDNSFamily.MarkDirty()
 		}
 		c.rtDNSEnsureOff()
 	})
@@ -218,7 +174,7 @@ func TestRouterDNSKernelSwitch(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальное время: окно переноса DNS при смене ядра ждёт откат по таймеру")
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	other := rtDNSKernelSwitchPrepare(t, e, kernel)
 	on := e.rtDNSEnableOK()
 	e.rtDNSSwitchKernel(other)
@@ -257,12 +213,13 @@ func TestRouterDNSKernelSwitch(t *testing.T) {
 // в файлах ни одного ядра, активным остаётся новое ядро (смену ядра откат DNS не
 // отменяет). Прерывание посреди прохода переноса недостижимо: проба по живой группе
 // занимает доли секунды, а остановка панели на шаге перезапуска ядра не укладывается в
-// срок. Метка ядра: сценарий меняет активное ядро.
+// срок. Одно ядро (D-01, D-02): перенос и откат в обе стороны на обоих ядрах проверяет
+// TestRouterDNSKernelSwitch.
 func TestRouterDNSKernelSwitchWindowPanelRestart(t *testing.T) {
 	routertest.Slow(t, "смена ядра туда и обратно и перезапуск панели посреди окна переноса")
-	tg := routertest.CoreSpecific(t)
+	tg := routertest.OneCore(t, "перезапуск панели в окне переноса: перенос и откат в обе стороны покрывает TestRouterDNSKernelSwitch", "TestRouterDNSKernelSwitch")
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	other := rtDNSKernelSwitchPrepare(t, e, kernel)
 	overrideBefore := rtDNSOverrideOn(t)
 	on := e.rtDNSEnableOK()
@@ -290,12 +247,13 @@ func TestRouterDNSKernelSwitchWindowPanelRestart(t *testing.T) {
 // проход возврата (D-14, D-16): DNS у прошивки (override как до включения, слушателя в
 // файлах ядра нет, прошивка отвечает), перехват остаётся желаемым с причиной ожидания
 // probe, окна нет. Возврат живой группой без прерывания проверяет TestRouterDNSKernelStop.
-// Метка ядра: сценарий останавливает и запускает активное ядро.
+// Одно ядро (D-01, D-02): остановку, запуск ядра и слушатель на обоих ядрах проверяет
+// TestRouterDNSKernelStop.
 func TestRouterDNSRestorePanelRestart(t *testing.T) {
 	routertest.Slow(t, "остановка и запуск ядра, перезапуск панели посреди возврата перехвата DNS")
-	tg := routertest.CoreSpecific(t)
+	tg := routertest.OneCore(t, "перезапуск панели посреди возврата: остановку, запуск ядра и слушатель покрывает TestRouterDNSKernelStop", "TestRouterDNSKernelStop")
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 	overrideBefore := rtDNSOverrideOn(t)
 	e.rtDNSEnableOK()

@@ -7,6 +7,8 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -56,29 +58,51 @@ const (
 	rtDNSProxyGroup = "Прокси"
 )
 
-// rtDNSNdmc выполняет константную команду прошивки без оболочки.
-func rtDNSNdmc(t *testing.T, cmd string) string {
-	t.Helper()
+// rtDNSNdmcErr выполняет константную команду прошивки без оболочки и возвращает ошибку.
+func rtDNSNdmcErr(cmd string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	stdout, stderr, code := routertest.Exec(ctx, "ndmc", "-c", cmd)
 	if code != 0 {
-		t.Fatalf("ndmc -c %q: код %d: %s", cmd, code, strings.TrimSpace(stderr))
+		return "", fmt.Errorf("ndmc -c %q: код %d: %s", cmd, code, strings.TrimSpace(stderr))
+	}
+	return stdout, nil
+}
+
+// rtDNSNdmc выполняет константную команду прошивки без оболочки.
+func rtDNSNdmc(t *testing.T, cmd string) string {
+	t.Helper()
+	stdout, err := rtDNSNdmcErr(cmd)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return stdout
+}
+
+// rtDNSOverrideOnErr читает override из рабочей конфигурации прошивки без t.Fatal.
+func rtDNSOverrideOnErr() (bool, error) {
+	out, err := rtDNSNdmcErr("show running-config")
+	if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		switch strings.TrimSpace(line) {
+		case rtDNSOverrideLine, "dns-override":
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // rtDNSOverrideOn читает override из рабочей конфигурации прошивки (строка
 // плоская или внутри раздела opkg).
 func rtDNSOverrideOn(t *testing.T) bool {
 	t.Helper()
-	for _, line := range strings.Split(rtDNSNdmc(t, "show running-config"), "\n") {
-		switch strings.TrimSpace(line) {
-		case rtDNSOverrideLine, "dns-override":
-			return true
-		}
+	on, err := rtDNSOverrideOnErr()
+	if err != nil {
+		t.Fatal(err)
 	}
-	return false
+	return on
 }
 
 // rtDNSKernelHasListener — в файлах ядра есть слушатель :53 панели: у Xray —
@@ -103,6 +127,819 @@ func rtDNSResolves(name string) bool {
 	return err == nil
 }
 
+// rtDNSFamilyState — состояние общей подготовки семейства DNS, сохраняемое в
+// $XCP_RT_WORKDIR/family-dns.json (D-10). URL подписки и узлы сюда не попадают.
+type rtDNSFamilyState struct {
+	Kernel         string `json:"kernel"`
+	OverrideBefore bool   `json:"override_before"`
+	SubID          string `json:"sub_id"`
+	RoutingTaken   bool   `json:"routing_taken"`
+	XrayDNSTaken   bool   `json:"xray_dns_taken"`
+	Level2On       bool   `json:"level2_on"`
+}
+
+var (
+	rtDNSTargetKernel string
+	rtDNSWantOn       bool
+	rtDNSFamily       = &routertest.Family{
+		Name:    "dns",
+		Verify:  rtDNSVerify,
+		Prepare: rtDNSPrepareOnce,
+		Cleanup: rtDNSCleanupOnce,
+	}
+)
+
+func init() {
+	routertest.RegisterFamily(rtDNSFamily)
+}
+
+// rtDNSClient — обёртка поверх routertest.Panel без t.Fatal: используется только
+// внутри Verify/Prepare/Cleanup семейства DNS, чтобы Family.Enter мог выполнить
+// однократную переподготовку (D-12) и обработать ErrFamilySkip (D-16).
+type rtDNSClient struct {
+	p *routertest.Panel
+}
+
+func (c *rtDNSClient) call(method, path string, in any) (rtSrcResp, error) {
+	status, raw, err := c.p.Call(method, path, in)
+	if err != nil {
+		return rtSrcResp{}, fmt.Errorf("%s %s: %w", method, path, err)
+	}
+	r := rtSrcResp{Status: status, Raw: raw}
+	_ = json.Unmarshal(raw, &r)
+	return r, nil
+}
+
+func rtDNSObj(r rtSrcResp) (map[string]any, error) {
+	var m map[string]any
+	if err := json.Unmarshal(r.Data, &m); err != nil {
+		return nil, fmt.Errorf("data ответа %d не объект: %w", r.Status, err)
+	}
+	return m, nil
+}
+
+func (c *rtDNSClient) getObj(path string) (map[string]any, error) {
+	r, err := c.call(http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	if r.Status != http.StatusOK {
+		return nil, fmt.Errorf("GET %s: %d %s", path, r.Status, r.Code)
+	}
+	return rtDNSObj(r)
+}
+
+func (c *rtDNSClient) revision() (int64, error) {
+	m, err := c.getObj(rtSourcesBase)
+	if err != nil {
+		return 0, err
+	}
+	rev, _ := m["draft_revision"].(float64)
+	return int64(rev), nil
+}
+
+func (c *rtDNSClient) rtRevision() (int64, error) {
+	m, err := c.getObj(rtRoutingBase)
+	if err != nil {
+		return 0, err
+	}
+	rev, _ := m["revision"].(float64)
+	return int64(rev), nil
+}
+
+func (c *rtDNSClient) resetDraft() error {
+	rev, err := c.revision()
+	if err != nil {
+		return err
+	}
+	r, err := c.call(http.MethodPost, "/api/configlayer/draft/reset", map[string]int64{"revision": rev})
+	if err != nil {
+		return err
+	}
+	if r.Status != http.StatusOK {
+		return fmt.Errorf("сброс черновика: %d %s", r.Status, r.Code)
+	}
+	return nil
+}
+
+func (c *rtDNSClient) draftChanges() (int, error) {
+	m, err := c.getObj("/api/configlayer/state")
+	if err != nil {
+		return 0, err
+	}
+	n, _ := m["draft_changes"].(float64)
+	return int(n), nil
+}
+
+func (c *rtDNSClient) applyView() (map[string]any, error) {
+	m, err := c.getObj("/api/configlayer/state")
+	if err != nil {
+		return nil, err
+	}
+	apply, _ := m["apply"].(map[string]any)
+	if apply == nil {
+		return nil, errors.New("в состоянии слоя нет apply")
+	}
+	return apply, nil
+}
+
+func (c *rtDNSClient) waitIdle() error {
+	deadline := time.Now().Add(rtRstApplyTimeout)
+	calm := 0
+	for calm < 3 {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("фоновое применение не закончилось за %v", rtRstApplyTimeout)
+		}
+		a, err := c.applyView()
+		if err != nil {
+			return err
+		}
+		if running, _ := a["running"].(bool); running {
+			calm = 0
+		} else {
+			calm++
+		}
+		time.Sleep(time.Second)
+	}
+	return nil
+}
+
+func (c *rtDNSClient) startApply() (map[string]any, error) {
+	before, err := c.applyView()
+	if err != nil {
+		return nil, err
+	}
+	r, err := c.call(http.MethodPost, "/api/configlayer/apply", nil)
+	if err != nil {
+		return nil, err
+	}
+	if r.Status != http.StatusOK {
+		return nil, fmt.Errorf("POST /api/configlayer/apply: %d %s %.600s%s", r.Status, r.Code, r.Data, rtRstApplyIssues(r))
+	}
+	obj, err := rtDNSObj(r)
+	if err != nil {
+		return nil, err
+	}
+	if started, _ := obj["started"].(bool); !started {
+		return nil, fmt.Errorf("POST /api/configlayer/apply: started=false: %.200s", r.Data)
+	}
+	return before, nil
+}
+
+func (c *rtDNSClient) waitApply(before map[string]any) (map[string]any, error) {
+	prev, _ := json.Marshal(before)
+	start := time.Now()
+	seen := false
+	for {
+		a, err := c.applyView()
+		if err != nil {
+			return nil, err
+		}
+		if running, _ := a["running"].(bool); running {
+			seen = true
+		} else if a["result"] != nil {
+			cur, _ := json.Marshal(a)
+			if seen || string(cur) != string(prev) || time.Since(start) > 5*time.Second {
+				return a, nil
+			}
+		}
+		if time.Since(start) > rtRstApplyTimeout {
+			return nil, fmt.Errorf("итог применения не получен за %v: %s", rtRstApplyTimeout, rtRstDescribe(a))
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+func (c *rtDNSClient) applyOK(label string) error {
+	before, err := c.startApply()
+	if err != nil {
+		return err
+	}
+	a, err := c.waitApply(before)
+	if err != nil {
+		return err
+	}
+	if ok, code := rtRstResult(a); !ok {
+		return fmt.Errorf("«Применить» (%s): код %q: %s", label, code, rtRstDescribe(a))
+	}
+	return nil
+}
+
+func (c *rtDNSClient) dnsWaitDone() (map[string]any, error) {
+	deadline := time.Now().Add(rtDNSStateWait)
+	for {
+		v, err := c.getObj(rtDNSBase)
+		if err != nil {
+			return nil, err
+		}
+		if st, _ := v["state"].(string); st != "applying" {
+			return v, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("транзакция перехвата не закончилась за %v: шаги %v", rtDNSStateWait, v["steps"])
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+func (c *rtDNSClient) dnsDisableBusyLoop() (rtSrcResp, error) {
+	deadline := time.Now().Add(90 * time.Second)
+	for {
+		r, err := c.call(http.MethodPost, rtDNSDisable, map[string]any{})
+		if err != nil {
+			return rtSrcResp{}, err
+		}
+		if r.Status != http.StatusConflict || r.Code != "busy" || time.Now().After(deadline) {
+			return r, nil
+		}
+		time.Sleep(3 * time.Second)
+		if _, err := c.dnsWaitDone(); err != nil {
+			return rtSrcResp{}, err
+		}
+	}
+}
+
+func (c *rtDNSClient) dnsEnsureOff() error {
+	v, err := c.dnsWaitDone()
+	if err != nil {
+		return err
+	}
+	if st, _ := v["state"].(string); st == "window" {
+		r, err := c.call(http.MethodPost, rtDNSKeepPath, map[string]any{})
+		if err != nil {
+			return err
+		}
+		if r.Status != http.StatusOK && r.Code != "no_window" {
+			return fmt.Errorf("подтверждение окна перед выключением: %d %s %s", r.Status, r.Code, r.Detail)
+		}
+		v, err = c.dnsWaitDone()
+		if err != nil {
+			return err
+		}
+	}
+	if desired, _ := v["desired"].(bool); !desired {
+		return nil
+	}
+	r, err := c.dnsDisableBusyLoop()
+	if err != nil {
+		return err
+	}
+	if r.Status != http.StatusOK {
+		return fmt.Errorf("выключение перехвата: %d %s %s", r.Status, r.Code, r.Detail)
+	}
+	v, err = c.dnsWaitDone()
+	if err != nil {
+		return err
+	}
+	if st, _ := v["state"].(string); st != "off" {
+		return fmt.Errorf("после выключения state %q, ожидалось off", st)
+	}
+	return nil
+}
+
+func (c *rtDNSClient) subscriptionID() (string, error) {
+	m, err := c.getObj(rtSourcesBase)
+	if err != nil {
+		return "", err
+	}
+	srcs, _ := m["sources"].([]any)
+	for _, it := range srcs {
+		src, _ := it.(map[string]any)
+		if src["kind"] != "my" {
+			id, _ := src["id"].(string)
+			return id, nil
+		}
+	}
+	return "", nil
+}
+
+func (c *rtDNSClient) hasSubscription(id string) (bool, error) {
+	m, err := c.getObj(rtSourcesBase)
+	if err != nil {
+		return false, err
+	}
+	srcs, _ := m["sources"].([]any)
+	for _, it := range srcs {
+		src, _ := it.(map[string]any)
+		if sid, _ := src["id"].(string); sid == id {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (c *rtDNSClient) myEntryID() (string, error) {
+	m, err := c.getObj(rtSourcesBase)
+	if err != nil {
+		return "", err
+	}
+	srcs, _ := m["sources"].([]any)
+	for _, s := range srcs {
+		src, _ := s.(map[string]any)
+		if src["kind"] != "my" {
+			continue
+		}
+		nodes, _ := src["nodes"].([]any)
+		if len(nodes) > 0 {
+			id, _ := nodes[0].(map[string]any)["entry_id"].(string)
+			return id, nil
+		}
+	}
+	return "", nil
+}
+
+func (c *rtDNSClient) deleteMyNodes() error {
+	for {
+		id, err := c.myEntryID()
+		if err != nil || id == "" {
+			return err
+		}
+		rev, err := c.revision()
+		if err != nil {
+			return err
+		}
+		r, err := c.call(http.MethodPost, rtSourcesBase+"/nodes/delete", map[string]any{"revision": rev, "entry_id": id})
+		if err != nil {
+			return err
+		}
+		if r.Status != http.StatusOK {
+			return fmt.Errorf("nodes/delete: %d %s", r.Status, r.Code)
+		}
+	}
+}
+
+func (c *rtDNSClient) clearDraftSections(sections []string) error {
+	for _, section := range sections {
+		rev, err := c.revision()
+		if err != nil {
+			return err
+		}
+		r, err := c.call(http.MethodPost, "/api/configlayer/draft", map[string]any{
+			"revision": rev, "section": section, "value": nil,
+		})
+		if err != nil {
+			return err
+		}
+		if r.Status != http.StatusOK {
+			return fmt.Errorf("удаление секции %s черновика: %d %s", section, r.Status, r.Code)
+		}
+	}
+	return nil
+}
+
+func (c *rtDNSClient) purgeRouting() error {
+	if err := c.deleteMyNodes(); err != nil {
+		return err
+	}
+	sections := []string{"dns_takeover", "groups", "rules", "probe", "routing"}
+	if err := c.clearDraftSections(sections); err != nil {
+		return err
+	}
+	n, err := c.draftChanges()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		if err := c.applyOK("очистка"); err != nil {
+			return err
+		}
+	}
+	return c.waitIdle()
+}
+
+func (c *rtDNSClient) deleteLeftoverSubs(t testing.TB) error {
+	for i := 0; i < 5; i++ {
+		id, err := c.subscriptionID()
+		if err != nil || id == "" {
+			return err
+		}
+		t.Logf("подготовка перехвата: удаляется подписка, оставшаяся от прежнего прогона")
+		rev, err := c.revision()
+		if err != nil {
+			return err
+		}
+		r, err := c.call(http.MethodPost, rtSourcesBase+"/delete", map[string]any{"revision": rev, "id": id})
+		if err != nil {
+			return err
+		}
+		if r.Status != http.StatusOK {
+			return fmt.Errorf("удаление оставшейся подписки: %d %s", r.Status, r.Code)
+		}
+	}
+	return nil
+}
+
+func (c *rtDNSClient) addSubscription(subURL string) (string, error) {
+	pv, err := c.call(http.MethodPost, rtSourcesBase+"/preview", map[string]any{"text": subURL})
+	if err != nil {
+		return "", err
+	}
+	if pv.Status != http.StatusOK {
+		return "", fmt.Errorf("sources/preview: %d %s", pv.Status, pv.Code)
+	}
+	obj, err := rtDNSObj(pv)
+	if err != nil {
+		return "", err
+	}
+	token, _ := obj["token"].(string)
+	rev, err := c.revision()
+	if err != nil {
+		return "", err
+	}
+	add, err := c.call(http.MethodPost, rtSourcesBase+"/add", map[string]any{"revision": rev, "token": token})
+	if err != nil {
+		return "", err
+	}
+	if add.Status != http.StatusOK {
+		return "", fmt.Errorf("sources/add: %d %s", add.Status, add.Code)
+	}
+	subID, err := c.subscriptionID()
+	if err != nil {
+		return "", err
+	}
+	if subID == "" {
+		return "", errors.New("подписки стенда нет в источниках после добавления")
+	}
+	return subID, nil
+}
+
+func (c *rtDNSClient) coresOwner(kernel string) (string, error) {
+	r, err := c.call(http.MethodGet, "/api/configlayer/cores?kernel="+kernel, nil)
+	if err != nil {
+		return "", err
+	}
+	if r.Status != http.StatusOK {
+		return "", fmt.Errorf("GET /api/configlayer/cores?kernel=%s: %d %s", kernel, r.Status, r.Code)
+	}
+	var view struct {
+		Sections []struct {
+			ID    string `json:"id"`
+			Owner string `json:"owner"`
+		} `json:"sections"`
+	}
+	if err := json.Unmarshal(r.Data, &view); err != nil {
+		return "", fmt.Errorf("секции ядра %s: %w", kernel, err)
+	}
+	for _, sec := range view.Sections {
+		if sec.ID == "dns" {
+			return sec.Owner, nil
+		}
+	}
+	return "", fmt.Errorf("у ядра %s нет секции dns", kernel)
+}
+
+func (c *rtDNSClient) coresPost(path string, body map[string]any) (rtSrcResp, error) {
+	rev, err := c.revision()
+	if err != nil {
+		return rtSrcResp{}, err
+	}
+	body["revision"] = rev
+	return c.call(http.MethodPost, rtCoresBase+path, body)
+}
+
+func rtDNSExtractBlocks(v map[string]any) []string {
+	list, _ := v["blocks"].([]any)
+	codes := make([]string, 0, len(list))
+	for _, it := range list {
+		if code, ok := it.(string); ok && code != "" {
+			codes = append(codes, code)
+		}
+	}
+	return codes
+}
+
+// rtDNSCheckBlocks проверяет блокировки включения перехвата по D-16:
+// при skipOnKernel=true блокировки ядра (stopped, conflict) возвращают ErrFamilySkip,
+// прочие блокировки (draft, section, routing, group, busy, window) — обычную ошибку.
+func rtDNSCheckBlocks(v map[string]any, skipOnKernel bool) error {
+	codes := rtDNSExtractBlocks(v)
+	if len(codes) == 0 {
+		return nil
+	}
+	if skipOnKernel {
+		for _, code := range codes {
+			if code == "stopped" || code == "conflict" {
+				return fmt.Errorf("%w: блокировка ядра %v", routertest.ErrFamilySkip, codes)
+			}
+		}
+	}
+	return fmt.Errorf("блокировки включения %v", codes)
+}
+
+// rtDNSVerify проверяет готовность общей подготовки Уровня 1 только GET-запросами (D-10).
+func rtDNSVerify(t testing.TB) error {
+	var st rtDNSFamilyState
+	ok, err := routertest.ReadFamilyState(t, "dns", &st)
+	if err != nil {
+		return err
+	}
+	if !ok || st.Kernel != rtDNSTargetKernel || st.SubID == "" {
+		return fmt.Errorf("состояние family-dns.json не подходит: ok=%v kernel=%q/%q sub=%q", ok, st.Kernel, rtDNSTargetKernel, st.SubID)
+	}
+	c := &rtDNSClient{p: routertest.NewPanelNoStop(t)}
+	if has, err := c.hasSubscription(st.SubID); err != nil || !has {
+		return fmt.Errorf("подписка %s отсутствует: err=%v", st.SubID, err)
+	}
+	if n, err := c.draftChanges(); err != nil || n != 0 {
+		return fmt.Errorf("черновик не чист: changes=%d err=%v", n, err)
+	}
+	if owner, err := c.coresOwner(st.Kernel); err != nil || owner != "panel" {
+		return fmt.Errorf("владелец DNS-секции %s = %q (ожидалась panel): err=%v", st.Kernel, owner, err)
+	}
+	return rtDNSVerifyRoutingAndState(c, st)
+}
+
+func rtDNSVerifyRoutingAndState(c *rtDNSClient, st rtDNSFamilyState) error {
+	rtView, err := c.getObj(rtRoutingBase)
+	if err != nil {
+		return err
+	}
+	if rtRtFindGroup(rtView, rtDNSProxyGroup) == nil {
+		return fmt.Errorf("нет группы %q в маршрутизации", rtDNSProxyGroup)
+	}
+	dnsView, err := c.getObj(rtDNSBase)
+	if err != nil {
+		return err
+	}
+	if err := rtDNSCheckBlocks(dnsView, true); err != nil {
+		return err
+	}
+	state, _ := dnsView["state"].(string)
+	desired, _ := dnsView["desired"].(bool)
+	if rtDNSWantOn {
+		if state == "on" {
+			owner := dnstakeover.PortOwner()
+			if desired && st.Level2On && owner.Kind == dnstakeover.OwnerKernel && owner.Kernel == st.Kernel {
+				return nil
+			}
+			return fmt.Errorf("состояние перехвата on не готово для уровня 2: desired=%v level2=%v port53=%q/%q",
+				desired, st.Level2On, owner.Kind, owner.Kernel)
+		}
+		if state == "off" {
+			return nil
+		}
+		return fmt.Errorf("состояние перехвата %q, для уровня 2 ожидалось on или off", state)
+	}
+	if state == "on" && st.Level2On {
+		return nil
+	}
+	if state != "off" {
+		return fmt.Errorf("состояние перехвата %q, ожидалось off", state)
+	}
+	return nil
+}
+
+func rtDNSResetBeforePrepare(t testing.TB, c *rtDNSClient) error {
+	if err := c.resetDraft(); err != nil {
+		return err
+	}
+	if err := c.waitIdle(); err != nil {
+		return err
+	}
+	if err := c.dnsEnsureOff(); err != nil {
+		return err
+	}
+	if err := c.purgeRouting(); err != nil {
+		return err
+	}
+	if err := c.deleteLeftoverSubs(t); err != nil {
+		return err
+	}
+	n, err := c.draftChanges()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return c.applyOK("подготовка перехвата: оставшаяся подписка")
+	}
+	return nil
+}
+
+func rtDNSTakeRoutingAndSection(c *rtDNSClient, kernel string) (bool, error) {
+	rtRev, err := c.rtRevision()
+	if err != nil {
+		return false, err
+	}
+	take, err := c.call(http.MethodPost, rtRoutingBase+"/take", map[string]int64{"revision": rtRev})
+	if err != nil {
+		return false, err
+	}
+	if take.Status != http.StatusOK {
+		return false, fmt.Errorf("routing/take: %d %s", take.Status, take.Code)
+	}
+	if kernel != configlayer.KernelXray {
+		return false, nil
+	}
+	r, err := c.coresPost("/take", map[string]any{"kernel": "xray", "sections": []string{"dns"}, "ack_comments": true})
+	if err != nil {
+		return false, err
+	}
+	if r.Status != http.StatusOK {
+		return false, fmt.Errorf("take dns (xray): %d %s", r.Status, r.Code)
+	}
+	return true, nil
+}
+
+// rtDNSCheckKernelBlocks заранее отсекает штатные блокировки ядра (stopped, conflict)
+// до сброса стенда, добавления подписки и записи family-dns.json (D-16).
+func rtDNSCheckKernelBlocks(c *rtDNSClient) error {
+	dnsView, err := c.getObj(rtDNSBase)
+	if err != nil {
+		return nil
+	}
+	for _, code := range rtDNSExtractBlocks(dnsView) {
+		if code == "stopped" || code == "conflict" {
+			return fmt.Errorf("%w: блокировка ядра [%s]", routertest.ErrFamilySkip, code)
+		}
+	}
+	return nil
+}
+
+// rtDNSPrepareOnce выполняет идемпотентную подготовку Уровня 1 семейства DNS (D-10, D-12, D-16).
+func rtDNSPrepareOnce(t testing.TB) error {
+	subURL := os.Getenv("XCP_RT_SUBSCRIPTION_URL")
+	if subURL == "" {
+		return fmt.Errorf("%w: нет XCP_RT_SUBSCRIPTION_URL: группе-цели нужен узел подписки стенда", routertest.ErrFamilySkip)
+	}
+	kernel := rtDNSTargetKernel
+	if kernel == "" {
+		return errors.New("целевое ядро семейства DNS не задано")
+	}
+	c := &rtDNSClient{p: routertest.NewPanelNoStop(t)}
+	if err := rtDNSCheckKernelBlocks(c); err != nil {
+		return err
+	}
+	if err := rtDNSResetBeforePrepare(t, c); err != nil {
+		return err
+	}
+	overrideBefore, err := rtDNSOverrideOnErr()
+	if err != nil {
+		return err
+	}
+	subID, err := c.addSubscription(subURL)
+	if err != nil {
+		return err
+	}
+	xrayDNSTaken, err := rtDNSTakeRoutingAndSection(c, kernel)
+	if err != nil {
+		return err
+	}
+	st := rtDNSFamilyState{
+		Kernel:         kernel,
+		OverrideBefore: overrideBefore,
+		SubID:          subID,
+		RoutingTaken:   true,
+		XrayDNSTaken:   xrayDNSTaken,
+		Level2On:       false,
+	}
+	if err := routertest.WriteFamilyState(t, "dns", st); err != nil {
+		return err
+	}
+	return rtDNSFinalizePrepare(c, kernel)
+}
+
+func rtDNSFinalizePrepare(c *rtDNSClient, kernel string) error {
+	if err := c.applyOK("подготовка перехвата DNS"); err != nil {
+		return err
+	}
+	owner, err := c.coresOwner(kernel)
+	if err != nil {
+		return err
+	}
+	if owner != "panel" {
+		return fmt.Errorf("DNS-секция %s после подготовки у %q, ожидалась panel", kernel, owner)
+	}
+	rtView, err := c.getObj(rtRoutingBase)
+	if err != nil {
+		return err
+	}
+	if rtRtFindGroup(rtView, rtDNSProxyGroup) == nil {
+		return fmt.Errorf("после подготовки нет группы %q", rtDNSProxyGroup)
+	}
+	dnsView, err := c.getObj(rtDNSBase)
+	if err != nil {
+		return err
+	}
+	if err := rtDNSCheckBlocks(dnsView, true); err != nil {
+		return err
+	}
+	if st, _ := dnsView["state"].(string); st != "off" {
+		return fmt.Errorf("после подготовки state %q, ожидалось off", st)
+	}
+	return nil
+}
+
+func rtDNSLoadCleanupState(t testing.TB, c *rtDNSClient) (rtDNSFamilyState, bool) {
+	var st rtDNSFamilyState
+	ok, err := routertest.ReadFamilyState(t, "dns", &st)
+	if err == nil && ok {
+		return st, true
+	}
+	st.RoutingTaken = true
+	if owner, oerr := c.coresOwner(configlayer.KernelXray); oerr == nil && owner == "panel" {
+		st.XrayDNSTaken = true
+	}
+	st.SubID, _ = c.subscriptionID()
+	return st, false
+}
+
+// rtDNSCleanupOverride восстанавливает opkg dns-override в обе стороны только если
+// исходное состояние OverrideBefore известно из family-dns.json.
+func rtDNSCleanupOverride(st rtDNSFamilyState, hasState bool) error {
+	if !hasState {
+		return nil
+	}
+	on, err := rtDNSOverrideOnErr()
+	if err != nil {
+		return err
+	}
+	switch {
+	case on && !st.OverrideBefore:
+		_, err = rtDNSNdmcErr("no " + rtDNSOverrideLine)
+		return err
+	case !on && st.OverrideBefore:
+		_, err = rtDNSNdmcErr(rtDNSOverrideLine)
+		return err
+	default:
+		return nil
+	}
+}
+
+func rtDNSCleanupRelease(c *rtDNSClient, st rtDNSFamilyState) []error {
+	var errs []error
+	if st.XrayDNSTaken {
+		if owner, err := c.coresOwner(configlayer.KernelXray); err == nil && owner == "panel" {
+			r, rerr := c.coresPost("/release", map[string]any{"kernel": "xray", "section": "dns"})
+			if rerr != nil {
+				errs = append(errs, rerr)
+			} else if r.Status != http.StatusOK {
+				errs = append(errs, fmt.Errorf("очистка: release dns (xray): %d %s", r.Status, r.Code))
+			}
+		}
+	}
+	if st.RoutingTaken {
+		if rtRev, err := c.rtRevision(); err != nil {
+			errs = append(errs, err)
+		} else if r, rerr := c.call(http.MethodPost, rtRoutingBase+"/release", map[string]int64{"revision": rtRev}); rerr != nil {
+			errs = append(errs, rerr)
+		} else if r.Status != http.StatusOK {
+			errs = append(errs, fmt.Errorf("очистка: routing/release: %d %s", r.Status, r.Code))
+		}
+	}
+	return errs
+}
+
+func rtDNSCleanupDeleteSub(c *rtDNSClient, subID string) error {
+	if subID == "" {
+		var err error
+		subID, err = c.subscriptionID()
+		if err != nil || subID == "" {
+			return err
+		}
+	} else if has, err := c.hasSubscription(subID); err != nil || !has {
+		return err
+	}
+	rev, err := c.revision()
+	if err != nil {
+		return err
+	}
+	r, err := c.call(http.MethodPost, rtSourcesBase+"/delete", map[string]any{"revision": rev, "id": subID})
+	if err != nil {
+		return err
+	}
+	if r.Status != http.StatusOK {
+		return fmt.Errorf("очистка: удаление подписки: %d %s", r.Status, r.Code)
+	}
+	return nil
+}
+
+// rtDNSCleanupOnce идемпотентно снимает общую подготовку семейства DNS через NewPanelNoStop.
+func rtDNSCleanupOnce(t testing.TB) error {
+	c := &rtDNSClient{p: routertest.NewPanelNoStop(t)}
+	st, hasState := rtDNSLoadCleanupState(t, c)
+	var errs []error
+	appendErr := func(err error) {
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	appendErr(c.waitIdle())
+	appendErr(c.resetDraft())
+	appendErr(c.dnsEnsureOff())
+	appendErr(rtDNSCleanupOverride(st, hasState))
+	errs = append(errs, rtDNSCleanupRelease(c, st)...)
+	appendErr(rtDNSCleanupDeleteSub(c, st.SubID))
+	appendErr(c.clearDraftSections([]string{configlayer.SectionDNSTakeover}))
+	if n, err := c.draftChanges(); err != nil {
+		appendErr(err)
+	} else if n > 0 {
+		appendErr(c.applyOK("очистка перехвата DNS"))
+	}
+	appendErr(c.purgeRouting())
+	routertest.RemoveFamilyState(t, "dns")
+	return errors.Join(errs...)
+}
+
 // rtDNSStand — подготовленный стенд перехвата и то, что надо вернуть.
 type rtDNSStand struct {
 	e              *rtSrc
@@ -111,72 +948,158 @@ type rtDNSStand struct {
 	subID          string
 	routingTaken   bool
 	xrayDNSTaken   bool
+	leaveOn        bool
 }
 
-// rtDNSPrepare готовит стенд перехвата для ядра kernel: подписка
-// стенда в источниках, маршрутизация взята, DNS-секция ядра у панели, группа
-// «Прокси» есть. Без подписки стенда — пропуск: узла для группы-цели нет.
+func rtDNSSetLevel2On(t testing.TB, on bool) error {
+	t.Helper()
+	var st rtDNSFamilyState
+	ok, err := routertest.ReadFamilyState(t, "dns", &st)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		if on {
+			return errors.New("файл состояния family-dns.json отсутствует")
+		}
+		return nil
+	}
+	if st.Level2On == on {
+		return nil
+	}
+	st.Level2On = on
+	return routertest.WriteFamilyState(t, "dns", st)
+}
+
+// rtDNSLeaveOn переводит стенд семейства DNS в состояние Уровня 2 (state=on)
+// для следующего теста цепочки, если текущий тест завершился без ошибок (D-11).
+// При провале теста сбрасывает флаг, выключает перехват и помечает семейство грязным.
+func rtDNSLeaveOn(t *testing.T, s *rtDNSStand) {
+	t.Helper()
+	if t.Failed() || t.Skipped() {
+		s.leaveOn = false
+		s.e.with(t).rtDNSEnsureOff()
+		_ = rtDNSSetLevel2On(t, false)
+		if t.Failed() {
+			rtDNSFamily.MarkDirty()
+		}
+		return
+	}
+	s.leaveOn = true
+	if err := rtDNSSetLevel2On(t, true); err != nil {
+		s.leaveOn = false
+		t.Errorf("уровень 2 DNS: запись level2_on=true: %v", err)
+		s.e.with(t).rtDNSEnsureOff()
+		rtDNSFamily.MarkDirty()
+	}
+}
+
+// rtDNSPrepare обеспечивает общую идемпотентную подготовку Уровня 1 семейства DNS
+// для ядра kernel (D-10, D-12, D-16). Без подписки стенда — пропуск: узла для
+// группы-цели нет. При выходе из теста сбрасывает только черновик, ждёт простоя
+// и выключает перехват (если тест не передал state=on через rtDNSLeaveOn);
+// снятие общей подготовки выполняется при выходе из семейства или в
+// TestRouterZZFamilyCleanup.
 func rtDNSPrepare(t *testing.T, e *rtSrc, kernel string) *rtDNSStand {
 	t.Helper()
-	subURL := os.Getenv("XCP_RT_SUBSCRIPTION_URL")
-	if subURL == "" {
+	if os.Getenv("XCP_RT_SUBSCRIPTION_URL") == "" {
 		t.Skip("нет XCP_RT_SUBSCRIPTION_URL: группе-цели нужен узел подписки стенда")
 	}
-	e.freshDraft()
-	e.rtRstIdle()
-	// Перехват, оставшийся включённым от прерванного прогона (тест остановлен посреди
-	// сценария, t.Cleanup не выполнялся), блокирует очистку: применение без маршрутизации
-	// при включённом перехвате отвергается (dns_routing_required).
-	e.rtDNSEnsureOff()
-	e.rtRtPurge()
-	// Подписка, оставшаяся от прерванного прогона, не даёт группам по умолчанию
-	// появиться вместе с подпиской стенда: они создаются только с первым источником.
-	for i := 0; i < 5; i++ {
-		id := e.rtDNSSubscriptionID()
-		if id == "" {
-			break
-		}
-		t.Logf("подготовка перехвата: удаляется подписка, оставшаяся от прежнего прогона")
-		if r := e.call(http.MethodPost, rtSourcesBase+"/delete", map[string]any{"revision": e.revision(), "id": id}); r.Status != http.StatusOK {
-			t.Fatalf("удаление оставшейся подписки: %d %s", r.Status, r.Code)
-		}
+	rtDNSTargetKernel = kernel
+	rtDNSWantOn = false
+	rtDNSFamily.Enter(t)
+	var st rtDNSFamilyState
+	ok, err := routertest.ReadFamilyState(t, "dns", &st)
+	if err != nil || !ok {
+		t.Fatalf("состояние семейства dns не читается после Enter: ok=%v err=%v", ok, err)
 	}
-	if e.rtRtDraftChanges() > 0 {
-		e.rtRtApplyOK("подготовка перехвата: оставшаяся подписка")
+	if st.Level2On {
+		e.rtDNSEnsureOff()
+		if t.Failed() {
+			rtDNSFamily.MarkDirty()
+			t.Fatalf("сход с уровня 2 DNS: перехват не выключился")
+		}
+		if cur, _ := e.rtDNSView()["state"].(string); cur != "off" {
+			rtDNSFamily.MarkDirty()
+			t.Fatalf("сход с уровня 2 DNS: после выключения state %q, ожидалось off", cur)
+		}
+		if werr := rtDNSSetLevel2On(t, false); werr != nil {
+			t.Fatalf("сброс level2_on в family-dns.json: %v", werr)
+		}
+		st.Level2On = false
 	}
-	s := &rtDNSStand{e: e, kernel: kernel, overrideBefore: rtDNSOverrideOn(t)}
-	t.Cleanup(func() { s.cleanup(t) })
+	s := &rtDNSStand{
+		e:              e,
+		kernel:         kernel,
+		overrideBefore: st.OverrideBefore,
+		subID:          st.SubID,
+		routingTaken:   st.RoutingTaken,
+		xrayDNSTaken:   st.XrayDNSTaken,
+	}
+	t.Cleanup(func() {
+		c := e.with(t)
+		c.rtRstIdle()
+		c.resetDraft()
+		if !t.Failed() && !t.Skipped() && s.leaveOn {
+			return
+		}
+		c.rtDNSEnsureOff()
+		_ = rtDNSSetLevel2On(t, false)
+	})
+	return s
+}
 
-	pv := e.call(http.MethodPost, rtSourcesBase+"/preview", map[string]any{"text": subURL})
-	if pv.Status != http.StatusOK {
-		t.Fatalf("sources/preview: %d %s", pv.Status, pv.Code)
+// rtDNSPrepareOn обеспечивает общую подготовку Уровня 2 семейства DNS (state=on)
+// для ядра kernel (D-11). Если перехват уже включён предыдущим тестом цепочки
+// (Level2On=true, state=on, порт :53 у ядра kernel), повторного включения и
+// перезапуска ядра не происходит. Если leaveOn=true и тест завершился без сбоя,
+// перехват остаётся в state=on для следующего теста; при сбое или leaveOn=false
+// перехват выключается и флаг Level2On снимается.
+func rtDNSPrepareOn(t *testing.T, e *rtSrc, kernel string, leaveOn bool) *rtDNSStand {
+	t.Helper()
+	if os.Getenv("XCP_RT_SUBSCRIPTION_URL") == "" {
+		t.Skip("нет XCP_RT_SUBSCRIPTION_URL: группе-цели нужен узел подписки стенда")
 	}
-	token, _ := pv.object(t)["token"].(string)
-	if add := e.call(http.MethodPost, rtSourcesBase+"/add", map[string]any{"revision": e.revision(), "token": token}); add.Status != http.StatusOK {
-		t.Fatalf("sources/add: %d %s", add.Status, add.Code)
+	rtDNSTargetKernel = kernel
+	rtDNSWantOn = true
+	rtDNSFamily.Enter(t)
+	var st rtDNSFamilyState
+	ok, err := routertest.ReadFamilyState(t, "dns", &st)
+	if err != nil || !ok {
+		t.Fatalf("состояние семейства dns не читается после Enter: ok=%v err=%v", ok, err)
 	}
-	s.subID = e.rtDNSSubscriptionID()
-	if s.subID == "" {
-		t.Fatal("подписки стенда нет в источниках после добавления")
+	s := &rtDNSStand{
+		e:              e,
+		kernel:         kernel,
+		overrideBefore: st.OverrideBefore,
+		subID:          st.SubID,
+		routingTaken:   st.RoutingTaken,
+		xrayDNSTaken:   st.XrayDNSTaken,
+		leaveOn:        leaveOn,
 	}
-	take := e.call(http.MethodPost, rtRoutingBase+"/take", map[string]int64{"revision": e.rtRtRevision()})
-	if take.Status != http.StatusOK {
-		t.Fatalf("routing/take: %d %s", take.Status, take.Code)
-	}
-	s.routingTaken = true
-	if kernel == configlayer.KernelXray {
-		r := e.rtCoresPost("/take", map[string]any{"kernel": "xray", "sections": []string{"dns"}, "ack_comments": true})
-		if r.Status != http.StatusOK {
-			t.Fatalf("take dns (xray): %d %s", r.Status, r.Code)
+	t.Cleanup(func() {
+		c := e.with(t)
+		c.rtRstIdle()
+		c.resetDraft()
+		if !t.Failed() && !t.Skipped() && s.leaveOn {
+			return
 		}
-		s.xrayDNSTaken = true
-	}
-	e.rtRtApplyOK("подготовка перехвата DNS")
-	if owner := e.rtDNSCoresOwner(kernel); owner != "panel" {
-		t.Fatalf("DNS-секция %s после подготовки у %q, ожидалась panel", kernel, owner)
-	}
-	if rtRtFindGroup(e.rtRtView(), rtDNSProxyGroup) == nil {
-		t.Fatalf("после подготовки нет группы %q", rtDNSProxyGroup)
+		c.rtDNSEnsureOff()
+		_ = rtDNSSetLevel2On(t, false)
+		if t.Failed() {
+			rtDNSFamily.MarkDirty()
+		}
+	})
+	if cur, _ := e.rtDNSView()["state"].(string); cur == "on" {
+		t.Logf("уровень 2 DNS: переиспользовано состояние state=on на %s", kernel)
+	} else {
+		if e.rtRtDraftChanges() > 0 {
+			e.resetDraft()
+		}
+		e.rtDNSEnableOK()
+		if werr := rtDNSSetLevel2On(t, true); werr != nil {
+			t.Fatalf("уровень 2 DNS: запись level2_on=true: %v", werr)
+		}
 	}
 	return s
 }
@@ -197,40 +1120,6 @@ func (e *rtSrc) rtDNSSubscriptionID() string {
 		}
 	}
 	return ""
-}
-
-// cleanup возвращает стенд: перехват выключен, override как до подготовки,
-// DNS-секция Xray и маршрутизация отпущены, подписка удалена, секция dns_takeover
-// убрана, следы маршрутизации вычищены.
-func (s *rtDNSStand) cleanup(t *testing.T) {
-	c := s.e.with(t)
-	c.rtRstIdle()
-	c.rtDNSEnsureOff()
-	if rtDNSOverrideOn(t) && !s.overrideBefore {
-		rtDNSNdmc(t, "no "+rtDNSOverrideLine)
-	}
-	if s.xrayDNSTaken {
-		if r := c.rtCoresPost("/release", map[string]any{"kernel": "xray", "section": "dns"}); r.Status != http.StatusOK {
-			t.Errorf("очистка: release dns (xray): %d %s", r.Status, r.Code)
-		}
-	}
-	if s.routingTaken {
-		if r := c.call(http.MethodPost, rtRoutingBase+"/release", map[string]int64{"revision": c.rtRtRevision()}); r.Status != http.StatusOK {
-			t.Errorf("очистка: routing/release: %d %s", r.Status, r.Code)
-		}
-	}
-	if s.subID != "" {
-		if r := c.call(http.MethodPost, rtSourcesBase+"/delete", map[string]any{"revision": c.revision(), "id": s.subID}); r.Status != http.StatusOK {
-			t.Errorf("очистка: удаление подписки: %d %s", r.Status, r.Code)
-		}
-	}
-	if r := c.call(http.MethodPost, "/api/configlayer/draft", map[string]any{"revision": c.revision(), "section": configlayer.SectionDNSTakeover, "value": nil}); r.Status != http.StatusOK {
-		t.Errorf("очистка: секция dns_takeover: %d %s", r.Status, r.Code)
-	}
-	if c.rtRtDraftChanges() > 0 {
-		c.rtRtApplyOK("очистка перехвата DNS")
-	}
-	c.rtRtPurge()
 }
 
 // rtDNSPost — действие службы перехвата с телом {}.
@@ -496,7 +1385,7 @@ func TestRouterDNSEnableDisable(t *testing.T) {
 	routertest.Slow(t, "включение и выключение перехвата DNS с перезапуском ядра на каждом шаге")
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 
 	t.Run("defaults", func(t *testing.T) {
@@ -659,22 +1548,12 @@ func rtDNSXKeen(t *testing.T, args ...string) {
 	}
 }
 
-// rtDNSLegacyOn включает старое перенаправление DNS XKeen (proxy_dns=on) и
-// перезапускает запущенное ядро через API панели: XKeen строит перехват с :53 при
-// старте ядра. baseline — правила XKeen с :53; пусто — находка стенда. t.Cleanup
-// возвращает строку и снова перезапускает ядро.
-func rtDNSLegacyOn(t *testing.T, e *rtSrc) (baseline []string) {
+// rtDNSLegacyEnable включает старое перенаправление DNS XKeen (proxy_dns=on),
+// перезапускает запущенное ядро через API панели и ждёт появления правил XKeen
+// с :53. Возврат строки proxy_dns не регистрирует — за него отвечает вызывающий тест.
+func rtDNSLegacyEnable(t *testing.T, e *rtSrc) (baseline []string) {
 	t.Helper()
-	before := rtDNSProxyOn(t)
 	rtDNSXKeen(t, "-dns", "on")
-	t.Cleanup(func() {
-		if before {
-			return
-		}
-		rtDNSXKeen(t, "-dns", "off")
-		e.with(t).rtDNSServiceControl("restart")
-		rtCoresLiveWaitStatus(t)
-	})
 	e.rtDNSServiceControl("restart")
 	rtCoresLiveWaitStatus(t)
 	deadline := time.Now().Add(rtCoresLiveRulesWait)
@@ -688,6 +1567,24 @@ func rtDNSLegacyOn(t *testing.T, e *rtSrc) (baseline []string) {
 		}
 		time.Sleep(2 * time.Second)
 	}
+}
+
+// rtDNSLegacyOn включает старое перенаправление DNS XKeen (proxy_dns=on) и
+// перезапускает запущенное ядро через API панели: XKeen строит перехват с :53 при
+// старте ядра. baseline — правила XKeen с :53; пусто — находка стенда. t.Cleanup
+// возвращает строку и снова перезапускает ядро.
+func rtDNSLegacyOn(t *testing.T, e *rtSrc) (baseline []string) {
+	t.Helper()
+	before := rtDNSProxyOn(t)
+	t.Cleanup(func() {
+		if before || !rtDNSProxyOn(t) {
+			return
+		}
+		rtDNSXKeen(t, "-dns", "off")
+		e.with(t).rtDNSServiceControl("restart")
+		rtCoresLiveWaitStatus(t)
+	})
+	return rtDNSLegacyEnable(t, e)
 }
 
 // rtDNSKillWhile — горутина сценария: раз в 10 мс вызывает match и гасит
@@ -929,7 +1826,7 @@ func TestRouterDNSTxnRollback(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "внесение сбоя: гашение процессов и мёртвый узел обрывают включение перехвата DNS")
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 	baseline := rtDNSLegacyOn(t, e)
 
@@ -1035,112 +1932,4 @@ func (e *rtSrc) rtDNSServiceControl(action string) {
 	if r.Status != http.StatusOK {
 		e.t.Fatalf("service/control %s: %d %s", action, r.Status, r.Code)
 	}
-}
-
-// Трасса: открытый черновик → 409 draft_open; ядро остановлено через API службы
-// → 409 kernel_stopped, и ядро после отказа не запущено (D-04); маршрутизация
-// Xray отпущена и применена → 409 routing_not_managed, в блокировках карточки
-// routing, override не включался (слушатель :53 выпускает генератор маршрутизации,
-// без него включение оставило бы DNS LAN без слушателя); у Mihomo сервер DNS-секции
-// с LAN-адресом самого роутера → 409 self_server, override не включался (IN-08).
-// Ядро возвращается
-// запущенным, маршрутизация — взятой в t.Cleanup. Метка ядра: ядро останавливается.
-func TestRouterDNSEnableRefused(t *testing.T) {
-	routertest.Slow(t, "остановка и запуск ядра через API служб, отпускание и возврат маршрутизации")
-	tg := routertest.CoreSpecific(t)
-	kernel := tg.Core
-	e := rtNewSrc(t)
-	rtDNSPrepare(t, e, kernel)
-
-	t.Run("draft_open", func(t *testing.T) {
-		c := e.with(t)
-		c.rtDNSDraft(map[string]any{"group": "", "zones": []string{"xcp-rt.test"}})
-		t.Cleanup(func() { c.resetDraft() })
-		r := c.rtDNSPost(rtDNSEnable)
-		if r.Status != http.StatusConflict || r.Code != "draft_open" {
-			t.Errorf("включение при открытом черновике: %d %q, ожидалось 409 draft_open", r.Status, r.Code)
-		}
-	})
-
-	t.Run("kernel_stopped", func(t *testing.T) {
-		c := e.with(t)
-		c.rtDNSServiceControl("stop")
-		t.Cleanup(func() {
-			c.rtDNSServiceControl("start")
-			rtCoresLiveWaitStatus(t)
-		})
-		r := c.rtDNSPost(rtDNSEnable)
-		if r.Status != http.StatusConflict || r.Code != "kernel_stopped" {
-			t.Errorf("включение при остановленном ядре: %d %q, ожидалось 409 kernel_stopped", r.Status, r.Code)
-		}
-		time.Sleep(5 * time.Second)
-		if pids, _ := rtRstKernelPIDs(kernel); len(pids) != 0 {
-			t.Errorf("после отказа kernel_stopped процессов %s: %d, ядро не должно запускаться", kernel, len(pids))
-		}
-		if v := c.rtDNSView(); v["desired"] == true {
-			t.Error("после отказа kernel_stopped desired=true")
-		}
-	})
-
-	t.Run("self_server", func(t *testing.T) {
-		if kernel != configlayer.KernelMihomo {
-			t.Skip("сверка серверов с адресами интерфейсов роутера — у DNS-секции Mihomo")
-		}
-		lan := rtDNSRouterLANAddr(t)
-		c := e.with(t)
-		form, advanced := c.rtDNSSectionForm(kernel)
-		form[rtDNSServersKey(kernel)] = []string{lan}
-		if r := c.rtCoresPost("/save", map[string]any{"kernel": kernel, "section": "dns", "form": form, "advanced": advanced}); r.Status != http.StatusOK {
-			t.Fatalf("save dns (%s): %d %s", kernel, r.Status, r.Code)
-		}
-		t.Cleanup(func() { c.rtDNSSetSection(kernel, "preset") })
-		c.rtRtApplyOK("DNS-секция Mihomo с адресом самого роутера")
-
-		overrideBefore := rtDNSOverrideOn(t)
-		r := c.rtDNSPost(rtDNSEnable)
-		if r.Status != http.StatusConflict || r.Code != "self_server" {
-			t.Errorf("включение с LAN-адресом роутера в DNS-секции: %d %q, ожидалось 409 self_server", r.Status, r.Code)
-		}
-		if now := rtDNSOverrideOn(t); now != overrideBefore {
-			t.Errorf("отказ self_server тронул override: было %v, стало %v", overrideBefore, now)
-		}
-		if v := c.rtDNSView(); v["desired"] == true {
-			t.Error("после отказа self_server desired=true")
-		}
-	})
-
-	t.Run("routing_not_managed", func(t *testing.T) {
-		if kernel != configlayer.KernelXray {
-			t.Skip("маршрутизацию Mihomo отпускает вместе с DNS-секцией профиля: до проверки маршрутизации включение отказывает section_foreign")
-		}
-		c := e.with(t)
-		overrideBefore := rtDNSOverrideOn(t)
-		rel := c.call(http.MethodPost, rtRoutingBase+"/release", map[string]int64{"revision": c.rtRtRevision()})
-		if rel.Status != http.StatusOK {
-			t.Fatalf("routing/release: %d %s", rel.Status, rel.Code)
-		}
-		t.Cleanup(func() {
-			if take := c.call(http.MethodPost, rtRoutingBase+"/take", map[string]int64{"revision": c.rtRtRevision()}); take.Status != http.StatusOK {
-				t.Errorf("очистка: routing/take: %d %s", take.Status, take.Code)
-			}
-			if c.rtRtDraftChanges() > 0 {
-				c.rtRtApplyOK("очистка: маршрутизация возвращена панели")
-			}
-		})
-		c.rtRtApplyOK("маршрутизация отпущена до включения перехвата")
-
-		if !c.rtDNSBlocks()["routing"] {
-			t.Errorf("при отпущенной маршрутизации блокировки включения %v без routing", c.rtDNSView()["blocks"])
-		}
-		r := c.rtDNSPost(rtDNSEnable)
-		if r.Status != http.StatusConflict || r.Code != "routing_not_managed" {
-			t.Errorf("включение при отпущенной маршрутизации: %d %q, ожидалось 409 routing_not_managed", r.Status, r.Code)
-		}
-		if now := rtDNSOverrideOn(t); now != overrideBefore {
-			t.Errorf("отказ routing_not_managed тронул override: было %v, стало %v", overrideBefore, now)
-		}
-		if v := c.rtDNSView(); v["desired"] == true {
-			t.Error("после отказа routing_not_managed desired=true")
-		}
-	})
 }

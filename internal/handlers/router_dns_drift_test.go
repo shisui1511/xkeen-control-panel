@@ -32,7 +32,7 @@ func TestRouterDNSDisableDrift(t *testing.T) {
 	if kernel != configlayer.KernelXray {
 		t.Skip("у Mihomo слушатель :53 лежит в единственном файле панели: файла без перехвата для правки нет")
 	}
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 	// Хэши файлов панели до включения: правке подходит только файл, который включение
 	// не меняет, — а значит, не меняет и выключение (его перепишет только перехват).

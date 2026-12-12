@@ -60,6 +60,13 @@ func rtNewSrc(t *testing.T) *rtSrc {
 	return &rtSrc{t: t, p: routertest.NewPanel(t)}
 }
 
+// rtNewSrcIn создаёт клиент панели для теста из семейства family: снимает общую
+// подготовку всех прочих семейств, сохраняя подготовку family.
+func rtNewSrcIn(t *testing.T, family string) *rtSrc {
+	t.Helper()
+	return &rtSrc{t: t, p: routertest.NewPanelForFamily(t, family)}
+}
+
 func (e *rtSrc) decode(status int, raw []byte) rtSrcResp {
 	r := rtSrcResp{Status: status, Raw: raw}
 	_ = json.Unmarshal(raw, &r)

@@ -50,25 +50,54 @@ func rtDNSRestoreProxyLine(t *testing.T, e *rtSrc, before bool) {
 	})
 }
 
-// Трасса: подготовка → txn_off: proxy_dns=on и действующий перехват XKeen с :53,
-// вид legacy.proxy_dns=true → включение и «Оставить» → строка off, правил XKeen с
-// :53 нет → выключение перехвата → строка остаётся off (D-33: её возвращает откат);
-// rollback_restores: proxy_dns=on → включение → «Откатить сейчас» → строка снова on и набор правил XKeen с :53 равен набору до включения;
-// drift: перехват включён, `xkeen -dns on` мимо панели с перезапуском ядра → вид
-// legacy.proxy_dns=true, правила XKeen с :53 есть → legacy-off → строка off,
-// перехват включён, :53 у ядра, правил XKeen с :53 нет. Метка ядра: перехват
-// ведёт активное ядро, правила XKeen строятся при его старте.
+// Трасса: подготовка → rollback_restores: proxy_dns=on → включение → «Откатить
+// сейчас» → строка снова on и набор правил XKeen с :53 равен набору до включения;
+// txn_off: переиспользует уже включённый proxy_dns=on (при одиночном запуске
+// включает сам), вид legacy.proxy_dns=true → включение и «Оставить» → строка off,
+// правил XKeen с :53 нет → выключение перехвата → строка остаётся off (D-33: её
+// возвращает откат); drift: перехват включён, `xkeen -dns on` мимо панели с
+// перезапуском ядра → вид legacy.proxy_dns=true, правила XKeen с :53 есть →
+// legacy-off → строка off, перехват включён, :53 у ядра, правил XKeen с :53 нет.
+// Метка ядра: перехват ведёт активное ядро, правила XKeen строятся при его старте.
 func TestRouterDNSLegacyProxyDNS(t *testing.T) {
 	routertest.Slow(t, "три подсценария перехвата DNS: перезапуск ядра на каждом шаге и xkeen -dns on")
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 	rtDNSRestoreProxyLine(t, e, rtDNSProxyOn(t))
 
+	t.Run("rollback_restores", func(t *testing.T) {
+		c := e.with(t)
+		baseline := rtDNSLegacyEnable(t, c)
+		c.rtDNSRequireClosedDraft()
+		overrideBefore := rtDNSOverrideOn(t)
+		c.rtDNSEnableWindow()
+		t.Cleanup(func() { c.rtDNSEnsureOff() })
+		if rtDNSProxyOn(t) {
+			t.Error("в окне подтверждения строка proxy_dns осталась on")
+		}
+		c.rtDNSStart(rtDNSRollbackPath)
+		off := c.rtDNSWaitState("off", rtDNSStateWait)
+		if code, detail := rtDNSFailure(off); code != "" {
+			t.Errorf("после «Откатить сейчас» сбой %q: %.300s", code, detail)
+		}
+		c.rtDNSExpectRolledBack(off, kernel, overrideBefore)
+		if !rtDNSProxyOn(t) {
+			t.Error("после отката строка proxy_dns не вернулась в on")
+		}
+		if !rtDNSLegacyFlag(off) {
+			t.Error("после отката вид legacy.proxy_dns=false")
+		}
+		// Прежнее перенаправление действует, а не только строка.
+		rtDNSWaitXKeenRules53(t, baseline)
+	})
+
 	t.Run("txn_off", func(t *testing.T) {
 		c := e.with(t)
-		rtDNSLegacyOn(t, c)
+		if !rtDNSProxyOn(t) {
+			rtDNSLegacyEnable(t, c)
+		}
 		if v := c.rtDNSView(); !rtDNSLegacyFlag(v) {
 			t.Errorf("при proxy_dns=on вид legacy.proxy_dns=false: %v", v["legacy"])
 		}
@@ -94,32 +123,6 @@ func TestRouterDNSLegacyProxyDNS(t *testing.T) {
 		}
 	})
 
-	t.Run("rollback_restores", func(t *testing.T) {
-		c := e.with(t)
-		baseline := rtDNSLegacyOn(t, c)
-		c.rtDNSRequireClosedDraft()
-		overrideBefore := rtDNSOverrideOn(t)
-		c.rtDNSEnableWindow()
-		t.Cleanup(func() { c.rtDNSEnsureOff() })
-		if rtDNSProxyOn(t) {
-			t.Error("в окне подтверждения строка proxy_dns осталась on")
-		}
-		c.rtDNSStart(rtDNSRollbackPath)
-		off := c.rtDNSWaitState("off", rtDNSStateWait)
-		if code, detail := rtDNSFailure(off); code != "" {
-			t.Errorf("после «Откатить сейчас» сбой %q: %.300s", code, detail)
-		}
-		c.rtDNSExpectRolledBack(off, kernel, overrideBefore)
-		if !rtDNSProxyOn(t) {
-			t.Error("после отката строка proxy_dns не вернулась в on")
-		}
-		if !rtDNSLegacyFlag(off) {
-			t.Error("после отката вид legacy.proxy_dns=false")
-		}
-		// Прежнее перенаправление действует, а не только строка.
-		rtDNSWaitXKeenRules53(t, baseline)
-	})
-
 	t.Run("drift", func(t *testing.T) {
 		c := e.with(t)
 		c.rtDNSRequireClosedDraft()
@@ -127,7 +130,7 @@ func TestRouterDNSLegacyProxyDNS(t *testing.T) {
 		t.Cleanup(func() { c.rtDNSEnsureOff() })
 		// proxy_dns включили мимо панели; перезапуск ядра делает перенаправление
 		// действующим — второй механизм на :53.
-		if baseline := rtDNSLegacyOn(t, c); len(baseline) == 0 {
+		if baseline := rtDNSLegacyEnable(t, c); len(baseline) == 0 {
 			t.Fatal("после xkeen -dns on и перезапуска ядра правил XKeen с :53 нет")
 		}
 		drift := c.rtDNSView()
