@@ -1496,23 +1496,30 @@ test(
     } finally {
       trackRuntime409 = false;
       page.off('response', onResponse);
-      for (const id of ruleIds) {
-        await api(page, 'POST', '/api/configlayer/routing/rules/delete', {
-          revision: (await routingInfo(page)).revision,
-          id
-        });
+      // Выбор узла на #/proxies запускает фоновый RunLive trigger=select (материализация
+      // xcp-groups для неактивного ядра): ждём его завершения до POST /api/configlayer/apply.
+      await waitApplyIdle(page, 'перед уборкой живого аудита');
+      try {
+        for (const id of ruleIds) {
+          await api(page, 'POST', '/api/configlayer/routing/rules/delete', {
+            revision: (await routingInfo(page)).revision,
+            id
+          });
+        }
+        await restoreRouting(page, stand);
+      } finally {
+        if (subId) {
+          await waitApplyIdle(page, 'перед удалением источника живого аудита');
+          const view = await api(page, 'GET', '/api/configlayer/sources');
+          await api(page, 'POST', '/api/configlayer/sources/delete', {
+            revision: Number(view.data?.draft_revision ?? 0),
+            id: subId
+          });
+          if ((await draftChanges(page)) > 0) await applyAndWait(page);
+        }
+        await waitApplyIdle(page, 'после уборки живого аудита');
+        await resetDraft(page);
       }
-      await restoreRouting(page, stand);
-      if (subId) {
-        const view = await api(page, 'GET', '/api/configlayer/sources');
-        await api(page, 'POST', '/api/configlayer/sources/delete', {
-          revision: Number(view.data?.draft_revision ?? 0),
-          id: subId
-        });
-        if ((await draftChanges(page)) > 0) await applyAndWait(page);
-      }
-      await waitApplyIdle(page, 'после уборки живого аудита');
-      await resetDraft(page);
     }
 
     await guard.assertClean();

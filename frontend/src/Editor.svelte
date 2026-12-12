@@ -1881,7 +1881,8 @@
   }
 
   .editor-cm-host :global(.cm-content) {
-    min-height: 100%;
+    align-self: stretch;
+    min-height: 160px;
   }
 
   .editor-empty-card {
