@@ -86,18 +86,24 @@ test('page:dashboard theme:light sw-clean-and-theme-init', async ({ page }) => {
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.addInitScript(() => {
-      localStorage.setItem('theme', 'light');
+      if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return;
+      if (!sessionStorage.getItem('rt_theme_seeded')) {
+        localStorage.setItem('theme', 'light');
+        sessionStorage.setItem('rt_theme_seeded', '1');
+      }
     });
 
     await page.goto('/#/dashboard', { timeout: T.page });
     await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
     await page.waitForLoadState('networkidle', { timeout: T.network }).catch(() => {});
     await assertLightTheme('до перезагрузки');
-    // Контракт ConsoleGuard: assertClean до навигации открепляет сборщики перед reload
+    // Контракт ConsoleGuard: assertClean до навигации открепляет сборщики; about:blank
+    // закрывает открытый SSE /api/configlayer/events до подключения второго ConsoleGuard.
     await guard.assertClean();
+    await page.goto('about:blank');
 
     guard = attachConsoleGuard(page);
-    await page.reload({ timeout: T.page });
+    await page.goto('/#/dashboard', { timeout: T.page });
     await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
     await page.waitForLoadState('networkidle', { timeout: T.network }).catch(() => {});
     await assertLightTheme('после перезагрузки');
