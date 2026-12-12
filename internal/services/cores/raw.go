@@ -27,20 +27,15 @@ func xkeenInboundTag(tag string) bool {
 	return tag == "redirect" || tag == "tproxy" || configlayer.IsForceProxyTag(tag)
 }
 
-// ParseRaw проверяет текст «Дополнительно» секции id ядра kernel, ничего не
+// parseRaw проверяет текст «Дополнительно» секции id ядра kernel, ничего не
 // записывая: JSON-объект (Xray; у «Входящих» — объект «тег → поля») или YAML
-// (Mihomo). Текст больше 256 КиБ — *Error raw_too_large. Синтаксическая ошибка не
-// ошибка вызова: она в RawResult.Error с номером строки. Ключи, занятые панелью,
-// закреплённые и повторяющие поля формы, а также TCP external-controller без
-// secret (external-controller и external-controller-tls в любой секции main,
-// inbounds, other) попадают в Rejected. С соседними секциями черновика текст
-// разбирает Service.ParseRaw.
-func ParseRaw(kernel, id, text string) (RawResult, error) {
-	return parseRaw(kernel, id, text, nil)
-}
-
-// parseRaw — ParseRaw с соседними секциями Mihomo siblings, из которых берётся
-// secret контроллера.
+// (Mihomo), используя соседние секции Mihomo siblings для поиска secret
+// контроллера. Текст больше 256 КиБ — *Error raw_too_large. Синтаксическая
+// ошибка не ошибка вызова: она в RawResult.Error с номером строки. Ключи,
+// занятые панелью, закреплённые и повторяющие поля формы, а также TCP
+// external-controller без secret (external-controller и
+// external-controller-tls в любой секции main, inbounds, other) попадают в
+// Rejected.
 func parseRaw(kernel, id, text string, siblings []*configlayer.OrderedObject) (RawResult, error) {
 	kind, ok := kindOf(kernel, id)
 	if !ok {

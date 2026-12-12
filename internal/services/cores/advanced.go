@@ -741,23 +741,15 @@ func formOrPrev(kernel, id string, prev, form json.RawMessage) (json.RawMessage,
 	return form, nil
 }
 
-// MergeForm собирает значение секции из прежнего значения, формы и текста
-// «Дополнительно». Поле формы, которого нет в форме, снимается; остаток
-// заменяет прежний остаток целиком; закреплённые значения и поля формы входящих
-// XKeen остаются прежними. Ключ остатка, совпадающий с полем формы, —
-// raw_dup_key; зарезервированные и закреплённые ключи, лишние порты и повторы
-// отклоняет проверка значения секции. Синтаксическая ошибка текста — *RawError,
-// текст больше 256 КиБ — *Error raw_too_large.
-func MergeForm(kernel, id string, prev, form json.RawMessage, advanced string) (json.RawMessage, []configlayer.KeyIssue, error) {
-	var keep []string
-	if kernel == configlayer.KernelXray && id == "inbounds" {
-		keep = XrayKeepTags(prev)
-	}
-	return mergeForm(kernel, id, prev, form, advanced, keep, nil)
-}
-
-// mergeForm — MergeForm с явным списком защищённых входящих keep и соседними
-// секциями Mihomo siblings, из которых берётся secret контроллера.
+// mergeForm собирает значение секции из прежнего значения, формы и текста
+// «Дополнительно» с явным списком защищённых входящих keep и соседними секциями
+// Mihomo siblings, из которых берётся secret контроллера. Поле формы, которого
+// нет в форме, снимается; остаток заменяет прежний остаток целиком; закреплённые
+// значения и поля формы входящих XKeen остаются прежними. Ключ остатка,
+// совпадающий с полем формы, — raw_dup_key; зарезервированные и закреплённые
+// ключи, лишние порты и повторы отклоняет проверка значения секции.
+// Синтаксическая ошибка текста — *RawError, текст больше 256 КиБ — *Error
+// raw_too_large.
 func mergeForm(kernel, id string, prev, form json.RawMessage, advanced string, keep []string, siblings []*configlayer.OrderedObject) (json.RawMessage, []configlayer.KeyIssue, error) {
 	kind, ok := kindOf(kernel, id)
 	if !ok {
