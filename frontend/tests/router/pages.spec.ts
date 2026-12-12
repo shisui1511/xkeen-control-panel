@@ -89,12 +89,14 @@ test('page:dashboard theme:light sw-clean-and-theme-init', async ({ page }) => {
       localStorage.setItem('theme', 'light');
     });
 
-    await page.goto('/#/dashboard', { timeout: T.page, waitUntil: 'domcontentloaded' });
+    await page.goto('/#/dashboard', { timeout: T.page, waitUntil: 'load' });
     await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
+    await page.evaluate(() => document.fonts.ready);
     await assertLightTheme('до перезагрузки');
 
-    await page.reload({ timeout: T.page, waitUntil: 'domcontentloaded' });
+    await page.reload({ timeout: T.page, waitUntil: 'load' });
     await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
+    await page.evaluate(() => document.fonts.ready);
     await assertLightTheme('после перезагрузки');
 
     expect(
