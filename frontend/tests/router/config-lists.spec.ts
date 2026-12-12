@@ -391,8 +391,11 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(page.getByTestId('geo-mihomo-body')).toBeVisible({ timeout: T.action });
 
       const problems: string[] = [];
-      for (const width of [390, 768, 1280]) {
-        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      // 1280 идёт первым без смены viewport, чтобы курсор оставался на toggle (проверка :hover контраста)
+      for (const width of [1280, 768, 390]) {
+        if (width !== 1280) {
+          await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        }
         const scroll = await page.evaluate(() => {
           const root = document.documentElement;
           return root.scrollWidth - root.clientWidth;
