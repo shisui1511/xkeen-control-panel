@@ -39,6 +39,7 @@ type Target struct {
 func Current(t testing.TB) Target {
 	t.Helper()
 	stopRequested(t)
+	coverBegin(t)
 	tg := Target{
 		Arch:    os.Getenv("XCP_RT_ARCH"),
 		Core:    os.Getenv("XCP_RT_CORE"),
@@ -241,6 +242,7 @@ type Panel struct {
 func NewPanel(t testing.TB) *Panel {
 	t.Helper()
 	stopRequested(t)
+	coverBegin(t)
 	ExitFamiliesExcept(t, "")
 	return newPanelRaw(t, "")
 }
@@ -250,6 +252,7 @@ func NewPanel(t testing.TB) *Panel {
 func NewPanelForFamily(t testing.TB, family string) *Panel {
 	t.Helper()
 	stopRequested(t)
+	coverBegin(t)
 	ExitFamiliesExcept(t, family)
 	return newPanelRaw(t, "")
 }
@@ -265,6 +268,7 @@ func NewPanelNoStop(t testing.TB) *Panel {
 func SecondPanel(t testing.TB) *Panel {
 	t.Helper()
 	stopRequested(t)
+	coverBegin(t)
 	return newPanelRaw(t, "_2")
 }
 

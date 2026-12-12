@@ -114,6 +114,7 @@ func (f *Family) Enter(t *testing.T) {
 		t.Fatalf("некорректное семейство подготовки")
 	}
 	stopRequested(t)
+	coverBegin(t)
 	RegisterFamily(f)
 	ExitFamiliesExcept(t, f.Name)
 
