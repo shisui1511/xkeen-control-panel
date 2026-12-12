@@ -248,14 +248,23 @@ export function listReports(dir) {
   return names.filter((n) => REPORT_RE.test(n) && isDir(path.join(dir, n))).sort();
 }
 
+function detectSuite(dir, md, meta) {
+  let suite = (md.match(/^- Набор: (\S+)/m) || [])[1];
+  if (!suite) suite = (meta.match(/^suite=(\S+)\s*$/m) || [])[1];
+  if (!suite) {
+    const first = readText(path.join(dir, 'progress.tsv')).split('\n', 1)[0] || '';
+    suite = (first.match(/^\d+\trun\t(\S+)/) || [])[1];
+  }
+  return suite && SUITES.has(suite) ? suite : '-';
+}
+
 // sha, набор и релиз отчёта (каталога прогона или этапа)
 function reportInfo(dir) {
   const meta = readText(path.join(dir, 'meta'));
   const md = readText(path.join(dir, 'report.md'));
   let sha = (meta.match(/^sha=([0-9a-f]{40})\s*$/m) || [])[1];
   if (!sha) sha = (md.match(/^- SHA: ([0-9a-f]{40})\b/m) || [])[1];
-  let suite = (md.match(/^- Набор: (\S+)/m) || [])[1] || '-';
-  if (!SUITES.has(suite)) suite = '-';
+  let suite = detectSuite(dir, md, meta);
   let release = (md.match(/^- Релиз: (\S+)/m) || [])[1] || '-';
   if (!/^[A-Za-z0-9._+-]+$/.test(release)) release = '-';
   if (suite === 'full') {

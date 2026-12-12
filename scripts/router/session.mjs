@@ -557,43 +557,49 @@ const SUITE_KINDS = [
   'bisect'
 ];
 
+function isCoverageNarrow(narrowCores, go, specs, grep) {
+  if (narrowCores || go || specs === 'none' || grep) return true;
+  return Array.isArray(specs) && specs.length > 0;
+}
+
 function parseCoverageNarrow(p, where, root) {
   const cores = parsePassCores(p, where);
   const go = p.go === 'none' ? 'none' : parsePassGo(p, where);
   const specs = p.specs === 'none' ? 'none' : parsePassSpecs(p, where, root, null, null);
   const grep = p.grep === undefined ? '' : String(p.grep);
   if (/[\n\r]/.test(grep)) die(`${where}.grep: одна строка`);
-  const narrow = Boolean(
-    (cores && cores.length) ||
-      go ||
-      specs === 'none' ||
-      (Array.isArray(specs) && specs.length) ||
-      grep
-  );
+  if (go === 'none' && specs === 'none') {
+    die(`${where}: нельзя одновременно задать go: "none" и specs: "none"`);
+  }
+  const narrowCores = Boolean(cores && cores.length > 0 && cores.length < CORES.length);
+  const narrow = isCoverageNarrow(narrowCores, go, specs, grep);
   return { cores, go, specs, grep, narrow };
+}
+
+function coverageCoreList(cores) {
+  return cores && cores.length ? cores.join(' ') : undefined;
+}
+
+function coverageGoPkgs(p, hasGo, hasSpecs) {
+  if (p.go === 'none' || (!p.go && (hasSpecs || Boolean(p.grep)))) return 'none';
+  return hasGo ? p.go.pkgs || undefined : undefined;
+}
+
+function coverageSpecsVal(p, hasGo, hasSpecs) {
+  if (p.specs === 'none' || (hasGo && !hasSpecs && !p.grep)) return 'none';
+  return hasSpecs ? p.specs.join(' ') : undefined;
 }
 
 function coverageSuiteEnv(p) {
   if (p.suite !== 'coverage') return {};
   const hasSpecs = Array.isArray(p.specs) && p.specs.length > 0;
   const hasGo = Boolean(p.go && p.go !== 'none');
-  const goPkgs =
-    p.go === 'none' || (!p.go && (hasSpecs || Boolean(p.grep)))
-      ? 'none'
-      : hasGo
-        ? p.go.pkgs || undefined
-        : undefined;
-  const specsVal =
-    p.specs === 'none' || (hasGo && !hasSpecs && !p.grep)
-      ? 'none'
-      : hasSpecs
-        ? p.specs.join(' ')
-        : undefined;
+  const goRun = hasGo ? p.go.run || undefined : undefined;
   return {
-    RT_CORES: p.cores?.length ? p.cores.join(' ') : undefined,
-    RT_GO_PKGS: goPkgs,
-    RT_GO_RUN: hasGo && p.go.run ? p.go.run : undefined,
-    RT_SPECS: specsVal,
+    RT_CORES: coverageCoreList(p.cores),
+    RT_GO_PKGS: coverageGoPkgs(p, hasGo, hasSpecs),
+    RT_GO_RUN: goRun,
+    RT_SPECS: coverageSpecsVal(p, hasGo, hasSpecs),
     RT_PW_GREP: p.grep || undefined,
     RT_SMOKE_WINDOW: p.narrow ? '30' : undefined
   };
@@ -1759,7 +1765,10 @@ class Session {
   // отчёты прогонов наборов. Повторная запись ничего не добавляет (history.idx); ошибка истории
   // код сессии не меняет — строка в notes.
   appendHistory() {
-    const dirs = [this.dir, ...this.steps.filter((x) => x.kind === 'suite').map((x) => x.dir)];
+    const dirs = [
+      this.dir,
+      ...this.steps.filter((x) => x.kind === 'suite' && x.suite !== 'coverage').map((x) => x.dir)
+    ];
     for (const d of [...new Set(dirs)]) {
       if (!existsSync(d)) continue;
       // отчёт со строкой stop (смена версии стенда) неполный и снят с чужой версии: в историю
@@ -3102,6 +3111,7 @@ class Session {
     }
     this.record({
       kind: 'suite',
+      suite: p.suite,
       pass: p.name,
       label: tag ? `${p.suite} ${tag}` : p.suite,
       dir,

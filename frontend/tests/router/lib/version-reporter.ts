@@ -135,7 +135,7 @@ export default class VersionReporter implements Reporter {
     } catch (err) {
       const code = exitCode(err);
       process.stderr.write(
-        `покрытие: stand-cover.sh (${args[0] ?? '-'}) завершился ${code === null ? 'без кода (тайм-аут или сигнал)' : `с кодом ${code}`} (${label})\n`
+        `покрытие: stand-cover.sh (${args[0] ?? '-'}) завершился ${code === null ? 'без кода (тайм-аут или сигнал)' : `с кодом ${code}`} (${label}) — проверить stand-cover.sh и каталог покрытия\n`
       );
     }
   }

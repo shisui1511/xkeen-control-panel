@@ -277,7 +277,7 @@ for (const s of stages) if (s.kind === "branch") add(s.base, s.core, s.sec);
 
 function recoveryLines() {
   if (suite !== "full" && suite !== "changed" && suite !== "coverage") return [];
-  let log = "";
+  let log;
   try {
     log = fs.readFileSync(path.join(report, target, "restore.log"), "utf8");
   } catch {

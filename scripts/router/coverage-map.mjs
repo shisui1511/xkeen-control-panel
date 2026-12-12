@@ -26,6 +26,9 @@ const ROOT = path.resolve(__dirname, '..', '..');
 
 const MEM_LIMIT_KB = 96 * 1024;
 const TMP_MIN_AVAIL_KB = 2048;
+const MAX_TABLE_FILES = 10;
+const D25_EXHAUSTED_MSG =
+  'сборка с -cover нарушила исходы или исчерпала память/место — зафиксировать замер и передать решение владельцу';
 
 function usage() {
   console.error('Usage: node scripts/router/coverage-map.mjs <отчёт> <цель> [--write]');
@@ -72,7 +75,7 @@ function readStats(statsPath) {
   const text = fs.readFileSync(statsPath, 'utf8');
   const out = {};
   for (const line of text.split('\n')) {
-    const m = /^(vmhwm_kb|covdir_kb|tmp_avail_kb)=(\d+)$/.exec(line.trim());
+    const m = /^(vmhwm_kb|covdir_kb|tmp_avail_kb)=(-?\d+)$/.exec(line.trim());
     if (m) out[m[1]] = Number(m[2]);
   }
   if (out.vmhwm_kb === undefined || out.covdir_kb === undefined || out.tmp_avail_kb === undefined) {
@@ -84,16 +87,16 @@ function readStats(statsPath) {
 function formatStatsLine(stats) {
   if (!stats) return '- Ресурсы -cover: не измерено';
   const vmMib = (stats.vmhwm_kb / 1024).toFixed(1);
-  const availMib = (stats.tmp_avail_kb / 1024).toFixed(1);
+  const availStr = stats.tmp_avail_kb < 0 ? 'н/д' : `${(stats.tmp_avail_kb / 1024).toFixed(1)} МиБ`;
   return (
     `- Ресурсы -cover: VmHWM ${vmMib} МиБ (лимит 96 МиБ), ` +
-    `каталог /opt/tmp/xcp-cov ${stats.covdir_kb} КиБ, свободно в /opt/tmp ${availMib} МиБ`
+    `каталог /opt/tmp/xcp-cov ${stats.covdir_kb} КиБ, свободно в /opt/tmp ${availStr}`
   );
 }
 
 function isResourceExhausted(stats) {
   if (!stats) return false;
-  return stats.vmhwm_kb > MEM_LIMIT_KB || (stats.tmp_avail_kb > 0 && stats.tmp_avail_kb < TMP_MIN_AVAIL_KB);
+  return stats.vmhwm_kb > MEM_LIMIT_KB || (stats.tmp_avail_kb >= 0 && stats.tmp_avail_kb < TMP_MIN_AVAIL_KB);
 }
 
 function dirEntries(dir) {
@@ -316,9 +319,18 @@ function escapeCell(text) {
 function renderErrorMarkdown(reason, stats) {
   const exhausted = isResourceExhausted(stats);
   const errorLine = exhausted
-    ? 'сборка с -cover нарушила исходы или исчерпала память/место — зафиксировать замер и передать решение владельцу'
+    ? D25_EXHAUSTED_MSG
     : `данные покрытия не собраны: ${reason} — проверить cov-pull и повторить`;
   return ['## Карта покрытия', '', formatStatsLine(stats), `- Ошибка: ${errorLine}`, ''].join('\n');
+}
+
+function formatTableFiles(files) {
+  const shown = files
+    .slice(0, MAX_TABLE_FILES)
+    .map((f) => `\`${escapeCell(f)}\``)
+    .join(', ');
+  const rest = files.length - MAX_TABLE_FILES;
+  return rest > 0 ? `${shown} и ещё ${rest} (полный список в coverage-map.json)` : shown;
 }
 
 function renderMissesTable(misses) {
@@ -331,7 +343,7 @@ function renderMissesTable(misses) {
   for (const m of misses) {
     const decl = m.declared ? `\`${escapeCell(m.declared)}\`` : '—';
     const areas = m.missingAreas.map((a) => `\`${escapeCell(a)}\``).join(', ');
-    const files = m.files.map((f) => `\`${escapeCell(f)}\``).join(', ');
+    const files = formatTableFiles(m.files);
     lines.push(`| \`${escapeCell(m.check)}\` | ${decl} | ${areas} | ${files} |`);
   }
   lines.push('');
@@ -362,9 +374,12 @@ function renderMarkdown(payload) {
     '',
     `- Проверено: Go-тестов — ${s.goTotal} (обращались к xcp: ${s.goActive}, in-process без xcp: ${s.goInProcess}), ` +
       `Playwright-спеков — ${s.pwTotal}; базовый шум вычтен (baseline + shared-области: ${sharedList}).`,
-    formatStatsLine(payload.stats),
-    ''
+    formatStatsLine(payload.stats)
   ];
+  if (payload.resourceExhausted) {
+    lines.push(`- Ошибка: ${D25_EXHAUSTED_MSG}`);
+  }
+  lines.push('');
   if (payload.misses.length === 0 && payload.extraMarks.length === 0) {
     lines.push(
       '### Расхождений router-area не найдено',
@@ -385,6 +400,7 @@ function makeErrorResult(target, stats, ctx, reason) {
     version: 1,
     target,
     error: reason,
+    resourceExhausted: isResourceExhausted(stats),
     stats,
     sharedAreas: [...ctx.sharedAreas].sort(),
     goAreas: [...ctx.goAreas].sort(),
@@ -426,6 +442,7 @@ function buildCoverageReport(reportDir, target, root) {
     version: 1,
     target,
     error: null,
+    resourceExhausted: isResourceExhausted(stats),
     stats,
     sharedAreas: [...ctx.sharedAreas].sort(),
     goAreas: [...ctx.goAreas].sort(),
