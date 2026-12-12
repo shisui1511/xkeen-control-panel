@@ -2355,7 +2355,8 @@ class Session {
     const MARKS = [
       ['known', /KNOWN-FAILURE slug=[a-z0-9-]+/],
       ['xpass', /XPASS slug=[a-z0-9-]+/],
-      ['quarantine', /QUARANTINE slug=[a-z0-9-]+/]
+      ['quarantine', /QUARANTINE slug=[a-z0-9-]+/],
+      ['softskip', /сессия остановлена/]
     ];
     const clearSoftTimer = () => {
       if (!softTimer) return;
@@ -2438,7 +2439,7 @@ class Session {
       let status = 'FAIL';
       if (hasMark(st, name, 'xpass')) status = 'XPASS';
       else if (hasAncestorMark(st, name, 'quarantine')) status = 'QFAIL';
-      seen.set(name, status);
+      seen.set(name, { status, detail: '' });
       check(name, status, true);
     };
     const onPassOrSkip = (st, kind, name) => {
@@ -2447,7 +2448,8 @@ class Session {
         if (hasMark(st, name, 'known')) status = 'KNOWN';
         else if (hasAncestorMark(st, name, 'quarantine')) status = 'QPASS';
       }
-      seen.set(name, status);
+      const softSkip = kind === 'SKIP' && hasAncestorMark(st, name, 'softskip');
+      seen.set(name, { status, detail: softSkip ? 'сессия остановлена' : '' });
       check(name, status, true);
     };
     const rawLine = (st, line) => {
@@ -2554,7 +2556,10 @@ class Session {
           clearInterval(timer);
           clearSoftTimer();
           child = null;
-          if (sent) this.writeSeen(dir, core, seen);
+          if (sent) {
+            for (const f of list()) if (f.endsWith('.raw')) readRaw(f);
+            this.writeSeen(dir, core, seen);
+          }
         };
       }
     };
@@ -2577,7 +2582,11 @@ class Session {
     });
     if (has) return;
     const why = 'этап остановлен сессией на первом несовпадении';
-    const rows = [...seen].map(([name, status]) => `${status}\t${core}\tgo:${name}\t${why}`);
+    const rows = [...seen].map(([name, entry]) => {
+      const status = typeof entry === 'string' ? entry : entry.status;
+      const detail = typeof entry === 'object' && entry.detail ? entry.detail : why;
+      return `${status}\t${core}\tgo:${name}\t${detail}`;
+    });
     mkdirSync(path.dirname(file), { recursive: true });
     appendFileSync(file, rows.join('\n') + '\n');
     this.say(`результаты остановленного этапа go: строк ${rows.length} в ${path.relative(this.root, file)}`);
