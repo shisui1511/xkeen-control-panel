@@ -1,7 +1,7 @@
 // e2e-pages: config/lists
 // router-area: routing
-import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
+import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { knownFailure } from './lib/known';
 import { T } from './lib/env';
@@ -305,81 +305,65 @@ test('lists: файлы Mihomo', async ({ page }) => {
   await guard.assertClean();
 });
 
-/**
- * Критичные и серьёзные нарушения axe (WCAG 2.0/2.1 A и AA) внутри области. Вывод — правило,
- * селекторы и числа контраста: HTML узлов может содержать имена файлов и узлов.
- */
-async function axeSevere(page: Page, scope: string): Promise<string[]> {
-  // вкладка и диалог появляются с затуханием: axe не должен видеть полупрозрачный кадр
-  await page.waitForTimeout(500);
-  const scan = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-    .include(scope)
-    .analyze();
-  return scan.violations
-    .filter((v) => v.impact === 'critical' || v.impact === 'serious')
-    .map((v) => {
-      const nodes = v.nodes.slice(0, 3).map((n) => {
-        const msg = (n.any[0]?.message ?? '')
-          .replace(/^Element has insufficient color contrast of /, 'контраст ')
-          .replace(/, font size:.*?\)/, ')')
-          .replace(/\. Expected contrast ratio of /, ', нужно ');
-        return `${n.target.join(' ')} [${msg}]`;
-      });
-      return `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${nodes.join(' | ')}`;
-    });
-}
-
 for (const theme of ['dark', 'light'] as const) {
-  for (const width of [390, 768, 1280]) {
-    test(`lists axe: ${theme} ${width}`, async ({ page }) => {
-      const guard = attachConsoleGuard(page);
-      // Переключатель карточки файлов Mihomo под курсором: акцент на подсветке, контраст 4.39
-      if (theme === 'light') knownFailure('*', 'secondary-button-hover-text-contrast');
-      await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
+  test(`lists axe: ${theme}`, async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    // Переключатель карточки файлов Mihomo под курсором: акцент на подсветке, контраст 4.39
+    if (theme === 'light') knownFailure('*', 'secondary-button-hover-text-contrast');
+    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await openConfig(page, '#/config/lists');
+    await tabReady(page, 'lists-tab');
+    expect(
+      await page.evaluate(() => document.documentElement.getAttribute('data-theme')),
+      'применённая тема'
+    ).toBe(theme);
+
+    // карточка Mihomo развёрнута один раз на тему, чтобы axe видел и её строки на всех ширинах
+    const toggle = page.getByTestId('geo-mihomo-toggle');
+    await toggle.scrollIntoViewIfNeeded();
+    await toggle.click();
+    await expect(page.getByTestId('geo-mihomo-body')).toBeVisible({ timeout: T.action });
+
+    const problems: string[] = [];
+    for (const width of [390, 768, 1280]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      await openConfig(page, '#/config/lists');
-      await tabReady(page, 'lists-tab');
-      expect(
-        await page.evaluate(() => document.documentElement.getAttribute('data-theme')),
-        'применённая тема'
-      ).toBe(theme);
-
-      // карточка Mihomo развёрнута, чтобы axe видел и её строки
-      const toggle = page.getByTestId('geo-mihomo-toggle');
-      await toggle.scrollIntoViewIfNeeded();
-      await toggle.click();
-      await expect(page.getByTestId('geo-mihomo-body')).toBeVisible({ timeout: T.action });
-
-      const problems: string[] = [];
       const scroll = await page.evaluate(() => {
         const root = document.documentElement;
         return root.scrollWidth - root.clientWidth;
       });
-      if (scroll > 0) problems.push(`вкладка: горизонтальная прокрутка страницы, ${scroll}px`);
+      if (scroll > 0)
+        problems.push(`вкладка ${width}px: горизонтальная прокрутка страницы, ${scroll}px`);
       for (const v of await axeSevere(page, '[data-testid="lists-tab"]')) {
-        problems.push(`вкладка: axe ${v}`);
+        problems.push(`вкладка ${width}px: axe ${v}`);
       }
+    }
 
-      // инспектор первого файла на диске: теги и записи первого тега
-      const sources = await presentSources(page);
-      if (sources.length > 0) {
-        await page.getByTestId(`geo-source-open-${sources[0].file}`).click();
-        const inspector = page.getByTestId('geo-inspector');
-        await expect(inspector.getByTestId('geo-tag-list')).toBeVisible({ timeout: T.page });
+    // инспектор первого файла на диске: теги и записи первого тега на всех трёх ширинах
+    const sources = await presentSources(page);
+    if (sources.length > 0) {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.getByTestId(`geo-source-open-${sources[0].file}`).click();
+      const inspector = page.getByTestId('geo-inspector');
+      await expect(inspector.getByTestId('geo-tag-list')).toBeVisible({ timeout: T.page });
+      for (const width of [390, 768, 1280]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
         for (const v of await axeSevere(page, '[data-testid="geo-inspector"]')) {
-          problems.push(`инспектор, теги: axe ${v}`);
-        }
-        await inspector.getByTestId('geo-open-entries').first().click();
-        await expect(inspector.getByTestId('geo-entry-search')).toBeVisible({ timeout: T.action });
-        await expect(inspector.getByTestId('geo-entry').first()).toBeVisible({ timeout: T.page });
-        for (const v of await axeSevere(page, '[data-testid="geo-inspector"]')) {
-          problems.push(`инспектор, записи: axe ${v}`);
+          problems.push(`инспектор, теги ${width}px: axe ${v}`);
         }
       }
-      expect(problems, problems.join('\n')).toEqual([]);
+      await inspector.getByTestId('geo-open-entries').first().click();
+      await expect(inspector.getByTestId('geo-entry-search')).toBeVisible({ timeout: T.action });
+      await expect(inspector.getByTestId('geo-entry').first()).toBeVisible({ timeout: T.page });
+      for (const width of [390, 768, 1280]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        for (const v of await axeSevere(page, '[data-testid="geo-inspector"]')) {
+          problems.push(`инспектор, записи ${width}px: axe ${v}`);
+        }
+      }
+    }
+    expect(problems, problems.join('\n')).toEqual([]);
 
-      await guard.assertClean();
-    });
-  }
+    await guard.assertClean();
+  });
 }

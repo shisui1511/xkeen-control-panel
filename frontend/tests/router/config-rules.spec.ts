@@ -1,11 +1,12 @@
 // e2e-pages: config/rules
 // router-area: routing
 import { randomInt } from 'node:crypto';
-import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
+import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
 import { api, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
+import { switchThemeInPlace } from './lib/pages';
 
 // Вкладка «Правила» на настоящей панели (фаза 146, план 20): список правил из настоящего
 // представления маршрутизации, порядок кнопками «вверх/вниз», выключение без удаления,
@@ -721,21 +722,23 @@ async function appliedTheme(page: Page): Promise<string | null> {
   return page.evaluate(() => document.documentElement.getAttribute('data-theme'));
 }
 
-for (const theme of ['dark', 'light'] as const) {
-  // Один тест на тему проходит три ширины: 390, 768 и 1280 px
-  test(`rules: 390 px, тема ${theme}`, async ({ page }) => {
-    const guard = attachConsoleGuard(page);
-    await startThemed(page, theme);
-    await resetDraft(page);
-    const shw = await seedShowcase(page);
-    await openRules(page);
-    expect(await appliedTheme(page), 'тема применена').toBe(theme);
+// Один тест проходит три ширины (390, 768 и 1280 px) и обе темы
+test('rules: 390 px, темы dark и light', async ({ page }) => {
+  const guard = attachConsoleGuard(page);
+  await startThemed(page, 'dark');
+  await resetDraft(page);
+  const shw = await seedShowcase(page);
+  await openRules(page);
 
-    const problems: string[] = [];
-    for (const width of [390, 768, 1280]) {
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      await expect(page.getByTestId(`rule-row-${shw.many}`)).toBeVisible({ timeout: T.action });
-      const narrow = width <= 768;
+  const problems: string[] = [];
+  for (const width of [390, 768, 1280]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await expect(page.getByTestId(`rule-row-${shw.many}`)).toBeVisible({ timeout: T.action });
+    const narrow = width <= 768;
+
+    for (const theme of ['dark', 'light'] as const) {
+      await switchThemeInPlace(page, theme);
+      expect(await appliedTheme(page), `${width}px ${theme}: тема применена`).toBe(theme);
 
       const found = await page.evaluate(
         ({ id, narrow }) => {
@@ -790,103 +793,96 @@ for (const theme of ['dark', 'light'] as const) {
         },
         { id: shw.many, narrow }
       );
-      for (const v of found) problems.push(`${width}px: ${v}`);
+      for (const v of found) problems.push(`${width}px ${theme}: ${v}`);
     }
-    expect(problems, problems.join('\n')).toEqual([]);
+  }
+  expect(problems, problems.join('\n')).toEqual([]);
 
-    await guard.assertClean();
-    await resetDraft(page);
-  });
-}
+  await guard.assertClean();
+  await resetDraft(page);
+});
 
-/**
- * Критичные и серьёзные нарушения axe (WCAG 2.0/2.1 A и AA, в том числе color-contrast)
- * внутри заданных областей. Вывод — правило, селекторы и числа контраста: HTML узлов
- * может содержать имена узлов и групп.
- */
-async function axeSevere(page: Page, scopes: string[]): Promise<string[]> {
-  // смена ширины и открытие диалога идут с затуханием: axe не должен видеть полупрозрачный кадр
-  await page.waitForTimeout(500);
-  let builder = new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']);
-  for (const scope of scopes) builder = builder.include(scope);
-  const scan = await builder.analyze();
-  return scan.violations
-    .filter((v) => v.impact === 'critical' || v.impact === 'serious')
-    .map((v) => {
-      const nodes = v.nodes.slice(0, 3).map((n) => {
-        const msg = (n.any[0]?.message ?? '')
-          .replace(/^Element has insufficient color contrast of /, 'контраст ')
-          .replace(/, font size:.*?\)/, ')')
-          .replace(/\. Expected contrast ratio of /, ', нужно ');
-        return `${n.target.join(' ')} [${msg}]`;
-      });
-      return `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${nodes.join(' | ')}`;
-    });
-}
+test('rules axe: строки и диалог, темы dark и light', async ({ page }) => {
+  const guard = attachConsoleGuard(page);
+  await startThemed(page, 'dark');
+  await resetDraft(page);
+  const shw = await seedShowcase(page);
+  await openRules(page);
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`rules axe: строки и диалог, тема ${theme}`, async ({ page }) => {
-    const guard = attachConsoleGuard(page);
-    await startThemed(page, theme);
-    await resetDraft(page);
-    const shw = await seedShowcase(page);
-    await openRules(page);
+  const problems: string[] = [];
 
-    const problems: string[] = [];
-    const applied = await appliedTheme(page);
-    if (applied !== theme) problems.push(`тема применена ${applied}, ожидалась ${theme}`);
-
-    // строки всех видов: вкладка целиком на 1280 и 390 px
-    for (const width of [1280, 390]) {
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      // области должны быть видимы: include без совпадений axe считает ошибкой
-      await expect(page.getByTestId(`rule-row-${shw.mihomo}`)).toBeVisible({ timeout: T.action });
-      await expect(page.getByTestId(`rule-row-${shw.overlapped}`)).toBeVisible();
-      await expect(page.getByTestId(`rule-row-${shw.pair}`)).toBeVisible();
-      await expect(page.getByTestId(`rule-row-${shw.disabled}`)).toBeVisible();
-      await expect(page.getByTestId('rules-fallback')).toBeVisible();
+  // строки всех видов: вкладка целиком на 1280 и 390 px в обеих темах
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    // области должны быть видимы: include без совпадений axe считает ошибкой
+    await expect(page.getByTestId(`rule-row-${shw.mihomo}`)).toBeVisible({ timeout: T.action });
+    await expect(page.getByTestId(`rule-row-${shw.overlapped}`)).toBeVisible();
+    await expect(page.getByTestId(`rule-row-${shw.pair}`)).toBeVisible();
+    await expect(page.getByTestId(`rule-row-${shw.disabled}`)).toBeVisible();
+    await expect(page.getByTestId('rules-fallback')).toBeVisible();
+    for (const theme of ['dark', 'light'] as const) {
+      await switchThemeInPlace(page, theme);
+      const applied = await appliedTheme(page);
+      if (applied !== theme)
+        problems.push(`${width}px ${theme}: тема применена ${applied}, ожидалась ${theme}`);
       for (const v of await axeSevere(page, ['[data-testid="rules-tab"]'])) {
-        problems.push(`строки ${width}px: axe ${v}`);
+        problems.push(`строки ${width}px ${theme}: axe ${v}`);
       }
     }
+  }
 
-    // диалог правила: два условия, затем «Эксперт» и сегмент «Своё правило ядра»
-    await page.setViewportSize({ width: 1280, height: 900 });
-    const modal = await openNewRule(page);
-    await modal.getByTestId('rule-cond-values-0').fill(domain('axe', 1));
-    await modal.getByTestId('rule-add-cond').click();
-    await modal.getByTestId('rule-cond-type-1').selectOption('port');
-    await modal.getByTestId('rule-cond-values-1').fill('443');
-    await expect(modal.locator('.re-and')).toHaveCount(1);
-    const scope = ['[data-testid="rule-modal"]'];
+  // диалог правила: два условия, затем «Эксперт» и сегмент «Своё правило ядра»
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const modal = await openNewRule(page);
+  await modal.getByTestId('rule-cond-values-0').fill(domain('axe', 1));
+  await modal.getByTestId('rule-add-cond').click();
+  await modal.getByTestId('rule-cond-type-1').selectOption('port');
+  await modal.getByTestId('rule-cond-values-1').fill('443');
+  await expect(modal.locator('.re-and')).toHaveCount(1);
+  const scope = ['[data-testid="rule-modal"]'];
 
-    for (const v of await axeSevere(page, scope)) problems.push(`диалог 1280px: axe ${v}`);
-
-    await modal.locator('.toggle-slider').click();
-    await modal.getByRole('button', { name: /Своё правило ядра|Custom kernel rule/ }).click();
-    await expect(modal.getByTestId('rule-raw')).toBeVisible({ timeout: T.action });
-    await modal.getByTestId('rule-raw-kernel').selectOption('mihomo');
-    await modal.getByTestId('rule-raw-text').fill('PROCESS-NAME,example');
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
     for (const v of await axeSevere(page, scope)) {
-      problems.push(`диалог, своё правило 1280px: axe ${v}`);
+      problems.push(`диалог 1280px ${theme}: axe ${v}`);
     }
+  }
 
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(modal).toBeVisible();
+  await modal.locator('.toggle-slider').click();
+  await modal.getByRole('button', { name: /Своё правило ядра|Custom kernel rule/ }).click();
+  await expect(modal.getByTestId('rule-raw')).toBeVisible({ timeout: T.action });
+  await modal.getByTestId('rule-raw-kernel').selectOption('mihomo');
+  await modal.getByTestId('rule-raw-text').fill('PROCESS-NAME,example');
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
     for (const v of await axeSevere(page, scope)) {
-      problems.push(`диалог, своё правило 390px: axe ${v}`);
+      problems.push(`диалог, своё правило 1280px ${theme}: axe ${v}`);
     }
+  }
 
-    await modal.getByRole('button', { name: /^(Условия|Conditions)$/ }).click();
-    await expect(modal.getByTestId('rule-cond-values-0')).toBeVisible({ timeout: T.action });
-    for (const v of await axeSevere(page, scope)) problems.push(`диалог, условия 390px: axe ${v}`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(modal).toBeVisible();
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
+    for (const v of await axeSevere(page, scope)) {
+      problems.push(`диалог, своё правило 390px ${theme}: axe ${v}`);
+    }
+  }
 
-    // Escape закрывает диалог, в черновик ничего не попадает
-    await page.keyboard.press('Escape');
-    await expect(modal).toBeHidden({ timeout: T.action });
-    expect(problems, problems.join('\n')).toEqual([]);
+  await modal.getByRole('button', { name: /^(Условия|Conditions)$/ }).click();
+  await expect(modal.getByTestId('rule-cond-values-0')).toBeVisible({ timeout: T.action });
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
+    for (const v of await axeSevere(page, scope)) {
+      problems.push(`диалог, условия 390px ${theme}: axe ${v}`);
+    }
+  }
 
-    await guard.assertClean();
-    await resetDraft(page);
-  });
-}
+  // Escape закрывает диалог, в черновик ничего не попадает
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden({ timeout: T.action });
+  expect(problems, problems.join('\n')).toEqual([]);
+
+  await guard.assertClean();
+  await resetDraft(page);
+});

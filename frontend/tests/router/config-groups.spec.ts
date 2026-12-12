@@ -1,7 +1,7 @@
 // e2e-pages: config/groups
 // router-area: routing
-import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
 import { CORE_TAG, knownFailure, SLOW_ANNOTATION } from './lib/known';
@@ -15,6 +15,7 @@ import {
   waitApplyIdle,
   withPanel
 } from './lib/nodes-api';
+import { switchThemeInPlace } from './lib/pages';
 import {
   draftChanges,
   myEntryIds,
@@ -725,21 +726,22 @@ async function expandGroup(page: Page, id: string): Promise<void> {
   await expect(list.locator('.spinner')).toHaveCount(0, { timeout: T.action });
 }
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`groups: 390 px, тема ${theme} — без горизонтальной прокрутки, шапки переносятся, кнопки не меньше 44×44`, async ({
-    page
-  }) => {
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await startPage(page);
-    await resetDraft(page);
-    const port = randomPort();
-    try {
-      const ids = await prepareGroups(page, port);
-      await openGroups(page, 390);
-      for (const id of ids) await expandGroup(page, id);
-      await openProbe(page);
+test('groups: 390 px, темы dark и light — без горизонтальной прокрутки, шапки переносятся, кнопки не меньше 44×44', async ({
+  page
+}) => {
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await startPage(page);
+  await resetDraft(page);
+  const port = randomPort();
+  try {
+    const ids = await prepareGroups(page, port);
+    await openGroups(page, 390);
+    for (const id of ids) await expandGroup(page, id);
+    await openProbe(page);
 
+    for (const theme of ['dark', 'light'] as const) {
+      await switchThemeInPlace(page, theme);
       const metrics = await page.evaluate(() => {
         const root = document.documentElement;
         const rect = (el: Element) => (el as HTMLElement).getBoundingClientRect();
@@ -760,32 +762,37 @@ for (const theme of ['dark', 'light'] as const) {
           heads: heads.length
         };
       });
-      expect(metrics.theme, 'применена тема').toBe(theme);
-      expect(metrics.pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
-      expect(metrics.heads, 'шапки карточек групп').toBeGreaterThanOrEqual(2);
-      expect(metrics.clipped, 'шапки карточек переносятся, а не выходят за край').toBe(0);
-      expect(metrics.buttons, 'кнопки карточек на странице').toBeGreaterThan(0);
-      expect(metrics.small, 'кнопки карточек не меньше 44×44').toBe(0);
-      await guard.assertClean();
-    } finally {
-      await resetDraft(page);
+      expect(metrics.theme, `${theme}: применена тема`).toBe(theme);
+      expect(metrics.pageScroll, `${theme}: горизонтальная прокрутка страницы`).toBeLessThanOrEqual(
+        0
+      );
+      expect(metrics.heads, `${theme}: шапки карточек групп`).toBeGreaterThanOrEqual(2);
+      expect(metrics.clipped, `${theme}: шапки карточек переносятся, а не выходят за край`).toBe(0);
+      expect(metrics.buttons, `${theme}: кнопки карточек на странице`).toBeGreaterThan(0);
+      expect(metrics.small, `${theme}: кнопки карточек не меньше 44×44`).toBe(0);
     }
-  });
-
-  test(`groups: 768 и 1280 px, тема ${theme} — без горизонтальной прокрутки, шапки переносятся`, async ({
-    page
-  }) => {
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await startPage(page);
+    await guard.assertClean();
+  } finally {
     await resetDraft(page);
-    const port = randomPort();
-    try {
-      const ids = await prepareGroups(page, port);
-      for (const width of [768, 1280]) {
-        await openGroups(page, width);
-        for (const id of ids) await expandGroup(page, id);
-        await openProbe(page);
+  }
+});
+
+test('groups: 768 и 1280 px, темы dark и light — без горизонтальной прокрутки, шапки переносятся', async ({
+  page
+}) => {
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await startPage(page);
+  await resetDraft(page);
+  const port = randomPort();
+  try {
+    const ids = await prepareGroups(page, port);
+    for (const width of [768, 1280]) {
+      await openGroups(page, width);
+      for (const id of ids) await expandGroup(page, id);
+      await openProbe(page);
+      for (const theme of ['dark', 'light'] as const) {
+        await switchThemeInPlace(page, theme);
         const metrics = await page.evaluate(() => {
           const root = document.documentElement;
           const heads = [...document.querySelectorAll('[data-testid="groups-tab"] .gc-head')];
@@ -795,44 +802,19 @@ for (const theme of ['dark', 'light'] as const) {
             clipped: heads.filter((el) => el.scrollWidth > el.clientWidth + 1).length
           };
         });
-        expect(metrics.theme, `${width} px: применена тема`).toBe(theme);
+        expect(metrics.theme, `${width} px, ${theme}: применена тема`).toBe(theme);
         expect(
           metrics.pageScroll,
-          `${width} px: горизонтальная прокрутка страницы`
+          `${width} px, ${theme}: горизонтальная прокрутка страницы`
         ).toBeLessThanOrEqual(0);
-        expect(metrics.clipped, `${width} px: шапки карточек`).toBe(0);
+        expect(metrics.clipped, `${width} px, ${theme}: шапки карточек`).toBe(0);
       }
-      await guard.assertClean();
-    } finally {
-      await resetDraft(page);
     }
-  });
-}
-
-/**
- * Критичные и серьёзные нарушения axe (WCAG 2.0/2.1 A и AA, в том числе color-contrast)
- * внутри заданных областей. Вывод — правило, селекторы и числа контраста: HTML узлов
- * может содержать имена узлов и групп.
- */
-async function axeSevere(page: Page, scopes: string[]): Promise<string[]> {
-  // смена ширины и появление диалога идут с затуханием: axe не должен видеть полупрозрачный кадр
-  await page.waitForTimeout(500);
-  let builder = new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']);
-  for (const scope of scopes) builder = builder.include(scope);
-  const scan = await builder.analyze();
-  return scan.violations
-    .filter((v) => v.impact === 'critical' || v.impact === 'serious')
-    .map((v) => {
-      const nodes = v.nodes.slice(0, 3).map((n) => {
-        const msg = (n.any[0]?.message ?? '')
-          .replace(/^Element has insufficient color contrast of /, 'контраст ')
-          .replace(/, font size:.*?\)/, ')')
-          .replace(/\. Expected contrast ratio of /, ', нужно ');
-        return `${n.target.join(' ')} [${msg}]`;
-      });
-      return `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${nodes.join(' | ')}`;
-    });
-}
+    await guard.assertClean();
+  } finally {
+    await resetDraft(page);
+  }
+});
 
 for (const theme of ['dark', 'light'] as const) {
   test(`groups axe: карточки и диалог, тема ${theme}`, async ({ page }) => {

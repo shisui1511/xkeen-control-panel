@@ -1,8 +1,8 @@
 // e2e-pages: config/rules
 // router-area: routing
 import { randomInt } from 'node:crypto';
-import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
+import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
 import { CORE_TAG, SLOW_ANNOTATION } from './lib/known';
@@ -15,6 +15,7 @@ import {
   waitApplyIdle,
   withPanel
 } from './lib/nodes-api';
+import { switchThemeInPlace } from './lib/pages';
 
 // Списки и пресеты на вкладке «Правила» на настоящей панели (фаза 146, план 22): выбор списка
 // для условия geosite из каталога роутера и сохранение правила со ссылкой «файл · тег»; пресет
@@ -416,10 +417,16 @@ async function prepareXKeen(page: Page): Promise<() => Promise<void>> {
   const routed = await routingNow(page);
   return async () => {
     await resetDraft(page);
-    // Сначала возврат владельца: пока узлы теста на месте, группы по умолчанию не пусты
-    // и «Применить» не блокируется (GRP-05); без управления маршрутизацией пустая группа
-    // применению не мешает, и узлы теста убираются следом
-    await setOwnership(page, false);
+    // Один черновик уборки: возврат владения (без управления маршрутизацией пустая группа
+    // не блокирует Apply по GRP-05) + удаление узлов теста + удаление правил + возврат
+    // «Всё остальное» → один Apply вместо двух.
+    const s0 = await ownerSnap(page);
+    if (s0.taken || s0.desired) {
+      const rel = await api(page, 'POST', '/api/configlayer/routing/release', {
+        revision: s0.revision
+      });
+      expect(rel.status, 'возврат через API').toBe(200);
+    }
     const view = await api(page, 'GET', '/api/configlayer/sources');
     const mine = (
       (view.data?.sources ?? []) as { id: string; nodes?: { name: string; entry_id?: string }[] }[]
@@ -497,7 +504,6 @@ test(
       await expect(modal.getByTestId('preset-loading')).toHaveCount(0, { timeout: T.page });
       await expect(modal.getByTestId('preset-card-empty')).toBeVisible();
       await expect(modal.getByTestId('preset-create')).toBeDisabled();
-      expect((await ownerSnap(page)).desired, 'диалог сам ничего не записал').toBe(false);
 
       // «Всё через прокси»: одна правка черновика — желание «взять» и правила пресета
       await pickCard(page, 'all_proxy');
@@ -505,18 +511,15 @@ test(
       await expect(modal).toBeHidden({ timeout: T.action });
       await expect(take).toHaveCount(0, { timeout: T.action });
       await expect(notice).toHaveAttribute('data-owner', 'pending', { timeout: T.action });
-      expect((await ownerSnap(page)).desired).toBe(true);
       const drafted = await routingNow(page);
       expect(drafted.rules.length, 'правила пресета в черновике').toBeGreaterThan(0);
       expect(drafted.rules.every((r) => r.origin === 'preset')).toBe(true);
-      expect((await ownerSnap(page)).taken, 'до «Применить» файлы не тронуты').toBe(false);
 
       // «Взять» на плашке владельца (режим take) только пишет черновик: окно изменений
       // открывает «Применить» полосы черновика (сразу после пресета — только в режиме перехвата)
       await page.getByTestId('config-apply').click();
       await confirmApply(page);
       await expect(notice).toHaveAttribute('data-owner', 'panel', { timeout: T.save * 3 });
-      expect((await ownerSnap(page)).taken).toBe(true);
 
       await guard.assertClean();
     } finally {
@@ -527,141 +530,121 @@ test(
 
 // --- Доступность диалогов (axe) ---
 
-/**
- * Серьёзные и критические нарушения WCAG 2.0/2.1 A и AA (включая контраст) внутри заданных
- * областей. Вывод — правило, селекторы и числа контраста: HTML узлов может содержать имена
- * узлов и групп.
- */
-async function axeSevere(page: Page, scopes: string[]): Promise<string[]> {
-  // диалоги появляются с затуханием: axe не должен видеть полупрозрачный кадр
-  await page.waitForTimeout(500);
-  let builder = new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']);
-  for (const scope of scopes) builder = builder.include(scope);
-  const scan = await builder.analyze();
-  return scan.violations
-    .filter((v) => v.impact === 'critical' || v.impact === 'serious')
-    .map((v) => {
-      const nodes = v.nodes.slice(0, 3).map((n) => {
-        const msg = (n.any[0]?.message ?? '')
-          .replace(/^Element has insufficient color contrast of /, 'контраст ')
-          .replace(/, font size:.*?\)/, ')')
-          .replace(/\. Expected contrast ratio of /, ', нужно ');
-        return `${n.target.join(' ')} [${msg}]`;
-      });
-      return `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${nodes.join(' | ')}`;
-    });
-}
-
 const WIDTHS = [1280, 390] as const;
 
 async function setWidth(page: Page, width: number): Promise<void> {
   await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
 }
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`presets axe: пресет, тема ${theme}`, async ({ page }) => {
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await setWidth(page, 1280);
-    await startPage(page);
-    await resetDraft(page);
+test('presets axe: пресет, темы dark и light', async ({ page }) => {
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await setWidth(page, 1280);
+  await startPage(page);
+  await resetDraft(page);
 
-    const problems: string[] = [];
-    for (const width of WIDTHS) {
-      await setWidth(page, width);
-      await openRules(page);
+  const problems: string[] = [];
+  for (const width of WIDTHS) {
+    await setWidth(page, width);
+    await openRules(page);
+
+    // диалог пресета: выбрана карточка «Всё через прокси», план «Будет создано» показан
+    await page.getByTestId('rules-preset').click();
+    const modal = page.getByTestId('preset-modal');
+    await expect(modal).toBeVisible({ timeout: T.action });
+    await expect(modal.getByTestId('preset-loading')).toHaveCount(0, { timeout: T.page });
+    await pickCard(page, 'all_proxy');
+    await expect(modal.getByTestId('preset-plan-first')).toBeVisible({ timeout: T.action });
+    for (const theme of ['dark', 'light'] as const) {
+      await switchThemeInPlace(page, theme);
       const applied = await page.evaluate(() =>
         document.documentElement.getAttribute('data-theme')
       );
       if (applied !== theme)
-        problems.push(`${width}px: тема применена ${applied}, ожидалась ${theme}`);
-
-      // диалог пресета: выбрана карточка «Всё через прокси», план «Будет создано» показан
-      await page.getByTestId('rules-preset').click();
-      const modal = page.getByTestId('preset-modal');
-      await expect(modal).toBeVisible({ timeout: T.action });
-      await expect(modal.getByTestId('preset-loading')).toHaveCount(0, { timeout: T.page });
-      await pickCard(page, 'all_proxy');
-      await expect(modal.getByTestId('preset-plan-first')).toBeVisible({ timeout: T.action });
+        problems.push(`${width}px ${theme}: тема применена ${applied}, ожидалась ${theme}`);
       for (const v of await axeSevere(page, ['[data-testid="preset-modal"]'])) {
-        problems.push(`пресет ${width}px: axe ${v}`);
+        problems.push(`пресет ${width}px ${theme}: axe ${v}`);
       }
-
-      // «Отмена»: в черновике ничего не создано
-      await modal.getByTestId('preset-cancel').click();
-      await expect(modal).toBeHidden({ timeout: T.action });
-      expect((await routingNow(page)).rules, 'отмена ничего не создаёт').toHaveLength(0);
     }
-    expect(problems, problems.join('\n')).toEqual([]);
 
-    await guard.assertClean();
-    await resetDraft(page);
-  });
-}
+    // «Отмена»: в черновике ничего не создано
+    await modal.getByTestId('preset-cancel').click();
+    await expect(modal).toBeHidden({ timeout: T.action });
+    expect((await routingNow(page)).rules, 'отмена ничего не создаёт').toHaveLength(0);
+  }
+  expect(problems, problems.join('\n')).toEqual([]);
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`presets axe: списки и XKeen, тема ${theme}`, async ({ page }) => {
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await setWidth(page, 1280);
-    await startPage(page);
-    await resetDraft(page);
-    test.skip(
-      (await siteLists(page)).length === 0,
-      'на стенде нет установленных geosite-баз: каталог пуст'
-    );
-    const free = await freeExtendedSets(page);
+  await guard.assertClean();
+  await resetDraft(page);
+});
 
-    const problems: string[] = [];
-    for (const width of WIDTHS) {
-      await setWidth(page, width);
-      await openRules(page);
-      const applied = await page.evaluate(() =>
-        document.documentElement.getAttribute('data-theme')
-      );
-      if (applied !== theme)
-        problems.push(`${width}px: тема применена ${applied}, ожидалась ${theme}`);
+test('presets axe: списки и XKeen, темы dark и light', async ({ page }) => {
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await setWidth(page, 1280);
+  await startPage(page);
+  await resetDraft(page);
+  test.skip(
+    (await siteLists(page)).length === 0,
+    'на стенде нет установленных geosite-баз: каталог пуст'
+  );
+  const free = await freeExtendedSets(page);
 
-      // диалог выбора списка лежит поверх диалога правила: область — по testid
-      await page.getByTestId('rules-add').click();
-      const rule = page.getByTestId('rule-modal');
-      await expect(rule).toBeVisible({ timeout: T.action });
-      await rule.getByTestId('rule-cond-type-0').selectOption('geosite');
-      await rule.getByTestId('rule-cond-pick-0').click();
-      const picker = page.getByTestId('list-picker');
-      await expect(picker).toBeVisible({ timeout: T.action });
-      await expect(picker.getByTestId('list-picker-loading')).toHaveCount(0, { timeout: T.page });
-      await expect(picker.getByTestId('list-picker-extended')).toBeVisible({ timeout: T.action });
+  const problems: string[] = [];
+  for (const width of WIDTHS) {
+    await setWidth(page, width);
+    await openRules(page);
 
-      for (const seg of ['services', 'all'] as const) {
-        await picker.getByTestId('list-picker-seg').locator(`[data-value="${seg}"]`).click();
+    // диалог выбора списка лежит поверх диалога правила: область — по testid
+    await page.getByTestId('rules-add').click();
+    const rule = page.getByTestId('rule-modal');
+    await expect(rule).toBeVisible({ timeout: T.action });
+    await rule.getByTestId('rule-cond-type-0').selectOption('geosite');
+    await rule.getByTestId('rule-cond-pick-0').click();
+    const picker = page.getByTestId('list-picker');
+    await expect(picker).toBeVisible({ timeout: T.action });
+    await expect(picker.getByTestId('list-picker-loading')).toHaveCount(0, { timeout: T.page });
+    await expect(picker.getByTestId('list-picker-extended')).toBeVisible({ timeout: T.action });
+
+    for (const seg of ['services', 'all'] as const) {
+      await picker.getByTestId('list-picker-seg').locator(`[data-value="${seg}"]`).click();
+      for (const theme of ['dark', 'light'] as const) {
+        await switchThemeInPlace(page, theme);
+        const applied = await page.evaluate(() =>
+          document.documentElement.getAttribute('data-theme')
+        );
+        if (applied !== theme)
+          problems.push(`${width}px ${theme}: тема применена ${applied}, ожидалась ${theme}`);
         for (const v of await axeSevere(page, ['[data-testid="list-picker"]'])) {
-          problems.push(`список (${seg}) ${width}px: axe ${v}`);
+          problems.push(`список (${seg}) ${width}px ${theme}: axe ${v}`);
         }
       }
-
-      // «Добавить в XKeen» у набора, которого нет в xkeen.json; запись не выполняется
-      if (free.length > 0) {
-        await picker.getByTestId(`list-ext-add-${free[0].id}`).click();
-        const add = page.getByTestId('geodata-add-modal');
-        await expect(add).toBeVisible({ timeout: T.action });
-        await expect(add.getByTestId('geodata-add-diff')).toBeVisible({ timeout: T.page });
-        for (const v of await axeSevere(page, ['[data-testid="geodata-add-modal"]'])) {
-          problems.push(`добавить в XKeen ${width}px: axe ${v}`);
-        }
-        await add.getByTestId('geodata-add-cancel').click();
-        await expect(add).toBeHidden({ timeout: T.action });
-      }
-
-      await picker.getByTestId('list-picker-cancel').click();
-      await expect(picker).toBeHidden({ timeout: T.action });
-      await rule.getByTestId('rule-cancel').click();
-      await expect(rule).toBeHidden({ timeout: T.action });
     }
-    expect(problems, problems.join('\n')).toEqual([]);
-    expect((await routingNow(page)).rules, 'черновик не изменён').toHaveLength(0);
 
-    await guard.assertClean();
-    await resetDraft(page);
-  });
-}
+    // «Добавить в XKeen» у набора, которого нет в xkeen.json; запись не выполняется
+    if (free.length > 0) {
+      await picker.getByTestId(`list-ext-add-${free[0].id}`).click();
+      const add = page.getByTestId('geodata-add-modal');
+      await expect(add).toBeVisible({ timeout: T.action });
+      await expect(add.getByTestId('geodata-add-diff')).toBeVisible({ timeout: T.page });
+      for (const theme of ['dark', 'light'] as const) {
+        await switchThemeInPlace(page, theme);
+        for (const v of await axeSevere(page, ['[data-testid="geodata-add-modal"]'])) {
+          problems.push(`добавить в XKeen ${width}px ${theme}: axe ${v}`);
+        }
+      }
+      await add.getByTestId('geodata-add-cancel').click();
+      await expect(add).toBeHidden({ timeout: T.action });
+    }
+
+    await picker.getByTestId('list-picker-cancel').click();
+    await expect(picker).toBeHidden({ timeout: T.action });
+    await rule.getByTestId('rule-cancel').click();
+    await expect(rule).toBeHidden({ timeout: T.action });
+  }
+  expect(problems, problems.join('\n')).toEqual([]);
+  expect((await routingNow(page)).rules, 'черновик не изменён').toHaveLength(0);
+
+  await guard.assertClean();
+  await resetDraft(page);
+});

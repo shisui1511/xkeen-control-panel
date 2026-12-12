@@ -18,6 +18,7 @@ import {
   waitApplyIdle,
   withPanel
 } from './lib/nodes-api';
+import { switchThemeInPlace } from './lib/pages';
 import {
   applyAndWait,
   myEntryIds,
@@ -472,17 +473,23 @@ test(
   }
 );
 
-for (const theme of ['light', 'dark']) {
-  test(`speed-a11y theme:${theme}`, async ({ page }) => {
-    await page.addInitScript((value) => localStorage.setItem('theme', value), theme);
-    const guard = attachConsoleGuard(page);
-    await openSpeed(page);
-    await page.getByTestId('speed-settings-toggle').click();
-    expect(await axeSevere(page, '[data-testid="proxies-runtime-tabs"]')).toEqual([]);
-    expect(await axeSevere(page, '[data-testid="speedtest-panel"]')).toEqual([]);
-    await guard.assertClean();
-  });
-}
+test('speed-a11y: темы dark и light', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  const guard = attachConsoleGuard(page);
+  await openSpeed(page);
+  await page.getByTestId('speed-settings-toggle').click();
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
+    expect(
+      await axeSevere(page, '[data-testid="proxies-runtime-tabs"]'),
+      `${theme}: вкладки`
+    ).toEqual([]);
+    expect(await axeSevere(page, '[data-testid="speedtest-panel"]'), `${theme}: панель`).toEqual(
+      []
+    );
+  }
+  await guard.assertClean();
+});
 
 test('speed-viewport: адрес, клавиатура и ширина вкладки', async ({ page }) => {
   let guard = attachConsoleGuard(page);
