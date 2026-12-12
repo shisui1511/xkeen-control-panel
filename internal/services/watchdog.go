@@ -587,13 +587,6 @@ func (w *WatchdogService) rearmInterception(fn func() error) {
 	}
 }
 
-// ConsecutiveFailures returns the current failure streak (for diagnostics/tests).
-func (w *WatchdogService) ConsecutiveFailures() int {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.consecutiveFailures
-}
-
 // stateLocked derives the current watchdog state from latches and timestamps.
 // Must be called with w.mu held.
 func (w *WatchdogService) stateLocked() string {

@@ -62,20 +62,6 @@ func NewClientResolver() *ClientResolver {
 	}
 }
 
-// SetTTL настраивает время жизни кэша.
-func (r *ClientResolver) SetTTL(d time.Duration) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.ttl = d
-}
-
-// SetRCIURL переопределяет URL RCI (для тестов).
-func (r *ClientResolver) SetRCIURL(url string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.rciURL = url
-}
-
 // GetClients возвращает карту IP -> ClientInfo.
 func (r *ClientResolver) GetClients() map[string]ClientInfo {
 	r.mu.RLock()

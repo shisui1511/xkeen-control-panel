@@ -267,13 +267,6 @@ func (s *PTYSession) Close() error {
 	return nil
 }
 
-// ActiveSessionsCount returns the number of currently active PTY sessions
-func (s *PTYService) ActiveSessionsCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.sessions)
-}
-
 // CloseAll terminates all active PTY sessions
 func (s *PTYService) CloseAll() {
 	s.mu.Lock()

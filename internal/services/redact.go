@@ -8,12 +8,6 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
-func StripANSI(s string) string { return utils.StripANSI(s) }
-
-func StripCarriageReturns(s string) string { return utils.StripCarriageReturns(s) }
-
-func NormalizeTimestamps(s string) string { return utils.NormalizeTimestamps(s) }
-
 func RedactSensitiveText(s string) string { return utils.RedactSensitiveText(s) }
 
 // RedactionReader wraps an io.Reader, sanitizing line by line on the fly.
