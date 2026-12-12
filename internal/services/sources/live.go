@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 // Ключи живых данных слоя (State.Live), которые ведёт сервис источников.
@@ -176,7 +177,7 @@ func readCandidates(live, sections configlayer.Sections) (Candidates, error) {
 				continue
 			}
 		}
-		log.Printf("[sources] кандидаты источника %s отброшены: конфигурация подписки изменилась", id)
+		log.Printf("[sources] кандидаты источника %s отброшены: конфигурация подписки изменилась", utils.SanitizeLogInput(id))
 		delete(out, id)
 	}
 	return out, nil
