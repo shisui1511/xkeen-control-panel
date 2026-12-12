@@ -8,6 +8,7 @@ import { assertDnsReadyOrSkip, enterDnsFamily, type DnsFamilyHandle } from './li
 import { escapeRe } from './lib/regex';
 import {
   CORE_TAG,
+  coreTagsOf,
   knownFailure,
   ONE_CORE_ANNOTATION,
   ONE_CORE_TAG,
@@ -1398,10 +1399,12 @@ test.describe('dns-flow', () => {
     }
   );
 
+  const markProbeFail = (): void => knownFailure('*/mihomo', 'dns-flow-dead-group-mihomo-validate');
+
   test(
     'dns-flow: сбой пробы — причина, откат, DNS у прошивки',
     {
-      tag: [CORE_TAG, FULL_TAG],
+      tag: [CORE_TAG, FULL_TAG, ...coreTagsOf(markProbeFail)],
       annotation: {
         type: TIER_FULL_ANNOTATION,
         description: 'внесение сбоя: мёртвый узел группы-цели обрывает пробу, откат перехвата DNS'
@@ -1410,7 +1413,7 @@ test.describe('dns-flow', () => {
     async ({ page }) => {
       test.setTimeout(T.save * 8);
       test.skip(flow.skip !== '', flow.skip);
-      knownFailure('*', 'dns-flow-dead-group-mihomo-validate');
+      markProbeFail();
       const guard = attachConsoleGuard(page);
       await page.setViewportSize({ width: 1440, height: 900 });
       await startPage(page);
