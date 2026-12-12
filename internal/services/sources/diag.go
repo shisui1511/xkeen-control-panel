@@ -119,7 +119,7 @@ func (s *Service) writeDiag(id, kernel string, fr fetchResult, pr nodes.ParseRes
 
 	data, err := json.Marshal(rec)
 	if err != nil {
-		log.Printf("[sources] диагностика источника %q не сериализована", id)
+		log.Printf("[sources] диагностика источника %q не сериализована", utils.SanitizeLogInput(id))
 		return
 	}
 	if err := os.MkdirAll(s.blobs.diagDir, 0o700); err != nil {
@@ -127,7 +127,7 @@ func (s *Service) writeDiag(id, kernel string, fr fetchResult, pr nodes.ParseRes
 		return
 	}
 	if err := utils.AtomicWriteFile(path, data, 0o600); err != nil {
-		log.Printf("[sources] диагностика источника %q не записана", id)
+		log.Printf("[sources] диагностика источника %q не записана", utils.SanitizeLogInput(id))
 	}
 }
 
@@ -255,7 +255,7 @@ func (s *Service) Diagnostics(id, kernel string) (DiagView, error) {
 	}
 	var rec diagRecord
 	if err := json.Unmarshal(data, &rec); err != nil {
-		log.Printf("[sources] диагностика источника %q повреждена", id)
+		log.Printf("[sources] диагностика источника %q повреждена", utils.SanitizeLogInput(id))
 		return empty, nil
 	}
 	v := DiagView{

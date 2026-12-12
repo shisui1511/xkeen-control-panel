@@ -14,6 +14,7 @@ import (
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 // Идентификаторы генераторов в реестре слоя.
@@ -180,7 +181,7 @@ func (s *Service) myNodes(cfg MySourceConfig) []keyedNode {
 		seen[e.ID] = true
 		n, serr := s.parseRaw(e.Raw)
 		if serr != nil {
-			log.Printf("[sources] запись %s источника %s пропущена: %s", e.ID, MySourceID, serr.Code)
+			log.Printf("[sources] запись %s источника %s пропущена: %s", utils.SanitizeLogInput(e.ID), MySourceID, utils.SanitizeLogInput(serr.Code))
 			continue
 		}
 		name := e.Name
@@ -226,7 +227,7 @@ func xrayFile(id string, list []CatalogNode) (*configlayer.GeneratedFile, error)
 		ob, err := nodes.XrayOutbound(k.Node, k.XrayTag)
 		if err != nil {
 			// Вердикт OK означает, что пробная эмиссия прошла; сюда не доходим.
-			log.Printf("[sources] узел %s источника %s не записан для Xray", k.XrayTag, id)
+			log.Printf("[sources] узел %s источника %s не записан для Xray", utils.SanitizeLogInput(k.XrayTag), utils.SanitizeLogInput(id))
 			continue
 		}
 		outbounds = append(outbounds, ob)
@@ -256,7 +257,7 @@ func mihomoFile(id string, list []CatalogNode, managed bool) (*configlayer.Gener
 	for _, k := range list {
 		p, err := nodes.ClashProxy(k.Node, k.MihomoName)
 		if err != nil {
-			log.Printf("[sources] узел %s источника %s не записан для Mihomo", k.Ref, id)
+			log.Printf("[sources] узел %s источника %s не записан для Mihomo", utils.SanitizeLogInput(k.Ref), utils.SanitizeLogInput(id))
 			continue
 		}
 		proxies = append(proxies, p)

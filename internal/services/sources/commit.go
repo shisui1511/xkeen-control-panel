@@ -6,6 +6,7 @@ import (
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 // CommitLive — хук фиксации живых данных для Layer.AddLiveCommitter. Конвейер
@@ -157,7 +158,7 @@ func (s *Service) keySet(id string, ref *Ref) map[string]bool {
 	}
 	list, err := s.blobs.get(ref.Hash)
 	if err != nil {
-		log.Printf("[sources] снимок источника %s не прочитан при подсчёте разницы", id)
+		log.Printf("[sources] снимок источника %s не прочитан при подсчёте разницы", utils.SanitizeLogInput(id))
 		return map[string]bool{}
 	}
 	uniq, _ := nodes.Uniq(id, list)
