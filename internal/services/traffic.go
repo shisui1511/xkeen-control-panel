@@ -141,16 +141,12 @@ type mihomoConn struct {
 // ConnDelta — прирост байтов одного соединения Mihomo между снимками /connections:
 // Chains — цепочка исходящих соединения как в снимке, Bytes — upload+download.
 // ConnectionID и Inbound сохраняют личность снимка до источника квоты.
-// Generation и MeasurementIdentity задаёт только зарегистрированное задание;
-// у обычного потока они пустые. Соединения DIRECT и REJECT тоже входят:
-// их отбрасывает получатель.
+// Соединения DIRECT и REJECT тоже входят: их отбрасывает получатель.
 type ConnDelta struct {
-	Chains              []string
-	Bytes               int64
-	ConnectionID        string
-	Inbound             string
-	Generation          string
-	MeasurementIdentity string
+	Chains       []string
+	Bytes        int64
+	ConnectionID string
+	Inbound      string
 }
 
 // MeasurementBinding — приватная личность одного замера: имя подготовленного

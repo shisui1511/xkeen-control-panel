@@ -95,7 +95,7 @@ func (s *LimitsService) ObserveMihomo(deltas []ConnDelta) {
 	var all int64
 	groupBytes := map[string]int64{}
 	for _, d := range deltas {
-		if d.MeasurementIdentity != "" || len(d.Chains) == 0 || d.Bytes <= 0 {
+		if len(d.Chains) == 0 || d.Bytes <= 0 {
 			continue
 		}
 		switch d.Chains[0] {
