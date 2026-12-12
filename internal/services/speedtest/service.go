@@ -642,15 +642,22 @@ func (s *Service) prepareQueue(req Request, profile routerprofile.Profile, setti
 		return Start{BatchID: id, Batch: cloneBatch(batch)}, nil, nil
 	}
 	ctx, cancel := context.WithCancelCause(s.ctx)
-	first := plan.Targets[0]
-	partial := Result{Ref: first.Ref, Kernel: first.Kernel, Fingerprint: first.Fingerprint, Generation: first.Generation, RouterClass: profile.Class, Status: "running"}
-	if first.Direct {
-		partial = directResult(settings.DirectURL, profile.Class)
-		partial.Status = "running"
+	var partial *Result
+	for _, target := range plan.Targets {
+		if !target.Eligible {
+			continue
+		}
+		item := Result{Ref: target.Ref, Kernel: target.Kernel, Fingerprint: target.Fingerprint, Generation: target.Generation, RouterClass: profile.Class, Status: "running"}
+		if target.Direct {
+			item = directResult(settings.DirectURL, profile.Class)
+			item.Status = "running"
+		}
+		partial = &item
+		break
 	}
 	j := &job{
 		url: settings.DirectURL, nodeURL: settings.NodeURL, generation: plan.Generation, class: profile.Class,
-		cancel: cancel, done: make(chan struct{}), targets: plan.Targets, batch: batch, partial: &partial,
+		cancel: cancel, done: make(chan struct{}), targets: plan.Targets, batch: batch, partial: partial,
 		coreEvidence: map[string]RouteEvidence{},
 	}
 	s.active = j
@@ -682,6 +689,10 @@ func (s *Service) runQueue(ctx context.Context, j *job, limits routerprofile.Lim
 			return
 		}
 		target := j.targets[i]
+		if !target.Eligible {
+			s.recordSkip(j, i, target)
+			continue
+		}
 		s.mu.Lock()
 		j.batch.CurrentRef = target.Ref
 		if i < len(j.batch.Rows) {
@@ -695,10 +706,6 @@ func (s *Service) runQueue(ctx context.Context, j *job, limits routerprofile.Lim
 		j.partial = &partial
 		s.mu.Unlock()
 		s.publish()
-		if !target.Eligible {
-			s.recordSkip(j, i, target)
-			continue
-		}
 		if target.Direct {
 			s.measureQueuedDirect(ctx, j, i, limits)
 		} else if s.measureQueuedNode(ctx, j, i, limits, target) {
@@ -946,6 +953,7 @@ func (s *Service) recordRow(j *job, index int, result Result) {
 	}
 	j.baseBytes += result.Bytes
 	j.batch.ActualBytes = j.baseBytes
+	j.batch.CurrentRef = ""
 	j.partial = nil
 	// Пропуски живут в строках пачки целиком. Журнал хранит только состоявшиеся замеры,
 	// иначе длинный список вытеснит готовый прямой результат.

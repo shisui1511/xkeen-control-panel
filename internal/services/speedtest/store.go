@@ -122,7 +122,9 @@ func loadState(dir string) (diskState, error) {
 				}
 			}
 		}
-		state.Results = appendResult(state.Results, result)
+		if result.Ref != "" {
+			state.Results = appendResult(state.Results, result)
+		}
 	}
 	state.Running = nil
 	return state, nil
