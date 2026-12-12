@@ -100,11 +100,6 @@ export function parseRelease(body: string): ParsedRelease {
   return { summary, sections: sections.filter((s) => s.items.length > 0) };
 }
 
-/** Только разделы: см. parseRelease. */
-export function parseReleaseNotes(body: string): NoteSection[] {
-  return parseRelease(body).sections;
-}
-
 /** Делит текст по `обратным кавычкам` на обычные фрагменты и код. */
 export function splitInlineCode(text: string): InlineSegment[] {
   const parts = text.split('`');

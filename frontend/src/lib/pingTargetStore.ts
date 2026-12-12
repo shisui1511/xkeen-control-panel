@@ -20,8 +20,6 @@ export const DEFAULT_PING_TARGET_CONFIG: PingTargetConfig = {
   timeoutMs: 5000
 };
 
-export const ALLOWED_TIMEOUTS = [2000, 5000, 8000, 10000] as const;
-
 const STORAGE_KEY = 'xcp_ping_target_config';
 
 export function isValidUrl(urlStr: string): boolean {

@@ -2,12 +2,6 @@ import { get, writable, type Readable } from 'svelte/store';
 import { mihomoApiReady } from '../stores';
 import { isServiceRestarting } from './serviceGrace';
 
-export interface TrafficDataPoint {
-  up: number;
-  down: number;
-  time: number;
-}
-
 export interface TrafficPeaks {
   peak_hour_up: number;
   peak_hour_down: number;
@@ -298,4 +292,3 @@ export const trafficStream = new TrafficStreamManager();
 // WebSocket трафика отдаёт Mihomo: при активном Xray и в конфликте сокет не открывается.
 // Обратного импорта stores -> trafficStream нет, цикла не возникает.
 trafficStream.bindGate(mihomoApiReady);
-export const trafficSpeedStore = trafficStream.store;

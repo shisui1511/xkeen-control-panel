@@ -514,29 +514,6 @@ export function getMissingCountryFlag(nodeName: string): string {
 }
 
 /**
- * Cleans the node name for display by stripping leading/trailing flag emojis
- * and redundant punctuation, avoiding duplicate flags (e.g. "🇺🇸 🇺🇸 США • Чикаго" -> "США • Чикаго").
- */
-export function cleanNodeDisplayName(nodeName: string): string {
-  let value = String(nodeName || '').trim();
-  if (!value) return '';
-
-  // Strip leading flag emojis (Regional Indicator Symbols) and variations
-  value = value.replace(/^(?:(?:[\u{1F1E6}-\u{1F1FF}]{2})|\uFE0F|\u200D|\s)+/gu, '').trim();
-
-  // Strip trailing flag emojis
-  value = value.replace(/(?:(?:[\u{1F1E6}-\u{1F1FF}]{2})|\uFE0F|\u200D|\s)+$/gu, '').trim();
-
-  // Clean redundant punctuation left at the start or end
-  value = value
-    .replace(/^[-_/:|•\s]+/, '')
-    .replace(/[-_/:|•\s]+$/, '')
-    .trim();
-
-  return value || String(nodeName || '').trim();
-}
-
-/**
  * Backward compatibility: flagMap mapping key to emoji.
  */
 export const flagMap: Record<string, string> = new Proxy(
