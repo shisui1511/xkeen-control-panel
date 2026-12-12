@@ -12,6 +12,7 @@ import (
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 // ErrSourceDisabled — источник выключен: он не обновляется (D-17).
@@ -409,7 +410,7 @@ func (s *Service) markChecked(id string, cfg SubscriptionConfig, now time.Time) 
 		return writeLive(l, cur)
 	})
 	if err != nil {
-		log.Printf("[sources] время проверки источника %q не записано: %v", id, err)
+		log.Printf("[sources] время проверки источника %q не записано: %s", utils.SanitizeLogInput(id), utils.SanitizeLogInput(err.Error()))
 	}
 }
 
@@ -772,7 +773,7 @@ func (s *Service) retryDeferredOne(ctx context.Context, id string) bool {
 	sr, err := s.settle(ctx, id, cfg, cands)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, configlayer.ErrStopped) {
-			log.Printf("[sources] отложенная запись источника %s не выполнена: %v", id, err)
+			log.Printf("[sources] отложенная запись источника %s не выполнена: %s", utils.SanitizeLogInput(id), utils.SanitizeLogInput(err.Error()))
 		}
 		return false
 	}
@@ -801,7 +802,7 @@ func (s *Service) retryDeferredOne(ctx context.Context, id string) bool {
 		return writeLive(l, cur)
 	})
 	if err != nil {
-		log.Printf("[sources] состояние источника %s не записано после отложенной записи: %v", id, err)
+		log.Printf("[sources] состояние источника %s не записано после отложенной записи: %s", utils.SanitizeLogInput(id), utils.SanitizeLogInput(err.Error()))
 	}
 	return true
 }

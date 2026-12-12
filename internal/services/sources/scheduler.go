@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 // Start запускает фоновый цикл обновления подписок. Сервис создаётся один раз в
@@ -86,7 +88,7 @@ func (s *Service) tick(ctx context.Context) {
 		case err == nil, ctx.Err() != nil, errors.Is(err, ErrSourceDisabled), errors.Is(err, ErrSourceNotFound),
 			errors.Is(err, ErrSourceChanged):
 		default:
-			log.Printf("[sources] фоновое обновление источника %s не выполнено: %v", id, err)
+			log.Printf("[sources] фоновое обновление источника %s не выполнено: %s", utils.SanitizeLogInput(id), utils.SanitizeLogInput(err.Error()))
 			s.backOff(id, now)
 		}
 	}

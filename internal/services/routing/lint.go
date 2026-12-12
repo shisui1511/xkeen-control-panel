@@ -280,7 +280,7 @@ func lintCatchAll(r Rule) bool {
 func lintKey(r Rule) string {
 	parts := make([]string, 0, len(r.Conds))
 	for _, c := range r.Conds {
-		vals := make([]string, 0, len(c.Values)+len(c.Lists))
+		var vals []string
 		for _, v := range c.Values {
 			if c.Type == CondIP || c.Type == CondSrcIP {
 				if norm, ok := normIPValue(v); ok {

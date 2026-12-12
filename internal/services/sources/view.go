@@ -13,6 +13,7 @@ import (
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 // maxViewSnapshots — сколько разобранных снимков держит кэш представления.
@@ -224,7 +225,7 @@ func (s *Service) View() (SourcesView, error) {
 			}
 			cfg, err := parseSubscription(raw)
 			if err != nil {
-				log.Printf("[sources] секция источника %s не разобрана", id)
+				log.Printf("[sources] секция источника %s не разобрана", utils.SanitizeLogInput(id))
 				continue
 			}
 			cfg.ID = id
@@ -393,7 +394,7 @@ func (s *Service) subViewOf(id string, cfg SubscriptionConfig, sched schedule, d
 		list, err := s.snapshotNodes(ref.Hash)
 		if err != nil {
 			// Нечитаемый снимок — пустой набор ядра, статус остаётся из живых данных.
-			log.Printf("[sources] снимок источника %s для ядра %s не прочитан", id, kernel)
+			log.Printf("[sources] снимок источника %s для ядра %s не прочитан", utils.SanitizeLogInput(id), utils.SanitizeLogInput(kernel))
 			continue
 		}
 		keyed, _ := nodes.Uniq(id, list)

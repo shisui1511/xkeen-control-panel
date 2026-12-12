@@ -11,6 +11,7 @@ import (
 
 	"github.com/shisui1511/xkeen-control-panel/internal/services"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 // Арбитр выбора ручных групп (SPX-01, D-01, D-04…D-07, D-14): один держатель
@@ -639,7 +640,7 @@ func (a *Arbiter) logSelectErr(gid string, err error) {
 		return
 	}
 	a.lastErr[gid] = err.Error()
-	log.Printf("[routing] арбитр: выбор группы %s не поставлен: %v", gid, err)
+	log.Printf("[routing] арбитр: выбор группы %s не поставлен: %s", utils.SanitizeLogInput(gid), utils.SanitizeLogInput(err.Error()))
 }
 
 // setNote ставит (reason != "") или снимает уведомление routing_schedule:<gid>.
@@ -683,7 +684,7 @@ func (a *Arbiter) putRecord(gid string, rec arbiterRecord) bool {
 		return writeArbiter(live, m)
 	})
 	if err != nil {
-		log.Printf("[routing] арбитр: запись удержания группы %s: %v", gid, err)
+		log.Printf("[routing] арбитр: запись удержания группы %s: %s", utils.SanitizeLogInput(gid), utils.SanitizeLogInput(err.Error()))
 		return false
 	}
 	a.s.d.Layer.PublishProxies(configlayer.ProxiesKindStructure)
@@ -706,7 +707,7 @@ func (a *Arbiter) setStalled(gid string, seen arbiterRecord, v bool) bool {
 		return writeArbiter(live, m)
 	})
 	if err != nil {
-		log.Printf("[routing] арбитр: признак отказа группы %s: %v", gid, err)
+		log.Printf("[routing] арбитр: признак отказа группы %s: %s", utils.SanitizeLogInput(gid), utils.SanitizeLogInput(err.Error()))
 		return false
 	}
 	if changed {
@@ -729,7 +730,7 @@ func (a *Arbiter) dropRecord(gid string, seen arbiterRecord) {
 		return writeArbiter(live, m)
 	})
 	if err != nil {
-		log.Printf("[routing] арбитр: снятие удержания группы %s: %v", gid, err)
+		log.Printf("[routing] арбитр: снятие удержания группы %s: %s", utils.SanitizeLogInput(gid), utils.SanitizeLogInput(err.Error()))
 		return
 	}
 	if changed {
@@ -804,7 +805,7 @@ func (a *Arbiter) beforeUserSelect(gid, member string) (undo func(), err error) 
 			return writeArbiter(live, m)
 		})
 		if err != nil {
-			log.Printf("[routing] арбитр: запись удержания группы %s: %v", gid, err)
+			log.Printf("[routing] арбитр: запись удержания группы %s: %s", utils.SanitizeLogInput(gid), utils.SanitizeLogInput(err.Error()))
 			return false
 		}
 		if changed {

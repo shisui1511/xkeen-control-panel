@@ -342,20 +342,24 @@ async function restorePending(page: Page): Promise<string[]> {
   }
   // файл возвращён, но ядро должно работать: упавший тест мог оставить его остановленным
   const deadline = Date.now() + T.save;
-  let state = 'нет ответа';
+  let state: string;
   for (;;) {
-    const st = await page.request.get('/api/service/status');
-    if (st.ok()) {
-      const d = (
-        (await st.json()) as {
-          data?: { running_kernels?: string[]; kernel_conflict?: boolean };
-        }
-      ).data;
-      const kernels = d?.running_kernels ?? [];
-      state = `ядра [${kernels.join(',')}], конфликт ${d?.kernel_conflict === true}`;
-      if (kernels.length === 1 && kernels[0] === RT.core && d?.kernel_conflict !== true) break;
-    } else {
-      state = `статус http ${st.status()}`;
+    try {
+      const st = await page.request.get('/api/service/status');
+      if (st.ok()) {
+        const d = (
+          (await st.json()) as {
+            data?: { running_kernels?: string[]; kernel_conflict?: boolean };
+          }
+        ).data;
+        const kernels = d?.running_kernels ?? [];
+        state = `ядра [${kernels.join(',')}], конфликт ${d?.kernel_conflict === true}`;
+        if (kernels.length === 1 && kernels[0] === RT.core && d?.kernel_conflict !== true) break;
+      } else {
+        state = `статус http ${st.status()}`;
+      }
+    } catch {
+      state = 'нет ответа';
     }
     if (Date.now() > deadline) {
       failed.push(`ядро ${RT.core} не работает после уборки (${state})`);

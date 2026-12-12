@@ -35,10 +35,6 @@ func (rw *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return hijacker.Hijack()
 }
 
-func sanitizeLogInput(s string) string {
-	return utils.SanitizeLogInput(s)
-}
-
 // slowRequestThreshold marks read requests worth logging even when they succeed.
 const slowRequestThreshold = 3 * time.Second
 
@@ -67,7 +63,7 @@ func Logging(next http.Handler) http.Handler {
 		next.ServeHTTP(wrapped, r)
 		elapsed := time.Since(start)
 		if shouldLogRequest(r.Method, wrapped.statusCode, elapsed) {
-			log.Printf("%s %s %d %s", sanitizeLogInput(r.Method), sanitizeLogInput(path), wrapped.statusCode, elapsed)
+			log.Printf("%s %s %d %s", utils.SanitizeLogInput(r.Method), utils.SanitizeLogInput(path), wrapped.statusCode, elapsed)
 		}
 	})
 }
