@@ -296,9 +296,9 @@ func rtCoresRetakeXrayRun(t *testing.T, e *rtSrc) {
 		t.Fatalf("take log: %d %s", take.Status, take.Code)
 	}
 	x.taken = true
-	e.rtRtApplyOK("взятие секции log Xray")
 
-	// Новый loglevel — первый из набора, не равный текущему.
+	// Новый loglevel — первый из набора, не равный текущему; save работает в
+	// состоянии pending, поэтому взятие и правка применяются одним шагом.
 	sec = rtCoresSection(e.rtCoresView("xray"), "log")
 	form, _ := sec["form"].(map[string]any)
 	if form == nil {
@@ -318,7 +318,7 @@ func rtCoresRetakeXrayRun(t *testing.T, e *rtSrc) {
 	if sv.Status != http.StatusOK {
 		t.Fatalf("save log: %d %s", sv.Status, sv.Code)
 	}
-	e.rtRtApplyOK("правка loglevel секции log Xray")
+	e.rtRtApplyOK("взятие и правка loglevel секции log Xray")
 	if got := x.rtCoresRetakeLogLevel(t); got != next {
 		t.Fatalf("после «Применить» правки loglevel в %s %q, ожидалось %q", x.panel, got, next)
 	}
