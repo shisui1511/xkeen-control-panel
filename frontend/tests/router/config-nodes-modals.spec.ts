@@ -1,10 +1,10 @@
-// e2e-pages: config config/nodes
+// e2e-pages: config config/nodes config/groups config/rules config/setup proxies rules connections
 // router-area: sources
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
-import { CORE_TAG } from './lib/known';
+import { CORE_TAG, FULL_TAG, TIER_FULL_ANNOTATION } from './lib/known';
 import {
   addToDraft,
   api,
@@ -16,6 +16,16 @@ import {
   waitApplyIdle,
   withPanel
 } from './lib/nodes-api';
+import {
+  applyAndWait,
+  draftChanges,
+  myEntryIds,
+  rebuildReleased,
+  restoreRouting,
+  routingInfo,
+  takeAndApply,
+  type RoutingStand
+} from './lib/routing-api';
 
 // Модали вкладки «Узлы» настоящей панели (фаза 145, план 15): правка узла «Моих узлов» по
 // исходному тексту, настройки подписки, диагностика ответа провайдера по ядрам, удаление с
@@ -706,22 +716,6 @@ test('modals: «Сбросить» черновик на вкладке «Узл
   await guard.assertClean();
 });
 
-/** Запускает применение и ждёт его конца: идёт ли применение, видно в снимке слоя. */
-async function applyAndWait(page: Page): Promise<void> {
-  const start = await api(page, 'POST', '/api/configlayer/apply', {});
-  expect(start.status, 'запуск применения').toBe(200);
-  await expect
-    .poll(
-      async () => {
-        const st = await api(page, 'GET', '/api/configlayer/state');
-        const apply = (st.data?.apply ?? {}) as { running?: boolean };
-        return apply.running === false && Number(st.data?.draft_changes ?? -1) === 0;
-      },
-      { timeout: T.save * 3, intervals: [2000] }
-    )
-    .toBe(true);
-}
-
 /** Идентификаторы уведомлений слоя на сервере с заданным префиксом. */
 async function noticeIds(page: Page, prefix: string): Promise<string[]> {
   const st = await api(page, 'GET', '/api/configlayer/state');
@@ -1191,3 +1185,336 @@ for (const theme of ['dark', 'light'] as const) {
     await guard.assertClean();
   });
 }
+
+test(
+  'live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения',
+  {
+    tag: [CORE_TAG, FULL_TAG],
+    annotation: {
+      type: TIER_FULL_ANNOTATION,
+      description:
+        'реальная загрузка: сквозной аудит реальной подписки стенда на активном ядре с проверкой внешнего IP'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 10);
+    const core = RT.core;
+    test.skip(core !== 'xray' && core !== 'mihomo', 'сквозной аудит идёт на ядрах xray и mihomo');
+
+    // адрес настоящей подписки стенда: только в переменной, в вывод не попадает
+    const subUrl = process.env.XCP_RT_SUBSCRIPTION_URL ?? '';
+    test.skip(
+      !/^https?:\/\//.test(subUrl),
+      'адрес подписки стенда не задан (XCP_SUBSCRIPTION_URL в конфиге целей)'
+    );
+
+    const guard = attachConsoleGuard(page);
+    let trackRuntime409 = false;
+    const unexpected409: string[] = [];
+    const onResponse = (res: { url(): string; status(): number }) => {
+      if (!trackRuntime409 || res.status() !== 409) return;
+      try {
+        const pathname = new URL(res.url()).pathname.replace(
+          /\/api\/proxy-providers\/[^/]+/,
+          '/api/proxy-providers/<provider>'
+        );
+        unexpected409.push(pathname);
+      } catch {
+        unexpected409.push('unknown');
+      }
+    };
+    page.on('response', onResponse);
+
+    await startPage(page);
+
+    const beforeSources = new Set((await listSources(page)).map((s) => s.id));
+    const stand: RoutingStand = {
+      groupIds: [],
+      myBefore: await myEntryIds(page),
+      wasManaged: (await routingInfo(page)).desired
+    };
+    const ruleIds: string[] = [];
+    let subId = '';
+
+    try {
+      // a) Источник-подписка: предпросмотр и добавление в черновик
+      const preview = await api(page, 'POST', '/api/configlayer/sources/preview', {
+        text: subUrl,
+        files: []
+      });
+      expect(preview.status, 'предпросмотр подписки стенда').toBe(200);
+      const sub = (
+        (preview.data?.subscriptions ?? []) as {
+          error?: { code?: string };
+          kernels?: Record<string, PreviewKernelInfo>;
+        }[]
+      )[0];
+      const previewCodes = [
+        sub?.error?.code ?? '',
+        ...['xray', 'mihomo'].map((k) => sub?.kernels?.[k]?.error?.code ?? '')
+      ].filter(Boolean);
+      expect(
+        previewCodes.includes('dup_subscription'),
+        'подписка стенда уже есть в слое: стенд не в исходном состоянии'
+      ).toBe(false);
+      const net = previewCodes.find((c) => NETWORK_CODES.includes(c));
+      test.skip(!!net, `провайдер подписки недоступен: ${net}`);
+      expect(
+        previewCodes.length === 0 &&
+          (sub?.kernels?.xray?.count ?? 0) > 0 &&
+          (sub?.kernels?.mihomo?.count ?? 0) > 0,
+        `подписка стенда не отдаёт узлов для обоих ядер: ${previewCodes.join(',') || 'пустой набор'}`
+      ).toBe(true);
+
+      const view = await api(page, 'GET', '/api/configlayer/sources');
+      const add = await api(page, 'POST', '/api/configlayer/sources/add', {
+        revision: Number(view.data?.draft_revision ?? 0),
+        token: preview.data?.token
+      });
+      expect(add.status, 'добавление подписки стенда в черновик').toBe(200);
+      const added = (await listSources(page)).filter((s) => !beforeSources.has(s.id));
+      expect(added.length, 'новый источник один').toBe(1);
+      subId = added[0].id;
+
+      await openNodes(page);
+      await expect(page.getByTestId(`nodes-source-${subId}`)).toBeVisible({ timeout: T.action });
+
+      // b) Ручная группа и правило маршрутизации на неё
+      const savedGroup = await api(page, 'POST', '/api/configlayer/routing/groups/save', {
+        revision: (await routingInfo(page)).revision,
+        group: {
+          id: '',
+          name: 'RT Живой аудит',
+          mode: 'manual',
+          sources: { all: false, ids: [subId] },
+          include: [],
+          exclude: [],
+          regex: false,
+          picks: [],
+          members: [],
+          reserve: ''
+        }
+      });
+      expect(savedGroup.status, 'сохранение группы живого аудита').toBe(200);
+      const groupId = String((savedGroup.data?.group as { id?: string } | undefined)?.id ?? '');
+      expect(groupId, 'идентификатор созданной группы').not.toBe('');
+      stand.groupIds.push(groupId);
+
+      const savedRule = await api(page, 'POST', '/api/configlayer/routing/rules/save', {
+        revision: (await routingInfo(page)).revision,
+        rule: {
+          id: '',
+          enabled: true,
+          origin: '',
+          conds: [{ type: 'domain', values: ['audit.example.invalid'], lists: [] }],
+          target: { kind: 'group', id: groupId },
+          raw: null
+        }
+      });
+      expect(savedRule.status, 'сохранение правила живого аудита').toBe(200);
+      const ruleId = String((savedRule.data?.rule as { id?: string } | undefined)?.id ?? '');
+      expect(ruleId, 'идентификатор созданного правила').not.toBe('');
+      ruleIds.push(ruleId);
+
+      await page.goto('/#/config/groups', { timeout: T.page, waitUntil: 'domcontentloaded' });
+      await expect(page.getByTestId('config-page')).toBeVisible({ timeout: T.page });
+      const groupsTab = page.getByTestId('groups-tab');
+      await expect(groupsTab).toBeVisible({ timeout: T.action });
+      await expect(groupsTab.locator('.skeleton')).toHaveCount(0, { timeout: T.action });
+      await expect(page.getByTestId(`group-card-${groupId}`)).toBeVisible({ timeout: T.action });
+
+      await page.goto('/#/config/rules', { timeout: T.page, waitUntil: 'domcontentloaded' });
+      await expect(page.getByTestId('config-page')).toBeVisible({ timeout: T.page });
+      const rulesTab = page.getByTestId('rules-tab');
+      await expect(rulesTab).toBeVisible({ timeout: T.action });
+      await expect(rulesTab.locator('.skeleton')).toHaveCount(0, { timeout: T.action });
+      await expect(page.getByTestId(`rule-row-${ruleId}`)).toBeVisible({ timeout: T.action });
+
+      // c) Применение и проверка активного ядра без конфликта
+      if (!stand.wasManaged) {
+        await takeAndApply(page);
+      } else {
+        await applyAndWait(page);
+        await rebuildReleased(page);
+      }
+      await expect
+        .poll(
+          async () => {
+            const st = await api(page, 'GET', '/api/service/status');
+            if (st.status !== 200) return false;
+            const running = Array.isArray(st.data?.running_kernels)
+              ? (st.data?.running_kernels as unknown[]).map(String)
+              : [];
+            return running.includes(core) && st.data?.kernel_conflict === false;
+          },
+          {
+            message: `активное ядро ${core} запущено без конфликта`,
+            timeout: T.save,
+            intervals: [1000]
+          }
+        )
+        .toBe(true);
+
+      // d) Выбор поддерживаемого узла на странице «Прокси» без создания черновика
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto('/#/proxies', { timeout: T.page, waitUntil: 'domcontentloaded' });
+      await expect(page.getByTestId('proxies-layer-page')).toBeVisible({ timeout: T.page });
+      const groupCard = page.getByTestId(`proxy-group-${groupId}`);
+      await expect(groupCard, `proxy-group-${groupId}`).toBeVisible({ timeout: T.page });
+      const cardToggle = groupCard.locator('.pc-toggle').first();
+      if ((await cardToggle.getAttribute('aria-expanded')) !== 'true') {
+        await groupCard.locator('.pc-name').first().click();
+      }
+      await expect(cardToggle).toHaveAttribute('aria-expanded', 'true', { timeout: T.action });
+
+      const tileBase = `[data-testid^="proxy-node-${groupId}-"]:not(.disabled):not([aria-disabled="true"])`;
+      const clickableTiles = groupCard.locator(tileBase);
+      await expect
+        .poll(async () => clickableTiles.count(), {
+          message: 'поддерживаемые кликабельные плитки узлов в созданной группе',
+          timeout: T.save,
+          intervals: [500]
+        })
+        .toBeGreaterThanOrEqual(1);
+
+      const tileCount = await clickableTiles.count();
+      if (tileCount >= 2) {
+        const inactive = groupCard.locator(`${tileBase}:not([aria-pressed="true"])`).first();
+        await expect(inactive).toBeVisible({ timeout: T.action });
+        const targetTestId = await inactive.getAttribute('data-testid');
+        expect(targetTestId, 'testId неактивной плитки узла').toBeTruthy();
+        const targetTile = groupCard.getByTestId(targetTestId!);
+        await targetTile.click();
+        await expect(targetTile, 'переключение плитки узла').toHaveAttribute(
+          'aria-pressed',
+          'true',
+          { timeout: T.save }
+        );
+        await expect(page.locator('.toast--error')).toHaveCount(0);
+      } else {
+        const single = clickableTiles.first();
+        const singleTestId = await single.getAttribute('data-testid');
+        expect(singleTestId, 'testId единственной плитки узла').toBeTruthy();
+        const targetTile = groupCard.getByTestId(singleTestId!);
+        if ((await targetTile.getAttribute('aria-pressed')) !== 'true') {
+          await targetTile.click();
+          await expect(targetTile, 'активация единственной плитки узла').toHaveAttribute(
+            'aria-pressed',
+            'true',
+            { timeout: T.save }
+          );
+          await expect(page.locator('.toast--error')).toHaveCount(0);
+        } else {
+          await expect(targetTile).toHaveAttribute('aria-pressed', 'true');
+        }
+      }
+      expect(await draftChanges(page), 'выбор узла не создаёт изменений черновика').toBe(0);
+
+      // e) Ветка Xray (AUD-01): внешний IP и шаг 7 мастера
+      if (core === 'xray') {
+        const ipRes = await page.request.get('/api/network/ip');
+        expect(ipRes.status(), 'GET /api/network/ip').toBe(200);
+        const ipBody = (await ipRes.json()) as { success?: boolean };
+        expect(ipBody.success, 'GET /api/network/ip success').toBe(true);
+
+        await page.goto('/#/config/setup', { timeout: T.page, waitUntil: 'domcontentloaded' });
+        await expect(page.getByTestId('config-setup')).toBeVisible({ timeout: T.page });
+        const step7Toggle = page.getByTestId('setup-step-7-toggle');
+        await expect(step7Toggle).toBeVisible({ timeout: T.action });
+        if ((await step7Toggle.getAttribute('aria-expanded')) !== 'true') {
+          await step7Toggle.click();
+        }
+        await expect(step7Toggle).toHaveAttribute('aria-expanded', 'true', { timeout: T.action });
+
+        const ipResult = page.getByTestId('setup-ip-result');
+        const ipSettled = /^(proxied|direct_ok|direct_warn|failed)$/;
+        await expect(ipResult, 'setup-ip-result завершён').toHaveAttribute(
+          'data-state',
+          ipSettled,
+          { timeout: T.save }
+        );
+        const ipCheckBtn = page.getByTestId('setup-ip-check');
+        if ((await ipCheckBtn.isVisible()) && (await ipCheckBtn.isEnabled())) {
+          await ipCheckBtn.click();
+          await expect(ipCheckBtn).toBeEnabled({ timeout: T.save });
+          await expect(ipResult, 'setup-ip-result после повторной проверки').toHaveAttribute(
+            'data-state',
+            ipSettled,
+            { timeout: T.save }
+          );
+        }
+      }
+
+      // f) Ветка Mihomo (AUD-02 / MIHO-02): API и рантайм-страницы без 409/5xx/no_socket
+      if (core === 'mihomo') {
+        await expect
+          .poll(
+            async () => {
+              const cap = await api(page, 'GET', '/api/capabilities');
+              if (cap.status !== 200) return false;
+              const mihomo = (cap.data?.mihomo ?? {}) as {
+                api_reachable?: boolean;
+                no_socket?: boolean;
+              };
+              return mihomo.api_reachable === true && mihomo.no_socket !== true;
+            },
+            {
+              message: 'capabilities: Mihomo API доступен и сокет активен',
+              timeout: T.save,
+              intervals: [1000]
+            }
+          )
+          .toBe(true);
+
+        trackRuntime409 = true;
+
+        await page.goto('/#/proxies', { timeout: T.page, waitUntil: 'domcontentloaded' });
+        await expect(page.getByTestId('proxies-layer-page')).toBeVisible({ timeout: T.page });
+        await expect(page.getByTestId(`proxy-group-${groupId}`)).toBeVisible({ timeout: T.page });
+        await expect(page.getByTestId('mihomo-no-socket')).toHaveCount(0);
+
+        await page.goto('/#/rules', { timeout: T.page, waitUntil: 'domcontentloaded' });
+        await expect(page.getByTestId('tab-diagnostic')).toBeVisible({ timeout: T.page });
+        await expect(page.getByTestId('tab-diagnostic')).toBeEnabled({ timeout: T.action });
+        await expect(page.getByTestId('tab-all_rules')).toBeEnabled({ timeout: T.action });
+        await expect(page.getByTestId('rules-offline-badge')).toHaveCount(0);
+
+        await page.goto('/#/connections', { timeout: T.page, waitUntil: 'domcontentloaded' });
+        await expect(page.locator('.main-content .status-indicator.connected').first()).toBeVisible(
+          {
+            timeout: T.page
+          }
+        );
+        await expect(page.getByTestId('mihomo-no-socket')).toHaveCount(0);
+
+        trackRuntime409 = false;
+        expect(
+          unexpected409,
+          'отсутствуют ответы HTTP 409 при обходе страниц рантайма Mihomo'
+        ).toEqual([]);
+      }
+    } finally {
+      trackRuntime409 = false;
+      page.off('response', onResponse);
+      for (const id of ruleIds) {
+        await api(page, 'POST', '/api/configlayer/routing/rules/delete', {
+          revision: (await routingInfo(page)).revision,
+          id
+        });
+      }
+      await restoreRouting(page, stand);
+      if (subId) {
+        const view = await api(page, 'GET', '/api/configlayer/sources');
+        await api(page, 'POST', '/api/configlayer/sources/delete', {
+          revision: Number(view.data?.draft_revision ?? 0),
+          id: subId
+        });
+        if ((await draftChanges(page)) > 0) await applyAndWait(page);
+      }
+      await waitApplyIdle(page, 'после уборки живого аудита');
+      await resetDraft(page);
+    }
+
+    await guard.assertClean();
+  }
+);
