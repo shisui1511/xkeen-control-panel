@@ -4,7 +4,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
 import { assertDnsReadyOrSkip, enterDnsFamily, type DnsFamilyHandle } from './lib/families';
-import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
+import { ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 import { api, installedKernels, withPanel, type Installed } from './lib/nodes-api';
 
 // Стык со старым перенаправлением DNS XKeen (фаза 148, D-33…D-35). Старого переключателя
@@ -227,7 +227,14 @@ async function expectLegacyNotes(card: Locator, v: DnsBrief): Promise<void> {
 
 test(
   'dns-legacy: строки стыка следуют настоящему proxy_dns',
-  { tag: CORE_TAG },
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'строки стыка proxy_dns в карточке перехвата не зависят от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+    }
+  },
   async ({ page }) => {
     const guard = attachConsoleGuard(page);
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -250,11 +257,18 @@ test(
 test(
   'dns-legacy: включение перехвата выключает proxy_dns без предупреждения',
   {
-    tag: CORE_TAG,
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'включение перехвата DNS при proxy_dns on с перезапуском ядра'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'включение перехвата DNS при proxy_dns on с перезапуском ядра'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'отключение proxy_dns прошивки при включении перехвата DNS одинаково для обоих ядер; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 12);

@@ -7,13 +7,7 @@ import { promisify } from 'node:util';
 import { test, expect, type Locator, type Page, type Request } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
-import {
-  CORE_TAG,
-  FULL_TAG,
-  ONE_CORE_ANNOTATION,
-  ONE_CORE_TAG,
-  TIER_FULL_ANNOTATION
-} from './lib/known';
+import { FULL_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, TIER_FULL_ANNOTATION } from './lib/known';
 import { api, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
 
 // Вкладка «Файлы» раздела «Конфигурация» на настоящей панели (фаза 149, CFG-03): встроенный
@@ -203,7 +197,7 @@ test(
     annotation: {
       type: ONE_CORE_ANNOTATION,
       description:
-        'открытие вкладки файлов и просмотр содержимого не зависят от активного ядра; covered-by: config-files applies vp:1280'
+        'открытие вкладки файлов и просмотр содержимого не зависят от активного ядра; covered-by: editor-mobile sheet-close vp:390'
     }
   },
   async ({ page }) => {
@@ -236,7 +230,7 @@ test(
     annotation: {
       type: ONE_CORE_ANNOTATION,
       description:
-        'индикация владельцев файлов конфигурации не зависит от активного ядра; covered-by: config-files applies vp:1280'
+        'индикация владельцев файлов конфигурации не зависит от активного ядра; covered-by: editor-mobile sheet-close vp:390'
     }
   },
   async ({ page }) => {
@@ -292,7 +286,7 @@ test(
     annotation: {
       type: ONE_CORE_ANNOTATION,
       description:
-        'мобильный список файлов на 390 px не зависит от активного ядра; covered-by: config-files applies vp:1280'
+        'мобильный список файлов на 390 px не зависит от активного ядра; covered-by: editor-mobile sheet-close vp:390'
     }
   },
   async ({ page }) => {
@@ -432,7 +426,7 @@ test(
     annotation: {
       type: ONE_CORE_ANNOTATION,
       description:
-        'баннеры владения файлов конфигурации не зависят от активного ядра; covered-by: config-files applies vp:1280'
+        'баннеры владения файлов конфигурации не зависят от активного ядра; covered-by: editor-mobile sheet-close vp:390'
     }
   },
   async ({ page }) => {
@@ -851,11 +845,18 @@ function diffLine(text: string): string {
 test(
   'config-files applies vp:1280',
   {
-    tag: [FULL_TAG, CORE_TAG],
-    annotation: {
-      type: TIER_FULL_ANNOTATION,
-      description: 'внесение сбоя: ошибка и задержка чтения копии на диске'
-    }
+    tag: [FULL_TAG, ONE_CORE_TAG],
+    annotation: [
+      {
+        type: TIER_FULL_ANNOTATION,
+        description: 'внесение сбоя: ошибка и задержка чтения копии на диске'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'история применений и откат копии во вкладке файлов не зависят от активного ядра; covered-by: editor-mobile sheet-close vp:390'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 12);

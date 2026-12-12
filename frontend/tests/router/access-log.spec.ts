@@ -220,63 +220,74 @@ test.afterAll(async ({ browser }: { browser: Browser }) => {
 
 // --- Чужая секция и черновик ----------------------------------------------------------------
 
-test('access-log: чужая секция и черновик', { tag: CORE_TAG }, async ({ page }) => {
-  test.setTimeout(T.save * 8);
-  test.skip(!before.installed, 'Xray не установлен');
-  test.skip(before.owner === 'panel', 'секция «Лог» уже у панели');
-  test.skip(before.blocked !== '', 'секция «Лог» не берётся');
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  await resetDraft(page);
+test(
+  'access-log: чужая секция и черновик',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'блокировка взятия чужой секции лога при черновике не зависит от активного ядра; covered-by: access-log: включение и выключение на секции панели'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 8);
+    test.skip(!before.installed, 'Xray не установлен');
+    test.skip(before.owner === 'panel', 'секция «Лог» уже у панели');
+    test.skip(before.blocked !== '', 'секция «Лог» не берётся');
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    await resetDraft(page);
 
-  // открытый черновик: другая секция взята желанием и не применена
-  const policy = await api(page, 'POST', '/api/configlayer/cores/take', {
-    revision: (await layerProbe(page)).revision,
-    kernel: 'xray',
-    sections: ['policy'],
-    ack_comments: true
-  });
-  test.skip(policy.status !== 200, 'секция «Политики» не берётся: черновик не открыть');
-  expect((await layerProbe(page)).changes, 'черновик открыт').toBeGreaterThan(0);
+    // открытый черновик: другая секция взята желанием и не применена
+    const policy = await api(page, 'POST', '/api/configlayer/cores/take', {
+      revision: (await layerProbe(page)).revision,
+      kernel: 'xray',
+      sections: ['policy'],
+      ack_comments: true
+    });
+    test.skip(policy.status !== 200, 'секция «Политики» не берётся: черновик не открыть');
+    expect((await layerProbe(page)).changes, 'черновик открыт').toBeGreaterThan(0);
 
-  await openDevices(page);
-  const enableBtn = page.getByTestId('xlog-enable');
-  const wantEnable = await enableBtn.isVisible();
-  const trigger = wantEnable ? enableBtn : page.getByTestId('xlog-disable');
-  await expect(page.getByTestId('xlog-owner')).toBeVisible();
-  await trigger.click();
+    await openDevices(page);
+    const enableBtn = page.getByTestId('xlog-enable');
+    const wantEnable = await enableBtn.isVisible();
+    const trigger = wantEnable ? enableBtn : page.getByTestId('xlog-disable');
+    await expect(page.getByTestId('xlog-owner')).toBeVisible();
+    await trigger.click();
 
-  const modal = page.getByTestId('xlog-take-modal');
-  await expect(modal).toBeVisible({ timeout: T.action });
-  await expect(modal.getByTestId('xlog-draft-block')).toBeVisible({ timeout: T.action });
-  await expect(modal.getByTestId('take-section-confirm')).toBeDisabled();
-  await modal.getByTestId('take-section-cancel').click();
-  await expect(modal).toHaveCount(0, { timeout: T.action });
+    const modal = page.getByTestId('xlog-take-modal');
+    await expect(modal).toBeVisible({ timeout: T.action });
+    await expect(modal.getByTestId('xlog-draft-block')).toBeVisible({ timeout: T.action });
+    await expect(modal.getByTestId('take-section-confirm')).toBeDisabled();
+    await modal.getByTestId('take-section-cancel').click();
+    await expect(modal).toHaveCount(0, { timeout: T.action });
 
-  // черновик сброшен: диалог показывает файлы, взятие и включение идут одним шагом
-  await resetDraft(page);
-  await openDevices(page);
-  await page.getByTestId(wantEnable ? 'xlog-enable' : 'xlog-disable').click();
-  await expect(modal).toBeVisible({ timeout: T.action });
-  await expect(modal.getByTestId('take-section-loading')).toHaveCount(0, { timeout: T.action });
-  await expect(modal.getByTestId('xlog-draft-block')).toHaveCount(0);
-  await expect(
-    modal.getByTestId('take-section-files').or(modal.getByTestId('take-section-nofile'))
-  ).toBeVisible({ timeout: T.action });
-  const ack = modal.getByTestId('take-section-comments-ack');
-  if (await ack.isVisible()) await ack.check();
-  await modal.getByTestId('take-section-confirm').click();
-  await expect(modal).toHaveCount(0, { timeout: T.save * 2 });
-  await expect(
-    page.locator('.toast').filter({ hasText: wantEnable ? RE_TOAST_ON : RE_TOAST_OFF })
-  ).toBeVisible({ timeout: T.save });
-  await expect(page.getByTestId('xlog-owner')).toHaveText(/^(Панель|Panel)$/, {
-    timeout: T.action
-  });
+    // черновик сброшен: диалог показывает файлы, взятие и включение идут одним шагом
+    await resetDraft(page);
+    await openDevices(page);
+    await page.getByTestId(wantEnable ? 'xlog-enable' : 'xlog-disable').click();
+    await expect(modal).toBeVisible({ timeout: T.action });
+    await expect(modal.getByTestId('take-section-loading')).toHaveCount(0, { timeout: T.action });
+    await expect(modal.getByTestId('xlog-draft-block')).toHaveCount(0);
+    await expect(
+      modal.getByTestId('take-section-files').or(modal.getByTestId('take-section-nofile'))
+    ).toBeVisible({ timeout: T.action });
+    const ack = modal.getByTestId('take-section-comments-ack');
+    if (await ack.isVisible()) await ack.check();
+    await modal.getByTestId('take-section-confirm').click();
+    await expect(modal).toHaveCount(0, { timeout: T.save * 2 });
+    await expect(
+      page.locator('.toast').filter({ hasText: wantEnable ? RE_TOAST_ON : RE_TOAST_OFF })
+    ).toBeVisible({ timeout: T.save });
+    await expect(page.getByTestId('xlog-owner')).toHaveText(/^(Панель|Panel)$/, {
+      timeout: T.action
+    });
 
-  await guard.assertClean();
-});
+    await guard.assertClean();
+  }
+);
 
 // --- Секция у панели -------------------------------------------------------------------------
 
@@ -349,11 +360,18 @@ test(
 test(
   'access-log: путь вне разрешённых',
   {
-    tag: CORE_TAG,
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'серия действий через интерфейс с «Применить» и перезапуском Xray'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'серия действий через интерфейс с «Применить» и перезапуском Xray'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'проверка предупреждения о пути лога вне разрешённых каталогов не зависит от активного ядра; covered-by: access-log: включение и выключение на секции панели'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 12);
