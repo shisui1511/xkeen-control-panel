@@ -609,7 +609,7 @@
   }
 
   .updated-time {
-    color: var(--fg-faint);
+    color: var(--fg-secondary);
   }
 
   .provider-actions {

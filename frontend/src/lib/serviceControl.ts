@@ -65,7 +65,7 @@ const SWITCH_OUTCOMES: ReadonlySet<string> = new Set([
  * После исхода `switched` оно снимается (см. API_WARMUP_GRACE_MS), иначе конфликт,
  * возникший сразу после переключения, был бы скрыт до 20 с.
  */
-const SWITCH_GRACE_MS = 20000;
+const SWITCH_GRACE_MS = 45000;
 
 /**
  * Окно прогрева API Mihomo после `switched`: процесс подтверждён по PID, осталось
@@ -201,6 +201,9 @@ export async function serviceAction(action: 'start' | 'stop' | 'restart'): Promi
  */
 export async function switchKernel(kernel: KernelName): Promise<SwitchResult> {
   activateRestartGrace(SWITCH_GRACE_MS);
+  // Уходим с Mihomo: закрываем гейт потока трафика сразу до остановки процесса,
+  // чтобы при переключении дольше окна перезапуска не получать 409 по /api/traffic/ws.
+  if (kernel !== 'mihomo') mihomoApiState.set('down');
   try {
     const data = await apiFetchJSON<Partial<SwitchResult> | null>(
       `/api/service/control?action=switch_kernel&kernel=${encodeURIComponent(kernel)}`,
@@ -208,11 +211,15 @@ export async function switchKernel(kernel: KernelName): Promise<SwitchResult> {
     );
     const outcome = typeof data?.outcome === 'string' ? data.outcome : '';
     if (!data || !SWITCH_OUTCOMES.has(outcome)) throw new Error('Invalid switch response');
+    // Mihomo остановлен переключением: гейт опросов и потока трафика остаётся закрытым,
+    // а при ином исходе (old_still_running / new_not_started) перечитываем фактический статус.
+    if (outcome === 'switched' && kernel !== 'mihomo') {
+      mihomoApiState.set('down');
+    } else if (outcome !== 'switched') {
+      void fetchCapabilities();
+    }
     clearRestartGrace();
     if (outcome === 'switched' && kernel === 'mihomo') activateRestartGrace(API_WARMUP_GRACE_MS);
-    // Mihomo остановлен переключением: гейт опросов и потока трафика закрывается сразу, не ждёт
-    // очередного ответа capabilities — иначе переподключение потока получило бы отказ 409
-    if (outcome === 'switched' && kernel !== 'mihomo') mihomoApiState.set('down');
     return {
       outcome: outcome as SwitchOutcome,
       old: typeof data.old === 'string' ? data.old : 'none',
@@ -223,7 +230,10 @@ export async function switchKernel(kernel: KernelName): Promise<SwitchResult> {
       check: typeof data.check === 'string' ? data.check : ''
     };
   } catch (e) {
-    if (!isOpInProgress(e)) clearRestartGrace();
+    if (!isOpInProgress(e)) {
+      clearRestartGrace();
+      if (kernel !== 'mihomo') void fetchCapabilities();
+    }
     throw e;
   }
 }

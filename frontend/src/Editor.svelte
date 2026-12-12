@@ -1880,6 +1880,10 @@
     background: var(--cm-bg);
   }
 
+  .editor-cm-host :global(.cm-content) {
+    min-height: 100%;
+  }
+
   .editor-empty-card {
     flex: 1;
     min-width: 0;
