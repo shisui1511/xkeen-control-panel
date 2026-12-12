@@ -470,6 +470,17 @@ function foreignStageTitle(stage) {
   return stage === 'go' ? 'go' : 'части state Playwright';
 }
 
+function coverageTitle(p) {
+  const parts = [];
+  if (p.cores?.length) parts.push(`ядра: ${p.cores.join(' ')}`);
+  if (p.go === 'none') parts.push('go: none');
+  else if (p.go) parts.push(`go: ${p.go.pkgs}`);
+  if (p.specs === 'none') parts.push('specs: none');
+  else if (Array.isArray(p.specs) && p.specs.length) parts.push(`specs: ${p.specs.length}`);
+  if (p.grep) parts.push(`grep: ${p.grep}`);
+  return parts.length ? `coverage (${parts.join(', ')})` : 'coverage';
+}
+
 // Название прохода-прогона для плана и журнала: «smoke (релиз <тег>)», «changed по файлам …».
 function suiteTitle(p, release) {
   if (p.suite === 'smoke') return `smoke (релиз ${release})`;
@@ -478,6 +489,7 @@ function suiteTitle(p, release) {
     return `delta (релиз ${release}${p.dryRun ? ', dry_run' : ''})`;
   }
   if (p.suite === 'rerun') return `rerun по отчёту прохода ${p.from}`;
+  if (p.suite === 'coverage') return coverageTitle(p);
   if (p.suite === 'bisect') {
     const b = p.bisect;
     return `bisect ${b.test} на ${b.core}: ${b.from}..${b.to} (${b.mode})`;
@@ -533,13 +545,70 @@ function loadBisect(p, where, root) {
   return { test: t, core: p.core, from: p.from, to, mode, spec, grep };
 }
 
-const SUITE_KINDS = ['full', 'changed', 'smoke', 'session', 'harness', 'rerun', 'delta', 'bisect'];
+const SUITE_KINDS = [
+  'full',
+  'coverage',
+  'changed',
+  'smoke',
+  'session',
+  'harness',
+  'rerun',
+  'delta',
+  'bisect'
+];
+
+function parseCoverageNarrow(p, where, root) {
+  const cores = parsePassCores(p, where);
+  const go = p.go === 'none' ? 'none' : parsePassGo(p, where);
+  const specs = p.specs === 'none' ? 'none' : parsePassSpecs(p, where, root, null, null);
+  const grep = p.grep === undefined ? '' : String(p.grep);
+  if (/[\n\r]/.test(grep)) die(`${where}.grep: одна строка`);
+  const narrow = Boolean(
+    (cores && cores.length) ||
+      go ||
+      specs === 'none' ||
+      (Array.isArray(specs) && specs.length) ||
+      grep
+  );
+  return { cores, go, specs, grep, narrow };
+}
+
+function coverageSuiteEnv(p) {
+  if (p.suite !== 'coverage') return {};
+  const hasSpecs = Array.isArray(p.specs) && p.specs.length > 0;
+  const hasGo = Boolean(p.go && p.go !== 'none');
+  const goPkgs =
+    p.go === 'none' || (!p.go && (hasSpecs || Boolean(p.grep)))
+      ? 'none'
+      : hasGo
+        ? p.go.pkgs || undefined
+        : undefined;
+  const specsVal =
+    p.specs === 'none' || (hasGo && !hasSpecs && !p.grep)
+      ? 'none'
+      : hasSpecs
+        ? p.specs.join(' ')
+        : undefined;
+  return {
+    RT_CORES: p.cores?.length ? p.cores.join(' ') : undefined,
+    RT_GO_PKGS: goPkgs,
+    RT_GO_RUN: hasGo && p.go.run ? p.go.run : undefined,
+    RT_SPECS: specsVal,
+    RT_PW_GREP: p.grep || undefined,
+    RT_SMOKE_WINDOW: p.narrow ? '30' : undefined
+  };
+}
 
 function loadSuitePass(p, where, earlier, ctx) {
   if (!SUITE_KINDS.includes(p.suite)) {
-    die(`${where}.suite: full, changed, smoke, session, harness, rerun, delta или bisect`);
+    die(`${where}.suite: full, coverage, changed, smoke, session, harness, rerun, delta или bisect`);
   }
-  if (p.go || p.specs !== undefined || (p.grep !== undefined && p.suite !== 'bisect') || p.product) {
+  const allowCov = p.suite === 'coverage';
+  if (
+    (!allowCov && (p.go || p.specs !== undefined)) ||
+    (p.grep !== undefined && p.suite !== 'bisect' && !allowCov) ||
+    p.product
+  ) {
     die(`${where}: проход-прогон не сочетается с go/specs/product`);
   }
   if (p.version !== undefined) die(`${where}.version: только у прохода go/specs`);
@@ -649,6 +718,9 @@ function loadSuitePass(p, where, earlier, ctx) {
     }
     same = e.same_failures_as;
   }
+  const cov = allowCov
+    ? parseCoverageNarrow(p, where, ctx.root)
+    : { cores: null, go: null, specs: [], grep: '', narrow: false };
   return {
     name: p.name,
     suite: p.suite,
@@ -662,9 +734,11 @@ function loadSuitePass(p, where, earlier, ctx) {
     foreign,
     version: null,
     product: null,
-    go: null,
-    specs: [],
-    grep: '',
+    cores: cov.cores,
+    go: cov.go,
+    specs: cov.specs,
+    grep: cov.grep,
+    narrow: cov.narrow,
     expect: { exit: e.exit ?? 0, summary, same, maxMinutes: e.max_minutes ?? null }
   };
 }
@@ -804,8 +878,8 @@ function loadPasses(spec, root, file, nested) {
     if (p.suite === undefined && p.interrupt !== undefined) {
       die(`${where}.interrupt: только у прохода-прогона`);
     }
-    if (p.suite !== undefined && p.cores !== undefined) {
-      die(`${where}.cores: только у прохода go/specs`);
+    if (p.suite !== undefined && p.cores !== undefined && p.suite !== 'coverage') {
+      die(`${where}.cores: только у прохода go/specs и suite coverage`);
     }
     if (p.suite !== undefined) {
       const sp = loadSuitePass(p, where, suites, {
@@ -1317,6 +1391,9 @@ function planSession(spec, specFile, root) {
     if (p.suite) {
       // прогон набора и вложенная сессия — max_minutes прохода или 15 мин
       if (HEAVY_SUITES.has(p.suite)) heavyKinds.push(`${p.name}: ${p.suite}`);
+      else if (p.suite === 'coverage' && !p.narrow) {
+        heavyKinds.push(`${p.name}: coverage (без сужения)`);
+      }
       seconds += (p.expect.maxMinutes ?? EST.suiteMinutes) * 60;
       // вложенный прогон ставит сборку HEAD сам и оставляет активным ядро, найденное в начале
       const irq = p.interrupt
@@ -1340,9 +1417,9 @@ function planSession(spec, specFile, root) {
           `   max_minutes: прогон прохода ${p.name} — не дольше ${p.expect.maxMinutes} мин`
         );
       }
-      // смоук релиза оставляет на стенде сборку релиза, а не HEAD; вложенная сессия
-      // возвращает стенд сама (сборка HEAD и её исходное ядро)
-      deployed = p.suite === 'smoke' || p.suite === 'delta' ? null : 'HEAD';
+      // смоук релиза, добор и coverage оставляют на стенде не обычную сборку HEAD (релиз или -cover)
+      deployed =
+        p.suite === 'smoke' || p.suite === 'delta' || p.suite === 'coverage' ? null : 'HEAD';
       if (p.foreign) {
         // деплой подмены посреди прогона и деплой HEAD после прохода
         seconds += EST.foreign;
@@ -2996,7 +3073,8 @@ class Session {
       MODE: bs?.mode,
       GREP: bs?.grep || undefined,
       DRY_RUN: p.suite === 'delta' ? (p.dryRun ? '1' : '0') : undefined,
-      BASE_REPORT: undefined
+      BASE_REPORT: undefined,
+      ...coverageSuiteEnv(p)
     };
     const args = [path.join(SCRIPT_DIR, 'run.sh')];
     if (p.suite !== 'full') args.push(p.suite);
@@ -3058,8 +3136,11 @@ class Session {
       // deploy.rc отчёта from перезаписан деплоем перепрогона (сборка HEAD)
       if (rerunTouched) this.deployed = deployOk ? 'HEAD' : null;
     } else {
-      // (после смоука релиза и добора на стенде артефакт релиза — признак тоже сбрасывается)
-      this.deployed = p.suite !== 'smoke' && p.suite !== 'delta' && deployOk ? 'HEAD' : null;
+      // (после смоука релиза, добора и coverage на стенде не обычная сборка HEAD — признак сбрасывается)
+      this.deployed =
+        p.suite !== 'smoke' && p.suite !== 'delta' && p.suite !== 'coverage' && deployOk
+          ? 'HEAD'
+          : null;
     }
     // ожидаемая версия следующих этапов — то, что поставил вложенный прогон (файл version его
     // отчёта); прогон без деплоя оставляет прежнюю, неудачный деплой — неизвестную
