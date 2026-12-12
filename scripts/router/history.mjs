@@ -120,6 +120,7 @@ const STAGE_RE = /^\d{2}-[A-Za-z0-9._-]+$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
 const SUITES = new Set([
   'full',
+  'coverage',
   'changed',
   'smoke',
   'session',
@@ -238,7 +239,7 @@ function readIdx(idx) {
 }
 
 export function listReports(dir) {
-  let names = [];
+  let names;
   try {
     names = readdirSync(dir);
   } catch {
@@ -247,14 +248,23 @@ export function listReports(dir) {
   return names.filter((n) => REPORT_RE.test(n) && isDir(path.join(dir, n))).sort();
 }
 
+function detectSuite(dir, md, meta) {
+  let suite = (md.match(/^- Набор: (\S+)/m) || [])[1];
+  if (!suite) suite = (meta.match(/^suite=(\S+)\s*$/m) || [])[1];
+  if (!suite) {
+    const first = readText(path.join(dir, 'progress.tsv')).split('\n', 1)[0] || '';
+    suite = (first.match(/^\d+\trun\t(\S+)/) || [])[1];
+  }
+  return suite && SUITES.has(suite) ? suite : '-';
+}
+
 // sha, набор и релиз отчёта (каталога прогона или этапа)
 function reportInfo(dir) {
   const meta = readText(path.join(dir, 'meta'));
   const md = readText(path.join(dir, 'report.md'));
   let sha = (meta.match(/^sha=([0-9a-f]{40})\s*$/m) || [])[1];
   if (!sha) sha = (md.match(/^- SHA: ([0-9a-f]{40})\b/m) || [])[1];
-  let suite = (md.match(/^- Набор: (\S+)/m) || [])[1] || '-';
-  if (!SUITES.has(suite)) suite = '-';
+  let suite = detectSuite(dir, md, meta);
   let release = (md.match(/^- Релиз: (\S+)/m) || [])[1] || '-';
   if (!/^[A-Za-z0-9._+-]+$/.test(release)) release = '-';
   if (suite === 'full') {
@@ -269,7 +279,7 @@ function reportInfo(dir) {
 }
 
 function targetsOf(dir, results = 'results.tsv') {
-  let names = [];
+  let names;
   try {
     names = readdirSync(dir);
   } catch {
@@ -458,6 +468,7 @@ export function appendReport(reportDir) {
   }
   units.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const top = reportInfo(dir);
+  if (top.suite === 'coverage') return 0;
   let added = 0;
   for (const u of units) {
     if (done.has(u.name)) continue;
@@ -469,6 +480,7 @@ export function appendReport(reportDir) {
     } else {
       info = u.session ? reportInfo(u.dir) : { ...top };
     }
+    if (info.suite === 'coverage') continue;
     if (!info.sha) info.sha = top.sha;
     if (u.session) info.suite = 'session';
     if (!info.sha) {
@@ -510,28 +522,37 @@ function inWindow(row, days, now = Date.now()) {
   return Number.isFinite(t) && now - t <= days * 86400 * 1000;
 }
 
+function matchesDurationRow(r, opts) {
+  const { suite, days, core, noSkip } = opts;
+  if (r.seconds === null || r.seconds === undefined) return false;
+  if (suite && r.suite !== suite) return false;
+  if (!suite && r.suite === 'coverage') return false;
+  if (core && r.core !== core) return false;
+  if (noSkip && r.status === 'SKIP') return false;
+  return inWindow(r, days);
+}
+
+function durationSecs(items, last) {
+  if (!last) return items;
+  return items
+    .sort((a, b) => a.t - b.t)
+    .slice(-last)
+    .map((x) => x.sec);
+}
+
 export function durations(rows, opts = {}) {
-  const { suite, days, core, last, noSkip } = opts;
+  const { last } = opts;
   const acc = new Map();
   for (const r of rows) {
-    if (r.seconds === null || r.seconds === undefined) continue;
-    if (suite && r.suite !== suite) continue;
-    if (core && r.core !== core) continue;
-    if (noSkip && r.status === 'SKIP') continue;
-    if (!inWindow(r, days)) continue;
+    if (!matchesDurationRow(r, opts)) continue;
     const key = `${r.check}\t${r.core}`;
     if (!acc.has(key)) acc.set(key, []);
     acc.get(key).push(last ? { t: Date.parse(r.finished_utc) || 0, sec: r.seconds } : r.seconds);
   }
   const out = new Map();
-  for (const [key, list] of acc) {
+  for (const [key, items] of acc) {
     // последние N: поведение теста меняется (метка known, новый таймаут), старые прогоны врут
-    const secs = last
-      ? list
-          .sort((a, b) => a.t - b.t)
-          .slice(-last)
-          .map((x) => x.sec)
-      : list;
+    const secs = durationSecs(items, last);
     out.set(key, { median: median(secs), runs: secs.length });
   }
   return out;

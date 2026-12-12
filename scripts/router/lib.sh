@@ -410,6 +410,7 @@ rt_restore() {
     rt_result "$_id" FAIL restore-verify "расхождение после восстановления (код $_rc): $(grep 'ОШИБКА' "$_log" | head -n 2)"
     return 1
   fi
+  rt_covenv_clear "$_id" --no-restart >/dev/null 2>&1 || true
   _rc=0
   rt_stage "$_id" verify rt_snap_remote "$_id" verify >>"$_log" 2>&1 || _rc=$?
   if [ "$_rc" != 0 ]; then
@@ -700,6 +701,205 @@ rt_rtenv_restart() {
 rt_rtenv_status() {
   _rst_scr=$(rt_rtenv_script status) || return 1
   rt_ssh "$1" "$_rst_scr"
+}
+
+# --- окружение покрытия Go на время SUITE=coverage (RTR-10, D-23, D-26) --------------------------
+#
+# Отдельный блок # xcp-rt-cov begin..end в /opt/etc/xcp/xcp.env: ортогонален блоку # xcp-rt
+# (не затрагивает rt_rtenv_script и проверку rt-env в smoke.sh). Каталог покрытия строго внутри
+# /opt/tmp/, при снятии блока каталог также удаляется.
+RT_COV_DIR=/opt/tmp/xcp-cov
+RT_COV_BEGIN='# xcp-rt-cov begin'
+RT_COV_END='# xcp-rt-cov end'
+
+# Сценарий POSIX sh для устройства (печатает в stdout): rt_covenv_script <write|clear|status> [--no-restart].
+#   write   создаёт каталог покрытия (0700); если блок совпал — «unchanged»; иначе атомарно
+#           переписывает xcp.env, (без --no-restart) перезапускает S99xcp и печатает «written»
+#   clear   если блока нет — удаляет каталог покрытия и печатает «absent»; иначе атомарно вырезает
+#           блок, (без --no-restart) перезапускает S99xcp, удаляет каталог покрытия и печатает «cleared»
+#   status  печатает «present» или «absent»
+# Коды: 0 — текст напечатан, 2 — неверный вызов или RT_COV_DIR вне шаблона ^/opt/tmp/[A-Za-z0-9._-]+$.
+rt_covenv_script() {
+  _cs_mode=${1:-}
+  _cs_restart=1
+  case "${2:-}" in
+    '') ;;
+    --no-restart) _cs_restart=0 ;;
+    *)
+      echo "rt_covenv_script: write|clear|status [--no-restart]" >&2
+      return 2
+      ;;
+  esac
+  case "$_cs_mode:$_cs_restart" in
+    write:* | clear:* | status:*) ;;
+    *)
+      echo "rt_covenv_script: write|clear|status [--no-restart]" >&2
+      return 2
+      ;;
+  esac
+  case "$RT_COV_DIR" in
+    /opt/tmp/*) _cs_base=${RT_COV_DIR#/opt/tmp/} ;;
+    *)
+      echo "rt_covenv_script: каталог покрытия вне /opt/tmp/<имя>: $RT_COV_DIR" >&2
+      return 2
+      ;;
+  esac
+  case "$_cs_base" in
+    '' | '.' | '..' | .* | *..* | */* | *[!A-Za-z0-9._-]*)
+      echo "rt_covenv_script: каталог покрытия вне шаблона: $RT_COV_DIR" >&2
+      return 2
+      ;;
+  esac
+  cat <<EOF
+F=$RT_RTENV_FILE
+D=$RT_COV_DIR
+B='$RT_COV_BEGIN'
+E='$RT_COV_END'
+T="\$F.xcp-rt-cov.\$\$"
+trap 'rm -f "\$T"' EXIT
+trap 'exit 1' HUP INT TERM
+want() { printf '%s\n' "\$B" "XCP_RT_COVDIR=\$D" "\$E"; }
+cur() {
+  if [ -f "\$F" ]; then
+    awk -v b="\$B" -v e="\$E" '\$0 == b { s = 1; print; next } s && \$0 == e { print; exit } s && !/^XCP_RT_COVDIR=/ { exit } s { print }' "\$F"
+  fi
+}
+body() { awk -v b="\$B" -v e="\$E" '\$0 == b { s = 1; next } \$0 == e { s = 0; next } s && /^XCP_RT_COVDIR=/ { next } { s = 0; print }' "\$F"; }
+keepmode() {
+  m=\$(stat -c %a "\$F" 2>/dev/null) || m=
+  case "\$m" in '' | *[!0-7]*) m=600 ;; esac
+  chmod "\$m" "\$T"
+  o=\$(stat -c %u:%g "\$F" 2>/dev/null) || o=
+  case "\$o" in [0-9]*:[0-9]*) chown "\$o" "\$T" 2>/dev/null || true ;; esac
+}
+restart() {
+  old=\$(pidof xcp || true)
+  /opt/etc/init.d/S99xcp restart >/dev/null 2>&1 || true
+  i=0
+  while [ \$i -lt 90 ]; do
+    new=\$(pidof xcp || true)
+    case "\$new" in
+      '' | *' '*) ;;
+      *) if [ "\$new" != "\$old" ]; then return 0; fi ;;
+    esac
+    sleep 1
+    i=\$((i + 1))
+  done
+  echo "xcp-rt-cov: панель не поднялась за 90 с после перезапуска" >&2
+  return 1
+}
+EOF
+  case "$_cs_mode" in
+    write)
+      cat <<'EOF'
+mkdir -p "$D" && chmod 700 "$D"
+if [ ! -f "$F" ]; then
+  : >"$F" && chmod 600 "$F"
+fi
+if [ "$(cur)" = "$(want)" ]; then
+  echo unchanged
+  exit 0
+fi
+if ! { body && want; } >"$T" || ! keepmode || ! mv -f "$T" "$F"; then
+  rm -f "$T"
+  echo "xcp-rt-cov: $F не переписан" >&2
+  exit 1
+fi
+EOF
+      if [ "$_cs_restart" = 1 ]; then
+        echo 'restart || exit 1'
+      fi
+      echo 'echo written'
+      ;;
+    clear)
+      cat <<EOF
+if [ -z "\$(cur)" ]; then
+  rm -rf $RT_COV_DIR
+  echo absent
+  exit 0
+fi
+if ! body >"\$T" || ! keepmode || ! mv -f "\$T" "\$F"; then
+  rm -f "\$T"
+  echo "xcp-rt-cov: \$F не переписан" >&2
+  exit 1
+fi
+EOF
+      if [ "$_cs_restart" = 1 ]; then
+        echo 'restart || exit 1'
+      fi
+      echo "rm -rf $RT_COV_DIR"
+      echo 'echo cleared'
+      ;;
+    status)
+      cat <<'EOF'
+if [ -n "$(cur)" ]; then
+  echo present
+else
+  echo absent
+fi
+EOF
+      ;;
+  esac
+}
+
+# Запись блока покрытия: rt_covenv_write <цель> [--no-restart]. Печатает итог (written|unchanged).
+# Без --no-restart после перезапуска ждёт ответа панели с ПК.
+# Коды: 0 — блок на месте, 1 — сбой сценария или панели, 2 — неверный вызов, 3 — нет связи.
+rt_covenv_write() {
+  _cw_id=$1
+  _cw_nr=${2:-}
+  _cw_scr=$(rt_covenv_script write $_cw_nr) || return 2
+  _cw_rc=0
+  _cw_out=$(rt_ssh "$_cw_id" "$_cw_scr") || _cw_rc=$?
+  [ -z "$_cw_out" ] || printf '%s\n' "$_cw_out"
+  [ "$_cw_rc" != 3 ] || return 3
+  if [ "$_cw_rc" != 0 ]; then
+    echo "цель $_cw_id: блок xcp-rt-cov не записан (код $_cw_rc)" >&2
+    return 1
+  fi
+  case "$_cw_out" in
+    *written*)
+      if [ "$_cw_nr" != --no-restart ]; then
+        rt_rtenv_wait_api "$_cw_id" || return 1
+      fi
+      ;;
+    *unchanged*) ;;
+    *)
+      echo "цель $_cw_id: сценарий записи блока xcp-rt-cov не сообщил итог" >&2
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+# Снятие блока покрытия и удаление каталога покрытия: rt_covenv_clear <цель> [--no-restart].
+# Печатает итог (cleared|absent). Без --no-restart после снятия ждёт ответа панели с ПК.
+# Коды: 0 — блока нет, 1 — сбой сценария или панели, 2 — неверный вызов, 3 — нет связи.
+rt_covenv_clear() {
+  _cc_id=$1
+  _cc_nr=${2:-}
+  _cc_scr=$(rt_covenv_script clear $_cc_nr) || return 2
+  _cc_rc=0
+  _cc_out=$(rt_ssh "$_cc_id" "$_cc_scr") || _cc_rc=$?
+  [ -z "$_cc_out" ] || printf '%s\n' "$_cc_out"
+  [ "$_cc_rc" != 3 ] || return 3
+  if [ "$_cc_rc" != 0 ]; then
+    echo "цель $_cc_id: блок xcp-rt-cov не снят (код $_cc_rc)" >&2
+    return 1
+  fi
+  case "$_cc_out" in
+    *cleared*)
+      if [ "$_cc_nr" != --no-restart ]; then
+        rt_rtenv_wait_api "$_cc_id" || return 1
+      fi
+      ;;
+    *absent*) ;;
+    *)
+      echo "цель $_cc_id: сценарий снятия блока xcp-rt-cov не сообщил итог" >&2
+      return 1
+      ;;
+  esac
+  return 0
 }
 
 # --- сверка версии стенда на границе единицы работы (D-13, RTR-15) ------------------------------

@@ -191,13 +191,15 @@ fi
 FAMILY_DIR="$RT_REPORT/$ID/$CORE_DIR$SUB/families"
 USED=""
 PW_DIR=""
+PW_DIR_NAME=""
 STATE=""
 LOG=""
 OUT=""
 
 # use_dir <имя>: каталог запуска <ветвь>/<имя> — проверка пути, создание, сброс файлов
-# прошлого запуска; задаёт PW_DIR, STATE, LOG, OUT.
+# прошлого запуска; задаёт PW_DIR, PW_DIR_NAME, STATE, LOG, OUT.
 use_dir() {
+  PW_DIR_NAME=$1
   PW_DIR="$RT_REPORT/$ID/$CORE_DIR$SUB/$1"
   case "$PW_DIR" in
     "$ROOT"/build/router/*) ;;
@@ -260,6 +262,9 @@ fi
 # умолчанию 3); остальные меняют состояние устройства и идут одним воркером, после них.
 PAGE_WORKERS=$(rt_get "$ID" PAGE_WORKERS)
 [ -n "$PAGE_WORKERS" ] || PAGE_WORKERS=3
+if [ "${RT_COVERAGE:-0}" = 1 ]; then
+  PAGE_WORKERS=1
+fi
 
 # run_pw <json> <воркеров> <спеки...>: один запуск Playwright в каталоге PW_DIR, журнал
 # дописывается в $LOG
@@ -288,6 +293,12 @@ run_pw() {
     if [ -n "${RT_PW_GREP_INVERT:-}" ] && [ -z "$SWITCH" ]; then
       set -- "$@" "--grep-invert=$RT_PW_GREP_INVERT" --pass-with-no-tests
     fi
+    _cover_script=""
+    _cover_prefix=""
+    if [ "${RT_COVERAGE:-0}" = 1 ] && [ -z "$SWITCH" ] && [ "${PW_DIR_NAME:-}" != pw-cleanup ]; then
+      _cover_script="$SCRIPT_DIR/stand-cover.sh"
+      _cover_prefix="pw.${CORE:-unknown}"
+    fi
     XCP_URL=$URL \
       XCP_PASSWORD=$(rt_get "$ID" PASSWORD) \
       XCP_ARCH=$ARCH \
@@ -306,6 +317,8 @@ run_pw() {
       XCP_PW_OK_SPECS="$PW_DIR/version-ok-specs.txt" \
       XCP_PW_STOPPED="$PW_DIR/version-stopped" \
       XCP_PW_GUARD_ERRORS="$PW_DIR/version-guard-errors" \
+      XCP_PW_COVER_SCRIPT="$_cover_script" \
+      XCP_PW_COVER_PREFIX="$_cover_prefix" \
       "$PWBIN" test -c playwright.router.config.ts "$@"
   ) >>"$LOG" 2>&1 || _pwrc=$?
   # временные каталоги воркеров Playwright — только сироты после выхода процесса

@@ -66,7 +66,7 @@ import { fileURLToPath } from 'node:url';
 import coreMarks from './core-marks.cjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SUITES = ['changed', 'harness', 'full', 'delta'];
+const SUITES = ['changed', 'harness', 'full', 'coverage', 'delta'];
 const CORES = ['xray', 'mihomo'];
 
 // Шаблоны блока harness — те же, что проверял run.sh перед eval.
@@ -227,7 +227,9 @@ export function runPlan({ suite, vars = null, b1 = '', root = ROOT } = {}) {
   }
   if (b1 && !CORES.includes(b1)) throw new InputError('--b1: xray или mihomo');
   if (suite === 'changed' && !b1) throw new InputError('набору changed нужен --b1 <xray|mihomo> (ядро из SHA HEAD)');
-  if (suite === 'full' && !b1) throw new InputError('набору full нужен --b1 <xray|mihomo> (ядро из SHA HEAD)');
+  if ((suite === 'full' || suite === 'coverage') && !b1) {
+    throw new InputError(`набору ${suite} нужен --b1 <xray|mihomo> (ядро из SHA HEAD)`);
+  }
 
   const plan = {
     suite,
@@ -254,7 +256,7 @@ export function runPlan({ suite, vars = null, b1 = '', root = ROOT } = {}) {
       role: 'matrix',
       stages: branchStages(root, { go: { seq: h.go }, pw: { specs: h.specs, grep: h.grep, invert: '', first: '', coreOnly: false }, harness: null, window: 30 }),
     }));
-  } else if (suite === 'full') {
+  } else if (suite === 'full' || suite === 'coverage') {
     plan.smokeDefault = 120;
     // «одно ядро» (D-01, D-03): ветвь b1 — все тесты, ветвь другого ядра — без тестов с меткой
     const oc = oneCoreFacts(root);

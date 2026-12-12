@@ -17,6 +17,8 @@ import type { FullConfig, Reporter, Suite, TestCase } from '@playwright/test/rep
 //   XCP_PW_OK_SPECS       файл спеков, прошедших границу (`tests/router/<спек>` по строке)
 //   XCP_PW_STOPPED        признак остановки: одна строка — граница, на которой сменилась версия
 //   XCP_PW_GUARD_ERRORS   файл границ, где сверка не выполнилась (`<граница><TAB><код>`)
+//   XCP_PW_COVER_SCRIPT   абсолютный путь stand-cover.sh (только при SUITE=coverage)
+//   XCP_PW_COVER_PREFIX   префикс единицы покрытия `pw.<ядро>` (только при SUITE=coverage)
 //
 // Коды version-guard.sh:
 //   0  версия совпала (или переход принят, или сверка выключена) — спек дописывается в
@@ -36,6 +38,7 @@ import type { FullConfig, Reporter, Suite, TestCase } from '@playwright/test/rep
 // Модуль не импортирует помощники lib/ и не читает ядро цели.
 
 const GUARD_TIMEOUT_MS = 60_000;
+const COVER_SKIP_SPECS = new Set(['zz-family-cleanup.spec.ts', 'core-switch.spec.ts']);
 
 /** Путь спека от каталога frontend и имя для границы: `tests/router/x.spec.ts`, `x.spec.ts`. */
 function specOf(rootDir: string, file: string): { key: string; name: string } {
@@ -58,10 +61,14 @@ export default class VersionReporter implements Reporter {
   private readonly okFile = process.env.XCP_PW_OK_SPECS ?? '';
   private readonly stopFile = process.env.XCP_PW_STOPPED ?? '';
   private readonly errorsFile = process.env.XCP_PW_GUARD_ERRORS ?? '';
+  private readonly coverScript = process.env.XCP_PW_COVER_SCRIPT ?? '';
+  private readonly coverPrefix = process.env.XCP_PW_COVER_PREFIX ?? '';
 
   private rootDir = '';
   /** спек → id тестов, ещё не закончившихся */
   private readonly pending = new Map<string, Set<string>>();
+  /** упорядоченный список спеков для синхронного сброса/выгрузки покрытия */
+  private specOrder: string[] = [];
   /** спеки, в которых был неожиданный исход */
   private readonly failed = new Set<string>();
   private stopped = false;
@@ -72,14 +79,24 @@ export default class VersionReporter implements Reporter {
 
   onBegin(config: FullConfig, suite: Suite): void {
     this.rootDir = config.rootDir;
+    const seen = new Set<string>();
+    this.specOrder = [];
     for (const test of suite.allTests()) {
-      const { key } = specOf(this.rootDir, test.location.file);
+      const { key, name } = specOf(this.rootDir, test.location.file);
       let ids = this.pending.get(key);
       if (!ids) {
         ids = new Set();
         this.pending.set(key, ids);
       }
       ids.add(test.id);
+      if (!COVER_SKIP_SPECS.has(name) && !seen.has(name)) {
+        seen.add(name);
+        this.specOrder.push(name);
+      }
+    }
+    if (this.coverScript && this.coverPrefix && this.specOrder.length > 0) {
+      const first = this.specOrder[0];
+      this.cover(['reset', `${this.coverPrefix}.${first}`], first);
     }
   }
 
@@ -92,7 +109,35 @@ export default class VersionReporter implements Reporter {
     ids.delete(test.id);
     if (ids.size > 0) return;
     this.pending.delete(key);
+    if (this.coverScript && this.coverPrefix && !COVER_SKIP_SPECS.has(name)) {
+      const nextName = this.specOrder.find((n) => this.pending.has(`tests/router/${n}`));
+      if (nextName) {
+        this.cover(
+          ['dump-reset', `${this.coverPrefix}.${name}`, `${this.coverPrefix}.${nextName}`],
+          name
+        );
+      } else {
+        this.cover(['dump', `${this.coverPrefix}.${name}`], name);
+      }
+    }
     this.guard(key, name);
+  }
+
+  /** Синхронный сброс/выгрузка счётчиков покрытия через stand-cover.sh без срыва прогона. */
+  private cover(args: string[], label: string): void {
+    if (!this.coverScript || !this.coverPrefix || !this.target) return;
+    try {
+      execFileSync('sh', [this.coverScript, this.target, ...args], {
+        env: process.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: GUARD_TIMEOUT_MS
+      });
+    } catch (err) {
+      const code = exitCode(err);
+      process.stderr.write(
+        `покрытие: stand-cover.sh (${args[0] ?? '-'}) завершился ${code === null ? 'без кода (тайм-аут или сигнал)' : `с кодом ${code}`} (${label}) — проверить stand-cover.sh и каталог покрытия\n`
+      );
+    }
   }
 
   /** Сверка версии на границе спека и реакция на код version-guard.sh. */

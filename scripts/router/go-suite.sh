@@ -89,6 +89,8 @@
 
 set -eu
 
+_INPUT_COV_DIR=${RT_COV_DIR:-}
+
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/lib.sh"
@@ -100,6 +102,22 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 ID=$1
 CORE=${2:-}
 [ "$CORE" != "-" ] || CORE=""
+
+COV_ENV=""
+if [ "${RT_COVERAGE:-0}" = 1 ]; then
+  _cov_dir=${_INPUT_COV_DIR:-${RT_COV_DIR:-/opt/tmp/xcp-cov}}
+  case "$_cov_dir" in
+    /opt/tmp/*) _cov_base=${_cov_dir#/opt/tmp/} ;;
+    *) _cov_base="" ;;
+  esac
+  case "$_cov_base" in
+    '' | '.' | '..' | .* | *..* | */* | *[!A-Za-z0-9._-]*)
+      echo "go-suite: недопустимый RT_COV_DIR: $_cov_dir" >&2
+      exit 2
+      ;;
+  esac
+  COV_ENV="XCP_RT_COVDIR=$_cov_dir"
+fi
 
 cd "$(rt_repo_root)"
 ROUTERS=$ID
@@ -562,7 +580,7 @@ for _grp in $GROUPS; do
     cat >"$runner" <<EOF
 cd $RWD
 rm -f $RWD/expect-version
-XCP_RT_ARCH=$ARCH XCP_RT_CORE=$CORE XCP_RT_WORKDIR=$RWD $SESSION_ENV $LINKS_ENV $INPUTS_ENV $CONTRACT_ENV $ROUTING_CONTRACT_ENV $SETUP_ENV $SUB_ENV ./$name.test -test.v=test2json -test.run '$runre'$SKIPARG -test.timeout 120m &
+XCP_RT_ARCH=$ARCH XCP_RT_CORE=$CORE XCP_RT_WORKDIR=$RWD $COV_ENV $SESSION_ENV $LINKS_ENV $INPUTS_ENV $CONTRACT_ENV $ROUTING_CONTRACT_ENV $SETUP_ENV $SUB_ENV ./$name.test -test.v=test2json -test.run '$runre'$SKIPARG -test.timeout 120m &
 T=\$!
 ( while kill -0 \$T 2>/dev/null; do grep VmHWM /proc/\$T/status > $RWD/$tag.hwm 2>/dev/null; sleep 1; done ) &
 W=\$!

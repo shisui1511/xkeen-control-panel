@@ -219,6 +219,7 @@ _tl_check_parent() {
 tidy_plan_builds() {
   _tlb_root=$1
   _tlb_keep=${XCP_TIDY_BUILDS:-5}
+  _tlb_keep_cov=2
   _tl_num XCP_TIDY_BUILDS "$_tlb_keep" 1 || return 2
   for _tlb_a in arm64 mipsle mips; do
     ls -t -- "$_tlb_root"/build/xcp_v*_"$_tlb_a" 2>/dev/null |
@@ -229,6 +230,14 @@ tidy_plan_builds() {
       done |
       awk -v k="$_tlb_keep" 'NR > k' |
       _tl_emit_paths rm сборки "старше $_tlb_keep новейших ($_tlb_a)"
+    ls -t -- "$_tlb_root"/build/xcp_v*_"$_tlb_a"_cover 2>/dev/null |
+      while IFS= read -r _tlb_f; do
+        if [ -f "$_tlb_f" ] && [ ! -L "$_tlb_f" ]; then
+          printf '%s\n' "$_tlb_f"
+        fi
+      done |
+      awk -v k="$_tlb_keep_cov" 'NR > k' |
+      _tl_emit_paths rm сборки "старше $_tlb_keep_cov новейших (${_tlb_a}_cover)"
   done
 }
 

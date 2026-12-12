@@ -116,6 +116,7 @@ func (f *Family) Enter(t *testing.T) {
 	stopRequested(t)
 	RegisterFamily(f)
 	ExitFamiliesExcept(t, f.Name)
+	coverBegin(t)
 
 	failedPath := FamilyFailedPath(t, f.Name)
 	if reason, failed := readFailedReason(failedPath); failed {
@@ -155,8 +156,14 @@ func ExitFamiliesExcept(t testing.TB, keep string) {
 	}
 	defer endFamilyCleanup()
 
+	cleaned := false
 	for _, f := range targets {
-		f.exitIfActive(t)
+		if f.exitIfActive(t) {
+			cleaned = true
+		}
+	}
+	if cleaned {
+		coverResetIfActive(t)
 	}
 }
 
@@ -237,12 +244,12 @@ func (f *Family) bestEffortCleanup(t testing.TB) {
 	familyMu.Unlock()
 }
 
-func (f *Family) exitIfActive(t testing.TB) {
+func (f *Family) exitIfActive(t testing.TB) bool {
 	active, _ := f.status()
 	statePath := optionalFamilyStatePath(f.Name)
 	stateExists := statePath != "" && fileExists(statePath)
 	if !active && !stateExists {
-		return
+		return false
 	}
 	if f.Cleanup != nil {
 		if err := f.Cleanup(t); err != nil {
@@ -256,6 +263,7 @@ func (f *Family) exitIfActive(t testing.TB) {
 	f.active = false
 	f.dirty = false
 	familyMu.Unlock()
+	return true
 }
 
 func beginFamilyCleanup(keep string) []*Family {
