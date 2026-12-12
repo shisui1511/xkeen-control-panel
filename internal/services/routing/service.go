@@ -170,6 +170,7 @@ type Service struct {
 	speedMu             sync.Mutex
 	speedOwner          string
 	speedRefusal        string
+	pendingSpeedXray    *pendingSpeedXray
 	speedMihomoRefusal  string
 	speedMihomoRegister func(services.MeasurementBinding)
 	speedMihomoClear    func(string)

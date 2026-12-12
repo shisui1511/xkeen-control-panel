@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -392,13 +393,18 @@ func speedXrayCanMint(in configlayer.Input, fixture bool) bool {
 	}
 }
 
+type pendingSpeedXray struct {
+	state   speedXrayState
+	drop    bool
+	refusal string
+}
+
 // syncSpeedXray готовит или переиспользует путь под текущий вход генератора.
 // Несовместимый маршрут не меняет остальные файлы: возвращается пустой набор.
 // Вне разрешённых триггеров применения Xray (предпросмотр, сверка дрейфа, diff,
-// стартовая сверка, фоновые проходы Mihomo) speed-xray.json не создаётся и не
-// удаляется: если на диске уже лежит прежний слушатель, его параметры
-// переиспользуются без diff, чтобы перезапуск панели не перезапускал ядро Xray
-// и не открывал путь до Apply.
+// стартовая сверка, фоновые проходы Mihomo) и до фиксации в commitSpeedLive
+// speed-xray.json и s.speedRefusal не меняются: при !readOnly планируемое
+// состояние откладывается в памяти до успешного применения ядра.
 func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, live map[string]string, in configlayer.Input) speedXrayEmit {
 	s.speedMu.Lock()
 	defer s.speedMu.Unlock()
@@ -411,17 +417,15 @@ func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, l
 	}
 	if !s.speedXrayFixture.Load() && !speedXrayPolicyCompatible(version, s.d.GOARCH) {
 		if !readOnly {
-			s.dropSpeedStateLocked()
+			s.pendingSpeedXray = &pendingSpeedXray{drop: true, refusal: speedtest.ReasonAdapterUnverified}
 		}
-		s.speedRefusal = speedtest.ReasonAdapterUnverified
 		return speedXrayEmit{}
 	}
 	cand, reason := resolveSpeedXray(groups, catalog, live)
 	if reason != "" {
 		if !readOnly {
-			s.dropSpeedStateLocked()
+			s.pendingSpeedXray = &pendingSpeedXray{drop: true, refusal: reason}
 		}
-		s.speedRefusal = reason
 		return speedXrayEmit{}
 	}
 	prev, prevErr := s.loadSpeedStateLocked()
@@ -450,6 +454,7 @@ func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, l
 	if selectOnly && !reuseListener {
 		// Select после перезапуска панели (до штатного Apply) не выпускает новый
 		// speed-xray.json и не меняет прежний 03_inbounds.xcp-speed.json на диске.
+		s.pendingSpeedXray = nil
 		port, user, pass, ok := s.readSpeedXrayInboundLocked()
 		if !ok {
 			return speedXrayEmit{}
@@ -462,18 +467,22 @@ func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, l
 	}
 	port, user, pass := prev.Port, prev.User, prev.Pass
 	if !reuseListener {
-		var err error
-		port, err = speedXrayAllocatePort()
-		if err != nil {
-			s.dropSpeedStateLocked()
-			s.speedRefusal = reasonSpeedCollision
-			return speedXrayEmit{}
-		}
-		user, pass, err = speedXrayCreds()
-		if err != nil {
-			s.dropSpeedStateLocked()
-			s.speedRefusal = reasonSpeedState
-			return speedXrayEmit{}
+		if pend := s.pendingSpeedXray; pend != nil && !pend.drop && pend.state.Owner == owner &&
+			pend.state.Port > 0 && pend.state.User != "" && pend.state.Pass != "" &&
+			speedXrayPortReusable(pend.state.Port) {
+			port, user, pass = pend.state.Port, pend.state.User, pend.state.Pass
+		} else {
+			var err error
+			port, err = speedXrayAllocatePort()
+			if err != nil {
+				s.pendingSpeedXray = &pendingSpeedXray{drop: true, refusal: reasonSpeedCollision}
+				return speedXrayEmit{}
+			}
+			user, pass, err = speedXrayCreds()
+			if err != nil {
+				s.pendingSpeedXray = &pendingSpeedXray{drop: true, refusal: reasonSpeedState}
+				return speedXrayEmit{}
+			}
 		}
 	}
 	generation := hashParts(cand.GroupID, cand.Ref, cand.Fingerprint, cand.Selection, cand.Canonical, strconv.Itoa(port), user, pass)
@@ -483,16 +492,57 @@ func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, l
 		InboundTag: speedXrayInboundTag, OutboundTag: speedXrayOutboundTag,
 		Port: port, User: user, Pass: pass, Canonical: cand.Canonical,
 	}
-	if err := s.storeSpeedStateLocked(st); err != nil {
-		s.dropSpeedStateLocked()
-		s.speedRefusal = reasonSpeedState
-		return speedXrayEmit{}
-	}
-	s.speedRefusal = ""
+	s.pendingSpeedXray = &pendingSpeedXray{state: st}
 	return speedXrayEmit{
 		Generation: generation, InboundTag: st.InboundTag, OutboundTag: st.OutboundTag,
 		Port: port, User: user, Pass: pass, Outbound: cand.Outbound,
 	}
+}
+
+// commitSpeedLive фиксирует отложенное в syncSpeedXray состояние speed-xray.json
+// и причину отказа после успешной записи конфигов и применения ядра.
+func (s *Service) commitSpeedLive(_ *configlayer.State, req configlayer.ApplyRequest, used configlayer.Input) error {
+	if used.Preview {
+		return nil
+	}
+	if req.Kernel != "" && req.Kernel != configlayer.KernelXray {
+		return nil
+	}
+	if len(req.BuildOnly) > 0 && !slices.Contains(req.BuildOnly, xrayGenID) {
+		return nil
+	}
+	canMint := speedXrayCanMint(used, s.speedXrayFixture.Load())
+	selectOnly := !used.Preview && used.Trigger == configlayer.TriggerSelect && (used.Kernel == "" || used.Kernel == configlayer.KernelXray)
+	if !canMint && !selectOnly {
+		return nil
+	}
+	if len(req.Only) > 0 &&
+		!slices.Contains(req.Only, configlayer.ManifestKey(configlayer.KernelXray, speedXrayInboundFile)) &&
+		!slices.Contains(req.Only, configlayer.ManifestKey(configlayer.KernelXray, xrayGroupsFile)) {
+		return nil
+	}
+	s.speedMu.Lock()
+	defer s.speedMu.Unlock()
+	pend := s.pendingSpeedXray
+	s.pendingSpeedXray = nil
+	if pend == nil {
+		return nil
+	}
+	if !s.d.Installed().Xray || !configlayer.DesiredRouting(used.Sections).ManagedFor(configlayer.KernelXray) {
+		return nil
+	}
+	if pend.drop {
+		s.dropSpeedStateLocked()
+		s.speedRefusal = pend.refusal
+		return nil
+	}
+	if err := s.storeSpeedStateLocked(pend.state); err != nil {
+		s.dropSpeedStateLocked()
+		s.speedRefusal = reasonSpeedState
+		return nil
+	}
+	s.speedRefusal = ""
+	return nil
 }
 
 type speedXrayCandidate struct {

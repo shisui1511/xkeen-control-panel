@@ -1646,6 +1646,9 @@ func (s *Service) setReconcileNotices(failed []mihomoSelEntry) {
 // перезапуска, отдельной записи после ответа нет (150-26, IO=B). Отказ коммита
 // отменяет и снятие; неизвестный исход ставит маркер снова (settleXrayBatch).
 func (s *Service) CommitLive(st *configlayer.State, req configlayer.ApplyRequest, used configlayer.Input) error {
+	if err := s.commitSpeedLive(st, req, used); err != nil {
+		return err
+	}
 	if req.Trigger == configlayer.TriggerSelect {
 		g := &s.xrun
 		g.mu.Lock()

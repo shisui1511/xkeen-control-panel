@@ -215,6 +215,10 @@ func rtNewEnv(t *testing.T, opts ...rtOption) *rtEnv {
 		if err := layer.AddAfterApply(svc.AfterApply); err != nil {
 			t.Fatalf("AddAfterApply: %v", err)
 		}
+	} else {
+		if err := layer.AddLiveCommitter(svc.commitSpeedLive); err != nil {
+			t.Fatalf("AddLiveCommitter (speed): %v", err)
+		}
 	}
 	layer.Start()
 	svc.Start()
