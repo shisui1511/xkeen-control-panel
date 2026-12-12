@@ -745,7 +745,7 @@ rt_covenv_script() {
       ;;
   esac
   case "$_cs_base" in
-    '' | '.' | '..' | */* | *[!A-Za-z0-9._-]*)
+    '' | '.' | '..' | .* | *..* | */* | *[!A-Za-z0-9._-]*)
       echo "rt_covenv_script: каталог покрытия вне шаблона: $RT_COV_DIR" >&2
       return 2
       ;;

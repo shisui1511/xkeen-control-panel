@@ -585,6 +585,7 @@ if [ "$SUITE" = rerun ]; then
   export RT_RESULTS_NAME RT_ART_SUB
 else
   rt_report_init
+  echo "suite=$SUITE_NAME" >>"$RT_REPORT/meta"
   echo "narrow=${RT_NARROW:-none}" >>"$RT_REPORT/meta"
 fi
 echo "router-test: отчёт $RT_REPORT"
@@ -1685,6 +1686,8 @@ EOF
       _cb_csrf=$(printf '%s\n' "$_cb_me" | sed -n 's/.*"csrf_token" *: *"\([^"]*\)".*/\1/p' | head -n 1)
       curl -sk --connect-timeout 10 --max-time 30 -b "$_cb_jar" -o /dev/null "$_cb_url/api/service/status" 2>/dev/null || true
       curl -sk --connect-timeout 10 --max-time 20 -b "$_cb_jar" -X POST -H "X-CSRF-Token: $_cb_csrf" -o /dev/null "$_cb_url/api/auth/logout" 2>/dev/null || true
+    else
+      echo "router-test: цель $_cb_t: cov-baseline-$_cb_c: вход в панель вернул HTTP ${_cb_code:-000}, контрольный замер идёт без сессии" >&2
     fi
     rm -f "$_cb_jar"
     umask "$_cb_umask"
@@ -1808,7 +1811,8 @@ EOF
 
   # Окружение покрытия (RTR-10, D-26): отдельный блок # xcp-rt-cov пишется после снимка с --no-restart
   # до rt_rtenv_write, чтобы панель перезапустилась один раз и подхватила оба блока. Если rt_rtenv_write
-  # вернул unchanged (перезапуска не было), перезапускаем панель явно.
+  # вернул unchanged или завершился с ошибкой без перезапуска, перезапускаем панель явно; при неудаче
+  # активации сбрасываем _cov_flag=0, чтобы не посылать сигналы rtcover процессу без XCP_RT_COVDIR.
   if [ "$SUITE" = coverage ]; then
     _cw=0
     rt_stage "$_t" rt-covenv-write rt_covenv_write "$_t" --no-restart >"$RT_REPORT/$_t/covenv.log" 2>&1 || _cw=$?
@@ -1817,20 +1821,21 @@ EOF
     elif [ "$_cw" != 0 ]; then
       rt_result "$_t" FAIL rt-covenv-write "блок покрытия не записан (код $_cw, covenv.log)"
     fi
+    [ "$_cw" = 0 ] || _cov_flag=0
   fi
   # Сокращённые сроки (D-22): блок xcp-rt пишется только после снимка — восстановление возвращает
   # xcp.env без него. Сбой — строка FAIL rt-env-write, ветви идут дальше: тесты читают действующий
   # срок у процесса панели. Записанный блок ждёт смоук каждой ветви (RT_EXPECT_RT_ENV=1).
   _rtenv_ok=0
+  _cov_need_restart=0
+  [ "$_cov_flag" != 1 ] || _cov_need_restart=1
   if [ "${RT_RTENV:-0}" = 1 ]; then
     _rw=0
     rt_stage "$_t" rt-env-write rt_rtenv_write "$_t" >"$RT_REPORT/$_t/rtenv.log" 2>&1 || _rw=$?
     if [ "$_rw" = 0 ]; then
       _rtenv_ok=1
-      if [ "$SUITE" = coverage ] && grep -q 'unchanged' "$RT_REPORT/$_t/rtenv.log" 2>/dev/null; then
-        _cwr=0
-        rt_stage "$_t" rt-covenv-restart rt_rtenv_restart "$_t" >>"$RT_REPORT/$_t/covenv.log" 2>&1 || _cwr=$?
-        [ "$_cwr" = 0 ] || rt_result "$_t" FAIL rt-covenv-write "панель не перезапустилась для включения XCP_RT_COVDIR (код $_cwr, covenv.log)"
+      if [ "$_cov_flag" = 1 ] && ! grep -q 'unchanged' "$RT_REPORT/$_t/rtenv.log" 2>/dev/null; then
+        _cov_need_restart=0
       fi
     elif [ "$_rw" = 3 ]; then
       rt_result "$_t" FAIL rt-env-write "нет связи, блок сокращённых сроков не записан"
@@ -1840,6 +1845,14 @@ EOF
       # ждать блок, который реально на месте, а не сообщать об «оставшемся от прерванного прогона».
       _rw_st=$(rt_rtenv_status "$_t" 2>/dev/null) || _rw_st=""
       case "$_rw_st" in *XCP_RT_*=*) _rtenv_ok=1 ;; esac
+    fi
+  fi
+  if [ "$_cov_flag" = 1 ] && [ "$_cov_need_restart" = 1 ]; then
+    _cwr=0
+    rt_stage "$_t" rt-covenv-restart rt_rtenv_restart "$_t" >>"$RT_REPORT/$_t/covenv.log" 2>&1 || _cwr=$?
+    if [ "$_cwr" != 0 ]; then
+      rt_result "$_t" FAIL rt-covenv-write "панель не перезапустилась для включения XCP_RT_COVDIR (код $_cwr, covenv.log)"
+      _cov_flag=0
     fi
   fi
 
@@ -2037,7 +2050,7 @@ EOF
     printf '%s\n' "$_c" >"$RT_REPORT/$_t/core"
 
     # Контрольный замер шума baseline (D-28): строго после смоука ветви и до observe/pw-read/go.
-    if [ "$SUITE" = coverage ] && [ "$_smrc" != 3 ]; then
+    if [ "$_cov_flag" = 1 ] && [ "$_smrc" != 3 ]; then
       rt_stage "$_t" "cov-baseline-$_c" _bg _cov_baseline "$_t" "$_c" || true
     fi
 
@@ -2189,7 +2202,11 @@ EOF
   RT_CORE=""
   # Выгрузка метаданных, счётчиков и телеметрии D-25 (VmHWM, размер /opt/tmp/xcp-cov) до восстановления
   if [ "$SUITE" = coverage ]; then
-    rt_stage "$_t" cov-pull _bg sh "$SCRIPT_DIR/stand-cover.sh" "$_t" pull "$RT_REPORT/$_t/coverage" || true
+    _cp_rc=0
+    rt_stage "$_t" cov-pull _bg sh "$SCRIPT_DIR/stand-cover.sh" "$_t" pull "$RT_REPORT/$_t/coverage" || _cp_rc=$?
+    if [ "$_cp_rc" != 0 ]; then
+      rt_result "$_t" FAIL cov-pull "сбой выгрузки покрытия (rc=$_cp_rc)"
+    fi
   fi
   # подтверждающий перепрогон новых падений (D-19): до восстановления стенда, кроме набора rerun
   if [ "$SUITE" != rerun ] && [ "$_stop" = 0 ]; then
@@ -2779,7 +2796,17 @@ fi
 for t in $RT_TARGETS; do
   mkdir -p "$RT_REPORT/$t"
   if [ "$SUITE" = coverage ]; then
-    node "$SCRIPT_DIR/coverage-map.mjs" "$RT_REPORT" "$t" --write >"$RT_REPORT/$t/coverage.md" 2>>"$RT_REPORT/$t/coverage-map.log" || true
+    _cm_rc=0
+    node "$SCRIPT_DIR/coverage-map.mjs" "$RT_REPORT" "$t" --write >"$RT_REPORT/$t/coverage.md" 2>>"$RT_REPORT/$t/coverage-map.log" || _cm_rc=$?
+    if [ "$_cm_rc" != 0 ] && [ ! -s "$RT_REPORT/$t/coverage.md" ]; then
+      _cm_err=$(head -n 1 "$RT_REPORT/$t/coverage-map.log" 2>/dev/null || true)
+      {
+        echo "## Карта покрытия"
+        echo
+        echo "- Ошибка: coverage-map.mjs завершился с кодом $_cm_rc${_cm_err:+ ($_cm_err)} — проверить coverage-map.log и повторить"
+        echo
+      } >"$RT_REPORT/$t/coverage.md"
+    fi
   fi
   node "$SCRIPT_DIR/branch-report.mjs" "$RT_REPORT" "$t" --suite "$SUITE_NAME" --write --plan "$RT_REPORT/plan.txt" >"$RT_REPORT/$t/branch.md" 2>"$RT_REPORT/$t/branch.err" || true
 done

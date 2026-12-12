@@ -67,7 +67,7 @@ valid_local_dir() {
   _nl='
 '
   case "$_d" in
-    '' | *..* | *"$_nl"*) return 1 ;;
+    '' | -* | *..* | *"$_nl"*) return 1 ;;
   esac
   return 0
 }
@@ -173,6 +173,10 @@ send_cov_op() {
     echo "stand-cover: каталог покрытия отсутствует: \$COV" >&2
     return 1
   fi
+  if [ ! -r "/proc/\$_xcp_pid/environ" ] || ! tr '\0' '\n' <"/proc/\$_xcp_pid/environ" 2>/dev/null | grep -qxF "XCP_RT_COVDIR=\$COV"; then
+    echo "stand-cover: rtcover-inactive (PID \$_xcp_pid запущен без XCP_RT_COVDIR=\$COV)" >&2
+    return 1
+  fi
   _tmp="\$COV/.unit.tmp.\$\$"
   if ! printf '%s\t%s\n' "\$_seq" "\$_unit" >"\$_tmp" || ! mv -f "\$_tmp" "\$COV/unit"; then
     rm -f "\$_tmp"
@@ -241,9 +245,9 @@ if [ -d "\$COV" ]; then
   _c=\$(du -sk "\$COV" 2>/dev/null | awk '{ print \$1; exit }' || true)
   case "\$_c" in '' | *[!0-9]*) _covkb=0 ;; *) _covkb=\$_c ;; esac
 fi
-_avail=0
+_avail=-1
 _a=\$(df -Pk /opt/tmp 2>/dev/null | awk 'NR == 2 { print \$4; exit }' || true)
-case "\$_a" in '' | *[!0-9]*) _avail=0 ;; *) _avail=\$_a ;; esac
+case "\$_a" in '' | *[!0-9]*) _avail=-1 ;; *) _avail=\$_a ;; esac
 printf 'vmhwm_kb=%s\ncovdir_kb=%s\ntmp_avail_kb=%s\n' "\$_vmhwm" "\$_covkb" "\$_avail"
 EOF
 }
@@ -283,7 +287,7 @@ send_cov_op '${SEQ}-r' '$NEXT_UNIT' USR1"
     exit "$rc"
     ;;
   pull)
-    mkdir -p "$DEST"
+    mkdir -p -- "$DEST"
     _pull_scr=$(
       cat <<EOF
 COV='$COV'
@@ -304,7 +308,7 @@ exec "\$_tar" -C "\$COV" -czf - \$_items
 EOF
     )
     _rc_file="$DEST/.stand-cover-pull.rc.$$"
-    rm -f "$_rc_file"
+    rm -f -- "$_rc_file"
     _tar_rc=0
     (
       _prc=0
@@ -312,22 +316,26 @@ EOF
       printf '%s\n' "$_prc" >"$_rc_file"
     ) | tar -C "$DEST" -xzf - || _tar_rc=$?
     _ssh_rc=$(cat "$_rc_file" 2>/dev/null || echo 1)
-    rm -f "$_rc_file"
+    rm -f -- "$_rc_file"
+    _pull_rc=0
     if [ "$_ssh_rc" -ne 0 ]; then
-      exit "$_ssh_rc"
-    fi
-    if [ "$_tar_rc" -ne 0 ]; then
+      _pull_rc=$_ssh_rc
+    elif [ "$_tar_rc" -ne 0 ]; then
       echo "stand-cover: ошибка распаковки архива покрытия в $DEST" >&2
-      exit 1
+      _pull_rc=1
     fi
-    _vm_scr=$(remote_vmhwm_script)
-    _vm_rc=0
-    _vm_out=$(rt_ssh "$ID" "$_vm_scr") || _vm_rc=$?
-    if [ "$_vm_rc" -ne 0 ]; then
-      exit "$_vm_rc"
+    if [ "$_ssh_rc" -ne 3 ]; then
+      _vm_scr=$(remote_vmhwm_script)
+      _vm_rc=0
+      _vm_out=$(rt_ssh "$ID" "$_vm_scr") || _vm_rc=$?
+      if [ "$_vm_rc" -eq 0 ] && [ -n "$_vm_out" ]; then
+        printf '%s\n' "$_vm_out" >"$DEST/stats.txt"
+      elif [ "$_pull_rc" -eq 0 ]; then
+        _pull_rc=${_vm_rc:-1}
+        [ "$_pull_rc" -ne 0 ] || _pull_rc=1
+      fi
     fi
-    printf '%s\n' "$_vm_out" >"$DEST/stats.txt"
-    exit 0
+    exit "$_pull_rc"
     ;;
   clean)
     rc=0
