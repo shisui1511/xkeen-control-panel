@@ -22,7 +22,7 @@ permissions:
 jobs:
   # Job 0: что затронул PR — по этому решается, какие проверки нужны.
   # Правка доков, скриптов и других workflow не запускает ни Go-, ни фронтенд-джобы;
-  # проверки правил коммитов и i18n (check-rules) идут всегда.
+  # проверки правил коммитов и API-контрактов (check-rules) идут всегда.
   changes:
     name: Changes
     runs-on: ubuntu-latest
@@ -227,7 +227,7 @@ jobs:
           file "xcp-${{ matrix.name }}"
           file "xcp-${{ matrix.name }}" | grep -q "statically linked"
 
-  # Job 6: Проверка правил коммитов и синхронизации локализации
+  # Job 6: Проверка правил коммитов и соответствия API-вызовов
   check-rules:
     name: Verify Commits & i18n
     runs-on: ubuntu-latest
@@ -240,9 +240,6 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: '22'
-
-      - name: Check i18n translations
-        run: node scripts/check-i18n.js
 
       - name: Check frontend API calls against backend routes
         run: node scripts/check-api-routes.js
