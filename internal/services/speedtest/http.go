@@ -58,9 +58,6 @@ func validateSetting(ctx context.Context, raw string) (string, error) {
 	}
 	lookup, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if err := utils.ValidateURL(lookup, u.String(), false); err != nil {
-		return "", ErrInvalidURL
-	}
 	if _, err := publicAddresses(lookup, u.Hostname()); err != nil {
 		return "", ErrInvalidURL
 	}
