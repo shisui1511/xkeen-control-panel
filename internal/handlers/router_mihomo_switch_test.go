@@ -299,7 +299,7 @@ func TestRouterMihomoSwitch(t *testing.T) {
 	e.freshDraft()
 	e.rtRstIdle()
 	s := rtSwPrepare(t, e, rtSwA)
-	m := rtCoresLiveMihomoTake(t, e, tg)
+	m := rtCoresLiveMihomoTakeDraft(t, e, tg)
 	e.rtSwSeedKeys()
 
 	aSum := rtRtSum(s.read(rtSwA))
@@ -405,7 +405,7 @@ func TestRouterMihomoSwitchRollback(t *testing.T) {
 	e.freshDraft()
 	e.rtRstIdle()
 	s := rtSwPrepare(t, e, rtSwB)
-	rtCoresLiveMihomoTake(t, e, tg)
+	rtCoresLiveMihomoTakeDraft(t, e, tg)
 	e.rtSwSeedKeys()
 
 	panelFile := filepath.Join(rtRtMihomoDir, rtRtPanelProfile)
@@ -519,7 +519,7 @@ func TestRouterMihomoSwitchRollback(t *testing.T) {
 // принимаются; без X-CSRF-Token — 403. Без метки ядра: исход не зависит от активного.
 func TestRouterMihomoSwitchDraftOpen(t *testing.T) {
 	routertest.Slow(t, "серия отказов при открытом черновике и release с перезапуском Mihomo")
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "отказы draft_open/scope и сброс черновика не зависят от активного ядра; переключение Mihomo на обоих ядрах покрывает TestRouterMihomoSwitch", "TestRouterMihomoSwitch")
 	e := rtNewSrc(t)
 	e.freshDraft()
 	e.rtRstIdle()
