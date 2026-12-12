@@ -698,14 +698,53 @@ func (e *rtSrc) rtFillSniffer() (value map[string]any, dirty bool) {
 	return value, dirty
 }
 
-// rtFillPresetMihomo сбрасывает в черновике все секции Mihomo на встроенные пресеты
-// без «Применить» (работает в состояниях pending и panel).
-func (e *rtSrc) rtFillPresetMihomo() {
+// rtFillPresetSniffer сбрасывает в черновике только секцию sniffer Mihomo на
+// встроенный пресет без «Применить» (работает в состояниях pending и panel),
+// сохраняя родные main/inbounds/dns/other стенда (порты, tun, listeners).
+func (e *rtSrc) rtFillPresetSniffer() {
+	e.t.Helper()
+	r := e.rtCoresPost("/preset", map[string]any{"kernel": "mihomo", "section": "sniffer"})
+	if r.Status != http.StatusOK {
+		e.t.Fatalf("пресет секции Mihomo sniffer: %d %s", r.Status, r.Code)
+	}
+}
+
+// rtFillSnapshot сохраняет form и advanced всех 5 секций Mihomo из одного вида
+// для последующего возврата в черновик через /cores/save.
+func (e *rtSrc) rtFillSnapshot() map[string]rtCoresCtlPart {
+	e.t.Helper()
+	view := e.rtCoresView("mihomo")
+	snap := make(map[string]rtCoresCtlPart, len(configlayer.MihomoSectionIDs))
+	for _, id := range configlayer.MihomoSectionIDs {
+		sec := rtCoresSection(view, id)
+		if sec == nil {
+			e.t.Fatalf("в виде Mihomo нет секции %s", id)
+		}
+		form := sec["form"]
+		if form == nil {
+			form = map[string]any{}
+		}
+		adv, _ := sec["advanced"].(string)
+		snap[id] = rtCoresCtlPart{form: form, advanced: adv}
+	}
+	return snap
+}
+
+// rtFillRestoreDraft возвращает в черновик сохранённые секции Mihomo без «Применить».
+// Ошибки отмечает через Errorf, чтобы сбой одной секции не прерывал остальные
+// и не срывал rtCoresLiveCleanup.
+func (e *rtSrc) rtFillRestoreDraft(snap map[string]rtCoresCtlPart) {
 	e.t.Helper()
 	for _, id := range configlayer.MihomoSectionIDs {
-		r := e.rtCoresPost("/preset", map[string]any{"kernel": "mihomo", "section": id})
+		p, ok := snap[id]
+		if !ok {
+			continue
+		}
+		r := e.rtCoresPost("/save", map[string]any{
+			"kernel": "mihomo", "section": id, "form": p.form, "advanced": p.advanced,
+		})
 		if r.Status != http.StatusOK {
-			e.t.Fatalf("пресет секции Mihomo %s: %d %s", id, r.Status, r.Code)
+			e.t.Errorf("возврат секции Mihomo %s: %d %s", id, r.Status, r.Code)
 		}
 	}
 }
@@ -743,17 +782,23 @@ func TestRouterCoresFill(t *testing.T) {
 		t.Fatalf("шаблон %s больше не содержит заглушки подписки или skip-domain: сценарий устарел", file)
 	}
 
-	// Значения секций Mihomo переживают отпускание (D-09): сбрасываем секции на
-	// встроенные пресеты в одном черновике со взятием, чтобы не зависеть от прошлых
-	// прогонов и чужих ссылок rule-set в config.yaml стенда.
+	// Значения секций Mihomo переживают отпускание (D-09): сбрасываем на пресет
+	// только секцию sniffer, чтобы убрать чужие ссылки rule-set из config.yaml стенда,
+	// не затирая родные порты и tun/listeners в main/inbounds/dns/other. После
+	// применения запоминаем снимок всех 5 секций и возвращаем его в черновик перед
+	// отпусканием и в t.Cleanup.
 	m := rtCoresLiveMihomoTakeDraft(t, e, tg)
+	e.rtFillPresetSniffer()
+	e.rtRtApplyOK("взятие маршрутизации Mihomo с пресетом sniffer")
+	saved := e.rtFillSnapshot()
 	t.Cleanup(func() {
-		if m.taken {
-			e.with(t).rtFillPresetMihomo()
+		if !m.taken {
+			return
 		}
+		c := e.with(t)
+		c.rtRstIdle()
+		c.rtFillRestoreDraft(saved)
 	})
-	e.rtFillPresetMihomo()
-	e.rtRtApplyOK("взятие маршрутизации Mihomo с пресетами секций")
 	panelFile := rtTplProfilePath("xcp-main")
 	before, err := os.ReadFile(panelFile)
 	if err != nil {
@@ -805,7 +850,8 @@ func TestRouterCoresFill(t *testing.T) {
 		}
 	}
 
-	e.rtFillPresetMihomo()
+	e.rtRstIdle()
+	e.rtFillRestoreDraft(saved)
 	if !m.rtCoresLiveRelease(t) {
 		t.FailNow()
 	}
