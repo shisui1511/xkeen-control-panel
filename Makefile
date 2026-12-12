@@ -1,4 +1,4 @@
-.PHONY: build clean lint fmt deps hooks router-arm64 router-mipsle router-mips router-test router-test-unattended router-watch proto tidy
+.PHONY: build clean lint fmt deps hooks router-arm64 router-arm64-cover router-mipsle router-mips router-test router-test-unattended router-watch proto tidy
 
 BINARY_NAME=xcp
 # Single source of truth for the version: scripts/version.sh (git tags +
@@ -30,6 +30,11 @@ router-arm64:
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -buildvcs=false -ldflags "-s -w -X main.Version=$(VERSION)" -o build/$(BINARY_NAME)_$(VERSION)_arm64 ./cmd/xcp
 	@sh scripts/tidy.sh --rotate-builds || true
 
+# Сборка для роутеров ARM64 с инструментацией покрытия Go (SUITE=coverage, не релизная)
+router-arm64-cover:
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -buildvcs=false -cover -covermode=atomic -tags rtcover -ldflags "-s -w -X main.Version=$(VERSION)" -o build/$(BINARY_NAME)_$(VERSION)_arm64_cover ./cmd/xcp
+	@sh scripts/tidy.sh --rotate-builds || true
+
 # Сборка для роутеров Keenetic/Netcraze MIPSLE (KN-1010, KN-1810, KN-1913/NC-1913 и др.)
 router-mipsle:
 	CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -buildvcs=false -ldflags "-s -w -X main.Version=$(VERSION)" -o build/$(BINARY_NAME)_$(VERSION)_mipsle ./cmd/xcp
@@ -56,6 +61,8 @@ router-mips:
 #   delta RELEASE=<тег|latest> [DRY_RUN=1] [BASE_REPORT=<отчёт>]
 #                                                — добор stand/<arch>-full на новый тег без повторного полного прогона
 #                                                  (DRY_RUN=1 — статус не отправляется, решение в summary.md)
+#   coverage                                     — по просьбе владельца: сборка ветки с -cover, карта покрытия Go
+#                                                  и сверка router-area в summary.md (без публикации stand/arm64-full)
 # Отдельная цель router-test-unattended — полный прогон без присмотра (описана ниже).
 router-test:
 	sh scripts/router/run.sh $(SUITE)
