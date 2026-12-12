@@ -137,7 +137,7 @@ func TestRouterDNSDisableRetry(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "внесение сбоя: закрытый порт 53 обрывает выключение перехвата DNS, затем повтор")
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 
 	t.Run("release_failed", func(t *testing.T) {
@@ -253,7 +253,7 @@ func TestRouterDNSApplyReleaseWindow(t *testing.T) {
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
 	routertest.RealTime(t, rtenv.DNSGuardRearm)
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 	overrideBefore := rtDNSOverrideOn(t)
 
@@ -317,7 +317,7 @@ func TestRouterDNSEnablePanelRestart(t *testing.T) {
 	routertest.Slow(t, "перезапуск панели init-скриптом посреди включения, откат при старте")
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 	e.rtDNSDeadGroup(t)
 	e.rtDNSRequireClosedDraft()

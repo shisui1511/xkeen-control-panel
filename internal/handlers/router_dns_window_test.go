@@ -177,7 +177,7 @@ func TestRouterDNSWindowKeep(t *testing.T) {
 	routertest.Slow(t, "включение перехвата DNS с перезапуском ядра и окном подтверждения")
 	tg := routertest.OneCore(t, "окно «Оставить»: ядро влияет только на подготовку, перезапуск при включении и слушатель в файлах ядра", "TestRouterDNSEnableDisable")
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 
 	v := e.rtDNSEnableWindow()
@@ -230,7 +230,7 @@ func TestRouterDNSWindowTimeout(t *testing.T) {
 	// в ветку «в блоке нет» без действий. Оставлен на случай, когда таблица получит
 	// XCP_RT_DNS_WINDOW_S: тест ждёт настоящий дедлайн, а не сокращённый.
 	routertest.RealTime(t, rtenv.DNSWindow)
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 
 	e.rtDNSRequireClosedDraft()
@@ -295,7 +295,7 @@ func TestRouterDNSWindowRollbackNow(t *testing.T) {
 	routertest.Slow(t, "включение перехвата DNS и «Откатить сейчас»: два перезапуска ядра")
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 
 	overrideBefore := rtDNSOverrideOn(t)
@@ -329,7 +329,7 @@ func TestRouterDNSWindowPanelRestart(t *testing.T) {
 	routertest.Slow(t, "перезапуск панели init-скриптом посреди окна, откат при старте")
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 	old := rtPanelCurrent(t, e.p)
 

@@ -66,7 +66,7 @@ func TestRouterDNSKernelStop(t *testing.T) {
 	routertest.Slow(t, "остановка и запуск ядра, возврат перехвата DNS в пределах 120 с")
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 	overrideBefore := rtDNSOverrideOn(t)
 	e.rtDNSEnableOK()
@@ -178,10 +178,16 @@ func rtDNSKernelSwitchPrepare(t *testing.T, e *rtSrc, kernel string) string {
 			t.Fatalf("take dns (xray): %d %s", r.Status, r.Code)
 		}
 		t.Cleanup(func() {
+			defer func() {
+				if t.Failed() {
+					rtDNSFamily.MarkDirty()
+				}
+			}()
 			c := e.with(t)
 			c.rtRstIdle()
 			if r := c.rtCoresPost("/release", map[string]any{"kernel": "xray", "section": "dns"}); r.Status != http.StatusOK {
 				t.Errorf("очистка: release dns (xray): %d %s", r.Status, r.Code)
+				rtDNSFamily.MarkDirty()
 			}
 			if c.rtRtDraftChanges() > 0 {
 				c.rtRtApplyOK("очистка: DNS-секция второго ядра")
@@ -193,6 +199,11 @@ func rtDNSKernelSwitchPrepare(t *testing.T, e *rtSrc, kernel string) string {
 		t.Fatalf("DNS-секция %s у %q, ожидалась panel", other, owner)
 	}
 	t.Cleanup(func() {
+		defer func() {
+			if t.Failed() {
+				rtDNSFamily.MarkDirty()
+			}
+		}()
 		c := e.with(t)
 		c.rtDNSEnsureOff()
 		if _, last := rtSwitchRaceSettled(kernel, other, time.Second); last == "" {
@@ -201,6 +212,7 @@ func rtDNSKernelSwitchPrepare(t *testing.T, e *rtSrc, kernel string) string {
 		_ = c.callSlow(http.MethodPost, rtDNSSwitchPath+kernel, nil)
 		if _, last := rtSwitchRaceSettled(kernel, other, rtSwitchRaceWait); last != "" {
 			t.Errorf("очистка: ядро %s не вернулось за %v: %s", kernel, rtSwitchRaceWait, last)
+			rtDNSFamily.MarkDirty()
 		}
 		c.rtDNSEnsureOff()
 	})
@@ -218,7 +230,7 @@ func TestRouterDNSKernelSwitch(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальное время: окно переноса DNS при смене ядра ждёт откат по таймеру")
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	other := rtDNSKernelSwitchPrepare(t, e, kernel)
 	on := e.rtDNSEnableOK()
 	e.rtDNSSwitchKernel(other)
@@ -262,7 +274,7 @@ func TestRouterDNSKernelSwitchWindowPanelRestart(t *testing.T) {
 	routertest.Slow(t, "смена ядра туда и обратно и перезапуск панели посреди окна переноса")
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	other := rtDNSKernelSwitchPrepare(t, e, kernel)
 	overrideBefore := rtDNSOverrideOn(t)
 	on := e.rtDNSEnableOK()
@@ -295,7 +307,7 @@ func TestRouterDNSRestorePanelRestart(t *testing.T) {
 	routertest.Slow(t, "остановка и запуск ядра, перезапуск панели посреди возврата перехвата DNS")
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 	overrideBefore := rtDNSOverrideOn(t)
 	e.rtDNSEnableOK()

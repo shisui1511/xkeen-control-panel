@@ -62,7 +62,7 @@ func TestRouterDNSLegacyProxyDNS(t *testing.T) {
 	routertest.Slow(t, "три подсценария перехвата DNS: перезапуск ядра на каждом шаге и xkeen -dns on")
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 	rtDNSRestoreProxyLine(t, e, rtDNSProxyOn(t))
 

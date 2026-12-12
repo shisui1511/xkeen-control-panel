@@ -149,7 +149,7 @@ func TestRouterDNSApplyWindow(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальное время: окно «Применить» DNS без «Оставить» ждёт откат по таймеру")
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 
 	e.rtDNSEnableOK()
@@ -320,7 +320,7 @@ func TestRouterDNSApplyProbe(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "внесение сбоя: мёртвый узел группы-цели обрывает пробу после «Применить» DNS")
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
-	e := rtNewSrc(t)
+	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
 
 	e.rtDNSEnableOK()
