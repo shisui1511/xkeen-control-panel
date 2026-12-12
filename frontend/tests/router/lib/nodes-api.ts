@@ -149,6 +149,7 @@ export async function listSources(page: Page): Promise<SourceInfo[]> {
 
 /** Ждёт два последовательных снимка простоя конвейера применения. */
 export async function waitApplyIdle(page: Page, what: string): Promise<void> {
+  await maybeExitForeignFamilies(page);
   let streak = 0;
   await expect
     .poll(

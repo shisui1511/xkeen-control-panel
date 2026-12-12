@@ -46,7 +46,7 @@ export async function switchThemeInPlace(page: Page, theme: 'dark' | 'light'): P
       const btn = findBtn();
       if (!btn) {
         throw new Error(
-          'switchThemeInPlace: не найдена кнопка переключения темы в .sidebar-footer'
+          'switchThemeInPlace: не найдена кнопка переключения темы в .sidebar-footer — проверить загрузку боковой панели и разметку Sidebar.svelte'
         );
       }
       btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));

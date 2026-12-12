@@ -17,7 +17,6 @@ import { api, resetDraft, waitApplyIdle, withPanel } from './nodes-api';
 // хвостовой zz-family-cleanup.spec.ts. Одиночный ручной запуск убирает за собой в leave().
 
 export const KERNEL_SKIP_BLOCKS = ['stopped', 'conflict'] as const;
-export const PREP_FAIL_BLOCKS = ['draft', 'section', 'routing', 'group', 'busy', 'window'] as const;
 
 const FAMILY_DNS_STATE = 'family-dns.json';
 const FAMILY_DNS_FAILED = 'family-dns.failed';
@@ -51,14 +50,9 @@ export function assertDnsReadyOrSkip(view: DnsReadyView): string | null {
   if (kernelBlocks.length > 0) {
     return `ядро не готово к перехвату: ${kernelBlocks.join(', ')}`;
   }
-  const bad = view.blocks.filter(
-    (b) =>
-      (PREP_FAIL_BLOCKS as readonly string[]).includes(b) ||
-      !(KERNEL_SKIP_BLOCKS as readonly string[]).includes(b)
-  );
-  if (bad.length > 0) {
+  if (view.blocks.length > 0) {
     throw new Error(
-      `подготовка не сработала: блокировки включения ${bad.join(', ')} — проверить состояние стенда и повторить после устранения блокировки`
+      `подготовка не сработала: блокировки включения ${view.blocks.join(', ')} — проверить состояние стенда и повторить после устранения блокировки`
     );
   }
   return null;
@@ -153,8 +147,22 @@ async function waitDnsState(page: Page, states: string[]): Promise<void> {
     .toMatch(new RegExp(`^(${states.join('|')})$`));
 }
 
+function syncPrepFile(dir: string, prep: DnsTargetPrep): void {
+  if (!dir) return;
+  if (hasPrep(prep) || existsSync(stateFilePath(dir))) {
+    writePrep(dir, prep);
+  }
+}
+
+function throwIfFamilyFailed(dir: string): void {
+  if (!dir || !existsSync(failedFilePath(dir))) return;
+  const reason = readFileSync(failedFilePath(dir), 'utf8').trim();
+  throw new Error(formatPrepFailure(reason || 'предыдущая попытка подготовки семейства DNS упала'));
+}
+
 /** Выключает перехват и закрывает окно, если осталось после предыдущего спека. */
 async function restoreDnsOff(page: Page): Promise<void> {
+  await waitApplyIdle(page, 'перед выключением перехвата DNS');
   let view = await dnsView(page);
   if (view.state === 'applying') {
     await waitDnsState(page, ['off', 'window', 'on', 'waiting', 'unavailable']);
@@ -173,30 +181,11 @@ async function restoreDnsOff(page: Page): Promise<void> {
   }
 }
 
-/**
- * Идемпотентный вход в семейство DNS Playwright (D-10, D-12, D-16, D-31).
- * Под pw-suite.sh (задан XCP_PW_FAMILY_DIR) оставляет подготовку для следующих DNS-спеков;
- * при одиночном ручном запуске leave() снимает подготовку сам.
- */
-export async function enterDnsFamily(page: Page): Promise<DnsFamilyHandle> {
-  const dir = familyDir();
-  if (dir && existsSync(failedFilePath(dir))) {
-    const reason = readFileSync(failedFilePath(dir), 'utf8').trim();
-    throw new Error(
-      formatPrepFailure(reason || 'предыдущая попытка подготовки семейства DNS упала')
-    );
-  }
+type FastPathResult =
+  { kind: 'skip'; reason: string | null } | { kind: 'ready' } | { kind: 'prepare' };
 
-  const prep = readPrep(dir);
-  const makeLeave = (): ((p: Page) => Promise<void>) => async (p: Page) => {
-    if (dir) return;
-    await restoreDnsOff(p);
-    await releaseDnsTarget(p, prep);
-    await waitApplyIdle(p, 'после уборки подготовки DNS');
-    await resetDraft(p);
-  };
-
-  // Быстрая GET-сверка: если стенд уже готов, повторная подготовка не запускается
+/** Быстрая GET-сверка: если стенд уже готов или ядро заблокировано, подготовка не нужна. */
+async function checkDnsFastPath(page: Page): Promise<FastPathResult> {
   const [dns, st, routing] = await Promise.all([
     dnsView(page),
     api(page, 'GET', '/api/configlayer/state'),
@@ -209,7 +198,7 @@ export async function enterDnsFamily(page: Page): Promise<DnsFamilyHandle> {
     dns.state === 'unavailable' ||
     dns.blocks.some((b) => (KERNEL_SKIP_BLOCKS as readonly string[]).includes(b))
   ) {
-    return { skipReason: assertDnsReadyOrSkip(dns), leave: async () => {} };
+    return { kind: 'skip', reason: assertDnsReadyOrSkip(dns) };
   }
 
   const subNeeded = /^https?:\/\//.test((process.env.XCP_RT_SUBSCRIPTION_URL ?? '').trim());
@@ -226,46 +215,88 @@ export async function enterDnsFamily(page: Page): Promise<DnsFamilyHandle> {
     subReady &&
     noGroupEmpty
   ) {
-    return { skipReason: null, leave: makeLeave() };
+    return { kind: 'ready' };
   }
+  return { kind: 'prepare' };
+}
 
-  const prepareOnce = async (): Promise<string | null> => {
-    await restoreDnsOff(page);
-    await waitApplyIdle(page, 'перед подготовкой DNS-семейства');
-    await resetDraft(page);
-    await ensureDnsTarget(page, prep);
-    if (dir && (hasPrep(prep) || existsSync(stateFilePath(dir)))) {
-      writePrep(dir, prep);
-    }
-    const after = await dnsView(page);
-    return assertDnsReadyOrSkip(after);
+function makeLeaveHandler(dir: string, prep: DnsTargetPrep): (p: Page) => Promise<void> {
+  return async (p: Page) => {
+    if (dir) return;
+    await restoreDnsOff(p);
+    await resetDraft(p);
+    await releaseDnsTarget(p, prep);
+    await waitApplyIdle(p, 'после уборки подготовки DNS');
+    await resetDraft(p);
   };
+}
+
+async function prepareDnsOnce(
+  page: Page,
+  dir: string,
+  prep: DnsTargetPrep
+): Promise<string | null> {
+  await restoreDnsOff(page);
+  await waitApplyIdle(page, 'перед подготовкой DNS-семейства');
+  await resetDraft(page);
+  await ensureDnsTarget(page, prep);
+  syncPrepFile(dir, prep);
+  const after = await dnsView(page);
+  return assertDnsReadyOrSkip(after);
+}
+
+/** Одна переподготовка при сбое (D-12): безопасный сброс слоя и актуализация family-dns.json. */
+async function retryDnsPrepare(
+  page: Page,
+  dir: string,
+  prep: DnsTargetPrep
+): Promise<string | null> {
+  try {
+    await restoreDnsOff(page);
+    await waitApplyIdle(page, 'перед сбросом первой попытки подготовки DNS');
+    await resetDraft(page);
+    await releaseDnsTarget(page, prep);
+    syncPrepFile(dir, prep);
+    await waitApplyIdle(page, 'после сброса первой попытки подготовки DNS');
+    await resetDraft(page);
+    return await prepareDnsOnce(page, dir, prep);
+  } catch (err2) {
+    const msg = formatPrepFailure(err2);
+    if (dir) {
+      syncPrepFile(dir, prep);
+      writeFailed(dir, msg);
+    }
+    throw new Error(msg, { cause: err2 });
+  }
+}
+
+/**
+ * Идемпотентный вход в семейство DNS Playwright (D-10, D-12, D-16, D-31).
+ * Под pw-suite.sh (задан XCP_PW_FAMILY_DIR) оставляет подготовку для следующих DNS-спеков;
+ * при одиночном ручном запуске leave() снимает подготовку сам.
+ */
+export async function enterDnsFamily(page: Page): Promise<DnsFamilyHandle> {
+  const dir = familyDir();
+  throwIfFamilyFailed(dir);
+
+  const prep = readPrep(dir);
+  const fast = await checkDnsFastPath(page);
+  if (fast.kind === 'skip') {
+    return { skipReason: fast.reason, leave: async () => {} };
+  }
+  if (fast.kind === 'ready') {
+    return { skipReason: null, leave: makeLeaveHandler(dir, prep) };
+  }
 
   let skipReason: string | null = null;
   try {
-    skipReason = await prepareOnce();
+    skipReason = await prepareDnsOnce(page, dir, prep);
   } catch {
-    // Одна переподготовка при сбое (D-12)
-    try {
-      await restoreDnsOff(page);
-      await releaseDnsTarget(page, prep);
-      await waitApplyIdle(page, 'после сброса первой попытки подготовки DNS');
-      await resetDraft(page);
-      skipReason = await prepareOnce();
-    } catch (err2) {
-      const msg = formatPrepFailure(err2);
-      if (dir) {
-        if (hasPrep(prep)) writePrep(dir, prep);
-        writeFailed(dir, msg);
-      }
-      throw new Error(msg, { cause: err2 });
-    }
+    skipReason = await retryDnsPrepare(page, dir, prep);
   }
 
-  if (dir && (hasPrep(prep) || existsSync(stateFilePath(dir)))) {
-    writePrep(dir, prep);
-  }
-  return { skipReason, leave: makeLeave() };
+  syncPrepFile(dir, prep);
+  return { skipReason, leave: makeLeaveHandler(dir, prep) };
 }
 
 /** Снимает общую подготовку DNS-семейства и удаляет маркеры семейства. */
@@ -274,8 +305,9 @@ export async function exitDnsFamily(page: Page): Promise<void> {
   if (!dir || !hasDnsFamilyMarker()) return;
   const prep = readPrep(dir);
   try {
-    await restoreDnsOff(page);
     await waitApplyIdle(page, 'перед снятием подготовки DNS-семейства');
+    await restoreDnsOff(page);
+    await waitApplyIdle(page, 'перед сбросом черновика DNS-семейства');
     await resetDraft(page);
     await releaseDnsTarget(page, prep);
     await waitApplyIdle(page, 'после снятия подготовки DNS-семейства');

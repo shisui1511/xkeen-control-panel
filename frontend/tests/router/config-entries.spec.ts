@@ -6,7 +6,8 @@ import { promisify } from 'node:util';
 import { test, expect, type Page } from '@playwright/test';
 import { attachConsoleGuard, type ConsoleGuard } from './lib/console';
 import { T } from './lib/env';
-import { api, waitApplyIdle } from './lib/nodes-api';
+import { hasDnsFamilyMarker } from './lib/families';
+import { api, waitApplyIdle, withPanel } from './lib/nodes-api';
 
 // Входы в настройку (фаза 151, D-09…D-11): экраны, писавшие конфиг ядра мимо слоя, удалены,
 // их прежние адреса по одной таблице ведут в подразделы «Конфигурации». Пункта «Редактор» в
@@ -24,6 +25,13 @@ test.describe.configure({ mode: 'serial' });
 // снимков — с самого начала, до подготовки. Параметры воркера (trace/video/screenshot) нельзя
 // задавать внутри describe, поэтому они выключены на весь файл.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
+
+// Снять подготовку чужого семейства (например DNS) до первого теста и до backupLegacy/перезапусков xcp.
+test.beforeAll(async ({ browser }) => {
+  if (!hasDnsFamilyMarker()) return;
+  test.setTimeout(T.save * 10);
+  await withPanel(browser, async () => {});
+});
 
 const VP_DESKTOP = { width: 1280, height: 800 };
 const XRAY_CONFIGS = '/opt/etc/xray/configs';
