@@ -269,10 +269,11 @@ func TestRouterDNSKernelSwitch(t *testing.T) {
 // в файлах ни одного ядра, активным остаётся новое ядро (смену ядра откат DNS не
 // отменяет). Прерывание посреди прохода переноса недостижимо: проба по живой группе
 // занимает доли секунды, а остановка панели на шаге перезапуска ядра не укладывается в
-// срок. Метка ядра: сценарий меняет активное ядро.
+// срок. Одно ядро (D-01, D-02): перенос и откат в обе стороны на обоих ядрах проверяет
+// TestRouterDNSKernelSwitch.
 func TestRouterDNSKernelSwitchWindowPanelRestart(t *testing.T) {
 	routertest.Slow(t, "смена ядра туда и обратно и перезапуск панели посреди окна переноса")
-	tg := routertest.CoreSpecific(t)
+	tg := routertest.OneCore(t, "перезапуск панели в окне переноса: перенос и откат в обе стороны покрывает TestRouterDNSKernelSwitch", "TestRouterDNSKernelSwitch")
 	kernel := tg.Core
 	e := rtNewSrcIn(t, "dns")
 	other := rtDNSKernelSwitchPrepare(t, e, kernel)
@@ -302,10 +303,11 @@ func TestRouterDNSKernelSwitchWindowPanelRestart(t *testing.T) {
 // проход возврата (D-14, D-16): DNS у прошивки (override как до включения, слушателя в
 // файлах ядра нет, прошивка отвечает), перехват остаётся желаемым с причиной ожидания
 // probe, окна нет. Возврат живой группой без прерывания проверяет TestRouterDNSKernelStop.
-// Метка ядра: сценарий останавливает и запускает активное ядро.
+// Одно ядро (D-01, D-02): остановку, запуск ядра и слушатель на обоих ядрах проверяет
+// TestRouterDNSKernelStop.
 func TestRouterDNSRestorePanelRestart(t *testing.T) {
 	routertest.Slow(t, "остановка и запуск ядра, перезапуск панели посреди возврата перехвата DNS")
-	tg := routertest.CoreSpecific(t)
+	tg := routertest.OneCore(t, "перезапуск панели посреди возврата: остановку, запуск ядра и слушатель покрывает TestRouterDNSKernelStop", "TestRouterDNSKernelStop")
 	kernel := tg.Core
 	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)

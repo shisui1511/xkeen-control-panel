@@ -221,10 +221,11 @@ func TestRouterDNSWindowKeep(t *testing.T) {
 // дедлайна: state off, :53 у прошивки, override как до включения, файлы ядра без
 // слушателя и равны снимку, Applied слоя равен снимку до включения, черновик
 // закрыт → исход timeout, уведомление, outcome-seen, следующее включение снимает
-// исход. Метка ядра: откат перезапускает активное ядро.
+// исход. Одно ядро (D-01, D-02): зависимость от ядра проверяет
+// TestRouterDNSWindowRollbackNow на обоих ядрах.
 func TestRouterDNSWindowTimeout(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальное время: окно подтверждения перехвата DNS ждёт дедлайн и откат по таймеру")
-	tg := routertest.CoreSpecific(t)
+	tg := routertest.OneCore(t, "откат окна по таймеру: ядро влияет только на подготовку, перезапуск и файлы слушателя", "TestRouterDNSWindowRollbackNow")
 	kernel := tg.Core
 	// Сейчас строки окна в таблице RT_RTENV_VALUES (scripts/router/lib.sh) нет: вызов уходит
 	// в ветку «в блоке нет» без действий. Оставлен на случай, когда таблица получит
@@ -324,10 +325,11 @@ func TestRouterDNSWindowRollbackNow(t *testing.T) {
 // дедлайна (D-07): state off в пределах окна панели после подъёма, :53 у прошивки,
 // override как до включения, файлы ядра без слушателя, исход timeout с
 // toast_pending и уведомление слоя (открытая вкладка после переподключения видит
-// «Откачено: нет подтверждения»). Метка ядра: откат перезапускает активное ядро.
+// «Откачено: нет подтверждения»). Одно ядро (D-01, D-02): зависимость от ядра
+// проверяет TestRouterDNSWindowRollbackNow на обоих ядрах.
 func TestRouterDNSWindowPanelRestart(t *testing.T) {
 	routertest.Slow(t, "перезапуск панели init-скриптом посреди окна, откат при старте")
-	tg := routertest.CoreSpecific(t)
+	tg := routertest.OneCore(t, "откат окна при перезапуске панели: та же процедура отката окна и удаления слушателя", "TestRouterDNSWindowRollbackNow")
 	kernel := tg.Core
 	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)

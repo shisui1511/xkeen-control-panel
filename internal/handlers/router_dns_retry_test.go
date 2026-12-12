@@ -131,11 +131,11 @@ func (e *rtSrc) rtDNSExpectOff(v map[string]any, kernel string, overrideBefore b
 // not_enabled) → state off, override как до включения, :53 у прошивки, слушателя
 // нет. kernel_busy: перехват включён → перезапуск ядра из API служб держит замок
 // жизненного цикла → «Выключить» во время перезапуска → запись без слушателя ждёт
-// замок → state off без сбоя, слушателя в файлах ядра нет. Метка ядра: перехват
-// ведёт активное ядро, слушатель — в его файлах.
+// замок → state off без сбоя, слушателя в файлах ядра нет. Одно ядро (D-01, D-02):
+// выключение и удаление слушателя на обоих ядрах проверяет TestRouterDNSEnableDisable.
 func TestRouterDNSDisableRetry(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "внесение сбоя: закрытый порт 53 обрывает выключение перехвата DNS, затем повтор")
-	tg := routertest.CoreSpecific(t)
+	tg := routertest.OneCore(t, "повтор выключения и ожидание замка при перезапуске: выключение и удаление слушателя покрывает TestRouterDNSEnableDisable", "TestRouterDNSEnableDisable")
 	kernel := tg.Core
 	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
@@ -246,11 +246,11 @@ func (e *rtSrc) rtDNSWaitSettled(limit time.Duration) map[string]any {
 // проходит → на шаге возврата DNS прошивке 127.0.0.1:53 открыт → дедлайн окна
 // прошёл, операции закончились: state waiting (перехват желаем, DNS у прошивки),
 // окна нет, сбоя rollback_failed нет, слушателя панели в файлах ядра нет, override
-// как до включения, :53 у прошивки. Метка ядра: DNS-секция и перехват — у
-// активного ядра.
+// как до включения, :53 у прошивки. Одно ядро (D-01, D-02): окно применения
+// DNS-секции и откат на обоих ядрах проверяет TestRouterDNSApplyWindow.
 func TestRouterDNSApplyReleaseWindow(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "внесение сбоя: закрытый порт 53 и две пробы мимо, откат по дедлайну окна")
-	tg := routertest.CoreSpecific(t)
+	tg := routertest.OneCore(t, "откат «Применить» по пробе при закрытом :53: окно применения DNS-секции и откат покрывает TestRouterDNSApplyWindow", "TestRouterDNSApplyWindow")
 	kernel := tg.Core
 	routertest.RealTime(t, rtenv.DNSGuardRearm)
 	e := rtNewSrcIn(t, "dns")
@@ -311,11 +311,11 @@ func TestRouterDNSApplyReleaseWindow(t *testing.T) {
 // включён, окна ещё нет) → перезапуск панели init-скриптом → остановка уложилась в
 // срок, старт панели откатывает неподтверждённый перехват (D-07): state off,
 // desired=false, окна нет, override как до включения, :53 у прошивки, слушателя
-// панели в файлах ядра нет, черновик закрыт. Метка ядра: откат перезапускает
-// активное ядро, слушатель — в его файлах.
+// панели в файлах ядра нет, черновик закрыт. Одно ядро (D-01, D-02): откат окна
+// и удаление слушателя на обоих ядрах проверяет TestRouterDNSWindowRollbackNow.
 func TestRouterDNSEnablePanelRestart(t *testing.T) {
 	routertest.Slow(t, "перезапуск панели init-скриптом посреди включения, откат при старте")
-	tg := routertest.CoreSpecific(t)
+	tg := routertest.OneCore(t, "откат прерванного включения при перезапуске панели: ядро влияет только на перезапуск и слушатель", "TestRouterDNSWindowRollbackNow")
 	kernel := tg.Core
 	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
