@@ -170,14 +170,13 @@ type Service struct {
 	speedXrayFixture atomic.Bool
 	// speedMihomoFixture — такая же закрытая подготовка слушателя Mihomo.
 	// Обычный выпуск выключен, пока отдельная проверка не докажет контракт.
-	speedMihomoFixture  atomic.Bool
-	speedMu             sync.Mutex
-	speedOwner          string
-	speedRefusal        string
-	pendingSpeedXray    *pendingSpeedXray
-	speedMihomoRefusal  string
-	speedMihomoRegister func(services.MeasurementBinding)
-	speedMihomoClear    func(string)
+	speedMihomoFixture atomic.Bool
+	speedMu            sync.Mutex
+	speedOwner         string
+	speedRefusal       string
+	pendingSpeedXray   *pendingSpeedXray
+	speedMihomoRefusal string
+	speedMihomoClear   func(string)
 }
 
 // New создаёт сервис. Слой, сервис источников и источник «установленных ядер»

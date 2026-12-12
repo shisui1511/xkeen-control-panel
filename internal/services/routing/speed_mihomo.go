@@ -120,9 +120,12 @@ func (s *Service) enableSpeedMihomoFixture() { s.speedMihomoFixture.Store(true) 
 
 // bindSpeedMihomoQuota связывает учёт с личностью задания. Вызывающий не должен
 // брать замок службы маршрутизации. Пустые функции допустимы.
-func (s *Service) bindSpeedMihomoQuota(register func(services.MeasurementBinding), clear func(string)) {
+// В cmd/xcp/main.go метод намеренно не подключён до подтверждения непрерывной
+// модели учёта Mihomo и используется только физическим роутерным тестом
+// router_speedtest_mihomo_test.go; регистрация измерения не выполняется, пока
+// speedMihomoLifetimeProven остаётся false.
+func (s *Service) bindSpeedMihomoQuota(_ func(services.MeasurementBinding), clear func(string)) {
 	s.speedMu.Lock()
-	s.speedMihomoRegister = register
 	s.speedMihomoClear = clear
 	s.speedMu.Unlock()
 }
@@ -173,17 +176,6 @@ func (a mihomoSpeedAdapter) Open(ctx context.Context, ref string) (speedtest.Rou
 		return nil, err
 	}
 	a.s.clearSpeedMihomoJob()
-	a.s.speedMu.Lock()
-	register := a.s.speedMihomoRegister
-	a.s.speedMu.Unlock()
-	// Задание регистрируется только вместе с доказанным непрерывным контрактом.
-	// Иначе чужой поток с тем же именем входа остался бы в обычном учёте, а замер
-	// не получил бы ложного исключения.
-	if speedMihomoLifetimeProven() && register != nil && proof.Evidence.QuotaExcluded {
-		register(services.MeasurementBinding{
-			Listener: proof.State.Listener, PID: proof.PID, Generation: proof.State.Generation, Start: proof.Start,
-		})
-	}
 	reason := proof.Reason
 	if reason == "" {
 		reason = speedtest.ReasonAdapterUnverified

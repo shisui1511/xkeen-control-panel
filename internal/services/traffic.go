@@ -264,6 +264,9 @@ func (s *TrafficQuotaService) SetConnDeltaHook(fn func([]ConnDelta)) {
 // SetInboundContract задаёт сверку версии: true — ключ inboundName в снимке
 // можно читать. nil и false оставляют имя входа пустым, и поток учитывается
 // по прежним правилам. Обратный вызов не должен брать замок службы.
+// В cmd/xcp/main.go намеренно не подключается до подтверждения непрерывной
+// модели учёта Mihomo; используется только физическим роутерным тестом
+// router_speedtest_mihomo_test.go.
 func (s *TrafficQuotaService) SetInboundContract(fn func() bool) {
 	s.mu.Lock()
 	s.inboundContract = fn
@@ -272,6 +275,9 @@ func (s *TrafficQuotaService) SetInboundContract(fn func() bool) {
 
 // RegisterMeasurement запоминает личность задания. Неполный набор полей не
 // записывается и прежнюю личность не стирает.
+// В cmd/xcp/main.go намеренно не подключается до подтверждения непрерывной
+// модели учёта Mihomo; используется только физическим роутерным тестом
+// router_speedtest_mihomo_test.go.
 func (s *TrafficQuotaService) RegisterMeasurement(b MeasurementBinding) {
 	if b.Listener == "" || b.PID <= 0 || b.Generation == "" || b.Start == "" {
 		return
@@ -284,6 +290,9 @@ func (s *TrafficQuotaService) RegisterMeasurement(b MeasurementBinding) {
 // ClearMeasurement снимает задание этого поколения. Пустое поколение снимает
 // любое: так перезапуск панели и смена процесса не оставляют исключение по
 // одному имени входа.
+// В cmd/xcp/main.go намеренно не подключается до подтверждения непрерывной
+// модели учёта Mihomo; используется только физическим роутерным тестом
+// router_speedtest_mihomo_test.go.
 func (s *TrafficQuotaService) ClearMeasurement(generation string) {
 	s.mu.Lock()
 	if s.measure != nil && (generation == "" || s.measure.Generation == generation) {
