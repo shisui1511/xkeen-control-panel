@@ -337,7 +337,9 @@ const RT_ENV_FILE = '/opt/etc/xcp/xcp.env';
 const RT_ENV_BEGIN = '# xcp-rt begin';
 const RT_ENV_TEST = 'rt-env: блок xcp-rt';
 // Служебные строки этапов: всегда расхождение, если их FAIL не ожидался явно.
-const SERVICE = new Set(['pw:run', 'pw:setup']);
+const SERVICE = new Set(['pw:run', 'pw:setup', 'go:TestRouterZZFamilyCleanup']);
+// Страховочный предел ожидания мягкой остановки Go-этапа (файл-флаг stop → SIGTERM, D-14).
+const SOFT_STOP_TIMEOUT_MS = 180_000;
 // Окно истории для медиан длительности (дни); проверки без строк в окне берут всю историю.
 const HISTORY_DAYS = 30;
 // Медиана длительности проверки — по последним прогонам, не по всему окну.
@@ -867,6 +869,7 @@ function goFacts(root, go) {
     }
     if (text.split('\n', 1)[0].trim() !== '//go:build router') continue;
     for (const m of text.matchAll(/^func (TestRouter[A-Za-z0-9_]+)\(/gm)) {
+      if (m[1] === 'TestRouterZZFamilyCleanup') continue;
       const key = `${pkg}\t${m[1]}`;
       if (seen.has(key) || !re.test(m[1])) continue;
       seen.add(key);
@@ -2173,8 +2176,9 @@ class Session {
         if (m) this.setStopped({ pass: p.name, core, ...m, how: 'после этапа go', live: false });
       }
       if (this.stopped) {
-        // этап остановлен посреди пакета: тестовый бинарник на цели мог пережить обрыв ssh
-        if (this.stopped.live) this.killRemoteTests();
+        // при мягкой остановке бинарник на цели завершил себя сам после TestRouterZZFamilyCleanup;
+        // если сработала страховка TERM (soft === false) — добить оставшиеся тестовые процессы
+        if (this.stopped.live && !this.stopped.soft) this.killRemoteTests();
         if (comp.specs.length) {
           this.stopped.todo.push(
             `проход ${p.name} на ${core}: спеки ${comp.specs.map((s) => path.basename(s.spec)).join(', ')}`
@@ -2304,35 +2308,82 @@ class Session {
     return null;
   }
 
+  // Асинхронно выставляет файл-флаг stop на цели (D-14). При ошибке запуска или
+  // ненулевом коде вызывает onFail ровно один раз для перехода к страховке SIGTERM.
+  spawnStandStop(onFail) {
+    let failed = false;
+    const fail = () => {
+      if (failed) return;
+      failed = true;
+      onFail();
+    };
+    try {
+      const proc = spawn('sh', [path.join(SCRIPT_DIR, 'stand-stop.sh'), this.t], {
+        cwd: this.root,
+        env: { ...process.env, ROUTERS: this.t },
+        stdio: 'ignore'
+      });
+      proc.on('error', fail);
+      proc.on('close', (code) => {
+        if (code !== 0) fail();
+      });
+    } catch {
+      fail();
+    }
+  }
+
   // Сторож Go-этапа: раз в секунду дочитывает go-*.raw в <этап>/<цель>/<ядро>/ (и на уровень
   // ниже) с запомненной позиции и разбирает маркеры теста; готовые go-*.parsed (их .raw уже
-  // удалён) сверяет целиком. Несовпадение — this.stopped и TERM группе этапа; если бинарник
-  // в этот момент не работает (между пакетами), сигнал уходит, как только появится следующий
-  // .raw. Возвращает opts для run.
+  // удалён) сверяет целиком. Несовпадение — this.stopped и мягкая остановка по флагу stop
+  // (D-14) со страховкой TERM по таймеру; если бинарник в этот момент не работает (между
+  // пакетами), сигнал уходит, как только появится следующий .raw. Возвращает opts для run.
   goWatch(p, core, dir) {
     const art = path.join(dir, this.t, core);
     const raws = new Map();
     const parsedDone = new Set();
-    // статусы тестов, увиденные в go-*.raw: при остановке этапа go-suite.sh гибнет по TERM до
-    // разбора, results.tsv этапа не появляется — сессия дописывает их сама (перепрогон rerun
-    // и отчёт берут упавшие оттуда)
+    // статусы тестов, увиденные в go-*.raw: при срабатывании страховки TERM go-suite.sh может
+    // погибнуть до разбора, results.tsv этапа не появляется — сессия дописывает их сама
     const seen = new Map();
-    // тест верхнего уровня, чьё несовпадение найдено, пока он ещё идёт (упал подтест): TERM
-    // уходит только после строки «--- » самого теста — его t.Cleanup успевает вернуть стенд
+    // тест верхнего уровня, чьё несовпадение найдено, пока он ещё идёт (упал подтест): флаг stop
+    // пишется только после строки «--- » самого теста — его t.Cleanup успевает вернуть стенд
     let pendingRoot = '';
     let found = false;
     let sent = false;
+    let fellBack = false;
+    let softTimer = null;
     let child = null;
     const MARKS = [
+      ['known', /KNOWN-FAILURE slug=[a-z0-9-]+/],
       ['xpass', /XPASS slug=[a-z0-9-]+/],
       ['quarantine', /QUARANTINE slug=[a-z0-9-]+/]
     ];
+    const clearSoftTimer = () => {
+      if (!softTimer) return;
+      clearTimeout(softTimer);
+      softTimer = null;
+    };
+    const fallbackTerm = (why) => {
+      if (fellBack || !child) return;
+      fellBack = true;
+      clearSoftTimer();
+      this.stopped.soft = false;
+      this.say(`этап go не завершился мягко (${why}) — страховка TERM группе этапа`);
+      this.signalChild('SIGTERM');
+    };
     const signal = () => {
       if (sent || !child) return;
       sent = true;
       this.stopped.live = true;
-      this.say('этап go останавливается: TERM группе этапа');
-      this.signalChild('SIGTERM');
+      this.stopped.soft = true;
+      this.say(
+        'этап go останавливается: файл-флаг stop на цели (текущий тест доработает, уборщик снимет подготовку)'
+      );
+      softTimer = setTimeout(
+        () => fallbackTerm('истёк таймаут мягкой остановки 180 с'),
+        SOFT_STOP_TIMEOUT_MS
+      );
+      softTimer.unref?.();
+      this.spawnStandStop(() => fallbackTerm('stand-stop.sh вернул ошибку'));
     };
     const check = (name, status, hasRaw) => {
       if (found || this.aborted) return;
@@ -2374,17 +2425,28 @@ class Session {
       walk(art, 0);
       return out;
     };
+    const hasMark = (st, name, kind) => st.marks.get(name)?.has(kind) ?? false;
+    const hasAncestorMark = (st, name, kind) => {
+      const parts = name.split('/');
+      return parts.some((_, i) => hasMark(st, parts.slice(0, i + 1).join('/'), kind));
+    };
     const onFail = (st, name) => {
       // родитель, упавший из-за подтеста, отдельно не сверяется (badchild в go-parse.awk)
       const byChild = [...st.failed].some((f) => f.startsWith(`${name}/`));
       st.failed.add(name);
       if (byChild) return;
-      const has = (t, k) => st.marks.get(t)?.has(k) ?? false;
-      const parts = name.split('/');
-      const ancestors = parts.map((_, i) => parts.slice(0, i + 1).join('/'));
       let status = 'FAIL';
-      if (has(name, 'xpass')) status = 'XPASS';
-      else if (ancestors.some((a) => has(a, 'quarantine'))) status = 'QFAIL';
+      if (hasMark(st, name, 'xpass')) status = 'XPASS';
+      else if (hasAncestorMark(st, name, 'quarantine')) status = 'QFAIL';
+      seen.set(name, status);
+      check(name, status, true);
+    };
+    const onPassOrSkip = (st, kind, name) => {
+      let status = kind;
+      if (kind === 'PASS') {
+        if (hasMark(st, name, 'known')) status = 'KNOWN';
+        else if (hasAncestorMark(st, name, 'quarantine')) status = 'QPASS';
+      }
       seen.set(name, status);
       check(name, status, true);
     };
@@ -2401,7 +2463,7 @@ class Session {
       m = l.match(/^--- (FAIL|PASS|SKIP): (\S+)/);
       if (m) {
         if (m[1] === 'FAIL') onFail(st, m[2]);
-        else seen.set(m[2], m[1]);
+        else onPassOrSkip(st, m[1], m[2]);
         if (pendingRoot && m[2] === pendingRoot) signal();
         return;
       }
@@ -2490,6 +2552,7 @@ class Session {
         const timer = setInterval(poll, 1000);
         return () => {
           clearInterval(timer);
+          clearSoftTimer();
           child = null;
           if (sent) this.writeSeen(dir, core, seen);
         };
@@ -3255,6 +3318,8 @@ class Session {
     const stop = st && st.live && st.pass === p.name && st.core === core ? st : null;
     // проход на этом ядре остановлен (по ходу Go или между этапами): невыполненное не сверяется
     const halted = Boolean(st && st.pass === p.name && st.core === core);
+    const isSoftSkipped = (r) =>
+      halted && r && r.status === 'SKIP' && String(r.detail || '').includes('сессия остановлена');
     if (stop) {
       push(
         stop.test,
@@ -3267,7 +3332,7 @@ class Session {
     for (const [name, want] of expect.tests) {
       if (stop && name === stop.test) continue;
       const r = got.get(name);
-      if (!r) {
+      if (!r || isSoftSkipped(r)) {
         if (halted) continue;
         if (this.notOnCore(comp, name)) {
           push(name, want.status, 'не шёл', 'не шёл на ядре — ядро не важно', true);
@@ -3283,6 +3348,7 @@ class Session {
     }
     for (const [name, r] of got) {
       if (expect.tests.has(name) || (stop && name === stop.test)) continue;
+      if (isSoftSkipped(r)) continue;
       if (SERVICE.has(name)) {
         push(name, ['PASS'], r.status, r.detail, r.status === 'PASS', r.rel);
       } else if (QUARANTINE.has(r.status)) {

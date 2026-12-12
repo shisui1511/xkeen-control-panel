@@ -518,6 +518,11 @@ for _grp in $GROUPS; do
   esac
 
   if [ "$ready" = 1 ]; then
+    has_cleanup=0
+    if grep -q '^func TestRouterZZFamilyCleanup(' "./$pkg"/*_test.go 2>/dev/null; then
+      has_cleanup=1
+    fi
+    cleanup_sep=0
     # Имена файлов и этапа: без RT_GO_RUN_SEQ — <пакет>, с ним — <пакет>-<k> (k-й запуск пакета).
     if [ "$SEQ" = 1 ]; then
       k=$(($(printf '%s' "$RUNS" | grep -cxF -e "$pkg" || true) + 1))
@@ -525,10 +530,26 @@ for _grp in $GROUPS; do
 "
       tag="$name-$k"
       runre="^($grun)\$"
+      if [ "$has_cleanup" = 1 ]; then
+        case "|$grun|" in
+          *"|TestRouterZZFamilyCleanup|"*) ;;
+          *) runre="^($grun|TestRouterZZFamilyCleanup)\$" ;;
+        esac
+      fi
       where=" (запуск $k: $grun)"
     else
       tag=$name
       runre=${RT_GO_RUN:-^TestRouter}
+      if [ "$has_cleanup" = 1 ]; then
+        case "$runre" in
+          */*) cleanup_sep=1 ;;
+          *)
+            if ! printf '%s\n' TestRouterZZFamilyCleanup | grep -Eq "$runre"; then
+              runre="($runre)|^TestRouterZZFamilyCleanup\$"
+            fi
+            ;;
+        esac
+      fi
       where=""
     fi
     raw="$ART/go-$tag.raw"
@@ -548,8 +569,19 @@ W=\$!
 wait \$T
 rc=\$?
 kill \$W 2>/dev/null
-exit \$rc
 EOF
+    if [ "$cleanup_sep" = 1 ]; then
+      cat >>"$runner" <<EOF
+XCP_RT_ARCH=$ARCH XCP_RT_CORE=$CORE XCP_RT_WORKDIR=$RWD $SESSION_ENV $LINKS_ENV $INPUTS_ENV $CONTRACT_ENV $ROUTING_CONTRACT_ENV $SETUP_ENV $SUB_ENV ./$name.test -test.v=test2json -test.run '^TestRouterZZFamilyCleanup\$' -test.timeout 10m
+crc=\$?
+if [ "\$rc" != 0 ]; then
+  exit "\$rc"
+fi
+exit "\$crc"
+EOF
+    else
+      printf 'exit $rc\n' >>"$runner"
+    fi
     rc=0
     rt_scp "$ID" "$runner" "$RWD/run-$tag.sh" || rc=$?
     rm -f "$runner"
@@ -562,6 +594,9 @@ EOF
     # читает по ходу (строки «--- PASS|FAIL|SKIP» тестов верхнего уровня).
     _pg_n=$(grep -hoE '^func TestRouter[A-Za-z0-9_]*[(]' "./$pkg"/*_test.go 2>/dev/null |
       sed 's/^func //; s/[(]$//' | grep -E "$runre" | grep -vE "${SKIPRE:-^$}" | sort -u | wc -l | tr -d ' ') || _pg_n=0
+    if [ "$cleanup_sep" = 1 ]; then
+      _pg_n=$((_pg_n + 1))
+    fi
     rt_progress go "$ID" "$CORE" "$tag" "${_pg_n:-0}" "$raw"
     rc=0
     rt_stage "$ID" "go-run-$tag" rt_ssh "$ID" "sh $RWD/run-$tag.sh" >"$raw" 2>"$errlog" || rc=$?
@@ -655,6 +690,13 @@ EOF
     elif [ "$vrc" != 0 ]; then
       rt_result "$ID" FAIL version-guard-error "сверка версии стенда не выполнена (код $vrc, граница $vbound)"
       BAD=$((BAD + 1))
+    fi
+    # Мягкая остановка сессии (D-14): если во время группы на устройстве появился флаг stop,
+    # оставшиеся группы RT_GO_RUN_SEQ не стартуют (уборщик этой группы уже отработал).
+    if [ "$SEQ" = 1 ] && [ -n "$(printf '%s' "$GROUPS" | sed -n "$((_gi + 1)),\$p")" ]; then
+      if rt_ssh "$ID" "[ -f $RWD/stop ]" 2>/dev/null; then
+        break
+      fi
     fi
   fi
 
