@@ -137,7 +137,7 @@ func rtGeoWaitRun(t *testing.T, svc *Service, limit time.Duration) LastRun {
 // перезапуск панели.
 func TestRouterGeodataRunNow(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальная загрузка: настоящий xkeen -ug в фоне качает базы")
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "RunNow, гонка SetSchedule и персистентность состояния не зависят от активного ядра; возврат активного ядра после -ug покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	if _, err := os.Stat(rtRunXKeenBin); err != nil {
 		t.Skipf("нет %s: XKeen не установлен", rtRunXKeenBin)
 	}
@@ -328,7 +328,7 @@ func rtGeoRow(v View, file string) (SourceView, bool) {
 // xkeen.json и каталог dat стенда не меняются: запись идёт в копию во временном
 // каталоге, файлы — копии настоящих dat.
 func TestRouterGeodataView(t *testing.T) {
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "снимок и Chtimes во временном каталоге не зависят от активного ядра; работу geodata с активным ядром покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 
 	infos, err := lists.NewIndex(lists.DefaultDatDir).Files()
 	if err != nil {
@@ -476,7 +476,7 @@ func TestRouterGeodataView(t *testing.T) {
 // файла без записи geodata уходят вместе с уведомлением geodata_update:<файл>, итог
 // записи, файл которой ещё не скачан, остаётся.
 func TestRouterGeodataOutsideGone(t *testing.T) {
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "checkOutside() во временном каталоге не зависит от активного ядра; работу geodata с активным ядром покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	dir := rtGeoTempDir(t, tg.WorkDir)
 	datDir := filepath.Join(dir, "dat")
 	xkDir := filepath.Join(dir, "xkeen")

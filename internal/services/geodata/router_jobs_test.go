@@ -38,7 +38,7 @@ func rtJobsJobNow(s *Service) (running bool, job string) {
 // установки, не ставит waiting_apply и не идёт вместе с opkg.
 func TestRouterGeodataJobSlot(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальная загрузка: настоящая установка jq через opkg держит слот задания")
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "слот задания opkg и фоновый -ug не зависят от активного ядра; возврат активного ядра после -ug покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	for _, bin := range []string{rtRunXKeenBin, opkgBin} {
 		if _, err := os.Stat(bin); err != nil {
 			t.Skipf("нет %s", bin)
@@ -135,7 +135,7 @@ func TestRouterGeodataJobSlot(t *testing.T) {
 // (он ждёт замок слоя) и отменяет его: после Stop файл dat, пометка удаления и
 // состояние менеджера не меняются.
 func TestRouterGeodataAfterApplyStop(t *testing.T) {
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "отмена AfterApply через Stop() во временном слое не зависит от активного ядра; работу geodata с активным ядром покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	src, _, _ := rtRemovePick(t)
 	dir := rtGeoTempDir(t, tg.WorkDir)
 	datDir := filepath.Join(dir, "dat")
@@ -261,7 +261,7 @@ func rtJobsGeodataHolder(events <-chan configlayer.Event, holder string, wait ti
 // тиком идут под исключительным замком слоя: чужой замок даёт отказ без записи; тик
 // берёт замок только ради готового к уборке файла без отметки include_stuck.
 func TestRouterGeodataLockedWrite(t *testing.T) {
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "замок BeginExclusive, запись во временный xkeen.json и tick() не зависят от активного ядра; работу geodata с активным ядром покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	if _, err := os.Stat(rtRunXKeenBin); err != nil {
 		t.Skipf("нет %s: XKeen не установлен", rtRunXKeenBin)
 	}

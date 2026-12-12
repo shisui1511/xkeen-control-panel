@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing"
 )
@@ -50,6 +51,7 @@ func rtForeignHas(refs []ForeignRef, file string, line int) bool {
 // не обычный файл) даёт место со строкой 0, и удаление блокируется на двух путях:
 // пометка (Drop) и шаг после «Применить» (AfterApply); файл dat остаётся на месте.
 func TestRouterGeodataForeignUnreadable(t *testing.T) {
+	routertest.OneCore(t, "проверка нечитаемого чужого конфига во временном слое не зависит от активного ядра; работу geodata с активным ядром покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	e := rtRemoveNewEnv(t)
 	e.apply(t)
 

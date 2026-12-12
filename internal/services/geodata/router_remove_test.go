@@ -516,6 +516,7 @@ func TestRouterGeodataRemoveAfterApply(t *testing.T) {
 // отклоняется ошибкой с местами ссылок, черновик не меняется; после удаления чужого
 // файла пометка проходит, «Вернуть источник» её снимает.
 func TestRouterGeodataForeignRefs(t *testing.T) {
+	routertest.OneCore(t, "поиск ссылок во временных каталогах Xray и Mihomo не зависит от активного ядра; работу geodata с активным ядром покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	e := rtRemoveNewEnv(t)
 	// Применение без ссылок на dat: файлы панели попадают в манифест.
 	e.apply(t)
@@ -627,7 +628,7 @@ func rtRemoveWantExists(t *testing.T, path string, want bool) {
 // и симлинк удаляются (цель симлинка остаётся), каталог вне корней или симлинк каталога
 // наружу, недопустимое имя и каталог вместо файла — отказ без удаления.
 func TestRouterGeodataRemoveRoots(t *testing.T) {
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "проверка корней в removeDatFile во временном каталоге не зависит от активного ядра; работу geodata с активным ядром покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	base := rtGeoTempDir(t, tg.WorkDir)
 	root := filepath.Join(base, "root")
 	datDir := filepath.Join(root, "dat")

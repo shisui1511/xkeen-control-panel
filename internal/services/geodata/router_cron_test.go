@@ -148,6 +148,7 @@ func rtCronSuspend(t *testing.T, svc *Service) {
 // TestRouterGeodataCron — перенятие строки cron XKeen, «два расписания», возврат
 // строки XKeen и снятие приостановки прежней версии (D-12, D-13, D-36).
 func TestRouterGeodataCron(t *testing.T) {
+	routertest.OneCore(t, "операции над crontab и тик syncCron не зависят от активного ядра; работу geodata с активным ядром покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	svc, line := rtCronSetup(t)
 
 	v := rtCronSnap(t, svc)
@@ -308,6 +309,7 @@ func TestRouterGeodataCron(t *testing.T) {
 // сохранением, когда перенимать нечего: строки cron XKeen нет или она нестандартная
 // (D-36). Стандартную строку перенимает только «Перенять расписание».
 func TestRouterGeodataScheduleResume(t *testing.T) {
+	routertest.OneCore(t, "возобновление приостановленного расписания и CronAdopt не зависят от активного ядра; работу geodata с активным ядром покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	svc, line := rtCronSetup(t)
 	cur := func() Schedule {
 		svc.mu.Lock()

@@ -102,7 +102,7 @@ func rtAllowPrivate(t *testing.T) {
 }
 
 func TestRouterGeodataProbe(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "Probe на loopback HTTP-сервере не зависит от активного ядра; работу geodata с активным ядром покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	rtAllowPrivate(t)
 	data, datKind := rtProbeDat(t)
 

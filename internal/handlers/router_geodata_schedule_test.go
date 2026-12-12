@@ -247,6 +247,7 @@ func (e *rtSrc) rtGeoToggleNode(link string) {
 // на следующий запуск, один повтор.
 func TestRouterGeodataScheduleWaitsApply(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальное время: слот расписания geodata наступает через 90 с и больше по часам роутера")
+	routertest.CoreSpecific(t)
 	rtGeoNeedXKeen(t)
 	e := rtNewSrc(t)
 	e.freshDraft()
@@ -379,6 +380,7 @@ func TestRouterGeodataScheduleWaitsApply(t *testing.T) {
 // за период (повторного запуска нет).
 func TestRouterGeodataCatchUp(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальное время: догоняющее обновление geodata ждёт минуты")
+	routertest.OneCore(t, "догон пропущенного слота расписания geodata после перезапуска панели не зависит от активного ядра; запуск -ug и ожидание Применить на обоих ядрах покрывает TestRouterGeodataScheduleWaitsApply", "TestRouterGeodataScheduleWaitsApply")
 	rtGeoNeedXKeen(t)
 	routertest.RealTime(t, rtenv.GeodataCatchUp)
 	e := rtNewSrc(t)

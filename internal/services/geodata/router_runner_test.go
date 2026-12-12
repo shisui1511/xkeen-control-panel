@@ -94,7 +94,7 @@ func rtRunUserEntries(t *testing.T) []string {
 // поведения, поэтому метки ядра нет; на обоих ядрах сценарий идёт в сессиях стенда.
 func TestRouterXKeenUpdateRun(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальная загрузка: настоящий xkeen -ug панельным запускателем")
-	routertest.Current(t)
+	routertest.OneCore(t, "запускатель Runner.Run([-ug]), парсер вывода, буфер и таймаут не зависят от активного ядра; возврат активного ядра после -ug покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	if !rtRunExists(rtRunXKeenBin) {
 		t.Skipf("нет %s: XKeen не установлен", rtRunXKeenBin)
 	}

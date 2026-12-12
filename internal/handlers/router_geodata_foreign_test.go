@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // rtForeignAPIMaxSize — размер, с которого конфиг не просматривается на ссылки
@@ -36,6 +38,7 @@ func rtForeignAPIHasPlace(places []any) bool {
 // местом в data.refs; ревизия черновика не меняется. После уборки файла место
 // пропадает.
 func TestRouterGeodataForeignUnreadableAPI(t *testing.T) {
+	routertest.OneCore(t, "проверка нечитаемого профиля >16 МиБ в impact и 409 foreign_ref не зависит от активного ядра; работу geodata через панель на обоих ядрах покрывает TestRouterGeodataScheduleWaitsApply", "TestRouterGeodataScheduleWaitsApply")
 	e := rtNewSrc(t)
 	e.freshDraft()
 
