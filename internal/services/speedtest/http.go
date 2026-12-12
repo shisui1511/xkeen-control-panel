@@ -123,7 +123,7 @@ func dialPinnedPublic(ctx context.Context, network, addr string, underlying func
 	return nil, err
 }
 
-func measureDirect(parent context.Context, address string, limits routerprofile.Limits, result *Result, progress func(uint64)) {
+func measureDirect(parent context.Context, address string, limits routerprofile.Limits, result *Result, progress func(uint64, float64)) {
 	measureDownload(parent, address, limits, result, progress, nil, nil)
 }
 
@@ -140,7 +140,7 @@ func (c *boundConn) Close() error {
 	return c.Conn.Close()
 }
 
-func measureDownload(parent context.Context, address string, limits routerprofile.Limits, result *Result, progress func(uint64), dial func(context.Context, string, string) (net.Conn, error), before func(string) error) {
+func measureDownload(parent context.Context, address string, limits routerprofile.Limits, result *Result, progress func(uint64, float64), dial func(context.Context, string, string) (net.Conn, error), before func(string) error) {
 	ctx, cancel := context.WithTimeout(parent, time.Duration(limits.Speed.Seconds)*time.Second)
 	defer cancel()
 	client := utils.SafeHTTPClient(0)
@@ -185,9 +185,14 @@ func measureDownload(parent context.Context, address string, limits routerprofil
 	resp, err := openDownload(ctx, client, address, before)
 	if err != nil {
 		var unavailable *UnavailableError
-		if errors.Is(err, errRouteChanged) || errors.As(err, &unavailable) {
+		if errors.Is(err, errRouteChanged) {
 			result.Status = "interrupted"
-			result.Reason = "interrupted"
+			result.Reason = "route_changed"
+			return
+		}
+		if errors.As(err, &unavailable) {
+			result.Status = "interrupted"
+			result.Reason = unavailable.Error()
 			return
 		}
 		result.Reason = "server_unreachable"
@@ -229,10 +234,12 @@ func measureDownload(parent context.Context, address string, limits routerprofil
 					return
 				}
 				lastProgress = time.Now()
-				progress(result.Bytes)
+				elapsed := max(time.Millisecond, time.Since(window))
+				progress(result.Bytes, 8*float64(result.Bytes)/elapsed.Seconds()/1e6)
 			} else if time.Since(lastProgress) >= 250*time.Millisecond {
 				lastProgress = time.Now()
-				progress(result.Bytes)
+				elapsed := max(time.Millisecond, time.Since(window))
+				progress(result.Bytes, 8*float64(result.Bytes)/elapsed.Seconds()/1e6)
 			}
 			paceDownload(ctx, window, result.Bytes, limits.Speed.RateCapBPS)
 		}

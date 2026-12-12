@@ -84,6 +84,7 @@ type Batch struct {
 	StartedAt     time.Time  `json:"started_at"`
 	FinishedAt    *time.Time `json:"finished_at,omitempty"`
 	CurrentRef    string     `json:"current_ref,omitempty"`
+	CurrentMbps   *float64   `json:"current_mbps,omitempty"`
 	MemoryCheck   string     `json:"memory_check"`
 	Rows          []QueueRow `json:"rows,omitempty"`
 }
@@ -461,6 +462,7 @@ func (s *Service) run(ctx context.Context, j *job, limits routerprofile.Limits, 
 		j.batch.FinishedAt = &now
 		j.batch.ActualBytes = result.Bytes
 		j.batch.CurrentRef = ""
+		j.batch.CurrentMbps = nil
 		switch cause := context.Cause(ctx); {
 		case errors.Is(cause, errCancelled):
 			result.Status, result.Reason, result.Mbps, j.batch.State = "cancelled", "cancelled", nil, "cancelled"
@@ -479,9 +481,11 @@ func (s *Service) run(ctx context.Context, j *job, limits routerprofile.Limits, 
 		s.schedulePersist()
 	}()
 	var lastCheckpoint time.Time
-	measureDirect(ctx, j.url, limits, &result, func(bytes uint64) {
+	measureDirect(ctx, j.url, limits, &result, func(bytes uint64, mbps float64) {
 		s.mu.Lock()
 		j.batch.ActualBytes = bytes
+		v := mbps
+		j.batch.CurrentMbps = &v
 		s.mu.Unlock()
 		if time.Since(lastCheckpoint) >= 5*time.Second {
 			s.schedulePersist()
@@ -758,7 +762,11 @@ func (s *Service) measureQueuedNode(ctx context.Context, j *job, index int, limi
 			s.recordTerminal(j, index, target, "cancelled", "cancelled", 0)
 			return false
 		}
-		s.recordTerminal(j, index, target, "interrupted", "interrupted", 0)
+		reason := "interrupted"
+		if errors.Is(err, errRouteChanged) {
+			reason = "route_changed"
+		}
+		s.recordTerminal(j, index, target, "interrupted", reason, 0)
 		return true
 	}
 	adapter := s.d.Adapters[target.Kernel]
@@ -824,7 +832,7 @@ func (s *Service) measureQueuedNode(ctx context.Context, j *job, index int, limi
 
 func (s *Service) measureQueued(ctx context.Context, j *job, index int, limits routerprofile.Limits, address string, result *Result, dial func(context.Context, string, string) (net.Conn, error), before func(string) error) {
 	var last time.Time
-	measureDownload(ctx, address, limits, result, func(bytes uint64) {
+	measureDownload(ctx, address, limits, result, func(bytes uint64, mbps float64) {
 		s.mu.Lock()
 		result.Bytes = bytes
 		if index < len(j.batch.Rows) {
@@ -832,6 +840,8 @@ func (s *Service) measureQueued(ctx context.Context, j *job, index int, limits r
 			j.batch.Rows[index].Status = "running"
 		}
 		j.batch.ActualBytes = j.baseBytes + bytes
+		v := mbps
+		j.batch.CurrentMbps = &v
 		cp := *result
 		cp.Status = "running"
 		cp.Bytes = bytes
@@ -847,6 +857,8 @@ func (s *Service) measureQueued(ctx context.Context, j *job, index int, limits r
 	switch {
 	case errors.Is(cause, errCancelled):
 		result.Status, result.Reason, result.Mbps = "cancelled", "cancelled", nil
+	case errors.Is(cause, errRouteChanged):
+		result.Status, result.Reason, result.Mbps = "interrupted", "route_changed", nil
 	case cause != nil:
 		result.Status, result.Reason, result.Mbps = "interrupted", "interrupted", nil
 	}
@@ -954,6 +966,7 @@ func (s *Service) recordRow(j *job, index int, result Result) {
 	j.baseBytes += result.Bytes
 	j.batch.ActualBytes = j.baseBytes
 	j.batch.CurrentRef = ""
+	j.batch.CurrentMbps = nil
 	j.partial = nil
 	// Пропуски живут в строках пачки целиком. Журнал хранит только состоявшиеся замеры,
 	// иначе длинный список вытеснит готовый прямой результат.
@@ -1016,6 +1029,7 @@ func (s *Service) finishQueue(j *job, state string) {
 	now := time.Now()
 	j.batch.FinishedAt = &now
 	j.batch.CurrentRef = ""
+	j.batch.CurrentMbps = nil
 	j.batch.State = state
 	j.partial = nil
 	s.last = &j.batch
@@ -1026,6 +1040,10 @@ func (s *Service) finishQueue(j *job, state string) {
 func cloneBatch(batch Batch) Batch {
 	if batch.Rows != nil {
 		batch.Rows = append([]QueueRow(nil), batch.Rows...)
+	}
+	if batch.CurrentMbps != nil {
+		v := *batch.CurrentMbps
+		batch.CurrentMbps = &v
 	}
 	return batch
 }
