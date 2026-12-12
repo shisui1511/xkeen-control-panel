@@ -26,6 +26,7 @@ jobs:
   changes:
     name: Changes
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       go: ${{ steps.scope.outputs.go }}
       frontend: ${{ steps.scope.outputs.frontend }}
@@ -70,6 +71,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -108,6 +110,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -178,6 +181,7 @@ jobs:
     needs: [changes, lint-frontend]
     if: ${{ !cancelled() && needs.changes.outputs.build == 'true' && needs.lint-frontend.result != 'failure' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       matrix: ${{ fromJSON(needs.changes.outputs.build_matrix) }}
 
@@ -231,6 +235,7 @@ jobs:
   check-rules:
     name: Verify Commits & i18n
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
@@ -257,6 +262,7 @@ jobs:
   check-no-simulations:
     name: check-no-simulations
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
