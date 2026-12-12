@@ -108,17 +108,6 @@ func NewXKeenStatusCache(x *XKeenService) *XKeenStatusCache {
 	)
 }
 
-// NewXKeenStatusCacheFunc собирает кэш из готовых функций опроса: для тестов
-// других пакетов, где настоящий xkeen не запускается.
-func NewXKeenStatusCacheFunc(
-	runStatus func(ctx context.Context) (string, error),
-	runVersion func(ctx context.Context) string,
-	now func() time.Time,
-	interval time.Duration,
-) *XKeenStatusCache {
-	return newXKeenStatusCacheFunc(runStatus, runVersion, now, interval)
-}
-
 func newXKeenStatusCacheFunc(
 	runStatus func(ctx context.Context) (string, error),
 	runVersion func(ctx context.Context) string,
