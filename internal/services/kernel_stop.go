@@ -68,19 +68,7 @@ func (s *KernelService) kernelPIDs(name string) (pids []int, base string, err er
 	}
 	s.resolveBinaryPath(k)
 	base = filepath.Base(k.BinaryPath)
-	fn := s.processStatesFn
 	s.mu.Unlock()
-
-	// Подмена источника состояний (тесты): PID берутся оттуда, перепроверка exe
-	// по /proc выполняется всё равно перед сигналом.
-	if fn != nil {
-		for _, st := range fn() {
-			if st.Name == name && st.Status == "running" && st.PID > 1 {
-				pids = append(pids, st.PID)
-			}
-		}
-		return pids, base, nil
-	}
 
 	matches, _ := filepath.Glob(filepath.Join(procDir, "*/exe"))
 	for _, link := range matches {

@@ -65,11 +65,6 @@ func NewKernelSwitcher(kernels *KernelService) *KernelSwitcher {
 	}
 }
 
-// NewKernelSwitcherFunc — шов тестов: состояния и часы подменяются.
-func NewKernelSwitcherFunc(states func() []KernelProcessState, now func() time.Time, sleep func(time.Duration), deadline, interval time.Duration) *KernelSwitcher {
-	return &KernelSwitcher{states: states, now: now, sleep: sleep, deadline: deadline, interval: interval}
-}
-
 // Await опрашивает процессы до подтверждения переключения old -> target или до
 // дедлайна. Старое ядро отслеживается, только если это xray/mihomo и оно не равно
 // target (переключение «из ничего» и «на себя» подтверждается одним новым

@@ -541,19 +541,8 @@ type KernelService struct {
 	// Overridable in tests to verify TTL caching without touching the filesystem.
 	statFunc func(string) (os.FileInfo, error)
 
-	testClient    *http.Client
-	githubAPIBase string
-
-	// downloadFn и installArch подменяют загрузку ассета и архитектуру при
-	// установке (только тесты, через SetInstallSource); в продакшене пусты.
-	downloadFn  func(ctx context.Context, url, dest string) error
-	installArch string
-
 	// mihomoConfigDir — каталог конфигурации Mihomo, создаваемый при установке ядра.
 	mihomoConfigDir string
-
-	// stageHook (только тесты) зовётся перед каждой сменой статуса установки, вне s.mu.
-	stageHook func(status, stage string)
 
 	// activeMu защищает запасные источники активного ядра (ActiveState).
 	// Замки не вкладываются: ActiveState отпускает activeMu до вызова
@@ -570,28 +559,6 @@ type KernelService struct {
 	activeAt    time.Time
 	activeFresh bool
 	activeGen   uint64
-	// processStatesFn подменяет ProcessStates (только тесты), под s.mu.
-	processStatesFn func() []KernelProcessState
-}
-
-// SetReleaseSource подменяет источник релизов (базовый URL GitHub API и HTTP-клиент).
-// Нужен тестам, чтобы проверка релизов не ходила в реальную сеть; в продакшене
-// не вызывается.
-func (s *KernelService) SetReleaseSource(apiBase string, client *http.Client) {
-	s.mu.Lock()
-	s.githubAPIBase = apiBase
-	s.testClient = client
-	s.mu.Unlock()
-}
-
-// SetInstallSource подменяет загрузку ассета и архитектуру установки. Нужен
-// тестам: на amd64 у ядер нет ассетов, а сеть в тестах запрещена. Пустой arch
-// оставляет архитектуру по умолчанию, nil download — штатную загрузку.
-func (s *KernelService) SetInstallSource(arch string, download func(ctx context.Context, url, dest string) error) {
-	s.mu.Lock()
-	s.installArch = arch
-	s.downloadFn = download
-	s.mu.Unlock()
 }
 
 // SetMihomoConfigDir задаёт каталог конфигурации Mihomo, который создаётся
@@ -1248,8 +1215,6 @@ func (s *KernelService) checkLatest(ctx context.Context, name string, quiet bool
 	// Snapshot fields needed for the HTTP call
 	repo := k.Repo
 	channel := k.Channel
-	apiBase := s.githubAPIBase
-	testClient := s.testClient
 	// Копия записи и указатель кэша версии: свежую версию читаем вне s.mu.
 	verSnap := *k
 	verCacheAtStart := k.verCache
@@ -1271,10 +1236,7 @@ func (s *KernelService) checkLatest(ctx context.Context, name string, quiet bool
 		return err
 	}
 
-	githubBase := "https://api.github.com"
-	if apiBase != "" {
-		githubBase = apiBase
-	}
+	const githubBase = "https://api.github.com"
 
 	// previewReleaseWindow bounds how many recent releases are scanned for a
 	// prerelease tag on the "preview" channel. 5 was too narrow: both Xray-core
@@ -1287,12 +1249,7 @@ func (s *KernelService) checkLatest(ctx context.Context, name string, quiet bool
 		apiURL = fmt.Sprintf("%s/repos/%s/releases?per_page=%d", githubBase, repo, previewReleaseWindow)
 	}
 
-	var client *http.Client
-	if testClient != nil {
-		client = testClient
-	} else {
-		client = utils.SafeHTTPClient(15 * time.Second)
-	}
+	client := utils.SafeHTTPClient(15 * time.Second)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return fail("Request error: "+err.Error(), err)
@@ -1409,21 +1366,13 @@ func (s *KernelService) Busy() bool {
 	return s.opsActive.Load() > 0
 }
 
-// KernelBusy сообщает, идёт ли операция над конкретным ядром.
-func (s *KernelService) KernelBusy(name string) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.busyLocked(name)
-}
-
-// busyLocked — то же, что KernelBusy, для вызывающих, уже держащих s.mu.
+// busyLocked сообщает, идёт ли операция над конкретным ядром; вызывающий должен держать s.mu.
 func (s *KernelService) busyLocked(name string) bool {
 	return s.busyKernels[name]
 }
 
 // setStage обновляет статус, этап и сообщение ядра под замком s.mu.
 func (s *KernelService) setStage(name, status, stage, message string) {
-	s.notifyStage(status, stage)
 	s.mu.Lock()
 	if kk := s.kernels[name]; kk != nil {
 		kk.Status = status
@@ -1437,7 +1386,6 @@ func (s *KernelService) setStage(name, status, stage, message string) {
 // setFailed переводит ядро в failed с сообщением и видом ошибки (пустой вид —
 // сбой без собственного кода, см. KernelInfo.ErrorKind).
 func (s *KernelService) setFailed(name, message, kind string) {
-	s.notifyStage("failed", "")
 	s.mu.Lock()
 	if kk := s.kernels[name]; kk != nil {
 		kk.Status = "failed"
@@ -1448,21 +1396,10 @@ func (s *KernelService) setFailed(name, message, kind string) {
 	s.mu.Unlock()
 }
 
-// notifyStage сообщает тестовому хуку о предстоящей смене статуса (вне s.mu).
-func (s *KernelService) notifyStage(status, stage string) {
-	s.mu.RLock()
-	hook := s.stageHook
-	s.mu.RUnlock()
-	if hook != nil {
-		hook(status, stage)
-	}
-}
-
 // beginInstallLocked синхронно переводит ядро в «Старт…». Вызывается с уже
 // взятым замком ядра: ответ клиенту уходит только после этого, поэтому первый же
 // опрос статуса видит переходное состояние, а не прежний idle.
 func (s *KernelService) beginInstallLocked(name string) error {
-	s.notifyStage("downloading", KernelStageStarting)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	kk := s.kernels[name]
@@ -1512,30 +1449,6 @@ func (s *KernelService) BeginInstall(name string, onDone func(error)) error {
 	return nil
 }
 
-// Install — синхронная установка ядра (BeginInstall без фона).
-func (s *KernelService) Install(name string) error {
-	name, err := canonicalKernelName(name)
-	if err != nil {
-		return err
-	}
-	s.mu.RLock()
-	_, kernelExists := s.kernels[name]
-	s.mu.RUnlock()
-	if !kernelExists {
-		return fmt.Errorf("kernel not found: %s", name)
-	}
-
-	release, err := s.lockKernel(name)
-	if err != nil {
-		return err
-	}
-	defer release()
-	if err := s.beginInstallLocked(name); err != nil {
-		return err
-	}
-	return s.runInstall(name)
-}
-
 // knownKernelVersion — версия, которую удалось определить (не служебная строка).
 func knownKernelVersion(v string) bool {
 	switch v {
@@ -1570,8 +1483,6 @@ func (s *KernelService) runInstall(name string) error {
 	s.resolveBinaryPath(k)
 	binaryPath := k.BinaryPath
 	latestVersion := k.LatestVersion
-	arch := s.installArch
-	download := s.downloadFn
 	s.mu.Unlock()
 
 	// If latestVersion is unknown, check latest or fallback to current version for reinstall
@@ -1603,12 +1514,7 @@ func (s *KernelService) runInstall(name string) error {
 			fmt.Errorf("no release found for channel %s", channel))
 	}
 
-	if arch == "" {
-		arch = kernelAssetArch(runtime.GOARCH)
-	}
-	if download == nil {
-		download = s.downloadFile
-	}
+	arch := kernelAssetArch(runtime.GOARCH)
 
 	// Build a temporary KernelInfo for buildDownloadURL (only needs Name, Repo, LatestVersion, Channel)
 	s.mu.RLock()
@@ -1627,7 +1533,7 @@ func (s *KernelService) runInstall(name string) error {
 	}
 	defer os.Remove(tempFile) // Cleanup archive after extraction
 
-	if err := download(context.Background(), downloadURL, tempFile); err != nil {
+	if err := s.downloadFile(context.Background(), downloadURL, tempFile); err != nil {
 		return fail("Download failed: "+err.Error(), err)
 	}
 
@@ -1702,7 +1608,6 @@ func (s *KernelService) runInstall(name string) error {
 	// Версия нового бинарника определяется вне s.mu (может ждать конца операции XKeen),
 	// пока статус остаётся на этапе «Replacing…»; итог записывается под s.mu.
 	newVersion, newCache := s.probeInstalledVersion(name)
-	s.notifyStage("done", "")
 	s.mu.Lock()
 	if kk := s.kernels[name]; kk != nil {
 		s.setInstalledVersionLocked(kk, newVersion, newCache)
