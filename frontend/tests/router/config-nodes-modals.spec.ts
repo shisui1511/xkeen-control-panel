@@ -1227,6 +1227,65 @@ test(
 
     await startPage(page);
 
+    // Идемпотентная зачистка сирот прерванного прогона (правило/группа/источник живого аудита)
+    await waitApplyIdle(page, 'перед стартом живого аудита');
+    await resetDraft(page);
+    {
+      const rView = await api(page, 'GET', '/api/configlayer/routing');
+      expect(rView.status, 'GET /api/configlayer/routing').toBe(200);
+      const rRules = (rView.data?.rules ?? []) as {
+        id: string;
+        target?: { kind?: string; id?: string };
+        conds?: { type?: string; values?: string[] }[];
+      }[];
+      const rGroups = (rView.data?.groups ?? []) as {
+        id: string;
+        name: string;
+        sources?: { ids?: string[] };
+      }[];
+      const orphanGroups = rGroups.filter((g) => g.name === 'RT Живой аудит');
+      const orphanGroupIds = new Set(orphanGroups.map((g) => g.id));
+      const orphanRules = rRules.filter(
+        (r) =>
+          (r.target?.kind === 'group' && orphanGroupIds.has(r.target.id ?? '')) ||
+          (r.conds ?? []).some((c) => (c.values ?? []).includes('audit.example.invalid'))
+      );
+      if (orphanGroups.length > 0 || orphanRules.length > 0) {
+        for (const r of orphanRules) {
+          await api(page, 'POST', '/api/configlayer/routing/rules/delete', {
+            revision: (await routingInfo(page)).revision,
+            id: r.id
+          });
+        }
+        const orphanSourceIds = new Set<string>();
+        for (const g of orphanGroups) {
+          for (const sid of g.sources?.ids ?? []) {
+            if (sid && sid !== 'my') orphanSourceIds.add(sid);
+          }
+          await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
+            revision: (await routingInfo(page)).revision,
+            id: g.id,
+            cascade: { mode: '' }
+          });
+        }
+        for (const sid of orphanSourceIds) {
+          const sView = await api(page, 'GET', '/api/configlayer/sources');
+          await api(page, 'POST', '/api/configlayer/sources/delete', {
+            revision: Number(sView.data?.draft_revision ?? 0),
+            id: sid
+          });
+        }
+        if ((await routingInfo(page)).desired) {
+          await api(page, 'POST', '/api/configlayer/routing/release', {
+            revision: (await routingInfo(page)).revision
+          });
+        }
+        if ((await draftChanges(page)) > 0) await applyAndWait(page);
+        await waitApplyIdle(page, 'после зачистки сирот живого аудита');
+        await resetDraft(page);
+      }
+    }
+
     const beforeSources = new Set((await listSources(page)).map((s) => s.id));
     const stand: RoutingStand = {
       groupIds: [],
