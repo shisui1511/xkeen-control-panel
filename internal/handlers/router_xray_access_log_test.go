@@ -585,8 +585,20 @@ func TestRouterAccessLogEmptyAccess(t *testing.T) {
 	if err := os.MkdirAll(rtAccEmptyDir, 0o755); err != nil {
 		t.Fatalf("каталог журналов сценария: %v", err)
 	}
-	// Убирается последним: сначала возврат секции log прежнему владельцу.
+	// Убирается последним: сначала возврат секции log прежнему владельцу, затем сброс
+	// запомненного тестового пути, чтобы соседние тесты видели путь по умолчанию.
 	t.Cleanup(func() {
+		c := e.with(t)
+		if st := c.rtAccStatus(); st["will_write"] == rtAccEmptyPathA || st["will_write"] == rtAccEmptyPathB {
+			r := c.call(http.MethodPost, "/api/configlayer/draft", map[string]any{
+				"revision": c.revision(),
+				"section":  configlayer.CoreSectionName(configlayer.KernelXray, "log"),
+				"value":    nil,
+			})
+			if r.Status == http.StatusOK && c.rtRtDraftChanges() > 0 {
+				c.rtRtApplyOK("сброс запомненного пути access-лога")
+			}
+		}
 		_ = os.RemoveAll(rtAccEmptyDir)
 		if err := os.Remove(rtAccDeniedPath); err == nil && core == "xray" {
 			t.Log("Xray сам создал журнал по пути вне /opt/var/log, убран при выходе")
