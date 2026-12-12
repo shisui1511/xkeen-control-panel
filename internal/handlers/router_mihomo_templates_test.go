@@ -698,33 +698,16 @@ func (e *rtSrc) rtFillSniffer() (value map[string]any, dirty bool) {
 	return value, dirty
 }
 
-// rtFillDropSavedDraft удаляет сохранённые значения секций Mihomo из черновика
-// без «Применить». Секции под управлением панели не трогаются.
-func (e *rtSrc) rtFillDropSavedDraft() bool {
+// rtFillPresetMihomo сбрасывает в черновике все секции Mihomo на встроенные пресеты
+// без «Применить» (работает в состояниях pending и panel).
+func (e *rtSrc) rtFillPresetMihomo() {
 	e.t.Helper()
-	if _, taken := e.rtRtOwnership("mihomo"); taken {
-		return false
-	}
 	for _, id := range configlayer.MihomoSectionIDs {
-		r := e.call(http.MethodPost, "/api/configlayer/draft", map[string]any{"revision": e.revision(), "section": configlayer.CoreSectionName(configlayer.KernelMihomo, id), "value": nil})
+		r := e.rtCoresPost("/preset", map[string]any{"kernel": "mihomo", "section": id})
 		if r.Status != http.StatusOK {
-			e.t.Fatalf("удаление сохранённой секции Mihomo %s: %d %s", id, r.Status, r.Code)
+			e.t.Fatalf("пресет секции Mihomo %s: %d %s", id, r.Status, r.Code)
 		}
 	}
-	return true
-}
-
-// rtFillDropSaved удаляет сохранённые значения секций Mihomo из черновика и
-// применяет, если они там были. Секции под управлением панели не трогаются.
-func (e *rtSrc) rtFillDropSaved() {
-	e.t.Helper()
-	if !e.rtFillDropSavedDraft() {
-		return
-	}
-	if e.rtRtDraftChanges() > 0 {
-		e.rtRtApplyOK("сброс сохранённых секций Mihomo")
-	}
-	e.rtRstIdle()
 }
 
 // rtFillHasSkip — в секции sniffer есть skip-domain с записью шаблона.
@@ -760,12 +743,17 @@ func TestRouterCoresFill(t *testing.T) {
 		t.Fatalf("шаблон %s больше не содержит заглушки подписки или skip-domain: сценарий устарел", file)
 	}
 
-	// Значения секций Mihomo переживают отпускание (D-09): прошлый прогон оставил
-	// бы sniffer шаблона в черновике, и проверка «до заполнения» не имела бы смысла.
-	e.rtFillDropSaved()
-	t.Cleanup(e.rtFillDropSaved)
-
-	m := rtCoresLiveMihomoTake(t, e, tg)
+	// Значения секций Mihomo переживают отпускание (D-09): сбрасываем секции на
+	// встроенные пресеты в одном черновике со взятием, чтобы не зависеть от прошлых
+	// прогонов и чужих ссылок rule-set в config.yaml стенда.
+	m := rtCoresLiveMihomoTakeDraft(t, e, tg)
+	t.Cleanup(func() {
+		if m.taken {
+			e.with(t).rtFillPresetMihomo()
+		}
+	})
+	e.rtFillPresetMihomo()
+	e.rtRtApplyOK("взятие маршрутизации Mihomo с пресетами секций")
 	panelFile := rtTplProfilePath("xcp-main")
 	before, err := os.ReadFile(panelFile)
 	if err != nil {
@@ -817,11 +805,11 @@ func TestRouterCoresFill(t *testing.T) {
 		}
 	}
 
+	e.rtFillPresetMihomo()
 	if !m.rtCoresLiveRelease(t) {
 		t.FailNow()
 	}
 	if r := e.rtCoresPost("/fill", map[string]any{"template": file}); r.Status != http.StatusConflict || r.Code != "section_not_managed" {
 		t.Errorf("fill при отпущенном Mihomo: %d %q, ожидалось 409 section_not_managed", r.Status, r.Code)
 	}
-	e.rtFillDropSavedDraft()
 }
