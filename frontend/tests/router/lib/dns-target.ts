@@ -1,11 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 import { T } from './env';
-import { addToDraft, api, nodeLink, randomPort, resetDraft } from './nodes-api';
+import { addToDraft, api, listSources, nodeLink, randomPort, resetDraft } from './nodes-api';
 
 // Подготовка стенда к перехвату DNS для роутерных сценариев (фаза 148): секция DNS ядра, маршрутизация
 // панели и группа-цель «Прокси». Без неё включение заблокировано (section, routing, group), и
-// сценарии перехвата молча пропускаются. Помощник делает только недостающее и запоминает, что
-// сделал сам: уборка возвращает ровно это. Сеть не подменяется.
+// сценарии перехвата падают с явной ошибкой подготовки (D-16). Помощник делает только недостающее
+// и запоминает, что сделал сам: уборка возвращает ровно это. Сеть не подменяется.
 
 export const DNS_TARGET_GROUP = 'Прокси';
 
@@ -16,13 +16,16 @@ export interface DnsTargetPrep {
   sectionKernel: string;
   /** Имя узла из testdata, который помощник положил в «Мои узлы», чтобы группы не были пустыми. */
   nodeName: string;
+  /** Внутренний идентификатор добавленной подписки стенда (без URL и имён узлов). */
+  subscriptionId?: string;
 }
 
 export const emptyDnsTargetPrep = (): DnsTargetPrep => ({
   groupId: '',
   routingTaken: false,
   sectionKernel: '',
-  nodeName: ''
+  nodeName: '',
+  subscriptionId: ''
 });
 
 async function draftRevision(page: Page): Promise<number> {
@@ -47,15 +50,68 @@ async function applyAndWait(page: Page): Promise<void> {
     .toBe(true);
 }
 
+/** Есть ли среди включённых источников подписка с хотя бы одним узлом. */
+export async function hasWorkingSubscription(page: Page): Promise<boolean> {
+  const view = await api(page, 'GET', '/api/configlayer/sources');
+  expect(view.status, 'GET /api/configlayer/sources').toBe(200);
+  const sources = (view.data?.sources ?? []) as {
+    kind?: string;
+    enabled?: boolean;
+    nodes?: unknown[];
+    node_count?: number;
+  }[];
+  return sources.some(
+    (s) =>
+      s.kind === 'subscription' &&
+      s.enabled !== false &&
+      ((Array.isArray(s.nodes) && s.nodes.length > 0) || Number(s.node_count ?? 0) > 0)
+  );
+}
+
+/** Добавляет реальную подписку стенда без утечек URL и имён узлов; при отказе бросает явную ошибку. */
+async function addStandSubscription(
+  page: Page,
+  subUrl: string,
+  prep: DnsTargetPrep
+): Promise<void> {
+  const beforeIds = new Set((await listSources(page)).map((s) => s.id));
+  const preview = await api(page, 'POST', '/api/configlayer/sources/preview', {
+    text: subUrl,
+    files: []
+  });
+  if (preview.status !== 200 || !preview.data?.token) {
+    const code = preview.code ? ` (${preview.code})` : '';
+    throw new Error(`предпросмотр подписки стенда не удался: HTTP ${preview.status}${code}`);
+  }
+  const add = await api(page, 'POST', '/api/configlayer/sources/add', {
+    revision: await draftRevision(page),
+    token: preview.data.token
+  });
+  if (add.status !== 200) {
+    const code = add.code ? ` (${add.code})` : '';
+    throw new Error(`добавление подписки стенда не удалось: HTTP ${add.status}${code}`);
+  }
+  const added = (await listSources(page)).find((s) => !beforeIds.has(s.id));
+  if (added?.id) prep.subscriptionId = added.id;
+}
+
 /**
- * На стенде без узлов дефолтные группы «Авто» и «Прокси» пусты, и «Применить» блокирует
- * group_empty (D-36). Тогда в «Мои узлы» кладётся узел из testdata; уборка его убирает.
+ * Обеспечивает рабочий узел для групп и внешней пробы перехвата DNS: при заданной
+ * XCP_RT_SUBSCRIPTION_URL добавляет реальную подписку стенда (без утечек URL и имён узлов),
+ * иначе при пустых группах (group_empty) кладёт резервный узел из testdata. Возвращает true,
+ * если в черновик добавлен источник или узел.
  */
-async function ensureNodeForGroups(page: Page, prep: DnsTargetPrep): Promise<void> {
-  if (!(await hasGroupEmpty(page))) return;
+async function ensureNodeForGroups(page: Page, prep: DnsTargetPrep): Promise<boolean> {
+  const subUrl = (process.env.XCP_RT_SUBSCRIPTION_URL ?? '').trim();
+  if (/^https?:\/\//.test(subUrl) && !(await hasWorkingSubscription(page))) {
+    await addStandSubscription(page, subUrl, prep);
+    return true;
+  }
+  if (!(await hasGroupEmpty(page))) return false;
   const name = `RtDnsNode${randomPort()}`;
   await addToDraft(page, nodeLink('vless_ws.txt', randomPort(), name));
   prep.nodeName = name;
+  return true;
 }
 
 /** Блокирует ли черновик «Применить» проблемой group_empty (пустые группы при взятой маршрутизации). */
@@ -67,13 +123,28 @@ async function hasGroupEmpty(page: Page): Promise<boolean> {
 }
 
 /**
- * Убирает узел, положенный ensureNodeForGroups. Если маршрутизацию до помощника уже держала панель,
- * она остаётся под панелью, и без узла группы «Применить» снова блокирует group_empty (409
- * apply_blocked): применённое состояние стенда без узлов недостижимо. Тогда узел возвращается и
- * остаётся на стенде, причина идёт в аннотацию теста, а применение проходит (D-36).
+ * Если маршрутизацию до помощника уже держала панель, она остаётся под панелью, и без узла
+ * группы «Применить» блокирует group_empty (409 apply_blocked): применённое состояние без
+ * узлов недостижимо. Тогда в черновик кладётся резервный узел, причина идёт в аннотацию
+ * теста, а применение проходит (D-36).
  */
-async function releaseNode(page: Page, prep: DnsTargetPrep): Promise<void> {
-  if (!prep.nodeName) return;
+async function keepFallbackNodeIfGroupEmpty(
+  page: Page,
+  prep: DnsTargetPrep,
+  preferredName?: string
+): Promise<void> {
+  if (prep.routingTaken || !(await hasGroupEmpty(page))) return;
+  const name = preferredName || `RtDnsNode${randomPort()}`;
+  await addToDraft(page, nodeLink('vless_ws.txt', randomPort(), name));
+  test.info().annotations.push({
+    type: 'stand',
+    description: `узел ${name} оставлен: маршрутизацию держала панель до прогона, без узла «Применить» блокирует group_empty`
+  });
+}
+
+/** Убирает узел, положенный ensureNodeForGroups. */
+async function releaseNode(page: Page, prep: DnsTargetPrep): Promise<boolean> {
+  if (!prep.nodeName) return false;
   const view = await api(page, 'GET', '/api/configlayer/sources');
   expect(view.status, 'GET /api/configlayer/sources').toBe(200);
   const sources = (view.data?.sources ?? []) as {
@@ -84,18 +155,13 @@ async function releaseNode(page: Page, prep: DnsTargetPrep): Promise<void> {
     .filter((s) => s.kind === 'my')
     .flatMap((s) => s.nodes ?? [])
     .find((n) => n.name === prep.nodeName);
-  if (!entry?.entry_id) return;
+  if (!entry?.entry_id) return false;
   const del = await api(page, 'POST', '/api/configlayer/sources/nodes/delete', {
     revision: Number(view.data?.draft_revision ?? 0),
     entry_id: entry.entry_id
   });
   expect(del.status, 'удаление узла помощника').toBe(200);
-  if (prep.routingTaken || !(await hasGroupEmpty(page))) return;
-  await addToDraft(page, nodeLink('vless_ws.txt', randomPort(), prep.nodeName));
-  test.info().annotations.push({
-    type: 'stand',
-    description: `узел ${prep.nodeName} оставлен: маршрутизацию держала панель до прогона, без узла «Применить» блокирует group_empty`
-  });
+  return true;
 }
 
 async function routingInfo(
@@ -120,6 +186,50 @@ async function dnsBlocks(page: Page): Promise<{ blocks: string[]; kernel: string
   };
 }
 
+async function takeDnsSection(page: Page, kernel: string, prep: DnsTargetPrep): Promise<void> {
+  const take = await api(page, 'POST', '/api/configlayer/cores/take', {
+    revision: await draftRevision(page),
+    kernel,
+    sections: ['dns'],
+    ack_comments: true
+  });
+  expect(take.status, `взятие секции DNS ${kernel}: ${JSON.stringify(take.data)}`).toBe(200);
+  prep.sectionKernel = kernel;
+}
+
+async function ensureRoutingAndGroup(page: Page, prep: DnsTargetPrep): Promise<boolean> {
+  let changed = false;
+  if (!(await routingInfo(page)).desired) {
+    const take = await api(page, 'POST', '/api/configlayer/routing/take', {
+      revision: (await routingInfo(page)).revision
+    });
+    expect(take.status, `взятие маршрутизации: ${JSON.stringify(take.data)}`).toBe(200);
+    prep.routingTaken = true;
+    changed = true;
+  }
+  if (!(await routingInfo(page)).groupNames.includes(DNS_TARGET_GROUP)) {
+    const saved = await api(page, 'POST', '/api/configlayer/routing/groups/save', {
+      revision: (await routingInfo(page)).revision,
+      group: {
+        id: '',
+        name: DNS_TARGET_GROUP,
+        mode: 'manual',
+        sources: { all: true, ids: [] },
+        include: [],
+        exclude: [],
+        regex: false,
+        picks: [],
+        members: [{ kind: 'direct' }],
+        reserve: ''
+      }
+    });
+    expect(saved.status, `группа-цель перехвата: ${JSON.stringify(saved.data)}`).toBe(200);
+    prep.groupId = String((saved.data?.group as { id?: string } | undefined)?.id ?? '');
+    changed = true;
+  }
+  return changed;
+}
+
 /**
  * Снимает блокировки включения section, routing и group: берёт секцию DNS (Xray) и
  * маршрутизацию, создаёт группу «Прокси», если её нет, применяет. Секции Mihomo приходят
@@ -137,80 +247,47 @@ export async function ensureDnsTarget(
     v = await dnsBlocks(page);
   }
   const mihomoSection = v.kernel === 'mihomo' && v.blocks.includes('section');
-  const needGroup = v.blocks.includes('group');
-  const needRouting = v.blocks.includes('routing') || needGroup || mihomoSection;
+  const needRouting = v.blocks.includes('routing') || v.blocks.includes('group') || mihomoSection;
   let changed = false;
 
   if (v.blocks.includes('section') && !mihomoSection) {
-    const take = await api(page, 'POST', '/api/configlayer/cores/take', {
-      revision: await draftRevision(page),
-      kernel: v.kernel,
-      sections: ['dns'],
-      ack_comments: true
-    });
-    expect(take.status, `взятие секции DNS ${v.kernel}: ${JSON.stringify(take.data)}`).toBe(200);
-    prep.sectionKernel = v.kernel;
+    await takeDnsSection(page, v.kernel, prep);
     changed = true;
   }
-  if (needRouting) {
-    if (!(await routingInfo(page)).desired) {
-      const take = await api(page, 'POST', '/api/configlayer/routing/take', {
-        revision: (await routingInfo(page)).revision
-      });
-      expect(take.status, `взятие маршрутизации: ${JSON.stringify(take.data)}`).toBe(200);
-      prep.routingTaken = true;
-      changed = true;
-    }
-    if (!(await routingInfo(page)).groupNames.includes(DNS_TARGET_GROUP)) {
-      const saved = await api(page, 'POST', '/api/configlayer/routing/groups/save', {
-        revision: (await routingInfo(page)).revision,
-        group: {
-          id: '',
-          name: DNS_TARGET_GROUP,
-          mode: 'manual',
-          sources: { all: true, ids: [] },
-          include: [],
-          exclude: [],
-          regex: false,
-          picks: [],
-          members: [{ kind: 'direct' }],
-          reserve: ''
-        }
-      });
-      expect(saved.status, `группа-цель перехвата: ${JSON.stringify(saved.data)}`).toBe(200);
-      prep.groupId = String((saved.data?.group as { id?: string } | undefined)?.id ?? '');
-      changed = true;
-    }
+  if (needRouting && (await ensureRoutingAndGroup(page, prep))) {
+    changed = true;
   }
-  if (changed) {
-    await ensureNodeForGroups(page, prep);
+  const nodeAdded = await ensureNodeForGroups(page, prep);
+  if (changed || nodeAdded) {
     await applyAndWait(page);
   }
   return prep;
 }
 
+async function releaseDnsGroup(page: Page, groupId: string): Promise<void> {
+  // Включение перехвата записывает id группы по умолчанию в параметры: без сброса после удаления
+  // группы в параметрах остаётся ссылка на неё, и следующее включение блокируется (group).
+  const dns = await api(page, 'GET', '/api/configlayer/dns');
+  const params = (dns.data?.draft_params ?? null) as { group?: string; zones?: string[] } | null;
+  if (params?.group === groupId) {
+    const reset = await api(page, 'POST', '/api/configlayer/draft', {
+      revision: await draftRevision(page),
+      section: 'dns_takeover',
+      value: { group: '', zones: params.zones ?? [] }
+    });
+    expect(reset.status, 'сброс группы в параметрах перехвата').toBe(200);
+  }
+  const del = await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
+    revision: (await routingInfo(page)).revision,
+    id: groupId,
+    cascade: { mode: '' }
+  });
+  expect(del.status, 'удаление группы-цели').toBe(200);
+}
+
 /** Возвращает стенд к состоянию до ensureDnsTarget: группа, маршрутизация, секция. */
 export async function releaseDnsTarget(page: Page, prep: DnsTargetPrep): Promise<void> {
-  if (prep.groupId) {
-    // Включение перехвата записывает id группы по умолчанию в параметры: без сброса после удаления
-    // группы в параметрах остаётся ссылка на неё, и следующее включение блокируется (group).
-    const dns = await api(page, 'GET', '/api/configlayer/dns');
-    const params = (dns.data?.draft_params ?? null) as { group?: string; zones?: string[] } | null;
-    if (params?.group === prep.groupId) {
-      const reset = await api(page, 'POST', '/api/configlayer/draft', {
-        revision: await draftRevision(page),
-        section: 'dns_takeover',
-        value: { group: '', zones: params.zones ?? [] }
-      });
-      expect(reset.status, 'сброс группы в параметрах перехвата').toBe(200);
-    }
-    const del = await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
-      revision: (await routingInfo(page)).revision,
-      id: prep.groupId,
-      cascade: { mode: '' }
-    });
-    expect(del.status, 'удаление группы-цели').toBe(200);
-  }
+  if (prep.groupId) await releaseDnsGroup(page, prep.groupId);
   if (prep.routingTaken) {
     const rel = await api(page, 'POST', '/api/configlayer/routing/release', {
       revision: (await routingInfo(page)).revision
@@ -225,7 +302,19 @@ export async function releaseDnsTarget(page: Page, prep: DnsTargetPrep): Promise
     });
     expect(rel.status, 'возврат секции DNS').toBe(200);
   }
-  await releaseNode(page, prep);
+  let removedSource = false;
+  if (prep.subscriptionId) {
+    const del = await api(page, 'POST', '/api/configlayer/sources/delete', {
+      revision: await draftRevision(page),
+      id: prep.subscriptionId
+    });
+    expect([200, 404], 'удаление подписки помощника').toContain(del.status);
+    removedSource = del.status === 200;
+  }
+  const removedNode = await releaseNode(page, prep);
+  if (removedSource || removedNode) {
+    await keepFallbackNodeIfGroupEmpty(page, prep, prep.nodeName || undefined);
+  }
   const st = await api(page, 'GET', '/api/configlayer/state');
   if (Number(st.data?.draft_changes ?? 0) > 0) await applyAndWait(page);
   await resetDraft(page);

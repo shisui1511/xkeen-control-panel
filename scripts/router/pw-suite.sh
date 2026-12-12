@@ -188,6 +188,7 @@ fi
 
 # Каталоги запусков этого этапа: EXIT-trap убирает state.json (cookie и CSRF) только в них —
 # соседние этапы той же ветви пишут в другие каталоги.
+FAMILY_DIR="$RT_REPORT/$ID/$CORE_DIR$SUB/families"
 USED=""
 PW_DIR=""
 STATE=""
@@ -226,6 +227,9 @@ pw_cleanup() {
     rm -f "$RT_REPORT/$ID/$CORE_DIR$SUB/$_n/state.json" "$RT_REPORT/$ID/$CORE_DIR$SUB/$_n/state.json.restore.json"
     rm -rf "$RT_REPORT/$ID/$CORE_DIR$SUB/$_n/artifacts"/.playwright-artifacts-*
   done
+  case "${FAMILY_DIR:-}" in
+    "$ROOT"/build/router/*) rm -rf "$FAMILY_DIR" ;;
+  esac
 }
 trap pw_cleanup EXIT
 # Прерывание сигналом тоже запускает EXIT-trap (иначе storageState с cookie остался бы на ПК).
@@ -294,6 +298,7 @@ run_pw() {
       XCP_PW_OUT=$OUT \
       XCP_PW_JSON=$_json \
       XCP_PW_WORKERS=$_workers \
+      XCP_PW_FAMILY_DIR="$FAMILY_DIR" \
       XCP_PW_VERSION_GUARD=$ID \
       XCP_PW_PROGRESS="$RT_REPORT/progress.tsv" \
       XCP_PW_TARGET=$ID \
@@ -310,11 +315,28 @@ run_pw() {
 
 READ_SPECS=""
 REST_SPECS=""
+EXPLICIT_SPECS=0
+EXPLICIT_CLEANUP=0
 if [ -n "$SWITCH" ]; then
   REST_SPECS=$SPECS
 else
-  [ -n "$SPECS" ] || SPECS=$(cd "$ROOT/frontend/tests/router" && ls ./*.spec.ts | sed 's#^\./##' | tr '\n' ' ')
+  if [ -n "$SPECS" ]; then
+    EXPLICIT_SPECS=1
+  else
+    SPECS=$(cd "$ROOT/frontend/tests/router" && ls ./*.spec.ts | sed 's#^\./##' | tr '\n' ' ')
+  fi
   for _s in $SPECS; do
+    # При полном автосборе хвостовой уборщик семейств идёт отдельным этапом pw-cleanup без фильтров.
+    # Если zz-family-cleanup.spec.ts передан явно (например, из rerun-plan.mjs / SUITE=rerun),
+    # оставляем его в REST_SPECS и не запускаем повторный pw-cleanup.
+    case "${_s#tests/router/}" in
+      zz-family-cleanup.spec.ts)
+        if [ "$EXPLICIT_SPECS" = 0 ]; then
+          continue
+        fi
+        EXPLICIT_CLEANUP=1
+        ;;
+    esac
     # вид спека — строка `// e2e-kind: read` в первых пяти строках; без неё спек изменяющий.
     # select-changed.mjs и session.mjs передают пути от frontend/ (`tests/router/x.spec.ts`),
     # полный набор — имена файлов: путь без каталога достраивается.
@@ -525,6 +547,7 @@ if [ -n "$READ_SPECS" ]; then
   stop_check $FIRST_SPECS $SECOND_SPECS
 fi
 if [ -n "$FIRST_SPECS" ]; then
+  [ -n "$SWITCH" ] || mkdir -p "$FAMILY_DIR"
   if [ -n "$SWITCH" ]; then use_dir pw-switch; else use_dir pw; fi
   : >"$LOG"
   rc=0
@@ -536,12 +559,31 @@ if [ -n "$FIRST_SPECS" ]; then
   stop_check $SECOND_SPECS
 fi
 if [ -n "$SECOND_SPECS" ]; then
+  mkdir -p "$FAMILY_DIR"
   use_dir pw-2
   : >"$LOG"
   rc=0
   # shellcheck disable=SC2086
   run_pw "$PW_DIR/report.json" 1 $SECOND_SPECS || rc=$?
   finish_run "$PW_DIR/report.json" "$rc"
+  RUNS=$((RUNS + 1))
+  stop_check
+fi
+if [ -z "$SWITCH" ] && [ "$PART" != read ] && [ "$EXPLICIT_CLEANUP" = 0 ] && { [ -f "$FAMILY_DIR/family-dns.json" ] || [ -f "$FAMILY_DIR/family-dns.failed" ]; }; then
+  use_dir pw-cleanup
+  : >"$LOG"
+  rc=0
+  _saved_pw_grep=${RT_PW_GREP:-}
+  _saved_pw_core_only=${RT_PW_CORE_ONLY:-}
+  _saved_pw_grep_invert=${RT_PW_GREP_INVERT:-}
+  RT_PW_GREP=""
+  RT_PW_CORE_ONLY=""
+  RT_PW_GREP_INVERT=""
+  run_pw "$PW_DIR/report.json" 1 tests/router/zz-family-cleanup.spec.ts || rc=$?
+  finish_run "$PW_DIR/report.json" "$rc"
+  RT_PW_GREP=$_saved_pw_grep
+  RT_PW_CORE_ONLY=$_saved_pw_core_only
+  RT_PW_GREP_INVERT=$_saved_pw_grep_invert
   RUNS=$((RUNS + 1))
   stop_check
 fi

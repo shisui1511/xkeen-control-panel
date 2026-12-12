@@ -6,8 +6,9 @@ import { test, expect, type Browser, type Locator, type Page } from '@playwright
 import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
-import { CORE_TAG } from './lib/known';
+import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG } from './lib/known';
 import { settleMotion } from './lib/motion';
+import { switchThemeInPlace } from './lib/pages';
 import { escapeRe } from './lib/regex';
 import {
   addToDraft,
@@ -503,62 +504,77 @@ test(
   }
 );
 
-for (const theme of ['light', 'dark'] as const) {
-  test(`traffic-limits axe: вкладка и модалка, тема ${theme}`, async ({ page }) => {
+test(
+  'traffic-limits axe: вкладка и модалка, темы dark и light',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка axe вкладки и модалки лимитов трафика не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+    }
+  },
+  async ({ page }) => {
     test.setTimeout(T.page * 4);
     const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
+    await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
     const problems: string[] = [];
     for (const width of [390, 1280]) {
       await openTraffic(page, '#/traffic?tab=limits', width);
-      expect(
-        await page.evaluate(() => document.documentElement.getAttribute('data-theme')),
-        'применена тема'
-      ).toBe(theme);
       await limitsReady(page);
-      if (width === 390) {
+      for (const theme of ['dark', 'light'] as const) {
+        await switchThemeInPlace(page, theme);
         expect(
-          await page.evaluate(() => document.documentElement.dataset.density),
-          'на 390 px авто-плотность compact'
-        ).toBe('compact');
-        for (const v of await touchTargetsBelow44(page.getByTestId('traffic-limits'))) {
-          problems.push(`390 px, касание вкладки: ${v}`);
+          await page.evaluate(() => document.documentElement.getAttribute('data-theme')),
+          `${width} px, ${theme}: применена тема`
+        ).toBe(theme);
+        if (width === 390) {
+          expect(
+            await page.evaluate(() => document.documentElement.dataset.density),
+            `${theme}: на 390 px авто-плотность compact`
+          ).toBe('compact');
+          for (const v of await touchTargetsBelow44(page.getByTestId('traffic-limits'))) {
+            problems.push(`390 px ${theme}, касание вкладки: ${v}`);
+          }
+          for (const v of await touchZonesOverlapping(page.getByTestId('traffic-limits'))) {
+            problems.push(`390 px ${theme}, пересечение зон касания вкладки: ${v}`);
+          }
+          const wide = await page.evaluate(() => ({
+            scroll: document.documentElement.scrollWidth,
+            inner: window.innerWidth
+          }));
+          if (wide.scroll > wide.inner + 1) {
+            problems.push(`390 px ${theme}: scrollWidth ${wide.scroll} шире окна ${wide.inner}`);
+          }
         }
-        for (const v of await touchZonesOverlapping(page.getByTestId('traffic-limits'))) {
-          problems.push(`390 px, пересечение зон касания вкладки: ${v}`);
+        for (const v of await axeSevere(page, '[data-testid="traffic-limits"]')) {
+          problems.push(`${width} px ${theme}, вкладка: ${v}`);
         }
-      }
-      for (const v of await axeSevere(page, '[data-testid="traffic-limits"]')) {
-        problems.push(`${width} px, вкладка: ${v}`);
       }
       await page.getByTestId('traffic-limit-add').click();
       const modal = page.getByTestId('traffic-limit-modal');
       await expect(modal).toBeVisible({ timeout: T.action });
-      for (const v of await axeSevere(page, '.modal-container[role="dialog"]')) {
-        problems.push(`${width} px, модалка: ${v}`);
-      }
-      if (width === 390) {
-        for (const v of await touchTargetsBelow44(
-          page.locator('.modal-container[role="dialog"]')
-        )) {
-          problems.push(`390 px, касание модалки лимита: ${v}`);
+      for (const theme of ['dark', 'light'] as const) {
+        await switchThemeInPlace(page, theme);
+        for (const v of await axeSevere(page, '.modal-container[role="dialog"]')) {
+          problems.push(`${width} px ${theme}, модалка: ${v}`);
         }
-        for (const v of await touchZonesOverlapping(
-          page.locator('.modal-container[role="dialog"]')
-        )) {
-          problems.push(`390 px, пересечение зон касания модалки лимита: ${v}`);
+        if (width === 390) {
+          for (const v of await touchTargetsBelow44(
+            page.locator('.modal-container[role="dialog"]')
+          )) {
+            problems.push(`390 px ${theme}, касание модалки лимита: ${v}`);
+          }
+          for (const v of await touchZonesOverlapping(
+            page.locator('.modal-container[role="dialog"]')
+          )) {
+            problems.push(`390 px ${theme}, пересечение зон касания модалки лимита: ${v}`);
+          }
         }
       }
       await modal.getByRole('button', { name: say('traffic.limits.cancel', true) }).click();
       await expect(modal).toHaveCount(0, { timeout: T.action });
       if (width === 390) {
-        const wide = await page.evaluate(() => ({
-          scroll: document.documentElement.scrollWidth,
-          inner: window.innerWidth
-        }));
-        if (wide.scroll > wide.inner + 1) {
-          problems.push(`390 px: scrollWidth ${wide.scroll} шире окна ${wide.inner}`);
-        }
         // Лимитов теста здесь нет (их удаляют prepare и предыдущий тест), поэтому замер выше
         // видел пустую вкладку; переключатель и три кнопки карточки — на лимите замера. Порог
         // 1 ТБ и «Уведомить»: исчерпание недостижимо, ядро и группы не трогаются.
@@ -602,5 +618,5 @@ for (const theme of ['light', 'dark'] as const) {
     }
     expect(problems, problems.join('\n')).toEqual([]);
     await guard.assertClean();
-  });
-}
+  }
+);

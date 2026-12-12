@@ -3,6 +3,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
+import { ONE_CORE_ANNOTATION, ONE_CORE_TAG } from './lib/known';
 import { settleMotion } from './lib/motion';
 import {
   addToDraft,
@@ -146,24 +147,46 @@ async function footerProblems(page: Page, width: number, height: number): Promis
   return problems;
 }
 
-test('dialogs: 390 px — кнопки подвала не ниже 44 px', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  const problems = await footerProblems(page, 390, 844);
-  expect(problems, problems.join('\n')).toEqual([]);
-  await guard.assertClean();
-});
+test(
+  'dialogs: 390 px — кнопки подвала не ниже 44 px',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'высота кнопок подвала диалогов на 390 px не зависит от активного ядра; covered-by: config-files applies vp:1280'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    const problems = await footerProblems(page, 390, 844);
+    expect(problems, problems.join('\n')).toEqual([]);
+    await guard.assertClean();
+  }
+);
 
 test.describe('касание', () => {
   test.use({ hasTouch: true });
 
-  test('dialogs: касание на 1024 px — кнопки подвала не ниже 44 px', async ({ page }) => {
-    const guard = attachConsoleGuard(page);
-    await page.setViewportSize({ width: 1024, height: 768 });
-    await startPage(page);
-    const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
-    expect(coarse, 'эмуляция касания включает (pointer: coarse)').toBe(true);
-    const problems = await footerProblems(page, 1024, 768);
-    expect(problems, problems.join('\n')).toEqual([]);
-    await guard.assertClean();
-  });
+  test(
+    'dialogs: касание на 1024 px — кнопки подвала не ниже 44 px',
+    {
+      tag: ONE_CORE_TAG,
+      annotation: {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'высота кнопок подвала диалогов на касании 1024 px не зависит от активного ядра; covered-by: config-files applies vp:1280'
+      }
+    },
+    async ({ page }) => {
+      const guard = attachConsoleGuard(page);
+      await page.setViewportSize({ width: 1024, height: 768 });
+      await startPage(page);
+      const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+      expect(coarse, 'эмуляция касания включает (pointer: coarse)').toBe(true);
+      const problems = await footerProblems(page, 1024, 768);
+      expect(problems, problems.join('\n')).toEqual([]);
+      await guard.assertClean();
+    }
+  );
 });

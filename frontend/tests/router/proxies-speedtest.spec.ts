@@ -8,7 +8,7 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
-import { CORE_TAG } from './lib/known';
+import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG } from './lib/known';
 import {
   addToDraft,
   api,
@@ -18,6 +18,7 @@ import {
   waitApplyIdle,
   withPanel
 } from './lib/nodes-api';
+import { switchThemeInPlace } from './lib/pages';
 import {
   applyAndWait,
   myEntryIds,
@@ -472,117 +473,146 @@ test(
   }
 );
 
-for (const theme of ['light', 'dark']) {
-  test(`speed-a11y theme:${theme}`, async ({ page }) => {
-    await page.addInitScript((value) => localStorage.setItem('theme', value), theme);
+test(
+  'speed-a11y: темы dark и light',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка axe вкладки замера скорости не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+    }
+  },
+  async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
     const guard = attachConsoleGuard(page);
     await openSpeed(page);
     await page.getByTestId('speed-settings-toggle').click();
-    expect(await axeSevere(page, '[data-testid="proxies-runtime-tabs"]')).toEqual([]);
-    expect(await axeSevere(page, '[data-testid="speedtest-panel"]')).toEqual([]);
-    await guard.assertClean();
-  });
-}
-
-test('speed-viewport: адрес, клавиатура и ширина вкладки', async ({ page }) => {
-  let guard = attachConsoleGuard(page);
-  await openSpeed(page);
-  const groups = page.getByTestId('proxies-tab-groups');
-  const speed = page.getByTestId('proxies-tab-speedtest');
-  const panel = page.getByTestId('speedtest-panel');
-  await expect(speed).toHaveAttribute('aria-controls', 'speedtest-panel');
-  await expect(panel).toHaveAttribute('aria-labelledby', 'proxies-tab-speedtest');
-  await speed.press('ArrowLeft');
-  await expect(groups).toBeFocused();
-  await expect(page).toHaveURL(/#\/proxies$/);
-  await expect(panel).toBeHidden();
-  await groups.press('ArrowRight');
-  await expect(speed).toBeFocused();
-  await expect(page).toHaveURL(/#\/proxies\?tab=speedtest$/);
-  for (const theme of ['light', 'dark']) {
-    await page.evaluate((value) => localStorage.setItem('theme', value), theme);
-    await guard.assertClean();
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    guard = attachConsoleGuard(page);
-    await expect(panel).toBeVisible({ timeout: T.page });
-    await page.getByTestId('speed-settings-toggle').click();
-    await expect(page.getByTestId('speed-direct-url')).toBeVisible();
-    for (const width of [390, 768, 1280]) {
-      await page.setViewportSize({ width, height: 900 });
-      const layout = await panel.evaluate((element, narrow) => {
-        const nodes = [...element.querySelectorAll('button, a, input, select')].filter((node) => {
-          const box = node.getBoundingClientRect();
-          const style = getComputedStyle(node);
-          return (
-            style.display !== 'none' &&
-            style.visibility !== 'hidden' &&
-            box.width > 0 &&
-            box.height > 0
-          );
-        });
-        const boxes = nodes.map((node) => {
-          const box = node.getBoundingClientRect();
-          return {
-            tag: node.tagName,
-            top: box.top,
-            right: box.right,
-            bottom: box.bottom,
-            left: box.left,
-            height: box.height
-          };
-        });
-        let overlap = false;
-        for (let i = 0; i < boxes.length; i += 1) {
-          for (let j = i + 1; j < boxes.length; j += 1) {
-            const a = boxes[i];
-            const b = boxes[j];
-            const widthOverlap = Math.min(a.right, b.right) - Math.max(a.left, b.left);
-            const heightOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-            if (widthOverlap > 1 && heightOverlap > 1) overlap = true;
-          }
-        }
-        const shortButton = narrow && boxes.some((box) => box.tag === 'BUTTON' && box.height < 44);
-        return {
-          overlap,
-          shortButton,
-          count: boxes.length,
-          overflow: element.scrollWidth <= element.clientWidth + 1
-        };
-      }, width <= 768);
-      expect(layout.overflow).toBe(true);
-      expect(layout.overlap).toBe(false);
-      expect(layout.shortButton).toBe(false);
-      expect(layout.count).toBeGreaterThan(0);
+    for (const theme of ['dark', 'light'] as const) {
+      await switchThemeInPlace(page, theme);
+      expect(
+        await axeSevere(page, '[data-testid="proxies-runtime-tabs"]'),
+        `${theme}: вкладки`
+      ).toEqual([]);
+      expect(await axeSevere(page, '[data-testid="speedtest-panel"]'), `${theme}: панель`).toEqual(
+        []
+      );
     }
+    await guard.assertClean();
   }
-  test.info().annotations.push(
-    {
-      type: 'limitation',
-      description: 'CPU: отдельная ветка ограничения процессором на стенде не создаётся'
-    },
-    {
-      type: 'limitation',
-      description: 'MIPS: отдельный профиль мощности не создаётся'
-    },
-    {
-      type: 'limitation',
-      description: '60 узлов: шаг страницы не наполняется синтетическими узлами'
-    },
-    {
-      type: 'limitation',
-      description: 'длинные имена: отдельный набор не создаётся, проверяется только живой список'
+);
+
+test(
+  'speed-viewport: адрес, клавиатура и ширина вкладки',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'маршрутизация, клавиатурная навигация и вёрстка вкладки скорости не зависят от активного ядра; covered-by: routing: взятие и отпускание'
     }
-  );
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.setViewportSize({ width: 390, height: 900 });
-  await expect(panel).toBeVisible({ timeout: T.page });
-  expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(
-    true
-  );
-  const runBox = await page.getByTestId('speed-direct-run').boundingBox();
-  expect(runBox?.height ?? 0).toBeGreaterThanOrEqual(44);
-  await guard.assertClean();
-});
+  },
+  async ({ page }) => {
+    let guard = attachConsoleGuard(page);
+    await openSpeed(page);
+    const groups = page.getByTestId('proxies-tab-groups');
+    const speed = page.getByTestId('proxies-tab-speedtest');
+    const panel = page.getByTestId('speedtest-panel');
+    await expect(speed).toHaveAttribute('aria-controls', 'speedtest-panel');
+    await expect(panel).toHaveAttribute('aria-labelledby', 'proxies-tab-speedtest');
+    await speed.press('ArrowLeft');
+    await expect(groups).toBeFocused();
+    await expect(page).toHaveURL(/#\/proxies$/);
+    await expect(panel).toBeHidden();
+    await groups.press('ArrowRight');
+    await expect(speed).toBeFocused();
+    await expect(page).toHaveURL(/#\/proxies\?tab=speedtest$/);
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((value) => localStorage.setItem('theme', value), theme);
+      await guard.assertClean();
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      guard = attachConsoleGuard(page);
+      await expect(panel).toBeVisible({ timeout: T.page });
+      await page.getByTestId('speed-settings-toggle').click();
+      await expect(page.getByTestId('speed-direct-url')).toBeVisible();
+      for (const width of [390, 768, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        const layout = await panel.evaluate((element, narrow) => {
+          const nodes = [...element.querySelectorAll('button, a, input, select')].filter((node) => {
+            const box = node.getBoundingClientRect();
+            const style = getComputedStyle(node);
+            return (
+              style.display !== 'none' &&
+              style.visibility !== 'hidden' &&
+              box.width > 0 &&
+              box.height > 0
+            );
+          });
+          const boxes = nodes.map((node) => {
+            const box = node.getBoundingClientRect();
+            return {
+              tag: node.tagName,
+              top: box.top,
+              right: box.right,
+              bottom: box.bottom,
+              left: box.left,
+              height: box.height
+            };
+          });
+          let overlap = false;
+          for (let i = 0; i < boxes.length; i += 1) {
+            for (let j = i + 1; j < boxes.length; j += 1) {
+              const a = boxes[i];
+              const b = boxes[j];
+              const widthOverlap = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+              const heightOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+              if (widthOverlap > 1 && heightOverlap > 1) overlap = true;
+            }
+          }
+          const shortButton =
+            narrow && boxes.some((box) => box.tag === 'BUTTON' && box.height < 44);
+          return {
+            overlap,
+            shortButton,
+            count: boxes.length,
+            overflow: element.scrollWidth <= element.clientWidth + 1
+          };
+        }, width <= 768);
+        expect(layout.overflow).toBe(true);
+        expect(layout.overlap).toBe(false);
+        expect(layout.shortButton).toBe(false);
+        expect(layout.count).toBeGreaterThan(0);
+      }
+    }
+    test.info().annotations.push(
+      {
+        type: 'limitation',
+        description: 'CPU: отдельная ветка ограничения процессором на стенде не создаётся'
+      },
+      {
+        type: 'limitation',
+        description: 'MIPS: отдельный профиль мощности не создаётся'
+      },
+      {
+        type: 'limitation',
+        description: '60 узлов: шаг страницы не наполняется синтетическими узлами'
+      },
+      {
+        type: 'limitation',
+        description: 'длинные имена: отдельный набор не создаётся, проверяется только живой список'
+      }
+    );
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 390, height: 900 });
+    await expect(panel).toBeVisible({ timeout: T.page });
+    expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(
+      true
+    );
+    const runBox = await page.getByTestId('speed-direct-run').boundingBox();
+    expect(runBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+    await guard.assertClean();
+  }
+);
 
 test(
   'speed-limits-note: честный расход на вкладке и в лимитах',

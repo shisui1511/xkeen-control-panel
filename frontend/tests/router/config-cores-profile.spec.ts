@@ -1,12 +1,14 @@
 // e2e-pages: config/cores
 // router-area: profiles
-import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
+import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { T } from './lib/env';
+import { ONE_CORE_ANNOTATION, ONE_CORE_TAG } from './lib/known';
 import { api, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
+import { switchThemeInPlace } from './lib/pages';
 
 // Плашка профиля Mihomo над секциями ядра (фаза 147, план 20): владелец профиля, «Управлять
 // в панели» через диалог взятия маршрутизации со строкой о переносе секций, причина
@@ -83,183 +85,207 @@ async function layerState(page: Page): Promise<{ saved: boolean; draftChanges: n
   };
 }
 
-test('cores: плашка профиля Mihomo', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  const mihomo = await mihomoView(page);
-  test.skip(!mihomo.installed, 'Mihomo не установлен');
-  const revision = await draftRevision(page);
-
-  await openConfig(page, '#/config/cores');
-  await tabReady(page, 'cores-tab');
-  await page.getByTestId('kernel-switch-mihomo').click();
-  await expect(page.getByTestId('cores-panel-mihomo')).toBeVisible();
-
-  const notice = page.getByTestId('mihomo-profile-notice');
-  await expect(notice).toBeVisible({ timeout: T.page });
-  await expect(notice).toHaveAttribute('data-owner', mihomo.owner);
-
-  if (mihomo.owner === 'panel') {
-    // профиль у панели: кнопка возврата есть, не нажимается
-    await expect(page.getByTestId('mihomo-profile-release')).toBeVisible();
-  } else if (mihomo.owner === 'pending') {
-    // взятие ждёт «Применить»: бейдж без действий
-    await expect(page.getByTestId('mihomo-profile-pending')).toBeVisible();
-    await expect(notice.getByRole('button')).toHaveCount(0);
-  } else {
-    const state = await layerState(page);
-    const take = page.getByTestId('mihomo-profile-take');
-    if (state.saved && state.draftChanges > 0) {
-      // возврат идёт применением всего черновика: кнопка неактивна, причина написана строкой
-      await expect(take).toBeDisabled();
-      await expect(page.getByTestId('mihomo-profile-draft-block')).toBeVisible();
-    } else if (state.saved) {
-      // значения секций сохранены: «Управлять в панели» — подтверждение возврата, не диалог взятия
-      await take.click();
-      const dialog = page.getByRole('dialog');
-      await expect(dialog).toBeVisible({ timeout: T.action });
-      await expect(page.getByTestId('take-routing-modal')).toHaveCount(0);
-      await page.keyboard.press('Escape');
-      await expect(dialog).toBeHidden({ timeout: T.action });
-    } else {
-      // xkeen, user или нет файла: «Управлять в панели» открывает диалог взятия маршрутизации
-      await take.click();
-      const modal = page.getByTestId('take-routing-modal');
-      await expect(modal).toBeVisible({ timeout: T.action });
-      await expect(modal.getByTestId('take-routing-sections')).toBeVisible({ timeout: T.page });
-      await page.getByTestId('take-routing-cancel').click();
-      await expect(modal).toBeHidden({ timeout: T.action });
+test(
+  'cores: плашка профиля Mihomo',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'отображение плашки профиля Mihomo не зависит от активного ядра; covered-by: profiles: активация и возврат'
     }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    const mihomo = await mihomoView(page);
+    test.skip(!mihomo.installed, 'Mihomo не установлен');
+    const revision = await draftRevision(page);
+
+    await openConfig(page, '#/config/cores');
+    await tabReady(page, 'cores-tab');
+    await page.getByTestId('kernel-switch-mihomo').click();
+    await expect(page.getByTestId('cores-panel-mihomo')).toBeVisible();
+
+    const notice = page.getByTestId('mihomo-profile-notice');
+    await expect(notice).toBeVisible({ timeout: T.page });
+    await expect(notice).toHaveAttribute('data-owner', mihomo.owner);
+
+    if (mihomo.owner === 'panel') {
+      // профиль у панели: кнопка возврата есть, не нажимается
+      await expect(page.getByTestId('mihomo-profile-release')).toBeVisible();
+    } else if (mihomo.owner === 'pending') {
+      // взятие ждёт «Применить»: бейдж без действий
+      await expect(page.getByTestId('mihomo-profile-pending')).toBeVisible();
+      await expect(notice.getByRole('button')).toHaveCount(0);
+    } else {
+      const state = await layerState(page);
+      const take = page.getByTestId('mihomo-profile-take');
+      if (state.saved && state.draftChanges > 0) {
+        // возврат идёт применением всего черновика: кнопка неактивна, причина написана строкой
+        await expect(take).toBeDisabled();
+        await expect(page.getByTestId('mihomo-profile-draft-block')).toBeVisible();
+      } else if (state.saved) {
+        // значения секций сохранены: «Управлять в панели» — подтверждение возврата, не диалог взятия
+        await take.click();
+        const dialog = page.getByRole('dialog');
+        await expect(dialog).toBeVisible({ timeout: T.action });
+        await expect(page.getByTestId('take-routing-modal')).toHaveCount(0);
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden({ timeout: T.action });
+      } else {
+        // xkeen, user или нет файла: «Управлять в панели» открывает диалог взятия маршрутизации
+        await take.click();
+        const modal = page.getByTestId('take-routing-modal');
+        await expect(modal).toBeVisible({ timeout: T.action });
+        await expect(modal.getByTestId('take-routing-sections')).toBeVisible({ timeout: T.page });
+        await page.getByTestId('take-routing-cancel').click();
+        await expect(modal).toBeHidden({ timeout: T.action });
+      }
+      expect(await draftRevision(page), 'черновик не изменился').toBe(revision);
+    }
+
+    await guard.assertClean();
+  }
+);
+
+test(
+  'cores: плашка Mihomo — кнопка по владельцу',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'кнопка плашки профиля Mihomo по владельцу не зависит от активного ядра; covered-by: profiles: активация и возврат'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    const mihomo = await mihomoView(page);
+    test.skip(!mihomo.installed, 'Mihomo не установлен');
+
+    await openConfig(page, '#/config/cores');
+    await tabReady(page, 'cores-tab');
+    await page.getByTestId('kernel-switch-mihomo').click();
+    await expect(page.getByTestId('cores-panel-mihomo')).toBeVisible();
+    const notice = page.getByTestId('mihomo-profile-notice');
+    await expect(notice).toBeVisible({ timeout: T.page });
+
+    const release = page.getByTestId('mihomo-profile-release');
+    const take = page.getByTestId('mihomo-profile-take');
+    if (mihomo.owner === 'panel') {
+      // профиль у панели: отпускается только Mihomo, текст кнопки — «Отпустить Mihomo»
+      await expect(release).toBeVisible();
+      await expect(take).toHaveCount(0);
+      const label = (await release.innerText()).trim();
+      expect(texts('cfg.sec.profile_release_btn'), 'текст кнопки отпускания').toContain(label);
+    } else if (mihomo.owner === 'pending') {
+      // взятие ждёт «Применить»: бейдж без действий
+      await expect(page.getByTestId('mihomo-profile-pending')).toBeVisible();
+      await expect(release).toHaveCount(0);
+      await expect(take).toHaveCount(0);
+    } else {
+      // xkeen, user, нет файла, отпускание ждёт «Применить»: «Управлять в панели»
+      await expect(take).toBeVisible();
+      await expect(release).toHaveCount(0);
+      const label = (await take.innerText()).trim();
+      expect(texts('cfg.sec.take_btn'), 'текст кнопки взятия').toContain(label);
+    }
+
+    await guard.assertClean();
+  }
+);
+
+test(
+  'cores: диалог с плашки показывает только Mihomo',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'диалог взятия маршрутизации с плашки профиля Mihomo не зависит от активного ядра; covered-by: profiles: активация и возврат'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    const mihomo = await mihomoView(page);
+    test.skip(!mihomo.installed, 'Mihomo не установлен');
+    test.skip(
+      mihomo.owner === 'panel' || mihomo.owner === 'pending',
+      'профилем управляет панель или взятие ждёт «Применить»: кнопки взятия нет'
+    );
+    test.skip(
+      (await layerState(page)).saved,
+      'значения секций сохранены: кнопка ведёт в подтверждение возврата, не в диалог'
+    );
+    const revision = await draftRevision(page);
+
+    await openConfig(page, '#/config/cores');
+    await tabReady(page, 'cores-tab');
+    await page.getByTestId('kernel-switch-mihomo').click();
+    await expect(page.getByTestId('cores-panel-mihomo')).toBeVisible();
+
+    await page.getByTestId('mihomo-profile-take').click();
+    const modal = page.getByTestId('take-routing-modal');
+    await expect(modal).toBeVisible({ timeout: T.action });
+    // диалог загрузился: секция Mihomo есть, файлов и предупреждений Xray нет
+    await expect(modal.locator('[data-kernel="mihomo"]')).toHaveCount(1, { timeout: T.page });
+    await expect(modal.locator('[data-kernel="xray"]')).toHaveCount(0);
+    await expect(modal.getByTestId('take-routing-move')).toHaveCount(0);
+
+    await page.getByTestId('take-routing-cancel').click();
+    await expect(modal).toBeHidden({ timeout: T.action });
     expect(await draftRevision(page), 'черновик не изменился').toBe(revision);
+
+    await guard.assertClean();
   }
+);
 
-  await guard.assertClean();
-});
+test(
+  'cores: причина блока api Xray',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'отображение причины блокировки блока api Xray не зависит от активного ядра; covered-by: profiles: активация и возврат'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
 
-test('cores: плашка Mihomo — кнопка по владельцу', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  const mihomo = await mihomoView(page);
-  test.skip(!mihomo.installed, 'Mihomo не установлен');
+    const xrayView = await api(page, 'GET', '/api/configlayer/cores?kernel=xray');
+    expect(xrayView.status, 'GET /api/configlayer/cores?kernel=xray').toBe(200);
+    const snap = await api(page, 'GET', '/api/configlayer/state');
+    expect(snap.status, 'GET /api/configlayer/state').toBe(200);
+    const features = (snap.data?.features ?? {}) as Record<string, string>;
+    const routing = (snap.data?.routing ?? {}) as {
+      desired?: boolean;
+      xray?: { taken?: boolean } | null;
+    };
+    const expected =
+      xrayView.data?.installed === true &&
+      features.xray_hot_swap_api === 'unavailable' &&
+      (routing.desired === true || routing.xray?.taken === true)
+        ? 1
+        : 0;
 
-  await openConfig(page, '#/config/cores');
-  await tabReady(page, 'cores-tab');
-  await page.getByTestId('kernel-switch-mihomo').click();
-  await expect(page.getByTestId('cores-panel-mihomo')).toBeVisible();
-  const notice = page.getByTestId('mihomo-profile-notice');
-  await expect(notice).toBeVisible({ timeout: T.page });
-
-  const release = page.getByTestId('mihomo-profile-release');
-  const take = page.getByTestId('mihomo-profile-take');
-  if (mihomo.owner === 'panel') {
-    // профиль у панели: отпускается только Mihomo, текст кнопки — «Отпустить Mihomo»
-    await expect(release).toBeVisible();
-    await expect(take).toHaveCount(0);
-    const label = (await release.innerText()).trim();
-    expect(texts('cfg.sec.profile_release_btn'), 'текст кнопки отпускания').toContain(label);
-  } else if (mihomo.owner === 'pending') {
-    // взятие ждёт «Применить»: бейдж без действий
-    await expect(page.getByTestId('mihomo-profile-pending')).toBeVisible();
-    await expect(release).toHaveCount(0);
-    await expect(take).toHaveCount(0);
-  } else {
-    // xkeen, user, нет файла, отпускание ждёт «Применить»: «Управлять в панели»
-    await expect(take).toBeVisible();
-    await expect(release).toHaveCount(0);
-    const label = (await take.innerText()).trim();
-    expect(texts('cfg.sec.take_btn'), 'текст кнопки взятия').toContain(label);
-  }
-
-  await guard.assertClean();
-});
-
-test('cores: диалог с плашки показывает только Mihomo', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  const mihomo = await mihomoView(page);
-  test.skip(!mihomo.installed, 'Mihomo не установлен');
-  test.skip(
-    mihomo.owner === 'panel' || mihomo.owner === 'pending',
-    'профилем управляет панель или взятие ждёт «Применить»: кнопки взятия нет'
-  );
-  test.skip(
-    (await layerState(page)).saved,
-    'значения секций сохранены: кнопка ведёт в подтверждение возврата, не в диалог'
-  );
-  const revision = await draftRevision(page);
-
-  await openConfig(page, '#/config/cores');
-  await tabReady(page, 'cores-tab');
-  await page.getByTestId('kernel-switch-mihomo').click();
-  await expect(page.getByTestId('cores-panel-mihomo')).toBeVisible();
-
-  await page.getByTestId('mihomo-profile-take').click();
-  const modal = page.getByTestId('take-routing-modal');
-  await expect(modal).toBeVisible({ timeout: T.action });
-  // диалог загрузился: секция Mihomo есть, файлов и предупреждений Xray нет
-  await expect(modal.locator('[data-kernel="mihomo"]')).toHaveCount(1, { timeout: T.page });
-  await expect(modal.locator('[data-kernel="xray"]')).toHaveCount(0);
-  await expect(modal.getByTestId('take-routing-move')).toHaveCount(0);
-
-  await page.getByTestId('take-routing-cancel').click();
-  await expect(modal).toBeHidden({ timeout: T.action });
-  expect(await draftRevision(page), 'черновик не изменился').toBe(revision);
-
-  await guard.assertClean();
-});
-
-test('cores: причина блока api Xray', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-
-  const xrayView = await api(page, 'GET', '/api/configlayer/cores?kernel=xray');
-  expect(xrayView.status, 'GET /api/configlayer/cores?kernel=xray').toBe(200);
-  const snap = await api(page, 'GET', '/api/configlayer/state');
-  expect(snap.status, 'GET /api/configlayer/state').toBe(200);
-  const features = (snap.data?.features ?? {}) as Record<string, string>;
-  const routing = (snap.data?.routing ?? {}) as {
-    desired?: boolean;
-    xray?: { taken?: boolean } | null;
-  };
-  const expected =
-    xrayView.data?.installed === true &&
-    features.xray_hot_swap_api === 'unavailable' &&
-    (routing.desired === true || routing.xray?.taken === true)
-      ? 1
-      : 0;
-
-  await openConfig(page, '#/config/cores');
-  await tabReady(page, 'cores-tab');
-  await expect(page.getByTestId('xray-api-unavailable')).toHaveCount(expected, {
-    timeout: T.page
-  });
-
-  await guard.assertClean();
-});
-
-/**
- * Критичные и серьёзные нарушения axe (WCAG 2.0/2.1 A и AA, в том числе color-contrast)
- * внутри заданных областей.
- */
-async function axeSevere(page: Page, scopes: string[]): Promise<string[]> {
-  // переход между вкладками идёт с затуханием: axe не должен видеть полупрозрачный кадр
-  await page.waitForTimeout(500);
-  let builder = new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']);
-  for (const scope of scopes) builder = builder.include(scope);
-  const scan = await builder.analyze();
-  return scan.violations
-    .filter((v) => v.impact === 'critical' || v.impact === 'serious')
-    .map((v) => {
-      const nodes = v.nodes
-        .slice(0, 3)
-        .map((n) => `${n.target.join(' ')} [${n.any[0]?.message ?? ''}]`);
-      return `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${nodes.join(' | ')}`;
+    await openConfig(page, '#/config/cores');
+    await tabReady(page, 'cores-tab');
+    await expect(page.getByTestId('xray-api-unavailable')).toHaveCount(expected, {
+      timeout: T.page
     });
-}
+
+    await guard.assertClean();
+  }
+);
 
 /** Открывает вид Mihomo с плашкой профиля; без Mihomo тест пропускается. */
 async function openMihomoNotice(page: Page, theme: 'dark' | 'light', width: number) {
@@ -281,43 +307,67 @@ async function openMihomoNotice(page: Page, theme: 'dark' | 'light', width: numb
   return notice;
 }
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`sections axe: плашка профиля, тема ${theme}`, async ({ page }) => {
+test(
+  'sections axe: плашка профиля, темы dark и light',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка axe плашки профиля Mihomo не зависит от активного ядра; covered-by: profiles: активация и возврат'
+    }
+  },
+  async ({ page }) => {
     const guard = attachConsoleGuard(page);
-    await openMihomoNotice(page, theme, 1280);
+    await openMihomoNotice(page, 'dark', 1280);
 
     const problems: string[] = [];
-    for (const v of await axeSevere(page, ['[data-testid="mihomo-profile-notice"]'])) {
-      problems.push(`axe ${v}`);
+    for (const theme of ['dark', 'light'] as const) {
+      await switchThemeInPlace(page, theme);
+      for (const v of await axeSevere(page, ['[data-testid="mihomo-profile-notice"]'])) {
+        problems.push(`${theme}: axe ${v}`);
+      }
     }
     expect(problems, problems.join('\n')).toEqual([]);
 
     await guard.assertClean();
-  });
-}
+  }
+);
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`cores: 390 px плашка профиля, тема ${theme} — без горизонтальной прокрутки, кнопка не меньше 44 px`, async ({
-    page
-  }) => {
+test(
+  'cores: 390 px плашка профиля, темы dark и light — без горизонтальной прокрутки, кнопка не меньше 44 px',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'вёрстка плашки профиля Mihomo на 390 px не зависит от активного ядра; covered-by: profiles: активация и возврат'
+    }
+  },
+  async ({ page }) => {
     const guard = attachConsoleGuard(page);
-    const notice = await openMihomoNotice(page, theme, 390);
+    const notice = await openMihomoNotice(page, 'dark', 390);
 
-    const pageScroll = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-    );
-    expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
+    for (const theme of ['dark', 'light'] as const) {
+      await switchThemeInPlace(page, theme);
+      const pageScroll = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+      );
+      expect(pageScroll, `${theme}: горизонтальная прокрутка страницы`).toBeLessThanOrEqual(0);
 
-    // когда взятие ждёт «Применить», кнопок в плашке нет
-    const buttons = notice.getByRole('button');
-    const count = await buttons.count();
-    for (let i = 0; i < count; i++) {
-      const box = await buttons.nth(i).boundingBox();
-      expect(box, `кнопка ${i} видна`).not.toBeNull();
-      expect(box!.height, `высота кнопки ${i}`).toBeGreaterThanOrEqual(44);
-      expect(box!.x + box!.width, `кнопка ${i} в пределах экрана`).toBeLessThanOrEqual(390);
+      // когда взятие ждёт «Применить», кнопок в плашке нет
+      const buttons = notice.getByRole('button');
+      const count = await buttons.count();
+      for (let i = 0; i < count; i++) {
+        const box = await buttons.nth(i).boundingBox();
+        expect(box, `${theme}: кнопка ${i} видна`).not.toBeNull();
+        expect(box!.height, `${theme}: высота кнопки ${i}`).toBeGreaterThanOrEqual(44);
+        expect(box!.x + box!.width, `${theme}: кнопка ${i} в пределах экрана`).toBeLessThanOrEqual(
+          390
+        );
+      }
     }
 
     await guard.assertClean();
-  });
-}
+  }
+);

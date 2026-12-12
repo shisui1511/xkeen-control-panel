@@ -7,7 +7,13 @@ import { promisify } from 'node:util';
 import { test, expect, type Locator, type Page, type Request } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
-import { CORE_TAG, FULL_TAG, TIER_FULL_ANNOTATION } from './lib/known';
+import {
+  CORE_TAG,
+  FULL_TAG,
+  ONE_CORE_ANNOTATION,
+  ONE_CORE_TAG,
+  TIER_FULL_ANNOTATION
+} from './lib/known';
 import { api, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
 
 // Вкладка «Файлы» раздела «Конфигурация» на настоящей панели (фаза 149, CFG-03): встроенный
@@ -190,240 +196,286 @@ async function expectFileOpened(page: Page, name: string): Promise<void> {
   });
 }
 
-test('config-files open vp:1280', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  const tab = await openFilesTab(page, VP_DESKTOP);
+test(
+  'config-files open vp:1280',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'открытие вкладки файлов и просмотр содержимого не зависят от активного ядра; covered-by: config-files applies vp:1280'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    const tab = await openFilesTab(page, VP_DESKTOP);
 
-  // на ПК список — колонка рядом с редактором, заголовка страницы Редактора нет (D-01)
-  await expect(tab.locator('.page-header')).toHaveCount(0);
-  await expect(tab.locator('[data-testid="tab-constructor"]')).toHaveCount(0);
-  const row = fileRow(tab, fixtureName);
-  await expect(row).toBeVisible({ timeout: T.page });
-  await row.click({ timeout: T.action });
-  await expectFileOpened(page, fixtureName);
+    // на ПК список — колонка рядом с редактором, заголовка страницы Редактора нет (D-01)
+    await expect(tab.locator('.page-header')).toHaveCount(0);
+    await expect(tab.locator('[data-testid="tab-constructor"]')).toHaveCount(0);
+    const row = fileRow(tab, fixtureName);
+    await expect(row).toBeVisible({ timeout: T.page });
+    await row.click({ timeout: T.action });
+    await expectFileOpened(page, fixtureName);
 
-  // смена подвкладки раздела не размонтирует «Файлы»: открытая вкладка файла на месте
-  await page.getByTestId('config-tab-nodes').click({ timeout: T.action });
-  await expect(tab).toBeHidden({ timeout: T.action });
-  await page.getByTestId('config-tab-files').click({ timeout: T.action });
-  await expect(tab).toBeVisible({ timeout: T.action });
-  await expectFileOpened(page, fixtureName);
+    // смена подвкладки раздела не размонтирует «Файлы»: открытая вкладка файла на месте
+    await page.getByTestId('config-tab-nodes').click({ timeout: T.action });
+    await expect(tab).toBeHidden({ timeout: T.action });
+    await page.getByTestId('config-tab-files').click({ timeout: T.action });
+    await expect(tab).toBeVisible({ timeout: T.action });
+    await expectFileOpened(page, fixtureName);
 
-  await guard.assertClean();
-});
+    await guard.assertClean();
+  }
+);
 
-test('config-files owners vp:1280', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  const tab = await openFilesTab(page, VP_DESKTOP);
-  await expect(tab.locator('.skeleton')).toHaveCount(0, { timeout: T.page });
-  await expect(tab.locator('.ft-error')).toHaveCount(0);
-  await expect(fileRow(tab, fixtureName)).toBeVisible({ timeout: T.page });
+test(
+  'config-files owners vp:1280',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'индикация владельцев файлов конфигурации не зависит от активного ядра; covered-by: config-files applies vp:1280'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    const tab = await openFilesTab(page, VP_DESKTOP);
+    await expect(tab.locator('.skeleton')).toHaveCount(0, { timeout: T.page });
+    await expect(tab.locator('.ft-error')).toHaveCount(0);
+    await expect(fileRow(tab, fixtureName)).toBeVisible({ timeout: T.page });
 
-  // у каждой строки один бейдж владельца из трёх (D-05); временный файл — пользователя
-  const rows = tab.locator('.file-row');
-  const count = await rows.count();
-  expect(count, 'в списке нет строк').toBeGreaterThan(0);
-  const paths: string[] = [];
-  for (let i = 0; i < count; i++) {
-    const row = rows.nth(i);
-    const path = (await row.getAttribute('data-path')) ?? '';
-    paths.push(path);
-    const badge = row.getByTestId('files-owner-badge');
-    await expect(badge, `строка ${path}: бейдж владельца`).toHaveCount(1);
-    expect(['panel', 'xkeen', 'user'], `строка ${path}: владелец`).toContain(
-      await badge.getAttribute('data-owner')
+    // у каждой строки один бейдж владельца из трёх (D-05); временный файл — пользователя
+    const rows = tab.locator('.file-row');
+    const count = await rows.count();
+    expect(count, 'в списке нет строк').toBeGreaterThan(0);
+    const paths: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const row = rows.nth(i);
+      const path = (await row.getAttribute('data-path')) ?? '';
+      paths.push(path);
+      const badge = row.getByTestId('files-owner-badge');
+      await expect(badge, `строка ${path}: бейдж владельца`).toHaveCount(1);
+      expect(['panel', 'xkeen', 'user'], `строка ${path}: владелец`).toContain(
+        await badge.getAttribute('data-owner')
+      );
+    }
+    await expect(fileRow(tab, fixtureName).getByTestId('files-owner-badge')).toHaveAttribute(
+      'data-owner',
+      'user'
     );
-  }
-  await expect(fileRow(tab, fixtureName).getByTestId('files-owner-badge')).toHaveAttribute(
-    'data-owner',
-    'user'
-  );
 
-  // только три каталога: данные панели, логи и бинарники не выводятся (D-04)
-  const roots = ['/opt/etc/xray/', '/opt/etc/mihomo/', '/opt/etc/xkeen/'];
-  for (const path of paths) {
-    expect(
-      roots.some((r) => path.startsWith(r)),
-      `путь вне трёх каталогов: ${path}`
-    ).toBe(true);
-    for (const banned of ['/opt/etc/xcp', '/opt/var/log', '/opt/sbin', '/opt/bin']) {
-      expect(path.startsWith(banned), `в списке путь ${banned}`).toBe(false);
+    // только три каталога: данные панели, логи и бинарники не выводятся (D-04)
+    const roots = ['/opt/etc/xray/', '/opt/etc/mihomo/', '/opt/etc/xkeen/'];
+    for (const path of paths) {
+      expect(
+        roots.some((r) => path.startsWith(r)),
+        `путь вне трёх каталогов: ${path}`
+      ).toBe(true);
+      for (const banned of ['/opt/etc/xcp', '/opt/var/log', '/opt/sbin', '/opt/bin']) {
+        expect(path.startsWith(banned), `в списке путь ${banned}`).toBe(false);
+      }
     }
+    // сервер тоже отказывает вкладке в каталоге данных панели
+    const denied = await api(page, 'GET', '/api/config/list?dir=%2Fopt%2Fetc%2Fxcp&scope=files');
+    expect(denied.status, 'scope=files для каталога панели').toBe(403);
+
+    await guard.assertClean();
   }
-  // сервер тоже отказывает вкладке в каталоге данных панели
-  const denied = await api(page, 'GET', '/api/config/list?dir=%2Fopt%2Fetc%2Fxcp&scope=files');
-  expect(denied.status, 'scope=files для каталога панели').toBe(403);
+);
 
-  await guard.assertClean();
-});
+test(
+  'config-files sheet vp:390',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'мобильный список файлов на 390 px не зависит от активного ядра; covered-by: config-files applies vp:1280'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    const tab = await openFilesTab(page, VP_PHONE);
 
-test('config-files sheet vp:390', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  const tab = await openFilesTab(page, VP_PHONE);
-
-  // кнопка «Файлы» в шапке редактора открывает лист слева шириной не больше min(85vw, 320px)
-  const toggle = tab.locator(SHEET_TOGGLE);
-  await expect(toggle).toBeVisible({ timeout: T.page });
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  const sheet = page.locator(SHEET);
-  const settled = async (): Promise<void> => {
+    // кнопка «Файлы» в шапке редактора открывает лист слева шириной не больше min(85vw, 320px)
+    const toggle = tab.locator(SHEET_TOGGLE);
+    await expect(toggle).toBeVisible({ timeout: T.page });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const sheet = page.locator(SHEET);
+    const settled = async (): Promise<void> => {
+      await expect
+        .poll(
+          () =>
+            sheet.evaluate(
+              (el) =>
+                el.getAnimations().length === 0 && Math.abs(el.getBoundingClientRect().left) <= 1
+            ),
+          { message: 'лист не встал на место', timeout: T.action }
+        )
+        .toBe(true);
+    };
+    const focusInSheet = (): Promise<boolean> =>
+      sheet.evaluate((el) => el.contains(document.activeElement));
+    const showFiles = tab.locator(SHOW_FILES).first();
+    await expect(showFiles).toBeVisible({ timeout: T.page });
+    await showFiles.click();
+    await expect(sheet).toBeVisible({ timeout: T.action });
+    await settled();
     await expect
-      .poll(
-        () =>
-          sheet.evaluate(
-            (el) =>
-              el.getAnimations().length === 0 && Math.abs(el.getBoundingClientRect().left) <= 1
-          ),
-        { message: 'лист не встал на место', timeout: T.action }
-      )
+      .poll(focusInSheet, {
+        message: 'G149-04 initial focus из пустого состояния',
+        timeout: T.action
+      })
       .toBe(true);
-  };
-  const focusInSheet = (): Promise<boolean> =>
-    sheet.evaluate((el) => el.contains(document.activeElement));
-  const showFiles = tab.locator(SHOW_FILES).first();
-  await expect(showFiles).toBeVisible({ timeout: T.page });
-  await showFiles.click();
-  await expect(sheet).toBeVisible({ timeout: T.action });
-  await settled();
-  await expect
-    .poll(focusInSheet, {
-      message: 'G149-04 initial focus из пустого состояния',
-      timeout: T.action
-    })
-    .toBe(true);
 
-  const newFile = sheet.locator('.btn-new-file');
-  await newFile.click({ timeout: T.action });
-  const modal = page.locator('.modal-container').filter({ has: page.locator('#new-file-name') });
-  const close = modal.locator('.modal-close-btn');
-  await expect(close).toBeFocused({ timeout: T.action });
-  for (const key of ['Tab', 'Shift+Tab']) {
-    const edge = key === 'Tab' ? 'first' : 'last';
-    await modal.locator('.modal-title').click();
-    await expect(modal, 'G149-10: клик по заголовку фокусирует контейнер').toBeFocused();
-    await page.keyboard.press(key);
-    expect((await focusEdge(modal, 'where')).at, `G149-10: ${key} с контейнера`).toBe(edge);
+    const newFile = sheet.locator('.btn-new-file');
+    await newFile.click({ timeout: T.action });
+    const modal = page.locator('.modal-container').filter({ has: page.locator('#new-file-name') });
+    const close = modal.locator('.modal-close-btn');
+    await expect(close).toBeFocused({ timeout: T.action });
+    for (const key of ['Tab', 'Shift+Tab']) {
+      const edge = key === 'Tab' ? 'first' : 'last';
+      await modal.locator('.modal-title').click();
+      await expect(modal, 'G149-10: клик по заголовку фокусирует контейнер').toBeFocused();
+      await page.keyboard.press(key);
+      expect((await focusEdge(modal, 'where')).at, `G149-10: ${key} с контейнера`).toBe(edge);
 
-    await close.focus();
-    await close.evaluate((button) => (button as HTMLElement).blur());
-    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
-    await page.keyboard.press(key);
-    expect((await focusEdge(modal, 'where')).at, `G149-10: ${key} с body`).toBe(edge);
+      await close.focus();
+      await close.evaluate((button) => (button as HTMLElement).blur());
+      expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+      await page.keyboard.press(key);
+      expect((await focusEdge(modal, 'where')).at, `G149-10: ${key} с body`).toBe(edge);
+    }
+    await page.keyboard.press('Escape');
+    await expect(modal).toHaveCount(0, { timeout: T.action });
+    await expect(sheet).toBeVisible();
+    await expect(newFile, 'G149-10: первый Escape возвращает фокус в лист').toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0, { timeout: T.action });
+    await expect(
+      showFiles,
+      'WR-05: фокус после закрытия листа, открытого из пустого состояния'
+    ).toBeFocused();
+    await expect(showFiles).toHaveAttribute('aria-expanded', 'false');
+
+    await toggle.click({ timeout: T.action });
+    await expect(sheet).toBeVisible({ timeout: T.action });
+    await settled();
+    const box = await sheet.boundingBox();
+    expect(box, 'лист: нет рамки').not.toBeNull();
+    const limit = Math.min(0.85 * VP_PHONE.width, 320);
+    expect(box!.width, `лист: ширина ${box!.width} при пределе ${limit}`).toBeLessThanOrEqual(
+      limit + 1
+    );
+
+    // G149-04: лист — модальный диалог. Обычный клик переносит фокус внутрь листа
+    await expect
+      .poll(focusInSheet, { message: 'G149-04 initial focus', timeout: T.action })
+      .toBe(true);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    // Tab с последнего элемента и Shift+Tab с первого не выводят фокус на страницу под листом
+    const edges = await focusEdge(sheet, 'last');
+    expect(edges.count, 'G149-04: в листе меньше двух доступных элементов').toBeGreaterThan(1);
+    expect(edges.at, 'G149-04: последний элемент листа не принял фокус').toBe('last');
+    await page.keyboard.press('Tab');
+    expect((await focusEdge(sheet, 'where')).at, 'G149-04: Tab с последнего элемента').toBe(
+      'first'
+    );
+    expect((await focusEdge(sheet, 'first')).at, 'G149-04: первый элемент листа').toBe('first');
+    await page.keyboard.press('Shift+Tab');
+    expect((await focusEdge(sheet, 'where')).at, 'G149-04: Shift+Tab с первого элемента').toBe(
+      'last'
+    );
+
+    // фон не удерживает фокус: фокус, поставленный на кнопку под листом, возвращается в лист
+    await toggle.evaluate((el) => (el as HTMLElement).focus());
+    await expect
+      .poll(focusInSheet, {
+        message: 'G149-04: фокус остался на кнопке под листом',
+        timeout: T.action
+      })
+      .toBe(true);
+
+    // Escape закрывает лист и возвращает фокус на кнопку «Файлы»
+    await page.keyboard.press('Escape');
+    await expect(page.locator(SHEET)).toHaveCount(0, { timeout: T.action });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toBeFocused();
+
+    // повторное открытие с клавиатуры: Enter по кнопке, фокус снова внутри листа
+    await page.keyboard.press('Enter');
+    await expect(sheet).toBeVisible({ timeout: T.action });
+    await settled();
+    await expect
+      .poll(focusInSheet, { message: 'G149-04 initial focus после Enter', timeout: T.action })
+      .toBe(true);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    // выбор файла закрывает лист и показывает файл во вкладке
+    await fileRow(sheet, fixtureName).click({ timeout: T.action });
+    await expect(page.locator(SHEET)).toHaveCount(0, { timeout: T.action });
+    await expectFileOpened(page, fixtureName);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+    await guard.assertClean();
   }
-  await page.keyboard.press('Escape');
-  await expect(modal).toHaveCount(0, { timeout: T.action });
-  await expect(sheet).toBeVisible();
-  await expect(newFile, 'G149-10: первый Escape возвращает фокус в лист').toBeFocused();
+);
 
-  await page.keyboard.press('Escape');
-  await expect(sheet).toHaveCount(0, { timeout: T.action });
-  await expect(
-    showFiles,
-    'WR-05: фокус после закрытия листа, открытого из пустого состояния'
-  ).toBeFocused();
-  await expect(showFiles).toHaveAttribute('aria-expanded', 'false');
+test(
+  'config-files owner-banners vp:1280',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'баннеры владения файлов конфигурации не зависят от активного ядра; covered-by: config-files applies vp:1280'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    const tab = await openFilesTab(page, VP_DESKTOP);
+    await expect(tab.locator('.skeleton')).toHaveCount(0, { timeout: T.page });
 
-  await toggle.click({ timeout: T.action });
-  await expect(sheet).toBeVisible({ timeout: T.action });
-  await settled();
-  const box = await sheet.boundingBox();
-  expect(box, 'лист: нет рамки').not.toBeNull();
-  const limit = Math.min(0.85 * VP_PHONE.width, 320);
-  expect(box!.width, `лист: ширина ${box!.width} при пределе ${limit}`).toBeLessThanOrEqual(
-    limit + 1
-  );
+    // 1. Открыть файл панели (data-owner="panel")
+    const panelRow = tab.locator('.file-row:has([data-owner="panel"])').first();
+    if ((await panelRow.count()) > 0) {
+      await panelRow.click({ timeout: T.action });
+      await expect(tab.getByTestId('managed-file-banner')).toBeVisible({ timeout: T.page });
 
-  // G149-04: лист — модальный диалог. Обычный клик переносит фокус внутрь листа
-  await expect
-    .poll(focusInSheet, { message: 'G149-04 initial focus', timeout: T.action })
-    .toBe(true);
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      // Кнопка «Сохранить» неактивна
+      const saveBtn = tab.locator('button:has-text("Сохранить")').first();
+      if ((await saveBtn.count()) > 0) {
+        await expect(saveBtn).toBeDisabled();
+      }
 
-  // Tab с последнего элемента и Shift+Tab с первого не выводят фокус на страницу под листом
-  const edges = await focusEdge(sheet, 'last');
-  expect(edges.count, 'G149-04: в листе меньше двух доступных элементов').toBeGreaterThan(1);
-  expect(edges.at, 'G149-04: последний элемент листа не принял фокус').toBe('last');
-  await page.keyboard.press('Tab');
-  expect((await focusEdge(sheet, 'where')).at, 'G149-04: Tab с последнего элемента').toBe('first');
-  expect((await focusEdge(sheet, 'first')).at, 'G149-04: первый элемент листа').toBe('first');
-  await page.keyboard.press('Shift+Tab');
-  expect((await focusEdge(sheet, 'where')).at, 'G149-04: Shift+Tab с первого элемента').toBe(
-    'last'
-  );
-
-  // фон не удерживает фокус: фокус, поставленный на кнопку под листом, возвращается в лист
-  await toggle.evaluate((el) => (el as HTMLElement).focus());
-  await expect
-    .poll(focusInSheet, {
-      message: 'G149-04: фокус остался на кнопке под листом',
-      timeout: T.action
-    })
-    .toBe(true);
-
-  // Escape закрывает лист и возвращает фокус на кнопку «Файлы»
-  await page.keyboard.press('Escape');
-  await expect(page.locator(SHEET)).toHaveCount(0, { timeout: T.action });
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(toggle).toBeFocused();
-
-  // повторное открытие с клавиатуры: Enter по кнопке, фокус снова внутри листа
-  await page.keyboard.press('Enter');
-  await expect(sheet).toBeVisible({ timeout: T.action });
-  await settled();
-  await expect
-    .poll(focusInSheet, { message: 'G149-04 initial focus после Enter', timeout: T.action })
-    .toBe(true);
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-
-  // выбор файла закрывает лист и показывает файл во вкладке
-  await fileRow(sheet, fixtureName).click({ timeout: T.action });
-  await expect(page.locator(SHEET)).toHaveCount(0, { timeout: T.action });
-  await expectFileOpened(page, fixtureName);
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-
-  await guard.assertClean();
-});
-
-test('config-files owner-banners vp:1280', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  const tab = await openFilesTab(page, VP_DESKTOP);
-  await expect(tab.locator('.skeleton')).toHaveCount(0, { timeout: T.page });
-
-  // 1. Открыть файл панели (data-owner="panel")
-  const panelRow = tab.locator('.file-row:has([data-owner="panel"])').first();
-  if ((await panelRow.count()) > 0) {
-    await panelRow.click({ timeout: T.action });
-    await expect(tab.getByTestId('managed-file-banner')).toBeVisible({ timeout: T.page });
-
-    // Кнопка «Сохранить» неактивна
-    const saveBtn = tab.locator('button:has-text("Сохранить")').first();
-    if ((await saveBtn.count()) > 0) {
-      await expect(saveBtn).toBeDisabled();
+      // В листе копий кнопка «Восстановить» неактивна (регрессия editor-restore-ignores-managed-readonly)
+      const restoreBtn = tab.locator('.restore-inline-btn, .diff-restore-btn').first();
+      if ((await restoreBtn.count()) > 0) {
+        await expect(restoreBtn).toBeDisabled();
+      }
     }
 
-    // В листе копий кнопка «Восстановить» неактивна (регрессия editor-restore-ignores-managed-readonly)
-    const restoreBtn = tab.locator('.restore-inline-btn, .diff-restore-btn').first();
-    if ((await restoreBtn.count()) > 0) {
-      await expect(restoreBtn).toBeDisabled();
-    }
+    // 2. Открыть файл пользователя или XKeen (наш fixtureName — user)
+    const userRow = fileRow(tab, fixtureName);
+    await expect(userRow).toBeVisible({ timeout: T.page });
+    await userRow.click({ timeout: T.action });
+    await expect(tab.getByTestId('files-immediate-note')).toBeVisible({ timeout: T.page });
+    // пометка «мимо черновика» одна — у «Сохранить» (в шапке или строкой под ней на телефоне);
+    // строка files-immediate-note говорит то же текстом и бейдж не повторяет
+    await expect(tab.locator('[data-testid="immediate-mark"]:visible').first()).toBeVisible({
+      timeout: T.page
+    });
+    await expect(tab.getByTestId('files-immediate-note').getByTestId('immediate-mark')).toHaveCount(
+      0
+    );
+
+    await guard.assertClean();
   }
-
-  // 2. Открыть файл пользователя или XKeen (наш fixtureName — user)
-  const userRow = fileRow(tab, fixtureName);
-  await expect(userRow).toBeVisible({ timeout: T.page });
-  await userRow.click({ timeout: T.action });
-  await expect(tab.getByTestId('files-immediate-note')).toBeVisible({ timeout: T.page });
-  // пометка «мимо черновика» одна — у «Сохранить» (в шапке или строкой под ней на телефоне);
-  // строка files-immediate-note говорит то же текстом и бейдж не повторяет
-  await expect(tab.locator('[data-testid="immediate-mark"]:visible').first()).toBeVisible({
-    timeout: T.page
-  });
-  await expect(tab.getByTestId('files-immediate-note').getByTestId('immediate-mark')).toHaveCount(
-    0
-  );
-
-  await guard.assertClean();
-});
+);
 
 // --- Последние применения файла панели (D-06, G149-02) ---
 // Подготовка обязательна: секция «Лог» Xray берётся и применяется настоящими маршрутами три

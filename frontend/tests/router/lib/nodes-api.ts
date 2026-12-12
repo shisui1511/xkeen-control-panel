@@ -1,7 +1,8 @@
 import { randomInt } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, type Browser, type Page } from '@playwright/test';
+import { expect, type Browser, type Locator, type Page } from '@playwright/test';
 import { RT, T } from './env';
 
 // Помощники роутерных сценариев вкладки «Узлы»: вызовы API панели из страницы с её сессией,
@@ -56,6 +57,28 @@ export async function api(
   );
 }
 
+let exitingForeignFamilies = false;
+
+/**
+ * Снимает подготовку чужого семейства (например DNS) при старте первого не-DNS спека.
+ * Без маркеров в XCP_PW_FAMILY_DIR — мгновенный no-op без динамического импорта.
+ */
+async function maybeExitForeignFamilies(page: Page): Promise<void> {
+  if (exitingForeignFamilies) return;
+  const dir = (process.env.XCP_PW_FAMILY_DIR ?? '').trim();
+  if (!dir) return;
+  if (!existsSync(join(dir, 'family-dns.json')) && !existsSync(join(dir, 'family-dns.failed'))) {
+    return;
+  }
+  exitingForeignFamilies = true;
+  try {
+    const { exitForeignFamilies } = await import('./families');
+    await exitForeignFamilies(page);
+  } finally {
+    exitingForeignFamilies = false;
+  }
+}
+
 export async function withPanel<R>(browser: Browser, fn: (page: Page) => Promise<R>): Promise<R> {
   const context = await browser.newContext({
     baseURL: RT.url,
@@ -66,6 +89,7 @@ export async function withPanel<R>(browser: Browser, fn: (page: Page) => Promise
     const page = await context.newPage();
     await page.goto('/', { timeout: T.page, waitUntil: 'domcontentloaded' });
     await page.locator('.main-content').first().waitFor({ state: 'visible', timeout: T.page });
+    await maybeExitForeignFamilies(page);
     return await fn(page);
   } finally {
     await context.close();
@@ -73,6 +97,7 @@ export async function withPanel<R>(browser: Browser, fn: (page: Page) => Promise
 }
 
 export async function resetDraft(page: Page): Promise<void> {
+  await maybeExitForeignFamilies(page);
   const view = await api(page, 'GET', '/api/configlayer/sources');
   const revision = Number(view.data?.draft_revision ?? 0);
   const res = await api(page, 'POST', '/api/configlayer/draft/reset', { revision });
@@ -124,6 +149,7 @@ export async function listSources(page: Page): Promise<SourceInfo[]> {
 
 /** Ждёт два последовательных снимка простоя конвейера применения. */
 export async function waitApplyIdle(page: Page, what: string): Promise<void> {
+  await maybeExitForeignFamilies(page);
   let streak = 0;
   await expect
     .poll(
@@ -142,4 +168,42 @@ export async function waitApplyIdle(page: Page, what: string): Promise<void> {
       { message: `простой конвейера: ${what}`, timeout: T.save * 2, intervals: [1000] }
     )
     .toBe('idle');
+}
+
+/**
+ * Дожидается окна изменений apply-preview-modal; если маршрутизацию ещё не принимала панель и
+ * открылся диалог «Взять маршрутизацию», выбирает «Применить только узлы» без взятия.
+ * Изменяющий UI-помощник: не входит в READ_NODES_API и не импортируется в e2e-kind: read спеки.
+ */
+export async function openApplyPreview(page: Page): Promise<Locator> {
+  const modal = page.getByTestId('apply-preview-modal');
+  const nodesOnly = page.getByTestId('take-routing-nodes-only');
+  await expect(modal.or(nodesOnly)).toBeVisible({ timeout: T.action });
+  if (await nodesOnly.isVisible()) await nodesOnly.click();
+  await expect(modal).toBeVisible({ timeout: T.action });
+  return modal;
+}
+
+/** Ждёт готовности единственного активного ядра без конфликта по /api/capabilities. */
+export async function waitKernelReady(
+  page: Page,
+  what = 'готовность активного ядра'
+): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const res = await api(page, 'GET', '/api/capabilities');
+        if (res.status !== 200) return `GET /api/capabilities ${res.status}`;
+        if (res.data?.kernel_conflict === true) return 'конфликт ядер';
+        const active = String(res.data?.active_kernel ?? '');
+        const running = Array.isArray(res.data?.running_kernels)
+          ? (res.data.running_kernels as string[])
+          : [];
+        const live = running.filter((k) => k === 'xray' || k === 'mihomo');
+        if (live.length === 1 && (active === 'xray' || active === 'mihomo')) return 'ready';
+        return `активное ядро=${active || 'none'}, запущено=[${live.join(',')}]`;
+      },
+      { message: `готовность ядра: ${what}`, timeout: T.save * 2, intervals: [1000] }
+    )
+    .toBe('ready');
 }

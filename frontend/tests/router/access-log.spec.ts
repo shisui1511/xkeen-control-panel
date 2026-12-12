@@ -1,11 +1,12 @@
 // e2e-pages: logs
 // router-area: access-log
-import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Browser, type Page } from '@playwright/test';
+import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
-import { CORE_TAG, SLOW_ANNOTATION } from './lib/known';
+import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 import { api, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
+import { switchThemeInPlace } from './lib/pages';
 
 // Блок access-лога Xray на «Логах» (фаза 147.1, план 20): секция у панели включается и выключается
 // кнопками с подтверждением и честным исходом, чужая секция берётся диалогом одним шагом (при
@@ -408,22 +409,6 @@ test(
 
 // --- Доступность и 390 px --------------------------------------------------------------------
 
-/** Критичные и серьёзные нарушения axe (WCAG A и AA, в том числе color-contrast) в области. */
-async function axeSevere(page: Page, scopes: string[]): Promise<string[]> {
-  await page.waitForTimeout(500);
-  let builder = new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']);
-  for (const scope of scopes) builder = builder.include(scope);
-  const scan = await builder.analyze();
-  return scan.violations
-    .filter((v) => v.impact === 'critical' || v.impact === 'serious')
-    .map((v) => {
-      const nodes = v.nodes
-        .slice(0, 3)
-        .map((n) => `${n.target.join(' ')} [${n.any[0]?.message ?? ''}]`);
-      return `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${nodes.join(' | ')}`;
-    });
-}
-
 async function openThemed(page: Page, theme: 'dark' | 'light', width: number): Promise<void> {
   await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
   await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
@@ -437,41 +422,63 @@ async function openThemed(page: Page, theme: 'dark' | 'light', width: number): P
   ).toBe(theme);
 }
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`access-log axe: тема ${theme}`, async ({ page }) => {
+test(
+  'access-log axe: темы dark и light',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка axe интерфейса журнала доступа не зависит от активного ядра; covered-by: access-log: включение и выключение на секции панели'
+    }
+  },
+  async ({ page }) => {
     const guard = attachConsoleGuard(page);
-    await openThemed(page, theme, 1280);
+    await openThemed(page, 'dark', 1280);
 
-    const problems = (await axeSevere(page, ['[data-testid="xlog-control"]'])).map(
-      (v) => `axe ${v}`
-    );
+    const problems: string[] = [];
+    for (const theme of ['dark', 'light'] as const) {
+      await switchThemeInPlace(page, theme);
+      for (const v of await axeSevere(page, ['[data-testid="xlog-control"]'])) {
+        problems.push(`${theme}: axe ${v}`);
+      }
+    }
     expect(problems, problems.join('\n')).toEqual([]);
 
     await guard.assertClean();
-  });
-}
-
-test('access-log: 390 px — без горизонтальной прокрутки, цели не меньше 44 px', async ({
-  page
-}) => {
-  const guard = attachConsoleGuard(page);
-  await openThemed(page, 'dark', 390);
-
-  const pageScroll = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-  );
-  expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
-
-  const control = page.getByTestId('xlog-control');
-  const buttons = control.getByRole('button');
-  const count = await buttons.count();
-  expect(count, 'в блоке есть кнопка действия').toBeGreaterThan(0);
-  for (let i = 0; i < count; i++) {
-    const box = await buttons.nth(i).boundingBox();
-    expect(box, `кнопка ${i} видна`).not.toBeNull();
-    expect(box!.height, `высота кнопки ${i}`).toBeGreaterThanOrEqual(44);
-    expect(box!.x + box!.width, `кнопка ${i} в пределах экрана`).toBeLessThanOrEqual(390);
   }
+);
 
-  await guard.assertClean();
-});
+test(
+  'access-log: 390 px — без горизонтальной прокрутки, цели не меньше 44 px',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'вёрстка интерфейса журнала доступа на 390 px не зависит от активного ядра; covered-by: access-log: включение и выключение на секции панели'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await openThemed(page, 'dark', 390);
+
+    const pageScroll = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
+
+    const control = page.getByTestId('xlog-control');
+    const buttons = control.getByRole('button');
+    const count = await buttons.count();
+    expect(count, 'в блоке есть кнопка действия').toBeGreaterThan(0);
+    for (let i = 0; i < count; i++) {
+      const box = await buttons.nth(i).boundingBox();
+      expect(box, `кнопка ${i} видна`).not.toBeNull();
+      expect(box!.height, `высота кнопки ${i}`).toBeGreaterThanOrEqual(44);
+      expect(box!.x + box!.width, `кнопка ${i} в пределах экрана`).toBeLessThanOrEqual(390);
+    }
+
+    await guard.assertClean();
+  }
+);

@@ -342,7 +342,7 @@ function mainRoot() {
  */
 function captureSelfcheck() {
   const dir = path.join(mainRoot(), 'build', 'router');
-  let names = [];
+  let names;
   try {
     names = readdirSync(dir, { withFileTypes: true })
       .filter((e) => e.isDirectory() && SESSION_DIR_RE.test(e.name))
@@ -506,7 +506,7 @@ function checkSelectorRoot(dir, merges) {
   try {
     top = git(['rev-parse', '--show-toplevel'], abs).trim();
   } catch (e) {
-    throw new Error(`${dir}: не рабочая копия git (${e.message})`);
+    throw new Error(`${dir}: не рабочая копия git (${e.message})`, { cause: e });
   }
   if (realpathSync(top) !== realpathSync(abs)) throw new Error(`${dir}: не корень рабочей копии (корень — ${top})`);
   const shas = [...new Set(merges.flatMap((m) => [m.base, m.head]))];
@@ -616,6 +616,74 @@ const percentile = (list, p) => {
 
 const fmt = (n) => (n === null || n === undefined ? '-' : n.toFixed(1));
 
+const templateLiteralLen = (row) => (row.titleTemplate || '').replace(/\$\{[^}]*\}/g, '').length;
+
+/**
+ * Сопоставление проверки pw: истории с записью testFacts. Для шаблонов подстановка `${...}`
+ * ограничена `\S+`, чтобы не захватывать удалённые суффиксы вроде `lists axe: dark 390`
+ * или дополнительные теги вроде `from:...` в `pages.spec.ts`.
+ */
+function pwTitleMatcher(row) {
+  if (row.test !== null) return coreMarks.titleMatcher(row);
+  if (!row.titleTemplate) return null;
+  const body = row.titleTemplate
+    .split(/\$\{[^}]*\}/)
+    .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('\\S+');
+  const re = new RegExp(`(?:^pw:|\\s>\\s)${body}$`);
+  return (check) => re.test(check);
+}
+
+function buildGoByPkg(facts) {
+  const goByPkg = new Map();
+  for (const r of facts) {
+    if (r.kind !== 'go') continue;
+    if (!goByPkg.has(r.pkg)) goByPkg.set(r.pkg, []);
+    const list = goByPkg.get(r.pkg);
+    if (!list.includes(r.test)) list.push(r.test);
+  }
+  return goByPkg;
+}
+
+function buildPwMatchers(facts) {
+  const matchers = [];
+  for (const r of facts) {
+    if (r.kind !== 'pw') continue;
+    const match = pwTitleMatcher(r);
+    if (match) matchers.push({ row: r, match, isLiteral: r.test !== null, matched: false });
+  }
+  matchers.sort((a, b) => Number(b.isLiteral) - Number(a.isLiteral) || templateLiteralLen(b.row) - templateLiteralLen(a.row));
+  return matchers;
+}
+
+function pushPwEntry(pwBySpec, row, title, sec) {
+  if (!pwBySpec.has(row.spec)) pwBySpec.set(row.spec, []);
+  pwBySpec.get(row.spec).push({
+    title,
+    sec,
+    coreMarked: row.coreMarked,
+    tier: row.tier,
+    oneCore: Boolean(row.oneCore)
+  });
+}
+
+function buildPwBySpec(facts, snap, secs, unknown) {
+  const matchers = buildPwMatchers(facts);
+  const pwBySpec = new Map(); // спек → [{ title, sec, coreMarked, tier, oneCore }]
+  for (const check of Object.keys(snap.medians).sort()) {
+    if (!check.startsWith('pw:')) continue;
+    const sec = secs(check);
+    const hit = sec === null ? null : matchers.find((m) => m.match(check));
+    if (!hit) continue;
+    hit.matched = true;
+    pushPwEntry(pwBySpec, hit.row, check.slice(3), sec);
+  }
+  for (const m of matchers) {
+    if (!m.matched) pushPwEntry(pwBySpec, m.row, m.row.test || m.row.titleTemplate, unknown);
+  }
+  return pwBySpec;
+}
+
 /**
  * Модель оценки: секунды Go-тестов и спеков по медианам снимка. snap — { medians, unknownSec }
  * (снимок или медианы истории оценщика полного прогона); root — рабочая копия с фактами тестов.
@@ -628,46 +696,14 @@ export function buildModel(snap, root = ROOT) {
     return vals.length > 0 ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
   };
   const facts = coreMarks.testFacts(root);
-  // Go: тесты пакета
-  const goByPkg = new Map();
-  for (const r of facts) {
-    if (r.kind !== 'go') continue;
-    if (!goByPkg.has(r.pkg)) goByPkg.set(r.pkg, []);
-    if (!goByPkg.get(r.pkg).includes(r.test)) goByPkg.get(r.pkg).push(r.test);
-  }
-  // Playwright: проверки истории по спекам (название теста → спек)
-  const literal = new Map();
-  const templates = [];
-  for (const r of facts) {
-    if (r.kind !== 'pw') continue;
-    if (r.test) literal.set(r.test, r);
-    else if (r.titleTemplate) templates.push(r);
-  }
-  const tplRe = templates.map((r) => ({
-    row: r,
-    re: new RegExp('^' + r.titleTemplate.replace(/[.*+?^()|[\]\\]/g, '\\$&').replace(/\$\{[^}]*\}/g, '.*') + '$')
-  }));
-  const pwBySpec = new Map(); // спек → [{ title, sec, coreMarked, tier, oneCore }]
-  let pwUnmapped = 0; // секунды проверок истории без спека в фактах (полный выбор их учитывает)
-  for (const check of Object.keys(snap.medians).sort()) {
-    if (!check.startsWith('pw:')) continue;
-    const title = check.slice(3);
-    const row = literal.get(title) || tplRe.find((t) => t.re.test(title))?.row;
-    const sec = secs(check);
-    if (sec === null) continue;
-    if (!row) {
-      pwUnmapped += sec;
-      continue;
-    }
-    if (!pwBySpec.has(row.spec)) pwBySpec.set(row.spec, []);
-    pwBySpec.get(row.spec).push({ title, sec, coreMarked: row.coreMarked, tier: row.tier, oneCore: Boolean(row.oneCore) });
-  }
+  const goByPkg = buildGoByPkg(facts);
+  const pwBySpec = buildPwBySpec(facts, snap, secs, unknown);
   // Go: секунды каждого теста — массивом (сумма этапа { all }) и по имени (вычет skip «одно ядро»)
   const goNames = [...new Set(facts.filter((r) => r.kind === 'go').map((r) => r.test))];
   const goAllByName = new Map(goNames.map((t) => [t, secs(`go:${t}`) ?? unknown]));
   const goAll = [...goAllByName.values()];
   const specsAll = [...new Set(facts.filter((r) => r.kind === 'pw').map((r) => r.spec))].sort();
-  return { secs, unknown, goByPkg, pwBySpec, goAll, goAllByName, pwUnmapped, specsAll };
+  return { secs, unknown, goByPkg, pwBySpec, goAll, goAllByName, specsAll };
 }
 
 const words = (s) => (s ? String(s).split(/\s+/).filter(Boolean) : []);
@@ -706,7 +742,7 @@ export function goStageSec(model, st) {
  * Секунды этапа Playwright плана: спеки read делятся на число воркеров, state — подряд. Отбор:
  * grep по названию, invert `@full` — без тестов яруса full, invert `@one-core` — без тестов с меткой
  * «одно ядро» (ветвь другого ядра полного прогона), coreOnly — только тесты с меткой ядра.
- * Полный выбор ({ all }) — все спеки этого вида; проверки без спека в фактах идут в state.
+ * Полный выбор ({ all }) — все спеки этого вида; удалённые исторические проверки в расчёт не идут.
  */
 export function pwStageSec(model, root, st, read) {
   const grep = safeRe(st.grep);
@@ -727,7 +763,6 @@ export function pwStageSec(model, root, st, read) {
   let sec = 0;
   if (st.all) {
     for (const spec of model.specsAll) if ((specKind(root, spec) === 'read') === read) sec += specSec(spec);
-    if (!read) sec += model.pwUnmapped;
   } else {
     for (const spec of st.specs || []) sec += specSec(spec);
   }

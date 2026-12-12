@@ -6,7 +6,14 @@ import { promisify } from 'node:util';
 import { test, expect, type Browser, type Page } from '@playwright/test';
 import { attachConsoleGuard, type ConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
-import { CORE_TAG, FULL_TAG, SLOW_ANNOTATION, TIER_FULL_ANNOTATION } from './lib/known';
+import {
+  CORE_TAG,
+  FULL_TAG,
+  ONE_CORE_ANNOTATION,
+  ONE_CORE_TAG,
+  SLOW_ANNOTATION,
+  TIER_FULL_ANNOTATION
+} from './lib/known';
 import {
   addToDraft,
   api,
@@ -888,214 +895,244 @@ test.afterAll(async ({ browser }) => {
   if (errors.length > 0) throw errors[0];
 });
 
-test('config-setup dashboard-card vp:1280', async ({ page, browser }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await startPage(page);
-  // Черновик открыт, шаг 5 не выполнен: карточка видна при любом состоянии шагов 1–6
-  await holdDraft(page);
-  try {
-    await wizardReset(page);
-    const guard = attachConsoleGuard(page);
-
-    await gotoHash(page, '#/dashboard');
-    const card = page.getByTestId('setup-checklist-card');
-    await expect(card).toBeVisible({ timeout: T.page });
-    // карточка Mihomo вместо карточки мастера не показывается
-    await expect(page.locator('.quickstart')).toHaveCount(0);
-    await expect(card.locator('[data-testid^="setup-card-step-"]')).toHaveCount(6);
-    for (let n = 1; n <= 6; n++) {
-      await expect(page.getByTestId(`setup-card-step-${n}`)).toBeVisible();
+test(
+  'config-setup dashboard-card vp:1280',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'карточка мастера первого запуска на панели не зависит от активного ядра; covered-by: config-setup start-failure vp:1280'
     }
-    // счётчик «N из 6» совпадает с done_count ответа сервера (карточка перечитывает GET по событию)
-    await expect
-      .poll(
-        async () => {
-          const text = (await page.getByTestId('setup-card-progress').textContent()) ?? '';
-          const m = PROGRESS.exec(text);
-          if (!m) return 'setup-card-progress: формат не «N из M»';
-          const view = await wizard(page);
-          const shown = `${m[1]}/${m[2]}`;
-          const server = `${view.done_count}/${view.total}`;
-          return shown === server ? 'ok' : `карточка ${shown}, сервер ${server}`;
-        },
-        { message: 'setup-card-progress против done_count', timeout: T.action }
-      )
-      .toBe('ok');
-
-    // «Продолжить настройку» открывает мастер на первом невыполненном шаге
-    await page.getByTestId('setup-card-continue').click();
-    await expect(page).toHaveURL(/#\/config\/setup$/, { timeout: T.action });
-    await expect(page.getByTestId('config-setup')).toBeVisible({ timeout: T.page });
-    const current = (await wizard(page)).current;
-    expect(current, 'current ответа мастера при открытом черновике').toBeGreaterThan(0);
-    await expect(page.getByTestId(`setup-step-${current}`)).toHaveAttribute(
-      'data-status',
-      'current',
-      { timeout: T.action }
-    );
-    await expect(page.getByTestId(`setup-step-${current}-body`)).toBeVisible();
-
-    // 390 px: без горизонтальной прокрутки, счётчик в одну строку (допущение E9 UI-SPEC)
-    await page.setViewportSize({ width: 390, height: 844 });
-    await gotoHash(page, '#/dashboard');
-    await expect(card).toBeVisible({ timeout: T.page });
-    const pageScroll = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-    );
-    expect(pageScroll, 'горизонтальная прокрутка дашборда на 390 px').toBeLessThanOrEqual(0);
-    const counter = await page.getByTestId('setup-card-progress').evaluate((el) => {
-      const cs = getComputedStyle(el);
-      const lh = parseFloat(cs.lineHeight);
-      return {
-        height: el.getBoundingClientRect().height,
-        line: Number.isFinite(lh) ? lh : parseFloat(cs.fontSize) * 1.2
-      };
-    });
-    expect(counter.height, 'setup-card-progress в одну строку на 390 px').toBeLessThanOrEqual(
-      counter.line * 1.5
-    );
-    // Кнопки карточки — цель касания 44 px; кольцо невыполненного шага 16 px, как в мастере
-    await expectTouchTargets(page, 'setup-checklist-card', 'карточка 390');
-    // Частичный шаг: значок ✓ цветом предупреждения, как маркер мастера (D-01)
-    if ((await card.getByTestId('setup-card-partial').count()) > 0) {
-      branch('card-partial: yes');
-      const icon = await card.getByTestId('setup-card-partial').evaluate((el) => {
-        const svg = el.closest('li')?.querySelector('svg');
-        const probe = document.createElement('span');
-        probe.style.color = 'var(--warning)';
-        document.body.appendChild(probe);
-        const want = getComputedStyle(probe).color;
-        probe.remove();
-        return { stroke: svg ? getComputedStyle(svg).stroke : 'нет svg', want };
-      });
-      expect(icon.stroke, 'setup-card-partial: stroke значка строки').toBe(icon.want);
-    } else {
-      branch('card-partial: no');
-    }
-    if ((await card.locator('.sc-pending').count()) > 0) {
-      const box = (await card.locator('.sc-pending').first().boundingBox()) ?? {
-        width: 0,
-        height: 0
-      };
-      for (const side of [box.width, box.height]) {
-        expect(side, '.sc-pending: сторона кольца, px').toBeGreaterThanOrEqual(15.5);
-        expect(side, '.sc-pending: сторона кольца, px').toBeLessThanOrEqual(16.5);
-      }
-    }
-
-    // «Скрыть»: подтверждение, карточки нет ни здесь, ни во второй вкладке, статус hidden
-    await page.getByTestId('setup-card-hide').click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible({ timeout: T.action });
-    await dialog.locator('.confirm-actions button').last().click();
-    await expect(card).toHaveCount(0, { timeout: T.action });
-    await withPanel(browser, async (second) => {
-      await gotoHash(second, '#/dashboard');
-      const loaded = second.waitForResponse(
-        (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === WIZARD,
-        { timeout: T.page }
-      );
-      await second.reload({ timeout: T.page, waitUntil: 'domcontentloaded' });
-      await loaded;
-      await second.waitForTimeout(500);
-      await expect(second.getByTestId('setup-checklist-card')).toHaveCount(0);
-    });
-    expect((await wizard(page)).status, 'статус мастера после «Скрыть»').toBe('hidden');
-
-    await guard.assertClean();
-  } finally {
-    // черновик ещё открыт: сброс признака не даст наблюдателю поставить done
-    await wizardReset(page);
-    await resetDraft(page);
-  }
-});
-
-test('config-setup close-no-auto-open vp:1280', async ({ page, browser }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await startPage(page);
-  await holdDraft(page);
-  try {
-    const view = await wizardReset(page);
-    // в черновике есть источник: мастер сам не открывается (149 D-22, D-12)
-    expect(
-      { empty: view.empty, auto_open: view.auto_open },
-      'предусловие: непустой черновик'
-    ).toEqual({ empty: false, auto_open: false });
-    const guard = attachConsoleGuard(page);
-
-    await gotoHash(page, '#/config');
-    await expect(page.getByTestId('nodes-tab')).toBeVisible({ timeout: T.page });
-    await page.waitForTimeout(3000);
-    await expect(page.getByTestId('config-setup')).toHaveCount(0);
-    expect(hashOf(page), 'вход в раздел не уводит в мастер').not.toBe('#/config/setup');
-
-    // ссылка «Мастер настройки» в шапке раздела (D-13)
-    const link = page.getByTestId('config-setup-link');
-    await expect(link).toBeVisible({ timeout: T.action });
-    await link.click();
-    await expect(page).toHaveURL(/#\/config\/setup$/, { timeout: T.action });
-    await expect(page.getByTestId('config-setup')).toBeVisible({ timeout: T.page });
-    // шаг 5 не выполнен — проверки IP нет
-    await expect(page.getByTestId('setup-step-7')).toHaveAttribute('data-status', 'locked', {
-      timeout: T.page
-    });
-    await expectWizardShell(page);
-    // запертый шаг 7 называет причину: черновик удержан — шаг 5 не выполнен
-    await expect(page.getByTestId('setup-ip-result')).toHaveAttribute('data-lock', 'apply');
-    // шаги 1–6 не выполнены — «Продолжить позже» не главная
-    await expect(page.getByTestId('setup-finish')).not.toHaveClass(/\bbtn-primary\b/);
-    await expandStep(page, 5);
-    // «Применить» — главная только у текущего шага (current ответа мастера равен 5)
-    if ((await page.getByTestId('setup-apply').count()) > 0) {
-      await expectPrimaryWhen(page, 'setup-apply', 5);
-    }
-    await expectSinglePrimary(page, 'шаг 5 раскрыт');
-
-    // Цели касания 44 px на 768 и 390 px, без горизонтальной прокрутки на телефоне
-    await page.setViewportSize({ width: 768, height: 1024 });
-    await expectTouchTargets(page, 'config-setup', '768');
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expectTouchTargets(page, 'config-setup', '390');
-    // Шаг 3: поле «Добавить», предпросмотр и × уведомлений источников (если они есть)
-    await expandStep(page, 3);
-    const closes = await page
-      .getByTestId('setup-step-3-body')
-      .locator('.alert-close-btn:visible')
-      .count();
-    branch(`notices-close: ${closes}`);
-    await expectTouchTargets(page, 'config-setup', '390, шаг 3');
-    const setupScroll = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-    );
-    expect(setupScroll, 'горизонтальная прокрутка мастера на 390 px').toBeLessThanOrEqual(0);
+  },
+  async ({ page, browser }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
+    await startPage(page);
+    // Черновик открыт, шаг 5 не выполнен: карточка видна при любом состоянии шагов 1–6
+    await holdDraft(page);
+    try {
+      await wizardReset(page);
+      const guard = attachConsoleGuard(page);
 
-    // «Закрыть» уводит в «Узлы» и ставит closed на сервере (D-10)
-    await page.getByTestId('setup-close').click();
-    await expect(page).toHaveURL(/#\/config\/nodes$/, { timeout: T.action });
-    expect((await wizard(page)).status, 'статус мастера после «Закрыть»').toBe('closed');
-    await withPanel(browser, async (second) => {
-      await gotoHash(second, '#/config');
-      await expect(second.getByTestId('nodes-tab')).toBeVisible({ timeout: T.page });
-      await second.waitForTimeout(3000);
-      await expect(second.getByTestId('config-setup')).toHaveCount(0);
-      expect(hashOf(second), 'вторая вкладка не уводит в мастер').not.toBe('#/config/setup');
-    });
+      await gotoHash(page, '#/dashboard');
+      const card = page.getByTestId('setup-checklist-card');
+      await expect(card).toBeVisible({ timeout: T.page });
+      // карточка Mihomo вместо карточки мастера не показывается
+      await expect(page.locator('.quickstart')).toHaveCount(0);
+      await expect(card.locator('[data-testid^="setup-card-step-"]')).toHaveCount(6);
+      for (let n = 1; n <= 6; n++) {
+        await expect(page.getByTestId(`setup-card-step-${n}`)).toBeVisible();
+      }
+      // счётчик «N из 6» совпадает с done_count ответа сервера (карточка перечитывает GET по событию)
+      await expect
+        .poll(
+          async () => {
+            const text = (await page.getByTestId('setup-card-progress').textContent()) ?? '';
+            const m = PROGRESS.exec(text);
+            if (!m) return 'setup-card-progress: формат не «N из M»';
+            const view = await wizard(page);
+            const shown = `${m[1]}/${m[2]}`;
+            const server = `${view.done_count}/${view.total}`;
+            return shown === server ? 'ok' : `карточка ${shown}, сервер ${server}`;
+          },
+          { message: 'setup-card-progress против done_count', timeout: T.action }
+        )
+        .toBe('ok');
 
-    await guard.assertClean();
-  } finally {
-    await wizardReset(page);
-    await resetDraft(page);
+      // «Продолжить настройку» открывает мастер на первом невыполненном шаге
+      await page.getByTestId('setup-card-continue').click();
+      await expect(page).toHaveURL(/#\/config\/setup$/, { timeout: T.action });
+      await expect(page.getByTestId('config-setup')).toBeVisible({ timeout: T.page });
+      const current = (await wizard(page)).current;
+      expect(current, 'current ответа мастера при открытом черновике').toBeGreaterThan(0);
+      await expect(page.getByTestId(`setup-step-${current}`)).toHaveAttribute(
+        'data-status',
+        'current',
+        { timeout: T.action }
+      );
+      await expect(page.getByTestId(`setup-step-${current}-body`)).toBeVisible();
+
+      // 390 px: без горизонтальной прокрутки, счётчик в одну строку (допущение E9 UI-SPEC)
+      await page.setViewportSize({ width: 390, height: 844 });
+      await gotoHash(page, '#/dashboard');
+      await expect(card).toBeVisible({ timeout: T.page });
+      const pageScroll = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+      );
+      expect(pageScroll, 'горизонтальная прокрутка дашборда на 390 px').toBeLessThanOrEqual(0);
+      const counter = await page.getByTestId('setup-card-progress').evaluate((el) => {
+        const cs = getComputedStyle(el);
+        const lh = parseFloat(cs.lineHeight);
+        return {
+          height: el.getBoundingClientRect().height,
+          line: Number.isFinite(lh) ? lh : parseFloat(cs.fontSize) * 1.2
+        };
+      });
+      expect(counter.height, 'setup-card-progress в одну строку на 390 px').toBeLessThanOrEqual(
+        counter.line * 1.5
+      );
+      // Кнопки карточки — цель касания 44 px; кольцо невыполненного шага 16 px, как в мастере
+      await expectTouchTargets(page, 'setup-checklist-card', 'карточка 390');
+      // Частичный шаг: значок ✓ цветом предупреждения, как маркер мастера (D-01)
+      if ((await card.getByTestId('setup-card-partial').count()) > 0) {
+        branch('card-partial: yes');
+        const icon = await card.getByTestId('setup-card-partial').evaluate((el) => {
+          const svg = el.closest('li')?.querySelector('svg');
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--warning)';
+          document.body.appendChild(probe);
+          const want = getComputedStyle(probe).color;
+          probe.remove();
+          return { stroke: svg ? getComputedStyle(svg).stroke : 'нет svg', want };
+        });
+        expect(icon.stroke, 'setup-card-partial: stroke значка строки').toBe(icon.want);
+      } else {
+        branch('card-partial: no');
+      }
+      if ((await card.locator('.sc-pending').count()) > 0) {
+        const box = (await card.locator('.sc-pending').first().boundingBox()) ?? {
+          width: 0,
+          height: 0
+        };
+        for (const side of [box.width, box.height]) {
+          expect(side, '.sc-pending: сторона кольца, px').toBeGreaterThanOrEqual(15.5);
+          expect(side, '.sc-pending: сторона кольца, px').toBeLessThanOrEqual(16.5);
+        }
+      }
+
+      // «Скрыть»: подтверждение, карточки нет ни здесь, ни во второй вкладке, статус hidden
+      await page.getByTestId('setup-card-hide').click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toBeVisible({ timeout: T.action });
+      await dialog.locator('.confirm-actions button').last().click();
+      await expect(card).toHaveCount(0, { timeout: T.action });
+      await withPanel(browser, async (second) => {
+        await gotoHash(second, '#/dashboard');
+        const loaded = second.waitForResponse(
+          (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === WIZARD,
+          { timeout: T.page }
+        );
+        await second.reload({ timeout: T.page, waitUntil: 'domcontentloaded' });
+        await loaded;
+        await second.waitForTimeout(500);
+        await expect(second.getByTestId('setup-checklist-card')).toHaveCount(0);
+      });
+      expect((await wizard(page)).status, 'статус мастера после «Скрыть»').toBe('hidden');
+
+      await guard.assertClean();
+    } finally {
+      // черновик ещё открыт: сброс признака не даст наблюдателю поставить done
+      await wizardReset(page);
+      await resetDraft(page);
+    }
   }
-});
+);
+
+test(
+  'config-setup close-no-auto-open vp:1280',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'закрытие мастера без повторного автооткрытия не зависит от активного ядра; covered-by: config-setup start-failure vp:1280'
+    }
+  },
+  async ({ page, browser }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await startPage(page);
+    await holdDraft(page);
+    try {
+      const view = await wizardReset(page);
+      // в черновике есть источник: мастер сам не открывается (149 D-22, D-12)
+      expect(
+        { empty: view.empty, auto_open: view.auto_open },
+        'предусловие: непустой черновик'
+      ).toEqual({ empty: false, auto_open: false });
+      const guard = attachConsoleGuard(page);
+
+      await gotoHash(page, '#/config');
+      await expect(page.getByTestId('nodes-tab')).toBeVisible({ timeout: T.page });
+      await page.waitForTimeout(3000);
+      await expect(page.getByTestId('config-setup')).toHaveCount(0);
+      expect(hashOf(page), 'вход в раздел не уводит в мастер').not.toBe('#/config/setup');
+
+      // ссылка «Мастер настройки» в шапке раздела (D-13)
+      const link = page.getByTestId('config-setup-link');
+      await expect(link).toBeVisible({ timeout: T.action });
+      await link.click();
+      await expect(page).toHaveURL(/#\/config\/setup$/, { timeout: T.action });
+      await expect(page.getByTestId('config-setup')).toBeVisible({ timeout: T.page });
+      // шаг 5 не выполнен — проверки IP нет
+      await expect(page.getByTestId('setup-step-7')).toHaveAttribute('data-status', 'locked', {
+        timeout: T.page
+      });
+      await expectWizardShell(page);
+      // запертый шаг 7 называет причину: черновик удержан — шаг 5 не выполнен
+      await expect(page.getByTestId('setup-ip-result')).toHaveAttribute('data-lock', 'apply');
+      // шаги 1–6 не выполнены — «Продолжить позже» не главная
+      await expect(page.getByTestId('setup-finish')).not.toHaveClass(/\bbtn-primary\b/);
+      await expandStep(page, 5);
+      // «Применить» — главная только у текущего шага (current ответа мастера равен 5)
+      if ((await page.getByTestId('setup-apply').count()) > 0) {
+        await expectPrimaryWhen(page, 'setup-apply', 5);
+      }
+      await expectSinglePrimary(page, 'шаг 5 раскрыт');
+
+      // Цели касания 44 px на 768 и 390 px, без горизонтальной прокрутки на телефоне
+      await page.setViewportSize({ width: 768, height: 1024 });
+      await expectTouchTargets(page, 'config-setup', '768');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expectTouchTargets(page, 'config-setup', '390');
+      // Шаг 3: поле «Добавить», предпросмотр и × уведомлений источников (если они есть)
+      await expandStep(page, 3);
+      const closes = await page
+        .getByTestId('setup-step-3-body')
+        .locator('.alert-close-btn:visible')
+        .count();
+      branch(`notices-close: ${closes}`);
+      await expectTouchTargets(page, 'config-setup', '390, шаг 3');
+      const setupScroll = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+      );
+      expect(setupScroll, 'горизонтальная прокрутка мастера на 390 px').toBeLessThanOrEqual(0);
+      await page.setViewportSize({ width: 1280, height: 900 });
+
+      // «Закрыть» уводит в «Узлы» и ставит closed на сервере (D-10)
+      await page.getByTestId('setup-close').click();
+      await expect(page).toHaveURL(/#\/config\/nodes$/, { timeout: T.action });
+      expect((await wizard(page)).status, 'статус мастера после «Закрыть»').toBe('closed');
+      await withPanel(browser, async (second) => {
+        await gotoHash(second, '#/config');
+        await expect(second.getByTestId('nodes-tab')).toBeVisible({ timeout: T.page });
+        await second.waitForTimeout(3000);
+        await expect(second.getByTestId('config-setup')).toHaveCount(0);
+        expect(hashOf(second), 'вторая вкладка не уводит в мастер').not.toBe('#/config/setup');
+      });
+
+      await guard.assertClean();
+    } finally {
+      await wizardReset(page);
+      await resetDraft(page);
+    }
+  }
+);
 
 test(
   'config-setup wizard-flow vp:1280',
   {
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'применение с перезапуском ядра и два ожидания итога проверки IP из браузера'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'применение с перезапуском ядра и два ожидания итога проверки IP из браузера'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'проход шагов мастера первого запуска не зависит от активного ядра; covered-by: config-setup start-failure vp:1280'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 6);
@@ -1249,11 +1286,19 @@ test(
 test(
   'config-setup clean-install vp:1280',
   {
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description:
-        'снимок панели, применение очищенного черновика, проход мастера с нуля с применением и восстановление снимка — три перезапуска ядра'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description:
+          'снимок панели, применение очищенного черновика, проход мастера с нуля с применением и восстановление снимка — три перезапуска ядра'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'чистый старт мастера и восстановление снимка не зависят от активного ядра; covered-by: config-setup start-failure vp:1280'
+      }
+    ]
   },
   async ({ page, browser }) => {
     test.setTimeout(T.save * 8);
