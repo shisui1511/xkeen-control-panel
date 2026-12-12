@@ -120,6 +120,7 @@ const STAGE_RE = /^\d{2}-[A-Za-z0-9._-]+$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
 const SUITES = new Set([
   'full',
+  'coverage',
   'changed',
   'smoke',
   'session',
@@ -458,6 +459,7 @@ export function appendReport(reportDir) {
   }
   units.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const top = reportInfo(dir);
+  if (top.suite === 'coverage') return 0;
   let added = 0;
   for (const u of units) {
     if (done.has(u.name)) continue;
@@ -469,6 +471,7 @@ export function appendReport(reportDir) {
     } else {
       info = u.session ? reportInfo(u.dir) : { ...top };
     }
+    if (info.suite === 'coverage') continue;
     if (!info.sha) info.sha = top.sha;
     if (u.session) info.suite = 'session';
     if (!info.sha) {
@@ -516,6 +519,7 @@ export function durations(rows, opts = {}) {
   for (const r of rows) {
     if (r.seconds === null || r.seconds === undefined) continue;
     if (suite && r.suite !== suite) continue;
+    if (!suite && r.suite === 'coverage') continue;
     if (core && r.core !== core) continue;
     if (noSkip && r.status === 'SKIP') continue;
     if (!inWindow(r, days)) continue;

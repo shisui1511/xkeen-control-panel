@@ -154,6 +154,7 @@ const COMMON = new Set([
   "install",
   "preflight",
   "snapshot",
+  "cov-pull",
   "restore",
   "verify",
 ]);
@@ -161,6 +162,7 @@ const BRANCH = [
   "sync",
   "switch",
   "smoke",
+  "cov-baseline",
   "observe",
   "pw-read",
   "go",
@@ -274,7 +276,7 @@ for (const s of stages) if (s.kind === "branch") add(s.base, s.core, s.sec);
 // пути: «ядро не перезапускаю / не трогаю / не перезапускалось» — быстрый путь).
 
 function recoveryLines() {
-  if (suite !== "full" && suite !== "changed") return [];
+  if (suite !== "full" && suite !== "changed" && suite !== "coverage") return [];
   let log = "";
   try {
     log = fs.readFileSync(path.join(report, target, "restore.log"), "utf8");
@@ -1128,6 +1130,12 @@ if (notrunLines.length > 0) {
   out.push("## Не выполнено из-за обрыва связи", "");
   for (const l of notrunLines) out.push(`- ${cleanName(l)}`);
   out.push("");
+}
+if (suite === "coverage") {
+  const covMd = readText("coverage.md");
+  if (covMd && covMd.trim()) {
+    out.push(covMd.trimEnd(), "");
+  }
 }
 
 if (write) {

@@ -253,9 +253,9 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 
 SUITE=${1:-}
 case "$SUITE" in
-  smoke | changed | harness | reboot | session | rerun | bisect | delta | full | '') ;;
+  smoke | changed | harness | reboot | session | rerun | bisect | delta | coverage | full | '') ;;
   *)
-    echo "router-test: неизвестный набор '${SUITE}'. Поддерживаются: smoke, changed, harness, reboot, session, rerun, bisect, delta и full (полный, можно без SUITE)" >&2
+    echo "router-test: неизвестный набор '${SUITE}'. Поддерживаются: smoke, changed, harness, reboot, session, rerun, bisect, delta, coverage и full (полный, можно без SUITE)" >&2
     echo "router-test: пример: make router-test SUITE=smoke" >&2
     exit 2
     ;;
@@ -263,6 +263,11 @@ esac
 # full — полный прогон: дальше он идёт как запуск без SUITE, имя набора в отчёте остаётся full.
 [ "$SUITE" != full ] || SUITE=''
 SUITE_NAME=${SUITE:-full}
+# Набор coverage собирается только из текущей ветки с -cover и не публикует статусы релизов (D-24).
+if [ "$SUITE" = coverage ] && [ -n "${RELEASE:-}" ]; then
+  echo "router-test: SUITE=coverage несовместим с RELEASE ($RELEASE) — карта покрытия собирается только из ветки с -cover" >&2
+  exit 2
+fi
 
 # Ветви матрицы ядер: только xray и mihomo, без повторов. Явно заданный RT_CORES (даже
 # равный умолчанию) — ручная отладка: гибрид набора changed выключается.
@@ -508,7 +513,7 @@ fi
 # Виды спеков рабочего дерева (WR-04): незакоммиченный спек read не уходит в несколько воркеров
 # без проверки. До блокировки и деплоя, только для наборов с Playwright.
 case "$SUITE" in
-  '' | changed | harness | session | delta)
+  '' | changed | harness | session | delta | coverage)
     if ! node scripts/check-router-kinds.js --worktree; then
       echo "router-test: красный — виды роутерных спеков рабочего дерева не прошли проверку (check-router-kinds.js --worktree)" >&2
       exit 1
@@ -599,7 +604,7 @@ rt_progress run "${SUITE:-full}" "$$"
 # после своего деплоя по RT_RTENV=1; сессия ставит блок перед своими этапами сама. RT_EXPECT_RT_ENV —
 # ожидание блока для проверки rt-env смоука: вне ветвей с записанным блоком блока быть не должно.
 case "$SUITE" in
-  '' | changed | delta | rerun | bisect | harness) RT_RTENV=1 ;;
+  '' | changed | delta | rerun | bisect | harness | coverage) RT_RTENV=1 ;;
   *) RT_RTENV=0 ;;
 esac
 RT_EXPECT_RT_ENV=0
@@ -982,7 +987,7 @@ elif [ "$SUITE" = delta ]; then
   echo "- Окно смоука: ${RT_SMOKE_WINDOW:-120} с (добор: смоук нового тега $RELEASE в этом же прогоне)" >>"$RT_REPORT/plan.txt"
   [ -z "${RT_SMOKE_WINDOW:-}" ] || export RT_SMOKE_WINDOW
   echo "router-test: ветви — $(head -n 1 "$RT_REPORT/plan.txt")"
-elif [ "$SUITE" = changed ] || [ -z "$SUITE" ]; then
+elif [ "$SUITE" = changed ] || [ "$SUITE" = coverage ] || [ -z "$SUITE" ]; then
   : >"$RT_REPORT/plan.txt"
   if [ -n "$RT_CORES_SET" ] && [ "$SUITE" = changed ] && [ "$SEL_ANY" = 0 ]; then
     echo "- Ветви: нет (затронутого нет — деплой и смоук; RT_CORES=$RT_CORES не применяется)" >>"$RT_REPORT/plan.txt"
@@ -1018,6 +1023,8 @@ elif [ "$SUITE" = changed ] || [ -z "$SUITE" ]; then
     echo "- Ветви: $RT_CORES (выбор не прошёл проверку: вторая ветвь со всеми тестами)" >>"$RT_REPORT/plan.txt"
   elif [ "$SUITE" = changed ]; then
     echo "- Ветви: нет (затронутого нет — деплой и смоук)" >>"$RT_REPORT/plan.txt"
+  elif [ "$SUITE" = coverage ]; then
+    echo "- Ветви: $RT_CORES (карта покрытия -cover: все тесты под каждым ядром)" >>"$RT_REPORT/plan.txt"
   else
     echo "- Ветви: $RT_CORES (полная матрица: все тесты под каждым ядром)" >>"$RT_REPORT/plan.txt"
     # оценка времени для хода прогона: состав полного прогона без сужения (estimate-full.mjs)
@@ -1039,6 +1046,8 @@ elif [ "$SUITE" = changed ] || [ -z "$SUITE" ]; then
       RT_SMOKE_WINDOW=30
       echo "- Окно смоука: 30 с (код запуска ядра и watchdog не затронуты)" >>"$RT_REPORT/plan.txt"
     fi
+  elif [ "$SUITE" = coverage ]; then
+    echo "- Окно смоука: ${RT_SMOKE_WINDOW:-120} с (карта покрытия)" >>"$RT_REPORT/plan.txt"
   else
     echo "- Окно смоука: ${RT_SMOKE_WINDOW:-120} с (полный прогон)" >>"$RT_REPORT/plan.txt"
   fi
@@ -1051,7 +1060,7 @@ fi
 if [ "$RT_RTENV" = 1 ]; then
   if [ "$SUITE" = rerun ]; then
     echo "router-test: сокращённые сроки: $RT_RTENV_VALUES"
-  elif [ -z "$SUITE" ] || [ "$SUITE" = harness ] || [ "$SUITE" = delta ] || { [ "$SUITE" = changed ] && [ "$SEL_ANY" = 1 ]; }; then
+  elif [ -z "$SUITE" ] || [ "$SUITE" = coverage ] || [ "$SUITE" = harness ] || [ "$SUITE" = delta ] || { [ "$SUITE" = changed ] && [ "$SEL_ANY" = 1 ]; }; then
     echo "- Сокращённые сроки: $RT_RTENV_VALUES" >>"$RT_REPORT/plan.txt"
   fi
 fi
@@ -1059,12 +1068,12 @@ fi
 # другого ядра исключает их Go-имена (RT_GO_SKIP → -test.skip) и спеки тегом (--grep-invert
 # @one-core). План не получен — исключения нет: оба ядра, безопасный надмножественный состав, причина
 # в plan.txt. Отладка RT_CORES — все тесты в каждой ветви, исключение не применяется.
-if [ -z "$SUITE" ]; then
+if [ -z "$SUITE" ] || [ "$SUITE" = coverage ]; then
   if [ -n "$RT_CORES_SET" ]; then
     echo "- Одно ядро: исключение не применяется (отладка RT_CORES: все тесты в каждой ветви)" >>"$RT_REPORT/plan.txt"
-  elif rt_harness_load full "" "$(rt_sha_core "$(git rev-parse HEAD)")"; then
+  elif rt_harness_load "$SUITE_NAME" "" "$(rt_sha_core "$(git rev-parse HEAD)")"; then
     # число тестов с меткой — из того же плана (--json): Go-имена и спек-тесты
-    _oc_n=$(node "$SCRIPT_DIR/run-plan.mjs" --json --suite full --b1 "$RT_OC_CORE" 2>/dev/null |
+    _oc_n=$(node "$SCRIPT_DIR/run-plan.mjs" --json --suite "$SUITE_NAME" --b1 "$RT_OC_CORE" 2>/dev/null |
       node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{try{const o=JSON.parse(s).oneCore;process.stdout.write(String(o.go.length+o.pw))}catch{}})' 2>/dev/null) || _oc_n=""
     case "$_oc_n" in '' | *[!0-9]*) _oc_n="?" ;; esac
     echo "- Одно ядро: $_oc_n тестов только на $RT_OC_CORE (ядро из SHA HEAD, D-03)" >>"$RT_REPORT/plan.txt"
@@ -1164,19 +1173,32 @@ done
 DEPLOY_ARGS=""
 if [ -n "${RELEASE:-}" ]; then
   DEPLOY_ARGS="--release $RELEASE"
+elif [ "$SUITE" = coverage ]; then
+  DEPLOY_ARGS="--cover"
 fi
 EXPECT=""
-# Блок сокращённых сроков, оставшийся после обрыва прошлого прогона (D-23), снимается в начале
-# любого прогона, даже если деплой цели не дойдёт до установки; без перезапуска — деплой перезапустит
-# панель сам и тоже снимает блок. Цели, где блок был снят (cleared), запоминаются: если деплой до
-# установки не дошёл (код не 0 и не 3), панель перезапускается после деплоя, иначе работающий процесс
-# остаётся на сокращённых сроках. Сбой — строка в лог прогона, итог не меняется.
+# Блок сокращённых сроков и блок покрытия, оставшиеся после обрыва прошлого прогона (D-23),
+# снимаются в начале любого прогона, даже если деплой цели не дойдёт до установки; без перезапуска —
+# деплой перезапустит панель сам и тоже снимает оба блока. Цели, где блок был снят (cleared),
+# запоминаются: если деплой до установки не дошёл (код не 0 и не 3), панель перезапускается после
+# деплоя, иначе работающий процесс остаётся с прежним окружением. Сбой — строка в лог прогона.
 RTENV_CLEARED=""
 for t in $REACHABLE; do
   rc=0
   out=$(rt_stage "$t" rt-env-clear rt_rtenv_clear "$t" --no-restart) || rc=$?
   [ "$rc" = 0 ] || echo "router-test: цель $t: оставшийся блок сокращённых сроков не снят до деплоя (код $rc), его снимет установка" >&2
   case "$out" in *cleared*) RTENV_CLEARED="$RTENV_CLEARED $t" ;; esac
+  rc=0
+  out=$(rt_stage "$t" rt-covenv-clear rt_covenv_clear "$t" --no-restart) || rc=$?
+  [ "$rc" = 0 ] || echo "router-test: цель $t: оставшийся блок покрытия не снят до деплоя (код $rc), его снимет установка" >&2
+  case "$out" in
+    *cleared*)
+      case " $RTENV_CLEARED " in
+        *" $t "*) ;;
+        *) RTENV_CLEARED="$RTENV_CLEARED $t" ;;
+      esac
+      ;;
+  esac
 done
 if [ -n "$REACHABLE" ]; then
   rc=0
@@ -1237,6 +1259,14 @@ full_target() {
     [ -n "${RT_GO_PKGS:-}" ] || _do_go=0
     [ -n "${RT_SPECS:-}" ] || _do_pw=0
   fi
+  _cov_flag=0
+  if [ "$SUITE" = coverage ]; then
+    _cov_flag=1
+    PAGE_WORKERS=1
+    export PAGE_WORKERS
+    [ "${RT_GO_PKGS:-}" != none ] || _do_go=0
+    [ "${RT_SPECS:-}" != none ] || _do_pw=0
+  fi
   # Срок ожидания связи после обрыва (D-21): целое 60…7200, иначе 600 с.
   _link_wait=${RT_LINK_WAIT:-600}
   case "$_link_wait" in '' | *[!0-9]*) _link_wait=600 ;; esac
@@ -1263,6 +1293,11 @@ full_target() {
     # сэмплер PID ядра (если ветвь оборвалась между Go-тестами и частью state) — до восстановления
     _kpid_stop "$_t" "$_ks"
     _ks=""
+    # При SUITE=coverage безусловно убираем cookie jar, блок # xcp-rt-cov и каталог покрытия на роутере
+    if [ "$SUITE" = coverage ]; then
+      rm -f "$RT_REPORT/$_t/.cov-cookies"
+      rt_covenv_clear "$_t" --no-restart >/dev/null 2>&1 || true
+    fi
     if [ "$_snapped" = 1 ]; then
       _snapped=0
       # строки восстановления и сверки несут исходное ядро
@@ -1630,7 +1665,33 @@ EOF
   }
   # Догон части Playwright: _cu_pw <read|state> — та же часть набора ветви, строки в catchup.tsv.
   _cu_pw() {
-    rt_stage "$_t" "catchup-pw-$_c" _bg env "RT_SPECS=$_p_specs" "RT_PW_GREP=$_p_grep" "RT_SPECS_FIRST=$2" "RT_PW_GREP_INVERT=$_p_inv" "RT_PW_CORE_ONLY=$_p_core" "RT_RESULTS_NAME=catchup.tsv" "RT_ART_SUB=catchup" sh "$SCRIPT_DIR/pw-suite.sh" "$_t" "$_c" --part "$1" || true
+    rt_stage "$_t" "catchup-pw-$_c" _bg env "RT_COVERAGE=$_cov_flag" "RT_COV_DIR=$RT_COV_DIR" "RT_SPECS=$_p_specs" "RT_PW_GREP=$_p_grep" "RT_SPECS_FIRST=$2" "RT_PW_GREP_INVERT=$_p_inv" "RT_PW_CORE_ONLY=$_p_core" "RT_RESULTS_NAME=catchup.tsv" "RT_ART_SUB=catchup" sh "$SCRIPT_DIR/pw-suite.sh" "$_t" "$_c" --part "$1" || true
+  }
+  # Контрольный замер шума baseline (D-28): вход, чтение auth/me и service/status, выход и пауза.
+  # Пароль передаётся через stdin, cookie jar создаётся с umask 077 и удаляется сразу после logout.
+  _cov_baseline() {
+    _cb_t=$1
+    _cb_c=$2
+    _cb_jar="$RT_REPORT/$_cb_t/.cov-cookies"
+    _cb_url=$(rt_get "$_cb_t" URL)
+    sh "$SCRIPT_DIR/stand-cover.sh" "$_cb_t" baseline-start "$_cb_c" || return $?
+    _cb_umask=$(umask)
+    umask 077
+    rm -f "$_cb_jar"
+    : >"$_cb_jar"
+    _cb_code=$(RT_PW="$(rt_get "$_cb_t" PASSWORD)" node -e 'process.stdout.write(JSON.stringify({ password: process.env.RT_PW }))' 2>/dev/null | curl -sk --connect-timeout 10 --max-time 20 -c "$_cb_jar" -H 'Content-Type: application/json' --data-binary @- -o /dev/null -w '%{http_code}' "$_cb_url/api/auth/login" 2>/dev/null || true)
+    if [ "$_cb_code" = 200 ]; then
+      _cb_me=$(curl -sk --connect-timeout 10 --max-time 20 -b "$_cb_jar" "$_cb_url/api/auth/me" 2>/dev/null || true)
+      _cb_csrf=$(printf '%s\n' "$_cb_me" | sed -n 's/.*"csrf_token" *: *"\([^"]*\)".*/\1/p' | head -n 1)
+      curl -sk --connect-timeout 10 --max-time 30 -b "$_cb_jar" -o /dev/null "$_cb_url/api/service/status" 2>/dev/null || true
+      curl -sk --connect-timeout 10 --max-time 20 -b "$_cb_jar" -X POST -H "X-CSRF-Token: $_cb_csrf" -o /dev/null "$_cb_url/api/auth/logout" 2>/dev/null || true
+    fi
+    rm -f "$_cb_jar"
+    umask "$_cb_umask"
+    _cb_s=${RT_COV_BASELINE_S:-15}
+    case "$_cb_s" in '' | *[!0-9]*) _cb_s=15 ;; esac
+    sleep "$_cb_s"
+    sh "$SCRIPT_DIR/stand-cover.sh" "$_cb_t" baseline-stop "$_cb_c"
   }
   # Подтверждающий перепрогон новых падений (RTR-05, D-19). Идёт после цикла ветвей и до
   # восстановления стенда (его делает _finish в EXIT-ловушке), в той же блокировке и в тот же отчёт.
@@ -1745,6 +1806,18 @@ EOF
   # Исходное ядро — из журнала снимка (строка core=…): к нему вернёт восстановление.
   _orig=$(sed -n 's/^core=//p' "$RT_REPORT/$_t/snapshot.log" | tail -n 1)
 
+  # Окружение покрытия (RTR-10, D-26): отдельный блок # xcp-rt-cov пишется после снимка с --no-restart
+  # до rt_rtenv_write, чтобы панель перезапустилась один раз и подхватила оба блока. Если rt_rtenv_write
+  # вернул unchanged (перезапуска не было), перезапускаем панель явно.
+  if [ "$SUITE" = coverage ]; then
+    _cw=0
+    rt_stage "$_t" rt-covenv-write rt_covenv_write "$_t" --no-restart >"$RT_REPORT/$_t/covenv.log" 2>&1 || _cw=$?
+    if [ "$_cw" = 3 ]; then
+      rt_result "$_t" FAIL rt-covenv-write "нет связи, блок покрытия не записан"
+    elif [ "$_cw" != 0 ]; then
+      rt_result "$_t" FAIL rt-covenv-write "блок покрытия не записан (код $_cw, covenv.log)"
+    fi
+  fi
   # Сокращённые сроки (D-22): блок xcp-rt пишется только после снимка — восстановление возвращает
   # xcp.env без него. Сбой — строка FAIL rt-env-write, ветви идут дальше: тесты читают действующий
   # срок у процесса панели. Записанный блок ждёт смоук каждой ветви (RT_EXPECT_RT_ENV=1).
@@ -1754,6 +1827,11 @@ EOF
     rt_stage "$_t" rt-env-write rt_rtenv_write "$_t" >"$RT_REPORT/$_t/rtenv.log" 2>&1 || _rw=$?
     if [ "$_rw" = 0 ]; then
       _rtenv_ok=1
+      if [ "$SUITE" = coverage ] && grep -q 'unchanged' "$RT_REPORT/$_t/rtenv.log" 2>/dev/null; then
+        _cwr=0
+        rt_stage "$_t" rt-covenv-restart rt_rtenv_restart "$_t" >>"$RT_REPORT/$_t/covenv.log" 2>&1 || _cwr=$?
+        [ "$_cwr" = 0 ] || rt_result "$_t" FAIL rt-covenv-write "панель не перезапустилась для включения XCP_RT_COVDIR (код $_cwr, covenv.log)"
+      fi
     elif [ "$_rw" = 3 ]; then
       rt_result "$_t" FAIL rt-env-write "нет связи, блок сокращённых сроков не записан"
     else
@@ -1799,10 +1877,16 @@ EOF
     _b_pw=$_do_pw
     _b_skip="роутерные Go-пакеты набора changed не затронуты"
     _b_skip_pw="роутерные спеки набора changed не затронуты"
+    if [ "$SUITE" = coverage ]; then
+      _b_skip="Go-тесты отключены сужением RT_GO_PKGS=none"
+      _b_skip_pw="Playwright-спеки отключены сужением RT_SPECS=none"
+    fi
     _g_pkgs=${RT_GO_PKGS:-}
+    [ "$_g_pkgs" != none ] || _g_pkgs=""
     _g_run=${RT_GO_RUN:-}
     _g_seq=${RT_GO_SEQ:-}
     _p_specs=${RT_SPECS:-}
+    [ "$_p_specs" != none ] || _p_specs=""
     _p_first=${RT_SPECS_FIRST:-}
     _p_core=""
     if [ "${RT_HYBRID:-0}" = 1 ] && [ "$_c" = "$RT_B2" ]; then
@@ -1952,6 +2036,11 @@ EOF
     # смоук записывает в core определённое им ядро: ветвь продолжается с ядром ветви
     printf '%s\n' "$_c" >"$RT_REPORT/$_t/core"
 
+    # Контрольный замер шума baseline (D-28): строго после смоука ветви и до observe/pw-read/go.
+    if [ "$SUITE" = coverage ] && [ "$_smrc" != 3 ]; then
+      rt_stage "$_t" "cov-baseline-$_c" _bg _cov_baseline "$_t" "$_c" || true
+    fi
+
     _pwr_rc=0
     # 2а. окно наблюдения (smoke.sh --observe-only: smoke-settle 30 с, окно RT_SMOKE_WINDOW, вердикт
     # kernel-restart и правила логов) фоном параллельно с частью Playwright только чтения
@@ -1972,7 +2061,7 @@ EOF
       # смена версии в части read (D-13) отмечается сразу (_vstop), а из цикла ветвь выходит после
       # ожидания наблюдателя окна: он идёт фоном и не должен остаться без ожидания
       if [ "$_b_pw" = 1 ]; then
-        rt_stage "$_t" "pw-read-$_c" _bg env "RT_SPECS=$_p_specs" "RT_PW_GREP=$_p_grep" "RT_PW_GREP_INVERT=$_p_inv" "RT_PW_CORE_ONLY=$_p_core" sh "$SCRIPT_DIR/pw-suite.sh" "$_t" "$_c" --part read || true
+        rt_stage "$_t" "pw-read-$_c" _bg env "RT_COVERAGE=$_cov_flag" "RT_COV_DIR=$RT_COV_DIR" "RT_SPECS=$_p_specs" "RT_PW_GREP=$_p_grep" "RT_PW_GREP_INVERT=$_p_inv" "RT_PW_CORE_ONLY=$_p_core" sh "$SCRIPT_DIR/pw-suite.sh" "$_t" "$_c" --part read || true
         _pwr_rc=$_brc
         _version_stop_check "pw-read-$_c" "$_pwr_rc" "$(_vs_rest pw-read)" || true
       fi
@@ -1983,7 +2072,7 @@ EOF
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$_t" "observe-$_c" "$(($(date +%s) - _ot0))" "$_orc" "$_ot0" "$_c" >>"$RT_REPORT/timings.tsv"
     else
       if [ "$_b_pw" = 1 ]; then
-        rt_stage "$_t" "pw-read-$_c" _bg env "RT_SPECS=$_p_specs" "RT_PW_GREP=$_p_grep" "RT_PW_GREP_INVERT=$_p_inv" "RT_PW_CORE_ONLY=$_p_core" sh "$SCRIPT_DIR/pw-suite.sh" "$_t" "$_c" --part read || true
+        rt_stage "$_t" "pw-read-$_c" _bg env "RT_COVERAGE=$_cov_flag" "RT_COV_DIR=$RT_COV_DIR" "RT_SPECS=$_p_specs" "RT_PW_GREP=$_p_grep" "RT_PW_GREP_INVERT=$_p_inv" "RT_PW_CORE_ONLY=$_p_core" sh "$SCRIPT_DIR/pw-suite.sh" "$_t" "$_c" --part read || true
         _pwr_rc=$_brc
         _version_stop_check "pw-read-$_c" "$_pwr_rc" "$(_vs_rest pw-read)" || true
       fi
@@ -2028,7 +2117,7 @@ EOF
 
     # 3. Go-тесты на устройстве с этим ядром
     if [ "$_b_go" = 1 ]; then
-      rt_stage "$_t" "go-$_c" _bg env "RT_GO_PKGS=$_g_pkgs" "RT_GO_RUN=$_g_run" "RT_GO_RUN_SEQ=$_g_seq" "RT_GO_SKIP=$_g_skip" sh "$SCRIPT_DIR/go-suite.sh" "$_t" "$_c" || true
+      rt_stage "$_t" "go-$_c" _bg env "RT_COVERAGE=$_cov_flag" "RT_COV_DIR=$RT_COV_DIR" "RT_GO_PKGS=$_g_pkgs" "RT_GO_RUN=$_g_run" "RT_GO_RUN_SEQ=$_g_seq" "RT_GO_SKIP=$_g_skip" sh "$SCRIPT_DIR/go-suite.sh" "$_t" "$_c" || true
       # обрыв связи в Go-этапе: ждём связь, один раз догоняем пакеты вне go-done.txt (D-21)
       _gorc=$_brc
       # смена версии стенда (D-13): оставшиеся группы Go go-suite.sh уже записал строками notrun
@@ -2042,7 +2131,7 @@ EOF
         break
       fi
       if [ "$_sg_state" = catchup ] && { [ -n "$_gl_seq" ] || [ -n "$_gl_pkgs" ]; }; then
-        rt_stage "$_t" "catchup-go-$_c" _bg env "RT_GO_PKGS=$_gl_pkgs" "RT_GO_RUN=$_g_run" "RT_GO_RUN_SEQ=$_gl_seq" "RT_GO_SKIP=$_g_skip" "RT_RESULTS_NAME=catchup.tsv" "RT_ART_SUB=catchup" sh "$SCRIPT_DIR/go-suite.sh" "$_t" "$_c" || true
+        rt_stage "$_t" "catchup-go-$_c" _bg env "RT_COVERAGE=$_cov_flag" "RT_COV_DIR=$RT_COV_DIR" "RT_GO_PKGS=$_gl_pkgs" "RT_GO_RUN=$_g_run" "RT_GO_RUN_SEQ=$_gl_seq" "RT_GO_SKIP=$_g_skip" "RT_RESULTS_NAME=catchup.tsv" "RT_ART_SUB=catchup" sh "$SCRIPT_DIR/go-suite.sh" "$_t" "$_c" || true
         if _version_stop_check "catchup-go-$_c" "$_brc" "$(_vs_rest go)"; then
           break
         fi
@@ -2062,7 +2151,7 @@ EOF
     # 4. Playwright, часть state: спеки, меняющие состояние стенда, один воркер. Часть только
     # чтения прошла в шаге 2а
     if [ "$_b_pw" = 1 ]; then
-      rt_stage "$_t" "pw-$_c" _bg env "RT_SPECS=$_p_specs" "RT_PW_GREP=$_p_grep" "RT_SPECS_FIRST=$_p_first" "RT_PW_GREP_INVERT=$_p_inv" "RT_PW_CORE_ONLY=$_p_core" sh "$SCRIPT_DIR/pw-suite.sh" "$_t" "$_c" --part state || true
+      rt_stage "$_t" "pw-$_c" _bg env "RT_COVERAGE=$_cov_flag" "RT_COV_DIR=$RT_COV_DIR" "RT_SPECS=$_p_specs" "RT_PW_GREP=$_p_grep" "RT_SPECS_FIRST=$_p_first" "RT_PW_GREP_INVERT=$_p_inv" "RT_PW_CORE_ONLY=$_p_core" sh "$SCRIPT_DIR/pw-suite.sh" "$_t" "$_c" --part state || true
       # смена версии стенда (D-13): оставшиеся спеки pw-suite.sh уже записал строками notrun
       if _version_stop_check "pw-$_c" "$_brc" "$(_vs_rest pw)"; then
         break
@@ -2098,6 +2187,10 @@ EOF
     _ks=""
   done
   RT_CORE=""
+  # Выгрузка метаданных, счётчиков и телеметрии D-25 (VmHWM, размер /opt/tmp/xcp-cov) до восстановления
+  if [ "$SUITE" = coverage ]; then
+    rt_stage "$_t" cov-pull _bg sh "$SCRIPT_DIR/stand-cover.sh" "$_t" pull "$RT_REPORT/$_t/coverage" || true
+  fi
   # подтверждающий перепрогон новых падений (D-19): до восстановления стенда, кроме набора rerun
   if [ "$SUITE" != rerun ] && [ "$_stop" = 0 ]; then
     _confirm_run
@@ -2370,7 +2463,7 @@ else
   # стенд и выходит с кодом 130.
   trap 'RT_INTR=1; echo "router-test: прерывание — останавливаю этапы и жду восстановления стенда" >&2; for _kp in $PIDS; do kill -s TERM "$_kp" 2>/dev/null || true; done' INT TERM HUP
   for t in ${DEPLOYED:-}; do
-    if [ -z "$SUITE" ] || [ "$SUITE" = harness ] || [ "$SUITE" = rerun ] || [ "$SUITE" = delta ] || { [ "$SUITE" = changed ] && [ "$SEL_ANY" = 1 ]; }; then
+    if [ -z "$SUITE" ] || [ "$SUITE" = coverage ] || [ "$SUITE" = harness ] || [ "$SUITE" = rerun ] || [ "$SUITE" = delta ] || { [ "$SUITE" = changed ] && [ "$SEL_ANY" = 1 ]; }; then
       (full_target "$t") &
     else
       sh "$SCRIPT_DIR/smoke.sh" "$t" "$EXPECT" &
@@ -2685,6 +2778,9 @@ fi
 # Строки плана ветвей (plan.txt) идут первыми в разделе цели.
 for t in $RT_TARGETS; do
   mkdir -p "$RT_REPORT/$t"
+  if [ "$SUITE" = coverage ]; then
+    node "$SCRIPT_DIR/coverage-map.mjs" "$RT_REPORT" "$t" --write >"$RT_REPORT/$t/coverage.md" 2>>"$RT_REPORT/$t/coverage-map.log" || true
+  fi
   node "$SCRIPT_DIR/branch-report.mjs" "$RT_REPORT" "$t" --suite "$SUITE_NAME" --write --plan "$RT_REPORT/plan.txt" >"$RT_REPORT/$t/branch.md" 2>"$RT_REPORT/$t/branch.err" || true
 done
 
@@ -2995,7 +3091,9 @@ fi
 # История результатов (D-20): отчёт со строками и классами добавляется в build/router/history.tsv.
 # Сбой записи прогон не краснит и код выхода не меняет. Прогон, остановленный сменой версии стенда
 # (D-13), неполный: в историю не пишется (иначе база добора и bisect видели бы часть набора).
-if [ -n "$RT_VSTOP" ]; then
+if [ "$SUITE" = coverage ]; then
+  echo "- История: не записано — набор coverage не пишется в history.tsv" >>"$RT_REPORT/summary.md"
+elif [ -n "$RT_VSTOP" ]; then
   echo "- История: не записано — смена версии стенда, прогон неполный" >>"$RT_REPORT/summary.md"
   echo "router-test: история: не записано — смена версии стенда, прогон неполный" >&2
 else
