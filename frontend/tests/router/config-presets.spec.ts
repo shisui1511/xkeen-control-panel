@@ -442,60 +442,72 @@ async function setOwnership(page: Page, take: boolean): Promise<void> {
   await applyAndWait(page);
 }
 
+type RoutingSnap = Awaited<ReturnType<typeof routingNow>>;
+
+async function deleteTestPresetNodes(page: Page): Promise<void> {
+  const view = await api(page, 'GET', '/api/configlayer/sources');
+  const mine = (
+    (view.data?.sources ?? []) as { id: string; nodes?: { name: string; entry_id?: string }[] }[]
+  ).find((x) => x.id === 'my');
+  for (const n of mine?.nodes ?? []) {
+    if (!n.name.startsWith('RtPreset') || !n.entry_id) continue;
+    const cur = await ownerSnap(page);
+    const del = await api(page, 'POST', '/api/configlayer/sources/nodes/delete', {
+      revision: cur.revision,
+      entry_id: n.entry_id
+    });
+    expect(del.status, 'удаление узла теста').toBe(200);
+  }
+}
+
+async function restorePresetRouting(page: Page, routed: RoutingSnap): Promise<void> {
+  // Возврат владельца правила пресета не убирает: они остаются применёнными и ломают
+  // следующий прогон, поэтому правила теста и «Всё остальное» возвращаются к прежним
+  const had = new Set(routed.rules.map((r) => r.id));
+  for (const r of (await routingNow(page)).rules) {
+    if (had.has(r.id)) continue;
+    const del = await api(page, 'POST', '/api/configlayer/routing/rules/delete', {
+      revision: (await routingNow(page)).revision,
+      id: r.id
+    });
+    expect(del.status, 'удаление правила теста').toBe(200);
+  }
+  const now = await routingNow(page);
+  if (now.final.kind !== routed.final.kind || now.final.id !== routed.final.id) {
+    const fin = await api(page, 'POST', '/api/configlayer/routing/final', {
+      revision: now.revision,
+      target: routed.final
+    });
+    expect(fin.status, 'возврат «Всё остальное»').toBe(200);
+  }
+}
+
+async function cleanupXKeen(page: Page, before: OwnerSnap, routed: RoutingSnap): Promise<void> {
+  await resetDraft(page);
+  // Один черновик уборки: возврат владения (без управления маршрутизацией пустая группа
+  // не блокирует Apply по GRP-05) + удаление узлов теста + удаление правил + возврат
+  // «Всё остальное» → один Apply вместо двух.
+  const s0 = await ownerSnap(page);
+  if (s0.taken || s0.desired) {
+    const rel = await api(page, 'POST', '/api/configlayer/routing/release', {
+      revision: s0.revision
+    });
+    expect(rel.status, 'возврат через API').toBe(200);
+  }
+  await deleteTestPresetNodes(page);
+  await restorePresetRouting(page, routed);
+  const after = await ownerSnap(page);
+  if (after.changes > 0) await applyAndWait(page);
+  if (before.taken) await setOwnership(page, true);
+}
+
 /** Возвращает стенд к «управляет XKeen» и функцию отката: черновик, узлы теста, владелец. */
 async function prepareXKeen(page: Page): Promise<() => Promise<void>> {
   await resetDraft(page);
   const before = await ownerSnap(page);
   if (before.taken) await setOwnership(page, false);
   const routed = await routingNow(page);
-  return async () => {
-    await resetDraft(page);
-    // Один черновик уборки: возврат владения (без управления маршрутизацией пустая группа
-    // не блокирует Apply по GRP-05) + удаление узлов теста + удаление правил + возврат
-    // «Всё остальное» → один Apply вместо двух.
-    const s0 = await ownerSnap(page);
-    if (s0.taken || s0.desired) {
-      const rel = await api(page, 'POST', '/api/configlayer/routing/release', {
-        revision: s0.revision
-      });
-      expect(rel.status, 'возврат через API').toBe(200);
-    }
-    const view = await api(page, 'GET', '/api/configlayer/sources');
-    const mine = (
-      (view.data?.sources ?? []) as { id: string; nodes?: { name: string; entry_id?: string }[] }[]
-    ).find((x) => x.id === 'my');
-    for (const n of mine?.nodes ?? []) {
-      if (!n.name.startsWith('RtPreset') || !n.entry_id) continue;
-      const cur = await ownerSnap(page);
-      const del = await api(page, 'POST', '/api/configlayer/sources/nodes/delete', {
-        revision: cur.revision,
-        entry_id: n.entry_id
-      });
-      expect(del.status, 'удаление узла теста').toBe(200);
-    }
-    // Возврат владельца правила пресета не убирает: они остаются применёнными и ломают
-    // следующий прогон, поэтому правила теста и «Всё остальное» возвращаются к прежним
-    const had = new Set(routed.rules.map((r) => r.id));
-    for (const r of (await routingNow(page)).rules) {
-      if (had.has(r.id)) continue;
-      const del = await api(page, 'POST', '/api/configlayer/routing/rules/delete', {
-        revision: (await routingNow(page)).revision,
-        id: r.id
-      });
-      expect(del.status, 'удаление правила теста').toBe(200);
-    }
-    const now = await routingNow(page);
-    if (now.final.kind !== routed.final.kind || now.final.id !== routed.final.id) {
-      const fin = await api(page, 'POST', '/api/configlayer/routing/final', {
-        revision: now.revision,
-        target: routed.final
-      });
-      expect(fin.status, 'возврат «Всё остальное»').toBe(200);
-    }
-    const after = await ownerSnap(page);
-    if (after.changes > 0) await applyAndWait(page);
-    if (before.taken) await setOwnership(page, true);
-  };
+  return () => cleanupXKeen(page, before, routed);
 }
 
 test(

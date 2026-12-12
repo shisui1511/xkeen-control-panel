@@ -9,6 +9,7 @@ import {
   addToDraft,
   api,
   nodeLink,
+  openApplyPreview,
   randomPort,
   resetDraft,
   waitApplyIdle,
@@ -398,11 +399,7 @@ test(
         timeout: T.action
       });
       await page.getByTestId('config-apply').click();
-      const modal = page.getByTestId('apply-preview-modal');
-      const nodesOnly = page.getByTestId('take-routing-nodes-only');
-      await expect(modal.or(nodesOnly)).toBeVisible({ timeout: T.action });
-      if (await nodesOnly.isVisible()) await nodesOnly.click();
-      await expect(modal).toBeVisible({ timeout: T.action });
+      const modal = await openApplyPreview(page);
       await expect(
         modal.locator('[data-testid="draft-restart-note"][data-kernel="mihomo"]')
       ).toHaveAttribute('data-reason', 'tun', { timeout: T.action });

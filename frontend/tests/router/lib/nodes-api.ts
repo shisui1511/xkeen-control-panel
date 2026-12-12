@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, type Browser, type Page } from '@playwright/test';
+import { expect, type Browser, type Locator, type Page } from '@playwright/test';
 import { RT, T } from './env';
 
 // Помощники роутерных сценариев вкладки «Узлы»: вызовы API панели из страницы с её сессией,
@@ -168,6 +168,20 @@ export async function waitApplyIdle(page: Page, what: string): Promise<void> {
       { message: `простой конвейера: ${what}`, timeout: T.save * 2, intervals: [1000] }
     )
     .toBe('idle');
+}
+
+/**
+ * Дожидается окна изменений apply-preview-modal; если маршрутизацию ещё не принимала панель и
+ * открылся диалог «Взять маршрутизацию», выбирает «Применить только узлы» без взятия.
+ * Изменяющий UI-помощник: не входит в READ_NODES_API и не импортируется в e2e-kind: read спеки.
+ */
+export async function openApplyPreview(page: Page): Promise<Locator> {
+  const modal = page.getByTestId('apply-preview-modal');
+  const nodesOnly = page.getByTestId('take-routing-nodes-only');
+  await expect(modal.or(nodesOnly)).toBeVisible({ timeout: T.action });
+  if (await nodesOnly.isVisible()) await nodesOnly.click();
+  await expect(modal).toBeVisible({ timeout: T.action });
+  return modal;
 }
 
 /** Ждёт готовности единственного активного ядра без конфликта по /api/capabilities. */

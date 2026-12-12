@@ -10,7 +10,14 @@ import {
   ONE_CORE_TAG,
   TIER_FULL_ANNOTATION
 } from './lib/known';
-import { api, resetDraft, waitApplyIdle, waitKernelReady, withPanel } from './lib/nodes-api';
+import {
+  api,
+  openApplyPreview,
+  resetDraft,
+  waitApplyIdle,
+  waitKernelReady,
+  withPanel
+} from './lib/nodes-api';
 
 // Верх вкладки «Списки» (менеджер geodata XKeen, фаза 146.1, план 12): «Обновить сейчас» с
 // настоящим xkeen -ug, живой вывод, расписание, задача cron XKeen, блок «Загрузка» и диалог
@@ -1282,19 +1289,7 @@ test.describe('удаление источника', () => {
       await expect(row.getByTestId(`geo-source-edit-${DEL_FILE}`)).toHaveCount(0);
       await expect(del).toHaveCount(0);
       await expect(restore).toBeVisible();
-      await page.getByTestId('config-apply').click();
-      const preview = page.getByTestId('apply-preview-modal');
-      const nodesOnly = page.getByTestId('take-routing-nodes-only');
-      await expect(preview.or(nodesOnly)).toBeVisible({ timeout: T.action });
-      if (await nodesOnly.isVisible()) await nodesOnly.click();
-      await expect(preview).toBeVisible({ timeout: T.action });
-      const listsGroup = preview.getByTestId('apply-preview-group-lists');
-      await expect(listsGroup).toBeVisible({ timeout: T.action });
-      await expect(
-        listsGroup.locator('[data-testid^="apply-preview-row-"]').filter({ hasText: DEL_FILE })
-      ).toBeVisible({ timeout: T.action });
-      await page.getByTestId('apply-preview-cancel').click();
-      await expect(preview).toHaveCount(0);
+      await expectPreviewListsFile(page, DEL_FILE);
       const marked = await snapshot(page);
       expect(marked.draft?.some((d) => d.file === DEL_FILE && d.mode === 'delete')).toBe(true);
       // запись и файл на месте: удаление ждёт «Применить»
@@ -1311,14 +1306,7 @@ test.describe('удаление источника', () => {
       await expect(dialog).toBeVisible({ timeout: T.action });
       await dialog.locator('.btn-danger').click();
       await expect(chip).toBeVisible({ timeout: T.action });
-      await page
-        .getByTestId('config-draftbar')
-        .locator('.draft-bar-actions button')
-        .first()
-        .click();
-      await expect(dialog).toBeVisible({ timeout: T.action });
-      await dialog.locator('.confirm-actions button').last().click();
-      await expect(dialog).toHaveCount(0, { timeout: T.action });
+      await resetDraftViaBar(page);
       await expect(chip).toHaveCount(0, { timeout: T.action });
       expect((await snapshot(page)).draft ?? []).toHaveLength(0);
 
@@ -1346,55 +1334,21 @@ test.describe('удаление источника', () => {
       test.skip(!before.xkeen.user_geodata, 'XKeen старее 2.0.1: панель записи не делает');
 
       // лежащий источник «Свои» или «Наборы панели» без чужих ссылок и сырых правил
-      const candidates = before.sources.filter(
-        (x) =>
-          x.present &&
-          !x.draft &&
-          ['own', 'file', 'panel'].includes(x.origin) &&
-          ['geosite', 'geoip'].includes(x.kind)
+      const source = await findCleanGeoSource(
+        page,
+        before.sources,
+        ['own', 'file', 'panel'],
+        false
       );
-      let source: SnapSource | null = null;
-      for (const c of candidates) {
-        const imp = await api(page, 'GET', `${BASE}/impact?file=${encodeURIComponent(c.file)}`);
-        const foreign = (imp.data?.foreign as unknown[] | undefined) ?? [];
-        const raw = (imp.data?.raw as unknown[] | undefined) ?? [];
-        if (imp.status === 200 && foreign.length === 0 && raw.length === 0) {
-          source = c;
-          break;
-        }
-      }
       test.skip(source === null, 'на стенде нет лежащего источника «Свои» или «Наборы панели»');
       const src = source as SnapSource;
 
-      const tagsRes = await api(page, 'GET', `${BASE}/tags?file=${encodeURIComponent(src.file)}`);
-      expect(tagsRes.status, 'GET tags').toBe(200);
-      const tag = ((tagsRes.data?.tags ?? []) as { tag: string }[])[0]?.tag;
+      const tag = await firstGeoTag(page, src.file);
       test.skip(!tag, 'в файле источника нет тегов');
       const tagName = tag as string;
 
       // правило в черновике на (файл, тег) источника: других условий нет, правило погибнет
-      const routing = await api(page, 'GET', '/api/configlayer/routing');
-      expect(routing.status, 'GET routing').toBe(200);
-      const ruleSave = await api(page, 'POST', '/api/configlayer/routing/rules/save', {
-        revision: Number(routing.data?.revision ?? 0),
-        rule: {
-          id: '',
-          enabled: true,
-          origin: '',
-          conds: [
-            {
-              type: src.kind,
-              values: [],
-              lists: [{ file: src.file, tag: tagName, kind: src.kind === 'geoip' ? 'ip' : 'site' }]
-            }
-          ],
-          target: { kind: 'direct' },
-          raw: null
-        }
-      });
-      expect(ruleSave.status, 'rules/save').toBe(200);
-      const ruleId = String((ruleSave.data?.rule as { id?: string } | undefined)?.id ?? '');
-      expect(ruleId, 'идентификатор правила').not.toBe('');
+      const ruleId = await saveGeoListRule(page, src, tagName);
 
       await openLists(page);
       await startDrop(page, src);
@@ -1427,33 +1381,13 @@ test.describe('удаление источника', () => {
       await expect(row.getByTestId(`geo-source-draft-${src.id}`)).toBeVisible({
         timeout: T.action
       });
-      await page.getByTestId('config-apply').click();
-      const preview = page.getByTestId('apply-preview-modal');
-      const nodesOnly = page.getByTestId('take-routing-nodes-only');
-      await expect(preview.or(nodesOnly)).toBeVisible({ timeout: T.action });
-      if (await nodesOnly.isVisible()) await nodesOnly.click();
-      await expect(preview).toBeVisible({ timeout: T.action });
-      const listsGroup = preview.getByTestId('apply-preview-group-lists');
-      await expect(listsGroup).toBeVisible({ timeout: T.action });
-      await expect(
-        listsGroup.locator('[data-testid^="apply-preview-row-"]').filter({ hasText: src.file })
-      ).toBeVisible({ timeout: T.action });
-      await page.getByTestId('apply-preview-cancel').click();
-      await expect(preview).toHaveCount(0);
+      await expectPreviewListsFile(page, src.file);
       const marked = await api(page, 'GET', '/api/configlayer/routing');
       const ruleIds = ((marked.data?.rules ?? []) as { id: string }[]).map((r) => r.id);
       expect(ruleIds, 'правило без условий убрано каскадом').not.toContain(ruleId);
 
       // «Сбросить» возвращает черновик к применённому: пометки нет
-      await page
-        .getByTestId('config-draftbar')
-        .locator('.draft-bar-actions button')
-        .first()
-        .click();
-      const dialog = page.getByRole('dialog');
-      await expect(dialog).toBeVisible({ timeout: T.action });
-      await dialog.locator('.confirm-actions button').last().click();
-      await expect(dialog).toHaveCount(0, { timeout: T.action });
+      await resetDraftViaBar(page);
       await expect(row.getByTestId(`geo-source-draft-${src.id}`)).toHaveCount(0, {
         timeout: T.action
       });
@@ -1483,26 +1417,11 @@ test.describe('удаление источника', () => {
       test.skip(!before.xkeen.user_geodata, 'XKeen старее 2.0.1: панель записи не делает');
 
       // лежащий стандартный набор без ссылок: его выключение ничего не каскадирует
-      let source: SnapSource | null = null;
-      for (const c of before.sources.filter(
-        (x) =>
-          x.present && !x.draft && x.origin === 'standard' && ['geosite', 'geoip'].includes(x.kind)
-      )) {
-        const imp = await api(page, 'GET', `${BASE}/impact?file=${encodeURIComponent(c.file)}`);
-        const noLists = ((imp.data?.lists as unknown[] | undefined) ?? []).length === 0;
-        const noForeign = ((imp.data?.foreign as unknown[] | undefined) ?? []).length === 0;
-        const noRaw = ((imp.data?.raw as unknown[] | undefined) ?? []).length === 0;
-        if (imp.status === 200 && noLists && noForeign && noRaw) {
-          source = c;
-          break;
-        }
-      }
+      const source = await findCleanGeoSource(page, before.sources, ['standard'], true);
       test.skip(source === null, 'на стенде нет лежащего стандартного набора без ссылок');
       const src = source as SnapSource;
 
-      const tagsRes = await api(page, 'GET', `${BASE}/tags?file=${encodeURIComponent(src.file)}`);
-      expect(tagsRes.status, 'GET tags').toBe(200);
-      const tag = ((tagsRes.data?.tags ?? []) as { tag: string }[])[0]?.tag;
+      const tag = await firstGeoTag(page, src.file);
       test.skip(!tag, 'в файле набора нет тегов');
       const tagName = tag as string;
 
@@ -1517,28 +1436,7 @@ test.describe('удаление источника', () => {
       expect(drop.status, `выключение ${src.file} в черновике`).toBe(200);
 
       // правило на (файл, тег) выключаемого набора
-      const routing = await api(page, 'GET', '/api/configlayer/routing');
-      expect(routing.status, 'GET routing').toBe(200);
-      const ruleSave = await api(page, 'POST', '/api/configlayer/routing/rules/save', {
-        revision: Number(routing.data?.revision ?? 0),
-        rule: {
-          id: '',
-          enabled: true,
-          origin: '',
-          conds: [
-            {
-              type: src.kind,
-              values: [],
-              lists: [{ file: src.file, tag: tagName, kind: src.kind === 'geoip' ? 'ip' : 'site' }]
-            }
-          ],
-          target: { kind: 'direct' },
-          raw: null
-        }
-      });
-      expect(ruleSave.status, 'rules/save').toBe(200);
-      const ruleId = String((ruleSave.data?.rule as { id?: string } | undefined)?.id ?? '');
-      expect(ruleId, 'идентификатор правила').not.toBe('');
+      const ruleId = await saveGeoListRule(page, src, tagName);
 
       // маршрутизация под управлением панели: проблема слоя блокирует «Применить»
       const after = await api(page, 'GET', '/api/configlayer/routing');
@@ -1592,24 +1490,11 @@ test.describe('удаление источника', () => {
       test.skip(!before.xkeen.user_geodata, 'XKeen старее 2.0.1: панель записи не делает');
 
       // лежащий источник без своих ссылок: чужую ссылку на него сценарий кладёт сам
-      let source: SnapSource | null = null;
-      for (const c of before.sources.filter(
-        (x) => x.present && !x.draft && ['geosite', 'geoip'].includes(x.kind)
-      )) {
-        const imp = await api(page, 'GET', `${BASE}/impact?file=${encodeURIComponent(c.file)}`);
-        const foreignNow = ((imp.data?.foreign as unknown[] | undefined) ?? []).length;
-        const rawNow = ((imp.data?.raw as unknown[] | undefined) ?? []).length;
-        if (imp.status === 200 && foreignNow === 0 && rawNow === 0) {
-          source = c;
-          break;
-        }
-      }
+      const source = await findCleanGeoSource(page, before.sources, null, false);
       test.skip(source === null, 'на стенде нет лежащего источника без ссылок');
       const src = source as SnapSource;
 
-      const tagsRes = await api(page, 'GET', `${BASE}/tags?file=${encodeURIComponent(src.file)}`);
-      expect(tagsRes.status, 'GET tags').toBe(200);
-      const tag = ((tagsRes.data?.tags ?? []) as { tag: string }[])[0]?.tag;
+      const tag = await firstGeoTag(page, src.file);
       test.skip(!tag, 'в файле источника нет тегов');
       const tagName = tag as string;
 
@@ -1664,4 +1549,93 @@ async function startDrop(page: Page, s: SnapSource): Promise<void> {
   } else {
     await row.locator('label.toggle-label').click();
   }
+}
+
+/** Открывает предпросмотр изменений и проверяет наличие файла в группе «Списки», затем закрывает. */
+async function expectPreviewListsFile(page: Page, file: string): Promise<void> {
+  await page.getByTestId('config-apply').click();
+  const preview = await openApplyPreview(page);
+  const listsGroup = preview.getByTestId('apply-preview-group-lists');
+  await expect(listsGroup).toBeVisible({ timeout: T.action });
+  await expect(
+    listsGroup.locator('[data-testid^="apply-preview-row-"]').filter({ hasText: file })
+  ).toBeVisible({ timeout: T.action });
+  await page.getByTestId('apply-preview-cancel').click();
+  await expect(preview).toHaveCount(0);
+}
+
+/** Сбрасывает черновик через кнопку «Сбросить» в полосе черновика с подтверждением. */
+async function resetDraftViaBar(page: Page): Promise<void> {
+  await page.getByTestId('config-draftbar').locator('.draft-bar-actions button').first().click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible({ timeout: T.action });
+  await dialog.locator('.confirm-actions button').last().click();
+  await expect(dialog).toHaveCount(0, { timeout: T.action });
+}
+
+async function hasCleanGeoImpact(
+  page: Page,
+  file: string,
+  requireNoLists: boolean
+): Promise<boolean> {
+  const imp = await api(page, 'GET', `${BASE}/impact?file=${encodeURIComponent(file)}`);
+  if (imp.status !== 200) return false;
+  const count = (key: 'lists' | 'foreign' | 'raw') =>
+    ((imp.data?.[key] as unknown[] | undefined) ?? []).length;
+  return count('foreign') === 0 && count('raw') === 0 && (!requireNoLists || count('lists') === 0);
+}
+
+/** Ищет лежащий источник geodata заданных происхождений без чужих ссылок и сырых правил. */
+async function findCleanGeoSource(
+  page: Page,
+  sources: SnapSource[],
+  origins: string[] | null,
+  requireNoLists: boolean
+): Promise<SnapSource | null> {
+  const candidates = sources.filter(
+    (x) =>
+      x.present &&
+      !x.draft &&
+      (origins === null || origins.includes(x.origin)) &&
+      ['geosite', 'geoip'].includes(x.kind)
+  );
+  for (const c of candidates) {
+    if (await hasCleanGeoImpact(page, c.file, requireNoLists)) return c;
+  }
+  return null;
+}
+
+/** Возвращает первый тег файла geodata или null, если тегов нет. */
+async function firstGeoTag(page: Page, file: string): Promise<string | null> {
+  const tagsRes = await api(page, 'GET', `${BASE}/tags?file=${encodeURIComponent(file)}`);
+  expect(tagsRes.status, 'GET tags').toBe(200);
+  const tag = ((tagsRes.data?.tags ?? []) as { tag: string }[])[0]?.tag;
+  return tag ?? null;
+}
+
+/** Сохраняет в черновике тестовое правило на (файл, тег) источника и возвращает его id. */
+async function saveGeoListRule(page: Page, src: SnapSource, tagName: string): Promise<string> {
+  const routing = await api(page, 'GET', '/api/configlayer/routing');
+  expect(routing.status, 'GET routing').toBe(200);
+  const ruleSave = await api(page, 'POST', '/api/configlayer/routing/rules/save', {
+    revision: Number(routing.data?.revision ?? 0),
+    rule: {
+      id: '',
+      enabled: true,
+      origin: '',
+      conds: [
+        {
+          type: src.kind,
+          values: [],
+          lists: [{ file: src.file, tag: tagName, kind: src.kind === 'geoip' ? 'ip' : 'site' }]
+        }
+      ],
+      target: { kind: 'direct' },
+      raw: null
+    }
+  });
+  expect(ruleSave.status, 'rules/save').toBe(200);
+  const ruleId = String((ruleSave.data?.rule as { id?: string } | undefined)?.id ?? '');
+  expect(ruleId, 'идентификатор правила').not.toBe('');
+  return ruleId;
 }

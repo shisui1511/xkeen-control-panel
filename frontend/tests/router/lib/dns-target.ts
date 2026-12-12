@@ -264,28 +264,30 @@ export async function ensureDnsTarget(
   return prep;
 }
 
+async function releaseDnsGroup(page: Page, groupId: string): Promise<void> {
+  // Включение перехвата записывает id группы по умолчанию в параметры: без сброса после удаления
+  // группы в параметрах остаётся ссылка на неё, и следующее включение блокируется (group).
+  const dns = await api(page, 'GET', '/api/configlayer/dns');
+  const params = (dns.data?.draft_params ?? null) as { group?: string; zones?: string[] } | null;
+  if (params?.group === groupId) {
+    const reset = await api(page, 'POST', '/api/configlayer/draft', {
+      revision: await draftRevision(page),
+      section: 'dns_takeover',
+      value: { group: '', zones: params.zones ?? [] }
+    });
+    expect(reset.status, 'сброс группы в параметрах перехвата').toBe(200);
+  }
+  const del = await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
+    revision: (await routingInfo(page)).revision,
+    id: groupId,
+    cascade: { mode: '' }
+  });
+  expect(del.status, 'удаление группы-цели').toBe(200);
+}
+
 /** Возвращает стенд к состоянию до ensureDnsTarget: группа, маршрутизация, секция. */
 export async function releaseDnsTarget(page: Page, prep: DnsTargetPrep): Promise<void> {
-  if (prep.groupId) {
-    // Включение перехвата записывает id группы по умолчанию в параметры: без сброса после удаления
-    // группы в параметрах остаётся ссылка на неё, и следующее включение блокируется (group).
-    const dns = await api(page, 'GET', '/api/configlayer/dns');
-    const params = (dns.data?.draft_params ?? null) as { group?: string; zones?: string[] } | null;
-    if (params?.group === prep.groupId) {
-      const reset = await api(page, 'POST', '/api/configlayer/draft', {
-        revision: await draftRevision(page),
-        section: 'dns_takeover',
-        value: { group: '', zones: params.zones ?? [] }
-      });
-      expect(reset.status, 'сброс группы в параметрах перехвата').toBe(200);
-    }
-    const del = await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
-      revision: (await routingInfo(page)).revision,
-      id: prep.groupId,
-      cascade: { mode: '' }
-    });
-    expect(del.status, 'удаление группы-цели').toBe(200);
-  }
+  if (prep.groupId) await releaseDnsGroup(page, prep.groupId);
   if (prep.routingTaken) {
     const rel = await api(page, 'POST', '/api/configlayer/routing/release', {
       revision: (await routingInfo(page)).revision

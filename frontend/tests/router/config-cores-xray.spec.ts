@@ -4,7 +4,14 @@ import { test, expect, type Page } from '@playwright/test';
 import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
-import { api, randomPort, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
+import {
+  api,
+  openApplyPreview,
+  randomPort,
+  resetDraft,
+  waitApplyIdle,
+  withPanel
+} from './lib/nodes-api';
 import { switchThemeInPlace } from './lib/pages';
 import { ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 
@@ -552,11 +559,7 @@ test(
       await expect(note).toBeVisible({ timeout: T.action });
       // объявление перезапуска перенесено в окно изменений (план 149-08, D-09)
       await page.getByTestId('config-apply').click();
-      const modal = page.getByTestId('apply-preview-modal');
-      const nodesOnly = page.getByTestId('take-routing-nodes-only');
-      await expect(modal.or(nodesOnly)).toBeVisible({ timeout: T.action });
-      if (await nodesOnly.isVisible()) await nodesOnly.click();
-      await expect(modal).toBeVisible({ timeout: T.action });
+      const modal = await openApplyPreview(page);
       await expect(
         modal.locator('[data-testid="draft-restart-note"][data-kernel="xray"][data-reason="port"]')
       ).toBeVisible({ timeout: T.action });

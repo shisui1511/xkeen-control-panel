@@ -184,6 +184,18 @@ async function restoreDnsOff(page: Page): Promise<void> {
 type FastPathResult =
   { kind: 'skip'; reason: string | null } | { kind: 'ready' } | { kind: 'prepare' };
 
+function isDnsKernelBlocked(dns: DnsReadyView): boolean {
+  return (
+    dns.state === 'unavailable' ||
+    dns.blocks.some((b) => (KERNEL_SKIP_BLOCKS as readonly string[]).includes(b))
+  );
+}
+
+function hasGroupEmptyIssue(data: Record<string, unknown> | null): boolean {
+  const issues = Array.isArray(data?.issues) ? (data.issues as { code?: string }[]) : [];
+  return issues.some((i) => i?.code === 'group_empty');
+}
+
 /** Быстрая GET-сверка: если стенд уже готов или ядро заблокировано, подготовка не нужна. */
 async function checkDnsFastPath(page: Page): Promise<FastPathResult> {
   const [dns, st, routing] = await Promise.all([
@@ -194,30 +206,20 @@ async function checkDnsFastPath(page: Page): Promise<FastPathResult> {
   expect(st.status, 'GET /api/configlayer/state').toBe(200);
   expect(routing.status, 'GET /api/configlayer/routing').toBe(200);
 
-  if (
-    dns.state === 'unavailable' ||
-    dns.blocks.some((b) => (KERNEL_SKIP_BLOCKS as readonly string[]).includes(b))
-  ) {
+  if (isDnsKernelBlocked(dns)) {
     return { kind: 'skip', reason: assertDnsReadyOrSkip(dns) };
   }
 
   const subNeeded = /^https?:\/\//.test((process.env.XCP_RT_SUBSCRIPTION_URL ?? '').trim());
   const subReady = !subNeeded || (await hasWorkingSubscription(page));
-  const issues = Array.isArray(routing.data?.issues)
-    ? (routing.data.issues as { code?: string }[])
-    : [];
-  const noGroupEmpty = !issues.some((i) => i?.code === 'group_empty');
-
-  if (
+  const cleanDraft = Number(st.data?.draft_changes ?? -1) === 0;
+  const ready =
     dns.state === 'off' &&
-    Number(st.data?.draft_changes ?? -1) === 0 &&
+    cleanDraft &&
     dns.blocks.length === 0 &&
     subReady &&
-    noGroupEmpty
-  ) {
-    return { kind: 'ready' };
-  }
-  return { kind: 'prepare' };
+    !hasGroupEmptyIssue(routing.data);
+  return ready ? { kind: 'ready' } : { kind: 'prepare' };
 }
 
 function makeLeaveHandler(dir: string, prep: DnsTargetPrep): (p: Page) => Promise<void> {

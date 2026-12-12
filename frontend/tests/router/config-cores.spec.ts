@@ -5,7 +5,7 @@ import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
 import { settleMotion } from './lib/motion';
-import { api, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
+import { api, openApplyPreview, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
 import { switchThemeInPlace } from './lib/pages';
 import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 
@@ -48,13 +48,7 @@ async function tabReady(page: Page, testId: string): Promise<void> {
 
 /** Ожидает окно изменений и подтверждает применение (D-08). */
 async function confirmApply(page: Page): Promise<void> {
-  const modal = page.getByTestId('apply-preview-modal');
-  // Если маршрутизацию ещё не принимала панель, сначала открывается диалог «Взять маршрутизацию»:
-  // «Применить только узлы» ведёт в то же окно изменений без взятия
-  const nodesOnly = page.getByTestId('take-routing-nodes-only');
-  await expect(modal.or(nodesOnly)).toBeVisible({ timeout: T.action });
-  if (await nodesOnly.isVisible()) await nodesOnly.click();
-  await expect(modal).toBeVisible({ timeout: T.action });
+  const modal = await openApplyPreview(page);
   await modal.getByTestId('apply-preview-confirm').click();
   await expect(modal).toHaveCount(0, { timeout: T.save * 2 });
 }
