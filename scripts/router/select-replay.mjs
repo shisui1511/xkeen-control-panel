@@ -342,7 +342,7 @@ function mainRoot() {
  */
 function captureSelfcheck() {
   const dir = path.join(mainRoot(), 'build', 'router');
-  let names = [];
+  let names;
   try {
     names = readdirSync(dir, { withFileTypes: true })
       .filter((e) => e.isDirectory() && SESSION_DIR_RE.test(e.name))
@@ -506,7 +506,7 @@ function checkSelectorRoot(dir, merges) {
   try {
     top = git(['rev-parse', '--show-toplevel'], abs).trim();
   } catch (e) {
-    throw new Error(`${dir}: не рабочая копия git (${e.message})`);
+    throw new Error(`${dir}: не рабочая копия git (${e.message})`, { cause: e });
   }
   if (realpathSync(top) !== realpathSync(abs)) throw new Error(`${dir}: не корень рабочей копии (корень — ${top})`);
   const shas = [...new Set(merges.flatMap((m) => [m.base, m.head]))];
