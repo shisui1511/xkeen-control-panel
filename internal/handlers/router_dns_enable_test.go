@@ -829,18 +829,40 @@ func rtDNSFinalizePrepare(c *rtDNSClient, kernel string) error {
 	return nil
 }
 
-func rtDNSLoadCleanupState(t testing.TB, c *rtDNSClient) rtDNSFamilyState {
+func rtDNSLoadCleanupState(t testing.TB, c *rtDNSClient) (rtDNSFamilyState, bool) {
 	var st rtDNSFamilyState
 	ok, err := routertest.ReadFamilyState(t, "dns", &st)
 	if err == nil && ok {
-		return st
+		return st, true
 	}
 	st.RoutingTaken = true
 	if owner, oerr := c.coresOwner(configlayer.KernelXray); oerr == nil && owner == "panel" {
 		st.XrayDNSTaken = true
 	}
 	st.SubID, _ = c.subscriptionID()
-	return st
+	return st, false
+}
+
+// rtDNSCleanupOverride восстанавливает opkg dns-override в обе стороны только если
+// исходное состояние OverrideBefore известно из family-dns.json.
+func rtDNSCleanupOverride(st rtDNSFamilyState, hasState bool) error {
+	if !hasState {
+		return nil
+	}
+	on, err := rtDNSOverrideOnErr()
+	if err != nil {
+		return err
+	}
+	switch {
+	case on && !st.OverrideBefore:
+		_, err = rtDNSNdmcErr("no " + rtDNSOverrideLine)
+		return err
+	case !on && st.OverrideBefore:
+		_, err = rtDNSNdmcErr(rtDNSOverrideLine)
+		return err
+	default:
+		return nil
+	}
 }
 
 func rtDNSCleanupRelease(c *rtDNSClient, st rtDNSFamilyState) []error {
@@ -894,7 +916,7 @@ func rtDNSCleanupDeleteSub(c *rtDNSClient, subID string) error {
 // rtDNSCleanupOnce идемпотентно снимает общую подготовку семейства DNS через NewPanelNoStop.
 func rtDNSCleanupOnce(t testing.TB) error {
 	c := &rtDNSClient{p: routertest.NewPanelNoStop(t)}
-	st := rtDNSLoadCleanupState(t, c)
+	st, hasState := rtDNSLoadCleanupState(t, c)
 	var errs []error
 	appendErr := func(err error) {
 		if err != nil {
@@ -904,12 +926,7 @@ func rtDNSCleanupOnce(t testing.TB) error {
 	appendErr(c.waitIdle())
 	appendErr(c.resetDraft())
 	appendErr(c.dnsEnsureOff())
-	if on, err := rtDNSOverrideOnErr(); err != nil {
-		appendErr(err)
-	} else if on && !st.OverrideBefore {
-		_, nerr := rtDNSNdmcErr("no " + rtDNSOverrideLine)
-		appendErr(nerr)
-	}
+	appendErr(rtDNSCleanupOverride(st, hasState))
 	errs = append(errs, rtDNSCleanupRelease(c, st)...)
 	appendErr(rtDNSCleanupDeleteSub(c, st.SubID))
 	appendErr(c.clearDraftSections([]string{configlayer.SectionDNSTakeover}))
