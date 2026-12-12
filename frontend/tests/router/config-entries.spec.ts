@@ -16,7 +16,7 @@ import { api, waitApplyIdle } from './lib/nodes-api';
 // «Правилах» — вкладки «Исключения». Сценарии только читают: файлы открываются без правки,
 // черновик не трогается. Ответы сети не подменяются.
 
-import { SLOW_ANNOTATION } from './lib/known';
+import { ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -62,58 +62,70 @@ async function expectFilesTab(page: Page): Promise<void> {
   await expect(page.getByTestId('files-tab')).toBeVisible({ timeout: T.page });
 }
 
-test('config-entries editor-redirect vp:1280', async ({ page }) => {
-  await page.setViewportSize(VP_DESKTOP);
+test(
+  'config-entries editor-redirect vp:1280',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'редирект старого маршрута редактора на вкладку файлов не зависит от активного ядра; covered-by: config-files applies vp:1280'
+    }
+  },
+  async ({ page }) => {
+    await page.setViewportSize(VP_DESKTOP);
 
-  // Пункта «Редактор» в меню нет: файлы живут только в «Конфигурация → Файлы» (D-11)
-  let guard = await loadFresh(page, '#/');
-  await page.waitForLoadState('networkidle');
-  const nav = page.locator('nav.sidebar-nav');
-  await expect(nav).toBeVisible({ timeout: T.page });
-  await expect(nav.locator('a[href="#/config/files"], a[href^="#/editor"]')).toHaveCount(0);
+    // Пункта «Редактор» в меню нет: файлы живут только в «Конфигурация → Файлы» (D-11)
+    let guard = await loadFresh(page, '#/');
+    await page.waitForLoadState('networkidle');
+    const nav = page.locator('nav.sidebar-nav');
+    await expect(nav).toBeVisible({ timeout: T.page });
+    await expect(nav.locator('a[href="#/config/files"], a[href^="#/editor"]')).toHaveCount(0);
 
-  // Адрес #/editor без файла ведёт во вкладку «Файлы»
-  await page.goto('/#/editor', { timeout: T.page, waitUntil: 'domcontentloaded' });
-  await expectFilesTab(page);
-  const files = await listFiles(page, XRAY_CONFIGS);
-  await guard.assertClean();
-
-  // Небезопасный путь: перенаправление есть, файл не открывается
-  guard = await loadFresh(page, `#/editor?file=${encodeURIComponent('/opt/../etc/passwd')}`);
-  await expectFilesTab(page);
-  await page.waitForLoadState('networkidle');
-  await expect(page.locator('.editor-tab')).toHaveCount(0);
-  await guard.assertClean();
-
-  if (files.length === 0) {
-    test.info().annotations.push({
-      type: 'skip-part',
-      description: 'в каталоге конфигураций Xray нет файлов — открытие файла из адреса не проверено'
-    });
-    return;
-  }
-
-  // Путь файла в запросе (?file= и ?path=, с другими параметрами) и в адресе #/editor/<путь>
-  // открывает файл во вкладке «Файлы»; адрес после перенаправления — без пути
-  const variants = [
-    (p: string) => `#/editor?file=${encodeURIComponent(p)}`,
-    (p: string) => `#/editor?view=1&path=${encodeURIComponent(p)}`,
-    (p: string) => `#/editor/${encodeURIComponent(p)}`
-  ];
-  for (const [i, variant] of variants.entries()) {
-    const file = files[i % files.length];
-    guard = await loadFresh(page, variant(file.path));
+    // Адрес #/editor без файла ведёт во вкладку «Файлы»
+    await page.goto('/#/editor', { timeout: T.page, waitUntil: 'domcontentloaded' });
     await expectFilesTab(page);
-    await expect(
-      page.locator(`.editor-tab.active[data-path="${file.path}"]`),
-      `вариант адреса ${i + 1}: файл открыт во вкладке «Файлы»`
-    ).toBeVisible({ timeout: T.page });
-    await expect(page.getByTestId('files-tab').locator('.cm-content').first()).toBeVisible({
-      timeout: T.page
-    });
+    const files = await listFiles(page, XRAY_CONFIGS);
     await guard.assertClean();
+
+    // Небезопасный путь: перенаправление есть, файл не открывается
+    guard = await loadFresh(page, `#/editor?file=${encodeURIComponent('/opt/../etc/passwd')}`);
+    await expectFilesTab(page);
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('.editor-tab')).toHaveCount(0);
+    await guard.assertClean();
+
+    if (files.length === 0) {
+      test.info().annotations.push({
+        type: 'skip-part',
+        description:
+          'в каталоге конфигураций Xray нет файлов — открытие файла из адреса не проверено'
+      });
+      return;
+    }
+
+    // Путь файла в запросе (?file= и ?path=, с другими параметрами) и в адресе #/editor/<путь>
+    // открывает файл во вкладке «Файлы»; адрес после перенаправления — без пути
+    const variants = [
+      (p: string) => `#/editor?file=${encodeURIComponent(p)}`,
+      (p: string) => `#/editor?view=1&path=${encodeURIComponent(p)}`,
+      (p: string) => `#/editor/${encodeURIComponent(p)}`
+    ];
+    for (const [i, variant] of variants.entries()) {
+      const file = files[i % files.length];
+      guard = await loadFresh(page, variant(file.path));
+      await expectFilesTab(page);
+      await expect(
+        page.locator(`.editor-tab.active[data-path="${file.path}"]`),
+        `вариант адреса ${i + 1}: файл открыт во вкладке «Файлы»`
+      ).toBeVisible({ timeout: T.page });
+      await expect(page.getByTestId('files-tab').locator('.cm-content').first()).toBeVisible({
+        timeout: T.page
+      });
+      await guard.assertClean();
+    }
   }
-});
+);
 
 interface LegacyAddress {
   /** Прежний адрес удалённого экрана или вкладки. */
@@ -141,33 +153,44 @@ const LEGACY: readonly LegacyAddress[] = [
   { from: '#/rules?q=1&tab=exceptions', target: '#/config/rules', tab: 'rules-tab' }
 ];
 
-test('config-entries legacy-redirects vp:1280', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize(VP_DESKTOP);
-  await page.goto('/#/', { timeout: T.page, waitUntil: 'domcontentloaded' });
-  await page.waitForLoadState('networkidle');
+test(
+  'config-entries legacy-redirects vp:1280',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'редиректы устаревших маршрутов конфигурации не зависят от активного ядра; covered-by: config-files applies vp:1280'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize(VP_DESKTOP);
+    await page.goto('/#/', { timeout: T.page, waitUntil: 'domcontentloaded' });
+    await page.waitForLoadState('networkidle');
 
-  for (const { from, target, tab } of LEGACY) {
-    await page.goto(`/${from}`, { timeout: T.page, waitUntil: 'domcontentloaded' });
-    await page.waitForURL((url) => url.hash === target, { timeout: T.action });
-    await expect(page.getByTestId(tab), `${from} → ${target}`).toBeVisible({ timeout: T.page });
+    for (const { from, target, tab } of LEGACY) {
+      await page.goto(`/${from}`, { timeout: T.page, waitUntil: 'domcontentloaded' });
+      await page.waitForURL((url) => url.hash === target, { timeout: T.action });
+      await expect(page.getByTestId(tab), `${from} → ${target}`).toBeVisible({ timeout: T.page });
+    }
+
+    // Действующие страницы с прежними вкладками остаются на месте и прежних вкладок не несут
+    await page.goto('/#/proxies', { timeout: T.page, waitUntil: 'domcontentloaded' });
+    await page.waitForLoadState('networkidle');
+    await expect(page, '#/proxies не перенаправляется').toHaveURL(/#\/proxies$/);
+    await expect(
+      page.locator('.tabs-bar [data-value="providers"], .tabs [data-value="providers"]')
+    ).toHaveCount(0);
+
+    await page.goto('/#/rules', { timeout: T.page, waitUntil: 'domcontentloaded' });
+    await page.waitForLoadState('networkidle');
+    await expect(page, '#/rules не перенаправляется').toHaveURL(/#\/rules$/);
+    await expect(page.getByTestId('tab-exceptions')).toHaveCount(0);
+
+    await guard.assertClean();
   }
-
-  // Действующие страницы с прежними вкладками остаются на месте и прежних вкладок не несут
-  await page.goto('/#/proxies', { timeout: T.page, waitUntil: 'domcontentloaded' });
-  await page.waitForLoadState('networkidle');
-  await expect(page, '#/proxies не перенаправляется').toHaveURL(/#\/proxies$/);
-  await expect(
-    page.locator('.tabs-bar [data-value="providers"], .tabs [data-value="providers"]')
-  ).toHaveCount(0);
-
-  await page.goto('/#/rules', { timeout: T.page, waitUntil: 'domcontentloaded' });
-  await page.waitForLoadState('networkidle');
-  await expect(page, '#/rules не перенаправляется').toHaveURL(/#\/rules$/);
-  await expect(page.getByTestId('tab-exceptions')).toHaveCount(0);
-
-  await guard.assertClean();
-});
+);
 
 // --- Окно чистого старта и следы старой панели (фаза 151, D-04…D-06) ---
 // Состояние готовит настоящая панель: при остановленной панели кладётся реестр старых
@@ -345,11 +368,19 @@ test.describe('config-entries legacy-reset', () => {
   test(
     'window vp:1280',
     {
-      annotation: {
-        type: SLOW_ANNOTATION,
-        description:
-          'четыре перезапуска панели init-скриптом с подготовкой окна и возврат исходных данных'
-      }
+      tag: ONE_CORE_TAG,
+      annotation: [
+        {
+          type: SLOW_ANNOTATION,
+          description:
+            'четыре перезапуска панели init-скриптом с подготовкой окна и возврат исходных данных'
+        },
+        {
+          type: ONE_CORE_ANNOTATION,
+          description:
+            'окно чистого старта при переходе со старого слоя не зависит от активного ядра; covered-by: config-files applies vp:1280'
+        }
+      ]
     },
     async ({ page }) => {
       test.setTimeout(T.save * 12);
@@ -499,10 +530,18 @@ test.describe('config-entries legacy-reset', () => {
   test(
     'leftovers vp:1280',
     {
-      annotation: {
-        type: SLOW_ANNOTATION,
-        description: 'уведомление появляется плановой сверкой слоя (раз в минуту)'
-      }
+      tag: ONE_CORE_TAG,
+      annotation: [
+        {
+          type: SLOW_ANNOTATION,
+          description: 'уведомление появляется плановой сверкой слоя (раз в минуту)'
+        },
+        {
+          type: ONE_CORE_ANNOTATION,
+          description:
+            'уведомление об остатках старого слоя не зависит от активного ядра; covered-by: config-files applies vp:1280'
+        }
+      ]
     },
     async ({ page }) => {
       test.setTimeout(T.save * 6);

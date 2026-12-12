@@ -4,7 +4,7 @@ import { test, expect, type Browser, type Page } from '@playwright/test';
 import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
-import { CORE_TAG, SLOW_ANNOTATION } from './lib/known';
+import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 import { api, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
 import { switchThemeInPlace } from './lib/pages';
 
@@ -422,43 +422,63 @@ async function openThemed(page: Page, theme: 'dark' | 'light', width: number): P
   ).toBe(theme);
 }
 
-test('access-log axe: темы dark и light', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await openThemed(page, 'dark', 1280);
-
-  const problems: string[] = [];
-  for (const theme of ['dark', 'light'] as const) {
-    await switchThemeInPlace(page, theme);
-    for (const v of await axeSevere(page, ['[data-testid="xlog-control"]'])) {
-      problems.push(`${theme}: axe ${v}`);
+test(
+  'access-log axe: темы dark и light',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка axe интерфейса журнала доступа не зависит от активного ядра; covered-by: access-log: включение и выключение на секции панели'
     }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await openThemed(page, 'dark', 1280);
+
+    const problems: string[] = [];
+    for (const theme of ['dark', 'light'] as const) {
+      await switchThemeInPlace(page, theme);
+      for (const v of await axeSevere(page, ['[data-testid="xlog-control"]'])) {
+        problems.push(`${theme}: axe ${v}`);
+      }
+    }
+    expect(problems, problems.join('\n')).toEqual([]);
+
+    await guard.assertClean();
   }
-  expect(problems, problems.join('\n')).toEqual([]);
+);
 
-  await guard.assertClean();
-});
+test(
+  'access-log: 390 px — без горизонтальной прокрутки, цели не меньше 44 px',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'вёрстка интерфейса журнала доступа на 390 px не зависит от активного ядра; covered-by: access-log: включение и выключение на секции панели'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await openThemed(page, 'dark', 390);
 
-test('access-log: 390 px — без горизонтальной прокрутки, цели не меньше 44 px', async ({
-  page
-}) => {
-  const guard = attachConsoleGuard(page);
-  await openThemed(page, 'dark', 390);
+    const pageScroll = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
 
-  const pageScroll = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-  );
-  expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
+    const control = page.getByTestId('xlog-control');
+    const buttons = control.getByRole('button');
+    const count = await buttons.count();
+    expect(count, 'в блоке есть кнопка действия').toBeGreaterThan(0);
+    for (let i = 0; i < count; i++) {
+      const box = await buttons.nth(i).boundingBox();
+      expect(box, `кнопка ${i} видна`).not.toBeNull();
+      expect(box!.height, `высота кнопки ${i}`).toBeGreaterThanOrEqual(44);
+      expect(box!.x + box!.width, `кнопка ${i} в пределах экрана`).toBeLessThanOrEqual(390);
+    }
 
-  const control = page.getByTestId('xlog-control');
-  const buttons = control.getByRole('button');
-  const count = await buttons.count();
-  expect(count, 'в блоке есть кнопка действия').toBeGreaterThan(0);
-  for (let i = 0; i < count; i++) {
-    const box = await buttons.nth(i).boundingBox();
-    expect(box, `кнопка ${i} видна`).not.toBeNull();
-    expect(box!.height, `высота кнопки ${i}`).toBeGreaterThanOrEqual(44);
-    expect(box!.x + box!.width, `кнопка ${i} в пределах экрана`).toBeLessThanOrEqual(390);
+    await guard.assertClean();
   }
-
-  await guard.assertClean();
-});
+);

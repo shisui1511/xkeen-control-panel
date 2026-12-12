@@ -6,7 +6,7 @@ import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
 import { api, randomPort, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
 import { switchThemeInPlace } from './lib/pages';
-import { SLOW_ANNOTATION } from './lib/known';
+import { ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 
 // Формы секций Xray на настоящей панели (фаза 147, план 22): DNS, «Лог», «Политики» и
 // «Входящие» правятся полями без потери ключей, которых формы не знают; входящие, которые
@@ -236,10 +236,18 @@ async function takeViaDialog(page: Page, id: string): Promise<void> {
 test(
   'cores: Xray DNS — серверы списком, сложный сервер в «Дополнительно»',
   {
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'правки формы DNS Xray и «Применить» с перезапуском Xray'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'правки формы DNS Xray и «Применить» с перезапуском Xray'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'редактирование формы DNS Xray в черновике не зависит от активного ядра; covered-by: cores: взять секцию DNS Xray с комментариями — подтверждение, «Применить», отпустить'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 14);
@@ -348,505 +356,575 @@ async function openAdvanced(page: Page, id: string) {
   return area;
 }
 
-test('cores: Xray лог и политики — поля вне формы и закреплённые значения', async ({ page }) => {
-  test.setTimeout(T.save * 4);
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  const before = await xrayView(page);
-  test.skip(!before.installed, 'Xray не установлен');
-  for (const id of ['log', 'policy']) {
-    const s = before.sections.find((x) => x.id === id);
-    test.skip(s === undefined || s.blocked !== '', `секция ${id} не берётся`);
-  }
-  await resetDraft(page);
-
-  try {
-    // «Лог»: ключ вне формы переживает правку поля формы
-    await openSection(page, 'log');
-    await takeViaDialog(page, 'log');
-    await expect(page.getByTestId('section-form-xray-log')).toBeVisible({ timeout: T.action });
-    const advanced = await openAdvanced(page, 'log');
-    await advanced.fill('{\n  "maskAddress": "quarter"\n}');
-    await advanced.blur();
-    await expect
-      .poll(async () => inner((await sectionOf(page, 'log'))?.value, 'log').maskAddress, {
-        timeout: T.action
-      })
-      .toBe('quarter');
-
-    const access = '/opt/var/log/xray/access.log';
-    const field = page.getByTestId('section-field-xray-log-access');
-    await field.fill(access);
-    await field.blur();
-    await expect
-      .poll(
-        async () => {
-          const log = inner((await sectionOf(page, 'log'))?.value, 'log');
-          return log.access === access && log.maskAddress === 'quarter';
-        },
-        { timeout: T.action }
-      )
-      .toBe(true);
-    // поле формы не дублируется в «Дополнительно»
-    expect(await advanced.inputValue()).not.toContain('"access"');
-
-    // две правки подряд, пока первая ещё пишется: вторая не теряется и ждёт очереди
-    const access2 = '/opt/var/log/xray/access2.log';
-    const errorLog = '/opt/var/log/xray/error2.log';
-    const errorField = page.getByTestId('section-field-xray-log-error');
-    await field.fill(access2);
-    await field.blur();
-    await errorField.fill(errorLog);
-    await errorField.blur();
-    await expect
-      .poll(
-        async () => {
-          const log = inner((await sectionOf(page, 'log'))?.value, 'log');
-          return log.access === access2 && log.error === errorLog && log.maskAddress === 'quarter';
-        },
-        { timeout: T.action }
-      )
-      .toBe(true);
-    await expect(field).toHaveValue(access2);
-    await expect(errorField).toHaveValue(errorLog);
-
-    // «Политики»: закреплённые счётчики видны, но не правятся
-    await openSection(page, 'policy');
-    await takeViaDialog(page, 'policy');
-    const pinned = page.getByTestId('section-pinned-xray-policy');
-    await expect(pinned).toBeVisible({ timeout: T.action });
-    const summary = pinned.locator('summary');
-    if ((await summary.count()) > 0) await summary.click();
-    await expect(pinned.locator('.pv-row')).toHaveCount(4);
-    await expect(pinned.locator('.pv-badge')).toHaveCount(4);
-    for (const key of [
-      'statsInboundUplink',
-      'statsInboundDownlink',
-      'statsOutboundUplink',
-      'statsOutboundDownlink'
-    ]) {
-      await expect(pinned).toContainText(`system.${key}`);
+test(
+  'cores: Xray лог и политики — поля вне формы и закреплённые значения',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'формы секций лога и политик Xray в черновике не зависят от активного ядра; covered-by: cores: взять секцию DNS Xray с комментариями — подтверждение, «Применить», отпустить'
     }
-    const counters = inner((await sectionOf(page, 'policy'))?.value, 'policy').system;
-
-    const handshake = page.getByTestId('section-field-xray-policy-levels-0-handshake');
-    await handshake.fill('5');
-    await handshake.blur();
-    await expect
-      .poll(
-        async () => {
-          const levels = inner((await sectionOf(page, 'policy'))?.value, 'policy').levels as
-            Record<string, { handshake?: number }> | undefined;
-          return levels?.['0']?.handshake;
-        },
-        { timeout: T.action }
-      )
-      .toBe(5);
-    // правка поля формы закреплённые счётчики не трогает
-    expect(inner((await sectionOf(page, 'policy'))?.value, 'policy').system).toEqual(counters);
-
-    // неверное значение: ошибка под полем, в черновик ничего не уходит
-    const revision = (await layerProbe(page)).revision;
-    await handshake.fill('-1');
-    await handshake.blur();
-    await expect(handshake).toHaveAttribute('aria-invalid', 'true');
-    await expect(handshake).toHaveClass(/input-error/);
-    const describedBy = await handshake.getAttribute('aria-describedby');
-    expect(describedBy, 'ошибка связана с полем').toBeTruthy();
-    await expect(page.locator(`[id="${describedBy}"]`)).toBeVisible();
-    await page.waitForTimeout(1000);
-    expect((await layerProbe(page)).revision, 'неверное значение не меняет черновик').toBe(
-      revision
-    );
-
-    await guard.assertClean();
-  } finally {
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 4);
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    const before = await xrayView(page);
+    test.skip(!before.installed, 'Xray не установлен');
+    for (const id of ['log', 'policy']) {
+      const s = before.sections.find((x) => x.id === id);
+      test.skip(s === undefined || s.blocked !== '', `секция ${id} не берётся`);
+    }
     await resetDraft(page);
+
+    try {
+      // «Лог»: ключ вне формы переживает правку поля формы
+      await openSection(page, 'log');
+      await takeViaDialog(page, 'log');
+      await expect(page.getByTestId('section-form-xray-log')).toBeVisible({ timeout: T.action });
+      const advanced = await openAdvanced(page, 'log');
+      await advanced.fill('{\n  "maskAddress": "quarter"\n}');
+      await advanced.blur();
+      await expect
+        .poll(async () => inner((await sectionOf(page, 'log'))?.value, 'log').maskAddress, {
+          timeout: T.action
+        })
+        .toBe('quarter');
+
+      const access = '/opt/var/log/xray/access.log';
+      const field = page.getByTestId('section-field-xray-log-access');
+      await field.fill(access);
+      await field.blur();
+      await expect
+        .poll(
+          async () => {
+            const log = inner((await sectionOf(page, 'log'))?.value, 'log');
+            return log.access === access && log.maskAddress === 'quarter';
+          },
+          { timeout: T.action }
+        )
+        .toBe(true);
+      // поле формы не дублируется в «Дополнительно»
+      expect(await advanced.inputValue()).not.toContain('"access"');
+
+      // две правки подряд, пока первая ещё пишется: вторая не теряется и ждёт очереди
+      const access2 = '/opt/var/log/xray/access2.log';
+      const errorLog = '/opt/var/log/xray/error2.log';
+      const errorField = page.getByTestId('section-field-xray-log-error');
+      await field.fill(access2);
+      await field.blur();
+      await errorField.fill(errorLog);
+      await errorField.blur();
+      await expect
+        .poll(
+          async () => {
+            const log = inner((await sectionOf(page, 'log'))?.value, 'log');
+            return (
+              log.access === access2 && log.error === errorLog && log.maskAddress === 'quarter'
+            );
+          },
+          { timeout: T.action }
+        )
+        .toBe(true);
+      await expect(field).toHaveValue(access2);
+      await expect(errorField).toHaveValue(errorLog);
+
+      // «Политики»: закреплённые счётчики видны, но не правятся
+      await openSection(page, 'policy');
+      await takeViaDialog(page, 'policy');
+      const pinned = page.getByTestId('section-pinned-xray-policy');
+      await expect(pinned).toBeVisible({ timeout: T.action });
+      const summary = pinned.locator('summary');
+      if ((await summary.count()) > 0) await summary.click();
+      await expect(pinned.locator('.pv-row')).toHaveCount(4);
+      await expect(pinned.locator('.pv-badge')).toHaveCount(4);
+      for (const key of [
+        'statsInboundUplink',
+        'statsInboundDownlink',
+        'statsOutboundUplink',
+        'statsOutboundDownlink'
+      ]) {
+        await expect(pinned).toContainText(`system.${key}`);
+      }
+      const counters = inner((await sectionOf(page, 'policy'))?.value, 'policy').system;
+
+      const handshake = page.getByTestId('section-field-xray-policy-levels-0-handshake');
+      await handshake.fill('5');
+      await handshake.blur();
+      await expect
+        .poll(
+          async () => {
+            const levels = inner((await sectionOf(page, 'policy'))?.value, 'policy').levels as
+              Record<string, { handshake?: number }> | undefined;
+            return levels?.['0']?.handshake;
+          },
+          { timeout: T.action }
+        )
+        .toBe(5);
+      // правка поля формы закреплённые счётчики не трогает
+      expect(inner((await sectionOf(page, 'policy'))?.value, 'policy').system).toEqual(counters);
+
+      // неверное значение: ошибка под полем, в черновик ничего не уходит
+      const revision = (await layerProbe(page)).revision;
+      await handshake.fill('-1');
+      await handshake.blur();
+      await expect(handshake).toHaveAttribute('aria-invalid', 'true');
+      await expect(handshake).toHaveClass(/input-error/);
+      const describedBy = await handshake.getAttribute('aria-describedby');
+      expect(describedBy, 'ошибка связана с полем').toBeTruthy();
+      await expect(page.locator(`[id="${describedBy}"]`)).toBeVisible();
+      await page.waitForTimeout(1000);
+      expect((await layerProbe(page)).revision, 'неверное значение не меняет черновик').toBe(
+        revision
+      );
+
+      await guard.assertClean();
+    } finally {
+      await resetDraft(page);
+    }
   }
-});
+);
 
 // --- «Входящие» -----------------------------------------------------------------------------
 
 const INBOUND_ROWS = '[data-testid^="section-inbound-row-"]';
 
-test('cores: Xray входящие — закреплённые строки и объявление перезапуска', async ({ page }) => {
-  test.setTimeout(T.save * 4);
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  const before = await xrayView(page);
-  test.skip(!before.installed, 'Xray не установлен');
-  const inbounds = before.sections.find((s) => s.id === 'inbounds');
-  test.skip(inbounds === undefined, 'в виде нет секции «Входящие»');
-  await resetDraft(page);
+test(
+  'cores: Xray входящие — закреплённые строки и объявление перезапуска',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'форма входящих Xray в черновике не зависит от активного ядра; covered-by: cores: взять секцию DNS Xray с комментариями — подтверждение, «Применить», отпустить'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 4);
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    const before = await xrayView(page);
+    test.skip(!before.installed, 'Xray не установлен');
+    const inbounds = before.sections.find((s) => s.id === 'inbounds');
+    test.skip(inbounds === undefined, 'в виде нет секции «Входящие»');
+    await resetDraft(page);
 
-  try {
-    await openSection(page, 'inbounds');
+    try {
+      await openSection(page, 'inbounds');
 
-    // входящие лежат в файле с другими ключами или XKeen старый: секция не берётся
-    if (inbounds?.blocked) {
-      await expect(page.getByTestId('section-blocked-xray-inbounds')).toBeVisible({
+      // входящие лежат в файле с другими ключами или XKeen старый: секция не берётся
+      if (inbounds?.blocked) {
+        await expect(page.getByTestId('section-blocked-xray-inbounds')).toBeVisible({
+          timeout: T.action
+        });
+        await expect(page.getByTestId('section-take-xray-inbounds')).toBeDisabled();
+        await guard.assertClean();
+        return;
+      }
+
+      await takeViaDialog(page, 'inbounds');
+      await expect(page.getByTestId('section-form-xray-inbounds')).toBeVisible({
         timeout: T.action
       });
-      await expect(page.getByTestId('section-take-xray-inbounds')).toBeDisabled();
-      await guard.assertClean();
-      return;
-    }
+      const pinnedRows = page.locator(`${INBOUND_ROWS}[data-pinned="true"]`);
+      test.skip((await pinnedRows.count()) === 0, 'на стенде нет прозрачных входящих XKeen');
 
-    await takeViaDialog(page, 'inbounds');
-    await expect(page.getByTestId('section-form-xray-inbounds')).toBeVisible({
-      timeout: T.action
-    });
-    const pinnedRows = page.locator(`${INBOUND_ROWS}[data-pinned="true"]`);
-    test.skip((await pinnedRows.count()) === 0, 'на стенде нет прозрачных входящих XKeen');
+      // закреплённая строка: бейдж, нет поля тега, правится только порт
+      const row = pinnedRows.first();
+      await expect(row.locator('[data-testid^="section-inbound-pinned-"]')).toBeVisible();
+      await expect(row.locator('[data-testid^="section-field-xray-inbounds-tag-"]')).toHaveCount(0);
+      await expect(row.locator('[data-testid^="section-field-xray-inbounds-remove-"]')).toHaveCount(
+        0
+      );
+      const port = row.locator('[data-testid^="section-field-xray-inbounds-port-"]');
+      const note = page.getByTestId('section-restart-note-xray-inbounds');
+      await expect(note).toHaveCount(0);
 
-    // закреплённая строка: бейдж, нет поля тега, правится только порт
-    const row = pinnedRows.first();
-    await expect(row.locator('[data-testid^="section-inbound-pinned-"]')).toBeVisible();
-    await expect(row.locator('[data-testid^="section-field-xray-inbounds-tag-"]')).toHaveCount(0);
-    await expect(row.locator('[data-testid^="section-field-xray-inbounds-remove-"]')).toHaveCount(
-      0
-    );
-    const port = row.locator('[data-testid^="section-field-xray-inbounds-port-"]');
-    const note = page.getByTestId('section-restart-note-xray-inbounds');
-    await expect(note).toHaveCount(0);
+      // смена порта объявляется под полем и в полосе черновика
+      const oldPort = await port.inputValue();
+      let newPort = String(randomPort());
+      if (newPort === oldPort) newPort = String(Number(newPort) + 1);
+      await port.fill(newPort);
+      await port.blur();
+      await expect(note).toBeVisible({ timeout: T.action });
+      // объявление перезапуска перенесено в окно изменений (план 149-08, D-09)
+      await page.getByTestId('config-apply').click();
+      const modal = page.getByTestId('apply-preview-modal');
+      await expect(modal).toBeVisible({ timeout: T.action });
+      await expect(
+        modal.locator('[data-testid="draft-restart-note"][data-kernel="xray"][data-reason="port"]')
+      ).toBeVisible({ timeout: T.action });
+      await page.getByTestId('apply-preview-cancel').click();
+      await expect(modal).toHaveCount(0);
 
-    // смена порта объявляется под полем и в полосе черновика
-    const oldPort = await port.inputValue();
-    let newPort = String(randomPort());
-    if (newPort === oldPort) newPort = String(Number(newPort) + 1);
-    await port.fill(newPort);
-    await port.blur();
-    await expect(note).toBeVisible({ timeout: T.action });
-    // объявление перезапуска перенесено в окно изменений (план 149-08, D-09)
-    await page.getByTestId('config-apply').click();
-    const modal = page.getByTestId('apply-preview-modal');
-    await expect(modal).toBeVisible({ timeout: T.action });
-    await expect(
-      modal.locator('[data-testid="draft-restart-note"][data-kernel="xray"][data-reason="port"]')
-    ).toBeVisible({ timeout: T.action });
-    await page.getByTestId('apply-preview-cancel').click();
-    await expect(modal).toHaveCount(0);
+      // вернули записанное значение: объявление под полем исчезло
+      await port.fill(oldPort);
+      await port.blur();
+      await expect(note).toHaveCount(0, { timeout: T.action });
 
-    // вернули записанное значение: объявление под полем исчезло
-    await port.fill(oldPort);
-    await port.blur();
-    await expect(note).toHaveCount(0, { timeout: T.action });
-
-    // новая строка без тега: ошибка, в черновик ничего не уходит
-    const revision = (await layerProbe(page)).revision;
-    await page.getByTestId('section-field-xray-inbounds-add').click();
-    const error = page
-      .locator('.error-text')
-      .filter({ hasText: /Задайте тег|Set a tag/ })
-      .first();
-    await expect(error).toBeVisible({ timeout: T.action });
-    await page.waitForTimeout(1000);
-    expect((await layerProbe(page)).revision, 'пустой тег не меняет черновик').toBe(revision);
-
-    await guard.assertClean();
-  } finally {
-    await resetDraft(page);
-  }
-});
-
-test('cores: Xray входящие — redirect и tproxy на одном порту, остаток входящего без тега', async ({
-  page
-}) => {
-  test.setTimeout(T.save * 6);
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  const before = await xrayView(page);
-  test.skip(!before.installed, 'Xray не установлен');
-  const inbounds = before.sections.find((s) => s.id === 'inbounds');
-  test.skip(inbounds === undefined, 'в виде нет секции «Входящие»');
-  test.skip(!!inbounds?.blocked, `секция «Входящие» не берётся: ${inbounds?.blocked}`);
-  await resetDraft(page);
-
-  const ADD_TAG = 'xcp-review-tagged';
-  const NEW_TAG = 'xcp-review-named';
-  type Inbound = Record<string, unknown>;
-
-  /** Строки формы и остаток «Дополнительно» секции «Входящие» по настоящему API. */
-  const current = async (): Promise<{ form: Inbound[]; adv: Record<string, unknown> }> => {
-    const s = await sectionOf(page, 'inbounds');
-    const form = Array.isArray(s?.form) ? (s.form as Inbound[]) : [];
-    const adv = JSON.parse(s?.advanced?.trim() ? s.advanced : '{}') as Record<string, unknown>;
-    return { form, adv };
-  };
-
-  try {
-    await openSection(page, 'inbounds');
-    await takeViaDialog(page, 'inbounds');
-    await expect(page.getByTestId('section-form-xray-inbounds')).toBeVisible({
-      timeout: T.action
-    });
-
-    // 1. Пара прозрачных входящих XKeen на одном порту (redirect — tcp, tproxy — udp) не повтор:
-    // у закреплённых строк нет ошибки, а один новый порт обоим записывается
-    const pinnedRows = page.locator(`${INBOUND_ROWS}[data-pinned="true"]`);
-    const portOf = (i: number) =>
-      pinnedRows.nth(i).locator('[data-testid^="section-field-xray-inbounds-port-"]');
-    if ((await pinnedRows.count()) >= 2) {
-      const first = await portOf(0).inputValue();
-      if (first === (await portOf(1).inputValue())) {
-        await expect(pinnedRows.locator('.error-text')).toHaveCount(0);
-        const tags = [
-          (
-            await pinnedRows.nth(0).locator('[data-testid^="section-inbound-tag-"]').innerText()
-          ).trim(),
-          (
-            await pinnedRows.nth(1).locator('[data-testid^="section-inbound-tag-"]').innerText()
-          ).trim()
-        ];
-        let shared = String(randomPort());
-        if (shared === first) shared = String(Number(shared) + 1);
-        for (const i of [0, 1]) {
-          await portOf(i).fill(shared);
-          await portOf(i).blur();
-          await expect(pinnedRows.locator('.error-text')).toHaveCount(0);
-        }
-        await expect
-          .poll(
-            async () => {
-              const { form } = await current();
-              return tags.map((tag) => String(form.find((r) => r.tag === tag)?.port ?? ''));
-            },
-            { timeout: T.action }
-          )
-          .toEqual([shared, shared]);
-      }
-    }
-
-    // 2. Входящий без тега: удаление строки выше переносит его остаток под новый номер
-    const base = await current();
-    const idx = base.form.length;
-    const udpSettings = { auth: 'noauth', udp: true };
-    const seeded = await api(page, 'POST', '/api/configlayer/cores/save', {
-      revision: (await layerProbe(page)).revision,
-      kernel: 'xray',
-      section: 'inbounds',
-      form: [
-        ...base.form,
-        { tag: ADD_TAG, protocol: 'socks', listen: '127.0.0.1', port: randomPort() },
-        { protocol: 'socks', listen: '127.0.0.1', port: randomPort() }
-      ],
-      advanced: JSON.stringify({ ...base.adv, [`#${idx + 1}`]: { settings: udpSettings } })
-    });
-    expect(seeded.status, 'запись входящих с входящим без тега').toBe(200);
-    await openSection(page, 'inbounds');
-    await expect(page.getByTestId(`section-field-xray-inbounds-remove-${idx}`)).toBeVisible({
-      timeout: T.action
-    });
-    await page.getByTestId(`section-field-xray-inbounds-remove-${idx}`).click();
-    await expect
-      .poll(
-        async () => {
-          const { form, adv } = await current();
-          const moved = adv[`#${idx}`] as { settings?: { udp?: boolean } } | undefined;
-          return (
-            form.length === idx + 1 && moved?.settings?.udp === true && !(`#${idx + 1}` in adv)
-          );
-        },
-        { timeout: T.action }
-      )
-      .toBe(true);
-
-    // 3. Тег входящему без тега: остаток переезжает под тег и не теряется
-    const tagInput = page.getByTestId(`section-field-xray-inbounds-tag-${idx}`);
-    await expect(tagInput).toBeVisible({ timeout: T.action });
-    await tagInput.fill(NEW_TAG);
-    await tagInput.blur();
-    await expect
-      .poll(
-        async () => {
-          const { form, adv } = await current();
-          const named = adv[NEW_TAG] as { settings?: { udp?: boolean } } | undefined;
-          return (
-            form.some((r) => r.tag === NEW_TAG) &&
-            named?.settings?.udp === true &&
-            !(`#${idx}` in adv)
-          );
-        },
-        { timeout: T.action }
-      )
-      .toBe(true);
-
-    await guard.assertClean();
-  } finally {
-    await resetDraft(page);
-  }
-});
-
-test('cores: Xray входящие — группа force-proxy', async ({ page }) => {
-  test.setTimeout(T.save * 4);
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  const before = await xrayView(page);
-  test.skip(!before.installed, 'Xray не установлен');
-  const inbounds = before.sections.find((s) => s.id === 'inbounds');
-  test.skip(inbounds === undefined, 'в виде нет секции «Входящие»');
-  const hasTag = (before.forceProxy?.tags.length ?? 0) > 0;
-  test.skip(!hasTag && !!inbounds?.blocked, `секция «Входящие» не берётся: ${inbounds?.blocked}`);
-  await resetDraft(page);
-
-  try {
-    await openSection(page, 'inbounds');
-
-    if (!hasTag) {
-      // тега force-proxy на стенде нет: создаём его в черновике сами, чтобы проводка
-      // «вид → карточка → форма» проверялась всегда
-      await takeViaDialog(page, 'inbounds');
-      const rows = page.locator(INBOUND_ROWS);
-      const count = await rows.count();
+      // новая строка без тега: ошибка, в черновик ничего не уходит
+      const revision = (await layerProbe(page)).revision;
       await page.getByTestId('section-field-xray-inbounds-add').click();
-      await expect(rows).toHaveCount(count + 1, { timeout: T.action });
-      const tag = page.getByTestId(`section-field-xray-inbounds-tag-${count}`);
-      await tag.fill('force-proxy');
-      await tag.blur();
+      const error = page
+        .locator('.error-text')
+        .filter({ hasText: /Задайте тег|Set a tag/ })
+        .first();
+      await expect(error).toBeVisible({ timeout: T.action });
+      await page.waitForTimeout(1000);
+      expect((await layerProbe(page)).revision, 'пустой тег не меняет черновик').toBe(revision);
 
-      // Регрессия: строка без порта в черновик не уходит. Событие черновика от другой правки
-      // (повторная запись секции тем же значением поднимает ревизию) перечитывает вид секции
-      // не раньше чем через 300 мс; незаполненная строка и набранный тег при этом остаются
-      const inb = await sectionOf(page, 'inbounds');
-      const probe = await layerProbe(page);
-      const reread = page
-        .waitForResponse(
-          (r) => r.url().includes('/api/configlayer/cores?kernel=xray') && r.status() === 200,
-          { timeout: T.action }
-        )
-        .catch(() => null);
-      const resave = await api(page, 'POST', '/api/configlayer/cores/save', {
-        revision: probe.revision,
+      await guard.assertClean();
+    } finally {
+      await resetDraft(page);
+    }
+  }
+);
+
+test(
+  'cores: Xray входящие — redirect и tproxy на одном порту, остаток входящего без тега',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'валидация портов входящих Xray в черновике не зависит от активного ядра; covered-by: cores: взять секцию DNS Xray с комментариями — подтверждение, «Применить», отпустить'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 6);
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    const before = await xrayView(page);
+    test.skip(!before.installed, 'Xray не установлен');
+    const inbounds = before.sections.find((s) => s.id === 'inbounds');
+    test.skip(inbounds === undefined, 'в виде нет секции «Входящие»');
+    test.skip(!!inbounds?.blocked, `секция «Входящие» не берётся: ${inbounds?.blocked}`);
+    await resetDraft(page);
+
+    const ADD_TAG = 'xcp-review-tagged';
+    const NEW_TAG = 'xcp-review-named';
+    type Inbound = Record<string, unknown>;
+
+    /** Строки формы и остаток «Дополнительно» секции «Входящие» по настоящему API. */
+    const current = async (): Promise<{ form: Inbound[]; adv: Record<string, unknown> }> => {
+      const s = await sectionOf(page, 'inbounds');
+      const form = Array.isArray(s?.form) ? (s.form as Inbound[]) : [];
+      const adv = JSON.parse(s?.advanced?.trim() ? s.advanced : '{}') as Record<string, unknown>;
+      return { form, adv };
+    };
+
+    try {
+      await openSection(page, 'inbounds');
+      await takeViaDialog(page, 'inbounds');
+      await expect(page.getByTestId('section-form-xray-inbounds')).toBeVisible({
+        timeout: T.action
+      });
+
+      // 1. Пара прозрачных входящих XKeen на одном порту (redirect — tcp, tproxy — udp) не повтор:
+      // у закреплённых строк нет ошибки, а один новый порт обоим записывается
+      const pinnedRows = page.locator(`${INBOUND_ROWS}[data-pinned="true"]`);
+      const portOf = (i: number) =>
+        pinnedRows.nth(i).locator('[data-testid^="section-field-xray-inbounds-port-"]');
+      if ((await pinnedRows.count()) >= 2) {
+        const first = await portOf(0).inputValue();
+        if (first === (await portOf(1).inputValue())) {
+          await expect(pinnedRows.locator('.error-text')).toHaveCount(0);
+          const tags = [
+            (
+              await pinnedRows.nth(0).locator('[data-testid^="section-inbound-tag-"]').innerText()
+            ).trim(),
+            (
+              await pinnedRows.nth(1).locator('[data-testid^="section-inbound-tag-"]').innerText()
+            ).trim()
+          ];
+          let shared = String(randomPort());
+          if (shared === first) shared = String(Number(shared) + 1);
+          for (const i of [0, 1]) {
+            await portOf(i).fill(shared);
+            await portOf(i).blur();
+            await expect(pinnedRows.locator('.error-text')).toHaveCount(0);
+          }
+          await expect
+            .poll(
+              async () => {
+                const { form } = await current();
+                return tags.map((tag) => String(form.find((r) => r.tag === tag)?.port ?? ''));
+              },
+              { timeout: T.action }
+            )
+            .toEqual([shared, shared]);
+        }
+      }
+
+      // 2. Входящий без тега: удаление строки выше переносит его остаток под новый номер
+      const base = await current();
+      const idx = base.form.length;
+      const udpSettings = { auth: 'noauth', udp: true };
+      const seeded = await api(page, 'POST', '/api/configlayer/cores/save', {
+        revision: (await layerProbe(page)).revision,
         kernel: 'xray',
         section: 'inbounds',
-        form: inb?.form ?? [],
-        advanced: inb?.advanced ?? ''
+        form: [
+          ...base.form,
+          { tag: ADD_TAG, protocol: 'socks', listen: '127.0.0.1', port: randomPort() },
+          { protocol: 'socks', listen: '127.0.0.1', port: randomPort() }
+        ],
+        advanced: JSON.stringify({ ...base.adv, [`#${idx + 1}`]: { settings: udpSettings } })
       });
-      expect(resave.status, 'повторная запись секции «Входящие»').toBe(200);
+      expect(seeded.status, 'запись входящих с входящим без тега').toBe(200);
+      await openSection(page, 'inbounds');
+      await expect(page.getByTestId(`section-field-xray-inbounds-remove-${idx}`)).toBeVisible({
+        timeout: T.action
+      });
+      await page.getByTestId(`section-field-xray-inbounds-remove-${idx}`).click();
       await expect
-        .poll(async () => (await layerProbe(page)).revision, { timeout: T.action })
-        .toBeGreaterThan(probe.revision);
-      await reread;
-      await page.waitForTimeout(500);
-      await expect(rows, 'добавленная строка пережила перечитывание вида').toHaveCount(count + 1);
-      await expect(tag).toHaveValue('force-proxy');
-      const listen = page.getByTestId(`section-field-xray-inbounds-listen-${count}`);
-      await listen.fill('127.0.0.1', { timeout: 3000 });
-      await listen.blur();
-      await expect(listen).toHaveValue('127.0.0.1');
-      const port = page.getByTestId(`section-field-xray-inbounds-port-${count}`);
-      await port.fill(String(randomPort()), { timeout: 3000 });
-      await port.blur();
+        .poll(
+          async () => {
+            const { form, adv } = await current();
+            const moved = adv[`#${idx}`] as { settings?: { udp?: boolean } } | undefined;
+            return (
+              form.length === idx + 1 && moved?.settings?.udp === true && !(`#${idx + 1}` in adv)
+            );
+          },
+          { timeout: T.action }
+        )
+        .toBe(true);
+
+      // 3. Тег входящему без тега: остаток переезжает под тег и не теряется
+      const tagInput = page.getByTestId(`section-field-xray-inbounds-tag-${idx}`);
+      await expect(tagInput).toBeVisible({ timeout: T.action });
+      await tagInput.fill(NEW_TAG);
+      await tagInput.blur();
       await expect
-        .poll(async () => (await xrayView(page)).forceProxy?.tags ?? [], { timeout: T.action })
-        .toContain('force-proxy');
+        .poll(
+          async () => {
+            const { form, adv } = await current();
+            const named = adv[NEW_TAG] as { settings?: { udp?: boolean } } | undefined;
+            return (
+              form.some((r) => r.tag === NEW_TAG) &&
+              named?.settings?.udp === true &&
+              !(`#${idx}` in adv)
+            );
+          },
+          { timeout: T.action }
+        )
+        .toBe(true);
+
+      await guard.assertClean();
+    } finally {
+      await resetDraft(page);
     }
-
-    // блок группы есть ровно один и объясняет режим speed balancer
-    const block = page.getByTestId('section-force-proxy-xray');
-    await expect(block).toHaveCount(1, { timeout: T.action });
-    await expect(block).toBeVisible();
-    await expect(block).toContainText('xkeen -sb');
-
-    const view = await xrayView(page);
-    const select = page.getByTestId('section-force-proxy-select-xray');
-    if (view.forceProxy?.editable === false) {
-      // маршрутизацией управляет не панель: выбор недоступен, причина названа
-      await expect(select).toBeDisabled();
-      await expect(page.getByTestId('section-force-proxy-locked-xray')).toBeVisible();
-    } else {
-      await expect(select).toBeEnabled({ timeout: T.action });
-      const options = await select
-        .locator('option')
-        .evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value));
-      const current = await select.inputValue();
-      const other = options.find((v) => v !== '' && v !== current);
-      if (other !== undefined) {
-        await select.selectOption(other);
-        await expect
-          .poll(async () => (await xrayView(page)).forceProxy?.group, { timeout: T.action })
-          .toBe(other);
-      }
-    }
-
-    await guard.assertClean();
-  } finally {
-    await resetDraft(page);
   }
-});
+);
+
+test(
+  'cores: Xray входящие — группа force-proxy',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'настройка группы force-proxy во входящих Xray в черновике не зависит от активного ядра; covered-by: cores: взять секцию DNS Xray с комментариями — подтверждение, «Применить», отпустить'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 4);
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    const before = await xrayView(page);
+    test.skip(!before.installed, 'Xray не установлен');
+    const inbounds = before.sections.find((s) => s.id === 'inbounds');
+    test.skip(inbounds === undefined, 'в виде нет секции «Входящие»');
+    const hasTag = (before.forceProxy?.tags.length ?? 0) > 0;
+    test.skip(!hasTag && !!inbounds?.blocked, `секция «Входящие» не берётся: ${inbounds?.blocked}`);
+    await resetDraft(page);
+
+    try {
+      await openSection(page, 'inbounds');
+
+      if (!hasTag) {
+        // тега force-proxy на стенде нет: создаём его в черновике сами, чтобы проводка
+        // «вид → карточка → форма» проверялась всегда
+        await takeViaDialog(page, 'inbounds');
+        const rows = page.locator(INBOUND_ROWS);
+        const count = await rows.count();
+        await page.getByTestId('section-field-xray-inbounds-add').click();
+        await expect(rows).toHaveCount(count + 1, { timeout: T.action });
+        const tag = page.getByTestId(`section-field-xray-inbounds-tag-${count}`);
+        await tag.fill('force-proxy');
+        await tag.blur();
+
+        // Регрессия: строка без порта в черновик не уходит. Событие черновика от другой правки
+        // (повторная запись секции тем же значением поднимает ревизию) перечитывает вид секции
+        // не раньше чем через 300 мс; незаполненная строка и набранный тег при этом остаются
+        const inb = await sectionOf(page, 'inbounds');
+        const probe = await layerProbe(page);
+        const reread = page
+          .waitForResponse(
+            (r) => r.url().includes('/api/configlayer/cores?kernel=xray') && r.status() === 200,
+            { timeout: T.action }
+          )
+          .catch(() => null);
+        const resave = await api(page, 'POST', '/api/configlayer/cores/save', {
+          revision: probe.revision,
+          kernel: 'xray',
+          section: 'inbounds',
+          form: inb?.form ?? [],
+          advanced: inb?.advanced ?? ''
+        });
+        expect(resave.status, 'повторная запись секции «Входящие»').toBe(200);
+        await expect
+          .poll(async () => (await layerProbe(page)).revision, { timeout: T.action })
+          .toBeGreaterThan(probe.revision);
+        await reread;
+        await page.waitForTimeout(500);
+        await expect(rows, 'добавленная строка пережила перечитывание вида').toHaveCount(count + 1);
+        await expect(tag).toHaveValue('force-proxy');
+        const listen = page.getByTestId(`section-field-xray-inbounds-listen-${count}`);
+        await listen.fill('127.0.0.1', { timeout: 3000 });
+        await listen.blur();
+        await expect(listen).toHaveValue('127.0.0.1');
+        const port = page.getByTestId(`section-field-xray-inbounds-port-${count}`);
+        await port.fill(String(randomPort()), { timeout: 3000 });
+        await port.blur();
+        await expect
+          .poll(async () => (await xrayView(page)).forceProxy?.tags ?? [], { timeout: T.action })
+          .toContain('force-proxy');
+      }
+
+      // блок группы есть ровно один и объясняет режим speed balancer
+      const block = page.getByTestId('section-force-proxy-xray');
+      await expect(block).toHaveCount(1, { timeout: T.action });
+      await expect(block).toBeVisible();
+      await expect(block).toContainText('xkeen -sb');
+
+      const view = await xrayView(page);
+      const select = page.getByTestId('section-force-proxy-select-xray');
+      if (view.forceProxy?.editable === false) {
+        // маршрутизацией управляет не панель: выбор недоступен, причина названа
+        await expect(select).toBeDisabled();
+        await expect(page.getByTestId('section-force-proxy-locked-xray')).toBeVisible();
+      } else {
+        await expect(select).toBeEnabled({ timeout: T.action });
+        const options = await select
+          .locator('option')
+          .evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value));
+        const current = await select.inputValue();
+        const other = options.find((v) => v !== '' && v !== current);
+        if (other !== undefined) {
+          await select.selectOption(other);
+          await expect
+            .poll(async () => (await xrayView(page)).forceProxy?.group, { timeout: T.action })
+            .toBe(other);
+        }
+      }
+
+      await guard.assertClean();
+    } finally {
+      await resetDraft(page);
+    }
+  }
+);
 
 const FORM_SECTIONS = ['dns', 'inbounds', 'policy'] as const;
 
-test('sections axe: формы Xray, темы dark и light', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await startPage(page);
-  test.skip(!(await xrayView(page)).installed, 'Xray не установлен');
-
-  await openCores(page);
-  for (const id of FORM_SECTIONS) await expandSection(page, id);
-  for (const id of FORM_SECTIONS) {
-    await expect(page.getByTestId(`section-form-xray-${id}`)).toBeVisible({ timeout: T.action });
-  }
-
-  const problems: string[] = [];
-  const scopes = FORM_SECTIONS.map((id) => `[data-testid="section-card-xray-${id}"]`);
-  for (const theme of ['dark', 'light'] as const) {
-    await switchThemeInPlace(page, theme);
-    const applied = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
-    if (applied !== theme) problems.push(`${theme}: тема применена ${applied}, ожидалась ${theme}`);
-    for (const v of await axeSevere(page, scopes)) problems.push(`${theme}: axe ${v}`);
-  }
-  expect(problems, problems.join('\n')).toEqual([]);
-
-  await guard.assertClean();
-});
-
-test('cores: 390 px формы Xray, темы dark и light', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
-  await page.setViewportSize({ width: 390, height: 844 });
-  await startPage(page);
-  test.skip(!(await xrayView(page)).installed, 'Xray не установлен');
-
-  await openCores(page);
-  for (const id of FORM_SECTIONS) await expandSection(page, id);
-  await expect(page.getByTestId('section-form-xray-inbounds')).toBeVisible({
-    timeout: T.action
-  });
-
-  const buttons = page.locator(
-    [
-      '[data-testid^="section-field-xray-inbounds-remove-"]',
-      '[data-testid="section-field-xray-inbounds-add"]',
-      '[data-testid^="section-field-xray-dns-servers-remove-"]',
-      '[data-testid="section-field-xray-dns-servers-add"]'
-    ].join(', ')
-  );
-  for (const theme of ['dark', 'light'] as const) {
-    await switchThemeInPlace(page, theme);
-    const pageScroll = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-    );
-    expect(pageScroll, `${theme}: горизонтальная прокрутка страницы с формами`).toBeLessThanOrEqual(
-      0
-    );
-
-    // кнопки строк и полей не ниже 44 px и в пределах экрана
-    for (let i = 0; i < (await buttons.count()); i++) {
-      const box = await buttons.nth(i).boundingBox();
-      expect(box, `${theme}: кнопка формы видна`).not.toBeNull();
-      expect(box!.height, `${theme}: высота кнопки формы`).toBeGreaterThanOrEqual(44);
-      expect(box!.x + box!.width, `${theme}: кнопка формы в пределах экрана`).toBeLessThanOrEqual(
-        390
-      );
+test(
+  'sections axe: формы Xray, темы dark и light',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка axe форм секций Xray не зависит от активного ядра; covered-by: cores: взять секцию DNS Xray с комментариями — подтверждение, «Применить», отпустить'
     }
-  }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await startPage(page);
+    test.skip(!(await xrayView(page)).installed, 'Xray не установлен');
 
-  await guard.assertClean();
-});
+    await openCores(page);
+    for (const id of FORM_SECTIONS) await expandSection(page, id);
+    for (const id of FORM_SECTIONS) {
+      await expect(page.getByTestId(`section-form-xray-${id}`)).toBeVisible({ timeout: T.action });
+    }
+
+    const problems: string[] = [];
+    const scopes = FORM_SECTIONS.map((id) => `[data-testid="section-card-xray-${id}"]`);
+    for (const theme of ['dark', 'light'] as const) {
+      await switchThemeInPlace(page, theme);
+      const applied = await page.evaluate(() =>
+        document.documentElement.getAttribute('data-theme')
+      );
+      if (applied !== theme)
+        problems.push(`${theme}: тема применена ${applied}, ожидалась ${theme}`);
+      for (const v of await axeSevere(page, scopes)) problems.push(`${theme}: axe ${v}`);
+    }
+    expect(problems, problems.join('\n')).toEqual([]);
+
+    await guard.assertClean();
+  }
+);
+
+test(
+  'cores: 390 px формы Xray, темы dark и light',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'вёрстка форм секций Xray на 390 px не зависит от активного ядра; covered-by: cores: взять секцию DNS Xray с комментариями — подтверждение, «Применить», отпустить'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await startPage(page);
+    test.skip(!(await xrayView(page)).installed, 'Xray не установлен');
+
+    await openCores(page);
+    for (const id of FORM_SECTIONS) await expandSection(page, id);
+    await expect(page.getByTestId('section-form-xray-inbounds')).toBeVisible({
+      timeout: T.action
+    });
+
+    const buttons = page.locator(
+      [
+        '[data-testid^="section-field-xray-inbounds-remove-"]',
+        '[data-testid="section-field-xray-inbounds-add"]',
+        '[data-testid^="section-field-xray-dns-servers-remove-"]',
+        '[data-testid="section-field-xray-dns-servers-add"]'
+      ].join(', ')
+    );
+    for (const theme of ['dark', 'light'] as const) {
+      await switchThemeInPlace(page, theme);
+      const pageScroll = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+      );
+      expect(
+        pageScroll,
+        `${theme}: горизонтальная прокрутка страницы с формами`
+      ).toBeLessThanOrEqual(0);
+
+      // кнопки строк и полей не ниже 44 px и в пределах экрана
+      for (let i = 0; i < (await buttons.count()); i++) {
+        const box = await buttons.nth(i).boundingBox();
+        expect(box, `${theme}: кнопка формы видна`).not.toBeNull();
+        expect(box!.height, `${theme}: высота кнопки формы`).toBeGreaterThanOrEqual(44);
+        expect(box!.x + box!.width, `${theme}: кнопка формы в пределах экрана`).toBeLessThanOrEqual(
+          390
+        );
+      }
+    }
+
+    await guard.assertClean();
+  }
+);

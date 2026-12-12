@@ -6,7 +6,7 @@ import { attachConsoleGuard } from './lib/console';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { RT, T } from './lib/env';
-import { CORE_TAG, SLOW_ANNOTATION } from './lib/known';
+import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 import {
   addToDraft,
   api,
@@ -483,40 +483,51 @@ test(
   }
 );
 
-test('profiles: имя и удаление', async ({ page }) => {
-  test.setTimeout(T.save * 4);
-  test.skip(initial === null, 'Mihomo не установлен');
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  await createProfile(page, `${PREFIX}del`, 'empty');
-  await openCores(page);
+test(
+  'profiles: имя и удаление',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'валидация имени и удаление неактивного профиля Mihomo не зависят от активного ядра; covered-by: profiles: активация и возврат'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 4);
+    test.skip(initial === null, 'Mihomo не установлен');
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    await createProfile(page, `${PREFIX}del`, 'empty');
+    await openCores(page);
 
-  // у профиля панели нет «Переименовать» и «Удалить»
-  await expect(page.getByTestId('profile-panel-row')).toBeVisible();
-  await expect(page.getByTestId('profile-rename-xcp-main')).toHaveCount(0);
-  await expect(page.getByTestId('profile-delete-xcp-main')).toHaveCount(0);
+    // у профиля панели нет «Переименовать» и «Удалить»
+    await expect(page.getByTestId('profile-panel-row')).toBeVisible();
+    await expect(page.getByTestId('profile-rename-xcp-main')).toHaveCount(0);
+    await expect(page.getByTestId('profile-delete-xcp-main')).toHaveCount(0);
 
-  // префикс xcp- отклоняется
-  await page.getByTestId(`profile-rename-${PREFIX}del`).click();
-  const input = page.getByTestId(`profile-rename-input-${PREFIX}del`);
-  await input.fill('xcp-x');
-  await input.press('Enter');
-  await expect(page.getByTestId(`profile-rename-error-${PREFIX}del`)).toHaveText(
-    startOf('cfg.prof.err_reserved')
-  );
-  await input.press('Escape');
+    // префикс xcp- отклоняется
+    await page.getByTestId(`profile-rename-${PREFIX}del`).click();
+    const input = page.getByTestId(`profile-rename-input-${PREFIX}del`);
+    await input.fill('xcp-x');
+    await input.press('Enter');
+    await expect(page.getByTestId(`profile-rename-error-${PREFIX}del`)).toHaveText(
+      startOf('cfg.prof.err_reserved')
+    );
+    await input.press('Escape');
 
-  // удаление: подтверждение danger, строка исчезает
-  await page.getByTestId(`profile-delete-${PREFIX}del`).click();
-  const dialog = confirmDialog(page);
-  await expect(dialog).toBeVisible({ timeout: T.action });
-  await dialog.getByRole('button', { name: exactOf('cfg.prof.delete_confirm') }).click();
-  await expect(page.getByTestId(`profile-row-${PREFIX}del`)).toHaveCount(0, { timeout: T.page });
-  expect(await userProfiles(page), 'профиль удалён с диска').not.toContain(`${PREFIX}del`);
+    // удаление: подтверждение danger, строка исчезает
+    await page.getByTestId(`profile-delete-${PREFIX}del`).click();
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible({ timeout: T.action });
+    await dialog.getByRole('button', { name: exactOf('cfg.prof.delete_confirm') }).click();
+    await expect(page.getByTestId(`profile-row-${PREFIX}del`)).toHaveCount(0, { timeout: T.page });
+    expect(await userProfiles(page), 'профиль удалён с диска').not.toContain(`${PREFIX}del`);
 
-  await guard.assertClean();
-});
+    await guard.assertClean();
+  }
+);
 
 test(
   'profiles: профиль без API',
@@ -563,50 +574,61 @@ async function openNewDialog(page: Page) {
   return dialog;
 }
 
-test('profiles: новый профиль из шаблона', async ({ page }) => {
-  test.setTimeout(T.save * 4);
-  test.skip(initial === null, 'Mihomo не установлен');
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  await resetDraft(page);
-  await openCores(page);
-  const before = await standState(page);
+test(
+  'profiles: новый профиль из шаблона',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'создание неактивного профиля Mihomo из шаблона не зависит от активного ядра; covered-by: profiles: активация и возврат'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 4);
+    test.skip(initial === null, 'Mihomo не установлен');
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    await resetDraft(page);
+    await openCores(page);
+    const before = await standState(page);
 
-  const dialog = await openNewDialog(page);
-  // восемь шаблонов, по умолчанию Rule-Based
-  await expect(dialog.locator('[data-testid^="new-profile-template-"]')).toHaveCount(8);
-  await expect(page.getByTestId('new-profile-template-rule-based')).toBeChecked();
-  await page.getByTestId('new-profile-template-zkeen').check();
-  await expect(page.getByTestId('new-profile-template-zkeen')).toBeChecked();
+    const dialog = await openNewDialog(page);
+    // восемь шаблонов, по умолчанию Rule-Based
+    await expect(dialog.locator('[data-testid^="new-profile-template-"]')).toHaveCount(8);
+    await expect(page.getByTestId('new-profile-template-rule-based')).toBeChecked();
+    await page.getByTestId('new-profile-template-zkeen').check();
+    await expect(page.getByTestId('new-profile-template-zkeen')).toBeChecked();
 
-  // сводка видна до создания; без имени создание недоступно
-  const summary = page.getByTestId('new-profile-summary');
-  await expect(summary).toContainText(startOf('cfg.prof.sum_check'));
-  await expect(summary).toContainText(startOf('cfg.prof.sum_added'));
-  const confirm = page.getByTestId('new-profile-confirm');
-  await expect(confirm).toBeDisabled();
+    // сводка видна до создания; без имени создание недоступно
+    const summary = page.getByTestId('new-profile-summary');
+    await expect(summary).toContainText(startOf('cfg.prof.sum_check'));
+    await expect(summary).toContainText(startOf('cfg.prof.sum_added'));
+    const confirm = page.getByTestId('new-profile-confirm');
+    await expect(confirm).toBeDisabled();
 
-  await page.getByTestId('new-profile-name').fill(`${PREFIX}tpl`);
-  await expect(confirm).toBeEnabled();
-  profilesCreated = true;
-  await confirm.click();
+    await page.getByTestId('new-profile-name').fill(`${PREFIX}tpl`);
+    await expect(confirm).toBeEnabled();
+    profilesCreated = true;
+    await confirm.click();
 
-  // диалог закрылся, строка в списке под фокусом, профиль не активировался
-  await expect(dialog).toBeHidden({ timeout: T.save });
-  const row = page.getByTestId(`profile-row-${PREFIX}tpl`);
-  await expect(row).toBeVisible({ timeout: T.page });
-  await expect(row).toHaveAttribute('data-active', 'false');
-  await expect(row).toBeFocused();
-  const toast = page.locator('.toast').filter({ hasText: `${PREFIX}tpl` });
-  await expect(toast).toBeVisible({ timeout: T.action });
-  await expect(toast.getByRole('button', { name: exactOf('cfg.prof.activate') })).toBeVisible();
-  const after = await standState(page);
-  expect(after.active, 'профиль сам не активируется').toBe(before.active);
-  expect(after.taken, 'владелец Mihomo не менялся').toBe(before.taken);
+    // диалог закрылся, строка в списке под фокусом, профиль не активировался
+    await expect(dialog).toBeHidden({ timeout: T.save });
+    const row = page.getByTestId(`profile-row-${PREFIX}tpl`);
+    await expect(row).toBeVisible({ timeout: T.page });
+    await expect(row).toHaveAttribute('data-active', 'false');
+    await expect(row).toBeFocused();
+    const toast = page.locator('.toast').filter({ hasText: `${PREFIX}tpl` });
+    await expect(toast).toBeVisible({ timeout: T.action });
+    await expect(toast.getByRole('button', { name: exactOf('cfg.prof.activate') })).toBeVisible();
+    const after = await standState(page);
+    expect(after.active, 'профиль сам не активируется').toBe(before.active);
+    expect(after.taken, 'владелец Mihomo не менялся').toBe(before.taken);
 
-  await guard.assertClean();
-});
+    await guard.assertClean();
+  }
+);
 
 test('profiles: копия профиля панели', async ({ page }) => {
   test.setTimeout(T.save * 8);
@@ -678,79 +700,101 @@ test(
   }
 );
 
-test('profiles: имя', async ({ page }) => {
-  test.setTimeout(T.save * 4);
-  test.skip(initial === null, 'Mihomo не установлен');
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  await createProfile(page, `${PREFIX}dup`, 'empty');
-  await openCores(page);
-  await openNewDialog(page);
+test(
+  'profiles: имя',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка имени в диалоге нового профиля не зависит от активного ядра; covered-by: profiles: активация и возврат'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 4);
+    test.skip(initial === null, 'Mihomo не установлен');
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    await createProfile(page, `${PREFIX}dup`, 'empty');
+    await openCores(page);
+    await openNewDialog(page);
 
-  const name = page.getByTestId('new-profile-name');
-  const error = page.getByTestId('new-profile-name-error');
-  const confirm = page.getByTestId('new-profile-confirm');
+    const name = page.getByTestId('new-profile-name');
+    const error = page.getByTestId('new-profile-name-error');
+    const confirm = page.getByTestId('new-profile-confirm');
 
-  // имя не введено: ошибки нет, создание недоступно
-  await expect(error).toHaveCount(0);
-  await expect(confirm).toBeDisabled();
+    // имя не введено: ошибки нет, создание недоступно
+    await expect(error).toHaveCount(0);
+    await expect(confirm).toBeDisabled();
 
-  // префикс панели
-  await name.fill('xcp-x');
-  await expect(error).toHaveText(startOf('cfg.prof.err_reserved'));
-  await expect(name).toHaveAttribute('aria-invalid', 'true');
-  await expect(name).toHaveAttribute('aria-describedby', /.+/);
-  await expect(confirm).toBeDisabled();
+    // префикс панели
+    await name.fill('xcp-x');
+    await expect(error).toHaveText(startOf('cfg.prof.err_reserved'));
+    await expect(name).toHaveAttribute('aria-invalid', 'true');
+    await expect(name).toHaveAttribute('aria-describedby', /.+/);
+    await expect(confirm).toBeDisabled();
 
-  // формат
-  await name.fill('a b');
-  await expect(error).toHaveText(startOf('profiles.name_rules', 20));
-  await expect(confirm).toBeDisabled();
+    // формат
+    await name.fill('a b');
+    await expect(error).toHaveText(startOf('profiles.name_rules', 20));
+    await expect(confirm).toBeDisabled();
 
-  // занятое имя
-  await name.fill(`${PREFIX}dup`);
-  await expect(error).toContainText(`${PREFIX}dup`);
-  await expect(confirm).toBeDisabled();
+    // занятое имя
+    await name.fill(`${PREFIX}dup`);
+    await expect(error).toContainText(`${PREFIX}dup`);
+    await expect(confirm).toBeDisabled();
 
-  // свободное имя снимает ошибку
-  await name.fill(`${PREFIX}free`);
-  await expect(error).toHaveCount(0);
-  await expect(confirm).toBeEnabled();
+    // свободное имя снимает ошибку
+    await name.fill(`${PREFIX}free`);
+    await expect(error).toHaveCount(0);
+    await expect(confirm).toBeEnabled();
 
-  await guard.assertClean();
-});
-
-test('profiles: нет источников — сводка по источникам', async ({ page }) => {
-  test.setTimeout(T.save * 4);
-  test.skip(initial === null, 'Mihomo не установлен');
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  // что подставится, решает сервер: источники читаются тем же предпросмотром, что видит диалог
-  const plan = await api(page, 'GET', '/api/mihomo/profiles/preview?template=rule-based.yaml');
-  expect(plan.status, 'предпросмотр шаблона').toBe(200);
-  const noSources = plan.data?.no_sources === true;
-  await openCores(page);
-  await openNewDialog(page);
-
-  const warning = page.getByTestId('new-profile-no-sources');
-  const nodes = page.getByTestId('new-profile-sum-nodes');
-  if (noSources) {
-    // источников с узлами нет: предупреждение вместо строки про узлы, создание разрешено
-    await expect(warning).toBeVisible();
-    await expect(warning).toContainText(startOf('cfg.prof.sum_no_sources', 30));
-    await expect(nodes).toHaveCount(0);
-    await page.getByTestId('new-profile-name').fill(`${PREFIX}nosrc`);
-    await expect(page.getByTestId('new-profile-confirm')).toBeEnabled();
-  } else {
-    // источники есть: строка про узлы, предупреждения нет
-    await expect(nodes).toBeVisible();
-    await expect(warning).toHaveCount(0);
+    await guard.assertClean();
   }
+);
 
-  await guard.assertClean();
-});
+test(
+  'profiles: нет источников — сводка по источникам',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'сводка по источникам в диалоге нового профиля не зависит от активного ядра; covered-by: profiles: активация и возврат'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 4);
+    test.skip(initial === null, 'Mihomo не установлен');
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    // что подставится, решает сервер: источники читаются тем же предпросмотром, что видит диалог
+    const plan = await api(page, 'GET', '/api/mihomo/profiles/preview?template=rule-based.yaml');
+    expect(plan.status, 'предпросмотр шаблона').toBe(200);
+    const noSources = plan.data?.no_sources === true;
+    await openCores(page);
+    await openNewDialog(page);
+
+    const warning = page.getByTestId('new-profile-no-sources');
+    const nodes = page.getByTestId('new-profile-sum-nodes');
+    if (noSources) {
+      // источников с узлами нет: предупреждение вместо строки про узлы, создание разрешено
+      await expect(warning).toBeVisible();
+      await expect(warning).toContainText(startOf('cfg.prof.sum_no_sources', 30));
+      await expect(nodes).toHaveCount(0);
+      await page.getByTestId('new-profile-name').fill(`${PREFIX}nosrc`);
+      await expect(page.getByTestId('new-profile-confirm')).toBeEnabled();
+    } else {
+      // источники есть: строка про узлы, предупреждения нет
+      await expect(nodes).toBeVisible();
+      await expect(warning).toHaveCount(0);
+    }
+
+    await guard.assertClean();
+  }
+);
 
 test('profiles: заполнить секции', async ({ page }) => {
   test.setTimeout(T.save * 8);
@@ -801,154 +845,185 @@ test('profiles: заполнить секции', async ({ page }) => {
   await guard.assertClean();
 });
 
-test('profiles: 390 px диалог', async ({ page }) => {
-  test.setTimeout(T.save * 4);
-  test.skip(initial === null, 'Mihomo не установлен');
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await startPage(page);
-  await openCores(page);
-  await openNewDialog(page);
+test(
+  'profiles: 390 px диалог',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'вёрстка диалога нового профиля на 390 px не зависит от активного ядра; covered-by: profiles: активация и возврат'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 4);
+    test.skip(initial === null, 'Mihomo не установлен');
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await startPage(page);
+    await openCores(page);
+    await openNewDialog(page);
 
-  const pageScroll = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-  );
-  expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
+    const pageScroll = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
 
-  // восемь карточек шаблонов прокручиваются внутри тела, кнопки внизу видны всегда
-  const scroll = await page.getByTestId('new-profile-scroll').evaluate((el) => ({
-    scrollable: el.scrollHeight > el.clientHeight,
-    height: el.clientHeight,
-    overflowX: el.scrollWidth - el.clientWidth
-  }));
-  expect(scroll.scrollable, 'тело диалога прокручивается').toBe(true);
-  expect(scroll.height, 'тело не выше половины экрана').toBeLessThanOrEqual(844 * 0.5 + 1);
-  expect(scroll.overflowX, 'горизонтальная прокрутка тела').toBeLessThanOrEqual(0);
+    // восемь карточек шаблонов прокручиваются внутри тела, кнопки внизу видны всегда
+    const scroll = await page.getByTestId('new-profile-scroll').evaluate((el) => ({
+      scrollable: el.scrollHeight > el.clientHeight,
+      height: el.clientHeight,
+      overflowX: el.scrollWidth - el.clientWidth
+    }));
+    expect(scroll.scrollable, 'тело диалога прокручивается').toBe(true);
+    expect(scroll.height, 'тело не выше половины экрана').toBeLessThanOrEqual(844 * 0.5 + 1);
+    expect(scroll.overflowX, 'горизонтальная прокрутка тела').toBeLessThanOrEqual(0);
 
-  // кнопки столбцом, на всю ширину, цели нажатия не меньше 44 px
-  const ok = await page.getByTestId('new-profile-confirm').boundingBox();
-  const cancel = await page.getByTestId('new-profile-cancel').boundingBox();
-  expect(ok, 'кнопка «Создать профиль» видна').not.toBeNull();
-  expect(cancel, 'кнопка «Отмена» видна').not.toBeNull();
-  expect(cancel!.y, 'кнопки столбцом').toBeGreaterThan(ok!.y + ok!.height - 2);
-  expect(Math.abs(cancel!.x - ok!.x), 'кнопки одного края').toBeLessThanOrEqual(2);
-  expect(ok!.height, 'высота кнопки создания').toBeGreaterThanOrEqual(44);
-  expect(cancel!.height, 'высота кнопки отмены').toBeGreaterThanOrEqual(44);
-  expect(cancel!.y + cancel!.height, 'кнопки в пределах экрана').toBeLessThanOrEqual(844);
-  expect(ok!.x + ok!.width, 'кнопки в пределах ширины').toBeLessThanOrEqual(390);
+    // кнопки столбцом, на всю ширину, цели нажатия не меньше 44 px
+    const ok = await page.getByTestId('new-profile-confirm').boundingBox();
+    const cancel = await page.getByTestId('new-profile-cancel').boundingBox();
+    expect(ok, 'кнопка «Создать профиль» видна').not.toBeNull();
+    expect(cancel, 'кнопка «Отмена» видна').not.toBeNull();
+    expect(cancel!.y, 'кнопки столбцом').toBeGreaterThan(ok!.y + ok!.height - 2);
+    expect(Math.abs(cancel!.x - ok!.x), 'кнопки одного края').toBeLessThanOrEqual(2);
+    expect(ok!.height, 'высота кнопки создания').toBeGreaterThanOrEqual(44);
+    expect(cancel!.height, 'высота кнопки отмены').toBeGreaterThanOrEqual(44);
+    expect(cancel!.y + cancel!.height, 'кнопки в пределах экрана').toBeLessThanOrEqual(844);
+    expect(ok!.x + ok!.width, 'кнопки в пределах ширины').toBeLessThanOrEqual(390);
 
-  const cards = page.locator('[data-testid^="new-profile-template-"]');
-  const total = await cards.count();
-  expect(total, 'восемь шаблонов').toBe(8);
-  for (let i = 0; i < total; i++) {
-    const box = await cards.nth(i).locator('xpath=ancestor::label').boundingBox();
-    expect(box, `карточка шаблона ${i} видна`).not.toBeNull();
-    expect(box!.height, `высота карточки шаблона ${i}`).toBeGreaterThanOrEqual(44);
+    const cards = page.locator('[data-testid^="new-profile-template-"]');
+    const total = await cards.count();
+    expect(total, 'восемь шаблонов').toBe(8);
+    for (let i = 0; i < total; i++) {
+      const box = await cards.nth(i).locator('xpath=ancestor::label').boundingBox();
+      expect(box, `карточка шаблона ${i} видна`).not.toBeNull();
+      expect(box!.height, `высота карточки шаблона ${i}`).toBeGreaterThanOrEqual(44);
+    }
+
+    await guard.assertClean();
   }
-
-  await guard.assertClean();
-});
+);
 
 // --- Доступность и 390 px ---
 
 const AXE_THEMES = ['dark', 'light'] as const;
 const AXE_ACCENTS = ['indigo', 'steel', 'graphite'] as const;
 
-test('profiles axe: темы dark и light и акценты', async ({ page }) => {
-  test.setTimeout(T.save * 4);
-  test.skip(initial === null, 'Mihomo не установлен');
-  const guard = attachConsoleGuard(page);
-  await page.addInitScript(() => {
-    localStorage.setItem('theme', 'dark');
-    localStorage.setItem('accent', 'indigo');
-  });
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await startPage(page);
-  await createProfile(page, `${PREFIX}axe`, 'empty');
-  await openCores(page);
-  await expect(page.getByTestId(`profile-row-${PREFIX}axe`)).toBeVisible();
+test(
+  'profiles axe: темы dark и light и акценты',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка axe карточки профилей во всех темах и акцентах не зависит от активного ядра; covered-by: profiles: активация и возврат'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 4);
+    test.skip(initial === null, 'Mihomo не установлен');
+    const guard = attachConsoleGuard(page);
+    await page.addInitScript(() => {
+      localStorage.setItem('theme', 'dark');
+      localStorage.setItem('accent', 'indigo');
+    });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await startPage(page);
+    await createProfile(page, `${PREFIX}axe`, 'empty');
+    await openCores(page);
+    await expect(page.getByTestId(`profile-row-${PREFIX}axe`)).toBeVisible();
 
-  const problems: string[] = [];
-  const checkCombos = async (scope: string, label: string) => {
-    for (const theme of AXE_THEMES) {
-      await switchThemeInPlace(page, theme);
-      for (const accent of AXE_ACCENTS) {
-        await switchAccentInPlace(page, accent);
-        const look = await page.evaluate(() => ({
-          theme: document.documentElement.getAttribute('data-theme'),
-          accent: document.documentElement.getAttribute('data-accent')
-        }));
-        if (look.theme !== theme)
-          problems.push(`${label} ${theme}/${accent}: тема ${look.theme}, ожидалась ${theme}`);
-        if (look.accent !== accent)
-          problems.push(`${label} ${theme}/${accent}: акцент ${look.accent}, ожидался ${accent}`);
-        for (const v of await axeSevere(page, [scope])) {
-          problems.push(`${label} ${theme}/${accent}: axe ${v}`);
+    const problems: string[] = [];
+    const checkCombos = async (scope: string, label: string) => {
+      for (const theme of AXE_THEMES) {
+        await switchThemeInPlace(page, theme);
+        for (const accent of AXE_ACCENTS) {
+          await switchAccentInPlace(page, accent);
+          const look = await page.evaluate(() => ({
+            theme: document.documentElement.getAttribute('data-theme'),
+            accent: document.documentElement.getAttribute('data-accent')
+          }));
+          if (look.theme !== theme)
+            problems.push(`${label} ${theme}/${accent}: тема ${look.theme}, ожидалась ${theme}`);
+          if (look.accent !== accent)
+            problems.push(`${label} ${theme}/${accent}: акцент ${look.accent}, ожидался ${accent}`);
+          for (const v of await axeSevere(page, [scope])) {
+            problems.push(`${label} ${theme}/${accent}: axe ${v}`);
+          }
         }
       }
+    };
+
+    await checkCombos('[data-testid="profiles-card"]', 'карточка');
+
+    // диалог «Новый профиль»: шаблоны, сводка и кнопки
+    await openNewDialog(page);
+    await checkCombos('[data-testid="new-profile-modal"]', 'диалог «Новый профиль»');
+    await page.getByTestId('new-profile-cancel').click();
+    await expect(page.getByTestId('new-profile-modal')).toBeHidden();
+
+    // диалог «Заполнить из профиля»: только когда Mihomo ведёт панель
+    const fill = page.getByTestId('profile-panel-fill');
+    if ((await fill.count()) > 0) {
+      await fill.click();
+      await expect(page.getByTestId('fill-sections-modal')).toBeVisible({ timeout: T.action });
+      await checkCombos('[data-testid="fill-sections-modal"]', 'диалог «Заполнить»');
+      await page.getByTestId('fill-sections-cancel').click();
+      await expect(page.getByTestId('fill-sections-modal')).toBeHidden();
     }
-  };
 
-  await checkCombos('[data-testid="profiles-card"]', 'карточка');
-
-  // диалог «Новый профиль»: шаблоны, сводка и кнопки
-  await openNewDialog(page);
-  await checkCombos('[data-testid="new-profile-modal"]', 'диалог «Новый профиль»');
-  await page.getByTestId('new-profile-cancel').click();
-  await expect(page.getByTestId('new-profile-modal')).toBeHidden();
-
-  // диалог «Заполнить из профиля»: только когда Mihomo ведёт панель
-  const fill = page.getByTestId('profile-panel-fill');
-  if ((await fill.count()) > 0) {
-    await fill.click();
-    await expect(page.getByTestId('fill-sections-modal')).toBeVisible({ timeout: T.action });
-    await checkCombos('[data-testid="fill-sections-modal"]', 'диалог «Заполнить»');
-    await page.getByTestId('fill-sections-cancel').click();
-    await expect(page.getByTestId('fill-sections-modal')).toBeHidden();
+    expect(problems, problems.join('\n')).toEqual([]);
+    await guard.assertClean();
   }
+);
 
-  expect(problems, problems.join('\n')).toEqual([]);
-  await guard.assertClean();
-});
+test(
+  'profiles: 390 px — без горизонтальной прокрутки, кнопки не меньше 44 px',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'вёрстка карточки профилей на 390 px не зависит от активного ядра; covered-by: profiles: активация и возврат'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 4);
+    test.skip(initial === null, 'Mihomo не установлен');
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await startPage(page);
+    // единицы профилей и имя максимальной длины (63 символа): строки растут вертикально
+    const longName = `${PREFIX}${'x'.repeat(63 - PREFIX.length)}`;
+    for (const name of [`${PREFIX}m1`, `${PREFIX}m2`, `${PREFIX}m3`, `${PREFIX}m4`, longName]) {
+      await createProfile(page, name, 'empty');
+    }
+    await openCores(page);
+    await expect(page.getByTestId(`profile-row-${longName}`)).toBeVisible({ timeout: T.page });
 
-test('profiles: 390 px — без горизонтальной прокрутки, кнопки не меньше 44 px', async ({
-  page
-}) => {
-  test.setTimeout(T.save * 4);
-  test.skip(initial === null, 'Mihomo не установлен');
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await startPage(page);
-  // единицы профилей и имя максимальной длины (63 символа): строки растут вертикально
-  const longName = `${PREFIX}${'x'.repeat(63 - PREFIX.length)}`;
-  for (const name of [`${PREFIX}m1`, `${PREFIX}m2`, `${PREFIX}m3`, `${PREFIX}m4`, longName]) {
-    await createProfile(page, name, 'empty');
+    const pageScroll = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
+
+    const buttons = page.getByTestId('profiles-card').getByRole('button');
+    const count = await buttons.count();
+    expect(count, 'в карточке есть кнопки').toBeGreaterThan(0);
+    for (let i = 0; i < count; i++) {
+      const box = await buttons.nth(i).boundingBox();
+      expect(box, `кнопка ${i} видна`).not.toBeNull();
+      expect(box!.height, `высота кнопки ${i}`).toBeGreaterThanOrEqual(44);
+      expect(box!.x + box!.width, `кнопка ${i} в пределах экрана`).toBeLessThanOrEqual(390);
+    }
+
+    // действия строки идут сеткой в две колонки: «Править» и «Копировать» стоят рядом
+    const edit = await page.getByTestId(`profile-edit-${PREFIX}m1`).boundingBox();
+    const copy = await page.getByTestId(`profile-copy-${PREFIX}m1`).boundingBox();
+    expect(edit, 'кнопка «Править»').not.toBeNull();
+    expect(copy, 'кнопка «Копировать»').not.toBeNull();
+    expect(Math.abs(edit!.y - copy!.y), 'кнопки в одном ряду').toBeLessThanOrEqual(2);
+    expect(copy!.x, 'вторая колонка').toBeGreaterThan(edit!.x);
+
+    await guard.assertClean();
   }
-  await openCores(page);
-  await expect(page.getByTestId(`profile-row-${longName}`)).toBeVisible({ timeout: T.page });
-
-  const pageScroll = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-  );
-  expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
-
-  const buttons = page.getByTestId('profiles-card').getByRole('button');
-  const count = await buttons.count();
-  expect(count, 'в карточке есть кнопки').toBeGreaterThan(0);
-  for (let i = 0; i < count; i++) {
-    const box = await buttons.nth(i).boundingBox();
-    expect(box, `кнопка ${i} видна`).not.toBeNull();
-    expect(box!.height, `высота кнопки ${i}`).toBeGreaterThanOrEqual(44);
-    expect(box!.x + box!.width, `кнопка ${i} в пределах экрана`).toBeLessThanOrEqual(390);
-  }
-
-  // действия строки идут сеткой в две колонки: «Править» и «Копировать» стоят рядом
-  const edit = await page.getByTestId(`profile-edit-${PREFIX}m1`).boundingBox();
-  const copy = await page.getByTestId(`profile-copy-${PREFIX}m1`).boundingBox();
-  expect(edit, 'кнопка «Править»').not.toBeNull();
-  expect(copy, 'кнопка «Копировать»').not.toBeNull();
-  expect(Math.abs(edit!.y - copy!.y), 'кнопки в одном ряду').toBeLessThanOrEqual(2);
-  expect(copy!.x, 'вторая колонка').toBeGreaterThan(edit!.x);
-
-  await guard.assertClean();
-});
+);

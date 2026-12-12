@@ -16,7 +16,7 @@ import {
 } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
-import { FULL_TAG, TIER_FULL_ANNOTATION } from './lib/known';
+import { FULL_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, TIER_FULL_ANNOTATION } from './lib/known';
 
 // Каркас раздела «Конфигурация» на настоящей панели (фаза 145, план 12): вкладки «Узлы»
 // и «Файлы» с маршрутами #/config/nodes и #/config/files, общая полоса черновика,
@@ -328,65 +328,94 @@ async function openConfig(page: Page, hash: string): Promise<void> {
   await expect(page.getByTestId('config-page')).toBeVisible({ timeout: T.page });
 }
 
-test('config-tabs: #/config открывает Узлы, вкладки переключают маршрут', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/', { timeout: T.page, waitUntil: 'domcontentloaded' });
-  await page.locator('.main-content').first().waitFor({ state: 'visible', timeout: T.page });
-  const total = await sourcesCount(page);
+test(
+  'config-tabs: #/config открывает Узлы, вкладки переключают маршрут',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'навигация по вкладкам конфигурации не зависит от активного ядра; covered-by: live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/', { timeout: T.page, waitUntil: 'domcontentloaded' });
+    await page.locator('.main-content').first().waitFor({ state: 'visible', timeout: T.page });
+    const total = await sourcesCount(page);
 
-  await openConfig(page, '#/config');
-  await expect(page.getByTestId('config-tab-nodes')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByTestId('config-tab-files')).toHaveAttribute('aria-selected', 'false');
-  const nodesTab = page.getByTestId('nodes-tab');
-  await expect(nodesTab).toBeVisible({ timeout: T.action });
-  // загрузка закончилась: скелетона нет, строки ошибки загрузки нет
-  await expect(nodesTab.locator('.skeleton')).toHaveCount(0, { timeout: T.action });
-  await expect(page.getByTestId('nodes-load-error')).toHaveCount(0);
-  // пусто — пустое состояние; на стенде с источниками его быть не должно
-  const emptyState = nodesTab.locator('.empty-state');
-  if (total === 0) {
-    await expect(emptyState).toHaveCount(1);
-  } else {
-    await expect(emptyState).toHaveCount(0);
+    await openConfig(page, '#/config');
+    await expect(page.getByTestId('config-tab-nodes')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('config-tab-files')).toHaveAttribute('aria-selected', 'false');
+    const nodesTab = page.getByTestId('nodes-tab');
+    await expect(nodesTab).toBeVisible({ timeout: T.action });
+    // загрузка закончилась: скелетона нет, строки ошибки загрузки нет
+    await expect(nodesTab.locator('.skeleton')).toHaveCount(0, { timeout: T.action });
+    await expect(page.getByTestId('nodes-load-error')).toHaveCount(0);
+    // пусто — пустое состояние; на стенде с источниками его быть не должно
+    const emptyState = nodesTab.locator('.empty-state');
+    if (total === 0) {
+      await expect(emptyState).toHaveCount(1);
+    } else {
+      await expect(emptyState).toHaveCount(0);
+    }
+    await expect(page.getByTestId('files-tab')).toHaveCount(0);
+
+    await page.getByTestId('config-tab-files').click();
+    await expect(page).toHaveURL(/#\/config\/files$/);
+    await expect(page.getByTestId('files-tab')).toBeVisible({ timeout: T.action });
+    await expect(page.getByTestId('config-tab-files')).toHaveAttribute('aria-selected', 'true');
+    await expect(nodesTab).toHaveCount(0);
+
+    await page.getByTestId('config-tab-nodes').click();
+    await expect(page).toHaveURL(/#\/config\/nodes$/);
+    await expect(page.getByTestId('nodes-tab')).toBeVisible({ timeout: T.action });
+    // «Файлы» после первого открытия остаются смонтированными и скрываются (Config.svelte)
+    await expect(page.getByTestId('files-tab')).toBeHidden();
+
+    await guard.assertClean();
   }
-  await expect(page.getByTestId('files-tab')).toHaveCount(0);
+);
 
-  await page.getByTestId('config-tab-files').click();
-  await expect(page).toHaveURL(/#\/config\/files$/);
-  await expect(page.getByTestId('files-tab')).toBeVisible({ timeout: T.action });
-  await expect(page.getByTestId('config-tab-files')).toHaveAttribute('aria-selected', 'true');
-  await expect(nodesTab).toHaveCount(0);
-
-  await page.getByTestId('config-tab-nodes').click();
-  await expect(page).toHaveURL(/#\/config\/nodes$/);
-  await expect(page.getByTestId('nodes-tab')).toBeVisible({ timeout: T.action });
-  // «Файлы» после первого открытия остаются смонтированными и скрываются (Config.svelte)
-  await expect(page.getByTestId('files-tab')).toBeHidden();
-
-  await guard.assertClean();
-});
-
-test('config-tabs: #/config/files напрямую открывает Файлы', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await openConfig(page, '#/config/files');
-  await page.reload({ timeout: T.page, waitUntil: 'domcontentloaded' });
-  await expect(page.getByTestId('config-page')).toBeVisible({ timeout: T.page });
-  await expect(page.getByTestId('config-tab-files')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByTestId('files-tab')).toBeVisible({ timeout: T.page });
-  await expect(page.getByTestId('nodes-tab')).toHaveCount(0);
-  await guard.assertClean();
-});
+test(
+  'config-tabs: #/config/files напрямую открывает Файлы',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'прямой маршрут #/config/files не зависит от активного ядра; covered-by: live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openConfig(page, '#/config/files');
+    await page.reload({ timeout: T.page, waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('config-page')).toBeVisible({ timeout: T.page });
+    await expect(page.getByTestId('config-tab-files')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('files-tab')).toBeVisible({ timeout: T.page });
+    await expect(page.getByTestId('nodes-tab')).toHaveCount(0);
+    await guard.assertClean();
+  }
+);
 
 test(
   'config-tabs: полоса черновика общая, смена вкладки её не пересоздаёт, бейдж меню считает',
   {
-    tag: FULL_TAG,
-    annotation: {
-      type: TIER_FULL_ANNOTATION,
-      description: 'внесение сбоя: ELOOP при чтении сироты preview'
-    }
+    tag: [ONE_CORE_TAG, FULL_TAG],
+    annotation: [
+      {
+        type: TIER_FULL_ANNOTATION,
+        description: 'внесение сбоя: ELOOP при чтении сироты preview'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'общая полоса черновика и работа preview в черновике не зависят от активного ядра; covered-by: live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения'
+      }
+    ]
   },
   async ({ page }) => {
     const guard = attachConsoleGuard(page);
@@ -545,82 +574,108 @@ test(
   }
 );
 
-test('config-tabs: на 390 px полоса вкладок прокручивается внутри себя', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 390, height: 844 });
-  for (const hash of ['#/config/nodes', '#/config/files']) {
-    await openConfig(page, hash);
-    const strip = page.getByTestId('config-tabs');
-    await expect(strip).toBeVisible({ timeout: T.action });
+test(
+  'config-tabs: на 390 px полоса вкладок прокручивается внутри себя',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'вёрстка полосы вкладок на 390 px не зависит от активного ядра; covered-by: live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const hash of ['#/config/nodes', '#/config/files']) {
+      await openConfig(page, hash);
+      const strip = page.getByTestId('config-tabs');
+      await expect(strip).toBeVisible({ timeout: T.action });
 
-    const metrics = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="config-tabs"] .tabs') as HTMLElement | null;
-      const btns = [...document.querySelectorAll('[data-testid="config-tabs"] .tab-btn')];
-      const root = document.documentElement;
-      return {
-        overflowX: el ? getComputedStyle(el).overflowX : '',
-        scrollbarWidth: el ? getComputedStyle(el).scrollbarWidth : '',
-        wrap: el ? getComputedStyle(el).flexWrap : '',
-        nowrap: btns.every((b) => getComputedStyle(b).whiteSpace === 'nowrap'),
-        oneLine: btns.every((b) => (b as HTMLElement).offsetHeight < 60),
-        pageScroll: root.scrollWidth - root.clientWidth
-      };
-    });
-    expect(metrics.overflowX, `${hash}: прокрутка полосы`).toBe('auto');
-    expect(metrics.scrollbarWidth, `${hash}: скроллбар полосы скрыт`).toBe('none');
-    expect(metrics.wrap, `${hash}: вкладки не переносятся`).toBe('nowrap');
-    expect(metrics.nowrap, `${hash}: подписи в одну строку`).toBe(true);
-    expect(metrics.oneLine, `${hash}: подписи не разрослись по высоте`).toBe(true);
-    expect(metrics.pageScroll, `${hash}: горизонтальная прокрутка страницы`).toBeLessThanOrEqual(0);
+      const metrics = await page.evaluate(() => {
+        const el = document.querySelector(
+          '[data-testid="config-tabs"] .tabs'
+        ) as HTMLElement | null;
+        const btns = [...document.querySelectorAll('[data-testid="config-tabs"] .tab-btn')];
+        const root = document.documentElement;
+        return {
+          overflowX: el ? getComputedStyle(el).overflowX : '',
+          scrollbarWidth: el ? getComputedStyle(el).scrollbarWidth : '',
+          wrap: el ? getComputedStyle(el).flexWrap : '',
+          nowrap: btns.every((b) => getComputedStyle(b).whiteSpace === 'nowrap'),
+          oneLine: btns.every((b) => (b as HTMLElement).offsetHeight < 60),
+          pageScroll: root.scrollWidth - root.clientWidth
+        };
+      });
+      expect(metrics.overflowX, `${hash}: прокрутка полосы`).toBe('auto');
+      expect(metrics.scrollbarWidth, `${hash}: скроллбар полосы скрыт`).toBe('none');
+      expect(metrics.wrap, `${hash}: вкладки не переносятся`).toBe('nowrap');
+      expect(metrics.nowrap, `${hash}: подписи в одну строку`).toBe(true);
+      expect(metrics.oneLine, `${hash}: подписи не разрослись по высоте`).toBe(true);
+      expect(metrics.pageScroll, `${hash}: горизонтальная прокрутка страницы`).toBeLessThanOrEqual(
+        0
+      );
+    }
+    await guard.assertClean();
   }
-  await guard.assertClean();
-});
+);
 
-test('config-add: вставка ссылки → предпросмотр → Добавить → поле пусто и в фокусе', async ({
-  page
-}) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/', { timeout: T.page, waitUntil: 'domcontentloaded' });
-  await page.locator('.main-content').first().waitFor({ state: 'visible', timeout: T.page });
-  await resetDraft(page);
-  const before = Number(
-    (await api(page, 'GET', '/api/configlayer/state')).data?.draft_changes ?? 0
-  );
+test(
+  'config-add: вставка ссылки → предпросмотр → Добавить → поле пусто и в фокусе',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'добавление узла по ссылке в черновик не зависит от активного ядра; covered-by: live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/', { timeout: T.page, waitUntil: 'domcontentloaded' });
+    await page.locator('.main-content').first().waitFor({ state: 'visible', timeout: T.page });
+    await resetDraft(page);
+    const before = Number(
+      (await api(page, 'GET', '/api/configlayer/state')).data?.draft_changes ?? 0
+    );
 
-  await openConfig(page, '#/config/nodes');
-  const card = page.getByTestId('nodes-add');
-  await expect(card).toBeVisible({ timeout: T.action });
-  const input = page.locator('#nodes-add-input');
-  const submit = page.getByTestId('nodes-add-submit');
-  // пустое поле: предпросмотра нет, «Добавить» неактивна
-  await expect(page.getByTestId('nodes-preview')).toHaveCount(0);
-  await expect(submit).toBeDisabled();
+    await openConfig(page, '#/config/nodes');
+    const card = page.getByTestId('nodes-add');
+    await expect(card).toBeVisible({ timeout: T.action });
+    const input = page.locator('#nodes-add-input');
+    const submit = page.getByTestId('nodes-add-submit');
+    // пустое поле: предпросмотра нет, «Добавить» неактивна
+    await expect(page.getByTestId('nodes-preview')).toHaveCount(0);
+    await expect(submit).toBeDisabled();
 
-  await input.fill(uniqueLink());
-  // предпросмотр ничего не пишет в черновик: строка «Мои узлы» и активная кнопка
-  await expect(page.getByTestId('nodes-preview-my')).toBeVisible({ timeout: T.action });
-  await expect(submit).toBeEnabled();
-  const mid = Number((await api(page, 'GET', '/api/configlayer/state')).data?.draft_changes ?? 0);
-  expect(mid, 'предпросмотр не меняет черновик').toBe(before);
+    await input.fill(uniqueLink());
+    // предпросмотр ничего не пишет в черновик: строка «Мои узлы» и активная кнопка
+    await expect(page.getByTestId('nodes-preview-my')).toBeVisible({ timeout: T.action });
+    await expect(submit).toBeEnabled();
+    const mid = Number((await api(page, 'GET', '/api/configlayer/state')).data?.draft_changes ?? 0);
+    expect(mid, 'предпросмотр не меняет черновик').toBe(before);
 
-  const added = page.waitForRequest(
-    (r) => r.method() === 'POST' && r.url().endsWith('/api/configlayer/sources/add')
-  );
-  await submit.click();
-  const body = (await added).postDataJSON() as { revision?: unknown; token?: unknown };
-  expect(typeof body.revision, 'в теле add есть ревизия').toBe('number');
-  expect(typeof body.token === 'string' && body.token !== '', 'в теле add есть токен').toBe(true);
+    const added = page.waitForRequest(
+      (r) => r.method() === 'POST' && r.url().endsWith('/api/configlayer/sources/add')
+    );
+    await submit.click();
+    const body = (await added).postDataJSON() as { revision?: unknown; token?: unknown };
+    expect(typeof body.revision, 'в теле add есть ревизия').toBe('number');
+    expect(typeof body.token === 'string' && body.token !== '', 'в теле add есть токен').toBe(true);
 
-  await expect(input).toHaveValue('', { timeout: T.action });
-  await expect(input).toBeFocused();
-  await expect(page.getByTestId('nodes-preview')).toHaveCount(0);
-  await expect(page.getByTestId('nodes-add-announce')).toContainText(/\S/);
-  const after = Number((await api(page, 'GET', '/api/configlayer/state')).data?.draft_changes ?? 0);
-  expect(after, 'узел попал в черновик').toBe(before + 1);
+    await expect(input).toHaveValue('', { timeout: T.action });
+    await expect(input).toBeFocused();
+    await expect(page.getByTestId('nodes-preview')).toHaveCount(0);
+    await expect(page.getByTestId('nodes-add-announce')).toContainText(/\S/);
+    const after = Number(
+      (await api(page, 'GET', '/api/configlayer/state')).data?.draft_changes ?? 0
+    );
+    expect(after, 'узел попал в черновик').toBe(before + 1);
 
-  await guard.assertClean();
-});
+    await guard.assertClean();
+  }
+);
 
 // --- Поле «Добавить»: состояния предпросмотра, файлы, перетаскивание (план 13) ---
 
@@ -640,291 +695,389 @@ async function openAddCard(page: Page, width = 1440): Promise<void> {
   await expect(page.getByTestId('nodes-add')).toBeVisible({ timeout: T.action });
 }
 
-test('config-add: подписка с ошибкой первого запроса — строка подписки, причина из трёх частей, Добавить доступна', async ({
-  page
-}) => {
-  const guard = attachConsoleGuard(page);
-  await openAddCard(page);
-  const input = page.locator('#nodes-add-input');
-  const submit = page.getByTestId('nodes-add-submit');
-
-  await input.fill(BAD_SUB);
-  // идёт распознавание: индикатор в регионе aria-live, «Добавить» неактивна
-  const region = page.getByTestId('nodes-preview');
-  await expect(region).toHaveAttribute('aria-live', 'polite');
-  await expect(page.getByTestId('nodes-preview-loading')).toBeVisible({ timeout: T.action });
-  await expect(submit).toBeDisabled();
-
-  const row = page.getByTestId('nodes-preview-sub');
-  await expect(row).toBeVisible({ timeout: T.save });
-  await expect(page.getByTestId('nodes-preview-loading')).toHaveCount(0);
-  // ошибка подписки — заголовок, совет и свёрнутые «Подробности» с кодом
-  const err = page.getByTestId('nodes-preview-sub-error');
-  await expect(err).toBeVisible();
-  await expect(err.locator('strong')).toHaveText(/\S/);
-  const details = err.locator('details');
-  await expect(details).toHaveCount(1);
-  expect(await details.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
-  await details.locator('summary').click();
-  await expect(details.locator('li').first()).toContainText(/\S/);
-  // подписку можно добавить и при ошибке (D-18); сам адрес в строке замаскирован
-  await expect(submit).toBeEnabled();
-  await expect(row).not.toContainText(BAD_SUB);
-
-  await guard.assertClean();
-});
-
-test('config-add: смешанная вставка — подписка, «Мои узлы», нераспознанная строка с номером', async ({
-  page
-}) => {
-  const guard = attachConsoleGuard(page);
-  await openAddCard(page);
-  const input = page.locator('#nodes-add-input');
-
-  await input.fill(`${BAD_SUB}\n${uniqueLink()}\nhello world`);
-  const sub = page.getByTestId('nodes-preview-sub');
-  const my = page.getByTestId('nodes-preview-my');
-  const bad = page.getByTestId('nodes-preview-errors');
-  await expect(bad).toBeVisible({ timeout: T.save });
-  await expect(sub).toBeVisible();
-  await expect(my).toBeVisible();
-  // порядок строк: подписки, затем «Мои узлы», затем нераспознанные
-  const [ySub, yMy, yBad] = await Promise.all(
-    [sub, my, bad].map(async (l) => (await l.boundingBox())?.y ?? -1)
-  );
-  expect(ySub).toBeGreaterThan(0);
-  expect(yMy).toBeGreaterThan(ySub);
-  expect(yBad).toBeGreaterThan(yMy);
-  // у нераспознанной строки виден её номер (третья строка ввода)
-  const lineErr = page.getByTestId('nodes-preview-line-error');
-  await expect(lineErr).toHaveCount(1);
-  await expect(lineErr).toContainText('3');
-  await expect(page.getByTestId('nodes-add-submit')).toBeEnabled();
-
-  // список узлов свёрнут и раскрывается кнопкой с aria-expanded
-  const toggle = page.getByTestId('nodes-preview-my-toggle');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByTestId('nodes-preview-nodes')).toHaveCount(0);
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByTestId('nodes-preview-nodes')).toBeVisible();
-
-  await guard.assertClean();
-});
-
-test('config-add: ничего не распознано — ошибка с «Подробностями», Добавить неактивна', async ({
-  page
-}) => {
-  const guard = attachConsoleGuard(page);
-  await openAddCard(page);
-  await page.locator('#nodes-add-input').fill('hello world');
-
-  const err = page.getByTestId('nodes-preview-error');
-  await expect(err).toBeVisible({ timeout: T.action });
-  await expect(err.locator('strong')).toHaveText(/\S/);
-  await expect(page.getByTestId('nodes-add-submit')).toBeDisabled();
-  // пустой рамки нет: ни строк подписок, ни «Моих узлов»
-  await expect(page.getByTestId('nodes-preview-sub')).toHaveCount(0);
-  await expect(page.getByTestId('nodes-preview-my')).toHaveCount(0);
-  const details = err.locator('details');
-  await details.locator('summary').click();
-  await expect(details).toContainText('unrecognized');
-
-  // «Очистить» убирает ввод и предпросмотр, фокус возвращается в поле
-  await page.getByTestId('nodes-add-clear').click();
-  await expect(page.locator('#nodes-add-input')).toHaveValue('');
-  await expect(page.locator('#nodes-add-input')).toBeFocused();
-  await expect(page.getByTestId('nodes-preview')).toHaveCount(0);
-
-  await guard.assertClean();
-});
-
-test('config-add: выбор файла — предпросмотр получает файл с именем и содержимым', async ({
-  page
-}) => {
-  const guard = attachConsoleGuard(page);
-  await openAddCard(page);
-  const link = uniqueLink();
-  const sent = page.waitForRequest(isPreview);
-  await page.getByTestId('nodes-add-file').setInputFiles({
-    name: 'nodes.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from(link)
-  });
-  const body = (await sent).postDataJSON() as {
-    text: string;
-    files: { name: string; content: string }[];
-  };
-  expect(body.files).toEqual([{ name: 'nodes.txt', content: link }]);
-  await expect(page.getByTestId('nodes-preview-my')).toBeVisible({ timeout: T.action });
-  await expect(page.getByTestId('nodes-add-submit')).toBeEnabled();
-
-  // файл снимается чипом — ввод и предпросмотр исчезают
-  await page.getByTestId('nodes-add-files').getByRole('button').click();
-  await expect(page.getByTestId('nodes-add-files')).toHaveCount(0);
-  await expect(page.getByTestId('nodes-preview')).toHaveCount(0);
-
-  await guard.assertClean();
-});
-
-test('config-add: файл больше 1 МиБ отклоняется на клиенте без запроса', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await openAddCard(page);
-  let requests = 0;
-  page.on('request', (r) => {
-    if (isPreview(r)) requests++;
-  });
-  await page.getByTestId('nodes-add-file').setInputFiles({
-    name: 'big.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.alloc(1024 * 1024 + 1, 'a')
-  });
-  const err = page.getByTestId('nodes-preview-error');
-  await expect(err).toBeVisible({ timeout: T.action });
-  await err.locator('details summary').click();
-  await expect(err.locator('details')).toContainText('too_large');
-  await expect(page.getByTestId('nodes-add-submit')).toBeDisabled();
-  await expect(page.getByTestId('nodes-add-files')).toHaveCount(0);
-  expect(requests, 'запрос предпросмотра не отправлялся').toBe(0);
-
-  await guard.assertClean();
-});
-
-for (const theme of ['dark', 'light'] as const) {
-  test(`config-add: перетаскивание файла (${theme}) — рамка и фон --accent, подпись, drop отправляет файл`, async ({
-    page
-  }) => {
+test(
+  'config-add: подписка с ошибкой первого запроса — строка подписки, причина из трёх частей, Добавить доступна',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'предпросмотр подписки с ошибкой сети в черновике не зависит от активного ядра; covered-by: live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения'
+    }
+  },
+  async ({ page }) => {
     const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => {
-      localStorage.setItem('theme', th);
-    }, theme);
     await openAddCard(page);
-    const card = page.getByTestId('nodes-add');
-    const hint = page.getByTestId('nodes-add-hint');
-    const idle = (await hint.textContent()) ?? '';
+    const input = page.locator('#nodes-add-input');
+    const submit = page.getByTestId('nodes-add-submit');
 
-    const colors = () =>
-      card.evaluate((el) => {
-        const probe = document.createElement('i');
-        probe.style.color = 'var(--accent)';
-        probe.style.backgroundColor = 'var(--accent-soft)';
-        document.body.append(probe);
-        const p = getComputedStyle(probe);
-        const out = { accent: p.color, soft: p.backgroundColor };
-        probe.remove();
-        const c = getComputedStyle(el);
-        return { ...out, border: c.borderTopColor, bg: c.backgroundColor };
-      });
+    await input.fill(BAD_SUB);
+    // идёт распознавание: индикатор в регионе aria-live, «Добавить» неактивна
+    const region = page.getByTestId('nodes-preview');
+    await expect(region).toHaveAttribute('aria-live', 'polite');
+    await expect(page.getByTestId('nodes-preview-loading')).toBeVisible({ timeout: T.action });
+    await expect(submit).toBeDisabled();
 
-    const before = await colors();
-    expect(before.border, 'в покое рамка не акцентная').not.toBe(before.accent);
-
-    const link = uniqueLink();
-    const dt = await page.evaluateHandle((content) => {
-      const d = new DataTransfer();
-      d.items.add(new File([content], 'drop.conf', { type: 'text/plain' }));
-      return d;
-    }, link);
-
-    await card.dispatchEvent('dragover', { dataTransfer: dt });
-    await expect(card).toHaveClass(/add-dragging/);
-    await expect
-      .poll(async () => {
-        const c = await colors();
-        return c.border === c.accent && c.bg === c.soft;
-      })
-      .toBe(true);
-    expect(((await hint.textContent()) ?? '').trim()).not.toBe(idle.trim());
-
-    await card.dispatchEvent('dragleave', { dataTransfer: dt });
-    await expect(card).not.toHaveClass(/add-dragging/);
-    expect(((await hint.textContent()) ?? '').trim()).toBe(idle.trim());
-
-    await card.dispatchEvent('dragover', { dataTransfer: dt });
-    const sent = page.waitForRequest(isPreview);
-    await card.dispatchEvent('drop', { dataTransfer: dt });
-    const body = (await sent).postDataJSON() as { files: { name: string }[] };
-    expect(body.files.map((f) => f.name)).toEqual(['drop.conf']);
-    await expect(card).not.toHaveClass(/add-dragging/);
-    await expect(page.getByTestId('nodes-preview-my')).toBeVisible({ timeout: T.action });
+    const row = page.getByTestId('nodes-preview-sub');
+    await expect(row).toBeVisible({ timeout: T.save });
+    await expect(page.getByTestId('nodes-preview-loading')).toHaveCount(0);
+    // ошибка подписки — заголовок, совет и свёрнутые «Подробности» с кодом
+    const err = page.getByTestId('nodes-preview-sub-error');
+    await expect(err).toBeVisible();
+    await expect(err.locator('strong')).toHaveText(/\S/);
+    const details = err.locator('details');
+    await expect(details).toHaveCount(1);
+    expect(await details.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
+    await details.locator('summary').click();
+    await expect(details.locator('li').first()).toContainText(/\S/);
+    // подписку можно добавить и при ошибке (D-18); сам адрес в строке замаскирован
+    await expect(submit).toBeEnabled();
+    await expect(row).not.toContainText(BAD_SUB);
 
     await guard.assertClean();
-  });
+  }
+);
+
+test(
+  'config-add: смешанная вставка — подписка, «Мои узлы», нераспознанная строка с номером',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'смешанный ввод в форме добавления источников не зависит от активного ядра; covered-by: live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await openAddCard(page);
+    const input = page.locator('#nodes-add-input');
+
+    await input.fill(`${BAD_SUB}\n${uniqueLink()}\nhello world`);
+    const sub = page.getByTestId('nodes-preview-sub');
+    const my = page.getByTestId('nodes-preview-my');
+    const bad = page.getByTestId('nodes-preview-errors');
+    await expect(bad).toBeVisible({ timeout: T.save });
+    await expect(sub).toBeVisible();
+    await expect(my).toBeVisible();
+    // порядок строк: подписки, затем «Мои узлы», затем нераспознанные
+    const [ySub, yMy, yBad] = await Promise.all(
+      [sub, my, bad].map(async (l) => (await l.boundingBox())?.y ?? -1)
+    );
+    expect(ySub).toBeGreaterThan(0);
+    expect(yMy).toBeGreaterThan(ySub);
+    expect(yBad).toBeGreaterThan(yMy);
+    // у нераспознанной строки виден её номер (третья строка ввода)
+    const lineErr = page.getByTestId('nodes-preview-line-error');
+    await expect(lineErr).toHaveCount(1);
+    await expect(lineErr).toContainText('3');
+    await expect(page.getByTestId('nodes-add-submit')).toBeEnabled();
+
+    // список узлов свёрнут и раскрывается кнопкой с aria-expanded
+    const toggle = page.getByTestId('nodes-preview-my-toggle');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('nodes-preview-nodes')).toHaveCount(0);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('nodes-preview-nodes')).toBeVisible();
+
+    await guard.assertClean();
+  }
+);
+
+test(
+  'config-add: ничего не распознано — ошибка с «Подробностями», Добавить неактивна',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'валидация нераспознанного ввода в форме добавления не зависит от активного ядра; covered-by: live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await openAddCard(page);
+    await page.locator('#nodes-add-input').fill('hello world');
+
+    const err = page.getByTestId('nodes-preview-error');
+    await expect(err).toBeVisible({ timeout: T.action });
+    await expect(err.locator('strong')).toHaveText(/\S/);
+    await expect(page.getByTestId('nodes-add-submit')).toBeDisabled();
+    // пустой рамки нет: ни строк подписок, ни «Моих узлов»
+    await expect(page.getByTestId('nodes-preview-sub')).toHaveCount(0);
+    await expect(page.getByTestId('nodes-preview-my')).toHaveCount(0);
+    const details = err.locator('details');
+    await details.locator('summary').click();
+    await expect(details).toContainText('unrecognized');
+
+    // «Очистить» убирает ввод и предпросмотр, фокус возвращается в поле
+    await page.getByTestId('nodes-add-clear').click();
+    await expect(page.locator('#nodes-add-input')).toHaveValue('');
+    await expect(page.locator('#nodes-add-input')).toBeFocused();
+    await expect(page.getByTestId('nodes-preview')).toHaveCount(0);
+
+    await guard.assertClean();
+  }
+);
+
+test(
+  'config-add: выбор файла — предпросмотр получает файл с именем и содержимым',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'выбор файла в форме добавления источников не зависит от активного ядра; covered-by: live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await openAddCard(page);
+    const link = uniqueLink();
+    const sent = page.waitForRequest(isPreview);
+    await page.getByTestId('nodes-add-file').setInputFiles({
+      name: 'nodes.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(link)
+    });
+    const body = (await sent).postDataJSON() as {
+      text: string;
+      files: { name: string; content: string }[];
+    };
+    expect(body.files).toEqual([{ name: 'nodes.txt', content: link }]);
+    await expect(page.getByTestId('nodes-preview-my')).toBeVisible({ timeout: T.action });
+    await expect(page.getByTestId('nodes-add-submit')).toBeEnabled();
+
+    // файл снимается чипом — ввод и предпросмотр исчезают
+    await page.getByTestId('nodes-add-files').getByRole('button').click();
+    await expect(page.getByTestId('nodes-add-files')).toHaveCount(0);
+    await expect(page.getByTestId('nodes-preview')).toHaveCount(0);
+
+    await guard.assertClean();
+  }
+);
+
+test(
+  'config-add: файл больше 1 МиБ отклоняется на клиенте без запроса',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'клиентская проверка размера файла не зависит от активного ядра; covered-by: live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await openAddCard(page);
+    let requests = 0;
+    page.on('request', (r) => {
+      if (isPreview(r)) requests++;
+    });
+    await page.getByTestId('nodes-add-file').setInputFiles({
+      name: 'big.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.alloc(1024 * 1024 + 1, 'a')
+    });
+    const err = page.getByTestId('nodes-preview-error');
+    await expect(err).toBeVisible({ timeout: T.action });
+    await err.locator('details summary').click();
+    await expect(err.locator('details')).toContainText('too_large');
+    await expect(page.getByTestId('nodes-add-submit')).toBeDisabled();
+    await expect(page.getByTestId('nodes-add-files')).toHaveCount(0);
+    expect(requests, 'запрос предпросмотра не отправлялся').toBe(0);
+
+    await guard.assertClean();
+  }
+);
+
+for (const theme of ['dark', 'light'] as const) {
+  test(
+    `config-add: перетаскивание файла (${theme}) — рамка и фон --accent, подпись, drop отправляет файл`,
+    {
+      tag: ONE_CORE_TAG,
+      annotation: {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'перетаскивание файла в форму добавления источников не зависит от активного ядра; covered-by: live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения'
+      }
+    },
+    async ({ page }) => {
+      const guard = attachConsoleGuard(page);
+      await page.addInitScript((th) => {
+        localStorage.setItem('theme', th);
+      }, theme);
+      await openAddCard(page);
+      const card = page.getByTestId('nodes-add');
+      const hint = page.getByTestId('nodes-add-hint');
+      const idle = (await hint.textContent()) ?? '';
+
+      const colors = () =>
+        card.evaluate((el) => {
+          const probe = document.createElement('i');
+          probe.style.color = 'var(--accent)';
+          probe.style.backgroundColor = 'var(--accent-soft)';
+          document.body.append(probe);
+          const p = getComputedStyle(probe);
+          const out = { accent: p.color, soft: p.backgroundColor };
+          probe.remove();
+          const c = getComputedStyle(el);
+          return { ...out, border: c.borderTopColor, bg: c.backgroundColor };
+        });
+
+      const before = await colors();
+      expect(before.border, 'в покое рамка не акцентная').not.toBe(before.accent);
+
+      const link = uniqueLink();
+      const dt = await page.evaluateHandle((content) => {
+        const d = new DataTransfer();
+        d.items.add(new File([content], 'drop.conf', { type: 'text/plain' }));
+        return d;
+      }, link);
+
+      await card.dispatchEvent('dragover', { dataTransfer: dt });
+      await expect(card).toHaveClass(/add-dragging/);
+      await expect
+        .poll(async () => {
+          const c = await colors();
+          return c.border === c.accent && c.bg === c.soft;
+        })
+        .toBe(true);
+      expect(((await hint.textContent()) ?? '').trim()).not.toBe(idle.trim());
+
+      await card.dispatchEvent('dragleave', { dataTransfer: dt });
+      await expect(card).not.toHaveClass(/add-dragging/);
+      expect(((await hint.textContent()) ?? '').trim()).toBe(idle.trim());
+
+      await card.dispatchEvent('dragover', { dataTransfer: dt });
+      const sent = page.waitForRequest(isPreview);
+      await card.dispatchEvent('drop', { dataTransfer: dt });
+      const body = (await sent).postDataJSON() as { files: { name: string }[] };
+      expect(body.files.map((f) => f.name)).toEqual(['drop.conf']);
+      await expect(card).not.toHaveClass(/add-dragging/);
+      await expect(page.getByTestId('nodes-preview-my')).toBeVisible({ timeout: T.action });
+
+      await guard.assertClean();
+    }
+  );
 }
 
-test('config-add: новый ввод заменяет прошлый — показан результат последнего', async ({ page }) => {
-  // Отмена прошлого запроса (AbortController) намеренна и в сети выглядит как оборванный
-  // запрос, который сборщик консоли считает нарушением, поэтому здесь он не подключается
-  await openAddCard(page);
-  const input = page.locator('#nodes-add-input');
-  const first = page.waitForRequest(isPreview);
-  await input.fill(uniqueLink());
-  await first;
-  await input.fill('hello world');
-  await expect(page.getByTestId('nodes-preview-error')).toBeVisible({ timeout: T.action });
-  await expect(page.getByTestId('nodes-preview-my')).toHaveCount(0);
-  await expect(page.getByTestId('nodes-add-submit')).toBeDisabled();
-});
+test(
+  'config-add: новый ввод заменяет прошлый — показан результат последнего',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'замена предпросмотра при новом вводе не зависит от активного ядра; covered-by: live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения'
+    }
+  },
+  async ({ page }) => {
+    // Отмена прошлого запроса (AbortController) намеренна и в сети выглядит как оборванный
+    // запрос, который сборщик консоли считает нарушением, поэтому здесь он не подключается
+    await openAddCard(page);
+    const input = page.locator('#nodes-add-input');
+    const first = page.waitForRequest(isPreview);
+    await input.fill(uniqueLink());
+    await first;
+    await input.fill('hello world');
+    await expect(page.getByTestId('nodes-preview-error')).toBeVisible({ timeout: T.action });
+    await expect(page.getByTestId('nodes-preview-my')).toHaveCount(0);
+    await expect(page.getByTestId('nodes-add-submit')).toBeDisabled();
+  }
+);
 
-test('config-add: уже добавленный узел помечен, Добавить неактивна', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.goto('/', { timeout: T.page, waitUntil: 'domcontentloaded' });
-  await page.locator('.main-content').first().waitFor({ state: 'visible', timeout: T.page });
-  await resetDraft(page);
-  const link = await addDraftNode(page);
+test(
+  'config-add: уже добавленный узел помечен, Добавить неактивна',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'обнаружение дубля узла в черновике не зависит от активного ядра; covered-by: live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.goto('/', { timeout: T.page, waitUntil: 'domcontentloaded' });
+    await page.locator('.main-content').first().waitFor({ state: 'visible', timeout: T.page });
+    await resetDraft(page);
+    const link = await addDraftNode(page);
 
-  await openAddCard(page);
-  await page.locator('#nodes-add-input').fill(link);
-  await expect(page.getByTestId('nodes-preview-my')).toBeVisible({ timeout: T.action });
-  await page.getByTestId('nodes-preview-my-toggle').click();
-  await expect(page.getByTestId('nodes-preview-nodes').locator('.badge-neutral')).toHaveCount(1);
-  await expect(page.getByTestId('nodes-add-submit')).toBeDisabled();
+    await openAddCard(page);
+    await page.locator('#nodes-add-input').fill(link);
+    await expect(page.getByTestId('nodes-preview-my')).toBeVisible({ timeout: T.action });
+    await page.getByTestId('nodes-preview-my-toggle').click();
+    await expect(page.getByTestId('nodes-preview-nodes').locator('.badge-neutral')).toHaveCount(1);
+    await expect(page.getByTestId('nodes-add-submit')).toBeDisabled();
 
-  await guard.assertClean();
-});
+    await guard.assertClean();
+  }
+);
 
-test('config-add: на 390 px длинный ввод и все строки предпросмотра не дают горизонтальной прокрутки', async ({
-  page
-}) => {
-  const guard = attachConsoleGuard(page);
-  await openAddCard(page, 390);
-  const input = page.locator('#nodes-add-input');
-  await input.fill(`${BAD_SUB}\n${uniqueLink()}\nvless://${'a'.repeat(1500)}\nhello world`);
-  await expect(page.getByTestId('nodes-preview-errors')).toBeVisible({ timeout: T.save });
-  await expect(page.getByTestId('nodes-preview-my')).toBeVisible();
-  await page.getByTestId('nodes-preview-my-toggle').click();
-  await expect(page.getByTestId('nodes-preview-nodes')).toBeVisible();
+test(
+  'config-add: на 390 px длинный ввод и все строки предпросмотра не дают горизонтальной прокрутки',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'вёрстка формы добавления источников на 390 px не зависит от активного ядра; covered-by: live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await openAddCard(page, 390);
+    const input = page.locator('#nodes-add-input');
+    await input.fill(`${BAD_SUB}\n${uniqueLink()}\nvless://${'a'.repeat(1500)}\nhello world`);
+    await expect(page.getByTestId('nodes-preview-errors')).toBeVisible({ timeout: T.save });
+    await expect(page.getByTestId('nodes-preview-my')).toBeVisible();
+    await page.getByTestId('nodes-preview-my-toggle').click();
+    await expect(page.getByTestId('nodes-preview-nodes')).toBeVisible();
 
-  const m = await page.evaluate(() => {
-    const root = document.documentElement;
-    const card = document.querySelector('[data-testid="nodes-add"]') as HTMLElement;
-    const field = document.getElementById('nodes-add-input') as HTMLElement;
-    return {
-      page: root.scrollWidth - root.clientWidth,
-      card: card.scrollWidth - card.clientWidth,
-      fieldH: field.getBoundingClientRect().height,
-      fieldMax: parseFloat(getComputedStyle(field).maxHeight)
-    };
-  });
-  expect(m.page, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
-  expect(m.card, 'содержимое карточки шире неё').toBeLessThanOrEqual(0);
-  expect(m.fieldH, 'поле не выше восьми строк').toBeLessThanOrEqual(m.fieldMax + 1);
+    const m = await page.evaluate(() => {
+      const root = document.documentElement;
+      const card = document.querySelector('[data-testid="nodes-add"]') as HTMLElement;
+      const field = document.getElementById('nodes-add-input') as HTMLElement;
+      return {
+        page: root.scrollWidth - root.clientWidth,
+        card: card.scrollWidth - card.clientWidth,
+        fieldH: field.getBoundingClientRect().height,
+        fieldMax: parseFloat(getComputedStyle(field).maxHeight)
+      };
+    });
+    expect(m.page, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
+    expect(m.card, 'содержимое карточки шире неё').toBeLessThanOrEqual(0);
+    expect(m.fieldH, 'поле не выше восьми строк').toBeLessThanOrEqual(m.fieldMax + 1);
 
-  await guard.assertClean();
-});
+    await guard.assertClean();
+  }
+);
 
-test('config-add: пустой список источников — CTA переводит фокус в поле', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.goto('/', { timeout: T.page, waitUntil: 'domcontentloaded' });
-  await page.locator('.main-content').first().waitFor({ state: 'visible', timeout: T.page });
-  // Пустое состояние зависит от стенда: при непустом списке его нет, сценарий не применим
-  const sources = await sourcesCount(page);
-  test.skip(
-    sources > 0,
-    `на стенде есть источники (${sources}): пустого состояния нет — сценарий проверяется на стенде без источников`
-  );
-  await openAddCard(page);
-  await page.getByTestId('nodes-tab').locator('.empty-state button').click();
-  await expect(page.locator('#nodes-add-input')).toBeFocused();
-  await guard.assertClean();
-});
+test(
+  'config-add: пустой список источников — CTA переводит фокус в поле',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'пустое состояние списка источников не зависит от активного ядра; covered-by: live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.goto('/', { timeout: T.page, waitUntil: 'domcontentloaded' });
+    await page.locator('.main-content').first().waitFor({ state: 'visible', timeout: T.page });
+    // Пустое состояние зависит от стенда: при непустом списке его нет, сценарий не применим
+    const sources = await sourcesCount(page);
+    test.skip(
+      sources > 0,
+      `на стенде есть источники (${sources}): пустого состояния нет — сценарий проверяется на стенде без источников`
+    );
+    await openAddCard(page);
+    await page.getByTestId('nodes-tab').locator('.empty-state button').click();
+    await expect(page.locator('#nodes-add-input')).toBeFocused();
+    await guard.assertClean();
+  }
+);

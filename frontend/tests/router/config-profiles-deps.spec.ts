@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
+import { ONE_CORE_ANNOTATION, ONE_CORE_TAG } from './lib/known';
 import {
   addToDraft,
   installedKernels,
@@ -116,42 +117,55 @@ async function startPage(page: Page): Promise<void> {
   await resetDraft(page);
 }
 
-test('profiles-deps: удаление источника называет профиль', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  test.skip(!(await installedKernels(page)).mihomo, 'Mihomo не установлен на стенде');
+test(
+  'profiles-deps: удаление источника называет профиль',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'предупреждение о зависимом профиле в диалоге удаления источника не зависит от активного ядра; covered-by: profiles: активация и возврат'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    test.skip(!(await installedKernels(page)).mihomo, 'Mihomo не установлен на стенде');
 
-  await addToDraft(page, BAD_SUB);
-  const found = (await listSources(page)).filter((s) => s.host === 'sub.invalid');
-  expect(found.length, 'подписка из черновика одна').toBe(1);
-  const id = found[0].id;
-  const before = await installProfile(page, id);
+    await addToDraft(page, BAD_SUB);
+    const found = (await listSources(page)).filter((s) => s.host === 'sub.invalid');
+    expect(found.length, 'подписка из черновика одна').toBe(1);
+    const id = found[0].id;
+    const before = await installProfile(page, id);
 
-  try {
-    await page.goto('/#/config/nodes', { timeout: T.page, waitUntil: 'domcontentloaded' });
-    await expect(page.getByTestId('nodes-tab')).toBeVisible({ timeout: T.page });
-    const del = page.getByTestId(`nodes-delete-${id}`);
-    await expect(del).toBeVisible({ timeout: T.action });
-    await del.click();
+    try {
+      await page.goto('/#/config/nodes', { timeout: T.page, waitUntil: 'domcontentloaded' });
+      await expect(page.getByTestId('nodes-tab')).toBeVisible({ timeout: T.page });
+      const del = page.getByTestId(`nodes-delete-${id}`);
+      await expect(del).toBeVisible({ timeout: T.action });
+      await del.click();
 
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible({ timeout: T.action });
-    // кнопка подтверждения доступна, не дожидаясь ответа о профилях
-    await expect(dialog.locator('.btn-danger')).toBeEnabled();
-    const note = dialog.getByTestId('dep-profiles-note');
-    await expect(note).toBeVisible({ timeout: T.action });
-    await expect(note.locator('.mono', { hasText: PROFILE })).toHaveCount(1);
-    await expect(note).toContainText(`xcp-${id}.yaml`);
-    await expect(dialog.locator('.btn-danger')).toBeEnabled();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toBeVisible({ timeout: T.action });
+      // кнопка подтверждения доступна, не дожидаясь ответа о профилях
+      await expect(dialog.locator('.btn-danger')).toBeEnabled();
+      const note = dialog.getByTestId('dep-profiles-note');
+      await expect(note).toBeVisible({ timeout: T.action });
+      await expect(note.locator('.mono', { hasText: PROFILE })).toHaveCount(1);
+      await expect(note).toContainText(`xcp-${id}.yaml`);
+      await expect(dialog.locator('.btn-danger')).toBeEnabled();
 
-    // отмена: источник на месте, файл профиля не менялся
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
-    await expect(page.getByTestId(`nodes-source-${id}`)).toBeVisible();
-    expect(md5((await readFile(page, PROFILE_PATH)) ?? ''), 'файл профиля не менялся').toBe(before);
-  } finally {
-    await resetDraft(page);
+      // отмена: источник на месте, файл профиля не менялся
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByTestId(`nodes-source-${id}`)).toBeVisible();
+      expect(md5((await readFile(page, PROFILE_PATH)) ?? ''), 'файл профиля не менялся').toBe(
+        before
+      );
+    } finally {
+      await resetDraft(page);
+    }
+    await guard.assertClean();
   }
-  await guard.assertClean();
-});
+);
