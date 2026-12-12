@@ -1503,22 +1503,12 @@ func rtDNSXKeen(t *testing.T, args ...string) {
 	}
 }
 
-// rtDNSLegacyOn включает старое перенаправление DNS XKeen (proxy_dns=on) и
-// перезапускает запущенное ядро через API панели: XKeen строит перехват с :53 при
-// старте ядра. baseline — правила XKeen с :53; пусто — находка стенда. t.Cleanup
-// возвращает строку и снова перезапускает ядро.
-func rtDNSLegacyOn(t *testing.T, e *rtSrc) (baseline []string) {
+// rtDNSLegacyEnable включает старое перенаправление DNS XKeen (proxy_dns=on),
+// перезапускает запущенное ядро через API панели и ждёт появления правил XKeen
+// с :53. Возврат строки proxy_dns не регистрирует — за него отвечает вызывающий тест.
+func rtDNSLegacyEnable(t *testing.T, e *rtSrc) (baseline []string) {
 	t.Helper()
-	before := rtDNSProxyOn(t)
 	rtDNSXKeen(t, "-dns", "on")
-	t.Cleanup(func() {
-		if before {
-			return
-		}
-		rtDNSXKeen(t, "-dns", "off")
-		e.with(t).rtDNSServiceControl("restart")
-		rtCoresLiveWaitStatus(t)
-	})
 	e.rtDNSServiceControl("restart")
 	rtCoresLiveWaitStatus(t)
 	deadline := time.Now().Add(rtCoresLiveRulesWait)
@@ -1532,6 +1522,24 @@ func rtDNSLegacyOn(t *testing.T, e *rtSrc) (baseline []string) {
 		}
 		time.Sleep(2 * time.Second)
 	}
+}
+
+// rtDNSLegacyOn включает старое перенаправление DNS XKeen (proxy_dns=on) и
+// перезапускает запущенное ядро через API панели: XKeen строит перехват с :53 при
+// старте ядра. baseline — правила XKeen с :53; пусто — находка стенда. t.Cleanup
+// возвращает строку и снова перезапускает ядро.
+func rtDNSLegacyOn(t *testing.T, e *rtSrc) (baseline []string) {
+	t.Helper()
+	before := rtDNSProxyOn(t)
+	t.Cleanup(func() {
+		if before || !rtDNSProxyOn(t) {
+			return
+		}
+		rtDNSXKeen(t, "-dns", "off")
+		e.with(t).rtDNSServiceControl("restart")
+		rtCoresLiveWaitStatus(t)
+	})
+	return rtDNSLegacyEnable(t, e)
 }
 
 // rtDNSKillWhile — горутина сценария: раз в 10 мс вызывает match и гасит

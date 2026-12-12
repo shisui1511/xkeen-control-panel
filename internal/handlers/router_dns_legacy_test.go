@@ -69,7 +69,7 @@ func TestRouterDNSLegacyProxyDNS(t *testing.T) {
 
 	t.Run("rollback_restores", func(t *testing.T) {
 		c := e.with(t)
-		baseline := rtDNSLegacyOn(t, c)
+		baseline := rtDNSLegacyEnable(t, c)
 		c.rtDNSRequireClosedDraft()
 		overrideBefore := rtDNSOverrideOn(t)
 		c.rtDNSEnableWindow()
@@ -96,7 +96,7 @@ func TestRouterDNSLegacyProxyDNS(t *testing.T) {
 	t.Run("txn_off", func(t *testing.T) {
 		c := e.with(t)
 		if !rtDNSProxyOn(t) {
-			rtDNSLegacyOn(t, c)
+			rtDNSLegacyEnable(t, c)
 		}
 		if v := c.rtDNSView(); !rtDNSLegacyFlag(v) {
 			t.Errorf("при proxy_dns=on вид legacy.proxy_dns=false: %v", v["legacy"])
@@ -130,7 +130,7 @@ func TestRouterDNSLegacyProxyDNS(t *testing.T) {
 		t.Cleanup(func() { c.rtDNSEnsureOff() })
 		// proxy_dns включили мимо панели; перезапуск ядра делает перенаправление
 		// действующим — второй механизм на :53.
-		if baseline := rtDNSLegacyOn(t, c); len(baseline) == 0 {
+		if baseline := rtDNSLegacyEnable(t, c); len(baseline) == 0 {
 			t.Fatal("после xkeen -dns on и перезапуска ядра правил XKeen с :53 нет")
 		}
 		drift := c.rtDNSView()
