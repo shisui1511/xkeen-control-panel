@@ -277,6 +277,27 @@ const READY: Record<string, (page: Page) => Promise<void>> = {
   proxies: proxiesReady
 };
 
+const LIGHT_NARROW_TINTED_ALL = new Set(['console', 'proxies', 'traffic']);
+
+function markLightTintedKnown(route: string, wide: boolean): void {
+  // Зелёный и синий текст на подкрашенном фоне в светлой теме: контраст 3.8–4.3 из 4.5.
+  // На 1440 px connections, console и traffic проходят, остаются 390 px и proxies на Mihomo.
+  if (route === 'logs' || (!wide && LIGHT_NARROW_TINTED_ALL.has(route))) {
+    knownFailure('*', 'light-tinted-badge-text-contrast');
+  }
+  if ((!wide && route === 'connections') || (wide && route === 'proxies')) {
+    knownFailure('arm64/mihomo', 'light-tinted-badge-text-contrast');
+  }
+}
+
+function markMutedSmallLabelKnown(route: string, light: boolean, wide: boolean): void {
+  // Приглушённый текст мелких меток, счётчиков и подписей
+  if (route === 'proxies') knownFailure('arm64/mihomo', 'muted-small-label-text-contrast');
+  if (light && (route === 'logs' || (!wide && route === 'services'))) {
+    knownFailure('*', 'muted-small-label-text-contrast');
+  }
+}
+
 // Известные находки обхода (D-12): каждая размечена todo из pending и конкретной
 // комбинацией маршрута, темы, ширины и цели/ядра. Страница из обхода не исключается и
 // проверка axe не отключается: помеченный тест обязан падать, иначе XPASS (метка устарела).
@@ -290,25 +311,10 @@ function markKnown(route: string, theme: string, width: number): void {
   if (light && width === 390) {
     knownFailure('*', 'status-capsule-mobile-traffic-contrast');
   }
-
-  // Зелёный и синий текст на подкрашенном фоне в светлой теме: контраст 3.8–4.3 из 4.5
-  // На 1440 px connections, console и traffic проходят (после обновления светлой темы),
-  // остаются 390 px, где метка общая с капсулой, и proxies на Mihomo
-  if (light && !wide && route === 'connections')
-    knownFailure('arm64/mihomo', 'light-tinted-badge-text-contrast');
-  if (light && !wide && route === 'console') knownFailure('*', 'light-tinted-badge-text-contrast');
-  if (light && route === 'logs') knownFailure('*', 'light-tinted-badge-text-contrast');
-  if (light && !wide && route === 'proxies') knownFailure('*', 'light-tinted-badge-text-contrast');
-  if (light && wide && route === 'proxies')
-    knownFailure('arm64/mihomo', 'light-tinted-badge-text-contrast');
-  if (light && !wide && route === 'traffic') knownFailure('*', 'light-tinted-badge-text-contrast');
+  if (light) markLightTintedKnown(route, wide);
   // Бейдж вида выпуска в баннере обновления (dashboard, светлая тема, 1440 px) есть, пока
   // доступен более новый не-stable выпуск: метка ставится в самом тесте, когда бейдж на странице
-
-  // Приглушённый текст мелких меток, счётчиков и подписей
-  if (light && route === 'logs') knownFailure('*', 'muted-small-label-text-contrast');
-  if (route === 'proxies') knownFailure('arm64/mihomo', 'muted-small-label-text-contrast');
-  if (light && !wide && route === 'services') knownFailure('*', 'muted-small-label-text-contrast');
+  markMutedSmallLabelKnown(route, light, wide);
 }
 
 // Маршруты, чей тест читает ядро: connectionsReady ждёт сокет Mihomo только на Mihomo

@@ -23,7 +23,8 @@ import {
   isConflict,
   mihomoApiState,
   showConfirm,
-  showToast
+  showToast,
+  type MihomoApiState
 } from '../stores';
 import { t } from '../i18n';
 
@@ -198,6 +199,61 @@ export async function serviceAction(action: 'start' | 'stop' | 'restart'): Promi
   }
 }
 
+function parseSwitchResponse(kernel: KernelName, data: Partial<SwitchResult> | null): SwitchResult {
+  const outcome = typeof data?.outcome === 'string' ? data.outcome : '';
+  if (!data || !SWITCH_OUTCOMES.has(outcome)) throw new Error('Invalid switch response');
+  return {
+    outcome: outcome as SwitchOutcome,
+    old: typeof data.old === 'string' ? data.old : 'none',
+    new: kernel,
+    old_running: data.old_running === true,
+    new_running: data.new_running === true,
+    output: typeof data.output === 'string' ? data.output : '',
+    check: typeof data.check === 'string' ? data.check : ''
+  };
+}
+
+function applySwitchSuccessState(
+  outcome: SwitchOutcome,
+  kernel: KernelName,
+  releaseSwitchAway: () => void
+): void {
+  // Mihomo остановлен переключением: гейт опросов и потока трафика остаётся закрытым,
+  // а при ином исходе (old_still_running / new_not_started) перечитываем фактический статус.
+  if (outcome === 'switched' && kernel !== 'mihomo') {
+    mihomoApiState.set('down');
+    clearRestartGrace();
+    releaseSwitchAway();
+    return;
+  }
+  if (outcome !== 'switched') {
+    releaseSwitchAway();
+    clearRestartGrace();
+    void fetchCapabilities();
+    return;
+  }
+  clearRestartGrace();
+  activateRestartGrace(API_WARMUP_GRACE_MS);
+}
+
+function applySwitchFailureState(
+  err: unknown,
+  kernel: KernelName,
+  prevGrace: ReturnType<typeof snapshotRestartGrace>,
+  prevApiState: MihomoApiState
+): void {
+  if (isOpInProgress(err)) {
+    restoreRestartGrace(prevGrace);
+    if (kernel !== 'mihomo') {
+      mihomoApiState.set(prevApiState);
+      void fetchCapabilities();
+    }
+    return;
+  }
+  clearRestartGrace();
+  if (kernel !== 'mihomo') void fetchCapabilities();
+}
+
 /**
  * Переключает XKeen на ядро и запускает его. Единственный клиент switch_kernel:
  * тип исхода приходит от сервера (D-04), текстовый ответ не поддерживается.
@@ -219,53 +275,22 @@ export async function switchKernel(kernel: KernelName): Promise<SwitchResult> {
   if (kernel !== 'mihomo') {
     beginSwitchAwayFromMihomo();
     switchAwayActive = true;
+    // Уходим с Mihomo: закрываем гейт потока трафика сразу до остановки процесса,
+    // чтобы при переключении дольше окна перезапуска не получать 409 по /api/traffic/ws.
+    mihomoApiState.set('down');
   }
   activateRestartGrace(SWITCH_GRACE_MS);
-  // Уходим с Mihomo: закрываем гейт потока трафика сразу до остановки процесса,
-  // чтобы при переключении дольше окна перезапуска не получать 409 по /api/traffic/ws.
-  if (kernel !== 'mihomo') mihomoApiState.set('down');
   try {
     const data = await apiFetchJSON<Partial<SwitchResult> | null>(
       `/api/service/control?action=switch_kernel&kernel=${encodeURIComponent(kernel)}`,
       { method: 'POST' }
     );
-    const outcome = typeof data?.outcome === 'string' ? data.outcome : '';
-    if (!data || !SWITCH_OUTCOMES.has(outcome)) throw new Error('Invalid switch response');
-    // Mihomo остановлен переключением: гейт опросов и потока трафика остаётся закрытым,
-    // а при ином исходе (old_still_running / new_not_started) перечитываем фактический статус.
-    if (outcome === 'switched' && kernel !== 'mihomo') {
-      mihomoApiState.set('down');
-      clearRestartGrace();
-      releaseSwitchAway();
-    } else if (outcome !== 'switched') {
-      releaseSwitchAway();
-      clearRestartGrace();
-      void fetchCapabilities();
-    } else {
-      clearRestartGrace();
-      activateRestartGrace(API_WARMUP_GRACE_MS);
-    }
-    return {
-      outcome: outcome as SwitchOutcome,
-      old: typeof data.old === 'string' ? data.old : 'none',
-      new: kernel,
-      old_running: data.old_running === true,
-      new_running: data.new_running === true,
-      output: typeof data.output === 'string' ? data.output : '',
-      check: typeof data.check === 'string' ? data.check : ''
-    };
+    const result = parseSwitchResponse(kernel, data);
+    applySwitchSuccessState(result.outcome, kernel, releaseSwitchAway);
+    return result;
   } catch (e) {
     releaseSwitchAway();
-    if (isOpInProgress(e)) {
-      restoreRestartGrace(prevGrace);
-      if (kernel !== 'mihomo') {
-        mihomoApiState.set(prevApiState);
-        void fetchCapabilities();
-      }
-    } else {
-      clearRestartGrace();
-      if (kernel !== 'mihomo') void fetchCapabilities();
-    }
+    applySwitchFailureState(e, kernel, prevGrace, prevApiState);
     throw e;
   } finally {
     releaseSwitchAway();

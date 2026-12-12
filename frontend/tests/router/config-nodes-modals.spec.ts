@@ -1,7 +1,7 @@
 // e2e-pages: config config/nodes config/groups config/rules config/setup proxies rules connections
 // router-area: sources
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
 import { CORE_TAG, FULL_TAG, TIER_FULL_ANNOTATION } from './lib/known';
@@ -796,6 +796,142 @@ interface RefreshInfo {
   kernels?: Record<string, { status?: string; error_code?: string }>;
 }
 
+function assertStandPreviewReady(
+  previewData: Record<string, unknown> | undefined,
+  dupMsg: string,
+  emptyPrefix: string
+): void {
+  const sub = (
+    (previewData?.subscriptions ?? []) as {
+      error?: { code?: string };
+      kernels?: Record<string, PreviewKernelInfo>;
+    }[]
+  )[0];
+  const previewCodes = [
+    sub?.error?.code ?? '',
+    ...['xray', 'mihomo'].map((k) => sub?.kernels?.[k]?.error?.code ?? '')
+  ].filter(Boolean);
+  expect(previewCodes.includes('dup_subscription'), dupMsg).toBe(false);
+  const net = previewCodes.find((c) => NETWORK_CODES.includes(c));
+  test.skip(!!net, `провайдер подписки недоступен: ${net}`);
+  expect(
+    previewCodes.length === 0 &&
+      (sub?.kernels?.xray?.count ?? 0) > 0 &&
+      (sub?.kernels?.mihomo?.count ?? 0) > 0,
+    `${emptyPrefix}: ${previewCodes.join(',') || 'пустой набор'}`
+  ).toBe(true);
+}
+
+async function addStandSubscriptionToDraft(
+  page: Page,
+  token: unknown,
+  before: Set<string>
+): Promise<string> {
+  const view = await api(page, 'GET', '/api/configlayer/sources');
+  const add = await api(page, 'POST', '/api/configlayer/sources/add', {
+    revision: Number(view.data?.draft_revision ?? 0),
+    token
+  });
+  expect(add.status, 'добавление подписки стенда в черновик').toBe(200);
+  const added = (await listSources(page)).filter((s) => !before.has(s.id));
+  expect(added.length, 'новый источник один').toBe(1);
+  return added[0].id;
+}
+
+async function refreshAndExpectDualReject(page: Page, id: string): Promise<void> {
+  const rf = await api(page, 'POST', '/api/configlayer/sources/refresh', { id });
+  expect(rf.status, 'обновление подписки с чужим HWID').toBe(200);
+  const out = (rf.data ?? {}) as RefreshInfo;
+  const st = (k: string) => out.kernels?.[k]?.status ?? '';
+  const codes = ['xray', 'mihomo']
+    .map((k) => {
+      const code = out.kernels?.[k]?.error_code;
+      return `${k}=${st(k)}${code ? '/' + code : ''}`;
+    })
+    .join(' ');
+  test.skip(out.outcome === 'network', `провайдер подписки недоступен: ${codes}`);
+  test.skip(
+    (st('xray') === 'ok' && st('mihomo') === 'ok') ||
+      ['unchanged', 'pending_updated', 'applied', 'deferred'].includes(out.outcome ?? ''),
+    `провайдер принял чужой HWID ${FOREIGN_HWID}: лимит устройств не исчерпан, удалите это устройство в личном кабинете провайдера`
+  );
+  expect(
+    out.outcome === 'rejected' && st('xray') === 'rejected' && st('mihomo') === 'rejected',
+    `отказ по обоим ядрам: итог ${out.outcome} ${codes}`
+  ).toBe(true);
+}
+
+async function verifyRejectedCabinetLinks(
+  page: Page,
+  notice: Locator,
+  id: string,
+  testInfo: TestInfo
+): Promise<void> {
+  // ссылка кабинета и данные провайдера из ответа с отказом (G-145-16). Значения ссылок
+  // не печатаются: при падении матчеры атрибутов показали бы ссылку провайдера
+  const diag = await api(page, 'GET', `/api/configlayer/sources/diagnostics?id=${id}&kernel=xray`);
+  const headers = (diag.data?.headers ?? []) as { name?: string }[];
+  const hasCabinetHeader = headers.some(
+    (h) => (h.name ?? '').toLowerCase() === 'profile-web-page-url'
+  );
+  if (!hasCabinetHeader) {
+    testInfo.annotations.push({
+      type: 'info',
+      description: 'ответ с отказом без ссылки кабинета: проверки ссылок пропущены'
+    });
+    return;
+  }
+  const sv = await api(page, 'GET', '/api/configlayer/sources');
+  const meta = (
+    (sv.data?.sources ?? []) as {
+      id: string;
+      meta?: { web_url?: string; expire?: number; support_url?: string };
+    }[]
+  ).find((s) => s.id === id)?.meta;
+  expect(!!meta?.web_url, 'у источника есть ссылка кабинета после отказа').toBe(true);
+  const want = new URL(meta?.web_url ?? '').href;
+  const noticeHref = await notice.getByTestId('notice-cabinet-link').getAttribute('href');
+  expect(noticeHref === want, 'ссылка кабинета в уведомлении совпадает с метаданными').toBe(true);
+  const cabinet = page.getByTestId(`nodes-cabinet-${id}`);
+  await expect(cabinet).toBeVisible({ timeout: T.action });
+  expect(
+    (await cabinet.getAttribute('href')) === want,
+    'ссылка кабинета в карточке совпадает с метаданными'
+  ).toBe(true);
+  await expect(
+    page.getByTestId(`nodes-source-${id}`).getByTestId('source-status-cabinet').first()
+  ).toBeVisible();
+  if (meta?.expire) await expect(page.getByTestId(`nodes-expire-${id}`)).toBeVisible();
+  if (meta?.support_url) await expect(page.getByTestId(`nodes-support-${id}`)).toBeVisible();
+}
+
+async function captureRejectedNoticeMatrix(
+  page: Page,
+  notice: Locator,
+  id: string,
+  testInfo: TestInfo
+): Promise<void> {
+  // снимки для визуальной проверки: каталог отчёта вне репозитория, в отчёт не прикладываются
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((th) => localStorage.setItem('theme', th), theme);
+    await page.reload({ timeout: T.page, waitUntil: 'domcontentloaded' });
+    for (const width of [1440, 390]) {
+      await openNodes(page, width);
+      expect(
+        await page.evaluate(() => document.documentElement.getAttribute('data-theme')),
+        'тема применена'
+      ).toBe(theme);
+      await expect(notice).toHaveCount(1, { timeout: T.action });
+      await page
+        .getByTestId('config-notices')
+        .screenshot({ path: testInfo.outputPath(`notices-${theme}-${width}.png`) });
+      await page
+        .getByTestId(`nodes-source-${id}`)
+        .screenshot({ path: testInfo.outputPath(`card-${theme}-${width}.png`) });
+    }
+  }
+}
+
 test(
   'notices: отказ провайдера по обоим ядрам — одно уведомление со ссылкой кабинета, закрытие снимает оба',
   { tag: CORE_TAG },
@@ -826,40 +962,15 @@ test(
       files: []
     });
     expect(preview.status, 'предпросмотр подписки стенда').toBe(200);
-    const sub = (
-      (preview.data?.subscriptions ?? []) as {
-        error?: { code?: string };
-        kernels?: Record<string, PreviewKernelInfo>;
-      }[]
-    )[0];
-    const previewCodes = [
-      sub?.error?.code ?? '',
-      ...['xray', 'mihomo'].map((k) => sub?.kernels?.[k]?.error?.code ?? '')
-    ].filter(Boolean);
-    expect(
-      previewCodes.includes('dup_subscription'),
-      'подписка стенда уже есть в новом слое: стенд не в исходном состоянии'
-    ).toBe(false);
-    const net = previewCodes.find((c) => NETWORK_CODES.includes(c));
-    test.skip(!!net, `провайдер подписки недоступен: ${net}`);
-    expect(
-      previewCodes.length === 0 &&
-        (sub?.kernels?.xray?.count ?? 0) > 0 &&
-        (sub?.kernels?.mihomo?.count ?? 0) > 0,
-      `подписка стенда не отдаёт узлов с HWID панели: ${previewCodes.join(',') || 'пустой набор'}`
-    ).toBe(true);
+    assertStandPreviewReady(
+      preview.data as Record<string, unknown> | undefined,
+      'подписка стенда уже есть в новом слое: стенд не в исходном состоянии',
+      'подписка стенда не отдаёт узлов с HWID панели'
+    );
 
     let id = '';
     try {
-      const view = await api(page, 'GET', '/api/configlayer/sources');
-      const add = await api(page, 'POST', '/api/configlayer/sources/add', {
-        revision: Number(view.data?.draft_revision ?? 0),
-        token: preview.data?.token
-      });
-      expect(add.status, 'добавление подписки стенда в черновик').toBe(200);
-      const added = (await listSources(page)).filter((s) => !before.has(s.id));
-      expect(added.length, 'новый источник один').toBe(1);
-      id = added[0].id;
+      id = await addStandSubscriptionToDraft(page, preview.data?.token, before);
 
       const rev = await api(page, 'GET', '/api/configlayer/sources');
       const upd = await api(page, 'POST', '/api/configlayer/sources/update', {
@@ -871,26 +982,7 @@ test(
       // смена HWID в черновике снимает ожидающий снимок: «Применить» не пишет узлов в ядра
       await applyAndWait(page);
 
-      const rf = await api(page, 'POST', '/api/configlayer/sources/refresh', { id });
-      expect(rf.status, 'обновление подписки с чужим HWID').toBe(200);
-      const out = (rf.data ?? {}) as RefreshInfo;
-      const st = (k: string) => out.kernels?.[k]?.status ?? '';
-      const codes = ['xray', 'mihomo']
-        .map((k) => {
-          const code = out.kernels?.[k]?.error_code;
-          return `${k}=${st(k)}${code ? '/' + code : ''}`;
-        })
-        .join(' ');
-      test.skip(out.outcome === 'network', `провайдер подписки недоступен: ${codes}`);
-      test.skip(
-        (st('xray') === 'ok' && st('mihomo') === 'ok') ||
-          ['unchanged', 'pending_updated', 'applied', 'deferred'].includes(out.outcome ?? ''),
-        `провайдер принял чужой HWID ${FOREIGN_HWID}: лимит устройств не исчерпан, удалите это устройство в личном кабинете провайдера`
-      );
-      expect(
-        out.outcome === 'rejected' && st('xray') === 'rejected' && st('mihomo') === 'rejected',
-        `отказ по обоим ядрам: итог ${out.outcome} ${codes}`
-      ).toBe(true);
+      await refreshAndExpectDualReject(page, id);
 
       // сервер ведёт два уведомления
       await expect
@@ -904,68 +996,8 @@ test(
       const notice = page.locator(`[data-notice^="source_rejected:${id}:"]`);
       await expect(notice).toHaveCount(1, { timeout: T.action });
 
-      // ссылка кабинета и данные провайдера из ответа с отказом (G-145-16). Значения ссылок
-      // не печатаются: при падении матчеры атрибутов показали бы ссылку провайдера
-      const diag = await api(
-        page,
-        'GET',
-        `/api/configlayer/sources/diagnostics?id=${id}&kernel=xray`
-      );
-      const headers = (diag.data?.headers ?? []) as { name?: string }[];
-      const hasCabinetHeader = headers.some(
-        (h) => (h.name ?? '').toLowerCase() === 'profile-web-page-url'
-      );
-      if (hasCabinetHeader) {
-        const sv = await api(page, 'GET', '/api/configlayer/sources');
-        const meta = (
-          (sv.data?.sources ?? []) as {
-            id: string;
-            meta?: { web_url?: string; expire?: number; support_url?: string };
-          }[]
-        ).find((s) => s.id === id)?.meta;
-        expect(!!meta?.web_url, 'у источника есть ссылка кабинета после отказа').toBe(true);
-        const want = new URL(meta?.web_url ?? '').href;
-        const noticeHref = await notice.getByTestId('notice-cabinet-link').getAttribute('href');
-        expect(noticeHref === want, 'ссылка кабинета в уведомлении совпадает с метаданными').toBe(
-          true
-        );
-        const cabinet = page.getByTestId(`nodes-cabinet-${id}`);
-        await expect(cabinet).toBeVisible({ timeout: T.action });
-        expect(
-          (await cabinet.getAttribute('href')) === want,
-          'ссылка кабинета в карточке совпадает с метаданными'
-        ).toBe(true);
-        await expect(
-          page.getByTestId(`nodes-source-${id}`).getByTestId('source-status-cabinet').first()
-        ).toBeVisible();
-        if (meta?.expire) await expect(page.getByTestId(`nodes-expire-${id}`)).toBeVisible();
-        if (meta?.support_url) await expect(page.getByTestId(`nodes-support-${id}`)).toBeVisible();
-      } else {
-        testInfo.annotations.push({
-          type: 'info',
-          description: 'ответ с отказом без ссылки кабинета: проверки ссылок пропущены'
-        });
-      }
-
-      // снимки для визуальной проверки: каталог отчёта вне репозитория, в отчёт не прикладываются
-      for (const theme of ['light', 'dark']) {
-        await page.evaluate((th) => localStorage.setItem('theme', th), theme);
-        await page.reload({ timeout: T.page, waitUntil: 'domcontentloaded' });
-        for (const width of [1440, 390]) {
-          await openNodes(page, width);
-          expect(
-            await page.evaluate(() => document.documentElement.getAttribute('data-theme')),
-            'тема применена'
-          ).toBe(theme);
-          await expect(notice).toHaveCount(1, { timeout: T.action });
-          await page
-            .getByTestId('config-notices')
-            .screenshot({ path: testInfo.outputPath(`notices-${theme}-${width}.png`) });
-          await page
-            .getByTestId(`nodes-source-${id}`)
-            .screenshot({ path: testInfo.outputPath(`card-${theme}-${width}.png`) });
-        }
-      }
+      await verifyRejectedCabinetLinks(page, notice, id, testInfo);
+      await captureRejectedNoticeMatrix(page, notice, id, testInfo);
 
       // закрытие снимает на сервере оба уведомления и не возвращает их после перезагрузки
       await openNodes(page);
@@ -1185,6 +1217,386 @@ for (const theme of ['dark', 'light'] as const) {
   });
 }
 
+interface RoutingRuleBrief {
+  id: string;
+  target?: { kind?: string; id?: string };
+  conds?: { type?: string; values?: string[] }[];
+}
+
+interface RoutingGroupBrief {
+  id: string;
+  name: string;
+  sources?: { ids?: string[] };
+}
+
+function extractSubHostname(subUrl: string): string {
+  try {
+    return new URL(subUrl).hostname;
+  } catch {
+    return '';
+  }
+}
+
+function collectReferencedSources(groups: RoutingGroupBrief[]): Set<string> {
+  const referenced = new Set<string>();
+  for (const g of groups) {
+    for (const sid of g.sources?.ids ?? []) {
+      if (sid) referenced.add(sid);
+    }
+  }
+  return referenced;
+}
+
+async function collectOrphanLiveAudit(page: Page, subUrl: string) {
+  const rView = await api(page, 'GET', '/api/configlayer/routing');
+  expect(rView.status, 'GET /api/configlayer/routing').toBe(200);
+  const rRules = (rView.data?.rules ?? []) as RoutingRuleBrief[];
+  const rGroups = (rView.data?.groups ?? []) as RoutingGroupBrief[];
+  const orphanGroups = rGroups.filter((g) => g.name === 'RT Живой аудит');
+  const orphanGroupIds = new Set(orphanGroups.map((g) => g.id));
+  const orphanRules = rRules.filter(
+    (r) =>
+      (r.target?.kind === 'group' && orphanGroupIds.has(r.target.id ?? '')) ||
+      (r.conds ?? []).some((c) => (c.values ?? []).includes('audit.example.invalid'))
+  );
+  const orphanRuleIds = new Set(orphanRules.map((r) => r.id));
+  const remainingGroups = rGroups.filter((g) => !orphanGroupIds.has(g.id));
+  const remainingRules = rRules.filter((r) => !orphanRuleIds.has(r.id));
+  const referencedSourceIds = collectReferencedSources(remainingGroups);
+  const orphanSourceIds = new Set<string>(
+    [...collectReferencedSources(orphanGroups)].filter(
+      (sid) => sid !== 'my' && !referencedSourceIds.has(sid)
+    )
+  );
+  const subHost = extractSubHostname(subUrl);
+  if (subHost) {
+    for (const s of await listSources(page)) {
+      const isOrphanSub =
+        s.kind === 'subscription' &&
+        s.id !== 'my' &&
+        s.host === subHost &&
+        !referencedSourceIds.has(s.id);
+      if (isOrphanSub) orphanSourceIds.add(s.id);
+    }
+  }
+  return {
+    orphanGroups,
+    orphanRules,
+    orphanSourceIds,
+    shouldRelease:
+      (orphanGroups.length > 0 || orphanRules.length > 0) &&
+      remainingGroups.length === 0 &&
+      remainingRules.length === 0
+  };
+}
+
+async function deleteLiveAuditEntities(
+  page: Page,
+  opts: { ruleIds: string[]; groupIds: string[]; sourceIds: Iterable<string>; release: boolean },
+  prefix: string
+): Promise<void> {
+  for (const id of opts.ruleIds) {
+    const del = await api(page, 'POST', '/api/configlayer/routing/rules/delete', {
+      revision: (await routingInfo(page)).revision,
+      id
+    });
+    expect([200, 404], `${prefix}: удаление правила live-audit`).toContain(del.status);
+  }
+  for (const id of opts.groupIds) {
+    const del = await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
+      revision: (await routingInfo(page)).revision,
+      id,
+      cascade: { mode: '' }
+    });
+    expect([200, 404], `${prefix}: удаление группы live-audit`).toContain(del.status);
+  }
+  if (opts.release) {
+    const info = await routingInfo(page);
+    if (info.desired) {
+      const rel = await api(page, 'POST', '/api/configlayer/routing/release', {
+        revision: info.revision
+      });
+      expect(rel.status, `${prefix}: возврат маршрутизации`).toBe(200);
+    }
+  }
+  for (const id of opts.sourceIds) {
+    const sView = await api(page, 'GET', '/api/configlayer/sources');
+    expect(sView.status, `${prefix}: GET /api/configlayer/sources`).toBe(200);
+    const del = await api(page, 'POST', '/api/configlayer/sources/delete', {
+      revision: Number(sView.data?.draft_revision ?? 0),
+      id
+    });
+    expect([200, 404], `${prefix}: удаление источника live-audit`).toContain(del.status);
+  }
+}
+
+async function sweepOrphanLiveAudit(page: Page, subUrl: string): Promise<void> {
+  // Идемпотентная зачистка сирот прерванного прогона (правило/группа/источник живого аудита)
+  await waitApplyIdle(page, 'перед стартом живого аудита');
+  await resetDraft(page);
+  const { orphanGroups, orphanRules, orphanSourceIds, shouldRelease } =
+    await collectOrphanLiveAudit(page, subUrl);
+  if (orphanGroups.length === 0 && orphanRules.length === 0 && orphanSourceIds.size === 0) return;
+  await deleteLiveAuditEntities(
+    page,
+    {
+      ruleIds: orphanRules.map((r) => r.id),
+      groupIds: orphanGroups.map((g) => g.id),
+      sourceIds: orphanSourceIds,
+      release: shouldRelease
+    },
+    'зачистка сирот'
+  );
+  if ((await draftChanges(page)) > 0) await applyAndWait(page);
+  await waitApplyIdle(page, 'после зачистки сирот живого аудита');
+  await resetDraft(page);
+}
+
+async function createLiveAuditGroupAndRule(
+  page: Page,
+  subId: string
+): Promise<{ groupId: string; ruleId: string }> {
+  const savedGroup = await api(page, 'POST', '/api/configlayer/routing/groups/save', {
+    revision: (await routingInfo(page)).revision,
+    group: {
+      id: '',
+      name: 'RT Живой аудит',
+      mode: 'manual',
+      sources: { all: false, ids: [subId] },
+      include: [],
+      exclude: [],
+      regex: false,
+      picks: [],
+      members: [],
+      reserve: ''
+    }
+  });
+  expect(savedGroup.status, 'сохранение группы живого аудита').toBe(200);
+  const groupId = String((savedGroup.data?.group as { id?: string } | undefined)?.id ?? '');
+  expect(groupId, 'идентификатор созданной группы').not.toBe('');
+
+  const savedRule = await api(page, 'POST', '/api/configlayer/routing/rules/save', {
+    revision: (await routingInfo(page)).revision,
+    rule: {
+      id: '',
+      enabled: true,
+      origin: '',
+      conds: [{ type: 'domain', values: ['audit.example.invalid'], lists: [] }],
+      target: { kind: 'group', id: groupId },
+      raw: null
+    }
+  });
+  expect(savedRule.status, 'сохранение правила живого аудита').toBe(200);
+  const ruleId = String((savedRule.data?.rule as { id?: string } | undefined)?.id ?? '');
+  expect(ruleId, 'идентификатор созданного правила').not.toBe('');
+  return { groupId, ruleId };
+}
+
+async function verifyLiveAuditDraftTabs(
+  page: Page,
+  groupId: string,
+  ruleId: string
+): Promise<void> {
+  await page.goto('/#/config/groups', { timeout: T.page, waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('config-page')).toBeVisible({ timeout: T.page });
+  const groupsTab = page.getByTestId('groups-tab');
+  await expect(groupsTab).toBeVisible({ timeout: T.action });
+  await expect(groupsTab.locator('.skeleton')).toHaveCount(0, { timeout: T.action });
+  await expect(page.getByTestId(`group-card-${groupId}`)).toBeVisible({ timeout: T.action });
+
+  await page.goto('/#/config/rules', { timeout: T.page, waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('config-page')).toBeVisible({ timeout: T.page });
+  const rulesTab = page.getByTestId('rules-tab');
+  await expect(rulesTab).toBeVisible({ timeout: T.action });
+  await expect(rulesTab.locator('.skeleton')).toHaveCount(0, { timeout: T.action });
+  await expect(page.getByTestId(`rule-row-${ruleId}`)).toBeVisible({ timeout: T.action });
+}
+
+async function applyLiveAuditAndWaitCore(
+  page: Page,
+  core: string,
+  wasManaged: boolean
+): Promise<void> {
+  if (!wasManaged) {
+    await takeAndApply(page);
+  } else {
+    await applyAndWait(page);
+    await rebuildReleased(page);
+  }
+  await expect
+    .poll(
+      async () => {
+        const st = await api(page, 'GET', '/api/service/status');
+        if (st.status !== 200) return false;
+        const running = Array.isArray(st.data?.running_kernels)
+          ? (st.data?.running_kernels as unknown[]).map(String)
+          : [];
+        return running.includes(core) && st.data?.kernel_conflict === false;
+      },
+      {
+        message: `активное ядро ${core} запущено без конфликта`,
+        timeout: T.save,
+        intervals: [1000]
+      }
+    )
+    .toBe(true);
+}
+
+async function selectLiveAuditProxyNode(page: Page, groupId: string): Promise<void> {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/#/proxies', { timeout: T.page, waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('proxies-layer-page')).toBeVisible({ timeout: T.page });
+  const groupCard = page.getByTestId(`proxy-group-${groupId}`);
+  await expect(groupCard, `proxy-group-${groupId}`).toBeVisible({ timeout: T.page });
+  const cardToggle = groupCard.locator('.pc-toggle').first();
+  if ((await cardToggle.getAttribute('aria-expanded')) !== 'true') {
+    await groupCard.locator('.pc-name').first().click();
+  }
+  await expect(cardToggle).toHaveAttribute('aria-expanded', 'true', { timeout: T.action });
+
+  const tileBase = `[data-testid^="proxy-node-${groupId}-"]:not(.disabled):not([aria-disabled="true"])`;
+  const clickableTiles = groupCard.locator(tileBase);
+  await expect
+    .poll(async () => clickableTiles.count(), {
+      message: 'поддерживаемые кликабельные плитки узлов в созданной группе',
+      timeout: T.save,
+      intervals: [500]
+    })
+    .toBeGreaterThanOrEqual(1);
+
+  const candidate =
+    (await clickableTiles.count()) >= 2
+      ? groupCard.locator(`${tileBase}:not([aria-pressed="true"])`).first()
+      : clickableTiles.first();
+  await expect(candidate).toBeVisible({ timeout: T.action });
+  const targetTestId = await candidate.getAttribute('data-testid');
+  expect(targetTestId, 'testId выбранной плитки узла').toBeTruthy();
+  const targetTile = groupCard.getByTestId(targetTestId!);
+  if ((await targetTile.getAttribute('aria-pressed')) !== 'true') {
+    await targetTile.click();
+    await expect(targetTile, 'переключение плитки узла').toHaveAttribute('aria-pressed', 'true', {
+      timeout: T.save
+    });
+    await expect(page.locator('.toast--error')).toHaveCount(0);
+  } else {
+    await expect(targetTile).toHaveAttribute('aria-pressed', 'true');
+  }
+  expect(await draftChanges(page), 'выбор узла не создаёт изменений черновика').toBe(0);
+}
+
+async function verifyLiveAuditXrayIp(page: Page): Promise<void> {
+  const ipRes = await page.request.get('/api/network/ip');
+  expect(ipRes.status(), 'GET /api/network/ip').toBe(200);
+  const ipBody = (await ipRes.json()) as { success?: boolean };
+  expect(ipBody.success, 'GET /api/network/ip success').toBe(true);
+
+  await page.goto('/#/config/setup', { timeout: T.page, waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('config-setup')).toBeVisible({ timeout: T.page });
+  const step7Toggle = page.getByTestId('setup-step-7-toggle');
+  await expect(step7Toggle).toBeVisible({ timeout: T.action });
+  if ((await step7Toggle.getAttribute('aria-expanded')) !== 'true') {
+    await step7Toggle.click();
+  }
+  await expect(step7Toggle).toHaveAttribute('aria-expanded', 'true', { timeout: T.action });
+
+  const ipResult = page.getByTestId('setup-ip-result');
+  const ipSettled = /^(proxied|direct_ok|direct_warn|failed)$/;
+  await expect(ipResult, 'setup-ip-result завершён').toHaveAttribute('data-state', ipSettled, {
+    timeout: T.save
+  });
+  const ipCheckBtn = page.getByTestId('setup-ip-check');
+  if ((await ipCheckBtn.isVisible()) && (await ipCheckBtn.isEnabled())) {
+    const recheckRes = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === '/api/network/ip',
+      { timeout: T.save }
+    );
+    await ipCheckBtn.click();
+    await recheckRes;
+    await expect(ipCheckBtn).toBeEnabled({ timeout: T.save });
+    await expect(ipResult, 'setup-ip-result после повторной проверки').toHaveAttribute(
+      'data-state',
+      ipSettled,
+      { timeout: T.save }
+    );
+  }
+}
+
+async function verifyLiveAuditMihomoPages(
+  page: Page,
+  groupId: string,
+  setTracking: (enabled: boolean) => void,
+  unexpected409: string[]
+): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const cap = await api(page, 'GET', '/api/capabilities');
+        if (cap.status !== 200) return false;
+        const mihomo = (cap.data?.mihomo ?? {}) as {
+          api_reachable?: boolean;
+          no_socket?: boolean;
+        };
+        return mihomo.api_reachable === true && mihomo.no_socket !== true;
+      },
+      {
+        message: 'capabilities: Mihomo API доступен и сокет активен',
+        timeout: T.save,
+        intervals: [1000]
+      }
+    )
+    .toBe(true);
+
+  setTracking(true);
+
+  await page.goto('/#/proxies', { timeout: T.page, waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('proxies-layer-page')).toBeVisible({ timeout: T.page });
+  await expect(page.getByTestId(`proxy-group-${groupId}`)).toBeVisible({ timeout: T.page });
+  await expect(page.getByTestId('mihomo-no-socket')).toHaveCount(0);
+
+  await page.goto('/#/rules', { timeout: T.page, waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('tab-diagnostic')).toBeVisible({ timeout: T.page });
+  await expect(page.getByTestId('tab-diagnostic')).toBeEnabled({ timeout: T.action });
+  await expect(page.getByTestId('tab-all_rules')).toBeEnabled({ timeout: T.action });
+  await expect(page.getByTestId('rules-offline-badge')).toHaveCount(0);
+
+  await page.goto('/#/connections', { timeout: T.page, waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.main-content .status-indicator.connected').first()).toBeVisible({
+    timeout: T.page
+  });
+  await expect(page.getByTestId('mihomo-no-socket')).toHaveCount(0);
+
+  setTracking(false);
+  expect(unexpected409, 'отсутствуют ответы HTTP 409 при обходе страниц рантайма Mihomo').toEqual(
+    []
+  );
+}
+
+async function cleanupLiveAuditStand(
+  page: Page,
+  ctx: { applied: boolean; ruleIds: string[]; stand: RoutingStand; subId: string }
+): Promise<void> {
+  if (!ctx.applied) {
+    await resetDraft(page);
+    return;
+  }
+  // Выбор узла на #/proxies запускает фоновый RunLive trigger=select (материализация
+  // xcp-groups для неактивного ядра): ждём его завершения до POST /api/configlayer/apply.
+  await waitApplyIdle(page, 'до уборки живого аудита');
+  await deleteLiveAuditEntities(
+    page,
+    {
+      ruleIds: ctx.ruleIds,
+      groupIds: ctx.stand.groupIds,
+      sourceIds: ctx.subId ? [ctx.subId] : [],
+      release: !ctx.stand.wasManaged
+    },
+    'уборка'
+  );
+  if ((await draftChanges(page)) > 0) await applyAndWait(page);
+  await waitApplyIdle(page, 'после уборки живого аудита');
+  await resetDraft(page);
+}
+
 test(
   'live-audit: реальная подписка -> группа -> правила -> Применить -> Прокси/Правила/Подключения',
   {
@@ -1225,107 +1637,7 @@ test(
     page.on('response', onResponse);
 
     await startPage(page);
-
-    // Идемпотентная зачистка сирот прерванного прогона (правило/группа/источник живого аудита)
-    await waitApplyIdle(page, 'перед стартом живого аудита');
-    await resetDraft(page);
-    {
-      const rView = await api(page, 'GET', '/api/configlayer/routing');
-      expect(rView.status, 'GET /api/configlayer/routing').toBe(200);
-      const rRules = (rView.data?.rules ?? []) as {
-        id: string;
-        target?: { kind?: string; id?: string };
-        conds?: { type?: string; values?: string[] }[];
-      }[];
-      const rGroups = (rView.data?.groups ?? []) as {
-        id: string;
-        name: string;
-        sources?: { ids?: string[] };
-      }[];
-      const orphanGroups = rGroups.filter((g) => g.name === 'RT Живой аудит');
-      const orphanGroupIds = new Set(orphanGroups.map((g) => g.id));
-      const orphanRules = rRules.filter(
-        (r) =>
-          (r.target?.kind === 'group' && orphanGroupIds.has(r.target.id ?? '')) ||
-          (r.conds ?? []).some((c) => (c.values ?? []).includes('audit.example.invalid'))
-      );
-      const orphanRuleIds = new Set(orphanRules.map((r) => r.id));
-      const remainingGroups = rGroups.filter((g) => !orphanGroupIds.has(g.id));
-      const remainingRules = rRules.filter((r) => !orphanRuleIds.has(r.id));
-      const referencedSourceIds = new Set<string>();
-      for (const g of remainingGroups) {
-        for (const sid of g.sources?.ids ?? []) {
-          if (sid) referencedSourceIds.add(sid);
-        }
-      }
-      const orphanSourceIds = new Set<string>();
-      for (const g of orphanGroups) {
-        for (const sid of g.sources?.ids ?? []) {
-          if (sid && sid !== 'my' && !referencedSourceIds.has(sid)) orphanSourceIds.add(sid);
-        }
-      }
-      let subHost = '';
-      try {
-        subHost = new URL(subUrl).hostname;
-      } catch {
-        // Некорректный URL провалится на основном шаге предпросмотра.
-      }
-      if (subHost) {
-        const existingSources = await listSources(page);
-        for (const s of existingSources) {
-          if (
-            s.kind === 'subscription' &&
-            s.id !== 'my' &&
-            s.host === subHost &&
-            !referencedSourceIds.has(s.id)
-          ) {
-            orphanSourceIds.add(s.id);
-          }
-        }
-      }
-      if (orphanGroups.length > 0 || orphanRules.length > 0 || orphanSourceIds.size > 0) {
-        for (const r of orphanRules) {
-          const del = await api(page, 'POST', '/api/configlayer/routing/rules/delete', {
-            revision: (await routingInfo(page)).revision,
-            id: r.id
-          });
-          expect([200, 404], 'зачистка сирот: удаление правила live-audit').toContain(del.status);
-        }
-        for (const g of orphanGroups) {
-          const del = await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
-            revision: (await routingInfo(page)).revision,
-            id: g.id,
-            cascade: { mode: '' }
-          });
-          expect([200, 404], 'зачистка сирот: удаление группы live-audit').toContain(del.status);
-        }
-        for (const sid of orphanSourceIds) {
-          const sView = await api(page, 'GET', '/api/configlayer/sources');
-          expect(sView.status, 'зачистка сирот: GET /api/configlayer/sources').toBe(200);
-          const del = await api(page, 'POST', '/api/configlayer/sources/delete', {
-            revision: Number(sView.data?.draft_revision ?? 0),
-            id: sid
-          });
-          expect([200, 404], 'зачистка сирот: удаление источника live-audit').toContain(del.status);
-        }
-        if (
-          (orphanGroups.length > 0 || orphanRules.length > 0) &&
-          remainingGroups.length === 0 &&
-          remainingRules.length === 0
-        ) {
-          const info = await routingInfo(page);
-          if (info.desired) {
-            const rel = await api(page, 'POST', '/api/configlayer/routing/release', {
-              revision: info.revision
-            });
-            expect(rel.status, 'зачистка сирот: возврат маршрутизации').toBe(200);
-          }
-        }
-        if ((await draftChanges(page)) > 0) await applyAndWait(page);
-        await waitApplyIdle(page, 'после зачистки сирот живого аудита');
-        await resetDraft(page);
-      }
-    }
+    await sweepOrphanLiveAudit(page, subUrl);
 
     const beforeSources = new Set((await listSources(page)).map((s) => s.id));
     const stand: RoutingStand = {
@@ -1344,308 +1656,46 @@ test(
         files: []
       });
       expect(preview.status, 'предпросмотр подписки стенда').toBe(200);
-      const sub = (
-        (preview.data?.subscriptions ?? []) as {
-          error?: { code?: string };
-          kernels?: Record<string, PreviewKernelInfo>;
-        }[]
-      )[0];
-      const previewCodes = [
-        sub?.error?.code ?? '',
-        ...['xray', 'mihomo'].map((k) => sub?.kernels?.[k]?.error?.code ?? '')
-      ].filter(Boolean);
-      expect(
-        previewCodes.includes('dup_subscription'),
-        'подписка стенда уже есть в слое: стенд не в исходном состоянии'
-      ).toBe(false);
-      const net = previewCodes.find((c) => NETWORK_CODES.includes(c));
-      test.skip(!!net, `провайдер подписки недоступен: ${net}`);
-      expect(
-        previewCodes.length === 0 &&
-          (sub?.kernels?.xray?.count ?? 0) > 0 &&
-          (sub?.kernels?.mihomo?.count ?? 0) > 0,
-        `подписка стенда не отдаёт узлов для обоих ядер: ${previewCodes.join(',') || 'пустой набор'}`
-      ).toBe(true);
-
-      const view = await api(page, 'GET', '/api/configlayer/sources');
-      const add = await api(page, 'POST', '/api/configlayer/sources/add', {
-        revision: Number(view.data?.draft_revision ?? 0),
-        token: preview.data?.token
-      });
-      expect(add.status, 'добавление подписки стенда в черновик').toBe(200);
-      const added = (await listSources(page)).filter((s) => !beforeSources.has(s.id));
-      expect(added.length, 'новый источник один').toBe(1);
-      subId = added[0].id;
+      assertStandPreviewReady(
+        preview.data as Record<string, unknown> | undefined,
+        'подписка стенда уже есть в слое: стенд не в исходном состоянии',
+        'подписка стенда не отдаёт узлов для обоих ядер'
+      );
+      subId = await addStandSubscriptionToDraft(page, preview.data?.token, beforeSources);
 
       await openNodes(page);
       await expect(page.getByTestId(`nodes-source-${subId}`)).toBeVisible({ timeout: T.action });
 
       // b) Ручная группа и правило маршрутизации на неё
-      const savedGroup = await api(page, 'POST', '/api/configlayer/routing/groups/save', {
-        revision: (await routingInfo(page)).revision,
-        group: {
-          id: '',
-          name: 'RT Живой аудит',
-          mode: 'manual',
-          sources: { all: false, ids: [subId] },
-          include: [],
-          exclude: [],
-          regex: false,
-          picks: [],
-          members: [],
-          reserve: ''
-        }
-      });
-      expect(savedGroup.status, 'сохранение группы живого аудита').toBe(200);
-      const groupId = String((savedGroup.data?.group as { id?: string } | undefined)?.id ?? '');
-      expect(groupId, 'идентификатор созданной группы').not.toBe('');
+      const { groupId, ruleId } = await createLiveAuditGroupAndRule(page, subId);
       stand.groupIds.push(groupId);
-
-      const savedRule = await api(page, 'POST', '/api/configlayer/routing/rules/save', {
-        revision: (await routingInfo(page)).revision,
-        rule: {
-          id: '',
-          enabled: true,
-          origin: '',
-          conds: [{ type: 'domain', values: ['audit.example.invalid'], lists: [] }],
-          target: { kind: 'group', id: groupId },
-          raw: null
-        }
-      });
-      expect(savedRule.status, 'сохранение правила живого аудита').toBe(200);
-      const ruleId = String((savedRule.data?.rule as { id?: string } | undefined)?.id ?? '');
-      expect(ruleId, 'идентификатор созданного правила').not.toBe('');
       ruleIds.push(ruleId);
-
-      await page.goto('/#/config/groups', { timeout: T.page, waitUntil: 'domcontentloaded' });
-      await expect(page.getByTestId('config-page')).toBeVisible({ timeout: T.page });
-      const groupsTab = page.getByTestId('groups-tab');
-      await expect(groupsTab).toBeVisible({ timeout: T.action });
-      await expect(groupsTab.locator('.skeleton')).toHaveCount(0, { timeout: T.action });
-      await expect(page.getByTestId(`group-card-${groupId}`)).toBeVisible({ timeout: T.action });
-
-      await page.goto('/#/config/rules', { timeout: T.page, waitUntil: 'domcontentloaded' });
-      await expect(page.getByTestId('config-page')).toBeVisible({ timeout: T.page });
-      const rulesTab = page.getByTestId('rules-tab');
-      await expect(rulesTab).toBeVisible({ timeout: T.action });
-      await expect(rulesTab.locator('.skeleton')).toHaveCount(0, { timeout: T.action });
-      await expect(page.getByTestId(`rule-row-${ruleId}`)).toBeVisible({ timeout: T.action });
+      await verifyLiveAuditDraftTabs(page, groupId, ruleId);
 
       // c) Применение и проверка активного ядра без конфликта
       applied = true;
-      if (!stand.wasManaged) {
-        await takeAndApply(page);
-      } else {
-        await applyAndWait(page);
-        await rebuildReleased(page);
-      }
-      await expect
-        .poll(
-          async () => {
-            const st = await api(page, 'GET', '/api/service/status');
-            if (st.status !== 200) return false;
-            const running = Array.isArray(st.data?.running_kernels)
-              ? (st.data?.running_kernels as unknown[]).map(String)
-              : [];
-            return running.includes(core) && st.data?.kernel_conflict === false;
-          },
-          {
-            message: `активное ядро ${core} запущено без конфликта`,
-            timeout: T.save,
-            intervals: [1000]
-          }
-        )
-        .toBe(true);
+      await applyLiveAuditAndWaitCore(page, core, stand.wasManaged);
 
       // d) Выбор поддерживаемого узла на странице «Прокси» без создания черновика
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await page.goto('/#/proxies', { timeout: T.page, waitUntil: 'domcontentloaded' });
-      await expect(page.getByTestId('proxies-layer-page')).toBeVisible({ timeout: T.page });
-      const groupCard = page.getByTestId(`proxy-group-${groupId}`);
-      await expect(groupCard, `proxy-group-${groupId}`).toBeVisible({ timeout: T.page });
-      const cardToggle = groupCard.locator('.pc-toggle').first();
-      if ((await cardToggle.getAttribute('aria-expanded')) !== 'true') {
-        await groupCard.locator('.pc-name').first().click();
-      }
-      await expect(cardToggle).toHaveAttribute('aria-expanded', 'true', { timeout: T.action });
+      await selectLiveAuditProxyNode(page, groupId);
 
-      const tileBase = `[data-testid^="proxy-node-${groupId}-"]:not(.disabled):not([aria-disabled="true"])`;
-      const clickableTiles = groupCard.locator(tileBase);
-      await expect
-        .poll(async () => clickableTiles.count(), {
-          message: 'поддерживаемые кликабельные плитки узлов в созданной группе',
-          timeout: T.save,
-          intervals: [500]
-        })
-        .toBeGreaterThanOrEqual(1);
-
-      const tileCount = await clickableTiles.count();
-      if (tileCount >= 2) {
-        const inactive = groupCard.locator(`${tileBase}:not([aria-pressed="true"])`).first();
-        await expect(inactive).toBeVisible({ timeout: T.action });
-        const targetTestId = await inactive.getAttribute('data-testid');
-        expect(targetTestId, 'testId неактивной плитки узла').toBeTruthy();
-        const targetTile = groupCard.getByTestId(targetTestId!);
-        await targetTile.click();
-        await expect(targetTile, 'переключение плитки узла').toHaveAttribute(
-          'aria-pressed',
-          'true',
-          { timeout: T.save }
-        );
-        await expect(page.locator('.toast--error')).toHaveCount(0);
-      } else {
-        const single = clickableTiles.first();
-        const singleTestId = await single.getAttribute('data-testid');
-        expect(singleTestId, 'testId единственной плитки узла').toBeTruthy();
-        const targetTile = groupCard.getByTestId(singleTestId!);
-        if ((await targetTile.getAttribute('aria-pressed')) !== 'true') {
-          await targetTile.click();
-          await expect(targetTile, 'активация единственной плитки узла').toHaveAttribute(
-            'aria-pressed',
-            'true',
-            { timeout: T.save }
-          );
-          await expect(page.locator('.toast--error')).toHaveCount(0);
-        } else {
-          await expect(targetTile).toHaveAttribute('aria-pressed', 'true');
-        }
-      }
-      expect(await draftChanges(page), 'выбор узла не создаёт изменений черновика').toBe(0);
-
-      // e) Ветка Xray (AUD-01): внешний IP и шаг 7 мастера
+      // e–f) Ветка Xray (AUD-01) или Mihomo (AUD-02 / MIHO-02)
       if (core === 'xray') {
-        const ipRes = await page.request.get('/api/network/ip');
-        expect(ipRes.status(), 'GET /api/network/ip').toBe(200);
-        const ipBody = (await ipRes.json()) as { success?: boolean };
-        expect(ipBody.success, 'GET /api/network/ip success').toBe(true);
-
-        await page.goto('/#/config/setup', { timeout: T.page, waitUntil: 'domcontentloaded' });
-        await expect(page.getByTestId('config-setup')).toBeVisible({ timeout: T.page });
-        const step7Toggle = page.getByTestId('setup-step-7-toggle');
-        await expect(step7Toggle).toBeVisible({ timeout: T.action });
-        if ((await step7Toggle.getAttribute('aria-expanded')) !== 'true') {
-          await step7Toggle.click();
-        }
-        await expect(step7Toggle).toHaveAttribute('aria-expanded', 'true', { timeout: T.action });
-
-        const ipResult = page.getByTestId('setup-ip-result');
-        const ipSettled = /^(proxied|direct_ok|direct_warn|failed)$/;
-        await expect(ipResult, 'setup-ip-result завершён').toHaveAttribute(
-          'data-state',
-          ipSettled,
-          { timeout: T.save }
+        await verifyLiveAuditXrayIp(page);
+      } else {
+        await verifyLiveAuditMihomoPages(
+          page,
+          groupId,
+          (v) => {
+            trackRuntime409 = v;
+          },
+          unexpected409
         );
-        const ipCheckBtn = page.getByTestId('setup-ip-check');
-        if ((await ipCheckBtn.isVisible()) && (await ipCheckBtn.isEnabled())) {
-          const recheckRes = page.waitForResponse(
-            (r) => new URL(r.url()).pathname === '/api/network/ip',
-            { timeout: T.save }
-          );
-          await ipCheckBtn.click();
-          await recheckRes;
-          await expect(ipCheckBtn).toBeEnabled({ timeout: T.save });
-          await expect(ipResult, 'setup-ip-result после повторной проверки').toHaveAttribute(
-            'data-state',
-            ipSettled,
-            { timeout: T.save }
-          );
-        }
-      }
-
-      // f) Ветка Mihomo (AUD-02 / MIHO-02): API и рантайм-страницы без 409/5xx/no_socket
-      if (core === 'mihomo') {
-        await expect
-          .poll(
-            async () => {
-              const cap = await api(page, 'GET', '/api/capabilities');
-              if (cap.status !== 200) return false;
-              const mihomo = (cap.data?.mihomo ?? {}) as {
-                api_reachable?: boolean;
-                no_socket?: boolean;
-              };
-              return mihomo.api_reachable === true && mihomo.no_socket !== true;
-            },
-            {
-              message: 'capabilities: Mihomo API доступен и сокет активен',
-              timeout: T.save,
-              intervals: [1000]
-            }
-          )
-          .toBe(true);
-
-        trackRuntime409 = true;
-
-        await page.goto('/#/proxies', { timeout: T.page, waitUntil: 'domcontentloaded' });
-        await expect(page.getByTestId('proxies-layer-page')).toBeVisible({ timeout: T.page });
-        await expect(page.getByTestId(`proxy-group-${groupId}`)).toBeVisible({ timeout: T.page });
-        await expect(page.getByTestId('mihomo-no-socket')).toHaveCount(0);
-
-        await page.goto('/#/rules', { timeout: T.page, waitUntil: 'domcontentloaded' });
-        await expect(page.getByTestId('tab-diagnostic')).toBeVisible({ timeout: T.page });
-        await expect(page.getByTestId('tab-diagnostic')).toBeEnabled({ timeout: T.action });
-        await expect(page.getByTestId('tab-all_rules')).toBeEnabled({ timeout: T.action });
-        await expect(page.getByTestId('rules-offline-badge')).toHaveCount(0);
-
-        await page.goto('/#/connections', { timeout: T.page, waitUntil: 'domcontentloaded' });
-        await expect(page.locator('.main-content .status-indicator.connected').first()).toBeVisible(
-          {
-            timeout: T.page
-          }
-        );
-        await expect(page.getByTestId('mihomo-no-socket')).toHaveCount(0);
-
-        trackRuntime409 = false;
-        expect(
-          unexpected409,
-          'отсутствуют ответы HTTP 409 при обходе страниц рантайма Mihomo'
-        ).toEqual([]);
       }
     } finally {
       trackRuntime409 = false;
       page.off('response', onResponse);
-      if (!applied) {
-        await resetDraft(page);
-      } else {
-        // Выбор узла на #/proxies запускает фоновый RunLive trigger=select (материализация
-        // xcp-groups для неактивного ядра): ждём его завершения до POST /api/configlayer/apply.
-        await waitApplyIdle(page, 'до уборки живого аудита');
-        for (const id of ruleIds) {
-          const del = await api(page, 'POST', '/api/configlayer/routing/rules/delete', {
-            revision: (await routingInfo(page)).revision,
-            id
-          });
-          expect([200, 404], 'уборка: удаление правила live-audit').toContain(del.status);
-        }
-        for (const id of stand.groupIds) {
-          const del = await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
-            revision: (await routingInfo(page)).revision,
-            id,
-            cascade: { mode: '' }
-          });
-          expect([200, 404], 'уборка: удаление группы live-audit').toContain(del.status);
-        }
-        if (!stand.wasManaged) {
-          const info = await routingInfo(page);
-          if (info.desired) {
-            const rel = await api(page, 'POST', '/api/configlayer/routing/release', {
-              revision: info.revision
-            });
-            expect(rel.status, 'уборка: возврат маршрутизации').toBe(200);
-          }
-        }
-        if (subId) {
-          const view = await api(page, 'GET', '/api/configlayer/sources');
-          expect(view.status, 'уборка: GET /api/configlayer/sources').toBe(200);
-          const del = await api(page, 'POST', '/api/configlayer/sources/delete', {
-            revision: Number(view.data?.draft_revision ?? 0),
-            id: subId
-          });
-          expect([200, 404], 'уборка: удаление источника live-audit').toContain(del.status);
-        }
-        if ((await draftChanges(page)) > 0) await applyAndWait(page);
-        await waitApplyIdle(page, 'после уборки живого аудита');
-        await resetDraft(page);
-      }
+      await cleanupLiveAuditStand(page, { applied, ruleIds, stand, subId });
     }
 
     await guard.assertClean();
