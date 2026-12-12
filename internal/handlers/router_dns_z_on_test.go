@@ -501,10 +501,10 @@ func TestRouterDNSGuardKernelChanged(t *testing.T) {
 	kernel := tg.Core
 	other := rtDNSOtherKernel(t, kernel)
 	e := rtNewSrcIn(t, "dns")
-	s := rtDNSPrepareOn(t, e, kernel, false)
 	if installed, _ := e.rtCoresView(other)["installed"].(bool); !installed {
 		t.Skipf("%s не установлен на стенде: ядро некуда сменить", other)
 	}
+	s := rtDNSPrepareOn(t, e, kernel, false)
 	overrideBefore := s.overrideBefore
 	t.Cleanup(func() {
 		defer func() {

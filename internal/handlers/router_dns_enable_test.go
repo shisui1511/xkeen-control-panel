@@ -976,11 +976,13 @@ func rtDNSSetLevel2On(t testing.TB, on bool) error {
 // При провале теста сбрасывает флаг, выключает перехват и помечает семейство грязным.
 func rtDNSLeaveOn(t *testing.T, s *rtDNSStand) {
 	t.Helper()
-	if t.Failed() {
+	if t.Failed() || t.Skipped() {
 		s.leaveOn = false
 		s.e.with(t).rtDNSEnsureOff()
 		_ = rtDNSSetLevel2On(t, false)
-		rtDNSFamily.MarkDirty()
+		if t.Failed() {
+			rtDNSFamily.MarkDirty()
+		}
 		return
 	}
 	s.leaveOn = true
@@ -1038,7 +1040,7 @@ func rtDNSPrepare(t *testing.T, e *rtSrc, kernel string) *rtDNSStand {
 		c := e.with(t)
 		c.rtRstIdle()
 		c.resetDraft()
-		if !t.Failed() && s.leaveOn {
+		if !t.Failed() && !t.Skipped() && s.leaveOn {
 			return
 		}
 		c.rtDNSEnsureOff()
@@ -1079,7 +1081,7 @@ func rtDNSPrepareOn(t *testing.T, e *rtSrc, kernel string, leaveOn bool) *rtDNSS
 		c := e.with(t)
 		c.rtRstIdle()
 		c.resetDraft()
-		if !t.Failed() && s.leaveOn {
+		if !t.Failed() && !t.Skipped() && s.leaveOn {
 			return
 		}
 		c.rtDNSEnsureOff()
