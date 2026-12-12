@@ -914,30 +914,35 @@
           aria-labelledby="proxies-tab-speedtest"
           hidden={activeTab !== 'speedtest'}
         >
-          {#if speedOpened}
-            {#await import('./components/proxies/SpeedTestTab.svelte')}
-              <Skeleton type="card" height="120px" />
-            {:then { default: SpeedTestTab }}
-              <SpeedTestTab
-                kernelStopped={view?.state === 'stopped'}
-                {noSocket}
-                groups={view?.groups ?? []}
-                clock={view?.clock}
-                {selecting}
-                {onSelect}
-                isLocked={(group) => (view ? lockedBy(group, view) : false)}
-                focusNode={speedNode}
-                focusGroup={speedGroup}
-              />
-            {:catch}
-              <EmptyState
-                title={$t('app.chunk_load_failed')}
-                description=""
-                ctaText={$t('app.retry')}
-                oncta={() => window.location.reload()}
-              />
-            {/await}
-          {/if}
+          <div class="pr-body">
+            {#if speedOpened}
+              {#await import('./components/proxies/SpeedTestTab.svelte')}
+                <div class="pr-stack" aria-busy="true">
+                  <Skeleton type="card" height="120px" />
+                  <Skeleton type="card" height="120px" />
+                </div>
+              {:then { default: SpeedTestTab }}
+                <SpeedTestTab
+                  kernelStopped={view?.state === 'stopped'}
+                  {noSocket}
+                  groups={view?.groups ?? []}
+                  clock={view?.clock}
+                  {selecting}
+                  {onSelect}
+                  isLocked={(group) => (view ? lockedBy(group, view) : false)}
+                  focusNode={speedNode}
+                  focusGroup={speedGroup}
+                />
+              {:catch}
+                <EmptyState
+                  title={$t('app.chunk_load_failed')}
+                  description=""
+                  ctaText={$t('app.retry')}
+                  oncta={() => window.location.reload()}
+                />
+              {/await}
+            {/if}
+          </div>
         </div>
       </div>
     </div>

@@ -1784,7 +1784,7 @@
                   {/if}
                 </span>
               </div>
-              {#if routerProfile && routerProfile.class !== 'unknown'}
+              {#if !loadingSystemStats && routerProfile && routerProfile.class in routerClassTones && routerProfile.class !== 'unknown' && routerProfile.mem_total_mb !== null}
                 <span class="field-row-desc" data-testid="router-class-desc">
                   {routerProfile.class === 'weak' || routerProfile.class === 'minimal'
                     ? $t('routerclass.desc_limited')

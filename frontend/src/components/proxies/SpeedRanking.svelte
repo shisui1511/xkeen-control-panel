@@ -11,47 +11,70 @@
     speedReasonKey,
     speedSnapshot,
     type SpeedCatalogNode,
-    type SpeedLaunch,
     type SpeedResult
   } from '../../lib/speedtest';
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import EmptyState from '../EmptyState.svelte';
-  import Select from '../Select.svelte';
   import Spinner from '../Spinner.svelte';
+  import Icon from '../../lib/components/Icon.svelte';
 
   const ALL = '__all__';
   const PAGE = 60;
 
   let {
+    selected = ALL,
     groups = [],
     clock,
     selecting,
     onSelect = () => {},
     isLocked = () => false,
     focusNode = '',
-    focusGroup = '',
     confirming = false,
     requesting = false,
     pendingKind = '',
     cancelling = false,
+    directAllowed = false,
+    directRunning = false,
+    scopeRunning = false,
+    otherBusy = false,
+    saving = false,
+    addressError = '',
+    eligibleCount = 0,
+    hintId = 'speed-direct-hint',
+    statusId = 'speed-direct-status',
+    addressId = 'speed-direct-url',
+    unverifiedReason = '',
+    onMeasureDirect = () => {},
+    onShowAddress = () => {},
     onMeasureNode = () => {},
-    onMeasureScope = () => {},
     onCancel = () => {}
   }: {
+    selected?: string;
     groups?: RuntimeGroup[];
     clock?: RuntimeClock;
     selecting?: SvelteMap<string, string>;
     onSelect?: (group: RuntimeGroup, member: string) => void;
     isLocked?: (group: RuntimeGroup) => boolean;
     focusNode?: string;
-    focusGroup?: string;
     confirming?: boolean;
     requesting?: boolean;
     pendingKind?: string;
     cancelling?: boolean;
+    directAllowed?: boolean;
+    directRunning?: boolean;
+    scopeRunning?: boolean;
+    otherBusy?: boolean;
+    saving?: boolean;
+    addressError?: string;
+    eligibleCount?: number;
+    hintId?: string;
+    statusId?: string;
+    addressId?: string;
+    unverifiedReason?: string;
+    onMeasureDirect?: () => void;
+    onShowAddress?: () => void;
     onMeasureNode?: (ref: string) => void;
-    onMeasureScope?: (request: Extract<SpeedLaunch, { scope: 'group' | 'all' }>) => void;
     onCancel?: () => void;
   } = $props();
 
@@ -59,8 +82,8 @@
   const catalog = $derived(snapshot?.catalog ?? { sources: [], groups: [], nodes: [] });
   const results = $derived(snapshot?.results ?? []);
   const batch = $derived(snapshot?.batch ?? null);
+  const speed = $derived(snapshot?.profile.limits.speed);
 
-  let picked = $state('');
   let extra = $state(0);
   let extraFor = $state('');
 
@@ -94,19 +117,6 @@
         return $t('routerclass.minimal');
       default:
         return $t('routerclass.unknown');
-    }
-  }
-
-  function modeText(mode: string): string {
-    switch (mode) {
-      case 'manual':
-        return $t('speed.source.mode.manual');
-      case 'auto':
-        return $t('speed.source.mode.auto');
-      case 'fallback':
-        return $t('speed.source.mode.fallback');
-      default:
-        return mode;
     }
   }
 
@@ -153,35 +163,6 @@
       (group) => group.mode === 'manual' || group.mode === 'auto' || group.mode === 'fallback'
     )
   );
-
-  const options = $derived.by(() => {
-    const list =
-      runtimeGroups.length > 0
-        ? runtimeGroups.map((group) => ({
-            value: group.id,
-            label: $t('speed.source.group_option', {
-              name: group.name,
-              mode: modeText(group.mode)
-            })
-          }))
-        : catalog.groups.map((group) => ({
-            value: group.id,
-            label: $t('speed.source.group_option', {
-              name: group.name,
-              mode: modeText(group.mode)
-            })
-          }));
-    list.push({ value: ALL, label: $t('speed.source.all') });
-    return list;
-  });
-
-  const selected = $derived.by(() => {
-    const values = new Set(options.map((option) => option.value));
-    if (picked !== '' && values.has(picked)) return picked;
-    if (focusGroup !== '' && values.has(focusGroup)) return focusGroup;
-    return options.find((option) => option.value !== ALL)?.value ?? ALL;
-  });
-
   const catalogNodes = $derived(catalog.nodes.filter((node) => node.ref !== ''));
 
   const rows = $derived.by(() => {
@@ -218,6 +199,14 @@
       !directResult.stale &&
       finite(directResult.mbps)
   );
+  const directInFlight = $derived(batch?.state === 'running' && batch.current_ref === 'direct');
+  const directLiveMbps = $derived(
+    directInFlight && finite(batch?.current_mbps) ? batch.current_mbps : null
+  );
+  const liveBatchMbps = $derived(
+    batch?.state === 'running' && finite(batch.current_mbps) ? batch.current_mbps : null
+  );
+
   const maxMbps = $derived.by(() => {
     let max = 0;
     for (const row of rows) {
@@ -226,6 +215,7 @@
     }
     const directMbps = directResult?.mbps;
     if (directComparable && finite(directMbps)) max = Math.max(max, directMbps);
+    if (liveBatchMbps !== null) max = Math.max(max, liveBatchMbps);
     return max;
   });
 
@@ -238,7 +228,6 @@
     const rest = rows.filter((row) => row.rank == null);
     return [...ranked, ...rest];
   });
-  const eligibleCount = $derived(scopeRows.filter((row) => row.node.availability.available).length);
   const queueByRef = $derived(new Map((batch?.rows ?? []).map((row) => [row.ref, row])));
   const jobRunning = $derived(batch?.state === 'running');
   const pingBusy = $derived(snapshot?.heavy.kind === 'ping');
@@ -247,27 +236,6 @@
     if (!batch || (batch.scope !== 'group' && batch.scope !== 'all')) return null;
     if (batch.scope === 'all') return selected === ALL ? batch : null;
     return batch.group === selected ? batch : null;
-  });
-  const perBytes = $derived(snapshot?.profile.limits.speed.bytes ?? 0);
-  const plannedTargets = $derived(
-    eligibleCount > 0 ? eligibleCount + (snapshot?.settings.direct_url ? 1 : 0) : 0
-  );
-  const dominantReason = $derived.by(() => {
-    const counts = new Map<string, number>();
-    for (const row of scopeRows) {
-      if (row.node.availability.available) continue;
-      const reason = row.node.availability.reason || 'adapter_unverified';
-      counts.set(reason, (counts.get(reason) ?? 0) + 1);
-    }
-    let best = 'adapter_unverified';
-    let seen = 0;
-    for (const [reason, count] of counts) {
-      if (count > seen) {
-        best = reason;
-        seen = count;
-      }
-    }
-    return best;
   });
   const skipNames = $derived.by(() => {
     if (!batchForList) return [];
@@ -341,6 +309,7 @@
   );
   const bypassVerified = $derived(directResult?.bypass === 'verified');
   const quotaVerified = $derived(directResult?.quota_accounting === 'excluded');
+  const hasDirectHint = $derived(!directAllowed || !bypassVerified || !quotaVerified);
 
   $effect(() => {
     const ref = focusNode;
@@ -361,33 +330,9 @@
     });
   });
 
-  function choose(event: Event) {
-    const value = (event.currentTarget as HTMLSelectElement).value;
-    if (!options.some((option) => option.value === value)) return;
-    if (value !== selected) {
-      extra = 0;
-      extraFor = value;
-    }
-    picked = value;
-  }
-
-  function measureScope() {
-    if (launchLocked || eligibleCount === 0) return;
-    if (selected === ALL) onMeasureScope({ scope: 'all' });
-    else onMeasureScope({ scope: 'group', group: selected });
-  }
-
   function measureNode(ref: string) {
     if (launchLocked || ref === '') return;
     onMeasureNode(ref);
-  }
-
-  function scopeLabel(): string {
-    if (eligibleCount < scopeRows.length) {
-      return $t('speed.run.available', { eligible: eligibleCount, total: scopeRows.length });
-    }
-    if (scopeRows.length === 1) return $t('speed.run.node');
-    return selected === ALL ? $t('speed.run.list') : $t('speed.run.group');
   }
 
   function activate(event: MouseEvent, group: RuntimeGroup, member: string) {
@@ -466,6 +411,10 @@
     return batch?.state === 'running' && batch.current_ref === row.node.ref;
   }
 
+  function liveMbpsOf(row: RankRow): number | null {
+    return running(row) && finite(batch?.current_mbps) ? batch.current_mbps : null;
+  }
+
   function showMetrics(row: RankRow): boolean {
     const result = row.result;
     if (!result || running(row)) return false;
@@ -475,150 +424,223 @@
 </script>
 
 {#if snapshot}
-  <section class="card speed-rank" data-testid="speed-rank" aria-labelledby="speed-source-label">
-    <label id="speed-source-label" class="speed-source-label" for="speed-source">
-      {$t('speed.source.label')}
-    </label>
-    <Select
-      id="speed-source"
-      data-testid="speed-source"
-      value={selected}
-      {options}
-      ariaLabel={$t('speed.source.label')}
-      onchange={choose}
-    />
-
-    <div class="speed-launch">
-      {#if jobRunning && batch && batch.scope !== 'direct'}
-        <Button
-          variant="secondary"
-          class="tap-zone-44"
-          data-testid="speed-cancel"
-          loading={cancelling}
-          onclick={onCancel}
-        >
-          {$t('speed.cancel')}
-        </Button>
-      {:else if eligibleCount > 0}
-        <Button
-          variant="primary"
-          class="tap-zone-44"
-          testid="speed-scope-run"
-          loading={requesting && pendingKind === 'scope'}
-          aria-disabled={launchLocked ? 'true' : undefined}
-          title={pingBusy
-            ? $t('speed.busy_ping')
-            : jobRunning
-              ? $t('speed.busy.status')
-              : undefined}
-          onclick={measureScope}
-        >
-          {scopeLabel()}
-        </Button>
-      {:else if scopeRows.length > 0}
-        <p class="speed-note" data-testid="speed-none-eligible">
-          {$t('speed.none_eligible', { reason: reasonText(dominantReason) })}
-        </p>
-      {/if}
-      {#if eligibleCount > 0 && snapshot?.settings.direct_url}
-        <p class="speed-note" data-testid="speed-queue-direct">{$t('speed.queue.direct_quota')}</p>
-      {/if}
-      {#if batchForList && batchForList.expected_bytes > 0 && perBytes > 0}
-        <p class="speed-note" data-testid="speed-scope-estimate">
-          {$t('speed.estimate.many', {
-            mb: number(perBytes / 1048576, 2),
-            total: number(batchForList.expected_bytes / 1048576, 2)
-          })}
-        </p>
-      {:else if eligibleCount > 0 && perBytes > 0}
-        <p class="speed-note" data-testid="speed-scope-estimate">
-          {plannedTargets > 1
-            ? $t('speed.estimate.many', {
-                mb: number(perBytes / 1048576, 2),
-                total: number((plannedTargets * perBytes) / 1048576, 2)
-              })
-            : $t('speed.estimate.one', { mb: number(perBytes / 1048576, 2) })}
-        </p>
-      {/if}
-    </div>
+  <section class="card speed-rank" data-testid="speed-rank" aria-labelledby="speed-rank-title">
+    <h2 id="speed-rank-title" class="speed-card-title">{$t('speed.rank.title')}</h2>
 
     {#if focusNode !== '' && !knownFocus}
       <p class="speed-note" data-testid="speed-focus-missing">{$t('speed.focus_missing')}</p>
     {/if}
 
     <ol class="speed-list">
-      <li class="speed-row is-direct" data-testid="speed-rank-direct">
-        <span class="speed-rank-no"></span>
-        <div class="speed-id">
-          <span class="speed-name" title={$t('speed.direct.name')}>{$t('speed.direct.name')}</span>
-          <span class="speed-tags">
-            {#if !bypassVerified}
-              <Badge tone="warning" title={$t('speed.direct.unfair_note')}>
-                {$t('speed.direct.maybe_proxied')}
-              </Badge>
-            {/if}
-          </span>
-        </div>
-        {#if directComparable}
-          <div
-            class="stat-bar stat-bar--meter"
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={maxMbps}
-            aria-valuenow={directResult?.mbps ?? 0}
-            aria-label={$t('speed.bar', { name: $t('speed.direct.name') })}
-          >
-            <div
-              class="stat-bar-fill speed-fill-direct"
-              style:width="{width(directResult?.mbps)}%"
-            ></div>
+      <li class="speed-direct-item" data-testid="speed-rank-direct">
+        <div
+          class="speed-row is-direct"
+          data-testid="speed-direct"
+          aria-busy={directInFlight ? 'true' : undefined}
+        >
+          <span class="speed-rank-no"></span>
+          <div class="speed-id">
+            <span class="speed-name" title={$t('speed.direct.name')}>
+              {$t('speed.direct.name')}
+            </span>
+            <span class="speed-tags">
+              {#if !bypassVerified}
+                <Badge tone="warning" title={$t('speed.direct.unfair_note')}>
+                  {$t('speed.direct.maybe_proxied')}
+                </Badge>
+              {/if}
+              {#if directResult?.cpu_bound}
+                <Badge tone="warning" title={$t('speed.cpu_bound.hint')}>
+                  {$t('speed.cpu_bound.badge')}
+                </Badge>
+              {/if}
+            </span>
           </div>
-          <span class="speed-mbps">
-            {$t('speed.unit.mbps', { value: number(directResult?.mbps ?? 0) })}
-          </span>
-          <span class="speed-ms {latencyClass(directResult?.latency_ms)}">
-            {finite(directResult?.latency_ms)
-              ? $t('speed.unit.ms', { value: number(directResult.latency_ms, 0) })
-              : '—'}
-          </span>
-          <span class="speed-cpu" data-testid="speed-direct-cpu">
-            {finite(directResult?.cpu_peak_pct)
-              ? $t('speed.cpu', { value: number(directResult.cpu_peak_pct, 0) })
-              : '—'}
-          </span>
-        {:else}
-          <span class="speed-bar"></span>
-          <span class="speed-mbps">—</span>
-          <span class="speed-ms">—</span>
-          <span class="speed-cpu" data-testid="speed-direct-cpu">—</span>
-        {/if}
-        <span></span>
-        <p class="speed-extra">
-          {#if !bypassVerified}{$t('speed.direct.maybe_proxied')}. {$t(
-              'speed.direct.unfair_note'
-            )}{/if}
-          {#if !quotaVerified}
-            {$t('speed.direct.quota_unknown')}.
+          {#if directInFlight}
+            <div
+              class="stat-bar stat-bar--meter"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={Math.max(maxMbps, directLiveMbps ?? 0, 1)}
+              aria-valuenow={directLiveMbps ?? 0}
+              aria-label={$t('speed.bar', { name: $t('speed.direct.name') })}
+            >
+              <div
+                class="stat-bar-fill speed-fill-direct"
+                style:width="{width(directLiveMbps)}%"
+              ></div>
+            </div>
+            <span class="speed-mbps">
+              <Spinner size={12} />
+              {#if directLiveMbps !== null}
+                <span class="speed-num speed-num--strong">{number(directLiveMbps)}</span>
+                <span class="speed-unit">{$t('speed.unit_label.mbps')}</span>
+              {:else}
+                <span class="speed-running-label">{$t('speed.row.running')}</span>
+              {/if}
+            </span>
+            <span class="speed-ms">—</span>
+            <span class="speed-cpu" data-testid="speed-direct-cpu">—</span>
+          {:else if directComparable}
+            <div
+              class="stat-bar stat-bar--meter"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={maxMbps}
+              aria-valuenow={directResult?.mbps ?? 0}
+              aria-label={$t('speed.bar', { name: $t('speed.direct.name') })}
+            >
+              <div
+                class="stat-bar-fill speed-fill-direct"
+                style:width="{width(directResult?.mbps)}%"
+              ></div>
+            </div>
+            <span class="speed-mbps">
+              <span class="speed-num speed-num--strong">{number(directResult?.mbps ?? 0)}</span>
+              <span class="speed-unit">{$t('speed.unit_label.mbps')}</span>
+            </span>
+            <span class="speed-ms">
+              {#if finite(directResult?.latency_ms)}
+                <span class="speed-num {latencyClass(directResult?.latency_ms)}">
+                  {number(directResult.latency_ms, 0)}
+                </span>
+                <span class="speed-unit">{$t('speed.unit_label.ms')}</span>
+              {:else}
+                —
+              {/if}
+            </span>
+            <span class="speed-cpu" data-testid="speed-direct-cpu">
+              {#if finite(directResult?.cpu_peak_pct)}
+                <span class="speed-unit">{$t('speed.unit_label.cpu')}</span>
+                <span class="speed-num">{number(directResult.cpu_peak_pct, 0)}%</span>
+              {:else}
+                —
+              {/if}
+            </span>
+          {:else}
+            <span class="speed-bar"></span>
+            <span class="speed-mbps">—</span>
+            <span class="speed-ms">—</span>
+            <span class="speed-cpu" data-testid="speed-direct-cpu">—</span>
           {/if}
-          {#if directResult?.kernel_version}
-            <span>{directResult.kernel_version}</span>
-          {/if}
-          {#if meta(directResult)}<span>{meta(directResult)}</span>{/if}
-          {#if directResult?.stale}<span>{$t('speed.stale')}</span>{/if}
-          {#if directResult?.cpu_bound}
-            <Badge tone="warning" title={$t('speed.cpu_bound.hint')}>
-              {$t('speed.cpu_bound.badge')}
-            </Badge>
-            <span>{$t('speed.cpu_bound.hint')}</span>
-          {/if}
-        </p>
+
+          <div class="speed-actions">
+            {#if directRunning}
+              <span class="speed-action">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  class="tap-zone-44"
+                  testid="speed-cancel"
+                  loading={cancelling}
+                  onclick={onCancel}
+                >
+                  {$t('speed.cancel')}
+                </Button>
+              </span>
+            {:else}
+              <span class="speed-action">
+                <Button
+                  variant={eligibleCount === 0 ? 'primary' : 'secondary'}
+                  size="sm"
+                  class="tap-zone-44"
+                  testid="speed-direct-run"
+                  loading={requesting && pendingKind === 'direct'}
+                  aria-disabled={!directAllowed ||
+                  !!addressError ||
+                  otherBusy ||
+                  scopeRunning ||
+                  confirming ||
+                  saving
+                    ? 'true'
+                    : undefined}
+                  ariaDescribedby={otherBusy || scopeRunning
+                    ? statusId
+                    : addressError
+                      ? `${addressId}-error`
+                      : hasDirectHint
+                        ? hintId
+                        : undefined}
+                  title={otherBusy
+                    ? $t('speed.busy_ping')
+                    : scopeRunning
+                      ? $t('speed.busy.status')
+                      : !directAllowed
+                        ? $t('speed.direct.need_url')
+                        : undefined}
+                  onclick={onMeasureDirect}
+                >
+                  {$t('speed.direct.run')}
+                </Button>
+              </span>
+              {#if !directAllowed}
+                <span class="speed-action">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    class="tap-zone-44"
+                    testid="speed-set-url"
+                    onclick={onShowAddress}
+                  >
+                    {$t('speed.direct.set_url')}
+                  </Button>
+                </span>
+              {/if}
+            {/if}
+          </div>
+
+          <div class="speed-extra">
+            {#if hasDirectHint}
+              <p id={hintId} class="speed-extra-line">
+                {#if !directAllowed}<span>{$t('speed.direct.need_url')}</span>{/if}
+                {#if !bypassVerified}<span>{$t('speed.direct.unfair_note')}</span>{/if}
+                {#if !quotaVerified}<span>{$t('speed.direct.quota_unknown')}</span>{/if}
+              </p>
+            {/if}
+            {#if speed && directAllowed}
+              <p class="speed-dense-note" data-testid="speed-direct-estimate">
+                {$t('speed.direct.limits', {
+                  mb: number(speed.bytes / 1048576, 2),
+                  sec: speed.seconds
+                })}
+              </p>
+            {/if}
+            {#if directResult && !directInFlight}
+              <p class="speed-extra-line" data-testid="speed-direct-result">
+                {#if directResult.status !== 'ok'}
+                  <span class={['speed-reason', { 'is-error': directResult.status === 'failed' }]}>
+                    {#if directResult.status === 'failed'}
+                      <span class="icon-first-line" aria-hidden="true">
+                        <Icon name="warning" size={14} />
+                      </span>
+                    {/if}
+                    <span>{reasonText(directResult.reason || directResult.status)}</span>
+                  </span>
+                {/if}
+                <span class="speed-inline-metric">
+                  <span class="speed-unit">{$t('speed.traffic')}:</span>
+                  <span class="speed-num">{number(directResult.bytes / 1048576, 2)}</span>
+                  <span class="speed-unit">{$t('speed.unit_label.mb')}</span>
+                </span>
+                {#if directResult.kernel_version}
+                  <span class="speed-version">{directResult.kernel_version}</span>
+                {/if}
+                {#if meta(directResult)}<span>{meta(directResult)}</span>{/if}
+                {#if directResult.stale}<span>{$t('speed.stale')}</span>{/if}
+                {#if directResult.cpu_bound}
+                  <span class="speed-note">{$t('speed.cpu_bound.hint')}</span>
+                {/if}
+              </p>
+            {/if}
+          </div>
+        </div>
       </li>
 
       {#each blocks as block (block.id)}
         {#if selected === ALL && block.title}
           <li class="speed-source-head">
             <h3>{block.title}</h3>
-            <span>{block.total}</span>
+            <span class="speed-source-count">{block.total}</span>
           </li>
         {/if}
         {#each block.rows as row (row.node.ref)}
@@ -633,10 +655,16 @@
             (manualGroup.switching ||
               isLocked(manualGroup) ||
               (!!selecting && selecting.has(manualGroup.id) && !busy))}
+          {@const rowRunning = running(row)}
+          {@const liveMbps = liveMbpsOf(row)}
           <li
-            class="speed-row"
-            class:is-muted={!row.node.availability.available && row.rank == null}
-            class:is-current={focusNode === row.node.ref}
+            class={[
+              'speed-row',
+              {
+                'is-muted': !row.node.availability.available && row.rank == null,
+                'is-current': focusNode === row.node.ref
+              }
+            ]}
             data-testid="speed-row"
             data-speed-row={row.node.ref}
             data-node={row.node.ref}
@@ -645,7 +673,7 @@
             data-queue={queueByRef.get(row.node.ref)?.status || undefined}
             data-kernel={row.result?.kernel || undefined}
             aria-current={focusNode === row.node.ref ? 'true' : undefined}
-            aria-busy={running(row) ? 'true' : undefined}
+            aria-busy={rowRunning ? 'true' : undefined}
           >
             <span class="speed-rank-no">{row.rank ?? ''}</span>
             <div class="speed-id">
@@ -667,7 +695,29 @@
                 {/if}
               </span>
             </div>
-            {#if showMetrics(row)}
+            {#if rowRunning}
+              <div
+                class="stat-bar stat-bar--meter"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={Math.max(maxMbps, liveMbps ?? 0, 1)}
+                aria-valuenow={liveMbps ?? 0}
+                aria-label={$t('speed.bar', { name: row.node.display })}
+              >
+                <div class="stat-bar-fill speed-fill-node" style:width="{width(liveMbps)}%"></div>
+              </div>
+              <span class="speed-mbps">
+                <Spinner size={12} />
+                {#if liveMbps !== null}
+                  <span class="speed-num speed-num--strong">{number(liveMbps)}</span>
+                  <span class="speed-unit">{$t('speed.unit_label.mbps')}</span>
+                {:else}
+                  <span class="speed-running-label">{$t('speed.row.running')}</span>
+                {/if}
+              </span>
+              <span class="speed-ms">—</span>
+              <span class="speed-cpu">—</span>
+            {:else if showMetrics(row)}
               {#if row.rank != null}
                 <div
                   class="stat-bar stat-bar--meter"
@@ -686,36 +736,44 @@
                 <span class="speed-bar"></span>
               {/if}
               <span class="speed-mbps">
-                {finite(row.result?.mbps)
-                  ? $t('speed.unit.mbps', { value: number(row.result.mbps) })
-                  : '—'}
+                {#if finite(row.result?.mbps)}
+                  <span class="speed-num speed-num--strong">{number(row.result.mbps)}</span>
+                  <span class="speed-unit">{$t('speed.unit_label.mbps')}</span>
+                {:else}
+                  —
+                {/if}
               </span>
-              <span class="speed-ms {latencyClass(row.result?.latency_ms)}">
-                {finite(row.result?.latency_ms)
-                  ? $t('speed.unit.ms', { value: number(row.result.latency_ms, 0) })
-                  : '—'}
+              <span class="speed-ms">
+                {#if finite(row.result?.latency_ms)}
+                  <span class="speed-num {latencyClass(row.result?.latency_ms)}">
+                    {number(row.result.latency_ms, 0)}
+                  </span>
+                  <span class="speed-unit">{$t('speed.unit_label.ms')}</span>
+                {:else}
+                  —
+                {/if}
               </span>
               <span class="speed-cpu">
-                {finite(row.result?.cpu_peak_pct)
-                  ? $t('speed.cpu', { value: number(row.result.cpu_peak_pct, 0) })
-                  : '—'}
+                {#if finite(row.result?.cpu_peak_pct)}
+                  <span class="speed-unit">{$t('speed.unit_label.cpu')}</span>
+                  <span class="speed-num">{number(row.result.cpu_peak_pct, 0)}%</span>
+                {:else}
+                  —
+                {/if}
               </span>
             {:else}
               <span class="speed-bar"></span>
               <span class="speed-mbps">
-                {running(row)
-                  ? $t('speed.row.running')
-                  : queueByRef.get(row.node.ref)?.status === 'pending'
-                    ? $t('speed.row.queued')
-                    : '—'}
+                {#if queueByRef.get(row.node.ref)?.status === 'pending'}
+                  <span class="speed-queued-label">{$t('speed.row.queued')}</span>
+                {:else}
+                  —
+                {/if}
               </span>
               <span class="speed-ms">—</span>
               <span class="speed-cpu">—</span>
             {/if}
             <div class="speed-actions">
-              {#if running(row)}
-                <Spinner size={12} />
-              {/if}
               <span class="speed-action">
                 <Button
                   variant="secondary"
@@ -768,16 +826,20 @@
               {#if reason}
                 <p
                   id={reasonId}
-                  class="speed-reason"
-                  class:is-error={row.result?.status === 'failed'}
+                  class={['speed-reason', { 'is-error': row.result?.status === 'failed' }]}
                 >
-                  {reason}
+                  {#if row.result?.status === 'failed'}
+                    <span class="icon-first-line" aria-hidden="true">
+                      <Icon name="warning" size={14} />
+                    </span>
+                  {/if}
+                  <span>{reason}</span>
                 </p>
               {/if}
               {#if changedFingerprint(row.node, row.result)}
                 <p class="speed-note">{$t('speed.stale')}</p>
               {/if}
-              {#if meta(row.result)}<p class="speed-note">{meta(row.result)}</p>{/if}
+              {#if meta(row.result)}<p class="speed-meta">{meta(row.result)}</p>{/if}
               {#if row.result?.cpu_bound}<p class="speed-note">{$t('speed.cpu_bound.hint')}</p>{/if}
             </div>
           </li>
@@ -790,6 +852,7 @@
         title={$t('speed.empty.title')}
         description={$t('speed.empty.body')}
         ctaText={$t('speed.empty.cta')}
+        ctaVariant="secondary"
         oncta={() => {
           window.location.hash = '#/proxies';
         }}
@@ -810,26 +873,38 @@
       </Button>
     {/if}
 
-    {#if activeGroup && (activeGroup.mode === 'auto' || activeGroup.mode === 'fallback')}
-      <p class="speed-note" data-testid="speed-activate-unavailable">
-        {$t('speed.activate_unavailable')}
-      </p>
-    {/if}
-    {#if cpuBound}
-      <p class="speed-note" data-testid="speed-cpu-bound-foot">{$t('speed.cpu_bound.hint')}</p>
-    {/if}
-    {#if batchForList && batchForList.skipped > 0}
-      <p class="speed-note" data-testid="speed-skipped">
-        {$tp('speed.skipped', batchForList.skipped)}
-        {#if skipNames.length > 0}{skipNames.join(', ')}{/if}
-      </p>
-    {/if}
-    {#if batch && batch.actual_bytes > 0}
-      <p class="speed-note">
-        {$t('speed.transferred', { mb: number(batch.actual_bytes / 1048576, 2) })}
-      </p>
-    {/if}
-    <p class="speed-note" data-testid="speed-limits-note">{$t('speed.limits_note')}</p>
+    <div class="speed-footer">
+      {#if activeGroup && (activeGroup.mode === 'auto' || activeGroup.mode === 'fallback')}
+        <p class="speed-note" data-testid="speed-activate-unavailable">
+          {$t('speed.activate_unavailable')}
+        </p>
+      {/if}
+      {#if cpuBound}
+        <p class="speed-note" data-testid="speed-cpu-bound-foot">{$t('speed.cpu_bound.hint')}</p>
+      {/if}
+      {#if batchForList && batchForList.skipped > 0}
+        <p class="speed-note" data-testid="speed-skipped">
+          {$tp('speed.skipped', batchForList.skipped)}{#if skipNames.length > 0}: {skipNames.join(
+              ', '
+            )}{/if}
+        </p>
+      {/if}
+      {#if batch && batch.actual_bytes > 0}
+        <p class="speed-meta">
+          <span class="speed-inline-metric">
+            <span class="speed-unit">{$t('speed.traffic')}:</span>
+            <span class="speed-num">{number(batch.actual_bytes / 1048576, 2)}</span>
+            <span class="speed-unit">{$t('speed.unit_label.mb')}</span>
+          </span>
+        </p>
+      {/if}
+      <p class="speed-meta" data-testid="speed-limits-note">{$t('speed.limits_note')}</p>
+      {#if unverifiedReason}
+        <p class="speed-note" data-testid="speed-nodes-unverified">
+          {$t(`speed.reason.${unverifiedReason}`)}
+        </p>
+      {/if}
+    </div>
   </section>
 {/if}
 
@@ -841,16 +916,12 @@
     max-width: 100%;
     overflow-x: clip;
   }
-  .speed-source-label {
+  .speed-card-title {
     margin: 0;
-    color: var(--fg-secondary);
-    font-size: var(--font-size-xs);
+    color: var(--fg-primary);
+    font-size: var(--font-size-lg);
     font-weight: 600;
-  }
-  .speed-launch {
-    display: grid;
-    gap: var(--spacing-2);
-    min-width: 0;
+    line-height: 1.2;
   }
   .speed-list {
     display: grid;
@@ -860,12 +931,19 @@
     list-style: none;
     min-width: 0;
   }
+  .speed-direct-item {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+  }
   .speed-source-head {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: var(--spacing-3);
+    gap: var(--spacing-2);
     min-width: 0;
+    padding-top: var(--spacing-2);
   }
   .speed-source-head h3 {
     margin: 0;
@@ -874,16 +952,27 @@
     font-weight: 600;
     overflow-wrap: anywhere;
   }
+  .speed-source-count {
+    font-family: var(--font-family-mono);
+    font-size: var(--font-size-xs);
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-dim);
+  }
   .speed-row {
     display: grid;
     grid-template-columns:
-      2rem minmax(0, 1fr) minmax(4rem, 12.5rem) minmax(4rem, 6rem) minmax(3rem, 4.5rem)
-      minmax(3rem, 4.5rem) minmax(0, max-content);
+      2rem minmax(0, 1fr) minmax(4rem, 12.5rem) minmax(4.5rem, 6.5rem) minmax(3.25rem, 4.75rem)
+      minmax(3.5rem, 5rem) minmax(0, max-content);
     gap: var(--spacing-2) var(--spacing-4);
     align-items: center;
     min-width: 0;
     min-height: var(--table-row-h);
-    padding: var(--spacing-2) var(--spacing-3);
+    padding: var(--spacing-2) var(--spacing-4);
+    border-radius: var(--radius-md);
+    transition: background var(--transition-fast);
+  }
+  .speed-row:hover {
+    background: var(--hover);
   }
   .is-direct {
     background: var(--bg-elevated);
@@ -892,18 +981,29 @@
     background: var(--accent-soft);
     box-shadow: inset 2px 0 0 var(--accent-line);
   }
+  .is-current:hover {
+    background: var(--accent-soft);
+  }
   .is-muted {
     color: var(--fg-dim);
   }
   .speed-rank-no {
+    font-family: var(--font-family-mono);
+    font-size: var(--font-size-sm);
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
     color: var(--fg-secondary);
   }
-  .speed-id,
+  .speed-id {
+    display: grid;
+    gap: var(--spacing-1);
+    min-width: 0;
+  }
   .speed-name,
   .speed-extra,
   .speed-reason,
-  .speed-note {
+  .speed-note,
+  .speed-meta {
     min-width: 0;
   }
   .speed-name {
@@ -921,23 +1021,48 @@
     align-items: center;
     gap: var(--spacing-2);
   }
-  .speed-actions {
-    gap: var(--spacing-5);
-  }
   .speed-action {
     display: flex;
     min-width: 0;
   }
-  .speed-version,
   .speed-mbps,
   .speed-ms,
   .speed-cpu {
-    font-family: var(--font-family-mono);
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--spacing-1);
     font-size: var(--font-size-sm);
+    line-height: 1.35;
+    white-space: nowrap;
+  }
+  .speed-inline-metric {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--spacing-1);
+  }
+  .speed-num {
+    font-family: var(--font-family-mono);
     font-variant-numeric: tabular-nums;
   }
-  .speed-mbps {
+  .speed-num--strong {
     font-weight: 600;
+  }
+  .speed-unit {
+    font-family: var(--font-family-sans);
+    font-weight: 400;
+    color: var(--fg-dim);
+  }
+  .speed-running-label,
+  .speed-queued-label {
+    font-family: var(--font-family-sans);
+    font-size: var(--font-size-sm);
+    color: var(--fg-dim);
+  }
+  .speed-version {
+    font-family: var(--font-family-mono);
+    font-size: var(--font-size-xs);
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-dim);
   }
   .is-ok {
     color: var(--success);
@@ -959,31 +1084,70 @@
   }
   .speed-extra {
     grid-column: 1 / -1;
+    display: grid;
+    gap: var(--spacing-1);
+    color: var(--fg-dim);
+    font-size: var(--font-size-xs);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+  .speed-extra-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--spacing-2);
+    row-gap: var(--spacing-1);
+    margin: 0;
+  }
+  .speed-dense-note {
+    margin: 0;
+    color: var(--fg-secondary);
+    font-size: var(--font-size-sm);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
   }
   .speed-reason,
   .speed-note,
-  .speed-extra {
+  .speed-meta {
     margin: 0;
-    color: var(--fg-dim);
     font-size: var(--font-size-xs);
+    line-height: 1.35;
     overflow-wrap: anywhere;
   }
-  .speed-reason.is-error {
-    color: var(--danger);
+  .speed-meta {
+    color: var(--fg-dim);
   }
   .speed-note {
     color: var(--fg-secondary);
   }
+  .speed-reason {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: var(--spacing-1);
+    color: var(--fg-dim);
+  }
+  .speed-reason.is-error {
+    color: var(--danger);
+  }
+  .speed-footer {
+    display: grid;
+    gap: var(--spacing-2);
+    padding-top: var(--spacing-2);
+    border-top: 1px solid var(--border);
+  }
 
-  @media (max-width: 768px) {
+  @media (max-width: 768px), (pointer: coarse) {
     .speed-rank,
-    .speed-launch,
     .speed-actions {
       --input-h: 44px;
       --btn-h: 44px;
     }
+  }
+
+  @media (max-width: 768px) {
     .speed-row {
       grid-template-columns: 2rem minmax(0, 1fr) auto auto;
+      padding: var(--spacing-2);
     }
     .speed-rank-no {
       grid-column: 1;
@@ -992,6 +1156,12 @@
     .speed-id {
       grid-column: 2 / -1;
       grid-row: 1;
+    }
+    .is-direct .speed-rank-no {
+      display: none;
+    }
+    .is-direct .speed-id {
+      grid-column: 1 / -1;
     }
     .speed-bar,
     .stat-bar {
@@ -1017,7 +1187,6 @@
     .speed-actions {
       grid-column: 1 / -1;
       grid-row: 4;
-      --btn-h: 44px;
     }
     .speed-action {
       flex: 1 1 auto;

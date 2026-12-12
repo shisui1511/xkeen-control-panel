@@ -37,6 +37,7 @@ export interface SpeedBatch {
   expected_bytes: number;
   actual_bytes: number;
   current_ref?: string;
+  current_mbps?: number | null;
   started_at: string;
   finished_at?: string;
   memory_check: string;
@@ -155,6 +156,9 @@ const REASONS = new Set([
   'partial',
   'cancelled',
   'interrupted',
+  'route_changed',
+  'telemetry_lost',
+  'panel_restarted',
   'failed'
 ]);
 

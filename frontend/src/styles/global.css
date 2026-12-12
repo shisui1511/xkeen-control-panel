@@ -1067,6 +1067,12 @@ textarea.input {
   padding: 0 var(--spacing-2-5);
 }
 
+@media (max-width: 768px), (pointer: coarse) {
+  .input-sm {
+    --input-h: 44px;
+  }
+}
+
 /* Флажок с подписью (Checkbox.svelte): нативный input, цвет акцента */
 .checkbox {
   display: inline-flex;
