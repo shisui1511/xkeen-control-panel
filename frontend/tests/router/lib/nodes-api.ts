@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, type Browser, type Page } from '@playwright/test';
 import { RT, T } from './env';
@@ -56,6 +57,28 @@ export async function api(
   );
 }
 
+let exitingForeignFamilies = false;
+
+/**
+ * Снимает подготовку чужого семейства (например DNS) при старте первого не-DNS спека.
+ * Без маркеров в XCP_PW_FAMILY_DIR — мгновенный no-op без динамического импорта.
+ */
+async function maybeExitForeignFamilies(page: Page): Promise<void> {
+  if (exitingForeignFamilies) return;
+  const dir = (process.env.XCP_PW_FAMILY_DIR ?? '').trim();
+  if (!dir) return;
+  if (!existsSync(join(dir, 'family-dns.json')) && !existsSync(join(dir, 'family-dns.failed'))) {
+    return;
+  }
+  exitingForeignFamilies = true;
+  try {
+    const { exitForeignFamilies } = await import('./families');
+    await exitForeignFamilies(page);
+  } finally {
+    exitingForeignFamilies = false;
+  }
+}
+
 export async function withPanel<R>(browser: Browser, fn: (page: Page) => Promise<R>): Promise<R> {
   const context = await browser.newContext({
     baseURL: RT.url,
@@ -66,6 +89,7 @@ export async function withPanel<R>(browser: Browser, fn: (page: Page) => Promise
     const page = await context.newPage();
     await page.goto('/', { timeout: T.page, waitUntil: 'domcontentloaded' });
     await page.locator('.main-content').first().waitFor({ state: 'visible', timeout: T.page });
+    await maybeExitForeignFamilies(page);
     return await fn(page);
   } finally {
     await context.close();
@@ -73,6 +97,7 @@ export async function withPanel<R>(browser: Browser, fn: (page: Page) => Promise
 }
 
 export async function resetDraft(page: Page): Promise<void> {
+  await maybeExitForeignFamilies(page);
   const view = await api(page, 'GET', '/api/configlayer/sources');
   const revision = Number(view.data?.draft_revision ?? 0);
   const res = await api(page, 'POST', '/api/configlayer/draft/reset', { revision });

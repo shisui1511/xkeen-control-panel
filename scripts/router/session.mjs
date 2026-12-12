@@ -337,7 +337,12 @@ const RT_ENV_FILE = '/opt/etc/xcp/xcp.env';
 const RT_ENV_BEGIN = '# xcp-rt begin';
 const RT_ENV_TEST = 'rt-env: блок xcp-rt';
 // Служебные строки этапов: всегда расхождение, если их FAIL не ожидался явно.
-const SERVICE = new Set(['pw:run', 'pw:setup', 'go:TestRouterZZFamilyCleanup']);
+const SERVICE = new Set([
+  'pw:run',
+  'pw:setup',
+  'go:TestRouterZZFamilyCleanup',
+  'pw:zz-family-cleanup: снятие общей подготовки семейств'
+]);
 // Страховочный предел ожидания мягкой остановки Go-этапа (файл-флаг stop → SIGTERM, D-14).
 const SOFT_STOP_TIMEOUT_MS = 180_000;
 // Маркеры строк вывода Go-тестов, распознаваемые сторожем goWatch.

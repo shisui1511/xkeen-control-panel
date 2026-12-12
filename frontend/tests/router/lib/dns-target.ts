@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { T } from './env';
-import { addToDraft, api, nodeLink, randomPort, resetDraft } from './nodes-api';
+import { addToDraft, api, listSources, nodeLink, randomPort, resetDraft } from './nodes-api';
 
 // Подготовка стенда к перехвату DNS для роутерных сценариев (фаза 148): секция DNS ядра, маршрутизация
 // панели и группа-цель «Прокси». Без неё включение заблокировано (section, routing, group), и
@@ -16,13 +16,16 @@ export interface DnsTargetPrep {
   sectionKernel: string;
   /** Имя узла из testdata, который помощник положил в «Мои узлы», чтобы группы не были пустыми. */
   nodeName: string;
+  /** Внутренний идентификатор добавленной подписки стенда (без URL и имён узлов). */
+  subscriptionId?: string;
 }
 
 export const emptyDnsTargetPrep = (): DnsTargetPrep => ({
   groupId: '',
   routingTaken: false,
   sectionKernel: '',
-  nodeName: ''
+  nodeName: '',
+  subscriptionId: ''
 });
 
 async function draftRevision(page: Page): Promise<number> {
@@ -47,15 +50,55 @@ async function applyAndWait(page: Page): Promise<void> {
     .toBe(true);
 }
 
+/** Есть ли среди включённых источников подписка с хотя бы одним узлом. */
+export async function hasWorkingSubscription(page: Page): Promise<boolean> {
+  const view = await api(page, 'GET', '/api/configlayer/sources');
+  expect(view.status, 'GET /api/configlayer/sources').toBe(200);
+  const sources = (view.data?.sources ?? []) as {
+    kind?: string;
+    enabled?: boolean;
+    nodes?: unknown[];
+    node_count?: number;
+  }[];
+  return sources.some(
+    (s) =>
+      s.kind === 'subscription' &&
+      s.enabled !== false &&
+      ((Array.isArray(s.nodes) && s.nodes.length > 0) || Number(s.node_count ?? 0) > 0)
+  );
+}
+
 /**
- * На стенде без узлов дефолтные группы «Авто» и «Прокси» пусты, и «Применить» блокирует
- * group_empty (D-36). Тогда в «Мои узлы» кладётся узел из testdata; уборка его убирает.
+ * Обеспечивает рабочий узел для групп и внешней пробы перехвата DNS: при заданной
+ * XCP_RT_SUBSCRIPTION_URL добавляет реальную подписку стенда (без утечек URL и имён узлов),
+ * иначе при пустых группах (group_empty) кладёт резервный узел из testdata. Возвращает true,
+ * если в черновик добавлен источник или узел.
  */
-async function ensureNodeForGroups(page: Page, prep: DnsTargetPrep): Promise<void> {
-  if (!(await hasGroupEmpty(page))) return;
+async function ensureNodeForGroups(page: Page, prep: DnsTargetPrep): Promise<boolean> {
+  const subUrl = (process.env.XCP_RT_SUBSCRIPTION_URL ?? '').trim();
+  if (/^https?:\/\//.test(subUrl) && !(await hasWorkingSubscription(page))) {
+    const beforeIds = new Set((await listSources(page)).map((s) => s.id));
+    const preview = await api(page, 'POST', '/api/configlayer/sources/preview', {
+      text: subUrl,
+      files: []
+    });
+    if (preview.status === 200 && preview.data?.token) {
+      const add = await api(page, 'POST', '/api/configlayer/sources/add', {
+        revision: await draftRevision(page),
+        token: preview.data.token
+      });
+      if (add.status === 200) {
+        const added = (await listSources(page)).find((s) => !beforeIds.has(s.id));
+        if (added?.id) prep.subscriptionId = added.id;
+        return true;
+      }
+    }
+  }
+  if (!(await hasGroupEmpty(page))) return false;
   const name = `RtDnsNode${randomPort()}`;
   await addToDraft(page, nodeLink('vless_ws.txt', randomPort(), name));
   prep.nodeName = name;
+  return true;
 }
 
 /** Блокирует ли черновик «Применить» проблемой group_empty (пустые группы при взятой маршрутизации). */
@@ -182,8 +225,8 @@ export async function ensureDnsTarget(
       changed = true;
     }
   }
-  if (changed) {
-    await ensureNodeForGroups(page, prep);
+  const nodeAdded = await ensureNodeForGroups(page, prep);
+  if (changed || nodeAdded) {
     await applyAndWait(page);
   }
   return prep;
@@ -224,6 +267,13 @@ export async function releaseDnsTarget(page: Page, prep: DnsTargetPrep): Promise
       section: 'dns'
     });
     expect(rel.status, 'возврат секции DNS').toBe(200);
+  }
+  if (prep.subscriptionId) {
+    const del = await api(page, 'POST', '/api/configlayer/sources/delete', {
+      revision: await draftRevision(page),
+      id: prep.subscriptionId
+    });
+    expect([200, 404], 'удаление подписки помощника').toContain(del.status);
   }
   await releaseNode(page, prep);
   const st = await api(page, 'GET', '/api/configlayer/state');
