@@ -168,54 +168,6 @@ func (e *rtSrc) rtDNSExpectRolledBack(v map[string]any, kernel string, overrideB
 	}
 }
 
-// Трасса: подготовка → включение → state window, window.kind=enable, total_s равен
-// окну у процесса панели, до дедлайна от окна минус 10 с до окна по часам сервера, блокировка window, выключение в окне —
-// 409 window_active → «Оставить» → state on, действующий перехват → повторное
-// «Оставить» (вторая вкладка) → 200, state on. Одно ядро (D-01, D-02): зависимость
-// от ядра проверяет TestRouterDNSEnableDisable на обоих ядрах.
-func TestRouterDNSWindowKeep(t *testing.T) {
-	routertest.Slow(t, "включение перехвата DNS с перезапуском ядра и окном подтверждения")
-	tg := routertest.OneCore(t, "окно «Оставить»: ядро влияет только на подготовку, перезапуск при включении и слушатель в файлах ядра", "TestRouterDNSEnableDisable")
-	kernel := tg.Core
-	e := rtNewSrcIn(t, "dns")
-	rtDNSPrepare(t, e, kernel)
-
-	v := e.rtDNSEnableWindow()
-	t.Cleanup(func() { e.with(t).rtDNSEnsureOff() })
-	win := rtDNSWindowDur(t)
-	w := rtDNSWindow(v)
-	if total := rtDNSNum(w, "total_s"); total != int64(win/time.Second) {
-		t.Errorf("window.total_s %d, ожидалось %d", total, int64(win/time.Second))
-	}
-	left := time.Duration(rtDNSNum(w, "deadline_ms")-rtDNSNum(v, "server_now_ms")) * time.Millisecond
-	if left < win-10*time.Second || left > win {
-		t.Errorf("до дедлайна окна %v по часам сервера, ожидалось от %v до %v", left, win-10*time.Second, win)
-	}
-	if !e.rtDNSBlocks()["window"] {
-		t.Error("в окне нет блокировки window")
-	}
-	if r := e.rtDNSPost(rtDNSDisable); r.Status != http.StatusConflict || r.Code != "window_active" {
-		t.Errorf("выключение в окне: %d %q, ожидалось 409 window_active", r.Status, r.Code)
-	}
-
-	kept := e.rtDNSKeep()
-	e.rtDNSExpectOn(kept, kernel)
-	if st := rtDNSStepStatus(kept, "window"); st != "done" {
-		t.Errorf("шаг window после «Оставить» %q, ожидалось done", st)
-	}
-
-	t.Run("repeat", func(t *testing.T) {
-		c := e.with(t)
-		r := c.rtDNSPost(rtDNSKeepPath)
-		if r.Status != http.StatusOK {
-			t.Fatalf("повторное «Оставить»: %d %s, ожидалось 200", r.Status, r.Code)
-		}
-		if st, _ := r.object(t)["state"].(string); st != "on" {
-			t.Errorf("повторное «Оставить»: state %q, ожидалось on", st)
-		}
-	})
-}
-
 // Трасса: подготовка → снимок фактов (override, файлы ядра, Applied слоя) →
 // включение → state window → ожидание без «Оставить» → откат по таймеру не раньше
 // дедлайна: state off, :53 у прошивки, override как до включения, файлы ядра без
@@ -347,4 +299,53 @@ func TestRouterDNSWindowPanelRestart(t *testing.T) {
 	if !e.rtDNSOutcomeNoticeShown() {
 		t.Errorf("после отката на старте панели в снимке слоя нет уведомления %s*", rtDNSOutcomeNotice)
 	}
+}
+
+// Трасса: подготовка → включение → state window, window.kind=enable, total_s равен
+// окну у процесса панели, до дедлайна от окна минус 10 с до окна по часам сервера, блокировка window, выключение в окне —
+// 409 window_active → «Оставить» → state on, действующий перехват → повторное
+// «Оставить» (вторая вкладка) → 200, state on. При успешном завершении передаёт
+// state on в цепочку Уровня 2 (router_dns_z_on_test.go, D-11). Одно ядро (D-01, D-02):
+// зависимость от ядра проверяет TestRouterDNSEnableDisable на обоих ядрах.
+func TestRouterDNSWindowKeep(t *testing.T) {
+	routertest.Slow(t, "включение перехвата DNS с перезапуском ядра и окном подтверждения")
+	tg := routertest.OneCore(t, "окно «Оставить»: ядро влияет только на подготовку, перезапуск при включении и слушатель в файлах ядра", "TestRouterDNSEnableDisable")
+	kernel := tg.Core
+	e := rtNewSrcIn(t, "dns")
+	s := rtDNSPrepare(t, e, kernel)
+
+	v := e.rtDNSEnableWindow()
+	t.Cleanup(func() { rtDNSLeaveOn(t, s) })
+	win := rtDNSWindowDur(t)
+	w := rtDNSWindow(v)
+	if total := rtDNSNum(w, "total_s"); total != int64(win/time.Second) {
+		t.Errorf("window.total_s %d, ожидалось %d", total, int64(win/time.Second))
+	}
+	left := time.Duration(rtDNSNum(w, "deadline_ms")-rtDNSNum(v, "server_now_ms")) * time.Millisecond
+	if left < win-10*time.Second || left > win {
+		t.Errorf("до дедлайна окна %v по часам сервера, ожидалось от %v до %v", left, win-10*time.Second, win)
+	}
+	if !e.rtDNSBlocks()["window"] {
+		t.Error("в окне нет блокировки window")
+	}
+	if r := e.rtDNSPost(rtDNSDisable); r.Status != http.StatusConflict || r.Code != "window_active" {
+		t.Errorf("выключение в окне: %d %q, ожидалось 409 window_active", r.Status, r.Code)
+	}
+
+	kept := e.rtDNSKeep()
+	e.rtDNSExpectOn(kept, kernel)
+	if st := rtDNSStepStatus(kept, "window"); st != "done" {
+		t.Errorf("шаг window после «Оставить» %q, ожидалось done", st)
+	}
+
+	t.Run("repeat", func(t *testing.T) {
+		c := e.with(t)
+		r := c.rtDNSPost(rtDNSKeepPath)
+		if r.Status != http.StatusOK {
+			t.Fatalf("повторное «Оставить»: %d %s, ожидалось 200", r.Status, r.Code)
+		}
+		if st, _ := r.object(t)["state"].(string); st != "on" {
+			t.Errorf("повторное «Оставить»: state %q, ожидалось on", st)
+		}
+	})
 }

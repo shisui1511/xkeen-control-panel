@@ -140,6 +140,7 @@ type rtDNSFamilyState struct {
 
 var (
 	rtDNSTargetKernel string
+	rtDNSWantOn       bool
 	rtDNSFamily       = &routertest.Family{
 		Name:    "dns",
 		Verify:  rtDNSVerify,
@@ -645,10 +646,10 @@ func rtDNSVerify(t testing.TB) error {
 	if owner, err := c.coresOwner(st.Kernel); err != nil || owner != "panel" {
 		return fmt.Errorf("владелец DNS-секции %s = %q (ожидалась panel): err=%v", st.Kernel, owner, err)
 	}
-	return rtDNSVerifyRoutingAndState(c)
+	return rtDNSVerifyRoutingAndState(c, st)
 }
 
-func rtDNSVerifyRoutingAndState(c *rtDNSClient) error {
+func rtDNSVerifyRoutingAndState(c *rtDNSClient, st rtDNSFamilyState) error {
 	rtView, err := c.getObj(rtRoutingBase)
 	if err != nil {
 		return err
@@ -660,10 +661,32 @@ func rtDNSVerifyRoutingAndState(c *rtDNSClient) error {
 	if err != nil {
 		return err
 	}
-	if st, _ := dnsView["state"].(string); st != "off" {
-		return fmt.Errorf("состояние перехвата %q, ожидалось off", st)
+	if err := rtDNSCheckBlocks(dnsView, false); err != nil {
+		return err
 	}
-	return rtDNSCheckBlocks(dnsView, false)
+	state, _ := dnsView["state"].(string)
+	desired, _ := dnsView["desired"].(bool)
+	if rtDNSWantOn {
+		if state == "on" {
+			owner := dnstakeover.PortOwner()
+			if desired && st.Level2On && owner.Kind == dnstakeover.OwnerKernel && owner.Kernel == st.Kernel {
+				return nil
+			}
+			return fmt.Errorf("состояние перехвата on не готово для уровня 2: desired=%v level2=%v port53=%q/%q",
+				desired, st.Level2On, owner.Kind, owner.Kernel)
+		}
+		if state == "off" {
+			return nil
+		}
+		return fmt.Errorf("состояние перехвата %q, для уровня 2 ожидалось on или off", state)
+	}
+	if state == "on" && st.Level2On {
+		return nil
+	}
+	if state != "off" {
+		return fmt.Errorf("состояние перехвата %q, ожидалось off", state)
+	}
+	return nil
 }
 
 func rtDNSResetBeforePrepare(t testing.TB, c *rtDNSClient) error {
@@ -890,32 +913,77 @@ type rtDNSStand struct {
 	subID          string
 	routingTaken   bool
 	xrayDNSTaken   bool
+	leaveOn        bool
+}
+
+func rtDNSSetLevel2On(t testing.TB, on bool) error {
+	t.Helper()
+	var st rtDNSFamilyState
+	ok, err := routertest.ReadFamilyState(t, "dns", &st)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		if on {
+			return errors.New("файл состояния family-dns.json отсутствует")
+		}
+		return nil
+	}
+	if st.Level2On == on {
+		return nil
+	}
+	st.Level2On = on
+	return routertest.WriteFamilyState(t, "dns", st)
+}
+
+// rtDNSLeaveOn переводит стенд семейства DNS в состояние Уровня 2 (state=on)
+// для следующего теста цепочки, если текущий тест завершился без ошибок (D-11).
+// При провале теста сбрасывает флаг, выключает перехват и помечает семейство грязным.
+func rtDNSLeaveOn(t *testing.T, s *rtDNSStand) {
+	t.Helper()
+	if t.Failed() {
+		s.leaveOn = false
+		s.e.with(t).rtDNSEnsureOff()
+		_ = rtDNSSetLevel2On(t, false)
+		rtDNSFamily.MarkDirty()
+		return
+	}
+	s.leaveOn = true
+	if err := rtDNSSetLevel2On(t, true); err != nil {
+		s.leaveOn = false
+		t.Errorf("уровень 2 DNS: запись level2_on=true: %v", err)
+		s.e.with(t).rtDNSEnsureOff()
+		rtDNSFamily.MarkDirty()
+	}
 }
 
 // rtDNSPrepare обеспечивает общую идемпотентную подготовку Уровня 1 семейства DNS
 // для ядра kernel (D-10, D-12, D-16). Без подписки стенда — пропуск: узла для
 // группы-цели нет. При выходе из теста сбрасывает только черновик, ждёт простоя
-// и выключает перехват; снятие общей подготовки выполняется при выходе из семейства
-// или в TestRouterZZFamilyCleanup.
+// и выключает перехват (если тест не передал state=on через rtDNSLeaveOn);
+// снятие общей подготовки выполняется при выходе из семейства или в
+// TestRouterZZFamilyCleanup.
 func rtDNSPrepare(t *testing.T, e *rtSrc, kernel string) *rtDNSStand {
 	t.Helper()
 	if os.Getenv("XCP_RT_SUBSCRIPTION_URL") == "" {
 		t.Skip("нет XCP_RT_SUBSCRIPTION_URL: группе-цели нужен узел подписки стенда")
 	}
 	rtDNSTargetKernel = kernel
+	rtDNSWantOn = false
 	rtDNSFamily.Enter(t)
 	var st rtDNSFamilyState
 	ok, err := routertest.ReadFamilyState(t, "dns", &st)
 	if err != nil || !ok {
 		t.Fatalf("состояние семейства dns не читается после Enter: ok=%v err=%v", ok, err)
 	}
-	t.Cleanup(func() {
-		c := e.with(t)
-		c.rtRstIdle()
-		c.resetDraft()
-		c.rtDNSEnsureOff()
-	})
-	return &rtDNSStand{
+	if st.Level2On {
+		e.rtDNSEnsureOff()
+		if werr := rtDNSSetLevel2On(t, false); werr != nil {
+			t.Fatalf("сброс level2_on в family-dns.json: %v", werr)
+		}
+		st.Level2On = false
+	}
+	s := &rtDNSStand{
 		e:              e,
 		kernel:         kernel,
 		overrideBefore: st.OverrideBefore,
@@ -923,6 +991,72 @@ func rtDNSPrepare(t *testing.T, e *rtSrc, kernel string) *rtDNSStand {
 		routingTaken:   st.RoutingTaken,
 		xrayDNSTaken:   st.XrayDNSTaken,
 	}
+	t.Cleanup(func() {
+		c := e.with(t)
+		c.rtRstIdle()
+		c.resetDraft()
+		if !t.Failed() && s.leaveOn {
+			return
+		}
+		c.rtDNSEnsureOff()
+		_ = rtDNSSetLevel2On(t, false)
+	})
+	return s
+}
+
+// rtDNSPrepareOn обеспечивает общую подготовку Уровня 2 семейства DNS (state=on)
+// для ядра kernel (D-11). Если перехват уже включён предыдущим тестом цепочки
+// (Level2On=true, state=on, порт :53 у ядра kernel), повторного включения и
+// перезапуска ядра не происходит. Если leaveOn=true и тест завершился без сбоя,
+// перехват остаётся в state=on для следующего теста; при сбое или leaveOn=false
+// перехват выключается и флаг Level2On снимается.
+func rtDNSPrepareOn(t *testing.T, e *rtSrc, kernel string, leaveOn bool) *rtDNSStand {
+	t.Helper()
+	if os.Getenv("XCP_RT_SUBSCRIPTION_URL") == "" {
+		t.Skip("нет XCP_RT_SUBSCRIPTION_URL: группе-цели нужен узел подписки стенда")
+	}
+	rtDNSTargetKernel = kernel
+	rtDNSWantOn = true
+	rtDNSFamily.Enter(t)
+	var st rtDNSFamilyState
+	ok, err := routertest.ReadFamilyState(t, "dns", &st)
+	if err != nil || !ok {
+		t.Fatalf("состояние семейства dns не читается после Enter: ok=%v err=%v", ok, err)
+	}
+	s := &rtDNSStand{
+		e:              e,
+		kernel:         kernel,
+		overrideBefore: st.OverrideBefore,
+		subID:          st.SubID,
+		routingTaken:   st.RoutingTaken,
+		xrayDNSTaken:   st.XrayDNSTaken,
+		leaveOn:        leaveOn,
+	}
+	t.Cleanup(func() {
+		c := e.with(t)
+		c.rtRstIdle()
+		c.resetDraft()
+		if !t.Failed() && s.leaveOn {
+			return
+		}
+		c.rtDNSEnsureOff()
+		_ = rtDNSSetLevel2On(t, false)
+		if t.Failed() {
+			rtDNSFamily.MarkDirty()
+		}
+	})
+	if cur, _ := e.rtDNSView()["state"].(string); cur == "on" {
+		t.Logf("уровень 2 DNS: переиспользовано состояние state=on на %s", kernel)
+	} else {
+		if e.rtRtDraftChanges() > 0 {
+			e.resetDraft()
+		}
+		e.rtDNSEnableOK()
+		if werr := rtDNSSetLevel2On(t, true); werr != nil {
+			t.Fatalf("уровень 2 DNS: запись level2_on=true: %v", werr)
+		}
+	}
+	return s
 }
 
 // rtDNSSubscriptionID — id первой подписки (не «Моих узлов») в источниках.

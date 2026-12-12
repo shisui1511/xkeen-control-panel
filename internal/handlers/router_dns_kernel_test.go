@@ -55,62 +55,6 @@ func (e *rtSrc) rtDNSExpectKernelStopped(kernel string, overrideBefore bool) map
 	return v
 }
 
-// Трасса: подготовка → включение и «Оставить» → остановка ядра через API служб →
-// state waiting (kernel_stopped), desired=true, :53 у прошивки, override прежний,
-// файлы ядра без слушателя → запуск ядра через API служб → в пределах 120 с state
-// on без промежуточного окна, :53 у ядра, проба возврата (source auto) по двум
-// группам успешна — служебный домен разрешён через прошивку, адрес резолвера в
-// возвращённой конфигурации актуален. Метка ядра: сценарий останавливает и
-// запускает активное ядро.
-func TestRouterDNSKernelStop(t *testing.T) {
-	routertest.Slow(t, "остановка и запуск ядра, возврат перехвата DNS в пределах 120 с")
-	tg := routertest.CoreSpecific(t)
-	kernel := tg.Core
-	e := rtNewSrcIn(t, "dns")
-	rtDNSPrepare(t, e, kernel)
-	overrideBefore := rtDNSOverrideOn(t)
-	e.rtDNSEnableOK()
-	t.Cleanup(func() {
-		c := e.with(t)
-		if pids, _ := rtRstKernelPIDs(kernel); len(pids) == 0 {
-			c.rtDNSServiceControl("start")
-			rtCoresLiveWaitStatus(t)
-		}
-		c.rtDNSEnsureOff()
-	})
-
-	e.rtDNSServiceControl("stop")
-	stopped := e.rtDNSExpectKernelStopped(kernel, overrideBefore)
-	before := rtDNSLastCheckAt(stopped)
-
-	e.rtDNSServiceControl("start")
-	deadline := time.Now().Add(rtDNSRestoreWait)
-	sawWindow := false
-	var v map[string]any
-	for {
-		v = e.rtDNSView()
-		st, _ := v["state"].(string)
-		if st == "window" {
-			sawWindow = true
-		}
-		if st == "on" {
-			break
-		}
-		if time.Now().After(deadline) {
-			code, detail := rtDNSFailure(v)
-			t.Fatalf("перехват не вернулся за %v после запуска ядра: state %q, сбой %q %.300s; шаги %v", rtDNSRestoreWait, st, code, detail, v["steps"])
-		}
-		time.Sleep(time.Second)
-	}
-	if sawWindow {
-		t.Error("возврат перехвата после запуска ядра прошёл через окно подтверждения")
-	}
-	e.rtDNSExpectOn(v, kernel)
-	if at := rtDNSLastCheckAt(v); at <= before {
-		t.Errorf("проба возврата не записана: last_check.at_ms %d, до запуска %d", at, before)
-	}
-}
-
 // rtDNSSwitchPath — смена ядра через API служб.
 const rtDNSSwitchPath = "/api/service/control?action=switch_kernel&kernel="
 
