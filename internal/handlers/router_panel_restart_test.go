@@ -516,6 +516,7 @@ func TestRouterSpeedtestPanelRestart(t *testing.T) {
 // ждал фиксации журнала ext4 — 10 с и больше, — и init-скрипт не дожидался выхода.
 // Если нагрузка не набралась, сценарий пропускается (rtWaitWriteback).
 func TestRouterPanelRestartWithDirtyDisk(t *testing.T) {
+	routertest.OneCore(t, "перезапуск панели при записи грязных страниц на диск не зависит от активного ядра", "TestRouterSpeedtestPanelRestart")
 	p := routertest.NewPanel(t)
 	old := rtPanelCurrent(t, p)
 
@@ -664,6 +665,7 @@ func rtWaitStorageQuiet(t *testing.T, limit time.Duration) string {
 // панель останавливается. Сверх общего вердикта: шаги остановки, ждавшие опрос
 // XKeen, не идут секунду и дольше, а прерванный опрос не остаётся висеть.
 func TestRouterPanelRestartDuringXKeenStatus(t *testing.T) {
+	routertest.OneCore(t, "перезапуск панели во время опроса статуса XKeen не зависит от активного ядра", "TestRouterSpeedtestPanelRestart")
 	bin := config.Default().XKeenBinary
 	if _, err := os.Stat(bin); err != nil {
 		t.Skipf("XKeen не установлен (%s): опроса XKeen у панели нет", bin)
@@ -966,6 +968,7 @@ const (
 // останавливается: сама она не закончится. Сверх общего вердикта: шаг остановки
 // watchdog не идёт секунду и дольше, и прерванная утилита не остаётся висеть.
 func TestRouterPanelRestartDuringWatchdogRulesCheck(t *testing.T) {
+	routertest.OneCore(t, "перезапуск панели во время проверки правил watchdog не зависит от активного ядра", "TestRouterSpeedtestPanelRestart")
 	bin := config.Default().XKeenBinary
 	if _, err := os.Stat(bin); err != nil {
 		t.Skipf("XKeen не установлен (%s): проверки здоровья watchdog нет", bin)
@@ -1121,6 +1124,7 @@ const rtPanelLateExitHold = 15 * time.Second
 // забран из очереди процесса через 40 мс после SIGCONT, поток журнала стоял в
 // write → wait_transaction_locked до SIGKILL init-скрипта).
 func TestRouterPanelRestartWithLateExit(t *testing.T) {
+	routertest.OneCore(t, "перезапуск панели при задержке завершения старого процесса не зависит от активного ядра", "TestRouterSpeedtestPanelRestart")
 	p := routertest.NewPanel(t)
 	old := rtPanelCurrent(t, p)
 	addr := rtPanelAddr(t)

@@ -280,6 +280,7 @@ func rtBody(method string) any {
 // Без сессии маршруты отвечают 401, изменяющие без X-CSRF-Token — 403; метод не
 // из контракта — 405.
 func TestRouterSourcesProtected(t *testing.T) {
+	routertest.CoreSpecific(t)
 	e := rtNewSrc(t)
 	e.freshDraft()
 	for _, rt := range rtSourceRoutes {
@@ -484,6 +485,7 @@ func TestRouterSourcesMyNodesFlow(t *testing.T) {
 // строка, которую панель не распознаёт. Ключи ответа сверяются с контрактом на
 // каждом уровне. Подписка настоящая: без XCP_RT_SUBSCRIPTION_URL тест пропущен.
 func TestRouterSourcesSubscriptionFlow(t *testing.T) {
+	routertest.OneCore(t, "поток добавления и обновления подписки через API источников не зависит от активного ядра", "TestRouterSourcesProtected")
 	subURL := os.Getenv("XCP_RT_SUBSCRIPTION_URL")
 	if subURL == "" {
 		t.Skip("нет XCP_RT_SUBSCRIPTION_URL: настоящая подписка не задана")

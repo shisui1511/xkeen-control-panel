@@ -64,7 +64,7 @@ rules:
 `
 
 func TestRouterRuleProvidersStopped(t *testing.T) {
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "офлайн-просмотр провайдеров правил Mihomo не зависит от активного ядра", "TestRouterRoutingAPIFlow")
 	dir, err := os.MkdirTemp(tg.WorkDir, "rp-stopped-")
 	if err != nil {
 		t.Fatalf("каталог теста: %v", err)
@@ -247,7 +247,7 @@ func rtRpClosedPort(t *testing.T) string {
 }
 
 func TestRouterRuleProviderCheckURL(t *testing.T) {
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "проверка URL провайдера правил не зависит от активного ядра", "TestRouterRoutingAPIFlow")
 	if _, err := os.Stat(rtRpMihomoBin); err != nil {
 		t.Skipf("Mihomo не установлен на устройстве: %v", err)
 	}

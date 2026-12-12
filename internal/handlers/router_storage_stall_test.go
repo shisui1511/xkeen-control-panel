@@ -214,6 +214,7 @@ const (
 // процессорного времени (главная горутина ждёт сигнал, остальное идёт на других
 // потоках).
 func TestRouterPanelMainThreadIdle(t *testing.T) {
+	routertest.CoreSpecific(t)
 	p := routertest.NewPanel(t)
 	pid := rtPanelCurrent(t, p)
 
@@ -272,6 +273,7 @@ const rtStallHold = 3 * time.Second
 // истёк.
 func TestRouterPanelRestartWithStalledStorage(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "нагрузка на диск: застой записи на разделе панели при перезапуске")
+	routertest.OneCore(t, "перезапуск панели при застое записи на носителе не зависит от активного ядра", "TestRouterPanelMainThreadIdle")
 	p := routertest.NewPanel(t)
 	old := rtPanelCurrent(t, p)
 	addr := rtPanelAddr(t)
@@ -537,6 +539,7 @@ func rtWaitPollGap(pid int, limit time.Duration) string {
 // общий вердикт перезапуска.
 func TestRouterPanelRestartWithLongStall(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "нагрузка на диск: долгий застой записи на разделе панели при перезапуске")
+	routertest.OneCore(t, "перезапуск панели при долгом застое записи на носителе не зависит от активного ядра", "TestRouterPanelMainThreadIdle")
 	p := routertest.NewPanel(t)
 	old := rtPanelCurrent(t, p)
 	quiet := rtWaitStorageQuiet(t, time.Minute)

@@ -251,6 +251,7 @@ func rtUpdRestore(t *testing.T, p *routertest.Panel) {
 // устройства для обоих каналов.
 func TestRouterUpdateAutoState(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальная загрузка: релизы GitHub по обоим каналам, лимит запросов API стенда")
+	routertest.OneCore(t, "проверка состояния автообновления панели по каналам не зависит от активного ядра", "TestRouterUpdateChannels")
 	utils.ApplySystemTimezone()
 	p := routertest.NewPanel(t)
 	rtUpdRestore(t, p)
@@ -416,6 +417,7 @@ func rtUpdExpect(st rtUpdState, rels []rtUpdRelease, hold bool, channel string, 
 // обратно, любое другое значение отклоняет кодом update_channel_invalid, а
 // сообщение называет каналы подписями интерфейса.
 func TestRouterUpdateChannels(t *testing.T) {
+	routertest.CoreSpecific(t)
 	p := routertest.NewPanel(t)
 	rtUpdRestore(t, p)
 	readChannel := func() string {

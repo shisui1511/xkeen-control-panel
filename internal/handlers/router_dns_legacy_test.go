@@ -61,7 +61,7 @@ func rtDNSRestoreProxyLine(t *testing.T, e *rtSrc, before bool) {
 // Метка ядра: перехват ведёт активное ядро, правила XKeen строятся при его старте.
 func TestRouterDNSLegacyProxyDNS(t *testing.T) {
 	routertest.Slow(t, "три подсценария перехвата DNS: перезапуск ядра на каждом шаге и xkeen -dns on")
-	tg := routertest.CoreSpecific(t)
+	tg := routertest.OneCore(t, "стык с proxy_dns прошивки одинаков для обоих ядер; legacy_off на обоих ядрах покрывает TestRouterDNSEnableDisable", "TestRouterDNSEnableDisable")
 	kernel := tg.Core
 	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)

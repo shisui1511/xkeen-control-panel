@@ -231,6 +231,7 @@ func rtLegacyDiagnosticsLeak(t *testing.T, p *routertest.Panel, urls []string) b
 // ядер проверяется TestRouterLegacyArchive на файлах устройства.
 func TestRouterLegacyAPI(t *testing.T) {
 	routertest.Slow(t, "два перезапуска панели init-скриптом: однократный архив на старте и сохранность закрытия окна")
+	routertest.OneCore(t, "API архива старого слоя и окна чистого старта не зависит от активного ядра", "TestRouterConfigApplyRestartsRunningKernel")
 	e := rtNewSrc(t)
 	second := routertest.NewPanel(t)
 

@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Файловый API вкладки «Файлы» на настоящей панели устройства (CFG-03): объём
@@ -80,6 +82,7 @@ func (e *rtSrc) rtLayerFiles() []rtLayerFile {
 }
 
 func TestRouterConfigFilesScope(t *testing.T) {
+	routertest.OneCore(t, "область доступа и владелец файлов конфигурации вкладки «Файлы» не зависят от активного ядра", "TestRouterConfigApplyRestartsRunningKernel")
 	e := rtNewSrc(t)
 	e.freshDraft()
 	// Фоновая сборка включения пишет файлы панели: владелец сверяется после неё.

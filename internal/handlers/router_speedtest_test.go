@@ -140,7 +140,7 @@ func rtSpeedWaitTimeout(t *testing.T, e *rtSrc, id string, limit time.Duration) 
 }
 
 func TestRouterSpeedtestAPI(t *testing.T) {
-	core := routertest.CoreSpecific(t).Core
+	core := routertest.OneCore(t, "настройки, прямой замер, отмена и лимиты API speedtest не зависят от активного ядра; активный путь узлов обоих ядер покрывает TestRouterSpeedtestActiveCoreAPI", "TestRouterSpeedtestActiveCoreAPI").Core
 	routertest.Slow(t, "три независимых клиентских окна и реальные замеры direct на рабочем ядре")
 	t.Run("direct", func(t *testing.T) {
 		e := rtNewSrc(t)
@@ -829,7 +829,7 @@ func rtSpeedClientImpact(t *testing.T, core string) {
 }
 
 func TestRouterSpeedtestLifecycle(t *testing.T) {
-	core := routertest.CoreSpecific(t).Core
+	core := routertest.OneCore(t, "валидация параметров и отказ при невалидном запросе замера скорости одинаковы для обоих ядер; оба ядра покрывает TestRouterSpeedtestActiveCoreAPI", "TestRouterSpeedtestActiveCoreAPI").Core
 	e := rtNewSrc(t)
 	input := rtReadSpeedInput(t, core)
 	other := routertest.SecondPanel(t)

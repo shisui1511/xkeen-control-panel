@@ -2584,6 +2584,7 @@ func rtRtHasRulesFromPreset(view map[string]any) bool {
 // предпросмотр не меняет, неизвестный набор и адрес от клиента отклоняются. Метки
 // ядра нет: тест меняет только черновик и не читает активное ядро.
 func TestRouterRoutingPresetsAndLists(t *testing.T) {
+	routertest.OneCore(t, "пресеты и списки маршрутизации в черновике не зависят от активного ядра", "TestRouterRoutingAPIFlow")
 	e := rtNewSrc(t)
 	e.freshDraft()
 	e.rtRstIdle()
@@ -2815,7 +2816,7 @@ func TestRouterRoutingProtected(t *testing.T) {
 }
 
 func TestRouterHeavyAdmission(t *testing.T) {
-	core := routertest.CoreSpecific(t).Core
+	core := routertest.OneCore(t, "арбитр тяжёлых операций (speedtest/apply/ping) одинаков для обоих ядер", "TestRouterRoutingAPIFlow").Core
 	routertest.Slow(t, "применение группы маршрутизации и окно перезапуска ядра перед проверкой общего допуска")
 	e := rtNewSrc(t)
 	e.freshDraft()

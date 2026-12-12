@@ -1824,7 +1824,7 @@ func (e *rtSrc) rtDNSDeadGroup(t *testing.T) {
 // вызывается на процессах активного ядра.
 func TestRouterDNSTxnRollback(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "внесение сбоя: гашение процессов и мёртвый узел обрывают включение перехвата DNS")
-	tg := routertest.CoreSpecific(t)
+	tg := routertest.OneCore(t, "откат сбойной транзакции DNS и инъекция отказа — общий автомат; оба ядра покрывает TestRouterDNSEnableDisable", "TestRouterDNSEnableDisable")
 	kernel := tg.Core
 	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
