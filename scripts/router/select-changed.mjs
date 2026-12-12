@@ -799,6 +799,121 @@ function resolveGoNamedTest(label, rawName, goRows, refCtx, replaced, reasons, e
   return [];
 }
 
+/** Консервативное добавление спека, чьи маршруты не удалось определить. */
+function collectUnknownRouteSpec(spec, specAbs, touchedAbs, graph, out) {
+  out.picked.push(spec);
+  const hit = touchedAbs.filter((a) => graph.specSources(specAbs).has(a));
+  out.logs.push(
+    hit.length > 0
+      ? `${spec}: маршруты не определены, ссылается напрямую на ${hit.map((a) => path.relative(ROOT, a)).join(', ')}`
+      : `${spec}: маршруты не определены (нет #/…, литералов маршрутов и e2e-pages) — включается консервативно`
+  );
+}
+
+/** Прямые ссылки спеков на не-special модули (вне стилей/каркаса/локалей) при веере маршрутов (D-17a). */
+function addFanoutDirectSpecs(specsAll, directSrcAbs, graph, res, reasons) {
+  if (directSrcAbs.length === 0) return;
+  for (const spec of specsAll) {
+    if (res.specsForced.has(spec)) continue;
+    const sources = graph.specSources(path.join(ROOT, 'frontend', spec));
+    const hit = directSrcAbs.filter((a) => sources.has(a));
+    if (hit.length === 0) continue;
+    res.specsDirect.add(spec);
+    reasons.push(`${spec}: ссылается напрямую на ${hit.map((a) => path.relative(ROOT, a)).join(', ')} (при веере маршрутов)`);
+  }
+}
+
+/** Свёртка косвенного фронтенд-веера (> hubPercent) к контракту оболочки (D-17a). */
+function applyRouteFanout(opts, whyText) {
+  const { specsAll, directSrcAbs, graph, res, reasons, addForced, addShellCanary, isReadSpec, isPwAll } = opts;
+  addForced(PAGES_SPEC, 'обход всех маршрутов без сужения (косвенный веер маршрутов)');
+  addShellCanary(SHELL_READ_CANARY, isReadSpec, 'читающая канарейка оболочки', 'косвенный веер маршрутов');
+  addShellCanary(
+    SHELL_APPLY_CANARY,
+    (t) => /\bconfirmApply\(/.test(t),
+    'канарейка каркаса «правка → Применить»',
+    'косвенный веер маршрутов'
+  );
+  if (isPwAll()) {
+    specsAll.forEach((s) => res.specsDirect.add(s));
+    return;
+  }
+  addFanoutDirectSpecs(specsAll, directSrcAbs, graph, res, reasons);
+  reasons.push(
+    `косвенный веер маршрутов: ${whyText} — pages без сужения, канарейки оболочки и прямые ссылки спеков (D-17a)`
+  );
+}
+
+/** Сопоставление одного спека с затронутыми маршрутами (обычный режим без веера). */
+function matchSpecByRoutes(spec, opts, out) {
+  const { affected, touchedAbs, graph, star } = opts;
+  if (star.has(spec)) {
+    out.picked.push(spec);
+    out.logs.push(`${spec}: обходит все страницы — сужается до затронутых`);
+    return;
+  }
+  const specAbs = path.join(ROOT, 'frontend', spec);
+  const text = readFileSync(specAbs, 'utf8');
+  const routes = graph.mod.specRoutes(text, graph.routes);
+  if (routes === null) {
+    collectUnknownRouteSpec(spec, specAbs, touchedAbs, graph, out);
+    return;
+  }
+  const hitRoutes = [...routes].filter((r) => affected.has(r)).sort();
+  if (hitRoutes.length > 0) {
+    out.picked.push(spec);
+    out.logs.push(`${spec}: открывает затронутые страницы (${hitRoutes.join(', ')})`);
+  } else if (affected.has('dashboard') && graph.mod.rootEntryIgnored(text, routes)) {
+    // сужение принято (D-32): вход через корень не считается маршрутом dashboard, если у спека
+    // есть другие маршруты (в том числе случайный литерал); страховка — pages и канарейка
+    out.logs.push(`${spec}: вход через корень не считается маршрутом dashboard (у спека есть другие маршруты) — не выбран`);
+  }
+}
+
+/** Сбор спеков по маршрутам без мутации res (для оценки веера до применения). */
+function collectRouteMatches(opts) {
+  const out = { picked: [], logs: [] };
+  for (const spec of opts.specsAll) {
+    if (!opts.res.specsForced.has(spec)) matchSpecByRoutes(spec, opts, out);
+  }
+  return out;
+}
+
+/** Сужение обхода `// e2e-pages: *` до затронутых верхних маршрутов, если нет forced-обхода. */
+function narrowWalkRoutes(affected, graph, star, res, reasons) {
+  const all = new Set([...res.specsDirect, ...res.specsOther]);
+  const walkSelected = [...all].some((s) => star.has(s));
+  const walkForced = [...res.specsForced].some((s) => star.has(s));
+  if (!walkSelected || walkForced) return;
+  // Обход pages называет страницы (`page:config`), не вкладки: вкладка сужает до страницы
+  const tops = new Set([...affected].map((r) => graph.mod.topRoute(r)));
+  const routes = [...tops].filter((r) => SAFE_ROUTE.test(r)).sort();
+  if (routes.length !== tops.size) {
+    reasons.push('маршрут с небезопасным именем — обход идёт целиком');
+  } else {
+    res.grepRoutes = routes;
+  }
+}
+
+/** Помаршрутный выбор спеков Playwright: свёртка веера > hubPercent (D-17a) или точечный отбор. */
+function applyAffectedRoutes(opts) {
+  const { affected, graph, specsAll, star, res, reasons } = opts;
+  const affectedTops = new Set([...affected].map((r) => graph.mod.topRoute(r)));
+  const topRoutesTotal = new Set([...graph.routes].map((r) => graph.mod.topRoute(r))).size;
+  if (topRoutesTotal > 0 && affectedTops.size * 100 > topRoutesTotal * hubPercent) {
+    applyRouteFanout(opts, `затронуто ${affectedTops.size} из ${topRoutesTotal} верхних маршрутов (> ${hubPercent}%)`);
+    return;
+  }
+  const matches = collectRouteMatches(opts);
+  if (specsAll.length > 0 && matches.picked.length * 100 > specsAll.length * hubPercent) {
+    applyRouteFanout(opts, `по маршрутам выбрано ${matches.picked.length} из ${specsAll.length} спеков (> ${hubPercent}%)`);
+    return;
+  }
+  for (const s of matches.picked) res.specsDirect.add(s);
+  reasons.push(...matches.logs);
+  narrowWalkRoutes(affected, graph, star, res, reasons);
+}
+
 /** Ближайший каталог с .go-файлами для изменённого файла (в том числе удалённого). */
 function goDirOf(file) {
   let dir = path.posix.dirname(file);
@@ -2828,48 +2943,23 @@ async function select(changed) {
     if (pwAll) {
       specsAll.forEach((s) => res.specsDirect.add(s));
     } else if (affected.size > 0) {
-      for (const spec of specsAll) {
-        if (res.specsForced.has(spec)) continue;
-        if (star.has(spec)) {
-          res.specsDirect.add(spec);
-          reasons.push(`${spec}: обходит все страницы — сужается до затронутых`);
-          continue;
-        }
-        const specAbs = path.join(ROOT, 'frontend', spec);
-        const text = readFileSync(specAbs, 'utf8');
-        const routes = graph.mod.specRoutes(text, graph.routes);
-        if (routes === null) {
-          // Маршрут не известен: прямые ссылки спека на изменённые файлы называются, иначе
-          // включение консервативное
-          res.specsDirect.add(spec);
-          const hit = touchedAbs.filter((a) => graph.specSources(specAbs).has(a));
-          reasons.push(
-            hit.length > 0
-              ? `${spec}: маршруты не определены, ссылается напрямую на ${hit.map((a) => path.relative(ROOT, a)).join(', ')}`
-              : `${spec}: маршруты не определены (нет #/…, литералов маршрутов и e2e-pages) — включается консервативно`
-          );
-        } else if ([...routes].some((r) => affected.has(r))) {
-          res.specsDirect.add(spec);
-          reasons.push(`${spec}: открывает затронутые страницы (${[...routes].filter((r) => affected.has(r)).sort().join(', ')})`);
-        } else if (affected.has('dashboard') && graph.mod.rootEntryIgnored(text, routes)) {
-          // сужение принято (D-32): вход через корень не считается маршрутом dashboard, если у спека
-          // есть другие маршруты (в том числе случайный литерал); страховка — pages и канарейка
-          reasons.push(`${spec}: вход через корень не считается маршрутом dashboard (у спека есть другие маршруты) — не выбран`);
-        }
-      }
-      const all = new Set([...res.specsDirect, ...res.specsOther]);
-      const walkSelected = [...all].some((s) => star.has(s));
-      const walkForced = [...res.specsForced].some((s) => star.has(s));
-      if (walkSelected && !walkForced) {
-        // Обход pages называет страницы (`page:config`), не вкладки: вкладка сужает до страницы
-        const tops = new Set([...affected].map((r) => graph.mod.topRoute(r)));
-        const routes = [...tops].filter((r) => SAFE_ROUTE.test(r)).sort();
-        if (routes.length !== tops.size) {
-          reasons.push('маршрут с небезопасным именем — обход идёт целиком');
-        } else {
-          res.grepRoutes = routes;
-        }
-      }
+      const directSrcAbs = touchedSrc
+        .filter((rel) => !special.has(rel))
+        .map((rel) => path.join(ROOT, 'frontend', rel));
+      applyAffectedRoutes({
+        affected,
+        touchedAbs,
+        directSrcAbs,
+        graph,
+        specsAll,
+        star,
+        res,
+        reasons,
+        addForced,
+        addShellCanary,
+        isReadSpec,
+        isPwAll: () => pwAll
+      });
     }
   }
 
