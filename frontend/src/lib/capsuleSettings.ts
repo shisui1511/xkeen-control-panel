@@ -71,7 +71,3 @@ export function updateCapsuleConfig(patch: Partial<CapsuleConfig>): void {
     return updated;
   });
 }
-
-export function resetCapsuleConfig(): void {
-  capsuleConfigStore.set({ ...DEFAULT_CAPSULE_CONFIG });
-}

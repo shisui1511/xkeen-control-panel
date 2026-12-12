@@ -313,8 +313,3 @@ export async function fetchClientExitIP(force = false, lang = 'ru'): Promise<Cli
 
   return currentFetchPromise;
 }
-
-export function resetClientExitIpStore(): void {
-  currentFetchPromise = null;
-  clientExitIpStore.set(INITIAL_STATE);
-}
