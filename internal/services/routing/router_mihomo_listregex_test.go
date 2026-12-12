@@ -60,6 +60,7 @@ func rtlrWriteDat(t *testing.T, path string, domains [][2]any) {
 }
 
 func TestRouterMihomoListRegexComma(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	dir := rtWorkSubdir(t, "rl-")
 	// Типы Domain в dat: 1 — regexp, 2 — домен с поддоменами.
 	rtlrWriteDat(t, filepath.Join(dir, rtlrFile), [][2]any{

@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/cores"
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
@@ -295,6 +296,7 @@ func rtdxServerWith(servers []any, domain string) map[string]any {
 }
 
 func TestRouterDNSXrayPaths(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	s := rtdxNewSetup(t)
 	params := configlayer.DNSTakeoverParams{Zones: []string{rtdxZone}}
 	live := s.live()

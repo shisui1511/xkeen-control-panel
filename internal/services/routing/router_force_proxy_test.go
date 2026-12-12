@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 )
 
@@ -88,6 +89,7 @@ func rtfpXrayRules(t *testing.T, e *rtEnv) []map[string]any {
 }
 
 func TestRouterForceProxyRuleFirst(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	t.Run("xray_foreign_tag_rule_first", func(t *testing.T) {
 		e := rtNewEnv(t, rtWithKernels(rtXrayOnly))
 		e.addMyLinks(t, "vless_ws", "trojan_grpc", "ss_plain")

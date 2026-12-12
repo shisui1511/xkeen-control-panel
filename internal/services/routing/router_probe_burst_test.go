@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // rtpbConnectivity — адрес проверки связи роутера в сценарии: на него никто не
@@ -36,6 +38,7 @@ func rtpbPing(t *testing.T, e *rtEnv) (ping map[string]any, subjects []string) {
 // не трогается (Applier не задан), ядро тест не читает и не переключает —
 // метка ядра не нужна.
 func TestRouterXrayProbeBurstFields(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	e := rtNewEnv(t, rtWithKernels(rtXrayOnly))
 	e.addMyLinks(t, "vless_ws", "trojan_grpc", "ss_plain")
 	wantSel := rtxXrayTags(e, t)

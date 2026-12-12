@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing/lists"
 )
@@ -75,6 +76,7 @@ func (e *rtEnv) rtsManifestInert(t *testing.T, kernel, rel string) (inert, found
 }
 
 func TestRouterMihomoSplitGenerators(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	rtNeedKernels(t)
 
 	// D-11: пока Mihomo не под управлением панели, профиль панели и провайдеры правил
@@ -164,6 +166,7 @@ func TestRouterMihomoSplitGenerators(t *testing.T) {
 // «Применить». Диск и ядра стенда не трогаются, ядро тест не читает и не
 // переключает — метка ядра не нужна.
 func TestRouterMihomoSplitChecks(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	rtNeedKernels(t)
 
 	e := rtNewEnv(t)

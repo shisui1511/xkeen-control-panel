@@ -522,7 +522,7 @@ func rtdsSilentUDP(t *testing.T) int {
 }
 
 func TestRouterDNSCoreFacts(t *testing.T) {
-	work := routertest.Current(t).WorkDir
+	work := routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate").WorkDir
 	standBefore, _ := rtdsCoreProcs(work)
 	svc := rtdsServiceDomain()
 	rtdsFact(t, "svc_domain", rtdsYesNo(svc != ""))

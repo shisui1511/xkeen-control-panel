@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // rtVersionRE — число версии в выводе `xray version` и `mihomo -v`.
@@ -89,6 +91,7 @@ func rtViewHas(list []IssueView, code string, kv ...string) bool {
 // предупреждения тем же расчётом, что у проверки до записи (D-01, D-13).
 // Ядро не читается и не переключается — метки ядра нет.
 func TestRouterRoutingView(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	e := rtNewEnv(t)
 	e.addMyLinks(t, rtLinkNames...)
 
@@ -193,6 +196,7 @@ func TestRouterRoutingView(t *testing.T) {
 
 // Правила, варианты участника, доступность функций и испорченные секции.
 func TestRouterRoutingViewRules(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	e := rtNewEnv(t)
 	e.addMyLinks(t, rtLinkNames...)
 	cat := e.catalog(t)

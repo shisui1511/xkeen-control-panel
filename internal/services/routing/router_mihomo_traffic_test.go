@@ -238,6 +238,7 @@ func (m *rtmtMeasure) addTo(doc map[string]any) {
 // провайдера правил и рост VmRSS в format: text против format: yaml.
 func TestRouterMihomoFailClosed(t *testing.T) {
 	routertest.Slow(t, "мёртвые узлы и замер PUT провайдера правил (text против yaml) на живом Mihomo")
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	probeURL, targetURL := rtmtTarget(t)
 	core := rtNewMihomoCore(t)
 	e := rtNewEnv(t, rtWithKernels(rtMihomoOnly), rtWithMihomoCore(core))
@@ -425,6 +426,7 @@ func rtmtReserveCase(t *testing.T, mainAlive bool) {
 // (логическое AND, A9) принято ядром и не задевает TCP на 443. Узел — локальный
 // процесс Xray с журналом доступа, интернет не нужен.
 func TestRouterMihomoRulesTraffic(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	nodePort, accessLog := rtStartNode(t)
 	core := rtNewMihomoCore(t)
 	e := rtNewEnv(t, rtWithKernels(rtMihomoOnly), rtWithMihomoCore(core))

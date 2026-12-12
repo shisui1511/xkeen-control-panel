@@ -33,6 +33,7 @@ import (
 // Рабочее ядро не читается и не переключается, поэтому метка ядра не нужна.
 func TestRouterPingTempXray(t *testing.T) {
 	routertest.Slow(t, "пачки временного Xray на реальном времени: отмена зависших узлов и замер памяти на 48 узлах")
+	routertest.OneCore(t, "запускает изолированный временный Xray, не зависит от активного ядра стенда", "TestRouterSpeedSpikeFootprint")
 	if _, err := os.Stat("/opt/sbin/xray"); err != nil {
 		t.Fatal("xray_binary_missing")
 	}

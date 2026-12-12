@@ -47,6 +47,7 @@ func rtHasIssue(issues []configlayer.BuildIssue, code, param, value string) bool
 // узел tuic есть только в предпросмотре Mihomo, отдельный узел входит в группу
 // мимо фильтров.
 func TestRouterGroupsDefaultsAndResolve(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	e := rtNewEnv(t)
 
 	// Источников нет — групп нет, «Применить» не блокируется даже при взятой
@@ -241,6 +242,7 @@ func TestRouterGroupsDefaultsAndResolve(t *testing.T) {
 // Пустая для всех установленных ядер группа блокирует «Применить» при взятой
 // маршрутизации; после отказа от неё (Release) «Применить только узлы» проходит.
 func TestRouterGroupEmptyBlocksApply(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	e := rtNewEnv(t)
 	e.addMyLinks(t, rtLinkNames...)
 	if _, err := e.svc.Take(e.rev(t)); err != nil {
@@ -425,7 +427,7 @@ func rtWantInvalid(t *testing.T, label string, err error, field, reason string) 
 // нет), порядок правил с неподвижным «Остальным», параметры проверки узлов.
 func TestRouterRulesModel(t *testing.T) {
 	e := rtNewEnv(t)
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 
 	// Параметры проверки по умолчанию (D-12): интервал зависит от архитектуры.
 	def, err := e.svc.Probe()
@@ -776,6 +778,7 @@ func TestRouterRulesModel(t *testing.T) {
 // помечено cond_conflict в представлении и в проверке и блокирует «Применить»;
 // выключенное правило проблемы не даёт.
 func TestRouterRuleCondConflict(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	e := rtNewEnv(t)
 	e.addMyLinks(t, "vless_ws")
 	proxy, ok := rtGroupByName(e.groups(t), "Прокси")

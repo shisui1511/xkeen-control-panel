@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing/lists"
 )
@@ -129,6 +130,7 @@ func rtmCountLines(t *testing.T, path string) int {
 // Группы и правила черновика после «Применить» со взятием превращаются в профиль
 // панели Mihomo секциями и проходят `mihomo -t`; возврат убирает профиль.
 func TestRouterMihomoGroupsMaterialize(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	e := rtNewEnv(t, rtWithKernels(rtMihomoOnly))
 	user := e.writeUserProfile(t)
 	e.addMyLinks(t, "vless_ws", "trojan_grpc", "ss_plain")
@@ -330,6 +332,7 @@ func rtmDatRefs(ix *lists.Index) (site, ip *lists.ListRef) {
 // Правила и списки dat в Mihomo: строки rules, свои текстовые провайдеры правил с
 // теми же данными, что видит Xray, пороги версий.
 func TestRouterMihomoRulesAndLists(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	t.Run("lists_and_rules", func(t *testing.T) {
 		ix := lists.NewIndex("")
 		site, ipList := rtmDatRefs(ix)

@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/sources"
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
@@ -232,6 +233,7 @@ func rtarSaw(port int, accessLog, domain string) bool {
 }
 
 func TestRouterArbiter(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	// Окно ставит узел окна, клик внутри окна — перехват до конца окна, тик его не
 	// откатывает, «Вернуть расписание» ставит узел окна, по концу окна — исходный
 	// выбор, окно следующего дня действует снова (D-01, D-04, D-06). Трафик —

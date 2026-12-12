@@ -17,6 +17,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 )
@@ -179,6 +180,7 @@ func rtmsRemoveSections(t *testing.T, e *rtEnv) {
 // взятием (D-09); профиль без секций собирается из пресетов с портами
 // прежнего профиля; без прежнего профиля секции берутся из встроенной базы.
 func TestRouterMihomoSectionsKeepUserKeys(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	t.Run("take_keeps_user_keys", func(t *testing.T) {
 		e := rtNewEnv(t, rtWithKernels(rtMihomoOnly))
 		user := rtmsWriteProfile(t, e, rtmsFixture)
@@ -617,6 +619,7 @@ func rtmsForeignEnv(t *testing.T) *rtEnv {
 // sampling, остальные ключи pingConfig); пробы, которые пользователь уже менял,
 // не перезаписываются.
 func TestRouterXrayProbeSeedFromForeign(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	t.Run("seeded_from_foreign", func(t *testing.T) {
 		e := rmsSeedEnv(t)
 		wantSel := rtxXrayTags(e, t)

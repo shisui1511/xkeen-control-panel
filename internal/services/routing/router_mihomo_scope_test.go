@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 )
 
@@ -81,6 +82,7 @@ func rtscConfigLink(t *testing.T, e *rtEnv) string {
 }
 
 func TestRouterMihomoScopedTake(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	rtNeedKernels(t)
 
 	// Взять только Mihomo: config.yaml на профиле панели, Xray за XKeen, чужой

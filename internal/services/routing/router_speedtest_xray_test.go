@@ -37,7 +37,7 @@ import (
 
 func TestRouterSpeedtestXrayGate(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "внесение сбоя: потеря API, внешний выбор узла, перезапуск процесса и обрыв потока")
-	routertest.CoreSpecific(t)
+	routertest.OneCore(t, "запускает изолированный процесс Xray, не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	rtNeedBins(t, rtXrayBin)
 
 	ctx := context.Background()

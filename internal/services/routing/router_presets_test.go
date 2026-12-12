@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing/lists"
 )
@@ -113,6 +114,7 @@ func rtpAssertShape(t *testing.T, e *rtEnv, user Rule, plan PresetPlan, id strin
 
 // Состав пресетов по спискам стенда, план, применение и смена пресета.
 func TestRouterPresetsCompose(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	e := rtpNewEnv(t, rtWithKernels(rtXrayOnly))
 	user := e.rtpUserRule(t)
 
@@ -384,6 +386,7 @@ func TestRouterPresetsCompose(t *testing.T) {
 
 // Взятие с пресетом — одна правка черновика: routing.managed, группы и правила.
 func TestRouterPresetsTakeWithPreset(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	e := rtpNewEnv(t, rtWithKernels(rtXrayOnly))
 	view, err := e.svc.Presets()
 	if err != nil {
@@ -481,6 +484,7 @@ func rtpCountries(t *testing.T, view PresetsView) []string {
 // на стенде берётся маршрутизация с пресетом и «Применить» с настоящими
 // xray run -test и mihomo -t (D-31). Выполняется в план-сессии 146-16.
 func TestRouterPresetsValidByKernels(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	k := rtpKernels()
 	if !k.Xray && !k.Mihomo {
 		t.Skip("на устройстве нет ни Xray, ни Mihomo")

@@ -100,6 +100,7 @@ func rtsSameOutbound(a, b map[string]any) bool {
 // запускается (pending_stopped); «Применить» после правки другого правила
 // сохраняет выбор.
 func TestRouterSelectXray(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	ctx := context.Background()
 	e := rtNewEnv(t, rtWithKernels(rtXrayOnly), rtWithSelection())
 	e.addMyRaw(t, "socks5://127.0.0.1:9#sel-a", "socks5://127.0.0.1:10#sel-b")
@@ -312,6 +313,7 @@ func TestRouterSelectXray(t *testing.T) {
 // фильтра «включить» не предлагается и отвергается member_invalid, выбор ядра
 // не меняется; узел из фильтра выбирается.
 func TestRouterSelectOutsideComposition(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	ctx := context.Background()
 	e := rtNewEnv(t, rtWithSelection())
 	e.addMyRaw(t, "socks5://127.0.0.1:9#scope-in-a", "socks5://127.0.0.1:10#scope-out-b")
@@ -405,6 +407,7 @@ func rtsWaitNow(t *testing.T, core *rtMihomoCore, group, want string, wait time.
 // настоящим раннером пинга (PingRequest → Runner → ProviderProxyDelay).
 func TestRouterSelectMihomoReconcile(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальная загрузка: настоящая подписка стенда для одноимённых узлов и провайдерного замера")
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	ctx := context.Background()
 	core := rtNewMihomoCore(t)
 	e := rtNewEnv(t, rtWithKernels(rtMihomoOnly), rtWithMihomoCore(core), rtWithSelection())
@@ -1123,6 +1126,7 @@ func rtsExpectFast(t *testing.T, label string, res SelectResult, err error) {
 // проходов Live, xcp-groups и now сходятся, уведомлений routing_select: и маркеров
 // нет. Отдельный процесс Mihomo в каталоге теста, ядро стенда не трогается.
 func TestRouterSelectMihomoFirst(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	ctx := context.Background()
 	f := rtsNewFast(t, [2]string{"Ранний 1", "Ранний 2"})
 	e, core, xrayTag, mihomoName := f.e, f.core, f.xrayTag, f.mihomoName
@@ -1252,6 +1256,7 @@ func TestRouterSelectMihomoFirst(t *testing.T) {
 // selection.go и selection_gate.go.
 func TestRouterSelectMihomoFaults(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "внесение сбоя: остановка своего процесса Mihomo и замок применения посреди быстрого пути выбора")
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	ctx := context.Background()
 	f := rtsNewFast(t, [2]string{"Сбой 1", "Сбой 2"})
 	e, core := f.e, f.core
@@ -1773,6 +1778,7 @@ func rtsDriftFile(t *testing.T, path string) func() {
 // записью. Сбой выбора — убранный сокет контроллера при живом процессе. Отдельный процесс
 // Mihomo в каталоге теста, ядро стенда не трогается.
 func TestRouterSelectMihomoLinked(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	ctx := context.Background()
 	core := rtNewMihomoCore(t)
 	e := rtNewEnv(t, rtWithKernels(rtMihomoOnly), rtWithMihomoCore(core), rtWithSelection())
@@ -2048,6 +2054,7 @@ func (e *rtEnv) svcSaveProbe(url string) error {
 // перетирает. Тот же путь проходит переключение ядра с Xray на Mihomo: новый
 // процесс. Ядро стенда не трогается (отдельный процесс в каталоге теста).
 func TestRouterSelectMihomoStart(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	ctx := context.Background()
 	core := rtNewMihomoCore(t)
 	e := rtNewEnv(t, rtWithKernels(rtMihomoOnly), rtWithMihomoCore(core), rtWithSelection())

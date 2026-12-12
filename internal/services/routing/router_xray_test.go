@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing/lists"
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
@@ -171,6 +172,7 @@ func rtxXrayTags(e *rtEnv, t *testing.T) []string {
 // Группы и правила черновика после «Применить» со взятием превращаются в файлы
 // Xray и проходят проверку ядром; возврат маршрутизации убирает файлы панели.
 func TestRouterXrayGroupsMaterialize(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	e := rtNewEnv(t, rtWithKernels(rtXrayOnly))
 	e.addMyLinks(t, "vless_ws", "trojan_grpc", "ss_plain")
 
@@ -309,6 +311,7 @@ func rtxYesNo(v bool) string {
 // без fallbackTag при первом исходящем freedom (как пользовательский
 // 04_outbounds.json без .tail) отдаёт трафик напрямую (поправка к 143 Q6).
 func TestRouterXrayBalancerFailClosed(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	e := rtNewEnv(t, rtWithKernels(rtXrayOnly))
 	// Мёртвые узлы: на этих портах loopback никто не слушает.
 	e.addMyRaw(t, "socks5://127.0.0.1:9#dead-1", "socks5://127.0.0.1:10#dead-2")
@@ -567,6 +570,7 @@ func rtxDatRefs() (site, ip *lists.ListRef) {
 // вариант проходит проверку ядром (настоящий xray run -test), форма проверяется
 // по записанным файлам.
 func TestRouterXrayRulesTranslate(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	t.Run("conditions", func(t *testing.T) {
 		e := rtNewEnv(t, rtWithKernels(rtXrayOnly))
 		e.addMyLinks(t, "vless_ws")
