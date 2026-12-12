@@ -20,7 +20,7 @@
   import { ownerState } from './routing/routingOwner';
   import ApplyPreviewModal from './ApplyPreviewModal.svelte';
   import { applyPreviewOpen, openApplyPreview } from '../../lib/configPreview';
-  import { applyGate, applyGateHint, applyHolderHint } from './applyGate';
+  import { applyCheckHint, applyGate, applyGateHint, applyHolderHint } from './applyGate';
 
   interface Props {
     /** Без полосы: остаются только перехват взятия и окно изменений (страница мастера, 149 D-23 шаг 5). */
@@ -62,6 +62,7 @@
   // Связь со слоем потеряна: состояние черновика на сервере неизвестно, поэтому обе кнопки
   // неактивны, а «Применить» в title называет ту же причину, что и строка статуса
   const applyHint = $derived(applyGateHint($applyGate, $t));
+  const checkHint = $derived(applyCheckHint($applyGate, $t));
   const showReasons = $derived(
     shown &&
       dirty &&
@@ -202,12 +203,9 @@
           <span class="status-sub" data-testid="config-apply-blocked-drift">{driftText}</span>
         {/if}
         {#if shown && dirty && checkCount > 0}
-          <span
-            class="status-sub"
-            title={$t('cfg.routing.apply_blocked_hint')}
-            data-testid="config-apply-blocked"
-          >
-            {$tp('cfg.routing.apply_blocked', checkCount)}
+          <span class="status-sub" title={checkHint} data-testid="config-apply-blocked">
+            {$tp('cfg.apply_blocked_checks', checkCount)}
+            {#if $applyGate.checkSection}{checkHint}{/if}
           </span>
         {/if}
         {#if holderHint !== ''}

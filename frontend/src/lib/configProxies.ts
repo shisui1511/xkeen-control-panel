@@ -138,10 +138,32 @@ export interface NowDelay {
   at: string;
 }
 
+export interface Operation {
+  kind: '' | 'ping' | 'speedtest';
+  id: string;
+}
+
 export interface PingSnapshot {
+  profile: PingProfile;
+  heavy: Operation;
   batch?: PingBatch;
   results: Record<string, PingResult>;
 }
+
+export interface PingProfile {
+  class: 'strong' | 'medium' | 'weak' | 'minimal' | 'unknown';
+  limits: {
+    ping: { parallel: number; chunk: number; mem_need_mb: number };
+    memory_reserve_mb: number;
+  };
+}
+
+export interface MemoryError {
+  need_mb: number | string;
+  free_mb: number | string;
+}
+
+export type PingMemory = MemoryError;
 
 export interface PingBatch {
   id: string;
@@ -155,6 +177,8 @@ export interface PingBatch {
   excluded: number;
   fallback_reason?: 'no_xray_binary' | 'low_memory' | 'xray_rejected';
   reason_code?: string;
+  memory_check?: 'known' | 'unknown';
+  memory_error?: MemoryError;
   started_at: string;
   finished_at?: string;
 }
@@ -250,7 +274,11 @@ export async function loadResults(): Promise<void> {
   try {
     const data = await apiFetchJSON<PingSnapshot>(`${PROXIES_BASE}/results`);
     if (seq !== resultsSeq) return;
-    pingSnapshot.set({ ...data, results: data.results ?? {} });
+    pingSnapshot.set({
+      ...data,
+      heavy: data.heavy ?? { kind: '', id: '' },
+      results: data.results ?? {}
+    });
   } catch {
     // Результаты прежних замеров не стираются: следующее событие перечитает их снова
   }
@@ -327,11 +355,12 @@ export async function restoreSchedule(group: string): Promise<SelectResult> {
 }
 
 /** Запуск пачки пинга: всех групп или одной; повтор во время пачки присоединяется к ней. */
-export function startPing(scope: 'all' | 'group', group?: string): Promise<PingStart> {
-  return post<PingStart>(
-    `${PROXIES_BASE}/ping`,
-    scope === 'group' ? { scope, group: group ?? '' } : { scope }
-  );
+export function startPing(
+  scope: 'all' | 'group',
+  group?: string,
+  confirmed?: true
+): Promise<PingStart> {
+  return post<PingStart>(`${PROXIES_BASE}/ping`, { scope, group, confirmed });
 }
 
 /** Отмена общей пачки (из любой вкладки); готовые результаты остаются. */
@@ -377,7 +406,7 @@ export function proxiesErrorText(
 /** Дебаунс перечитывания по событиям слоя. */
 export const PROXIES_DEBOUNCE_MS = 300;
 
-/** Вид события proxies: select, structure, ping или batch; без данных — ''. */
+/** Вид события proxies. */
 function eventKind(data: unknown): string {
   const kind = (data as { kind?: unknown } | null | undefined)?.kind;
   return typeof kind === 'string' ? kind : '';
@@ -385,8 +414,9 @@ function eventKind(data: unknown): string {
 
 /**
  * Подписка страницы на события слоя через общий поток SSE (второго потока нет).
- * proxies: выбор и состав — перечитать вид, пинг и пачка — результаты, без данных
- * (восстановление связи) — оба; routing и sources — вид. Перечитывание с дебаунсом
+ * proxies: выбор и состав — перечитать вид; пинг, пачка, занятость и замер скорости —
+ * результаты (общий heavy, без перезагрузки вида). Без данных (восстановление связи) —
+ * оба; routing и sources — вид. Перечитывание с дебаунсом
  * 300 мс; событие до первой загрузки вида откладывается до её конца (первое чтение
  * могло уйти раньше события). Возвращает отписку для ухода со страницы.
  */
@@ -419,7 +449,8 @@ export function attachProxiesLive(): () => void {
     onLayerEvent('proxies', (data) => {
       const kind = eventKind(data);
       if (kind === 'select' || kind === 'structure') viewSoon();
-      else if (kind === 'ping' || kind === 'batch') resultsSoon();
+      else if (kind === 'ping' || kind === 'batch' || kind === 'heavy' || kind === 'speedtest')
+        resultsSoon();
       else {
         viewSoon();
         resultsSoon();

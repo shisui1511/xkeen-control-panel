@@ -95,8 +95,10 @@ func parseXrayInbound(raw json.RawMessage) xrayInbound {
 		Tag      string          `json:"tag"`
 		Listen   string          `json:"listen"`
 		Port     json.RawMessage `json:"port"`
+		Protocol string          `json:"protocol"`
 		Settings struct {
-			Network string `json:"network"`
+			Network        *json.RawMessage `json:"network"`
+			AllowedNetwork *json.RawMessage `json:"allowedNetwork"`
 		} `json:"settings"`
 	}
 	_ = json.Unmarshal(raw, &in)
@@ -105,7 +107,19 @@ func parseXrayInbound(raw json.RawMessage) xrayInbound {
 		out.listen = "0.0.0.0"
 	}
 	out.single, _ = parsePort(in.Port)
-	for _, n := range strings.Split(in.Settings.Network, ",") {
+	// Xray отдаёт приоритет прежнему network, если заданы оба поля.
+	network := in.Settings.Network
+	if network == nil && (in.Protocol == "tunnel" || in.Protocol == "dokodemo-door") {
+		network = in.Settings.AllowedNetwork
+	}
+	var networks []string
+	if network != nil && json.Unmarshal(*network, &networks) != nil {
+		var list string
+		if json.Unmarshal(*network, &list) == nil {
+			networks = strings.Split(list, ",")
+		}
+	}
+	for _, n := range networks {
 		if n = strings.ToLower(strings.TrimSpace(n)); n != "" {
 			out.networks = append(out.networks, n)
 		}

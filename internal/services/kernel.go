@@ -855,6 +855,23 @@ func (s *KernelService) Get(name string) *KernelInfo {
 	return &snap
 }
 
+// Version возвращает установленную версию ядра из версионного кеша (см. Get),
+// не сканируя /proc и каталог резервных копий.
+func (s *KernelService) Version(name string) string {
+	s.mu.Lock()
+	k, ok := s.kernels[name]
+	var snap KernelInfo
+	if ok {
+		s.resolveBinaryPath(k)
+		snap = *k
+	}
+	s.mu.Unlock()
+	if !ok {
+		return ""
+	}
+	return s.detectVersion(&snap)
+}
+
 // SetChannel переключает канал обновлений ядра (stable/preview) и сохраняет выбор
 // на диск, чтобы он пережил рестарт xcp (T-CH-02). Ошибки: ErrInvalidChannel,
 // ErrKernelNotFound, ErrKernelBusy (над ядром идёт установка, откат или загрузка

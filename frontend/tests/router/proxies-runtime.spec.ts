@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { test, expect, type Browser, type Page } from '@playwright/test';
+import { test, expect, type Browser, type Page, type Request } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
 import { CORE_TAG, FULL_TAG, SLOW_ANNOTATION, TIER_FULL_ANNOTATION } from './lib/known';
@@ -98,6 +98,8 @@ async function startBatch(page: Page, testId: string, prevId: string): Promise<s
         }
         if (now.state !== 'running' && (await button.getAttribute('aria-disabled')) !== 'true') {
           await button.click();
+          const confirm = page.getByRole('button', { name: /Запустить всё равно|Run anyway/ });
+          if (await confirm.isVisible()) await confirm.click();
         }
         return `пачка не началась (${now.state || 'нет'})`;
       },
@@ -232,6 +234,123 @@ test.afterAll(async ({ browser }) => {
     });
   }
 });
+
+test(
+  'profile ping admission',
+  {
+    tag: CORE_TAG,
+    annotation: {
+      type: SLOW_ANNOTATION,
+      description: 'реальное окно запуска после применения и сохранение предыдущих замеров'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 3);
+    await openProxies(page);
+    const stats = await page.request.get('/api/system/stats');
+    expect(stats.ok()).toBe(true);
+    const { router_profile: profile } = await stats.json();
+    expect(profile?.class).toMatch(/^(strong|medium|weak|minimal)$/);
+    const weak = profile.class === 'weak' || profile.class === 'minimal';
+    const notice = page.getByTestId('ping-class-notice');
+    if (weak) await expect(notice).toHaveAttribute('data-class', profile.class);
+    else await expect(notice).toHaveCount(0);
+
+    const resultsPath = '/api/configlayer/proxies/results';
+    const pingPath = '/api/configlayer/proxies/ping';
+    const check = 'proxies-ping-all';
+    const previous = await startBatch(page, check, (await lastBatch(page)).id);
+    await expect.poll(async () => (await lastBatch(page)).state, { timeout: T.save }).toBe('done');
+    const before = await api(page, 'GET', resultsPath);
+    expect(before.status).toBe(200);
+    expect(Object.keys(before.data?.results ?? {}).length).toBeGreaterThan(0);
+
+    const second = await page.context().newPage();
+    try {
+      await openProxies(second);
+      let expectedBatch = previous;
+      let joined = false;
+      for (let attempt = 0; attempt < 5 && !joined; attempt++) {
+        let onReq: ((req: Request) => void) | undefined;
+        const secondReply = new Promise<Awaited<ReturnType<typeof api>>>((resolve) => {
+          onReq = (req: Request) => {
+            if (req.url().endsWith(pingPath) && req.method() === 'POST') {
+              page.off('request', onReq!);
+              onReq = undefined;
+              void api(second, 'POST', pingPath, { scope: 'all' }).then(resolve);
+            }
+          };
+          page.on('request', onReq);
+        });
+        const started = page.waitForResponse(
+          (res) => res.url().endsWith(pingPath) && res.request().method() === 'POST',
+          { timeout: T.action }
+        );
+        await page.getByTestId(check).click();
+        const confirm = page.getByRole('button', { name: /Запустить всё равно|Run anyway/ });
+        if (await confirm.isVisible()) await confirm.click();
+        const first = await started;
+        if (onReq) page.off('request', onReq);
+        const reply = await secondReply;
+        if (first.status() === 409) {
+          await page.waitForTimeout(1000);
+          continue;
+        }
+        expect(first.status()).toBe(200);
+        const firstBody = (await first.json()) as {
+          data?: { batch_id?: string; joined?: boolean };
+        };
+        const id = String(firstBody.data?.batch_id ?? '');
+        expect(id).not.toBe('');
+        if (weak && reply.status === 409 && reply.code === 'confirmation_required') {
+          expectedBatch = id;
+          continue;
+        }
+        expect(reply.status).toBe(200);
+        expectedBatch = String(reply.data?.batch_id ?? '');
+        expect(expectedBatch).not.toBe('');
+        joined =
+          expectedBatch === id && (reply.data?.joined === true || firstBody.data?.joined === true);
+        if (!joined) {
+          await expect
+            .poll(async () => (await lastBatch(page)).state, { timeout: T.save })
+            .not.toBe('running');
+        }
+      }
+      expect(joined, 'вторая вкладка присоединилась к той же пачке').toBe(true);
+      if (!weak) await expect(page.getByRole('dialog')).toHaveCount(0);
+
+      const cancelBtn = second.getByTestId('proxies-ping-cancel');
+      const clickedCancel = await cancelBtn
+        .click({ timeout: RT.core === 'xray' ? T.action : 2000 })
+        .then(() => true)
+        .catch(() => false);
+      await expect
+        .poll(async () => (await lastBatch(page)).state, { timeout: T.action })
+        .not.toBe('running');
+      const finalBatch = await lastBatch(page);
+      expect(finalBatch.id).toBe(expectedBatch);
+      if (RT.core === 'xray' || clickedCancel) {
+        expect(['cancelled', 'done']).toContain(finalBatch.state);
+        if (RT.core === 'xray') expect(finalBatch.state).toBe('cancelled');
+      } else {
+        expect(finalBatch.state).toBe('done');
+      }
+      const after = await api(page, 'GET', resultsPath);
+      expect(after.status).toBe(200);
+      expect(after.data?.heavy).toEqual({ kind: '', id: '' });
+      for (const ref of Object.keys(before.data?.results ?? {})) {
+        expect(Object.hasOwn(after.data?.results ?? {}, ref), 'предыдущий замер сохранился').toBe(
+          true
+        );
+      }
+      await expect(page.getByTestId(check)).not.toHaveAttribute('aria-disabled', 'true');
+    } finally {
+      await api(page, 'POST', `${pingPath}/cancel`, {});
+      await second.close();
+    }
+  }
+);
 
 test(
   'proxies-runtime: страница при слое — группы панели, «Сейчас», плитки и строка несовместимых',
@@ -1605,6 +1724,11 @@ test(
         expect(await readProfile(page, NOSOCK_NONE), 'активация не правит профиль').toBe(noneBytes);
         let guard = attachConsoleGuard(page);
         await expectNoSocketHint(page, '#/proxies');
+        await page.getByTestId('proxies-tab-speedtest').click();
+        await expect(page.getByTestId('speed-direct')).toBeVisible({ timeout: T.page });
+        await expect(page.getByTestId('speed-nodes-unverified')).toHaveText(
+          /Активный маршрут для замера через узел не подтверждён|The active route for a node test is not verified/
+        );
         await guard.assertClean();
 
         // Только TCP: Mihomo слушает порт, панель к нему не подключается

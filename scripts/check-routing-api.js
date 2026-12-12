@@ -70,6 +70,7 @@ const GO_FILES = [
   "internal/services/routing/runtime.go",
   "internal/services/routing/arbiter.go",
   "internal/services/proxyping/types.go",
+  "internal/services/routerprofile/guard.go",
   "internal/services/routing/lists_api.go",
   "internal/services/routing/lists/catalog.go",
   "internal/services/routing/lists/geodata.go",

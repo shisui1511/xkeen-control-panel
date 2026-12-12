@@ -294,22 +294,39 @@ fi
 # Вход делается с ПК: пароль на устройство не передаётся, тело запроса строится через
 # JSON.stringify, пароль идёт через окружение и stdin. На устройство уходят только cookie
 # и CSRF-токен в файле с правами 600; тесты читают их из XCP_RT_SESSION_FILE.
-PORT=$(printf '%s' "$URL" | sed -n 's|^[a-z]*://[^/:]*:\([0-9]*\).*|\1|p')
-PANEL="https://127.0.0.1:${PORT:-8090}"
-SESSION_ENV=""
-rm -f "$JAR"
-body=$(RT_PW="$(rt_get "$ID" PASSWORD)" node -e 'process.stdout.write(JSON.stringify({ password: process.env.RT_PW }))' || true)
-lcode=$(printf '%s' "$body" | curl -sk --connect-timeout 10 --max-time 20 -c "$JAR" -H 'Content-Type: application/json' --data-binary @- -o /dev/null -w '%{http_code}' "$URL/api/auth/login" || true)
-body=""
-if [ "$lcode" = 200 ]; then
+rt_go_login() {
+  suffix=$1
+  rm -f "$JAR"
+  body=$(RT_PW="$(rt_get "$ID" PASSWORD)" node -e 'process.stdout.write(JSON.stringify({ password: process.env.RT_PW }))' || true)
+  lcode=$(printf '%s' "$body" | curl -sk --connect-timeout 10 --max-time 20 -c "$JAR" -H 'Content-Type: application/json' --data-binary @- -o /dev/null -w '%{http_code}' "$URL/api/auth/login" || true)
+  body=""
+  [ "$lcode" = 200 ] || return 1
   me=$(curl -sk --connect-timeout 10 --max-time 20 -b "$JAR" "$URL/api/auth/me" || true)
   CSRF=$(printf '%s\n' "$me" | sed -n 's/.*"csrf_token" *: *"\([^"]*\)".*/\1/p' | head -n 1)
   cookie=$(awk -F'\t' '$6 ~ /xcp_session/ {print $6 "=" $7; exit}' "$JAR")
-  if [ -n "$CSRF" ] && [ -n "$cookie" ]; then
-    (
-      umask 077
-      printf 'XCP_RT_COOKIE=%s\nXCP_RT_CSRF=%s\n' "$cookie" "$CSRF" >"$SESSION_LOCAL"
-    )
+  me=""
+  [ -n "$CSRF" ] && [ -n "$cookie" ] || return 1
+  (
+    umask 077
+    printf 'XCP_RT_COOKIE%s=%s\nXCP_RT_CSRF%s=%s\n' "$suffix" "$cookie" "$suffix" "$CSRF" >>"$SESSION_LOCAL"
+  )
+  cookie=""
+  CSRF=""
+}
+
+PORT=$(printf '%s' "$URL" | sed -n 's|^[a-z]*://[^/:]*:\([0-9]*\).*|\1|p')
+PANEL="https://127.0.0.1:${PORT:-8090}"
+SESSION_ENV=""
+rm -f "$SESSION_LOCAL"
+if rt_go_login ""; then
+    case " $PKGS " in
+      *" internal/handlers "*)
+        if ! rt_go_login "_2"; then
+          rt_result "$ID" FAIL "go:session" "не удалось создать вторую сессию панели"
+          BAD=$((BAD + 1))
+        fi
+        ;;
+    esac
     chmod 600 "$SESSION_LOCAL"
     rc=0
     rt_scp "$ID" "$SESSION_LOCAL" "$RWD/session.env" || rc=$?
@@ -322,8 +339,6 @@ if [ "$lcode" = 200 ]; then
       rt_result "$ID" FAIL reachable "нет связи"
       exit 3
     fi
-  fi
-  cookie=""
 fi
 if [ -z "$SESSION_ENV" ]; then
   rt_result "$ID" FAIL "go:session" "сессия панели для Go-тестов не создана (вход: http ${lcode:--})"

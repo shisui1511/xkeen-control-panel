@@ -4,7 +4,7 @@
   import { t, tp } from '../../i18n';
   import { formatTimeAgo } from '../../lib/batchLatencyTester';
   import { ageTick } from '../../lib/clockTick';
-  import type { PingBatch } from '../../lib/configProxies';
+  import type { PingBatch, PingMemory } from '../../lib/configProxies';
   import Button from '../Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';
 
@@ -17,6 +17,9 @@
     joined?: boolean;
     /** Причина, по которой пачка не стартовала или упала; '' — ошибки нет. */
     errorReason?: string;
+    memoryError?: PingMemory;
+    weakClass?: 'weak' | 'minimal';
+    speedBusy?: boolean;
     /** Ядро перезапускается (409 kernel_restarting): нейтральная строка. */
     restarting?: boolean;
     /** Подпись активного ядра для итога смены ядра. */
@@ -30,6 +33,9 @@
     lastAt,
     joined = false,
     errorReason = '',
+    memoryError,
+    weakClass,
+    speedBusy = false,
     restarting = false,
     kernel = '',
     onpingall,
@@ -37,9 +43,13 @@
   }: Props = $props();
 
   const running = $derived(batch?.state === 'running');
+  const blockedTitle = $derived(
+    speedBusy ? $t('proxies.rt.ping.busy_speed') : running ? $t('proxies.rt.ping.busy') : undefined
+  );
   // В живой области есть текст: отступ до «Последней проверки» нужен только тогда
   const hasLive = $derived(
     running ||
+      speedBusy ||
       restarting ||
       batch?.state === 'done' ||
       batch?.state === 'cancelled' ||
@@ -88,20 +98,26 @@
   }
 
   function pingAll() {
-    if (running) return;
+    if (blockedTitle) return;
     onpingall();
   }
 </script>
 
 <div class="ppb" bind:this={root}>
-  <div class="ppb-row" class:running>
+  {#if memoryError && !running}
+    <div class="alert alert-error ppb-error" role="alert" data-testid="ping-low-memory">
+      <span class="icon-first-line" aria-hidden="true"><Icon name="warning" size={16} /></span>
+      {$t('proxies.rt.ping.low_memory', { need: memoryError.need_mb, free: memoryError.free_mb })}
+    </div>
+  {/if}
+  <div class={['ppb-row', { running }]}>
     <div class="ppb-all">
       <Button
         variant="secondary"
         class="ppb-btn tap-zone-44"
         data-testid="proxies-ping-all"
-        aria-disabled={running ? 'true' : undefined}
-        title={running ? $t('proxies.rt.ping.busy') : undefined}
+        aria-disabled={blockedTitle ? 'true' : undefined}
+        title={blockedTitle}
         onclick={pingAll}
       >
         <Icon name="refresh" size={14} />
@@ -111,8 +127,7 @@
 
     <div class="ppb-status">
       <div
-        class="ppb-live"
-        class:has-text={hasLive}
+        class={['ppb-live', { 'has-text': hasLive }]}
         data-testid="proxies-ping-status"
         role="status"
         aria-live="polite"
@@ -122,6 +137,9 @@
             <span>{$t('proxies.rt.ping.joined')}</span>
           {/if}
           <span>{$t('proxies.rt.ping.progress', { done: shownDone, total: batch.total })}</span>
+        {:else if speedBusy}
+          <span>{$t('proxies.rt.ping.busy_speed')}</span>
+          <a href="#/proxies?tab=speedtest">{$t('proxies.rt.ping.open_speed')}</a>
         {:else if restarting}
           <span>{$t('proxies.rt.ping.restarting')}</span>
         {:else if batch?.state === 'done'}
@@ -156,9 +174,22 @@
     {/if}
   </div>
 
-  {#if errorReason !== '' && !running}
+  {#if errorReason !== '' && !running && !memoryError}
     <div class="alert alert-error ppb-error" role="alert">
       {$t('proxies.rt.ping.failed', { reason: errorReason })}
+    </div>
+  {/if}
+  {#if weakClass}
+    <div
+      class="alert alert-warning ppb-class-notice"
+      data-testid="ping-class-notice"
+      data-class={weakClass}
+    >
+      <span class="icon-first-line" aria-hidden="true"><Icon name="warning" size={16} /></span>
+      <span>
+        {$t('proxies.rt.ping.class_notice')}
+        <a href="#/settings?tab=about">{$t('proxies.rt.ping.class_notice_link')}</a>
+      </span>
     </div>
   {/if}
 </div>
@@ -168,6 +199,10 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-2);
+  }
+
+  .ppb-class-notice {
+    font-size: var(--font-size-sm);
   }
 
   .ppb-row {

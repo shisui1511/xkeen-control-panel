@@ -6,11 +6,12 @@
   import { writable } from 'svelte/store';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { t } from './i18n';
-  import { activeKernelName, capabilities, runningKernels, showToast } from './stores';
+  import { activeKernelName, capabilities, runningKernels, showConfirm, showToast } from './stores';
   import { usePoller } from './lib/poller';
   import { motion } from './lib/motion.svelte';
   import PageHeader from './PageHeader.svelte';
   import Skeleton from './components/Skeleton.svelte';
+  import Tabs from './components/Tabs.svelte';
   import EmptyState from './components/EmptyState.svelte';
   import LatencyHistoryPopover from './components/LatencyHistoryPopover.svelte';
   import ClientExitIpBadge from './components/network/ClientExitIpBadge.svelte';
@@ -37,7 +38,10 @@
     confirmGroup,
     attachProxiesLive,
     proxiesErrorText,
+    type Operation,
     type PingBatch,
+    type PingMemory,
+    type PingProfile,
     type ProxyKernel,
     type RuntimeGroup,
     type RuntimeMember,
@@ -80,12 +84,30 @@
   // Опрос «Сейчас» авто- и резервных групп (D-14)
   const NOW_POLL_MS = 12000;
   const RENDER_STEP = 60;
+  const UNKNOWN_PING_PROFILE: PingProfile = {
+    class: 'unknown',
+    limits: { ping: { parallel: 1, chunk: 1, mem_need_mb: 0 }, memory_reserve_mb: 0 }
+  };
+  const IDLE_HEAVY: Operation = { kind: '', id: '' };
 
   const view = $derived($runtimeView);
   const loadError = $derived($runtimeLoadError);
   const results = $derived($pingSnapshot?.results ?? {});
   const batch: PingBatch | undefined = $derived($pingSnapshot?.batch);
   const batchRunning = $derived(batch?.state === 'running');
+  const pingProfile = $derived($pingSnapshot?.profile);
+  const pingClass = $derived(pingProfile?.class);
+  const weakPingClass = $derived(
+    pingClass === 'weak' || pingClass === 'minimal' ? pingClass : undefined
+  );
+  const speedBusy = $derived($pingSnapshot?.heavy?.kind === 'speedtest');
+  const pingBlockedTitle = $derived(
+    speedBusy
+      ? $t('proxies.rt.ping.busy_speed')
+      : batchRunning
+        ? $t('proxies.rt.ping.busy')
+        : undefined
+  );
 
   // Активное ядро карточек: при остановленных ядрах — '' (видны узлы обоих ядер)
   const kernel: ActiveKernel = $derived(
@@ -383,6 +405,9 @@
 
   let joined = $state(false);
   let pingError = $state('');
+  let pingMemoryError = $state<PingMemory>();
+  let retriedBatchId = $state('');
+  let startingPing = false;
 
   /** Причина отказа для строки «Не удалось запустить проверку: …» без точки в конце. */
   function reasonText(code: string | undefined): string {
@@ -408,23 +433,78 @@
   }
 
   function setBatch(b: PingBatch) {
-    pingSnapshot.update((s) => ({ results: s?.results ?? {}, batch: b }));
+    pingSnapshot.update((s) => ({
+      ...(s ?? {}),
+      profile: s?.profile ?? UNKNOWN_PING_PROFILE,
+      heavy: s?.heavy ?? IDLE_HEAVY,
+      results: s?.results ?? {},
+      batch: b
+    }));
+    void loadResults();
+  }
+
+  function confirmPing(profile: PingProfile) {
+    return showConfirm({
+      variant: 'warning',
+      title: $t('proxies.rt.ping.confirm_title'),
+      message: $t('proxies.rt.ping.confirm_message', {
+        parallel: profile.limits.ping.parallel,
+        mem: profile.limits.ping.mem_need_mb
+      }),
+      consequence: $t('speed.confirm.consequence'),
+      confirmLabel: $t('speed.confirm.confirm')
+    });
   }
 
   async function runPing(scope: 'all' | 'group', group?: string) {
-    if (batchRunning) return;
+    if (startingPing || speedBusy || batchRunning) return;
+    startingPing = true;
     pingError = '';
+    pingMemoryError = undefined;
+    retriedBatchId = batch?.id ?? '';
     joined = false;
     try {
-      const res = await startPing(scope, group);
+      let confirmed: true | undefined;
+      if (pingProfile && weakPingClass) {
+        if (!(await confirmPing(pingProfile))) return;
+        confirmed = true;
+      }
+      const res = await startPing(scope, group, confirmed).catch(async (err: unknown) => {
+        if (confirmed || codeOf(err) !== 'confirmation_required') throw err;
+        const fresh = (err as { data?: PingProfile }).data;
+        if (!fresh?.limits?.ping) throw err;
+        pingSnapshot.update((s) => ({
+          ...(s ?? {}),
+          profile: fresh,
+          heavy: s?.heavy ?? IDLE_HEAVY,
+          results: s?.results ?? {}
+        }));
+        if (!(await confirmPing(fresh))) return;
+        return startPing(scope, group, true);
+      });
+      if (!res) return;
       joined = res.joined;
       setBatch(res.batch);
       // Пачка стартовала — окно перезапуска закончилось: прежний 409 не держит строку
       runtimeRestarting.set(false);
     } catch (e) {
       const code = codeOf(e);
-      if (code === 'kernel_restarting') runtimeRestarting.set(true);
-      else pingError = reasonText(code);
+      if (code === 'kernel_restarting' || code === 'kernel_op_in_progress') {
+        runtimeRestarting.set(true);
+      } else if (code === 'low_memory') {
+        const { params } = e as { params?: PingMemory };
+        if (params && params.need_mb !== undefined && params.free_mb !== undefined)
+          pingMemoryError = params;
+        else pingError = reasonText(code);
+      } else if (code === 'heavy_busy') {
+        const operation = (e as { params?: { operation?: string } }).params?.operation;
+        if (operation !== 'speedtest') pingError = reasonText('ping_busy');
+        void loadResults();
+      } else {
+        pingError = reasonText(code);
+      }
+    } finally {
+      startingPing = false;
     }
   }
 
@@ -438,22 +518,16 @@
   }
 
   const pingErrorReason = $derived(
-    pingError !== ''
+    (batch?.id ?? '') === retriedBatchId && pingError !== ''
       ? pingError
-      : batch?.state === 'failed'
+      : batch?.state === 'failed' && batch.reason_code !== 'low_memory'
         ? batchReasonText(batch.reason_code)
         : ''
   );
-
-  // Отказ запуска относится к своей попытке: новая пачка (в том числе из другой вкладки)
-  // не должна возвращать его рядом с итогом «Проверено N узлов»
-  let seenBatch = '';
-  $effect(() => {
-    const id = batch?.id ?? '';
-    if (id === seenBatch) return;
-    seenBatch = id;
-    untrack(() => (pingError = ''));
-  });
+  const memoryError = $derived(
+    ((batch?.id ?? '') === retriedBatchId ? pingMemoryError : undefined) ??
+      (batch?.state === 'failed' && batch.id !== retriedBatchId ? batch.memory_error : undefined)
+  );
 
   const lastAt = $derived.by(() => {
     let max: number | undefined;
@@ -528,10 +602,29 @@
   }
 
   let pendingGroup = $state('');
+  let activeTab = $state('groups');
+  let speedOpened = $state(false);
+  let speedNode = $state('');
+  let speedGroup = $state('');
+  const tabs = $derived([
+    {
+      value: 'groups',
+      label: $t('proxies.rt.tabs.groups'),
+      id: 'proxies-tab-groups',
+      testId: 'proxies-tab-groups',
+      controls: 'proxies-groups-panel'
+    },
+    {
+      value: 'speedtest',
+      label: $t('proxies.rt.tabs.speedtest'),
+      id: 'proxies-tab-speedtest',
+      testId: 'proxies-tab-speedtest',
+      controls: 'speedtest-panel'
+    }
+  ]);
 
-  function groupFromHash(): string {
-    const q = window.location.hash.split('?')[1] ?? '';
-    return new URLSearchParams(q).get('group') ?? '';
+  function changeTab(tab: string) {
+    window.location.hash = tab === 'speedtest' ? '#/proxies?tab=speedtest' : '#/proxies';
   }
 
   // Группа из адреса раскрывается, как только загружен вид
@@ -557,7 +650,7 @@
       locked: lockedBy(g, v),
       pinging: pingCovers(g),
       pingSince: pingCovers(g) ? batch?.started_at : undefined,
-      batchRunning,
+      pingBlockedTitle,
       sorted: sortedGroups.has(g.id),
       onSelect: (member) => void onSelect(g, member),
       onPing: () => void runPing('group', g.id),
@@ -625,8 +718,15 @@
     void reload();
     const detach = attachProxiesLive();
     const onHash = () => {
-      const id = groupFromHash();
-      if (id !== '') pendingGroup = id;
+      const [route, query] = window.location.hash.split('?');
+      if (route !== '#/proxies') return;
+      const params = new URLSearchParams(query);
+      activeTab = params.get('tab') === 'speedtest' ? 'speedtest' : 'groups';
+      if (activeTab === 'speedtest') speedOpened = true;
+      pendingGroup = activeTab === 'groups' ? (params.get('group') ?? '') : '';
+      speedNode = activeTab === 'speedtest' ? (params.get('node') ?? '') : '';
+      speedGroup = activeTab === 'speedtest' ? (params.get('group') ?? '') : '';
+      if (activeTab === 'speedtest') popover = null;
     };
     onHash();
     window.addEventListener('hashchange', onHash);
@@ -679,12 +779,7 @@
 {/snippet}
 
 <div data-testid="proxies-layer-page">
-  {#if noSocket}
-    <div class="container">
-      <PageHeader title={$t('proxies.title')} subtitle={$t('proxies.subtitle')} />
-      <ProxyRuntimeNotice viewState="no_socket" />
-    </div>
-  {:else if view?.state === 'user_profile'}
+  {#if view?.state === 'user_profile' && !noSocket}
     <!-- D-02: свой профиль Mihomo — прежняя страница Clash API запущенного профиля:
          выбор сразу через API, State.Live не пишется -->
     {#await import('./Proxies.svelte')}
@@ -706,90 +801,149 @@
   {:else}
     <div class="container">
       <PageHeader title={$t('proxies.title')} subtitle={$t('proxies.subtitle')}>
-        <ClientExitIpBadge />
+        {#if !noSocket}<ClientExitIpBadge />{/if}
         {#if showModeSwitch}
           <MihomoModeSwitch onchanged={() => void loadRuntime()} />
         {/if}
-        <ProxyFilterBar
-          bind:filterQuery
-          bind:viewMode
-          showViewMode={false}
-          loading={refreshing}
-          onExpandAll={() => shownGroups.forEach((g) => expanded.add(g.id))}
-          onCollapseAll={() => expanded.clear()}
-          onRefresh={() => void reload()}
-        />
+        {#if activeTab === 'groups' && !noSocket}
+          <ProxyFilterBar
+            bind:filterQuery
+            bind:viewMode
+            showViewMode={false}
+            loading={refreshing}
+            onExpandAll={() => shownGroups.forEach((g) => expanded.add(g.id))}
+            onCollapseAll={() => expanded.clear()}
+            onRefresh={() => void reload()}
+          />
+        {/if}
       </PageHeader>
 
-      <div class="pr-body">
-        {#if !view && loadError !== ''}
-          <EmptyState
-            title={$t('cfg.load_error_title')}
-            description={$t('cfg.load_error_body')}
-            ctaText={$t('cfg.load_error_retry')}
-            oncta={() => void reload()}
-          />
-        {:else if !view}
-          <div class="pr-stack" aria-busy="true">
-            <Skeleton type="card" height="120px" />
-            <Skeleton type="card" height="120px" />
-          </div>
-        {:else}
-          {#if view.state === 'stopped' || view.state === 'user_managed' || batch?.fallback_reason}
-            <div class="pr-notices">
-              <ProxyRuntimeNotice
-                viewState={view.state}
-                fallbackReason={batch?.fallback_reason ?? ''}
-                onstarted={() => void loadRuntime()}
+      <div class="pr-body" data-testid="proxies-runtime-tabs">
+        <Tabs
+          items={tabs}
+          value={activeTab}
+          ariaLabel={$t('proxies.rt.tabs.aria')}
+          onchange={changeTab}
+        />
+        <div
+          id="proxies-groups-panel"
+          role="tabpanel"
+          aria-labelledby="proxies-tab-groups"
+          hidden={activeTab !== 'groups'}
+        >
+          <div class="pr-body">
+            {#if noSocket}
+              <ProxyRuntimeNotice viewState="no_socket" />
+            {:else if !view && loadError !== ''}
+              <EmptyState
+                title={$t('cfg.load_error_title')}
+                description={$t('cfg.load_error_body')}
+                ctaText={$t('cfg.load_error_retry')}
+                oncta={() => void reload()}
               />
-            </div>
-          {/if}
+            {:else if !view}
+              <div class="pr-stack" aria-busy="true">
+                <Skeleton type="card" height="120px" />
+                <Skeleton type="card" height="120px" />
+              </div>
+            {:else}
+              {#if view.state === 'stopped' || view.state === 'user_managed' || batch?.fallback_reason}
+                <div class="pr-notices">
+                  <ProxyRuntimeNotice
+                    viewState={view.state}
+                    fallbackReason={batch?.fallback_reason ?? ''}
+                    onstarted={() => void loadRuntime()}
+                  />
+                </div>
+              {/if}
 
-          {#if showEmpty}
-            <EmptyState
-              title={$t('proxies.rt.empty.title')}
-              description={$t('proxies.rt.empty.body')}
-              ctaText={$t('proxies.rt.empty.cta')}
-              ctaVariant="secondary"
-              oncta={() => (window.location.hash = '#/config/groups')}
-            />
-          {:else}
-            <ObservatoryPanel
-              stats={observatoryStats}
-              activeFilter={obsFilter}
-              onFilterChange={(f) => (obsFilter = f)}
-            />
-
-            <ProxyPingBar
-              {batch}
-              {lastAt}
-              {joined}
-              errorReason={pingErrorReason}
-              restarting={$runtimeRestarting}
-              kernel={kernelLabel(kernel)}
-              onpingall={() => void runPing('all')}
-              oncancel={stopPing}
-            />
-
-            <div class="pr-stack">
-              {#each shownGroups as g (g.id)}
-                <ProxyGroupCard
-                  group={g}
-                  role="core"
-                  panel={panelOf(g, view)}
-                  isCollapsed={!expanded.has(g.id)}
-                  onToggleCollapse={toggleCollapse}
-                  groupFilter={groupFilters.get(g.id) ?? 'all'}
-                  onSetGroupFilter={(id, f) => groupFilters.set(id, f)}
-                  renderLimit={renderLimits.get(g.id) ?? RENDER_STEP}
-                  onIncreaseRenderLimit={(id) =>
-                    renderLimits.set(id, (renderLimits.get(id) ?? RENDER_STEP) + RENDER_STEP)}
-                  bind:cardEl={cardEls[g.id]}
+              {#if showEmpty}
+                <EmptyState
+                  title={$t('proxies.rt.empty.title')}
+                  description={$t('proxies.rt.empty.body')}
+                  ctaText={$t('proxies.rt.empty.cta')}
+                  ctaVariant="secondary"
+                  oncta={() => (window.location.hash = '#/config/groups')}
                 />
-              {/each}
-            </div>
-          {/if}
-        {/if}
+              {:else}
+                <ObservatoryPanel
+                  stats={observatoryStats}
+                  activeFilter={obsFilter}
+                  onFilterChange={(f) => (obsFilter = f)}
+                />
+
+                <ProxyPingBar
+                  {batch}
+                  {lastAt}
+                  {joined}
+                  weakClass={weakPingClass}
+                  {speedBusy}
+                  {memoryError}
+                  errorReason={pingErrorReason}
+                  restarting={$runtimeRestarting}
+                  kernel={kernelLabel(kernel)}
+                  onpingall={() => void runPing('all')}
+                  oncancel={stopPing}
+                />
+
+                <div class="pr-stack">
+                  {#each shownGroups as g (g.id)}
+                    <ProxyGroupCard
+                      group={g}
+                      role="core"
+                      panel={panelOf(g, view)}
+                      isCollapsed={!expanded.has(g.id)}
+                      onToggleCollapse={toggleCollapse}
+                      groupFilter={groupFilters.get(g.id) ?? 'all'}
+                      onSetGroupFilter={(id, f) => groupFilters.set(id, f)}
+                      renderLimit={renderLimits.get(g.id) ?? RENDER_STEP}
+                      onIncreaseRenderLimit={(id) =>
+                        renderLimits.set(id, (renderLimits.get(id) ?? RENDER_STEP) + RENDER_STEP)}
+                      bind:cardEl={cardEls[g.id]}
+                    />
+                  {/each}
+                </div>
+              {/if}
+            {/if}
+          </div>
+        </div>
+        <div
+          id="speedtest-panel"
+          data-testid="speedtest-panel"
+          role="tabpanel"
+          aria-labelledby="proxies-tab-speedtest"
+          hidden={activeTab !== 'speedtest'}
+        >
+          <div class="pr-body">
+            {#if speedOpened}
+              {#await import('./components/proxies/SpeedTestTab.svelte')}
+                <div class="pr-stack" aria-busy="true">
+                  <Skeleton type="card" height="120px" />
+                  <Skeleton type="card" height="120px" />
+                </div>
+              {:then { default: SpeedTestTab }}
+                <SpeedTestTab
+                  kernelStopped={view?.state === 'stopped'}
+                  {noSocket}
+                  groups={view?.groups ?? []}
+                  clock={view?.clock}
+                  {selecting}
+                  {onSelect}
+                  isLocked={(group) => (view ? lockedBy(group, view) : false)}
+                  focusNode={speedNode}
+                  focusGroup={speedGroup}
+                />
+              {:catch}
+                <EmptyState
+                  title={$t('app.chunk_load_failed')}
+                  description=""
+                  ctaText={$t('app.retry')}
+                  oncta={() => window.location.reload()}
+                />
+              {/await}
+            {/if}
+          </div>
+        </div>
       </div>
     </div>
   {/if}

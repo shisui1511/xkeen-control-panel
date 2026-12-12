@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// scripts/router/progress.mjs — ход прогона на стенде для человека: что идёт сейчас, сколько
+// scripts/router/progress.mjs — ход прогона на стенде: что идёт сейчас, сколько
 // пройдено, что упало, сколько осталось. Только читает отчёт, стенд не трогает.
 //
 // Источник — журнал <отчёт>/progress.tsv (rt_progress в lib.sh и репортёр Playwright
@@ -29,33 +29,41 @@
 // основной копии, то есть последний начатый прогон или сессия):
 //   node scripts/router/progress.mjs [<отчёт>]            снимок хода
 //   node scripts/router/progress.mjs --watch [<отчёт>]    обновление раз в 2 с до конца прогона
-//   node scripts/router/progress.mjs --json [<отчёт>]     состояние JSON (панель хода в приложении)
+//   node scripts/router/progress.mjs --watch=<режим> [<отчёт>]  изменения хода без перерисовки
+//   node scripts/router/progress.mjs --json [<отчёт>]     снимок JSON без изменения отчётов и очереди
 //   node scripts/router/progress.mjs --line [<отчёт>]     одна строка (строка состояния)
 // <отчёт> — путь или имя каталога под build/router основной копии.
 // Код выхода: 0 — снимок напечатан (в том числе «прогонов нет»); 2 — неверные аргументы.
 
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 
 const WATCH_MS = 2000;
 const FAILS_SHOWN = 12;
 // без событий и роста сырого потока дольше — пометка «нет событий»
 const IDLE_WARN_S = 300;
 
-function commonDir() {
-  return execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
-    encoding: 'utf8'
-  }).trim();
-}
+const runCommand = promisify(execFile);
 
-function mainRoot() {
-  return path.dirname(commonDir());
+async function standLocked(commonDir) {
+  try {
+    await runCommand('sh', [
+      '-c',
+      'flock -sn -E 75 9 9<"$1"',
+      'router-watch',
+      path.join(commonDir, 'router-test.lock')
+    ]);
+    return false;
+  } catch (error) {
+    return error.code === 75;
+  }
 }
 
 /** Прогоны, ждущие блокировку стенда: [{ suite, sinceSec }]. */
-function queueOf(now) {
-  const dir = commonDir();
+function queueOf(dir, now, prune) {
   const out = [];
   let names = [];
   try {
@@ -68,6 +76,7 @@ function queueOf(now) {
     if (!m) continue;
     if (!aliveRun(Number(m[1]))) {
       // файл очереди оборванного прогона (SIGKILL) — убрать, он копился бы в git common dir
+      if (!prune) continue;
       try {
         fs.unlinkSync(path.join(dir, n));
       } catch {
@@ -100,7 +109,8 @@ function unattendedWaiting(root) {
 function parseArgs(argv) {
   const out = { mode: 'text', report: '' };
   for (const a of argv) {
-    if (a === '--watch') out.mode = 'watch';
+    if (a === '--watch' || a === '--watch=terminal') out.mode = 'watch';
+    else if (['--watch=claude', '--watch=codex', '--watch=cursor'].includes(a)) out.mode = 'agent';
     else if (a === '--json') out.mode = 'json';
     else if (a === '--line') out.mode = 'line';
     else if (a.startsWith('-')) {
@@ -285,7 +295,7 @@ function fmtDur(sec) {
   return `${s} с`;
 }
 
-function collect(report) {
+async function collect(report, commonDir, { agent = false, pruneQueue = !agent } = {}) {
   const now = Math.floor(Date.now() / 1000);
   const state = {
     report,
@@ -312,8 +322,9 @@ function collect(report) {
     unattended: null,
     line: ''
   };
-  state.queue = queueOf(now);
-  state.unattended = unattendedWaiting(mainRoot());
+  const root = path.dirname(commonDir);
+  state.queue = queueOf(commonDir, now, pruneQueue);
+  state.unattended = unattendedWaiting(root);
   if (!report || !fs.existsSync(report)) {
     state.line = oneLine(state);
     return state;
@@ -334,14 +345,23 @@ function collect(report) {
     /^- Набор: (\S+)/m.exec(readText(path.join(report, 'report.md')))?.[1] ||
     (fs.existsSync(path.join(report, 'session.log')) ? 'session' : '');
   const pid = run ? Number(run.f[1]) : 0;
-  const summary = readText(path.join(report, 'summary.md'));
+  const summaryFile = path.join(report, 'summary.md');
+  const summary = readText(summaryFile);
   const verdicts = [...summary.matchAll(/^- Итог: (.+)$/gm)].map((m) => m[1].trim());
-  const running = aliveRun(pid);
+  const hold = events.filter((e) => e.kind === 'hold' && e.file === rootLog).pop();
+  // В песочнице PID запущенного снаружи прогона может быть невидим. Блокировка
+  // подтверждает только последний отчёт и только пока нет свежего итога.
+  const running =
+    aliveRun(pid) ||
+    (agent &&
+      run &&
+      report === resolveReport(root, '') &&
+      (!verdicts.length || mtimeS(summaryFile) < run.t || Number(hold?.f[0]) > now) &&
+      (await standLocked(commonDir)));
   state.state = running ? 'running' : verdicts.length ? 'done' : run ? 'stopped' : 'done';
   state.verdict = verdicts.join('; ');
   // удержание (RT_HOLD_MINUTES): прогон закончен, стенд держится для ручной сессии; этапы
   // go-suite.sh и pw-suite.sh, запущенные вручную, идут в тот же отчёт
-  const hold = events.filter((e) => e.kind === 'hold' && e.file === rootLog).pop();
   const holding = running && hold !== undefined;
   if (holding) {
     state.state = 'hold';
@@ -353,7 +373,7 @@ function collect(report) {
     ? hold.t
     : running
       ? now
-      : Math.max(lastT, mtimeS(path.join(report, 'summary.md')) || 0);
+      : Math.max(lastT, mtimeS(summaryFile));
   state.elapsedSec = state.started ? endT - state.started : 0;
 
   // оценка — только корневого журнала: вложенный прогон сессии пишет свою в свой журнал
@@ -610,6 +630,41 @@ function oneLineRun(s) {
   return parts.join(' · ');
 }
 
+/** Изменение хода без счётчика времени, чтобы одинаковые снимки не повторялись. */
+function agentLine(s) {
+  if (s.state === 'none') return s.line;
+  const phase = {
+    running: 'идёт',
+    hold: 'ручная сессия',
+    done: s.verdict || 'закончен',
+    stopped: 'оборван'
+  }[s.state];
+  const stages = s.stages.map(({ target, core, name }) =>
+    [target, core, name].filter((part) => part !== '-').join(' ')
+  );
+  const blocks = s.blocks.map(
+    ({ target, core, name, current, done, total }) =>
+      `${target}/${core} ${name} ${done}/${total}${current ? `, сейчас ${current}` : ''}`
+  );
+  const counts = Object.entries(s.counts)
+    .map(([status, count]) => `${status} ${count}`)
+    .join(', ');
+  const failures = s.fails.slice(-FAILS_SHOWN).map(
+    ({ target, core, name }) => `${target}/${core} ${name}`
+  );
+  return [
+    `${s.name} ${s.suite || 'прогон'} — ${phase}`,
+    ...stages,
+    ...blocks,
+    s.session,
+    counts,
+    failures.length ? `падения (${s.fails.length}) ${failures.join(', ')}` : '',
+    s.state === 'running' && s.idleSec > IDLE_WARN_S ? 'нет новых событий более 5 мин' : ''
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 /** Местное время ЧЧ:ММ по секундам эпохи. */
 function clock(sec) {
   const d = new Date(sec * 1000);
@@ -716,36 +771,51 @@ function fit(line, cols) {
   return `${res}…\x1b[0m`;
 }
 
-function main() {
+async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const root = mainRoot();
+  const { stdout } = await runCommand('git', [
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-common-dir'
+  ]);
+  const commonDir = stdout.trim();
+  const root = path.dirname(commonDir);
   const report = resolveReport(root, args.report);
   if (args.mode === 'json') {
-    process.stdout.write(JSON.stringify(collect(report)) + '\n');
+    process.stdout.write(JSON.stringify(await collect(report, commonDir, { pruneQueue: false })) + '\n');
     return;
   }
   if (args.mode === 'line') {
-    process.stdout.write(collect(report).line + '\n');
+    process.stdout.write((await collect(report, commonDir)).line + '\n');
     return;
   }
   const color = process.stdout.isTTY && !process.env.NO_COLOR;
   if (args.mode === 'text') {
-    process.stdout.write(render(collect(report), color));
+    process.stdout.write(render(await collect(report, commonDir), color));
     return;
   }
-  // --watch: перерисовка до конца прогона; без явного отчёта следит за build/router/last
-  // (новый прогон, начатый во время наблюдения, подхватывается)
-  const tick = () => {
-    const rep = args.report ? report : resolveReport(root, '');
-    const s = collect(rep);
-    process.stdout.write(`${color ? '\x1b[H\x1b[2J' : ''}${render(s, color)}${color ? '\x1b[2m(Ctrl+C — выход)\x1b[0m\n' : ''}`);
-    return s;
-  };
-  tick();
-  const timer = setInterval(() => {
-    const s = tick();
-    if (args.report && s.state !== 'running') clearInterval(timer);
-  }, WATCH_MS);
+  // Терминал без явного отчёта подхватывает новые прогоны, агент следит за
+  // выбранным при старте отчётом до итога.
+  const agent = args.mode === 'agent';
+  let previous = '';
+  for (;;) {
+    const rep = args.report || agent ? report : resolveReport(root, '');
+    const s = await collect(rep, commonDir, { agent });
+    if (agent) {
+      const line = agentLine(s);
+      if (line !== previous) {
+        const eta =
+          s.state === 'running' && s.etaSec != null ? ` · осталось ~${fmtDur(s.etaSec)}` : '';
+        process.stdout.write(`${line}${eta}\n`);
+        previous = line;
+      }
+      if (s.state !== 'running' && s.state !== 'hold') return;
+    } else {
+      process.stdout.write(`${color ? '\x1b[H\x1b[2J' : ''}${render(s, color)}${color ? '\x1b[2m(Ctrl+C — выход)\x1b[0m\n' : ''}`);
+      if (args.report && s.state !== 'running') return;
+    }
+    await delay(WATCH_MS);
+  }
 }
 
-main();
+await main();

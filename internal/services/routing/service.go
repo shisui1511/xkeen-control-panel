@@ -18,6 +18,7 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/services/proxyping"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing/lists"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/sources"
+	"github.com/shisui1511/xkeen-control-panel/internal/xrayapi"
 )
 
 // Имена групп по умолчанию (D-09). Это данные пользователя, не строки
@@ -73,9 +74,13 @@ type Deps struct {
 	KernelState func() services.ActiveKernelState
 	// XrayBalancer подключает main.go; nil — API текущей цели недоступен.
 	XrayBalancer func(ctx context.Context, tag string) (target string, known bool, err error)
+	// XrayClient подключает main.go (общий gRPC-сервис); при nil в тестах
+	// используется прямое подключение к XrayAPIPort.
+	XrayClient func(ctx context.Context) (*xrayapi.Client, func(), error)
 	// InRestart подключает main.go; nil — перезапуск не известен.
 	InRestart func() bool
-	// Probe подключает main.go к общему раннеру; nil — прежняя проверка узлов.
+	// Probe подключает main.go к общему раннеру. Пустая функция оставляет прежнюю
+	// проверку узлов. Результат nil от подключённой функции откладывает repick.
 	Probe func(ctx context.Context, req proxyping.Request) map[string]proxyping.PingResult
 	// XrayAPIPort — порт API Xray из настроек панели: блок api панели слушает
 	// 127.0.0.1:<порт>. nil или значение не больше нуля — 10085.
@@ -157,6 +162,21 @@ type Service struct {
 	// schedNotes — уведомления арбитра routing_schedule по группам (узел окна
 	// пропал, ядро не приняло выбор).
 	schedNotes groupNotes
+
+	// speedXrayFixture — закрытая подготовка измерительного пути Xray для
+	// физического gate. Обычная служба его не включает: публичного переключателя
+	// нет, версия ядра ещё не подтверждена. speedMu защищает файл состояния и
+	// причину отказа; speedOwner — владелец этого процесса панели.
+	speedXrayFixture atomic.Bool
+	// speedMihomoFixture — такая же закрытая подготовка слушателя Mihomo.
+	// Обычный выпуск выключен, пока отдельная проверка не докажет контракт.
+	speedMihomoFixture atomic.Bool
+	speedMu            sync.Mutex
+	speedOwner         string
+	speedRefusal       string
+	pendingSpeedXray   *pendingSpeedXray
+	speedMihomoRefusal string
+	speedMihomoClear   func(string)
 }
 
 // New создаёт сервис. Слой, сервис источников и источник «установленных ядер»
@@ -230,6 +250,10 @@ func (s *Service) Start() {
 // Stop останавливает фоновые задачи и ждёт их завершения. Идемпотентен.
 func (s *Service) Stop() {
 	s.stopOnce.Do(func() {
+		// Секреты пути замера живут только вместе со службой. Объекты уже
+		// запущенного ядра здесь не снимаются: их убирает следующий штатный Apply.
+		s.deleteSpeedXrayState()
+		s.deleteSpeedMihomoState()
 		s.lmu.Lock()
 		s.stopped = true
 		s.lmu.Unlock()

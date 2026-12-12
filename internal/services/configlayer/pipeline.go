@@ -93,6 +93,8 @@ type ApplyRequest struct {
 	// ApplySeq — номер запуска «Применить» из хуков BeforeApply (0 — хуки не
 	// вызывались); возвращается хукам AfterApply в AfterApplyInfo.
 	ApplySeq int64
+	// Preview — сборка только для предпросмотра «Применить», без записи состояния.
+	Preview bool
 	// ExpectRevision — ревизия черновика, которую видел клиент в окне изменений
 	// (D-08): сверяется с тем снимком, из которого строится план, и при расхождении
 	// запуск отменяется (ResultDraftConflict) до сборки. 0 — не сверять.
@@ -834,7 +836,15 @@ func (p *Pipeline) buildPlan(snap State, req *ApplyRequest, installed InstalledK
 		}
 	}
 	bt.drift = bt.lap(&mark)
-	used := Input{Sections: src, Live: req.runLive(snap.Live), Mode: req.Source, Routing: routingFacts(p.d.Roots, snap.Routing)}
+	used := Input{
+		Sections: src,
+		Live:     req.runLive(snap.Live),
+		Mode:     req.Source,
+		Routing:  routingFacts(p.d.Roots, snap.Routing),
+		Trigger:  req.Trigger,
+		Kernel:   req.Kernel,
+		Preview:  req.Preview,
+	}
 	var (
 		files []GeneratedFile
 		err   error
@@ -982,6 +992,7 @@ func (bt *buildTimes) log(trigger Trigger) {
 func (p *Pipeline) listenerFileKeys(used Input, snap State, installed InstalledKernels, req ApplyRequest, files []GeneratedFile) ([]string, error) {
 	before := used
 	before.Live = snap.Live
+	before.Preview = true
 	prev, err := p.d.Registry.Build(before, installed)
 	if err != nil {
 		return nil, err

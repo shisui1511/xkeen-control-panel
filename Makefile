@@ -4,7 +4,9 @@ BINARY_NAME=xcp
 # Single source of truth for the version: scripts/version.sh (git tags +
 # conventional commits). CI uses it too.
 ifeq ($(origin VERSION),undefined)
-  VERSION := $(shell sh scripts/version.sh)
+  ifneq ($(MAKECMDGOALS),router-watch)
+    VERSION := $(shell sh scripts/version.sh)
+  endif
 endif
 
 deps:
@@ -74,9 +76,11 @@ router-test-unattended:
 # Ход прогона на стенде в своём терминале (scripts/router/progress.mjs): этап, тесты запуска,
 # упавшие, оценка оставшегося времени; обновление раз в 2 с, новый прогон подхватывается сам.
 #   make router-watch [RT_WATCH_REPORT=<отчёт>]   (по умолчанию — build/router/last основной копии)
+#   make router-watch RT_WATCH_MODE=<режим> [RT_WATCH_REPORT=<отчёт>]
+# Режимы для агентов печатают только изменения и выходят по завершении прогона.
 # Имя переменной не общее (REPORT): make берёт переменные окружения, чужой REPORT подменил бы отчёт.
 router-watch:
-	@node scripts/router/progress.mjs --watch $(if $(RT_WATCH_REPORT),"$(RT_WATCH_REPORT)")
+	@node scripts/router/progress.mjs "--watch=$(or $(RT_WATCH_MODE),terminal)" $(if $(RT_WATCH_REPORT),"$(RT_WATCH_REPORT)")
 
 run: build
 	./build/$(BINARY_NAME)

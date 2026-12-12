@@ -2,7 +2,11 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strconv"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/services/proxyping"
 )
 
 // Маршруты страницы «Прокси» при слое «Конфигурация» (фаза 150) читают
@@ -60,8 +64,9 @@ func (a *API) ConfigProxiesPing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Scope string `json:"scope"`
-		Group string `json:"group"`
+		Scope     string `json:"scope"`
+		Group     string `json:"group"`
+		Confirmed bool   `json:"confirmed"`
 	}
 	if !a.decodeLayerBody(w, r, &body) {
 		return
@@ -71,12 +76,35 @@ func (a *API) ConfigProxiesPing(w http.ResponseWriter, r *http.Request) {
 		a.writeRoutingError(w, r, err)
 		return
 	}
+	req.Confirmed = body.Confirmed
 	start, err := a.ping.Launch(req)
 	if err != nil {
-		a.writeRoutingError(w, r, err)
+		a.writePingStartError(w, r, err)
 		return
 	}
 	JSONSuccess(w, start)
+}
+
+func (a *API) writePingStartError(w http.ResponseWriter, r *http.Request, err error) {
+	var confirmation *proxyping.ConfirmationError
+	var memory *proxyping.MemoryError
+	var busy *proxyping.BusyError
+	switch {
+	case errors.As(err, &confirmation):
+		JSONErrorCodeParamsData(w, http.StatusConflict, "confirmation_required", a.t(r, "configlayer.routing.ping_confirmation_required"),
+			map[string]string{"class": string(confirmation.Profile.Class)}, confirmation.Profile)
+	case errors.As(err, &memory):
+		JSONErrorCodeParams(w, http.StatusConflict, "low_memory", a.t(r, "configlayer.routing.ping_low_memory"), map[string]string{
+			"need_mb": strconv.FormatUint(memory.NeedMiB, 10), "free_mb": strconv.FormatUint(memory.FreeMiB, 10),
+		})
+	case errors.As(err, &busy):
+		JSONErrorCodeParams(w, http.StatusConflict, "heavy_busy", a.t(r, "configlayer.routing.ping_heavy_busy"),
+			map[string]string{"operation": busy.Operation.Kind})
+	case errors.Is(err, proxyping.ErrKernelBusy):
+		JSONErrorCode(w, http.StatusConflict, "kernel_op_in_progress", a.t(r, "kernel.op_in_progress"))
+	default:
+		a.writeRoutingError(w, r, err)
+	}
 }
 
 func (a *API) ConfigProxiesPingCancel(w http.ResponseWriter, r *http.Request) {

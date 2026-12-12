@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Прогон стенда</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --ink: var(--color-text-primary, CanvasText);
+        --muted: var(--color-text-secondary, light-dark(#555b66, #a4aab5));
+        --surface: var(--color-background-primary, Canvas);
+        --border: var(--color-border-secondary, light-dark(#d5d9df, #3b414a));
+        --info: var(--color-text-info, light-dark(#175ac1, #86b5ff));
+        --success: var(--color-text-success, light-dark(#176b42, #6fd8a3));
+        --warning: var(--color-text-warning, light-dark(#8a5800, #f3c26c));
+        --danger: var(--color-text-danger, light-dark(#af253b, #ff969f));
+        --radius: var(--border-radius-md, 8px);
+        color: var(--ink);
+        background: var(--surface);
+        font: 14px/1.45 var(--font-sans, system-ui, sans-serif);
+      }
+      :root[data-theme='light'] {
+        color-scheme: light;
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 14px;
+      }
+      h1,
+      h2,
+      p,
+      ul {
+        margin: 0;
+      }
+      h1 {
+        font-size: 19px;
+      }
+      h2 {
+        font-size: 14px;
+      }
+      ul {
+        padding-inline-start: 18px;
+      }
+      #content,
+      .stack {
+        display: grid;
+        gap: 10px;
+      }
+      #status:not(:empty) {
+        margin-bottom: 10px;
+      }
+      .compact {
+        display: grid;
+        gap: 4px;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 4px 10px;
+      }
+      .between {
+        justify-content: space-between;
+      }
+      .card {
+        padding: 10px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+      }
+      .muted,
+      .mono {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .mono {
+        font-family: var(--font-mono, monospace);
+      }
+      .numeric {
+        font-variant-numeric: tabular-nums;
+      }
+      .metric {
+        font-size: 26px;
+        font-weight: 650;
+        line-height: 1.15;
+      }
+      .pill {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 2px 6px;
+        font-size: 12px;
+      }
+      .pills {
+        gap: 5px;
+      }
+      .divider {
+        border-top: 1px solid var(--border);
+        padding-top: 8px;
+      }
+      .info {
+        color: var(--info);
+      }
+      .success {
+        color: var(--success);
+      }
+      .warning {
+        color: var(--warning);
+      }
+      .danger {
+        color: var(--danger);
+      }
+      progress {
+        width: 100%;
+        height: 7px;
+        accent-color: var(--info);
+      }
+      progress.warning {
+        accent-color: var(--warning);
+      }
+      main {
+        overflow-wrap: anywhere;
+      }
+    </style>
+  </head>
+  <body>
+    <main aria-label="Прогон стенда">
+      <p id="status" class="muted" role="status">Читаю ход прогона…</p>
+      <div id="content"></div>
+    </main>
+    <!-- panel.js -->
+  </body>
+</html>

@@ -1646,6 +1646,9 @@ func (s *Service) setReconcileNotices(failed []mihomoSelEntry) {
 // перезапуска, отдельной записи после ответа нет (150-26, IO=B). Отказ коммита
 // отменяет и снятие; неизвестный исход ставит маркер снова (settleXrayBatch).
 func (s *Service) CommitLive(st *configlayer.State, req configlayer.ApplyRequest, used configlayer.Input) error {
+	if err := s.commitSpeedLive(st, req, used); err != nil {
+		return err
+	}
 	if req.Trigger == configlayer.TriggerSelect {
 		g := &s.xrun
 		g.mu.Lock()
@@ -1959,6 +1962,10 @@ func (s *Service) repickOne(ctx context.Context, gid string) {
 	}
 
 	picked, answered, method := s.pickAlive(ctx, g, am, rp)
+	if method == "" {
+		// Допуск занят или ресурсов недостаточно: оставляем маркер повторного выбора.
+		return
+	}
 	cur := liveSelection(st.Live)[gid]
 	failed := false
 	if picked != "" && picked != cur {
@@ -2197,6 +2204,7 @@ func (s *Service) pickAlive(ctx context.Context, g Group, am appliedModel, p rep
 			}
 			return first, false, method
 		}
+		return "", false, ""
 	}
 	goarch := s.d.GOARCH
 	if goarch == "" {

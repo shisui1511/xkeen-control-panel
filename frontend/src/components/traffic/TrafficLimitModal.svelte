@@ -191,6 +191,7 @@
       save();
     }}
   >
+    <p class="limit-measure" data-testid="traffic-limit-measure-note">{$t('speed.limits_note')}</p>
     <Input
       id="traffic-limit-name"
       label={$t('traffic.limits.field_name')}
@@ -337,6 +338,14 @@
     flex-direction: column;
     gap: var(--spacing-4);
     min-width: 0;
+  }
+
+  .limit-measure {
+    margin: 0;
+    color: var(--fg-dim);
+    font-size: var(--font-size-xs);
+    font-weight: 400;
+    line-height: 1.4;
   }
 
   .limit-form :global(.form-group) {

@@ -126,7 +126,7 @@ func hotTags(old, next []byte) (changed []string, newOut, oldOut map[string]json
 			if !ok {
 				return nil, errors.New("invalid group tag")
 			}
-			if tag != TagDirect && tag != TagBlock {
+			if tag != TagDirect && tag != TagBlock && tag != speedXrayOutboundTag {
 				if len(tag) != len(GroupTag("12345678")) {
 					return nil, errors.New("invalid group tag")
 				}

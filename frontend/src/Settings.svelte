@@ -3,7 +3,7 @@
   import { onMount } from 'svelte';
   import { setAnimationsEnabled } from './lib/motion.svelte';
   import Modal from './components/Modal.svelte';
-  import { t, setLang, currentLang, getAvailableLangs, type Lang } from './i18n';
+  import { t, tp, setLang, currentLang, getAvailableLangs, type Lang } from './i18n';
   import Icon from './lib/components/Icon.svelte';
   import StorageCard from './lib/components/StorageCard.svelte';
   import {
@@ -30,6 +30,7 @@
   import SegmentedControl, { type SegmentItem } from './components/SegmentedControl.svelte';
   import Select from './components/Select.svelte';
   import Skeleton from './components/Skeleton.svelte';
+  import Badge, { type BadgeTone } from './components/Badge.svelte';
   import Section from './components/Section.svelte';
   import PasswordField from './components/PasswordField.svelte';
   import PasswordStrengthMeter from './components/PasswordStrengthMeter.svelte';
@@ -508,18 +509,44 @@
   let selectedAccent = $state<AccentChoice>('blue');
   let selectedDensity = $state<ThemeDensity>('auto');
   let systemTimezone = $state('—');
+  type RouterClass = 'strong' | 'medium' | 'weak' | 'minimal';
+  interface SystemStats {
+    timezone?: string;
+    router_model?: string;
+    platform?: string;
+    router_profile?: {
+      class: RouterClass | 'unknown';
+      arch: string;
+      cpus: number;
+      mem_total_mb: number | null;
+    };
+  }
+  const routerClassTones: Record<RouterClass, BadgeTone> = {
+    strong: 'success',
+    medium: 'info',
+    weak: 'warning',
+    minimal: 'warning'
+  };
+  let systemStats = $state<SystemStats>();
+  let loadingSystemStats = $state(true);
+  const routerProfile = $derived(systemStats?.router_profile);
   let animationsEnabled = $state(true);
   let autoRefresh = $state(true);
   let confirmDangerous = $state(true);
   let notificationSound = $state(false);
 
-  async function loadSystemTimezone() {
+  async function loadSystemStats() {
+    loadingSystemStats = true;
     try {
-      const stats = await apiFetchJSON<{ timezone?: string }>('/api/system/stats');
-      if (stats?.timezone) {
-        systemTimezone = stats.timezone;
+      systemStats = await apiFetchJSON<SystemStats>('/api/system/stats');
+      if (systemStats?.timezone) {
+        systemTimezone = systemStats.timezone;
       }
-    } catch {}
+    } catch {
+      systemStats = undefined;
+    } finally {
+      loadingSystemStats = false;
+    }
   }
 
   function loadAppearanceSettings() {
@@ -810,8 +837,7 @@
     }
   }
 
-  // Данные вкладок «Резервные копии» и «Безопасность» подгружаются при каждом входе
-  // на вкладку: при переключении (onchange у Tabs) и при открытии страницы сразу на ней.
+  // Данные обновляются при входе на вкладку, в том числе по прямой ссылке.
   function loadTabData(tab: SettingsTab) {
     if (tab === 'backups') {
       loadConfigFiles();
@@ -819,6 +845,8 @@
     } else if (tab === 'security') {
       loadSessions();
       loadSessionTTL();
+    } else if (tab === 'about' && !loadingSystemStats && !systemStats) {
+      loadSystemStats();
     }
   }
 
@@ -847,7 +875,7 @@
     fetchCapabilities();
     fetchDevMode();
     loadAppearanceSettings();
-    loadSystemTimezone();
+    loadSystemStats();
     loadTabData(activeTab);
   });
 </script>
@@ -964,7 +992,7 @@
                 <div class="field-row-desc">{$t('settings.theme_desc')}</div>
               </div>
               <div class="theme-picker" role="radiogroup" aria-labelledby="theme-picker-label">
-                <label class="theme-option" class:is-active={selectedTheme === 'auto'}>
+                <label class={['theme-option', { 'is-active': selectedTheme === 'auto' }]}>
                   <input
                     type="radio"
                     name="theme-choice"
@@ -989,7 +1017,7 @@
                   <span class="theme-option-name">{$t('settings.theme_auto_btn')}</span>
                 </label>
                 {#each THEMES as th (th.id)}
-                  <label class="theme-option" class:is-active={selectedTheme === th.id}>
+                  <label class={['theme-option', { 'is-active': selectedTheme === th.id }]}>
                     <input
                       type="radio"
                       name="theme-choice"
@@ -1026,8 +1054,10 @@
                 {#each accentItems as item (item.value)}
                   <button
                     type="button"
-                    class="accent-swatch accent-swatch--{item.value}"
-                    class:is-active={selectedAccent === item.value}
+                    class={[
+                      `accent-swatch accent-swatch--${item.value}`,
+                      { 'is-active': selectedAccent === item.value }
+                    ]}
                     aria-pressed={selectedAccent === item.value}
                     title={$t(item.labelKey)}
                     onclick={() => setAccent(item.value)}
@@ -1342,8 +1372,7 @@
           <div class="card-footer snapshot-upload">
             <button
               type="button"
-              class="backup-dropzone"
-              class:drag-over={isDragOver}
+              class={['backup-dropzone', { 'drag-over': isDragOver }]}
               disabled={uploading}
               ondragover={handleDragOver}
               ondragleave={handleDragLeave}
@@ -1562,8 +1591,7 @@
                 <input
                   id="idle-ttl"
                   type="number"
-                  class="input"
-                  class:input-error={idleTtlInvalid}
+                  class={['input', { 'input-error': idleTtlInvalid }]}
                   aria-invalid={idleTtlInvalid}
                   bind:value={idleTtlInput}
                   disabled={ttlLoading || sessionTTL === null}
@@ -1593,8 +1621,7 @@
                 <input
                   id="absolute-ttl"
                   type="number"
-                  class="input"
-                  class:input-error={absoluteTtlInvalid}
+                  class={['input', { 'input-error': absoluteTtlInvalid }]}
                   aria-invalid={absoluteTtlInvalid}
                   bind:value={absoluteTtlInput}
                   disabled={ttlLoading || sessionTTL === null}
@@ -1731,6 +1758,51 @@
             <div class="field-row">
               <span class="field-row-name">{$t('settings.version')}</span>
               <span class="field-row-val mono">{version}</span>
+            </div>
+            <div class="field-row field-row--stack" data-testid="router-class-row">
+              <div class="router-class-heading">
+                <span class="field-row-name">{$t('routerclass.label')}</span>
+                <span class="field-row-val field-row-val--inline">
+                  {#if loadingSystemStats}
+                    <Skeleton width="9rem" />
+                  {:else if routerProfile && routerProfile.class in routerClassTones && routerProfile.class !== 'unknown' && routerProfile.mem_total_mb !== null}
+                    <Badge
+                      tone={routerClassTones[routerProfile.class]}
+                      data-class={routerProfile.class}
+                      testid="router-class-badge"
+                    >
+                      {$t(`routerclass.${routerProfile.class}`)}
+                    </Badge>
+                    <span class="mono" data-testid="router-class-detail">
+                      {$tp('routerclass.detail', routerProfile.cpus, {
+                        arch: routerProfile.arch,
+                        mem: routerProfile.mem_total_mb
+                      })}
+                    </span>
+                  {:else}
+                    <span title={$t('routerclass.unknown')}>—</span>
+                  {/if}
+                </span>
+              </div>
+              {#if !loadingSystemStats && routerProfile && routerProfile.class in routerClassTones && routerProfile.class !== 'unknown' && routerProfile.mem_total_mb !== null}
+                <span class="field-row-desc" data-testid="router-class-desc">
+                  {routerProfile.class === 'weak' || routerProfile.class === 'minimal'
+                    ? $t('routerclass.desc_limited')
+                    : $t('routerclass.desc_ok')}
+                </span>
+              {/if}
+            </div>
+            <div class="field-row">
+              <span class="field-row-name">{$t('routerclass.model')}</span>
+              <span class="field-row-val" data-testid="router-class-model">
+                {systemStats?.router_model ?? '—'}
+              </span>
+            </div>
+            <div class="field-row">
+              <span class="field-row-name">{$t('routerclass.platform')}</span>
+              <span class="field-row-val mono" data-testid="router-class-platform">
+                {systemStats?.platform ?? '—'}
+              </span>
             </div>
             <div class="field-row">
               <span class="field-row-name">{$t('settings.frontend')}</span>
@@ -1913,6 +1985,14 @@
     flex-direction: column;
     align-items: stretch;
     gap: var(--spacing-3);
+  }
+
+  .router-class-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-2);
   }
 
   .theme-picker {

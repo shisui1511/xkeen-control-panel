@@ -11,6 +11,7 @@ build/
 .mcp.json
 
 # Внутренняя документация разработчика
+docs/
 # Личные скрипты (деплой и замеры на роутере разработчика)
 scripts/local/
 # Локальный конфиг целей проверки на роутерах (алиасы, адреса, пароли, URL подписки)
@@ -26,6 +27,8 @@ GEMINI.md
 .claude
 .gemini
 .codex
+.cursor
+.opencode
 graphify-out
 # Node.js files (frontend build)
 node_modules

@@ -460,9 +460,14 @@
     "children": {}
   },
   "PingSnapshot": {
-    "required": ["results"],
+    "required": ["profile", "heavy", "results"],
     "optional": ["batch"],
-    "children": { "batch": "PingBatch", "results": "PingResult{}" }
+    "children": { "heavy": "Operation", "batch": "PingBatch", "results": "PingResult{}" }
+  },
+  "Operation": {
+    "required": ["kind", "id"],
+    "optional": [],
+    "children": {}
   },
   "PingBatch": {
     "required": [
@@ -476,7 +481,19 @@
       "excluded",
       "started_at"
     ],
-    "optional": ["group", "fallback_reason", "reason_code", "finished_at"],
+    "optional": [
+      "group",
+      "fallback_reason",
+      "reason_code",
+      "memory_check",
+      "memory_error",
+      "finished_at"
+    ],
+    "children": { "memory_error": "MemoryError" }
+  },
+  "MemoryError": {
+    "required": ["need_mb", "free_mb"],
+    "optional": [],
     "children": {}
   },
   "PingResult": {

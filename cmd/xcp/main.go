@@ -33,10 +33,12 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/services/geodata"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/legacyarchive"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/proxyping"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/routerprofile"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing/lists"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/setupwizard"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/sources"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/speedtest"
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
@@ -290,6 +292,8 @@ func main() {
 
 	// API handlers
 	api := handlers.NewAPI(cfg, srv)
+	profileSvc := routerprofile.New()
+	api.SetRouterProfileService(profileSvc)
 	// Гейт по активному ядру для всех защищённых маршрутов ядер (таблица в
 	// handlers/kernel_gate.go); вызывать до регистрации защищённых маршрутов.
 	srv.SetProtectedWrapper(api.KernelRouteWrapper)
@@ -644,19 +648,16 @@ func main() {
 				Mihomo: installedKernelBinary(kernelSvc, "mihomo") != "",
 			}
 		}
-		// Нужна версия (UA подписки Mihomo, ворота функций): при пустом кеше Get
-		// ждёт конца операции XKeen, не дольше kernelHelperWait.
+		// Нужна версия (UA подписки Mihomo, ворота функций): при пустом кеше Version
+		// ждёт конца операции XKeen, не дольше kernelHelperWait, без обхода /proc и бэкапов.
 		kernelVersion := func(kernel string) string {
-			info := kernelSvc.Get(kernel)
-			if info == nil {
-				return ""
-			}
+			v := kernelSvc.Version(kernel)
 			// Служебные значения вместо версии — версия не определена.
-			switch info.CurrentVersion {
+			switch v {
 			case "not installed", "error", "unknown":
 				return ""
 			}
-			return info.CurrentVersion
+			return v
 		}
 		kernelRunning := func(kernel string) bool {
 			for _, st := range kernelSvc.ProcessStates() {
@@ -700,6 +701,7 @@ func main() {
 		// /api/configlayer/routing* отвечают 404, панель работает без них.
 		var routingSvc *routing.Service
 		var pingRunner *proxyping.Runner
+		var speedSvc *speedtest.Service
 		var geoSvc *geodata.Service
 		// Индекс dat и хранилище записей geodata — одни на сервисы маршрутизации и
 		// менеджера. Хранилище создаётся без собственного запуска `xkeen -ug`: единственный
@@ -719,6 +721,7 @@ func main() {
 				Running:       kernelRunning,
 				KernelState:   kernelSvc.ActiveState,
 				XrayBalancer:  xrayGRPCSvc.BalancerTarget,
+				XrayClient:    xrayGRPCSvc.Acquire,
 				InRestart:     api.XKeenService().InRestart,
 				XrayBin:       func() string { return installedKernelBinary(kernelSvc, "xray") },
 				XrayAPIPort:   func() int { return cfg.XRayAPIPort },
@@ -750,6 +753,20 @@ func main() {
 			if routeErr == nil {
 				// Хук групп по умолчанию ставится только после полной регистрации.
 				routingSvc.Attach()
+				heavyGuard := routerprofile.NewGuard(configLayer.PublishProxies)
+				speedSvc = speedtest.New(speedtest.Deps{
+					Profile: profileSvc.Snapshot, Guard: heavyGuard,
+					KernelHelper: services.TryAcquireKernelHelper, Publish: configLayer.PublishProxies,
+					DataDir: cfg.DataDir, Catalog: routingSvc.SpeedCatalog,
+					Adapters: map[string]speedtest.Adapter{
+						// Xray 26.11.9 (arm64, manual_node) прошёл физический gate 153-21;
+						// проверка версии, формы и живого маршрута выполняется в адаптере.
+						configlayer.KernelXray: routingSvc.XraySpeedAdapter(),
+						// Mihomo 1.19.34 (arm64) завершил gate 153-22 с verdict=unavailable
+						// (adapter_unverified) и регистрируется в закрытом режиме.
+						configlayer.KernelMihomo: routingSvc.MihomoSpeedAdapter(),
+					},
+				})
 				var pingErr error
 				pingRunner, pingErr = proxyping.New(proxyping.Deps{
 					Publish:      configLayer.PublishProxies,
@@ -759,6 +776,8 @@ func main() {
 					XrayBin:      func() string { return installedKernelBinary(kernelSvc, "xray") },
 					Fingerprints: routingSvc.NodeFingerprints,
 					KernelHelper: services.TryAcquireKernelHelper,
+					Profile:      profileSvc.Snapshot,
+					Guard:        heavyGuard,
 				})
 				if pingErr != nil {
 					log.Printf("Раннер пинга не создан, маршруты /api/configlayer/proxies/ping* отвечают 404: %v", pingErr)
@@ -932,6 +951,11 @@ func main() {
 				api.SetPingRunner(pingRunner)
 				defer stops.run("proxy-ping", pingRunner.Stop)
 			}
+			if speedSvc != nil {
+				speedSvc.Start()
+				api.SetSpeedtest(speedSvc)
+				defer stops.run("speedtest", speedSvc.Stop)
+			}
 		}
 		if coresSvc != nil {
 			// Как и остальные сервисы: стартует после слоя, останавливается раньше него.
@@ -990,6 +1014,10 @@ func main() {
 	srv.HandleProtected("/api/configlayer/proxies/results", api.ConfigProxiesResults)
 	srv.HandleProtected("/api/configlayer/proxies/ping", api.ConfigProxiesPing)
 	srv.HandleProtected("/api/configlayer/proxies/ping/cancel", api.ConfigProxiesPingCancel)
+	srv.HandleProtected("/api/configlayer/proxies/speedtest", api.ConfigSpeedtest)
+	srv.HandleProtected("/api/configlayer/proxies/speedtest/start", api.ConfigSpeedtestStart)
+	srv.HandleProtected("/api/configlayer/proxies/speedtest/cancel", api.ConfigSpeedtestCancel)
+	srv.HandleProtected("/api/configlayer/proxies/speedtest/settings", api.ConfigSpeedtestSettings)
 	srv.HandleProtected("/api/configlayer/proxies/confirm", api.ConfigProxiesConfirm)
 	srv.HandleProtected("/api/configlayer/routing/groups/save", api.ConfigRoutingGroupsSave)
 	srv.HandleProtected("/api/configlayer/routing/groups/preview", api.ConfigRoutingGroupsPreview)

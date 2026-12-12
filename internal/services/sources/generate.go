@@ -33,6 +33,8 @@ type memoFile struct {
 	file *configlayer.GeneratedFile
 	// catalog — запомненный каталог узлов (Service.Catalog); у файла nil.
 	catalog *Catalog
+	// speed — полный каталог замера до фильтра поддержки.
+	speed *SpeedView
 }
 
 // xrayGen — генератор файлов Xray: 04_outbounds.xcp-<id>.tail.json по источнику.

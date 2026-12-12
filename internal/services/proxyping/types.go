@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/routerprofile"
 )
 
 const (
@@ -27,7 +28,8 @@ const (
 	StateKernelChanged   = "kernel_changed"
 	StateFailed          = "failed"
 	FallbackNoXrayBinary = "no_xray_binary"
-	FallbackLowMemory    = "low_memory"
+	ReasonLowMemory      = "low_memory"
+	ReasonKernelBusy     = "kernel_op_in_progress"
 	// FallbackXrayRejected — временный Xray куска вышел, не дойдя до готовности
 	// (отверг исходящее одного из узлов): узлы куска проверены по TLS.
 	FallbackXrayRejected = "xray_rejected"
@@ -41,12 +43,31 @@ const (
 )
 
 var (
-	ErrNoTargets = errors.New("ping_no_targets")
-	ErrStopped   = errors.New("ping_stopped")
+	ErrNoTargets  = errors.New("ping_no_targets")
+	ErrStopped    = errors.New("ping_stopped")
+	ErrKernelBusy = errors.New(ReasonKernelBusy)
 	// ErrBusy — идёт пачка другого охвата или другой группы: пользовательский
 	// запуск не присоединяется к ней молча (ping_busy).
 	ErrBusy = errors.New("ping_busy")
 )
+
+type ConfirmationError struct{ Profile routerprofile.Profile }
+
+func (*ConfirmationError) Error() string { return "confirmation_required" }
+
+type BusyError struct{ Operation routerprofile.Operation }
+
+func (*BusyError) Error() string { return "heavy_busy" }
+func (e *BusyError) Is(err error) bool {
+	return err == ErrBusy && e.Operation.Kind == routerprofile.OperationPing
+}
+
+type MemoryError struct {
+	NeedMiB uint64 `json:"need_mb"`
+	FreeMiB uint64 `json:"free_mb"`
+}
+
+func (*MemoryError) Error() string { return ReasonLowMemory }
 
 type Target struct {
 	Ref        string
@@ -66,22 +87,25 @@ type Request struct {
 	Targets                      []Target
 	URL                          string
 	Timeout                      time.Duration
+	Confirmed                    bool
 }
 
 type PingBatch struct {
-	ID             string     `json:"id"`
-	State          string     `json:"state"`
-	Scope          string     `json:"scope"`
-	Group          string     `json:"group,omitempty"`
-	Kernel         string     `json:"kernel"`
-	Method         string     `json:"method"`
-	Total          int        `json:"total"`
-	Done           int        `json:"done"`
-	Excluded       int        `json:"excluded"`
-	FallbackReason string     `json:"fallback_reason,omitempty"`
-	ReasonCode     string     `json:"reason_code,omitempty"`
-	StartedAt      time.Time  `json:"started_at"`
-	FinishedAt     *time.Time `json:"finished_at,omitempty"`
+	ID             string       `json:"id"`
+	State          string       `json:"state"`
+	Scope          string       `json:"scope"`
+	Group          string       `json:"group,omitempty"`
+	Kernel         string       `json:"kernel"`
+	Method         string       `json:"method"`
+	Total          int          `json:"total"`
+	Done           int          `json:"done"`
+	Excluded       int          `json:"excluded"`
+	FallbackReason string       `json:"fallback_reason,omitempty"`
+	ReasonCode     string       `json:"reason_code,omitempty"`
+	MemoryCheck    string       `json:"memory_check,omitempty"`
+	MemoryError    *MemoryError `json:"memory_error,omitempty"`
+	StartedAt      time.Time    `json:"started_at"`
+	FinishedAt     *time.Time   `json:"finished_at,omitempty"`
 }
 
 type PingPoint struct {
@@ -101,8 +125,10 @@ type PingResult struct {
 }
 
 type PingSnapshot struct {
-	Batch   *PingBatch            `json:"batch,omitempty"`
-	Results map[string]PingResult `json:"results"`
+	Profile routerprofile.Profile   `json:"profile"`
+	Heavy   routerprofile.Operation `json:"heavy"`
+	Batch   *PingBatch              `json:"batch,omitempty"`
+	Results map[string]PingResult   `json:"results"`
 }
 
 type PingStart struct {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/routerprofile"
 )
 
 type DelayAPI interface {
@@ -29,6 +30,8 @@ type Deps struct {
 	XrayBin      func() string
 	Fingerprints func() (map[string]string, error)
 	Limits       func() Limits
+	Profile      func() routerprofile.Profile
+	Guard        *routerprofile.Guard
 	MemAvailable func() (uint64, bool)
 	TmpRoot      string
 	KernelHelper func() (release func(), ok bool)
@@ -81,8 +84,11 @@ func New(d Deps) (*Runner, error) {
 	if d.TmpRoot == "" {
 		d.TmpRoot = DefaultTmpRoot
 	}
-	if d.Limits == nil {
-		d.Limits = func() Limits { return DefaultLimits(runtime.GOARCH, runtime.NumCPU()) }
+	if d.Profile == nil {
+		d.Profile = func() routerprofile.Profile { return routerprofile.Detect(runtime.GOARCH, runtime.NumCPU()) }
+	}
+	if d.Guard == nil {
+		d.Guard = routerprofile.NewGuard(d.Publish)
 	}
 	if d.MemAvailable == nil {
 		d.MemAvailable = MemAvailable
@@ -113,24 +119,20 @@ func (r *Runner) Launch(req Request) (PingStart, error) {
 // onStart передаёт Probe собственную пачку под тем же замком, что и Launch.
 func (r *Runner) launch(req Request, onStart func(*batchRun)) (PingStart, error) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if !r.started.Load() || r.ctx.Err() != nil {
-		r.mu.Unlock()
 		return PingStart{}, ErrStopped
 	}
 	if r.active != nil {
 		// Пользовательский запуск присоединяется только к такой же проверке
-		// (тот же охват и группа); чужую пачку молча не подсовываем. Probe
-		// (onStart != nil) ждёт любую идущую пачку, как раньше.
-		if onStart == nil && !sameCheck(r.active.batch, req) {
-			r.mu.Unlock()
-			return PingStart{}, ErrBusy
+		// (тот же охват и группа). Автоматический выбор откладывается.
+		if onStart != nil || !sameCheck(r.active.batch, req) {
+			return PingStart{}, &BusyError{Operation: r.d.Guard.Snapshot()}
 		}
 		start := PingStart{BatchID: r.active.batch.ID, Joined: true, Batch: r.active.batch}
-		r.mu.Unlock()
 		return start, nil
 	}
 	if len(req.Targets) == 0 {
-		r.mu.Unlock()
 		return PingStart{}, ErrNoTargets
 	}
 	if req.Kernel == "" {
@@ -143,24 +145,57 @@ func (r *Runner) launch(req Request, onStart func(*batchRun)) (PingStart, error)
 		req.Scope = ScopeAll
 	}
 	if req.Method != MethodXray && req.Method != MethodMihomo && req.Method != MethodTLS {
-		r.mu.Unlock()
 		return PingStart{}, errors.New("ping_invalid_method")
 	}
 	id, err := randomID()
 	if err != nil {
-		r.mu.Unlock()
 		return PingStart{}, errors.New(ReasonStart)
+	}
+	release, current := r.d.Guard.TryAcquire(routerprofile.OperationPing, id)
+	if release == nil {
+		return PingStart{}, &BusyError{Operation: current}
+	}
+	launched := false
+	defer func() {
+		if !launched {
+			release()
+		}
+	}()
+	profile := r.d.Profile()
+	l := r.limits(profile)
+	class := routerprofile.Class(l.Class)
+	if onStart == nil && !req.Confirmed && (class == routerprofile.Weak || class == routerprofile.Minimal) {
+		return PingStart{}, &ConfirmationError{Profile: profile}
+	}
+	if onStart != nil {
+		l = conservativeLimits(l)
+	}
+	l, memoryCheck, memErr := r.checkMemory(l)
+	if memErr != nil {
+		return PingStart{}, memErr
+	}
+	bin := ""
+	if req.Method == MethodXray && r.d.XrayBin != nil {
+		bin = r.d.XrayBin()
+		if st, err := os.Stat(bin); err != nil || st.IsDir() || st.Mode()&0o111 == 0 {
+			bin = ""
+		}
+	}
+	if bin != "" {
+		releaseHelper, ok := r.tryHelper()
+		if !ok {
+			return PingStart{}, ErrKernelBusy
+		}
+		releaseHelper()
 	}
 	req.Targets = append([]Target(nil), req.Targets...)
 	targetMap := make(map[string]Target, len(req.Targets))
 	for i := range req.Targets {
 		t := &req.Targets[i]
 		if t.Ref == "" {
-			r.mu.Unlock()
 			return PingStart{}, errors.New("ping_invalid_target")
 		}
 		if _, exists := targetMap[t.Ref]; exists {
-			r.mu.Unlock()
 			return PingStart{}, errors.New("ping_duplicate_target")
 		}
 		if t.Fingerprint == "" {
@@ -169,7 +204,13 @@ func (r *Runner) launch(req Request, onStart func(*batchRun)) (PingStart, error)
 		targetMap[t.Ref] = *t
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
-	b := &batchRun{batch: PingBatch{ID: id, State: StateRunning, Scope: req.Scope, Group: req.Group, Kernel: req.Kernel, Method: req.Method, Total: len(req.Targets), StartedAt: r.d.Now()}, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	b := &batchRun{
+		batch: PingBatch{
+			ID: id, State: StateRunning, Scope: req.Scope, Group: req.Group, Kernel: req.Kernel,
+			Method: req.Method, Total: len(req.Targets), StartedAt: r.d.Now(), MemoryCheck: memoryCheck,
+		},
+		ctx: ctx, cancel: cancel, done: make(chan struct{}),
+	}
 	b.targets, b.excluded, b.completed, b.inflight, b.results = targetMap, make(map[string]bool), make(map[string]bool), make(map[string]context.CancelFunc), make(map[string]PingResult)
 	r.active = b
 	if onStart != nil {
@@ -177,8 +218,8 @@ func (r *Runner) launch(req Request, onStart func(*batchRun)) (PingStart, error)
 	}
 	start := PingStart{BatchID: id, Batch: b.batch}
 	r.wg.Add(1)
-	r.mu.Unlock()
-	go r.run(b, req)
+	launched = true
+	go r.run(b, req, l, bin, release)
 	r.publish("batch")
 	return start, nil
 }
@@ -189,21 +230,45 @@ func (r *Runner) publish(kind string) {
 	}
 }
 
-func (r *Runner) limits() Limits {
-	l := r.d.Limits()
+func (r *Runner) limits(profile routerprofile.Profile) Limits {
+	l := limitsFor(profile)
+	if r.d.Limits != nil {
+		l = r.d.Limits()
+	}
 	if l.Parallel < 1 {
 		l.Parallel = 1
 	}
-	if l.Parallel > 4 {
-		l.Parallel = 4
+	if l.Parallel > 8 {
+		l.Parallel = 8
 	}
-	if l.ChunkSize < 1 || l.ChunkSize > 64 {
-		l.ChunkSize = 64
+	if l.ChunkSize < 1 || l.ChunkSize > 96 {
+		l.ChunkSize = 12
 	}
 	return l
 }
 
-func (r *Runner) run(b *batchRun, req Request) {
+func conservativeLimits(l Limits) Limits {
+	safe := limitsFor(routerprofile.Profile{Class: routerprofile.Minimal, Limits: routerprofile.MinimalLimits()})
+	safe.Parallel = min(l.Parallel, safe.Parallel)
+	safe.ChunkSize = min(l.ChunkSize, safe.ChunkSize)
+	return safe
+}
+
+func (r *Runner) checkMemory(l Limits) (Limits, string, *MemoryError) {
+	available, ok := r.d.MemAvailable()
+	if !ok {
+		return conservativeLimits(l), "unknown", nil
+	}
+	if available < l.MinMemAvail {
+		return l, "known", &MemoryError{
+			NeedMiB: (l.MinMemAvail + routerprofile.MiB - 1) / routerprofile.MiB,
+			FreeMiB: available / routerprofile.MiB,
+		}
+	}
+	return l, "known", nil
+}
+
+func (r *Runner) run(b *batchRun, req Request, l Limits, bin string, release func()) {
 	defer r.wg.Done()
 	defer b.cancel()
 	state, reason := StateDone, ""
@@ -223,6 +288,7 @@ func (r *Runner) run(b *batchRun, req Request) {
 		b.batch.State, b.batch.ReasonCode, b.batch.FinishedAt = state, reason, &now
 		last := b.batch
 		r.last, r.active = &last, nil
+		release()
 		close(b.done)
 		r.mu.Unlock()
 		r.publish("batch")
@@ -232,33 +298,46 @@ func (r *Runner) run(b *batchRun, req Request) {
 	go func() { defer close(watchDone); r.watch(watchCtx, b, req.Kernel) }()
 	defer func() { stopWatch(); <-watchDone }()
 	r.syncFingerprints(true)
-	l := r.limits()
-	bin := ""
-	if r.d.XrayBin != nil {
-		bin = r.d.XrayBin()
+	method := req.Method
+	if method == MethodXray && bin == "" {
+		method = MethodTLS
+		r.mu.Lock()
+		b.batch.FallbackReason = FallbackNoXrayBinary
+		r.mu.Unlock()
 	}
-	fallback := ""
-	if req.Method == MethodXray {
-		if st, err := os.Stat(bin); bin == "" || err != nil || st.IsDir() || st.Mode()&0o111 == 0 {
-			fallback = FallbackNoXrayBinary
-		}
-	}
-	for from := 0; from < len(req.Targets) && b.ctx.Err() == nil; from += l.ChunkSize {
-		targets := req.Targets[from:min(from+l.ChunkSize, len(req.Targets))]
-		if req.Method == MethodMihomo || req.Method == MethodTLS {
-			r.work(b, targets, l.Parallel, func(ctx context.Context, i int) PingResult { return r.directMeasure(ctx, req, targets[i], req.Method) })
-			continue
-		}
-		if fallback == "" {
-			if available, ok := r.d.MemAvailable(); ok && available < l.MinMemAvail {
-				fallback = FallbackLowMemory
+	for from := 0; from < len(req.Targets) && b.ctx.Err() == nil; {
+		var releaseHelper func()
+		if method == MethodXray {
+			var ok bool
+			releaseHelper, ok = r.tryHelper()
+			if !ok {
+				state, reason = StateFailed, ReasonKernelBusy
+				return
 			}
 		}
-		if fallback != "" {
+		var memoryCheck string
+		var memErr *MemoryError
+		l, memoryCheck, memErr = r.checkMemory(l)
+		if memoryCheck == "unknown" || memErr != nil {
 			r.mu.Lock()
-			b.batch.FallbackReason = fallback
+			if memoryCheck == "unknown" {
+				b.batch.MemoryCheck = memoryCheck
+			}
+			b.batch.MemoryError = memErr
 			r.mu.Unlock()
-			r.work(b, targets, l.Parallel, func(ctx context.Context, i int) PingResult { return r.directMeasure(ctx, req, targets[i], MethodTLS) })
+		}
+		if memErr != nil {
+			if releaseHelper != nil {
+				releaseHelper()
+			}
+			state, reason = StateFailed, ReasonLowMemory
+			return
+		}
+		to := min(from+l.ChunkSize, len(req.Targets))
+		targets := req.Targets[from:to]
+		from = to
+		if method != MethodXray {
+			r.workDirect(b, req, targets, l.Parallel, method)
 			continue
 		}
 		var xrayTargets, tlsTargets, badTargets []Target
@@ -273,34 +352,14 @@ func (r *Runner) run(b *batchRun, req Request) {
 				xrayTargets = append(xrayTargets, target)
 			}
 		}
-		r.work(b, tlsTargets, l.Parallel, func(ctx context.Context, i int) PingResult {
-			return r.directMeasure(ctx, req, tlsTargets[i], MethodTLS)
-		})
+		p, err := r.startChunk(b, bin, xrayTargets, releaseHelper)
+		if p != nil {
+			r.workXray(b, req, p, xrayTargets, l.Parallel)
+		}
+		r.workDirect(b, req, tlsTargets, l.Parallel, MethodTLS)
 		r.work(b, badTargets, l.Parallel, func(context.Context, int) PingResult {
 			return PingResult{Kernel: req.Kernel, Method: MethodXray, Status: StatusError, Reason: ReasonStart, At: r.d.Now()}
 		})
-		if len(xrayTargets) == 0 || b.ctx.Err() != nil {
-			continue
-		}
-		release, err := r.acquireHelper(b.ctx)
-		if err != nil {
-			state, reason = StateFailed, ReasonStart
-			return
-		}
-		// Проверка памяти непосредственно перед каждым стартом процесса.
-		if available, ok := r.d.MemAvailable(); ok && available < l.MinMemAvail {
-			release()
-			fallback = FallbackLowMemory
-			r.mu.Lock()
-			b.batch.FallbackReason = fallback
-			r.mu.Unlock()
-			r.work(b, xrayTargets, l.Parallel, func(ctx context.Context, i int) PingResult {
-				return r.directMeasure(ctx, req, xrayTargets[i], MethodTLS)
-			})
-			continue
-		}
-		p, err := startTempXray(b.ctx, bin, r.d.TmpRoot, xrayTargets)
-		release()
 		if errors.Is(err, errXrayRejected) {
 			// Временный Xray отверг конфиг куска (исходящее одного из узлов):
 			// это не сбой всей пачки. Узлы куска проверяются по TLS, следующие
@@ -310,41 +369,43 @@ func (r *Runner) run(b *batchRun, req Request) {
 				b.batch.FallbackReason = FallbackXrayRejected
 			}
 			r.mu.Unlock()
-			r.work(b, xrayTargets, l.Parallel, func(ctx context.Context, i int) PingResult {
-				return r.directMeasure(ctx, req, xrayTargets[i], MethodTLS)
-			})
+			r.workDirect(b, req, xrayTargets, l.Parallel, MethodTLS)
 			continue
 		}
 		if err != nil {
 			state, reason = StateFailed, ReasonStart
+			if req.Scope == ScopeRepick && b.ctx.Err() == nil {
+				r.probeMissing(b, req, l.Parallel)
+			}
 			return
 		}
-		r.work(b, xrayTargets, l.Parallel, func(ctx context.Context, i int) PingResult { return r.measure(ctx, req, p.ports[i]) })
-		p.stop()
 	}
 }
 
-func (r *Runner) acquireHelper(ctx context.Context) (func(), error) {
+func (r *Runner) tryHelper() (func(), bool) {
 	if r.d.KernelHelper == nil {
-		return func() {}, nil
+		return func() {}, true
 	}
-	wait, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	t := time.NewTicker(time.Second)
-	defer t.Stop()
-	for {
-		if wait.Err() != nil {
-			return nil, wait.Err()
-		}
-		if release, ok := r.d.KernelHelper(); ok {
-			return release, nil
-		}
-		select {
-		case <-wait.Done():
-			return nil, wait.Err()
-		case <-t.C:
-		}
+	return r.d.KernelHelper()
+}
+
+func (r *Runner) startChunk(b *batchRun, bin string, targets []Target, release func()) (*tempXray, error) {
+	defer release()
+	if len(targets) == 0 || b.ctx.Err() != nil {
+		return nil, b.ctx.Err()
 	}
+	return startTempXray(b.ctx, bin, r.d.TmpRoot, targets)
+}
+
+func (r *Runner) workXray(b *batchRun, req Request, p *tempXray, targets []Target, parallel int) {
+	defer p.stop()
+	r.work(b, targets, parallel, func(ctx context.Context, i int) PingResult { return r.measure(ctx, req, p.ports[i]) })
+}
+
+func (r *Runner) workDirect(b *batchRun, req Request, targets []Target, parallel int, method string) {
+	r.work(b, targets, parallel, func(ctx context.Context, i int) PingResult {
+		return r.directMeasure(ctx, req, targets[i], method)
+	})
 }
 
 func (r *Runner) work(b *batchRun, targets []Target, parallel int, measure func(context.Context, int) PingResult) {
@@ -472,7 +533,7 @@ func (r *Runner) Snapshot() PingSnapshot {
 	r.refreshFingerprints()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := PingSnapshot{Results: make(map[string]PingResult, len(r.results))}
+	out := PingSnapshot{Profile: r.d.Profile(), Heavy: r.d.Guard.Snapshot(), Results: make(map[string]PingResult, len(r.results))}
 	if r.active != nil {
 		b := r.active.batch
 		out.Batch = &b
@@ -646,149 +707,50 @@ func sameCheck(b PingBatch, req Request) bool {
 	return b.Scope == scope && b.Group == req.Group
 }
 
-// Probe использует ту же очередь, что и пользователь. После 30 секунд
-// ожидания занятого раннера — только ограниченные TLS-пробы без процесса.
+// Probe возвращает nil, когда повторный выбор надо отложить. Пустая карта
+// означает завершённую проверку без кандидатов.
 func (r *Runner) Probe(ctx context.Context, req Request) map[string]PingResult {
-	if ctx.Err() != nil || !r.started.Load() || r.ctx.Err() != nil || len(req.Targets) == 0 {
+	if ctx.Err() != nil || !r.started.Load() || r.ctx.Err() != nil {
 		return nil
 	}
+	if len(req.Targets) == 0 {
+		return map[string]PingResult{}
+	}
 	req.Scope = ScopeRepick
-	wait := time.NewTimer(30 * time.Second)
-	defer wait.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-r.ctx.Done():
-			return nil
-		case <-wait.C:
-			return r.probeTLS(ctx, req)
-		default:
-		}
-		var own *batchRun
-		_, err := r.launch(req, func(b *batchRun) { own = b })
-		if err != nil {
-			return nil
-		}
-		if own != nil {
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-r.ctx.Done():
-				return nil
-			case <-own.done:
-				r.mu.Lock()
-				state := own.batch.State
-				out := make(map[string]PingResult, len(own.results))
-				for ref, result := range own.results {
-					result.History = append([]PingPoint(nil), result.History[max(0, len(result.History)-10):]...)
-					out[ref] = result
-				}
-				excluded := make(map[string]bool, len(own.excluded))
-				for ref := range own.excluded {
-					excluded[ref] = true
-				}
-				r.mu.Unlock()
-				if state == StateDone {
-					return out
-				}
-				// Пачка не дошла до конца (временный Xray не запустился, ядро
-				// сменилось, пачку отменили): неизмеренные узлы — не «мёртвые»,
-				// их проверяет TLS, как до общего раннера. Исключённые из пачки
-				// (узел изменился или пропал) не проверяются.
-				return r.probeMissing(ctx, req, out, excluded)
-			}
-		}
+	var own *batchRun
+	if _, err := r.launch(req, func(b *batchRun) { own = b }); err != nil {
+		return nil
+	}
+	select {
+	case <-ctx.Done():
+		own.cancel()
+		return nil
+	case <-r.ctx.Done():
+		return nil
+	case <-own.done:
 		r.mu.Lock()
-		var done <-chan struct{}
-		if r.active != nil {
-			done = r.active.done
-		}
-		r.mu.Unlock()
-		if done == nil {
-			continue
-		}
-		select {
-		case <-ctx.Done():
+		defer r.mu.Unlock()
+		if own.batch.State != StateDone && own.batch.ReasonCode != ReasonStart {
 			return nil
-		case <-r.ctx.Done():
-			return nil
-		case <-done:
-		case <-wait.C:
-			return r.probeTLS(ctx, req)
 		}
+		out := make(map[string]PingResult, len(own.results))
+		for ref, result := range own.results {
+			result.History = append([]PingPoint(nil), result.History[max(0, len(result.History)-10):]...)
+			out[ref] = result
+		}
+		return out
 	}
 }
 
-// probeMissing дополняет результаты незавершённой пачки TLS-пробами узлов,
-// которые она не успела измерить. Раннер остановлен — nil, как у Probe.
-func (r *Runner) probeMissing(ctx context.Context, req Request, out map[string]PingResult, excluded map[string]bool) map[string]PingResult {
+// Запасная проверка после сбоя процесса остаётся внутри той же пачки и допуска.
+func (r *Runner) probeMissing(b *batchRun, req Request, parallel int) {
 	var missing []Target
+	r.mu.Lock()
 	for _, target := range req.Targets {
-		if _, ok := out[target.Ref]; !ok && !excluded[target.Ref] {
+		if !b.completed[target.Ref] && !b.excluded[target.Ref] {
 			missing = append(missing, target)
 		}
 	}
-	if len(missing) == 0 {
-		return out
-	}
-	req.Targets = missing
-	extra := r.probeTLS(ctx, req)
-	if extra == nil {
-		return nil
-	}
-	for ref, result := range extra {
-		out[ref] = result
-	}
-	return out
-}
-
-func (r *Runner) probeTLS(ctx context.Context, req Request) map[string]PingResult {
-	r.mu.Lock()
-	if r.ctx.Err() != nil {
-		r.mu.Unlock()
-		return nil
-	}
-	r.wg.Add(1)
 	r.mu.Unlock()
-	defer r.wg.Done()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop := context.AfterFunc(r.ctx, cancel)
-	defer stop()
-	if req.Kernel == "" {
-		req.Kernel = r.d.ActiveKernel()
-	}
-	out := make(map[string]PingResult)
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	jobs := make(chan Target)
-	for range min(r.limits().Parallel, len(req.Targets)) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for target := range jobs {
-				if ctx.Err() != nil {
-					return
-				}
-				result := r.directMeasure(ctx, req, target, MethodTLS)
-				if ctx.Err() == nil {
-					mu.Lock()
-					out[target.Ref] = result
-					mu.Unlock()
-				}
-			}
-		}()
-	}
-dispatch:
-	for _, target := range req.Targets {
-		select {
-		case <-ctx.Done():
-			break dispatch
-		case jobs <- target:
-		}
-	}
-	close(jobs)
-	wg.Wait()
-	return out
+	r.workDirect(b, req, missing, parallel, MethodTLS)
 }

@@ -22,7 +22,7 @@ const inspected = new Map();
 let checked = 0;
 let remaining = 0;
 let skipped = 0;
-// --ci: путей, игнорируемых git (локальная справка .claude/), в checkout CI нет по построению;
+// --ci: путей, игнорируемых git (локальная справка docs/), в checkout CI нет по построению;
 // их проверка идёт только локально. Отслеживаемый или отсутствующий без игнора путь не пропускается.
 let ciMode = false;
 
