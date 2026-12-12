@@ -580,9 +580,64 @@ async function collect(report, commonDir, { agent = false, pruneQueue = !agent }
   const slog = readText(path.join(report, 'session.log')).split('\n');
   const sline = slog.filter((l) => l.startsWith('session: ')).pop() || '';
   state.session = sline.slice('session: '.length, 'session: '.length + 200);
+  if (running) applyNestedSessionProgress(state, report, root, now);
 
   state.line = oneLine(state);
   return state;
+}
+
+/**
+ * Проходы-наборы сессии (`suite: harness|session|...`) пишут события в сиблинговый каталог
+ * `<отчёт>-NN-<проход>` рядом с корневым отчётом. Подтягиваем свежесть последнего события и
+ * открытые этапы активного вложенного прогона (не смешивая его `res`/`fails` с внешней сессией,
+ * чтобы намеренные FAIL самопроверок не краснили сводку внешней сессии).
+ */
+function applyNestedSessionProgress(state, report, root, now) {
+  const arrow = state.session.indexOf(' → ');
+  if (arrow === -1) return;
+  const subRel = state.session.slice(arrow + ' → '.length).trim();
+  if (!subRel) return;
+  const baseDir = path.dirname(report);
+  const subDir = path.resolve(root, subRel);
+  const subName = path.basename(subDir);
+  if (path.dirname(subDir) !== baseDir || !subName.startsWith(`${state.name}-`) || !fs.existsSync(subDir)) {
+    return;
+  }
+  const subDirs = [subDir];
+  try {
+    for (const e of fs.readdirSync(baseDir, { withFileTypes: true })) {
+      if (e.isDirectory() && e.name.startsWith(`${subName}-`)) subDirs.push(path.join(baseDir, e.name));
+    }
+  } catch {
+    // каталог отчётов уже проверен выше
+  }
+  const subEvents = subDirs
+    .flatMap((d) => findFiles(d, 'progress.tsv'))
+    .flatMap(readEvents)
+    .filter((e) => !state.started || e.t >= state.started)
+    .sort((a, b) => a.t - b.t);
+  if (!subEvents.length) return;
+
+  const subOpen = new Map();
+  for (const e of subEvents) {
+    const key = `${e.file}\t${e.f[0]}\t${e.f[1]}\t${e.f[2]}`;
+    if (e.kind === 'stage+') subOpen.set(key, e);
+    else if (e.kind === 'stage-') subOpen.delete(key);
+  }
+  let subLastT = subEvents[subEvents.length - 1].t;
+  for (const e of subEvents) {
+    if (e.kind !== 'go') continue;
+    const goOpen = [...subOpen.values()].some(
+      (s) => s.file === e.file && s.f[0] === e.f[0] && s.f[1] === e.f[1] && s.f[2] === `go-run-${e.f[2]}`
+    );
+    if (goOpen && e.f[4]) subLastT = Math.max(subLastT, goRaw(e.f[4]).mtime);
+  }
+  state.idleSec = Math.min(state.idleSec, Math.max(0, now - subLastT));
+  if (state.stages.length === 0 && subOpen.size > 0) {
+    state.stages = [...subOpen.values()]
+      .sort((a, b) => a.t - b.t)
+      .map((e) => ({ target: e.f[0], core: e.f[1], name: e.f[2], sinceSec: now - e.t }));
+  }
 }
 
 function oneLine(s) {
