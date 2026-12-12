@@ -95,7 +95,7 @@ test('page:dashboard theme:light sw-clean-and-theme-init', async ({ page }) => {
 
     await page.goto('/#/dashboard', { timeout: T.page });
     await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
-    await page.waitForLoadState('networkidle', { timeout: T.network }).catch(() => {});
+    await page.evaluate(() => document.fonts.ready);
     await assertLightTheme('до перезагрузки');
     // Контракт ConsoleGuard: assertClean до навигации открепляет сборщики; about:blank
     // закрывает открытый SSE /api/configlayer/events до подключения второго ConsoleGuard.
@@ -105,7 +105,7 @@ test('page:dashboard theme:light sw-clean-and-theme-init', async ({ page }) => {
     guard = attachConsoleGuard(page);
     await page.goto('/#/dashboard', { timeout: T.page });
     await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
-    await page.waitForLoadState('networkidle', { timeout: T.network }).catch(() => {});
+    await page.evaluate(() => document.fonts.ready);
     await assertLightTheme('после перезагрузки');
 
     expect(

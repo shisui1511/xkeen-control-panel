@@ -21,7 +21,6 @@ import {
   draftChanges,
   myEntryIds,
   rebuildReleased,
-  restoreRouting,
   routingInfo,
   takeAndApply,
   type RoutingStand
@@ -1250,35 +1249,77 @@ test(
           (r.target?.kind === 'group' && orphanGroupIds.has(r.target.id ?? '')) ||
           (r.conds ?? []).some((c) => (c.values ?? []).includes('audit.example.invalid'))
       );
-      if (orphanGroups.length > 0 || orphanRules.length > 0) {
+      const orphanRuleIds = new Set(orphanRules.map((r) => r.id));
+      const remainingGroups = rGroups.filter((g) => !orphanGroupIds.has(g.id));
+      const remainingRules = rRules.filter((r) => !orphanRuleIds.has(r.id));
+      const referencedSourceIds = new Set<string>();
+      for (const g of remainingGroups) {
+        for (const sid of g.sources?.ids ?? []) {
+          if (sid) referencedSourceIds.add(sid);
+        }
+      }
+      const orphanSourceIds = new Set<string>();
+      for (const g of orphanGroups) {
+        for (const sid of g.sources?.ids ?? []) {
+          if (sid && sid !== 'my' && !referencedSourceIds.has(sid)) orphanSourceIds.add(sid);
+        }
+      }
+      let subHost = '';
+      try {
+        subHost = new URL(subUrl).hostname;
+      } catch {
+        // Некорректный URL провалится на основном шаге предпросмотра.
+      }
+      if (subHost) {
+        const existingSources = await listSources(page);
+        for (const s of existingSources) {
+          if (
+            s.kind === 'subscription' &&
+            s.id !== 'my' &&
+            s.host === subHost &&
+            !referencedSourceIds.has(s.id)
+          ) {
+            orphanSourceIds.add(s.id);
+          }
+        }
+      }
+      if (orphanGroups.length > 0 || orphanRules.length > 0 || orphanSourceIds.size > 0) {
         for (const r of orphanRules) {
-          await api(page, 'POST', '/api/configlayer/routing/rules/delete', {
+          const del = await api(page, 'POST', '/api/configlayer/routing/rules/delete', {
             revision: (await routingInfo(page)).revision,
             id: r.id
           });
+          expect([200, 404], 'зачистка сирот: удаление правила live-audit').toContain(del.status);
         }
-        const orphanSourceIds = new Set<string>();
         for (const g of orphanGroups) {
-          for (const sid of g.sources?.ids ?? []) {
-            if (sid && sid !== 'my') orphanSourceIds.add(sid);
-          }
-          await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
+          const del = await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
             revision: (await routingInfo(page)).revision,
             id: g.id,
             cascade: { mode: '' }
           });
+          expect([200, 404], 'зачистка сирот: удаление группы live-audit').toContain(del.status);
         }
         for (const sid of orphanSourceIds) {
           const sView = await api(page, 'GET', '/api/configlayer/sources');
-          await api(page, 'POST', '/api/configlayer/sources/delete', {
+          expect(sView.status, 'зачистка сирот: GET /api/configlayer/sources').toBe(200);
+          const del = await api(page, 'POST', '/api/configlayer/sources/delete', {
             revision: Number(sView.data?.draft_revision ?? 0),
             id: sid
           });
+          expect([200, 404], 'зачистка сирот: удаление источника live-audit').toContain(del.status);
         }
-        if ((await routingInfo(page)).desired) {
-          await api(page, 'POST', '/api/configlayer/routing/release', {
-            revision: (await routingInfo(page)).revision
-          });
+        if (
+          (orphanGroups.length > 0 || orphanRules.length > 0) &&
+          remainingGroups.length === 0 &&
+          remainingRules.length === 0
+        ) {
+          const info = await routingInfo(page);
+          if (info.desired) {
+            const rel = await api(page, 'POST', '/api/configlayer/routing/release', {
+              revision: info.revision
+            });
+            expect(rel.status, 'зачистка сирот: возврат маршрутизации').toBe(200);
+          }
         }
         if ((await draftChanges(page)) > 0) await applyAndWait(page);
         await waitApplyIdle(page, 'после зачистки сирот живого аудита');
@@ -1294,6 +1335,7 @@ test(
     };
     const ruleIds: string[] = [];
     let subId = '';
+    let applied = false;
 
     try {
       // a) Источник-подписка: предпросмотр и добавление в черновик
@@ -1390,6 +1432,7 @@ test(
       await expect(page.getByTestId(`rule-row-${ruleId}`)).toBeVisible({ timeout: T.action });
 
       // c) Применение и проверка активного ядра без конфликта
+      applied = true;
       if (!stand.wasManaged) {
         await takeAndApply(page);
       } else {
@@ -1494,7 +1537,12 @@ test(
         );
         const ipCheckBtn = page.getByTestId('setup-ip-check');
         if ((await ipCheckBtn.isVisible()) && (await ipCheckBtn.isEnabled())) {
+          const recheckRes = page.waitForResponse(
+            (r) => new URL(r.url()).pathname === '/api/network/ip',
+            { timeout: T.save }
+          );
           await ipCheckBtn.click();
+          await recheckRes;
           await expect(ipCheckBtn).toBeEnabled({ timeout: T.save });
           await expect(ipResult, 'setup-ip-result после повторной проверки').toHaveAttribute(
             'data-state',
@@ -1555,27 +1603,46 @@ test(
     } finally {
       trackRuntime409 = false;
       page.off('response', onResponse);
-      // Выбор узла на #/proxies запускает фоновый RunLive trigger=select (материализация
-      // xcp-groups для неактивного ядра): ждём его завершения до POST /api/configlayer/apply.
-      await waitApplyIdle(page, 'перед уборкой живого аудита');
-      try {
+      if (!applied) {
+        await resetDraft(page);
+      } else {
+        // Выбор узла на #/proxies запускает фоновый RunLive trigger=select (материализация
+        // xcp-groups для неактивного ядра): ждём его завершения до POST /api/configlayer/apply.
+        await waitApplyIdle(page, 'до уборки живого аудита');
         for (const id of ruleIds) {
-          await api(page, 'POST', '/api/configlayer/routing/rules/delete', {
+          const del = await api(page, 'POST', '/api/configlayer/routing/rules/delete', {
             revision: (await routingInfo(page)).revision,
             id
           });
+          expect([200, 404], 'уборка: удаление правила live-audit').toContain(del.status);
         }
-        await restoreRouting(page, stand);
-      } finally {
+        for (const id of stand.groupIds) {
+          const del = await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
+            revision: (await routingInfo(page)).revision,
+            id,
+            cascade: { mode: '' }
+          });
+          expect([200, 404], 'уборка: удаление группы live-audit').toContain(del.status);
+        }
+        if (!stand.wasManaged) {
+          const info = await routingInfo(page);
+          if (info.desired) {
+            const rel = await api(page, 'POST', '/api/configlayer/routing/release', {
+              revision: info.revision
+            });
+            expect(rel.status, 'уборка: возврат маршрутизации').toBe(200);
+          }
+        }
         if (subId) {
-          await waitApplyIdle(page, 'перед удалением источника живого аудита');
           const view = await api(page, 'GET', '/api/configlayer/sources');
-          await api(page, 'POST', '/api/configlayer/sources/delete', {
+          expect(view.status, 'уборка: GET /api/configlayer/sources').toBe(200);
+          const del = await api(page, 'POST', '/api/configlayer/sources/delete', {
             revision: Number(view.data?.draft_revision ?? 0),
             id: subId
           });
-          if ((await draftChanges(page)) > 0) await applyAndWait(page);
+          expect([200, 404], 'уборка: удаление источника live-audit').toContain(del.status);
         }
+        if ((await draftChanges(page)) > 0) await applyAndWait(page);
         await waitApplyIdle(page, 'после уборки живого аудита');
         await resetDraft(page);
       }
