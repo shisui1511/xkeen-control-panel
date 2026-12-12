@@ -9,7 +9,6 @@
   "components/LatencyHistoryPopover.svelte": 4,
   "components/PingTargetQuickMenu.svelte": 4,
   "components/Sidebar.svelte": 4,
-  "components/SubscriptionChips.svelte": 1,
   "components/Tabs.svelte": 6,
   "components/Terminal.svelte": 2,
   "components/UnsavedChangesModal.svelte": 1,

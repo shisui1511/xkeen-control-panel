@@ -91,15 +91,3 @@ export function confirmPanelReachable(): void {
   pollAttempt = 0;
   panelUnreachable.set(false);
 }
-
-/** Test-only reset: clears timers/state between unit test cases. */
-export function __resetPanelHealthForTests(): void {
-  if (pollTimer) {
-    clearTimeout(pollTimer);
-    pollTimer = null;
-  }
-  pollAttempt = 0;
-  knownVersion = null;
-  panelUnreachable.set(false);
-  panelNewVersion.set(null);
-}

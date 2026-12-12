@@ -38,10 +38,9 @@ type XKeenService struct {
 	logMu      sync.Mutex
 	restartLog []RestartLogEntry
 
-	stateMu           sync.Mutex
-	intentionalStop   bool
-	inRestartUntil    time.Time
-	kernelStartedHook func()
+	stateMu         sync.Mutex
+	intentionalStop bool
+	inRestartUntil  time.Time
 	// lifecycleHook вызывается после любого Start/Stop/Restart/SwitchKernel
 	// (при любом исходе): кэш статуса помечается устаревшим
 	lifecycleHook func()
@@ -207,15 +206,11 @@ func (s *XKeenService) StatusContext(ctx context.Context, d time.Duration) (stri
 func (s *XKeenService) Start() (string, error) {
 	s.stateMu.Lock()
 	s.intentionalStop = false
-	hook := s.kernelStartedHook
 	s.stateMu.Unlock()
 
 	out, err := s.runWithTimeout("-start", 30*time.Second)
 	s.RecordAction("start", out, err)
 	s.runLifecycleHook()
-	if err == nil && hook != nil {
-		hook()
-	}
 	return out, err
 }
 
@@ -250,7 +245,6 @@ func (s *XKeenService) SwitchKernel(name string) (string, error) {
 	s.stateMu.Lock()
 	s.intentionalStop = false
 	s.inRestartUntil = s.now().Add(xkeenRestartWindow)
-	hook := s.kernelStartedHook
 	s.stateMu.Unlock()
 
 	var out string
@@ -262,19 +256,7 @@ func (s *XKeenService) SwitchKernel(name string) (string, error) {
 	}
 	s.RecordAction("switch_kernel:"+name, out, err)
 	s.runLifecycleHook()
-	if err == nil && name == "mihomo" && hook != nil {
-		hook()
-	}
 	return out, err
-}
-
-// SetKernelStartedHook configures a callback invoked when a kernel is successfully
-// started via Start() or switched to mihomo via SwitchKernel("mihomo") (D-24).
-// The hook is invoked outside stateMu to prevent lock inversion.
-func (s *XKeenService) SetKernelStartedHook(fn func()) {
-	s.stateMu.Lock()
-	defer s.stateMu.Unlock()
-	s.kernelStartedHook = fn
 }
 
 // SetLifecycleHook задаёт колбэк, вызываемый после Start, Stop, Restart и

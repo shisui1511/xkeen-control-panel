@@ -111,21 +111,6 @@ func NewKernelApplier(kernels *KernelService, xkeen *XKeenService) *KernelApplie
 	return &KernelApplier{lock: &sync.Mutex{}, status: status, active: active, restart: restart}
 }
 
-// NewKernelApplierFunc собирает KernelApplier из функций (тесты и места, где
-// перезапуск идёт не через XKeenService). Активное ядро выводится из status тем
-// же ResolveActiveState; возраст процессов неизвестен, поэтому два запущенных
-// ядра всегда считаются конфликтом.
-func NewKernelApplierFunc(status func(string) string, configured func() string, restart func() (string, error)) *KernelApplier {
-	active := func() ActiveKernelState {
-		states := []KernelProcessState{
-			{Name: "xray", Status: status("xray")},
-			{Name: "mihomo", Status: status("mihomo")},
-		}
-		return ResolveActiveState(states, nil, configured)
-	}
-	return &KernelApplier{lock: &sync.Mutex{}, status: status, active: active, restart: restart}
-}
-
 // applyDecision — результат decide: исход без побочных эффектов.
 type applyDecision struct {
 	result ApplyResult

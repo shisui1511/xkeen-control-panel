@@ -4,9 +4,6 @@
  * возвращает ключи i18n и параметры, перевод делает вызывающий код через $t().
  */
 
-export type KernelStage = 'starting' | 'downloading' | 'extracting' | 'replacing';
-export type KernelResultKind = 'installed' | 'updated' | 'reinstalled' | 'rolled_back' | 'uploaded';
-
 /** Подмножество полей KernelInfo бэкенда, которое читает логика отображения. */
 export interface KernelLike {
   current_version?: string;

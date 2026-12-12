@@ -57,7 +57,6 @@ export const activeKernelState = derived(capabilities, kernelStateOf);
 export const kernelKnown = derived(capabilities, (c) => c !== null);
 export const isXray = derived(activeKernelState, (s) => s === 'xray');
 export const isMihomo = derived(activeKernelState, (s) => s === 'mihomo');
-export const isNone = derived(activeKernelState, (s) => s === 'none');
 export const isConflict = derived(activeKernelState, (s) => s === 'conflict');
 /** Имя единственного активного ядра; при конфликте и none — пустая строка. */
 export const activeKernelName = derived(activeKernelState, kernelNameOf);

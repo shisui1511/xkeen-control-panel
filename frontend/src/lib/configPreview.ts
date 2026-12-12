@@ -77,8 +77,6 @@ export interface ApplyPreview {
 /** Порядок групп окна — порядок вкладок раздела; owner — владение файлами. */
 export const PREVIEW_TAB_ORDER = ['nodes', 'groups', 'rules', 'lists', 'cores', 'owner'] as const;
 
-export type PreviewTab = (typeof PREVIEW_TAB_ORDER)[number];
-
 /** Маска секрета, как её выводит сервер. */
 export const SECRET_MASK = '••••••••';
 

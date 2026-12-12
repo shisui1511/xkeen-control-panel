@@ -177,18 +177,6 @@ func (c *Client) OutboundTraffic(ctx context.Context) (map[string]TrafficPair, e
 	return stats.Outbounds, nil
 }
 
-// SysStats retrieves runtime system stats from Xray.
-func (c *Client) SysStats(ctx context.Context) (*statspb.SysStatsResponse, error) {
-	callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-
-	resp, err := c.stats.GetSysStats(callCtx, &statspb.SysStatsRequest{})
-	if err != nil {
-		return nil, normalizeGRPCError(err)
-	}
-	return resp, nil
-}
-
 // TestRoute asks Xray core which outbound rule matches the given connection parameters.
 func (c *Client) TestRoute(ctx context.Context, input RouteTestInput) (*RouteTestResult, error) {
 	callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)

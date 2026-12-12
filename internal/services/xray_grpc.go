@@ -30,7 +30,6 @@ type XrayGRPCService struct {
 	idleDuration   time.Duration
 	stopped        bool
 	activeKernelFn func() string
-	dialerFn       func(ctx context.Context, target string) (*grpc.ClientConn, error)
 }
 
 // NewXrayGRPCService creates a new XrayGRPCService for the given target address.
@@ -41,25 +40,11 @@ func NewXrayGRPCService(addr string) *XrayGRPCService {
 	}
 }
 
-// SetIdleDuration sets the duration after which an idle connection is closed.
-func (s *XrayGRPCService) SetIdleDuration(d time.Duration) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.idleDuration = d
-}
-
 // SetActiveKernelFunc sets the callback that determines the currently active kernel.
 func (s *XrayGRPCService) SetActiveKernelFunc(fn func() string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.activeKernelFn = fn
-}
-
-// SetDialerFunc allows injecting a custom dialer (e.g. for testing with bufconn).
-func (s *XrayGRPCService) SetDialerFunc(fn func(ctx context.Context, target string) (*grpc.ClientConn, error)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.dialerFn = fn
 }
 
 // Start starts the service.
@@ -85,16 +70,10 @@ func (s *XrayGRPCService) Acquire(ctx context.Context) (*xrayapi.Client, func(),
 	}
 
 	if s.conn == nil {
-		var conn *grpc.ClientConn
-		var err error
-		if s.dialerFn != nil {
-			conn, err = s.dialerFn(ctx, s.addr)
-		} else {
-			conn, err = grpc.NewClient(
-				s.addr,
-				grpc.WithTransportCredentials(insecure.NewCredentials()),
-			)
-		}
+		conn, err := grpc.NewClient(
+			s.addr,
+			grpc.WithTransportCredentials(insecure.NewCredentials()),
+		)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to connect to Xray gRPC: %w", err)
 		}
@@ -179,11 +158,4 @@ func (s *XrayGRPCService) Stop() {
 		_ = s.conn.Close()
 		s.conn = nil
 	}
-}
-
-// IsConnected returns true if the gRPC connection is currently open.
-func (s *XrayGRPCService) IsConnected() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.conn != nil
 }

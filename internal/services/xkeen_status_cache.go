@@ -90,54 +90,23 @@ type XKeenStatusCache struct {
 // Опрос получает ctx, отменяемый Stop: остановка панели прерывает идущий
 // `xkeen -status`/`xkeen -v`, а не ждёт его до таймаута.
 func NewXKeenStatusCache(x *XKeenService) *XKeenStatusCache {
-	return newXKeenStatusCacheFunc(
-		func(ctx context.Context) (string, error) {
+	return &XKeenStatusCache{
+		runStatus: func(ctx context.Context) (string, error) {
 			if !x.Installed() {
 				return "", ErrXKeenNotInstalled
 			}
 			return x.StatusContext(ctx, xkeenStatusPollTimeout)
 		},
-		func(ctx context.Context) string {
+		runVersion: func(ctx context.Context) string {
 			if !x.Installed() {
 				return ""
 			}
 			return x.GetVersionContext(ctx)
 		},
-		time.Now,
-		XKeenStatusPollInterval,
-	)
-}
-
-// NewXKeenStatusCacheFunc собирает кэш из готовых функций опроса: для тестов
-// других пакетов, где настоящий xkeen не запускается.
-func NewXKeenStatusCacheFunc(
-	runStatus func(ctx context.Context) (string, error),
-	runVersion func(ctx context.Context) string,
-	now func() time.Time,
-	interval time.Duration,
-) *XKeenStatusCache {
-	return newXKeenStatusCacheFunc(runStatus, runVersion, now, interval)
-}
-
-func newXKeenStatusCacheFunc(
-	runStatus func(ctx context.Context) (string, error),
-	runVersion func(ctx context.Context) string,
-	now func() time.Time,
-	interval time.Duration,
-) *XKeenStatusCache {
-	if now == nil {
-		now = time.Now
-	}
-	if runVersion == nil {
-		runVersion = func(context.Context) string { return "" }
-	}
-	return &XKeenStatusCache{
-		runStatus:  runStatus,
-		runVersion: runVersion,
-		now:        now,
-		interval:   interval,
-		refreshCh:  make(chan struct{}, 1),
-		stopCh:     make(chan struct{}),
+		now:       time.Now,
+		interval:  XKeenStatusPollInterval,
+		refreshCh: make(chan struct{}, 1),
+		stopCh:    make(chan struct{}),
 	}
 }
 

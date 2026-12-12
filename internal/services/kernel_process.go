@@ -18,16 +18,6 @@ type KernelProcessState struct {
 	AgeKnown bool
 }
 
-// SetProcessStatesSource подменяет источник состояний процессов ядер.
-// Шов для тестов, в продакшене не вызывается. Сбрасывает кэш ActiveState.
-func (s *KernelService) SetProcessStatesSource(fn func() []KernelProcessState) {
-	s.mu.Lock()
-	s.processStatesFn = fn
-	s.mu.Unlock()
-	// Замки не вкладываются: кэш активного ядра сбрасывается отдельно от s.mu.
-	s.InvalidateActiveState()
-}
-
 // ProcessStates возвращает состояния процессов ядер в порядке [xray, mihomo].
 // В отличие от List не запускает бинарники ядер: только проверка файла и /proc,
 // поэтому безопасен на горячем пути статуса под нагрузкой роутера.
@@ -39,10 +29,6 @@ func (s *KernelService) ProcessStates() []KernelProcessState {
 	targets := make([]target, 0, len(order))
 
 	s.mu.Lock()
-	if fn := s.processStatesFn; fn != nil {
-		s.mu.Unlock()
-		return fn()
-	}
 	for _, name := range order {
 		if k, ok := s.kernels[name]; ok {
 			s.resolveBinaryPath(k)

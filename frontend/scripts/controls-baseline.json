@@ -143,7 +143,6 @@
     "components/PingTargetQuickMenu.svelte": 1,
     "components/ResponsiveSidebarPanel.svelte": 1,
     "components/Sidebar.svelte": 4,
-    "components/SubscriptionChips.svelte": 2,
     "components/Terminal.svelte": 2,
     "components/UnsavedChangesModal.svelte": 1,
     "components/dashboard/ServiceCard.svelte": 1,

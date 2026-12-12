@@ -561,11 +561,6 @@ func (d *LogDispatcher) GetFlashHealth() FlashHealthInfo {
 	}
 }
 
-// SuppressedTotal returns total number of suppressed log entries across all sources.
-func (d *LogDispatcher) SuppressedTotal() int64 {
-	return d.suppressedTotal.Load()
-}
-
 // GetHistory returns historical entries for a given source and level filter.
 func (d *LogDispatcher) GetHistory(source string, level string, limit int) []LogEntry {
 	if limit <= 0 || limit > 1000 {

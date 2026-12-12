@@ -1149,7 +1149,7 @@ func (s *Service) SetForceProxyGroup(rev int64, kernel, group string) (configlay
 	})
 }
 
-// ParseRaw проверяет «сырой» блок секции без записи (см. функцию ParseRaw).
+// ParseRaw проверяет «сырой» блок секции без записи (через parseRaw с учётом соседних секций).
 func (s *Service) ParseRaw(kernel, id, text string) (RawResult, error) {
 	if err := checkKernel(kernel); err != nil {
 		return RawResult{}, err

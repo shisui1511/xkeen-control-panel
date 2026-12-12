@@ -339,11 +339,8 @@ export type TFn = (key: string, params?: Record<string, string | number>) => str
 
 /** Коды ошибок API секций. */
 export const CORES_ERROR_CODES: string[] = coresErrorCodes.codes;
-/** Коды проблем проверки секций (текст — cfg.sec.issue.<код>). */
-export const CORES_ISSUE_CODES: string[] = coresErrorCodes.issues;
 
 const KNOWN_CODES = new Set(CORES_ERROR_CODES);
-const KNOWN_ISSUES = new Set(CORES_ISSUE_CODES);
 
 // Параметры, которые подставляются в тексты ошибок: не пришедший параметр заменяется
 // на «?», а не остаётся голым «{file}» в интерфейсе.
@@ -363,9 +360,4 @@ export function coresErrorText(
     if (typeof v === 'string' && v !== '') p[k] = v;
   }
   return t(key, p);
-}
-
-/** Ключ текста проблемы проверки секции: cfg.sec.issue.<код>; код не из списка — null. */
-export function coresIssueKey(code: string | undefined): string | null {
-  return code !== undefined && KNOWN_ISSUES.has(code) ? `cfg.sec.issue.${code}` : null;
 }

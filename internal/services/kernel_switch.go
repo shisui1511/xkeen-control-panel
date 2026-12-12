@@ -2,8 +2,7 @@ package services
 
 import "time"
 
-// Переменные, а не константы: тесты подменяют их (с восстановлением через Cleanup).
-var (
+const (
 	// switchConfirmDeadline — сколько ждать подтверждения переключения ядра по
 	// процессам (D-03). Скрипт XKeen возвращает управление раньше, чем старое ядро
 	// успевает завершиться, а новое — подняться.
@@ -46,28 +45,13 @@ type SwitchResult struct {
 // KernelSwitcher подтверждает переключение ядра по процессам. Фоновых горутин
 // нет: Await синхронно опрашивает состояния, поэтому это не фоновый сервис.
 type KernelSwitcher struct {
-	states   func() []KernelProcessState
-	now      func() time.Time
-	sleep    func(time.Duration)
-	deadline time.Duration
-	interval time.Duration
+	kernels *KernelService
 }
 
-// NewKernelSwitcher — боевой подтверждатель: свежее чтение /proc (без кэша
-// ActiveState), настоящие часы, значения дедлайна и шага из переменных пакета.
+// NewKernelSwitcher создаёт подтверждатель переключения ядра по свежему /proc
+// (без кэша ActiveState).
 func NewKernelSwitcher(kernels *KernelService) *KernelSwitcher {
-	return &KernelSwitcher{
-		states:   kernels.ProcessStates,
-		now:      time.Now,
-		sleep:    time.Sleep,
-		deadline: switchConfirmDeadline,
-		interval: switchConfirmInterval,
-	}
-}
-
-// NewKernelSwitcherFunc — шов тестов: состояния и часы подменяются.
-func NewKernelSwitcherFunc(states func() []KernelProcessState, now func() time.Time, sleep func(time.Duration), deadline, interval time.Duration) *KernelSwitcher {
-	return &KernelSwitcher{states: states, now: now, sleep: sleep, deadline: deadline, interval: interval}
+	return &KernelSwitcher{kernels: kernels}
 }
 
 // Await опрашивает процессы до подтверждения переключения old -> target или до
@@ -79,10 +63,10 @@ func (k *KernelSwitcher) Await(old, target string) SwitchResult {
 	trackOld := (old == "xray" || old == "mihomo") && old != target
 	res := SwitchResult{Old: old, New: target}
 
-	start := k.now()
+	start := time.Now()
 	for {
 		newRunning, oldRunning := false, false
-		for _, st := range k.states() {
+		for _, st := range k.kernels.ProcessStates() {
 			if st.Status != "running" {
 				continue
 			}
@@ -101,10 +85,10 @@ func (k *KernelSwitcher) Await(old, target string) SwitchResult {
 			res.Outcome = SwitchSwitched
 			return res
 		}
-		if k.now().Sub(start) >= k.deadline {
+		if time.Since(start) >= switchConfirmDeadline {
 			break
 		}
-		k.sleep(k.interval)
+		time.Sleep(switchConfirmInterval)
 	}
 
 	if res.NewRunning {
