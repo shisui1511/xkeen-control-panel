@@ -238,7 +238,20 @@ func TestRouterAccessLogEnable(t *testing.T) {
 	t.Cleanup(func() { rtAccReleaseLog(t, e, orig) })
 
 	// Секция log у панели, access выключен: исходное состояние сценария.
+	// Соседние тесты или спеки (access-log.spec.ts) могли оставить запомненный
+	// last_access в неуправляемой записи xray_log — сбрасываем его в черновике до
+	// /take, чтобы первое включение проверяло путь по умолчанию (D-33).
 	// Правка access в состоянии pending объединяется со взятием в один Apply.
+	if st := e.rtAccStatus(); st["will_write"] != services.DefaultXrayAccessLog {
+		r := e.call(http.MethodPost, "/api/configlayer/draft", map[string]any{
+			"revision": e.revision(),
+			"section":  configlayer.CoreSectionName(configlayer.KernelXray, "log"),
+			"value":    nil,
+		})
+		if r.Status != http.StatusOK {
+			t.Fatalf("сброс запомненного пути access-лога: %d %s", r.Status, r.Code)
+		}
+	}
 	take := e.rtCoresPost("/take", map[string]any{"kernel": "xray", "sections": []string{"log"}, "ack_comments": true})
 	if take.Status != http.StatusOK {
 		t.Fatalf("take log: %d %s", take.Status, take.Code)
@@ -589,7 +602,7 @@ func TestRouterAccessLogEmptyAccess(t *testing.T) {
 	// запомненного тестового пути, чтобы соседние тесты видели путь по умолчанию.
 	t.Cleanup(func() {
 		c := e.with(t)
-		if st := c.rtAccStatus(); st["will_write"] == rtAccEmptyPathA || st["will_write"] == rtAccEmptyPathB {
+		if st := c.rtAccStatus(); st["will_write"] == rtAccEmptyPathA || st["will_write"] == rtAccEmptyPathB || st["will_write"] == rtAccDeniedPath {
 			r := c.call(http.MethodPost, "/api/configlayer/draft", map[string]any{
 				"revision": c.revision(),
 				"section":  configlayer.CoreSectionName(configlayer.KernelXray, "log"),
