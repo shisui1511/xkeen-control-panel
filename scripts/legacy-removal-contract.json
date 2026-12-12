@@ -485,7 +485,7 @@
         "internal/handlers/router_geodata_schedule_test.go",
         "internal/handlers/router_routing_test.go",
         "internal/handlers/router_cores_api_test.go",
-        "internal/handlers/router_dns_state_test.go",
+        "internal/handlers/router_dns_00_state_test.go",
         "internal/handlers/router_dns_retry_test.go",
         "internal/services/geodata/router_view_test.go",
         "internal/handlers/router_xray_access_log_test.go",
@@ -606,7 +606,7 @@
         "internal/handlers/router_cores_api_test.go": [
           "TestRouterCoresAPIFlow"
         ],
-        "internal/handlers/router_dns_state_test.go": [
+        "internal/handlers/router_dns_00_state_test.go": [
           "TestRouterDNSStateView",
           "TestRouterDNSCheck",
           "TestRouterDNSParamsCheck"

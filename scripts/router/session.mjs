@@ -664,6 +664,162 @@ function loadSuitePass(p, where, earlier, ctx) {
   };
 }
 
+function parsePassVersion(p, where) {
+  if (p.version === undefined) return null;
+  if (p.product) die(`${where}: version и product не сочетаются`);
+  if (typeof p.version !== 'string' || (p.version !== 'latest' && !RELEASE_TAG.test(p.version))) {
+    die(`${where}.version: latest или тег vX.Y.Z[-<суффикс>.N] вышедшего релиза`);
+  }
+  if (p.version !== 'latest' && !localTagExists(p.version)) {
+    die(`${where}.version: тега ${p.version} нет — нужен номер вышедшего релиза (git fetch --tags)`);
+  }
+  return p.version;
+}
+
+function parsePassTree(p, where, version) {
+  if (p.tree === undefined) return { tree: null, treeSha: null };
+  if (p.product || version !== null) die(`${where}: tree не сочетается с product и version`);
+  if (typeof p.tree !== 'string' || !SAFE_REF.test(p.tree)) {
+    die(`${where}.tree: недопустимая ссылка`);
+  }
+  try {
+    const treeSha = git('rev-parse', '--verify', '--quiet', `${p.tree}^{commit}`);
+    return { tree: p.tree, treeSha };
+  } catch {
+    die(`${where}.tree: коммит ${p.tree} не найден`);
+  }
+}
+
+function parsePassProduct(p, where) {
+  if (!p.product) return null;
+  const { ref, files } = p.product;
+  if (typeof ref !== 'string' || !SAFE_REF.test(ref))
+    die(`${where}.product.ref: недопустимая ссылка`);
+  let sha;
+  try {
+    sha = git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  } catch {
+    die(`${where}.product.ref: коммит ${ref} не найден`);
+  }
+  if (!Array.isArray(files) || !files.length) die(`${where}.product.files: непустой список`);
+  for (const f of files) {
+    if (typeof f !== 'string' || !SAFE_PATH.test(f) || f.includes('..')) {
+      die(`${where}.product.files: недопустимый путь ${f}`);
+    }
+    if (spawnSync('git', ['cat-file', '-e', `${sha}:${f}`]).status !== 0) {
+      die(`${where}.product.files: ${f} нет в ${ref}`);
+    }
+  }
+  return { ref, sha, files: [...new Set(files)] };
+}
+
+function parsePassGo(p, where) {
+  if (!p.go) return null;
+  const pkgs = String(p.go.pkgs || '');
+  if (!pkgs.split(' ').every((s) => SAFE_PATH.test(s)))
+    die(`${where}.go.pkgs: пакеты через пробел`);
+  const run = p.go.run === undefined ? '' : String(p.go.run);
+  if (/[\n\r]/.test(run)) die(`${where}.go.run: одна строка`);
+  return { pkgs, run };
+}
+
+function parsePassSpecs(p, where, root, tree, treeSha) {
+  const specs = p.specs ?? [];
+  if (!Array.isArray(specs)) die(`${where}.specs: список путей от frontend/`);
+  for (const s of specs) {
+    // спек прохода tree берётся из дерева коммита: в HEAD его может уже не быть
+    const validPath = typeof s === 'string' && SAFE_PATH.test(s) && !s.includes('..');
+    const present = validPath
+      ? treeSha
+        ? spawnSync('git', ['cat-file', '-e', `${treeSha}:frontend/${s}`]).status === 0
+        : existsSync(path.join(root, 'frontend', s))
+      : false;
+    if (!present) die(`${where}.specs: нет спека frontend/${s}${treeSha ? ` в ${tree}` : ''}`);
+  }
+  return specs;
+}
+
+function parsePassExpect(p, where) {
+  const e = p.expect ?? {};
+  const expect = { count: null, def: null, tests: new Map() };
+  if (e.count !== undefined) {
+    if (!Number.isInteger(e.count) || e.count < 1) die(`${where}.expect.count: целое больше 0`);
+    expect.count = e.count;
+  }
+  if (e.default !== undefined) expect.def = parseStatus(e.default, `${where}.expect.default`);
+  for (const [name, t] of Object.entries(e.tests ?? {})) {
+    if (!/^(pw|go):./.test(name))
+      die(`${where}.expect.tests: имя «${name}» должно начинаться с pw: или go:`);
+    const tw = `${where}.expect.tests["${name}"]`;
+    const status = parseStatus(typeof t === 'string' ? t : t.status, tw);
+    const detail = typeof t === 'object' && t.detail !== undefined ? String(t.detail) : null;
+    expect.tests.set(name, { status, detail });
+  }
+  if (!expect.def && !expect.tests.size && expect.count === null) {
+    die(`${where}.expect: нужен хотя бы один из count, default, tests`);
+  }
+  return expect;
+}
+
+function parsePassCores(p, where) {
+  if (p.cores === undefined) return null;
+  if (!Array.isArray(p.cores) || !p.cores.length || p.cores.some((c) => !CORES.includes(c))) {
+    die(`${where}.cores: непустой список из ${CORES.join(', ')}`);
+  }
+  if (new Set(p.cores).size !== p.cores.length) die(`${where}.cores: ядро указано дважды`);
+  return [...p.cores];
+}
+
+function parseWorkPass(p, where, root) {
+  const version = parsePassVersion(p, where);
+  // дерево коммита: продукт и тесты из коммита (worktree), обвязка (скрипты этапов) — из HEAD
+  const { tree, treeSha } = parsePassTree(p, where, version);
+  const product = parsePassProduct(p, where);
+  const go = parsePassGo(p, where);
+  const specs = parsePassSpecs(p, where, root, tree, treeSha);
+  const grep = p.grep === undefined ? '' : String(p.grep);
+  if (/[\n\r]/.test(grep)) die(`${where}.grep: одна строка`);
+  if (grep && !specs.length) die(`${where}.grep без specs: укажите спеки явно`);
+  if (!go && !specs.length) die(`${where}: нечего запускать (нет go и specs)`);
+  const expect = parsePassExpect(p, where);
+  // ядра прохода: перекрывают правило «ядра как в гейте» — все тесты на каждом из них
+  const pcores = parsePassCores(p, where);
+  return { name: p.name, version, tree, treeSha, product, go, specs, grep, expect, cores: pcores };
+}
+
+function loadPasses(spec, root, file, nested) {
+  const names = new Set();
+  const suites = [];
+  const runs = [];
+  return spec.passes.map((p, i) => {
+    const where = `passes[${i}]`;
+    if (typeof p.name !== 'string' || !SAFE_NAME.test(p.name)) die(`${where}.name: [a-z0-9-]`);
+    if (names.has(p.name)) die(`${where}.name: «${p.name}» повторяется`);
+    names.add(p.name);
+    if (p.suite === undefined && p.interrupt !== undefined) {
+      die(`${where}.interrupt: только у прохода-прогона`);
+    }
+    if (p.suite !== undefined && p.cores !== undefined) {
+      die(`${where}.cores: только у прохода go/specs`);
+    }
+    if (p.suite !== undefined) {
+      const sp = loadSuitePass(p, where, suites, {
+        root,
+        specFile: file,
+        nested,
+        target: spec.target,
+        runs
+      });
+      // same_failures_as сравнивает строки results.tsv прогонов наборов; у вложенной сессии их нет
+      if (sp.suite !== 'session') suites.push(sp.name);
+      // rerun.from ссылается на любой более ранний проход-прогон, в том числе на вложенную сессию
+      runs.push(sp.name);
+      return sp;
+    }
+    return parseWorkPass(p, where, root);
+  });
+}
+
 // nested — спека прохода-прогона session (глубина вложения 1: своих session у неё нет).
 function loadSpec(file, root, nested = false) {
   let spec;
@@ -692,140 +848,7 @@ function loadSpec(file, root, nested = false) {
     budgetReason = r.trim();
   }
   if (!Array.isArray(spec.passes) || !spec.passes.length) die('passes: непустой список');
-  const names = new Set();
-  const suites = [];
-  const runs = [];
-  const passes = spec.passes.map((p, i) => {
-    const where = `passes[${i}]`;
-    if (typeof p.name !== 'string' || !SAFE_NAME.test(p.name)) die(`${where}.name: [a-z0-9-]`);
-    if (names.has(p.name)) die(`${where}.name: «${p.name}» повторяется`);
-    names.add(p.name);
-    if (p.suite === undefined && p.interrupt !== undefined) {
-      die(`${where}.interrupt: только у прохода-прогона`);
-    }
-    if (p.suite !== undefined && p.cores !== undefined) {
-      die(`${where}.cores: только у прохода go/specs`);
-    }
-    if (p.suite !== undefined) {
-      const sp = loadSuitePass(p, where, suites, {
-        root,
-        specFile: file,
-        nested,
-        target: spec.target,
-        runs
-      });
-      // same_failures_as сравнивает строки results.tsv прогонов наборов; у вложенной сессии их нет
-      if (sp.suite !== 'session') suites.push(sp.name);
-      // rerun.from ссылается на любой более ранний проход-прогон, в том числе на вложенную сессию
-      runs.push(sp.name);
-      return sp;
-    }
-    let version = null;
-    if (p.version !== undefined) {
-      if (p.product) die(`${where}: version и product не сочетаются`);
-      if (typeof p.version !== 'string' || (p.version !== 'latest' && !RELEASE_TAG.test(p.version))) {
-        die(`${where}.version: latest или тег vX.Y.Z[-<суффикс>.N] вышедшего релиза`);
-      }
-      if (p.version !== 'latest' && !localTagExists(p.version)) {
-        die(
-          `${where}.version: тега ${p.version} нет — нужен номер вышедшего релиза (git fetch --tags)`
-        );
-      }
-      version = p.version;
-    }
-    // дерево коммита: продукт и тесты из коммита (worktree), обвязка (скрипты этапов) — из HEAD
-    let tree = null;
-    let treeSha = null;
-    if (p.tree !== undefined) {
-      if (p.product || version !== null) die(`${where}: tree не сочетается с product и version`);
-      if (typeof p.tree !== 'string' || !SAFE_REF.test(p.tree)) {
-        die(`${where}.tree: недопустимая ссылка`);
-      }
-      try {
-        treeSha = git('rev-parse', '--verify', '--quiet', `${p.tree}^{commit}`);
-      } catch {
-        die(`${where}.tree: коммит ${p.tree} не найден`);
-      }
-      tree = p.tree;
-    }
-    let product = null;
-    if (p.product) {
-      const { ref, files } = p.product;
-      if (typeof ref !== 'string' || !SAFE_REF.test(ref))
-        die(`${where}.product.ref: недопустимая ссылка`);
-      let sha;
-      try {
-        sha = git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
-      } catch {
-        die(`${where}.product.ref: коммит ${ref} не найден`);
-      }
-      if (!Array.isArray(files) || !files.length) die(`${where}.product.files: непустой список`);
-      for (const f of files) {
-        if (typeof f !== 'string' || !SAFE_PATH.test(f) || f.includes('..')) {
-          die(`${where}.product.files: недопустимый путь ${f}`);
-        }
-        if (spawnSync('git', ['cat-file', '-e', `${sha}:${f}`]).status !== 0) {
-          die(`${where}.product.files: ${f} нет в ${ref}`);
-        }
-      }
-      product = { ref, sha, files: [...new Set(files)] };
-    }
-    let go = null;
-    if (p.go) {
-      const pkgs = String(p.go.pkgs || '');
-      if (!pkgs.split(' ').every((s) => SAFE_PATH.test(s)))
-        die(`${where}.go.pkgs: пакеты через пробел`);
-      const run = p.go.run === undefined ? '' : String(p.go.run);
-      if (/[\n\r]/.test(run)) die(`${where}.go.run: одна строка`);
-      go = { pkgs, run };
-    }
-    const specs = p.specs ?? [];
-    if (!Array.isArray(specs)) die(`${where}.specs: список путей от frontend/`);
-    for (const s of specs) {
-      // спек прохода tree берётся из дерева коммита: в HEAD его может уже не быть
-      const present =
-        typeof s === 'string' && SAFE_PATH.test(s) && !s.includes('..')
-          ? treeSha
-            ? spawnSync('git', ['cat-file', '-e', `${treeSha}:frontend/${s}`]).status === 0
-            : existsSync(path.join(root, 'frontend', s))
-          : false;
-      if (!present) {
-        die(`${where}.specs: нет спека frontend/${s}${treeSha ? ` в ${tree}` : ''}`);
-      }
-    }
-    const grep = p.grep === undefined ? '' : String(p.grep);
-    if (/[\n\r]/.test(grep)) die(`${where}.grep: одна строка`);
-    if (grep && !specs.length) die(`${where}.grep без specs: укажите спеки явно`);
-    if (!go && !specs.length) die(`${where}: нечего запускать (нет go и specs)`);
-    const e = p.expect ?? {};
-    const expect = { count: null, def: null, tests: new Map() };
-    if (e.count !== undefined) {
-      if (!Number.isInteger(e.count) || e.count < 1) die(`${where}.expect.count: целое больше 0`);
-      expect.count = e.count;
-    }
-    if (e.default !== undefined) expect.def = parseStatus(e.default, `${where}.expect.default`);
-    for (const [name, t] of Object.entries(e.tests ?? {})) {
-      if (!/^(pw|go):./.test(name))
-        die(`${where}.expect.tests: имя «${name}» должно начинаться с pw: или go:`);
-      const tw = `${where}.expect.tests["${name}"]`;
-      const status = parseStatus(typeof t === 'string' ? t : t.status, tw);
-      const detail = typeof t === 'object' && t.detail !== undefined ? String(t.detail) : null;
-      expect.tests.set(name, { status, detail });
-    }
-    if (!expect.def && !expect.tests.size && expect.count === null) {
-      die(`${where}.expect: нужен хотя бы один из count, default, tests`);
-    }
-    // ядра прохода: перекрывают правило «ядра как в гейте» — все тесты на каждом из них
-    let pcores = null;
-    if (p.cores !== undefined) {
-      if (!Array.isArray(p.cores) || !p.cores.length || p.cores.some((c) => !CORES.includes(c))) {
-        die(`${where}.cores: непустой список из ${CORES.join(', ')}`);
-      }
-      if (new Set(p.cores).size !== p.cores.length) die(`${where}.cores: ядро указано дважды`);
-      pcores = [...p.cores];
-    }
-    return { name: p.name, version, tree, treeSha, product, go, specs, grep, expect, cores: pcores };
-  });
+  const passes = loadPasses(spec, root, file, nested);
   return { target: spec.target, cores, keepGoing, budgetReason, passes };
 }
 
@@ -842,6 +865,23 @@ function coreOrder(cores, cur) {
 // Имя — только по шаблону TestRouter[A-Za-z0-9_]+ (оно идёт в -test.run). Итог — { legacy: null,
 // tests: [{ pkg, test, marked }] } (marked — метка ядра по goMarks) или { legacy: причина }:
 // состав не определить, Go-часть идёт прежним способом на всех ядрах.
+function collectGoTestsFromFile(root, f, pkg, re, seen, tests) {
+  let text;
+  try {
+    text = readFileSync(path.join(root, f), 'utf8');
+  } catch {
+    return;
+  }
+  if (text.split('\n', 1)[0].trim() !== '//go:build router') return;
+  for (const m of text.matchAll(/^func (TestRouter[A-Za-z0-9_]+)\(/gm)) {
+    if (m[1] === 'TestRouterZZFamilyCleanup') continue;
+    const key = `${pkg}\t${m[1]}`;
+    if (seen.has(key) || !re.test(m[1])) continue;
+    seen.add(key);
+    tests.push({ pkg, test: m[1], marked: false });
+  }
+}
+
 function goFacts(root, go) {
   const pkgs = go.pkgs
     .split(' ')
@@ -867,21 +907,7 @@ function goFacts(root, go) {
   const seen = new Set();
   for (const f of files) {
     const pkg = path.posix.dirname(f);
-    if (want && !want.has(pkg)) continue;
-    let text;
-    try {
-      text = readFileSync(path.join(root, f), 'utf8');
-    } catch {
-      continue;
-    }
-    if (text.split('\n', 1)[0].trim() !== '//go:build router') continue;
-    for (const m of text.matchAll(/^func (TestRouter[A-Za-z0-9_]+)\(/gm)) {
-      if (m[1] === 'TestRouterZZFamilyCleanup') continue;
-      const key = `${pkg}\t${m[1]}`;
-      if (seen.has(key) || !re.test(m[1])) continue;
-      seen.add(key);
-      tests.push({ pkg, test: m[1], marked: false });
-    }
+    if (!want || want.has(pkg)) collectGoTestsFromFile(root, f, pkg, re, seen, tests);
   }
   if (!tests.length) return { legacy: 'регэксп go.run не нашёл тестов в пакетах' };
   const marks = new Set(
@@ -914,7 +940,7 @@ function passFacts(p, root) {
 // Медианы длительности из истории прогонов (history.mjs): окно HISTORY_DAYS и вся история.
 // Истории нет или она не читается — медиан нет, все тесты неизвестные.
 function loadMedians() {
-  let rows = [];
+  let rows;
   try {
     rows = readHistory();
   } catch {
@@ -949,7 +975,7 @@ function pwList(root, specs, grep, core) {
     env.XCP_CORE = core;
     const args = ['test', '-c', 'playwright.router.config.ts', '--list', '--reporter=json'];
     if (grep) args.push('--grep', grep);
-    let text = '';
+    let text;
     try {
       text = execFileSync(bin, [...args, ...specs], {
         cwd: frontend,
@@ -1162,7 +1188,7 @@ function readVersionFile(dir) {
 // suspect. Нет файла — { stop: null, notrun: [], suspect: 0 }.
 function readVersionStop(file) {
   const out = { stop: null, notrun: [], suspect: 0 };
-  let text = '';
+  let text;
   try {
     text = readFileSync(file, 'utf8');
   } catch {
@@ -1190,7 +1216,7 @@ function readVersionStop(file) {
 // <NN>-<этап> (отчёт сессии).
 function hasVersionStop(dir, target) {
   if (readVersionStop(path.join(dir, target, 'version-stop.tsv')).stop) return true;
-  let ents = [];
+  let ents;
   try {
     ents = readdirSync(dir, { withFileTypes: true });
   } catch {
@@ -1498,7 +1524,7 @@ function readGoRawLines(f, raws) {
 }
 
 function readGoParsedEntries(f) {
-  let text = '';
+  let text;
   try {
     text = readFileSync(f, 'utf8');
   } catch {
@@ -3244,7 +3270,7 @@ class Session {
   // исходное ядро (оно же активное ядро внешней сессии на момент прохода). Код 3 — сбой связи.
   nestedEnd(p, dir, rc) {
     if (rc === 3) this.network = true;
-    let j = null;
+    let j;
     try {
       j = JSON.parse(readFileSync(path.join(dir, 'session.json'), 'utf8'));
     } catch {
