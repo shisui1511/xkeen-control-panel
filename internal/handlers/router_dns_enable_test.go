@@ -1013,6 +1013,14 @@ func rtDNSPrepare(t *testing.T, e *rtSrc, kernel string) *rtDNSStand {
 	}
 	if st.Level2On {
 		e.rtDNSEnsureOff()
+		if t.Failed() {
+			rtDNSFamily.MarkDirty()
+			t.Fatalf("сход с уровня 2 DNS: перехват не выключился")
+		}
+		if cur, _ := e.rtDNSView()["state"].(string); cur != "off" {
+			rtDNSFamily.MarkDirty()
+			t.Fatalf("сход с уровня 2 DNS: после выключения state %q, ожидалось off", cur)
+		}
 		if werr := rtDNSSetLevel2On(t, false); werr != nil {
 			t.Fatalf("сброс level2_on в family-dns.json: %v", werr)
 		}
