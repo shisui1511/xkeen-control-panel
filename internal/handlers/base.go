@@ -127,14 +127,6 @@ func NewAPI(cfg *config.Config, srv *server.Server) *API {
 	}
 }
 
-func (a *API) SetClientResolver(svc *services.ClientResolver) {
-	a.clientResolver = svc
-}
-
-func (a *API) ClientResolver() *services.ClientResolver {
-	return a.clientResolver
-}
-
 func (a *API) SetTrafficQuotaService(svc *services.TrafficQuotaService) {
 	a.trafficQuotaSvc = svc
 }
@@ -148,17 +140,9 @@ func (a *API) SetWatchdogService(svc *services.WatchdogService) {
 	a.watchdogSvc = svc
 }
 
-func (a *API) WatchdogService() *services.WatchdogService {
-	return a.watchdogSvc
-}
-
 // SetXKeenStatusCache подключает кэш статуса XKeen; создаётся и останавливается в main.
 func (a *API) SetXKeenStatusCache(c *services.XKeenStatusCache) {
 	a.xkeenStatus = c
-}
-
-func (a *API) XKeenStatusCache() *services.XKeenStatusCache {
-	return a.xkeenStatus
 }
 
 // xkeenStatusSnapshot — последнее известное состояние XKeen. Без кэша (тестовые
@@ -225,10 +209,6 @@ func (a *API) SetXrayGRPCService(svc *services.XrayGRPCService) {
 	a.xrayGRPCSvc = svc
 }
 
-func (a *API) XrayGRPCService() *services.XrayGRPCService {
-	return a.xrayGRPCSvc
-}
-
 func (a *API) SetSnapshotService(svc *services.SnapshotService) {
 	a.snapshotSvc = svc
 }
@@ -253,24 +233,8 @@ func (a *API) SetLogDispatcher(svc *services.LogDispatcher) {
 	a.logDispatcher = svc
 }
 
-func (a *API) LogDispatcher() *services.LogDispatcher {
-	return a.logDispatcher
-}
-
 func (a *API) SetRouteTracerService(svc *services.RouteTracerService) {
 	a.routeTracerSvc = svc
-}
-
-func (a *API) RouteTracerService() *services.RouteTracerService {
-	return a.routeTracerSvc
-}
-
-func (a *API) SetAssetsService(svc *assets.AssetsService) {
-	a.assetsSvc = svc
-}
-
-func (a *API) GetAssetsService() *assets.AssetsService {
-	return a.assetsSvc
 }
 
 func (a *API) MihomoService() *services.MihomoService {
@@ -334,21 +298,11 @@ func (a *API) SetDNSTakeoverService(s *dnstakeover.Service) {
 	a.dns = s
 }
 
-// DNSTakeoverService возвращает службу перехвата DNS (nil, пока не подключена).
-func (a *API) DNSTakeoverService() *dnstakeover.Service {
-	return a.dns
-}
-
 // SetGeodataService подключает менеджер geodata и индекс dat-файлов; создаются,
 // запускаются и останавливаются в main.go.
 func (a *API) SetGeodataService(s *geodata.Service, ix *lists.Index) {
 	a.geodata = s
 	a.geodataIndex = ix
-}
-
-// ConfigLayer — слой «Конфигурация»; nil, если не подключён.
-func (a *API) ConfigLayer() *configlayer.Layer {
-	return a.configLayer
 }
 
 // LifecycleLock — тот же замок жизненного цикла ядра, что берут обработчики и
@@ -401,10 +355,6 @@ func (a *API) activeKernelState() services.ActiveKernelState {
 // SetKernelService.
 func (a *API) KernelApplier() *services.KernelApplier {
 	return a.kernelApplier
-}
-
-func (a *API) KernelService() *services.KernelService {
-	return a.kernelSvc
 }
 
 func (a *API) SetNetworkToolsService(svc *services.NetworkToolsService) {

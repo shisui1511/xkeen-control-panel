@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"net/http"
-	"sort"
 	"strings"
 )
 
@@ -101,29 +100,6 @@ var kernelRoutePolicies = map[string]KernelRoutePolicy{
 	"/api/traffic/limits/reset":        {"", GateData, reasonLimitsStore},
 	"/api/traffic/limits/alerts":       {"", GateData, reasonLimitsStore},
 	"/api/traffic/limits/alerts/clear": {"", GateData, reasonLimitsStore},
-}
-
-// KernelRoutePolicyFor возвращает политику маршрута по точному шаблону.
-func KernelRoutePolicyFor(pattern string) (KernelRoutePolicy, bool) {
-	p, ok := kernelRoutePolicies[pattern]
-	return p, ok
-}
-
-// KernelRoutePolicyKeys возвращает шаблоны всех записей таблицы по алфавиту;
-// нужен тесту в cmd/xcp, чтобы найти записи без регистрации маршрута.
-func KernelRoutePolicyKeys() []string {
-	keys := make([]string, 0, len(kernelRoutePolicies))
-	for k := range kernelRoutePolicies {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
-// KernelGatedPrefixes возвращает копию списка префиксов, под которыми каждый
-// защищённый маршрут обязан иметь запись в таблице.
-func KernelGatedPrefixes() []string {
-	return append([]string(nil), kernelGatedPrefixes...)
 }
 
 func isKernelGatedPattern(pattern string) bool {

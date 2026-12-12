@@ -78,10 +78,3 @@ func (g *DelayGuard) Acquire(ctx context.Context) (func(), error) {
 		return nil, ctx.Err()
 	}
 }
-
-// QueueLength возвращает текущую длину очереди ожидания (для мониторинга и тестов).
-func (g *DelayGuard) QueueLength() int {
-	g.queueMu.Lock()
-	defer g.queueMu.Unlock()
-	return g.queueLen
-}

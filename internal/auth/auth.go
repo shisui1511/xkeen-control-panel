@@ -732,12 +732,6 @@ func (a *AuthService) createSession(meta SessionMeta) (*IssuedSession, error) {
 	}, nil
 }
 
-// CreateSession — обёртка CreateSessionWithMeta без контекста входа,
-// используется тестами и местами, где IP/UA/remember_me не важны.
-func (a *AuthService) CreateSession() (*IssuedSession, error) {
-	return a.CreateSessionWithMeta(SessionMeta{})
-}
-
 // ValidateSession ищет сессию по хешу токена и проверяет её срок:
 // недействительна, если now >= CreatedAt+absoluteTTL или
 // now >= LastSeen+idleTTL (граница уже считается истечением). При активности
