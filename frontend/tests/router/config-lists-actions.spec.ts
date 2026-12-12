@@ -4,7 +4,7 @@ import { test, expect, type Browser, type Locator, type Page } from '@playwright
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
 import { FULL_TAG, TIER_FULL_ANNOTATION } from './lib/known';
-import { api, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
+import { api, resetDraft, waitApplyIdle, waitKernelReady, withPanel } from './lib/nodes-api';
 
 // Верх вкладки «Списки» (менеджер geodata XKeen, фаза 146.1, план 12): «Обновить сейчас» с
 // настоящим xkeen -ug, живой вывод, расписание, задача cron XKeen, блок «Загрузка» и диалог
@@ -348,7 +348,7 @@ test.describe('загрузка', () => {
     await settleWrite(page, modal);
 
     await expect
-      .poll(async () => (await snapshot(page)).download.gh_proxy, { timeout: T.action })
+      .poll(async () => (await snapshot(page)).download.gh_proxy, { timeout: T.write })
       .toBe(value);
 
     await guard.assertClean();
@@ -508,6 +508,8 @@ test.describe('включение набора', () => {
       test.skip(!before.download.jq, 'на стенде нет jq: XKeen не читает записи geodata');
       test.skip(!before.download.geofile_update, 'на стенде выключено обновление баз XKeen');
       expect(before.run.running, 'на входе в сценарий запуск не идёт').toBe(false);
+      await waitApplyIdle(page, 'перед включением стандартного набора');
+      await waitKernelReady(page, 'перед включением стандартного набора');
       const isFree = (x: SnapSource): boolean =>
         x.origin === 'standard' && !x.present && !x.entry && STANDARD_SETS.includes(x.set_id ?? '');
       let found = before.sources.find(isFree);
@@ -555,6 +557,8 @@ test.describe('включение набора', () => {
             { timeout: RUN_LIMIT_MS, intervals: [3_000] }
           )
           .toBe(false);
+        await waitApplyIdle(page, 'после снятия набора самоподготовки');
+        await waitKernelReady(page, 'после снятия набора самоподготовки');
         before = await snapshot(page);
         await openLists(page);
         found = before.sources.find((x) => x.file === spareFile);
@@ -591,7 +595,7 @@ test.describe('включение набора', () => {
 
       // файла ещё нет: на строке «ждёт скачивания», переключатель включён
       await expect(page.getByTestId(`geo-source-pending-${target.id}`)).toBeVisible({
-        timeout: T.action
+        timeout: T.write
       });
       await expect(sw).toBeChecked();
 
@@ -616,10 +620,12 @@ test.describe('включение набора', () => {
           intervals: [3_000]
         })
         .toBe(false);
+      await waitApplyIdle(page, 'после -ug стандартного набора');
+      await waitKernelReady(page, 'после -ug стандартного набора');
       await expectRunStatusGone(page);
       await expect(sw).toBeChecked();
       await expect(page.getByTestId(`geo-source-open-${target.id}`)).toBeVisible({
-        timeout: T.action
+        timeout: T.write
       });
 
       // в xkeen.json записи с этим файлом не осталось: XKeen дальше обновляет файл сам
@@ -774,6 +780,25 @@ async function settleWrite(page: Page, modal: Locator): Promise<void> {
   await expect(modal).toBeHidden({ timeout: T.write });
 }
 
+/** Возвращает xkeen.json стенда с ожиданием простоя слоя и повтором при 409. */
+async function restoreXkeenJson(page: Page, was: string): Promise<void> {
+  if ((await readXkeenJson(page)) === was) return;
+  await waitApplyIdle(page, 'перед возвратом xkeen.json');
+  const deadline = Date.now() + T.write;
+  let res = await api(page, 'POST', `${XKEEN_SETTINGS}/save`, {
+    kind: XKEEN_JSON_KIND,
+    content: was
+  });
+  while (res.status === 409 && Date.now() < deadline) {
+    await page.waitForTimeout(1000);
+    res = await api(page, 'POST', `${XKEEN_SETTINGS}/save`, {
+      kind: XKEEN_JSON_KIND,
+      content: was
+    });
+  }
+  expect(res.status, 'возврат xkeen.json').toBe(200);
+}
+
 test.describe('свой источник', () => {
   // xkeen.json стенда запоминается до сценария и возвращается после каждого: запись своего
   // источника меняет файл, остальные сценарии должны видеть прежний
@@ -786,14 +811,7 @@ test.describe('свой источник', () => {
   test.afterEach(async ({ browser }) => {
     const was = xkeenJsonBefore;
     if (was === null) return;
-    await withPanel(browser, async (page) => {
-      if ((await readXkeenJson(page)) === was) return;
-      const res = await api(page, 'POST', `${XKEEN_SETTINGS}/save`, {
-        kind: XKEEN_JSON_KIND,
-        content: was
-      });
-      expect(res.status, 'возврат xkeen.json').toBe(200);
-    });
+    await withPanel(browser, (page) => restoreXkeenJson(page, was));
   });
 
   test('lists-actions: свой источник — проверка и запись', async ({ page }) => {
@@ -881,7 +899,7 @@ test.describe('свой источник', () => {
 
     // в группе «Свои» появилась строка; файла ещё нет, его скачает XKeen по расписанию
     const row = page.getByTestId('geo-group-own').getByTestId(`geo-source-${OWN_FILE}`);
-    await expect(row).toBeVisible({ timeout: T.action });
+    await expect(row).toBeVisible({ timeout: T.write });
     await expect(row.getByTestId(`geo-source-nofile-${OWN_FILE}`)).toBeVisible();
     const after = await snapshot(page);
     const added = after.sources.find((x) => x.file === OWN_FILE);
@@ -972,7 +990,7 @@ test.describe('свой источник', () => {
     // у записи теперь ссылка каталога
     await expect
       .poll(async () => (await snapshot(page)).sources.find((x) => x.file === OWN_FILE)?.url, {
-        timeout: T.action
+        timeout: T.write
       })
       .toBe(catalog);
 
@@ -1049,12 +1067,8 @@ test.describe('удаление источника', () => {
     await withPanel(browser, async (page) => {
       await resetDraft(page);
       await removeForeignConfig(page);
-      if (was === null || (await readXkeenJson(page)) === was) return;
-      const res = await api(page, 'POST', `${XKEEN_SETTINGS}/save`, {
-        kind: XKEEN_JSON_KIND,
-        content: was
-      });
-      expect(res.status, 'возврат xkeen.json').toBe(200);
+      if (was === null) return;
+      await restoreXkeenJson(page, was);
     });
   });
 

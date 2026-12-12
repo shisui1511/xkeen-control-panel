@@ -1,7 +1,7 @@
 // e2e-pages: config/groups
 // router-area: configlayer
-import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
+import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
 import {
@@ -14,6 +14,7 @@ import {
   waitApplyIdle,
   withPanel
 } from './lib/nodes-api';
+import { openConfigTab, switchThemeInPlace } from './lib/pages';
 
 // Каскад удаления на настоящей панели (фаза 146, план 21): удаление группы со ссылками
 // (сводка, зависимости, перенаправление, последствия по ядрам), группы без ссылок и источника
@@ -43,12 +44,7 @@ async function startPage(page: Page): Promise<void> {
 }
 
 async function openGroups(page: Page, width = 1440): Promise<void> {
-  await page.setViewportSize({ width, height: width > 600 ? 900 : 844 });
-  await page.goto('/#/config/groups', { timeout: T.page, waitUntil: 'domcontentloaded' });
-  await expect(page.getByTestId('config-page')).toBeVisible({ timeout: T.page });
-  const tab = page.getByTestId('groups-tab');
-  await expect(tab).toBeVisible({ timeout: T.action });
-  await expect(tab.locator('.skeleton')).toHaveCount(0, { timeout: T.action });
+  await openConfigTab(page, 'groups', width);
 }
 
 interface RoutingInfo {
@@ -253,76 +249,53 @@ test('cascade: группа без ссылок — простое подтве�
   }
 });
 
-/**
- * Нарушения critical и serious WCAG 2.0/2.1 A/AA в областях страницы: правило, id, число
- * узлов, цели и контраст. HTML узлов не выводится: он может содержать имена узлов.
- */
-async function axeSevere(page: Page, scopes: string[]): Promise<string[]> {
-  // диалог появляется с затуханием: axe не должен видеть полупрозрачный кадр
-  await page.waitForTimeout(500);
-  let builder = new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']);
-  for (const scope of scopes) builder = builder.include(scope);
-  const scan = await builder.analyze();
-  return scan.violations
-    .filter((v) => v.impact === 'critical' || v.impact === 'serious')
-    .map((v) => {
-      const nodes = v.nodes.slice(0, 3).map((n) => {
-        const msg = (n.any[0]?.message ?? '')
-          .replace(/^Element has insufficient color contrast of /, 'контраст ')
-          .replace(/, font size:.*?\)/, ')')
-          .replace(/\. Expected contrast ratio of /, ', нужно ');
-        return `${n.target.join(' ')} [${msg}]`;
-      });
-      return `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${nodes.join(' | ')}`;
-    });
-}
+test('cascade axe: диалог удаления, темы dark и light', async ({ page }) => {
+  test.setTimeout(T.save * 4);
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await startPage(page);
+  await resetDraft(page);
+  const inst = await installedKernels(page);
+  const problems: string[] = [];
+  try {
+    const { autoId } = await seedReferenced(page, 'X');
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`cascade axe: диалог удаления, тема ${theme}`, async ({ page }) => {
-    test.setTimeout(T.save * 4);
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await startPage(page);
-    await resetDraft(page);
-    const inst = await installedKernels(page);
-    const problems: string[] = [];
-    try {
-      const { autoId } = await seedReferenced(page, `X${theme}`);
+    for (const width of [1280, 390]) {
+      await openGroups(page, width);
+      const at = `${width}px`;
 
-      for (const width of [1280, 390]) {
-        await openGroups(page, width);
-        const at = `${width}px`;
+      await page.getByTestId(`group-delete-${autoId}`).click();
+      const modal = page.getByTestId('group-delete-modal');
+      await expect(modal).toBeVisible({ timeout: T.action });
+      await expect(modal.getByTestId('group-delete-drop')).toBeDisabled();
+      if (inst.xray || inst.mihomo) {
+        await expect(modal.getByTestId('group-delete-effects')).toBeVisible();
+      }
+      for (const theme of ['dark', 'light'] as const) {
+        await switchThemeInPlace(page, theme);
         const applied = await page.evaluate(() =>
           document.documentElement.getAttribute('data-theme')
         );
         if (applied !== theme)
-          problems.push(`${at}: тема применена ${applied}, ожидалась ${theme}`);
-
-        await page.getByTestId(`group-delete-${autoId}`).click();
-        const modal = page.getByTestId('group-delete-modal');
-        await expect(modal).toBeVisible({ timeout: T.action });
-        await expect(modal.getByTestId('group-delete-drop')).toBeDisabled();
-        if (inst.xray || inst.mihomo) {
-          await expect(modal.getByTestId('group-delete-effects')).toBeVisible();
-        }
+          problems.push(`${at} ${theme}: тема применена ${applied}, ожидалась ${theme}`);
         for (const v of await axeSevere(page, ['[data-testid="group-delete-modal"]'])) {
-          problems.push(`диалог удаления ${at}: axe ${v}`);
+          problems.push(`диалог удаления ${at} ${theme}: axe ${v}`);
         }
-
-        // «Отмена»: группа остаётся, черновик не меняется
-        await modal.getByTestId('group-delete-cancel').click();
-        await expect(modal).toHaveCount(0, { timeout: T.action });
-        expect((await routingInfo(page)).groups.some((g) => g.id === autoId)).toBe(true);
       }
-      expect(problems, problems.join('\n')).toEqual([]);
 
-      await guard.assertClean();
-    } finally {
-      await resetDraft(page);
+      // «Отмена»: группа остаётся, черновик не меняется
+      await modal.getByTestId('group-delete-cancel').click();
+      await expect(modal).toHaveCount(0, { timeout: T.action });
+      expect((await routingInfo(page)).groups.some((g) => g.id === autoId)).toBe(true);
     }
-  });
-}
+    expect(problems, problems.join('\n')).toEqual([]);
+
+    await guard.assertClean();
+  } finally {
+    await resetDraft(page);
+  }
+});
 
 /** Коды проблем проверки черновика из снимка слоя. */
 async function checkCodes(page: Page): Promise<string[]> {
@@ -354,12 +327,7 @@ test('cascade: источник опустошает группу — преду
       include: [uniq]
     });
 
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/#/config/nodes', { timeout: T.page, waitUntil: 'domcontentloaded' });
-    await expect(page.getByTestId('config-page')).toBeVisible({ timeout: T.page });
-    const tab = page.getByTestId('nodes-tab');
-    await expect(tab).toBeVisible({ timeout: T.action });
-    await expect(tab.locator('.skeleton')).toHaveCount(0, { timeout: T.action });
+    await openConfigTab(page, 'nodes', 1440);
     const toggle = page.getByTestId('nodes-source-my').locator('.sc-expand');
     if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');

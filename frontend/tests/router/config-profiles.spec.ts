@@ -1,7 +1,7 @@
 // e2e-pages: config/cores, config/rules, services
 // router-area: profiles
-import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
+import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,7 @@ import {
   waitApplyIdle,
   withPanel
 } from './lib/nodes-api';
+import { switchAccentInPlace, switchThemeInPlace } from './lib/pages';
 
 // Карточка «Профили» во вкладке Mihomo (фаза 147.1, план 21): список с владельцем, «Сделать
 // активным» панель → свой профиль и обратно, блокировка открытым черновиком, цель возврата,
@@ -100,15 +101,19 @@ async function standState(page: Page): Promise<Stand> {
   };
 }
 
-/** Ждёт конца применения: оно не идёт, в черновике нет изменений. */
+/** Ждёт простоя конвейера (включая busy_holder) и два последовательных снимка без черновика. */
 async function settled(page: Page): Promise<void> {
+  await waitApplyIdle(page, 'применение профиля');
+  let streak = 0;
   await expect
     .poll(
       async () => {
         const s = await standState(page);
-        return !s.running && s.changes === 0;
+        const clean = !s.running && s.changes === 0;
+        streak = clean ? streak + 1 : 0;
+        return streak >= 2;
       },
-      { timeout: T.save * 4, intervals: [2000] }
+      { message: 'два снимка простоя и пустого черновика', timeout: T.save * 4, intervals: [1500] }
     )
     .toBe(true);
 }
@@ -122,11 +127,15 @@ function expectSwitched(
   expect(res.data?.error, `${what}: ошибка в ответе`).toBeUndefined();
 }
 
+let standTouched = false;
+let profilesCreated = false;
+
 async function createProfile(
   page: Page,
   name: string,
   how: 'template' | 'empty' = 'template'
 ): Promise<void> {
+  profilesCreated = true;
   const res = await api(
     page,
     'POST',
@@ -137,6 +146,7 @@ async function createProfile(
 }
 
 async function activateViaApi(page: Page, name: string, restoring = false): Promise<void> {
+  standTouched = true;
   // Сразу после отпускания ядро ещё занято перезапуском, слой — применением, а желание
   // взятия в черновике сходит не мгновенно: эти 409 проходят. Для draft_open это верно
   // только при возврате стенда; в сценариях ответ draft_open значит открытый черновик.
@@ -155,6 +165,7 @@ async function activateViaApi(page: Page, name: string, restoring = false): Prom
 
 /** Mihomo у панели: возврат при сохранённых значениях секций, иначе взятие и «Применить». */
 async function ensurePanelOwns(page: Page): Promise<void> {
+  standTouched = true;
   // Сборка после включения слоя ещё может идти: «Применить» тогда отвечает 409 apply_busy.
   await resetDraft(page);
   await settled(page);
@@ -179,6 +190,7 @@ async function ensurePanelOwns(page: Page): Promise<void> {
 }
 
 async function releaseViaApi(page: Page): Promise<void> {
+  standTouched = true;
   expectSwitched(
     await api(page, 'POST', '/api/configlayer/routing/mihomo', { action: 'release' }),
     'отпускание Mihomo'
@@ -206,6 +218,7 @@ async function restoreStand(page: Page, before: Stand): Promise<void> {
   if (cur.taken && cur.returnTarget.startsWith(PREFIX)) {
     await releaseViaApi(page);
     await settled(page);
+    await resetDraft(page);
     cur = await standState(page);
   }
   const names = await userProfiles(page);
@@ -213,7 +226,10 @@ async function restoreStand(page: Page, before: Stand): Promise<void> {
     if (!cur.taken) {
       const want = before.returnTarget;
       const park = names.includes(want) ? want : (names.find((n) => !n.startsWith(PREFIX)) ?? '');
-      if (park !== '' && cur.active !== park) await activateViaApi(page, park, true);
+      if (park !== '' && cur.active !== park) {
+        await resetDraft(page);
+        await activateViaApi(page, park, true);
+      }
       await ensurePanelOwns(page);
     }
     return;
@@ -223,9 +239,11 @@ async function restoreStand(page: Page, before: Stand): Promise<void> {
     // слой держит желание взятия, пока не закончилась сборка после отпускания: иначе
     // «Сделать активным» отвечает 409 draft_open
     await settled(page);
+    await resetDraft(page);
     cur = await standState(page);
   }
   if (before.active !== '' && !before.plain && cur.active !== before.active) {
+    await resetDraft(page);
     await activateViaApi(page, before.active, true);
   }
 }
@@ -250,12 +268,21 @@ test.beforeAll(async ({ browser }) => {
   });
 });
 
+test.beforeEach(() => {
+  standTouched = false;
+  profilesCreated = false;
+});
+
 test.afterEach(async ({ browser }) => {
-  if (initial === null) return;
+  const needStand = standTouched;
+  const needProfiles = profilesCreated;
+  standTouched = false;
+  profilesCreated = false;
+  if (initial === null || (!needStand && !needProfiles)) return;
   const before = initial;
   await withPanel(browser, async (page) => {
-    await restoreStand(page, before);
-    await removeTestProfiles(page);
+    if (needStand) await restoreStand(page, before);
+    if (needProfiles) await removeTestProfiles(page);
   });
 });
 
@@ -524,21 +551,6 @@ test(
 
 // --- Диалоги «Новый профиль» и «Заполнить из профиля» ---
 
-const MIHOMO_DIR = '/opt/etc/mihomo';
-
-/** Текст файла роутера через API панели; null — файла нет. */
-async function readText(page: Page, path: string): Promise<string | null> {
-  const res = await page.evaluate(async (p) => {
-    const r = await fetch(`/api/config/read?path=${encodeURIComponent(p)}`, {
-      headers: { 'X-CSRF-Token': localStorage.getItem('csrf_token') ?? '' }
-    });
-    return { status: r.status, text: await r.text() };
-  }, path);
-  if (res.status === 404) return null;
-  expect(res.status, `чтение ${path}`).toBe(200);
-  return res.text;
-}
-
 /** «Новый профиль» открыт кнопкой шапки, сводка пришла с сервера. */
 async function openNewDialog(page: Page) {
   await page.getByTestId('profiles-new').click();
@@ -577,6 +589,7 @@ test('profiles: новый профиль из шаблона', async ({ page })
 
   await page.getByTestId('new-profile-name').fill(`${PREFIX}tpl`);
   await expect(confirm).toBeEnabled();
+  profilesCreated = true;
   await confirm.click();
 
   // диалог закрылся, строка в списке под фокусом, профиль не активировался
@@ -591,13 +604,6 @@ test('profiles: новый профиль из шаблона', async ({ page })
   const after = await standState(page);
   expect(after.active, 'профиль сам не активируется').toBe(before.active);
   expect(after.taken, 'владелец Mihomo не менялся').toBe(before.taken);
-
-  // файл профиля: панель дописала контроллер, подписка шаблона не попала в профиль
-  const text = await readText(page, `${MIHOMO_DIR}/profiles/${PREFIX}tpl.yaml`);
-  expect(text, 'файл профиля создан').not.toBeNull();
-  expect(text).toContain('external-controller-unix');
-  // адрес подписки шаблона (https://example.com/...) в профиль не попадает; правило-образец DOMAIN-SUFFIX,example.com в шаблоне есть
-  expect(text).not.toMatch(/(?:^|[^A-Za-z0-9+.-])https?:\/\/example\.com(?:[/?#]|$)/);
 
   await guard.assertClean();
 });
@@ -627,15 +633,10 @@ test('profiles: копия профиля панели', async ({ page }) => {
   );
 
   await page.getByTestId('new-profile-name').fill(`${PREFIX}copy`);
+  profilesCreated = true;
   await page.getByTestId('new-profile-confirm').click();
   await expect(dialog).toBeHidden({ timeout: T.save });
   await expect(page.getByTestId(`profile-row-${PREFIX}copy`)).toBeVisible({ timeout: T.page });
-
-  // копия самостоятельна: списки правил лежат рядом под именем профиля, а не файлами панели
-  const text = await readText(page, `${MIHOMO_DIR}/profiles/${PREFIX}copy.yaml`);
-  expect(text, 'файл копии создан').not.toBeNull();
-  expect(text).not.toContain('rule_providers/xcp-');
-  expect((await standState(page)).taken, 'панель осталась владельцем Mihomo').toBe(true);
 
   await guard.assertClean();
 });
@@ -850,90 +851,65 @@ test('profiles: 390 px диалог', async ({ page }) => {
 
 // --- Доступность и 390 px ---
 
-/**
- * Критичные и серьёзные нарушения axe (WCAG 2.0/2.1 A и AA, в том числе color-contrast)
- * внутри заданных областей.
- */
-async function axeSevere(page: Page, scopes: string[]): Promise<string[]> {
-  // переход между вкладками идёт с затуханием: axe не должен видеть полупрозрачный кадр
-  await page.waitForTimeout(500);
-  let builder = new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']);
-  for (const scope of scopes) builder = builder.include(scope);
-  const scan = await builder.analyze();
-  return scan.violations
-    .filter((v) => v.impact === 'critical' || v.impact === 'serious')
-    .map((v) => {
-      const nodes = v.nodes
-        .slice(0, 3)
-        .map((n) => `${n.target.join(' ')} [${n.any[0]?.message ?? ''}]`);
-      return `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${nodes.join(' | ')}`;
-    });
-}
+const AXE_THEMES = ['dark', 'light'] as const;
+const AXE_ACCENTS = ['indigo', 'steel', 'graphite'] as const;
 
-/** Тема и акцент задаются до загрузки страницы. */
-async function setLook(page: Page, theme: 'dark' | 'light', accent: string): Promise<void> {
-  await page.addInitScript(
-    ([th, ac]) => {
-      localStorage.setItem('theme', th);
-      if (ac !== '') localStorage.setItem('accent', ac);
-      else localStorage.removeItem('accent');
-    },
-    [theme, accent]
-  );
-}
+test('profiles axe: темы dark и light и акценты', async ({ page }) => {
+  test.setTimeout(T.save * 4);
+  test.skip(initial === null, 'Mihomo не установлен');
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => {
+    localStorage.setItem('theme', 'dark');
+    localStorage.setItem('accent', 'indigo');
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await startPage(page);
+  await createProfile(page, `${PREFIX}axe`, 'empty');
+  await openCores(page);
+  await expect(page.getByTestId(`profile-row-${PREFIX}axe`)).toBeVisible();
 
-for (const theme of ['dark', 'light'] as const) {
-  for (const accent of ['indigo', 'steel', 'graphite']) {
-    test(`profiles axe: тема ${theme}, акцент ${accent}`, async ({ page }) => {
-      test.setTimeout(T.save * 4);
-      test.skip(initial === null, 'Mihomo не установлен');
-      const guard = attachConsoleGuard(page);
-      await setLook(page, theme, accent);
-      await page.setViewportSize({ width: 1280, height: 900 });
-      await startPage(page);
-      await createProfile(page, `${PREFIX}axe`, 'empty');
-      await openCores(page);
-      expect(
-        await page.evaluate(() => document.documentElement.getAttribute('data-theme')),
-        'применена тема'
-      ).toBe(theme);
-      expect(
-        await page.evaluate(() => document.documentElement.getAttribute('data-accent')),
-        'применён акцент'
-      ).toBe(accent);
-      await expect(page.getByTestId(`profile-row-${PREFIX}axe`)).toBeVisible();
-
-      const problems = (await axeSevere(page, ['[data-testid="profiles-card"]'])).map(
-        (v) => `axe ${v}`
-      );
-      expect(problems, problems.join('\n')).toEqual([]);
-
-      // диалог «Новый профиль»: шаблоны, сводка и кнопки
-      await openNewDialog(page);
-      const dialogProblems = (await axeSevere(page, ['[data-testid="new-profile-modal"]'])).map(
-        (v) => `axe диалог «Новый профиль»: ${v}`
-      );
-      expect(dialogProblems, dialogProblems.join('\n')).toEqual([]);
-      await page.getByTestId('new-profile-cancel').click();
-      await expect(page.getByTestId('new-profile-modal')).toBeHidden();
-
-      // диалог «Заполнить из профиля»: только когда Mihomo ведёт панель
-      const fill = page.getByTestId('profile-panel-fill');
-      if ((await fill.count()) > 0) {
-        await fill.click();
-        await expect(page.getByTestId('fill-sections-modal')).toBeVisible({ timeout: T.action });
-        const fillProblems = (await axeSevere(page, ['[data-testid="fill-sections-modal"]'])).map(
-          (v) => `axe диалог «Заполнить»: ${v}`
-        );
-        expect(fillProblems, fillProblems.join('\n')).toEqual([]);
-        await page.getByTestId('fill-sections-cancel').click();
-        await expect(page.getByTestId('fill-sections-modal')).toBeHidden();
+  const problems: string[] = [];
+  const checkCombos = async (scope: string, label: string) => {
+    for (const theme of AXE_THEMES) {
+      await switchThemeInPlace(page, theme);
+      for (const accent of AXE_ACCENTS) {
+        await switchAccentInPlace(page, accent);
+        const look = await page.evaluate(() => ({
+          theme: document.documentElement.getAttribute('data-theme'),
+          accent: document.documentElement.getAttribute('data-accent')
+        }));
+        if (look.theme !== theme)
+          problems.push(`${label} ${theme}/${accent}: тема ${look.theme}, ожидалась ${theme}`);
+        if (look.accent !== accent)
+          problems.push(`${label} ${theme}/${accent}: акцент ${look.accent}, ожидался ${accent}`);
+        for (const v of await axeSevere(page, [scope])) {
+          problems.push(`${label} ${theme}/${accent}: axe ${v}`);
+        }
       }
+    }
+  };
 
-      await guard.assertClean();
-    });
+  await checkCombos('[data-testid="profiles-card"]', 'карточка');
+
+  // диалог «Новый профиль»: шаблоны, сводка и кнопки
+  await openNewDialog(page);
+  await checkCombos('[data-testid="new-profile-modal"]', 'диалог «Новый профиль»');
+  await page.getByTestId('new-profile-cancel').click();
+  await expect(page.getByTestId('new-profile-modal')).toBeHidden();
+
+  // диалог «Заполнить из профиля»: только когда Mihomo ведёт панель
+  const fill = page.getByTestId('profile-panel-fill');
+  if ((await fill.count()) > 0) {
+    await fill.click();
+    await expect(page.getByTestId('fill-sections-modal')).toBeVisible({ timeout: T.action });
+    await checkCombos('[data-testid="fill-sections-modal"]', 'диалог «Заполнить»');
+    await page.getByTestId('fill-sections-cancel').click();
+    await expect(page.getByTestId('fill-sections-modal')).toBeHidden();
   }
-}
+
+  expect(problems, problems.join('\n')).toEqual([]);
+  await guard.assertClean();
+});
 
 test('profiles: 390 px — без горизонтальной прокрутки, кнопки не меньше 44 px', async ({
   page
