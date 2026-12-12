@@ -56,6 +56,85 @@ test('page:settings router-class actual device', async ({ page }) => {
   await expect(page.getByTestId('router-class-row')).toHaveCount(0);
 });
 
+test('page:dashboard theme:light sw-clean-and-theme-init', async ({ page }) => {
+  const guard = attachConsoleGuard(page);
+  const themeInitStatuses: number[] = [];
+  const onResponse = (res: { url(): string; status(): number }) => {
+    try {
+      if (new URL(res.url()).pathname === '/theme-init.js') {
+        themeInitStatuses.push(res.status());
+      }
+    } catch {
+      // не-HTTP ответ не относится к /theme-init.js
+    }
+  };
+  page.on('response', onResponse);
+
+  const assertLightTheme = async (stage: string) => {
+    const state = await page.evaluate(() => ({
+      stored: localStorage.getItem('theme'),
+      theme: document.documentElement.getAttribute('data-theme'),
+      scheme: document.documentElement.getAttribute('data-scheme'),
+      themeColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content') ?? ''
+    }));
+    expect(state.stored, `${stage}: localStorage.theme`).toBe('light');
+    expect(state.theme, `${stage}: data-theme`).toBe('light');
+    expect(state.scheme, `${stage}: data-scheme`).toBe('light');
+    expect(state.themeColor, `${stage}: meta[name="theme-color"]`).toBe('#22303d');
+  };
+
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.addInitScript(() => {
+      localStorage.setItem('theme', 'light');
+    });
+
+    await page.goto('/#/dashboard', { timeout: T.page, waitUntil: 'domcontentloaded' });
+    await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
+    await assertLightTheme('до перезагрузки');
+
+    await page.reload({ timeout: T.page, waitUntil: 'domcontentloaded' });
+    await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
+    await assertLightTheme('после перезагрузки');
+
+    expect(
+      themeInitStatuses.filter((status) => status === 200).length,
+      '/theme-init.js загружен с HTTP 200 при входе и после перезагрузки'
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      themeInitStatuses.filter((status) => status !== 200),
+      '/theme-init.js без ошибочных статусов'
+    ).toEqual([]);
+
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async () =>
+            'serviceWorker' in navigator
+              ? (await navigator.serviceWorker.getRegistrations()).length
+              : 0
+          ),
+        { message: 'регистрации Service Worker отсутствуют (G8)', timeout: T.action }
+      )
+      .toBe(0);
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async () =>
+            typeof caches !== 'undefined'
+              ? (await caches.keys()).filter((k) => k.startsWith('xcp-v'))
+              : []
+          ),
+        { message: 'устаревшие кэши xcp-v* отсутствуют (G8)', timeout: T.action }
+      )
+      .toEqual([]);
+  } finally {
+    page.off('response', onResponse);
+  }
+
+  await guard.assertClean();
+});
+
 // Вкладка раздела «Конфигурация» загружена: адрес цели, вкладка видна, скелетона нет
 function configTabReady(hash: string, testId: string): (page: Page) => Promise<void> {
   return async (page) => {
