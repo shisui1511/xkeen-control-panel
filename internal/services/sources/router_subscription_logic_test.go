@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
@@ -49,6 +50,7 @@ func rtNodes(t *testing.T, names ...string) []nodes.Node {
 // Счётчик «рабочих узлов» ответа считает полные дубли один раз: тот же узел в
 // нескольких конфигурациях Xray-JSON не раздувает «N для Xray» против карточки.
 func TestRouterUsableCountCollapsesDuplicates(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	one := rtNodes(t, "vless_ws")
 	two := rtNodes(t, "vless_ws", "trojan_grpc")
 	list := append(append(append([]nodes.Node{}, one...), one...), two...)
@@ -58,6 +60,7 @@ func TestRouterUsableCountCollapsesDuplicates(t *testing.T) {
 }
 
 func TestRouterClassifyTransportErrors(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	const token = "pathtoken9999"
 	u := &url.URL{Scheme: "https", Host: "provider.invalid", Path: "/" + token}
 	wrap := func(err error) error { return &url.Error{Op: "Get", URL: u.String(), Err: err} }
@@ -107,6 +110,7 @@ func TestRouterClassifyTransportErrors(t *testing.T) {
 }
 
 func TestRouterEvaluateBody(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	proxy := func(name, server string, port int, extra string) string {
 		return fmt.Sprintf("  - {name: %s, type: ss, server: %s, port: %d, cipher: aes-128-gcm, password: secret-%s%s}\n", name, server, port, name, extra)
 	}
@@ -149,6 +153,7 @@ func TestRouterEvaluateBody(t *testing.T) {
 }
 
 func TestRouterFetchRequestHeaders(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnvWith(t, false, false, func(d *Deps) {
 		d.Device = rtDevice
 		d.HWID = func() string { return "A1B2C3D4E5F6" }
@@ -208,6 +213,7 @@ func (z *zeroReader) Read(p []byte) (int, error) {
 }
 
 func TestRouterReadBodyLimit(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	const limit = 1 << 16
 	zr := &zeroReader{}
 	body, serr := readBody(zr, limit)
@@ -226,6 +232,7 @@ func TestRouterReadBodyLimit(t *testing.T) {
 }
 
 func TestRouterParseMeta(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	now := time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)
 	h := http.Header{}
 	h.Set("Subscription-Userinfo", "upload=1; download=2; total=3; expire=1893456000")
@@ -258,6 +265,7 @@ func TestRouterParseMeta(t *testing.T) {
 }
 
 func TestRouterExpiredWarning(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	expired := Meta{Expire: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC).Unix()}
 	w := expiredWarning(expired, time.Date(2026, 10, 7, 0, 0, 0, 0, time.UTC))
 	if w == nil || w.Code != nodes.CodeExpired || w.Params["date"] != "2026-09-01" {
@@ -276,6 +284,7 @@ func TestRouterExpiredWarning(t *testing.T) {
 }
 
 func TestRouterBlobStore(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	b := e.svc.blobs
 	list := rtNodes(t, "vless_ws", "vless_reality", "trojan_ws")
@@ -412,6 +421,7 @@ func rtSubXrayTags(t *testing.T, files []configlayer.GeneratedFile, id string) [
 }
 
 func TestRouterGenerateSubscriptionPerKernel(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	const id = "a1b2c3d4"
 	xrayRef := rtPut(t, e, "vless_ws", "vless_reality")
@@ -498,6 +508,7 @@ func TestRouterGenerateSubscriptionPerKernel(t *testing.T) {
 }
 
 func TestRouterCommitLive(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	const id, orphan = "a1b2c3d4", "0f0f0f0f"
 	oldRef := rtPut(t, e, "vless_ws", "trojan_ws")
@@ -631,6 +642,7 @@ func TestRouterCommitLive(t *testing.T) {
 // dup_subscription с именем существующего источника. Провайдер недоступен (зона
 // .invalid): пометка от ответа не зависит.
 func TestRouterPreviewDupSubscription(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e, _ := rtSubscriptionEnv(t, true, false, false)
 	ref := rtPut(t, e, "vless_ws")
 	rtSeedApplied(t, e, "a1b2c3d4", rtDeadURL, Interval{Mode: IntervalProvider}, true,

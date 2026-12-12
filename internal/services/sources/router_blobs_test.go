@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 )
 
@@ -81,6 +82,7 @@ func rtRefOf(e *rtEnv, hash string, list []nodes.Node) *Ref {
 // трогает, «Обновить» пишет файл ядра из снимка, после фиксации прежний
 // применённый снимок убирается, новый остаётся.
 func TestRouterGCKeepsInflightCandidate(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	rtNeedKernels(t, true, false)
 	e := rtNewEnv(t, true, false)
 	const id = "a1b2c3d4"
@@ -151,6 +153,7 @@ func TestRouterGCKeepsInflightCandidate(t *testing.T) {
 // Снимок в полёте переживает уборку; после последнего release он подчиняется
 // обычным правилам. Ссылки из Live и токены предпросмотра держат снимок сами.
 func TestRouterGCKeepRules(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	e.installed = configlayer.InstalledKernels{Xray: true, Mihomo: true}
 	const id = "a1b2c3d4"
@@ -207,6 +210,7 @@ func TestRouterGCKeepRules(t *testing.T) {
 // двадцать уборок. Ни один удержанный в момент уборки снимок не удаляется; при двух
 // hold одного хэша снимок освобождается после второго release.
 func TestRouterBlobsHoldReleaseRace(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	b := e.svc.blobs
 	names := [][]string{{"vless_ws"}, {"trojan_ws"}, {"vless_reality"}, {"tuic"}, {"ss_plain"}, {"vmess_ws_tls"}}
@@ -291,6 +295,7 @@ func TestRouterBlobsHoldReleaseRace(t *testing.T) {
 // putHeld пишет файл 0600 в каталоге 0700, повторная запись того же набора даёт тот
 // же хэш и один файл; изменённый или пропавший файл — ошибка чтения.
 func TestRouterBlobsPutHeldIntegrity(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	b := e.svc.blobs
 	list := rtNodes(t, "vless_ws", "trojan_ws")
@@ -335,6 +340,7 @@ func TestRouterBlobsPutHeldIntegrity(t *testing.T) {
 // Пропавший снимок — ошибка сборки, а не пустой файл ядра: «Применить» завершается
 // build_failed (generator_failed у sources_xray), файлы источника на диске прежние.
 func TestRouterGenerateMissingBlobIsError(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	rtNeedKernels(t, true, false)
 	e := rtNewEnv(t, true, false)
 	const id = "a1b2c3d4"
@@ -379,6 +385,7 @@ func TestRouterGenerateMissingBlobIsError(t *testing.T) {
 // Источник, удалённый из черновика и применённый, уходит из Live; ключ candidates
 // в Live не сохраняется.
 func TestRouterCommitLiveRemovedSourceDropsLive(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	rtNeedKernels(t, true, false)
 	e := rtNewEnv(t, true, false)
 	// Как на устройстве, каталог Xray не пуст: пустой каталог `xray run -test -confdir`

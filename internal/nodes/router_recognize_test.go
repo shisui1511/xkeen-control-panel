@@ -88,7 +88,7 @@ func rtCheckFragments(t *testing.T, rec Recognition, secrets ...string) {
 }
 
 func TestRouterRecognizeTracer(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
 	vless := rtLink(t, "vless_ws")
 	text := "https://sub.example/api/sub/tok\n" + vless + "\nпривет мир\nfoo://u@h.example:1\n"
@@ -114,7 +114,7 @@ func TestRouterRecognizeTracer(t *testing.T) {
 }
 
 func TestRouterRecognizeEmptyAndInvalid(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
 	rec := Recognize(Input{})
 	if len(rec.URLs)+len(rec.Nodes)+len(rec.Errors) != 0 || rec.NodesOnly || rec.Collapsed != 0 {
@@ -139,7 +139,7 @@ func TestRouterRecognizeEmptyAndInvalid(t *testing.T) {
 }
 
 func TestRouterRecognizeStructured(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
 	// Полный конфиг Xray: только узлы и признак NodesOnly.
 	rec := Recognize(Input{Text: string(rtInput(t, "xray_full.json"))})
@@ -222,7 +222,7 @@ func TestRouterRecognizeStructured(t *testing.T) {
 }
 
 func TestRouterRecognizeMixedWithWG(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
 	vless, trojan := rtLink(t, "vless_ws"), rtLink(t, "trojan_grpc")
 	wg := strings.TrimSpace(string(rtInput(t, "wg_classic.conf")))
@@ -257,7 +257,7 @@ func TestRouterRecognizeMixedWithWG(t *testing.T) {
 }
 
 func TestRouterRecognizeFiles(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
 	vless := rtLink(t, "vless_ws")
 	rec := Recognize(Input{
@@ -295,7 +295,7 @@ func TestRouterRecognizeFiles(t *testing.T) {
 }
 
 func TestRouterRecognizeDedupe(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
 	vless := rtLink(t, "vless_ws")
 	renamed := vless[:strings.Index(vless, "#")] + "#Other%20name"
@@ -312,7 +312,7 @@ func TestRouterRecognizeDedupe(t *testing.T) {
 }
 
 func TestRouterRecognizeLimits(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
 	// 11 URL: десять в списке, на одиннадцатом — too_many_urls.
 	var urls []string
@@ -352,7 +352,7 @@ func TestRouterRecognizeLimits(t *testing.T) {
 }
 
 func TestRouterRecognizeFragments(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
 	// Длинная строка: фрагмент не длиннее 80 символов и заканчивается «…».
 	long := strings.Repeat("слово ", 40)
@@ -377,7 +377,7 @@ func TestRouterRecognizeFragments(t *testing.T) {
 // Исходный текст узла (D-13): повторное распознавание Text даёт один узел с той
 // же идентичностью, а Format — один из link, json, yaml, wg.
 func TestRouterRecognizeTextAndFormat(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
 	var all []Node
 	for _, l := range rtAllLinks(t) {

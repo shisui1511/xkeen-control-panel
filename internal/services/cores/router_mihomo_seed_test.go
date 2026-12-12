@@ -207,6 +207,7 @@ const rtMihomoSeedFull = "x-common: &c\n" +
 var rtMihomoSeedAll = []string{"main", "dns", "inbounds", "sniffer", "other"}
 
 func TestRouterCoresMihomoSeedRoundTrip(t *testing.T) {
+	routertest.CoreSpecific(t)
 	t.Run("hosts в Прочих ключах в прежнем порядке", func(t *testing.T) {
 		seeded, err := SeedMihomo([]byte(rtMihomoSeedBasic), configlayer.MihomoPorts{})
 		if err != nil {

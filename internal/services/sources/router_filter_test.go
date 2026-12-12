@@ -68,6 +68,7 @@ func rtXrayNames(t *testing.T, e *rtEnv, files []configlayer.GeneratedFile) int 
 // Фильтр «исключить узлы по имени»: подстрока без учёта регистра убирает узлы из
 // обоих ядер; пустые шаблоны игнорируются; «Мои узлы» фильтр не затрагивает.
 func TestRouterGenerateExcludeFilter(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	const id = "a1b2c3d4"
 	base := rtNodes(t, "vless_ws", "trojan_grpc", "ss_plain", "vless_reality")
@@ -202,6 +203,7 @@ func rtIncompatible(t *testing.T) []nodes.Node {
 // Родной узел Xray-JSON, несовместимый с Xray 26.x, не попадает в файл Xray и виден
 // с кодом причины; остальные узлы подписки и файл Mihomo не страдают.
 func TestRouterGenerateRawIncompatibleExcluded(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	const id = "a1b2c3d4"
 	list := rtIncompatible(t)
@@ -265,6 +267,7 @@ func TestRouterApplyWithIncompatibleNodes(t *testing.T) {
 // Узел «Моих узлов», который есть в применённом наборе подписки, помечается «есть в
 // подписке X»; добавить его можно.
 func TestRouterPreviewDupInSubscription(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	e.installed = rtBoth
 	const id = "a1b2c3d4"

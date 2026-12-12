@@ -16,6 +16,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Скан чужих файлов Xray по ключам верхнего уровня на устройстве: настоящие
@@ -90,6 +92,7 @@ const (
 )
 
 func TestRouterCoresScanXray(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	rtCoresXrayBin(t)
 	base := rtLiveDir(t)
 	all := filepath.Join(base, "all")
@@ -330,6 +333,7 @@ const rtCoresMihomoProfile = "mode: rule\n" +
 	"  - MATCH,DIRECT\n"
 
 func TestRouterCoresScanMihomoActive(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	if _, err := os.Stat(rtMhBin); err != nil {
 		t.Skipf("Mihomo не установлен на устройстве: %v", err)
 	}
@@ -449,6 +453,7 @@ func rtCoresDig(root map[string]any, path ...string) (any, bool) {
 // сканом панели (действующее значение). Расхождение — находка для владельца:
 // модель «поздний файл заменяет ключ целиком» тогда неверна.
 func TestRouterCoresMergeSemantics(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	rtCoresXrayBin(t)
 	base := rtLiveDir(t)
 
@@ -597,6 +602,7 @@ func rtCoresMergeAPIStats(t *testing.T, dir string) {
 // даёт факты. Настоящие файлы во временном каталоге теста; ядро стенда не
 // трогается, метка ядра не нужна.
 func TestRouterCoresRestartProfileLimit(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	root := filepath.Join(rtLiveDir(t), "mihomo")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)

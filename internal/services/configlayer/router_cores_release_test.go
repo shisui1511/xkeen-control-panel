@@ -10,6 +10,8 @@ import (
 	"errors"
 	"os"
 	"testing"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Возврат взятых секций Xray и дрейф секций на устройстве (SEC-01, SEC-02;
@@ -32,6 +34,7 @@ func rtCoReleaseAll(t *testing.T) map[string]json.RawMessage {
 // пуст. Файл с тем же именем, который пользователь вернул сам, не перезаписывается:
 // возврат отказывает release_conflict, пока файл на месте.
 func TestRouterCoresReleaseReturnsOriginals(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	e := rtNewCoresEnv(t, map[string]string{
 		rtCoLogFile: `{"log": {"loglevel": "warning"}}` + "\n",
 		rtCoDNSFile: rtCoDNSBody,
@@ -145,6 +148,7 @@ func (e *rtCoresEnv) assertPanelFile(t *testing.T, name string) {
 // section_foreign: он виден в снимке, блокирует «Применить» и решается «Вернуть
 // файл панели» (чистый файл) или «Отпустить» (смешанный остаётся на месте).
 func TestRouterCoresSectionDrift(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	e := rtNewCoresEnv(t, map[string]string{rtCoDNSFile: rtCoDNSBody})
 
 	// Пустой раздел cores: карта {} и срез [], не null.

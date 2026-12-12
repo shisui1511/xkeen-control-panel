@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Диагностика ответа по ядрам: маскирование, предел, ленивый каталог, уборка. Узлы —
@@ -43,6 +44,7 @@ func rtReadDiag(t *testing.T, path string) (diagRecord, map[string]any, []byte) 
 }
 
 func TestRouterDiagMaskedAndCapped(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	const id = "a1b2c3d4"
 	const token = "subtoken987654"
@@ -142,6 +144,7 @@ func TestRouterDiagMaskedAndCapped(t *testing.T) {
 // Тело подписки в base64 хранится расшифрованным и замаскированным: учётные данные
 // узлов не прячутся от маскирования внутри base64.
 func TestRouterDiagBase64BodyMasked(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	raw := rtLink(t, "vless_ws") + "\n" + rtLink(t, "trojan_ws") + "\n"
 	body := []byte(rtBase64(raw))
@@ -168,6 +171,7 @@ func TestRouterDiagBase64BodyMasked(t *testing.T) {
 
 // Каталог diag создаётся при первой записи с правами 0700, а не в New.
 func TestRouterDiagLazyDir(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	if _, err := os.Stat(rtDiagDir(e)); !os.IsNotExist(err) {
 		t.Fatalf("каталог diag есть до первой записи: %v", err)
@@ -190,6 +194,7 @@ func TestRouterDiagLazyDir(t *testing.T) {
 // Уборка удаляет диагностику источников, которых нет ни в черновике, ни в
 // применённом состоянии, ни в живых токенах; остальную оставляет.
 func TestRouterDiagGCUnknownSources(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	const inDraft, orphan, tokenID, held = "a1b2c3d4", "0f0f0f0f", "11223344", "55667788"
 	ref := rtPut(t, e, "vless_ws")
@@ -242,6 +247,7 @@ func TestRouterDiagGCUnknownSources(t *testing.T) {
 // настоящую сеть устройства: адрес loopback отклоняет защита от SSRF (ответа нет),
 // диагностика пишется и при отказе.
 func TestRouterPreviewWritesDiagPerKernel(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	for _, tc := range []struct {
 		name         string
 		xray, mihomo bool
@@ -315,6 +321,7 @@ func rtBase64(s string) string { return base64.StdEncoding.EncodeToString([]byte
 // прокси Clash, outbound sing-box), маскируются в теле диагностики: в узлах их
 // нет, а в сыром теле ответа они остаются.
 func TestRouterDiagMasksSkippedStructuralSecrets(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	cases := map[string]struct {
 		body    string

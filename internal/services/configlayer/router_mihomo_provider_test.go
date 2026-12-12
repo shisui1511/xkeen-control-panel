@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services"
 )
 
@@ -57,6 +58,7 @@ func (g *rtMhTextGen) Generate(Input, InstalledKernels) ([]GeneratedFile, error)
 }
 
 func TestRouterTextRuleProvider(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	if _, err := os.Stat(rtMhBin); err != nil {
 		t.Skipf("Mihomo не установлен на устройстве: %v", err)
 	}
@@ -276,6 +278,7 @@ func rtMhStartCore(t *testing.T, dir string, svc *services.MihomoService, provid
 }
 
 func TestRouterMihomoProviderUpdateTargeted(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	if _, err := os.Stat(rtMhBin); err != nil {
 		t.Skipf("Mihomo не установлен на устройстве: %v", err)
 	}

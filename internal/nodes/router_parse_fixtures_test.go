@@ -17,7 +17,7 @@ import (
 // vless Reality tcp и grpc и hysteria версии 2; Clash с теми же узлами), все
 // адреса — в зоне .example; сверку обезличивания делает scripts/check-fixtures-anonymized.js.
 func TestRouterParseFixtures(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
 	cases := []struct {
 		file     string

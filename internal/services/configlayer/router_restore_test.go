@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Откат зафиксированного применения к снимку (RunRestore) на устройстве: настоящий
@@ -51,6 +53,7 @@ func rtSectionsEqual(t *testing.T, what string, got, want Sections) {
 }
 
 func TestRouterLayerRestore(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	t.Run("restore_applied", func(t *testing.T) {
 		e := rtNewSecEnv(t)
 		e.edit(t, "rt_log", `{"access":"none"}`)
@@ -296,6 +299,7 @@ func (e *rtHookEnv) liveRun(t *testing.T, value string, beforeWrite func(context
 }
 
 func TestRouterLayerSectionLiveHooks(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	t.Run("live_only", func(t *testing.T) {
 		e := rtNewHookEnv(t)
 		value := `{"level":"warning"}`
@@ -498,6 +502,7 @@ func rtSnapClean(t *testing.T, e *rtHookEnv, rev int64, late string) {
 // в черновике (D-12, D-13). Настоящий слой, хранилище и `xray run -test` роутера;
 // работающие ядра стенда не трогаются, ядро тест не читает и не переключает.
 func TestRouterApplyRevisionSnapshot(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	const late = `{"late":1}`
 
 	t.Run("write", func(t *testing.T) {

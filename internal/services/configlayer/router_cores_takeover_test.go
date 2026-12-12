@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Взятие и возврат секций Xray на устройстве (SEC-01, XCFG-03): настоящий слой,
@@ -196,6 +198,7 @@ func (e *rtCoresEnv) assertAbsent(t *testing.T, name string) {
 }
 
 func TestRouterCoresTakeoverApplyAndRelease(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	e := rtNewCoresEnv(t, map[string]string{
 		rtCoDNSFile:      rtCoDNSBody,
 		rtCoMixedFile:    rtCoMixedBody,
@@ -422,6 +425,7 @@ func (e *rtCoresEnv) assertKept(t *testing.T, before map[string]string) {
 }
 
 func TestRouterCoresTakeoverGuards(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	const (
 		mixedInbounds = "05_mixed.json"
 		shadowFile    = "99_zz.json"

@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Исключительный замок менеджера geodata на устройстве: настоящий слой, настоящее
@@ -32,6 +34,7 @@ func rtGeodataEventHolder(t *testing.T, ch <-chan Event, what string) string {
 }
 
 func TestRouterExclusiveGeodata(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	layer, _ := rtNewCheckLayer(t, func(*Layer) {})
 	ctx := context.Background()
 	events, unsubscribe, err := layer.Subscribe()
@@ -135,6 +138,7 @@ func TestRouterExclusiveGeodata(t *testing.T) {
 }
 
 func TestRouterSettleSection(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	layer, _ := rtNewCheckLayer(t, func(*Layer) {})
 	ctx := context.Background()
 

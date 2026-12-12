@@ -60,6 +60,7 @@ func (g *rtProbeGen) Generate(in Input, _ InstalledKernels) ([]GeneratedFile, er
 }
 
 func TestRouterLiveStore(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	dir := rtLiveDir(t)
 	st := NewStore(dir, nil)
 
@@ -203,6 +204,7 @@ func TestRouterLiveStore(t *testing.T) {
 }
 
 func TestRouterLiveLayer(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	dir := rtLiveDir(t)
 	layer, err := New(Options{
 		DataDir: dir,
@@ -280,6 +282,7 @@ func TestRouterLiveLayer(t *testing.T) {
 }
 
 func TestRouterInertPlan(t *testing.T) {
+	routertest.CoreSpecific(t)
 	dir := rtLiveDir(t)
 	roots := Roots{Xray: filepath.Join(dir, "xray"), Mihomo: filepath.Join(dir, "mihomo")}
 	for _, d := range []string{roots.Xray, filepath.Join(roots.Mihomo, "proxy_providers")} {

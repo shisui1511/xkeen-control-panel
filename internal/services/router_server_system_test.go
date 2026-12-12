@@ -45,6 +45,7 @@ func rtNdmc(t *testing.T, command string) string {
 // TestRouterPanelSession: сессия, созданная на ПК, действует для панели на этом же
 // устройстве (проверка механизма, на котором стоят остальные тесты панели).
 func TestRouterPanelSession(t *testing.T) {
+	routertest.CoreSpecific(t)
 	p := routertest.NewPanel(t)
 	var me map[string]any
 	status, err := p.GetJSON("/api/auth/me", &me)
@@ -55,7 +56,7 @@ func TestRouterPanelSession(t *testing.T) {
 // TestRouterNdmcDeviceInfo: модель и версия прошивки, которые панель получает от
 // ndmc, совпадают с сырым выводом ndmc на этом же устройстве. Модель в лог не пишется.
 func TestRouterNdmcDeviceInfo(t *testing.T) {
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "чтение сведений ndmc не зависит от активного ядра прокси", "TestRouterPanelSession")
 	raw := rtNdmc(t, "show version")
 	model, osName, osVersion := NewDeviceInfo().Get()
 	t.Logf("архитектура %s", tg.Arch)
@@ -117,7 +118,7 @@ func TestRouterNdmcDeviceInfo(t *testing.T) {
 // ошибки, и число записей равно числу различных адресов хостов в выводе ndmc
 // (хосты без адреса, 0.0.0.0, в список клиентов не входят).
 func TestRouterNdmcHotspot(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "чтение сведений ndmc не зависит от активного ядра прокси", "TestRouterPanelSession")
 	raw := rtNdmc(t, "show ip hotspot")
 	addrs := map[string]bool{}
 	for _, m := range rtIPLineRe.FindAllStringSubmatch(raw, -1) {

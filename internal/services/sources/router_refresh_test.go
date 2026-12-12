@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 )
 
@@ -110,6 +111,7 @@ func rtNoticeIDs(e *rtEnv) map[string]configlayer.NoticeView {
 // выключено — никогда; отказ провайдера чаще интервала не повторяется, сетевая ошибка
 // повторяется по задержке; статус неустановленного ядра срок не двигает.
 func TestRouterSchedulerDue(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	e.installed = configlayer.InstalledKernels{Xray: true}
 	t0 := e.clock.Now()
@@ -170,6 +172,7 @@ func TestRouterSchedulerDue(t *testing.T) {
 // через 5, 15 и 60 минут по часам сервиса, затем по обычному интервалу; прежний
 // снимок остаётся, статус и уведомление по ядру обновляются.
 func TestRouterSchedulerNetworkRetries(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e, cap := rtSubscriptionEnv(t, true, false, false)
 	const id = "a1b2c3d4"
 	ref := rtPut(t, e, "vless_ws", "trojan_grpc")
@@ -258,6 +261,7 @@ func TestRouterSchedulerNetworkRetries(t *testing.T) {
 // носителе), а срок повтора прошлого сетевого сбоя уже наступил: планировщик не
 // запрашивает провайдера на каждом тике, а откатывается на 5, затем 15 минут.
 func TestRouterSchedulerBacksOffAfterSnapshotFailure(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	subURL := rtSubURL(t)
 	e, cap := rtSubscriptionEnv(t, true, false, false)
 	const id = "a1b2c3d4"
@@ -322,6 +326,7 @@ func TestRouterSchedulerBacksOffAfterSnapshotFailure(t *testing.T) {
 // Выключенный источник не обновляется: ни одного запроса к провайдеру; неизвестный
 // источник — ErrSourceNotFound; «Мои узлы» не подписка.
 func TestRouterRefreshDisabledAndUnknown(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e, cap := rtSubscriptionEnv(t, true, true, false)
 	const id = "a1b2c3d4"
 	ref := rtPut(t, e, "vless_ws")
@@ -350,6 +355,7 @@ func TestRouterRefreshDisabledAndUnknown(t *testing.T) {
 // удерживается самим тестом, поэтому второй вызов гарантированно приходит, пока
 // первый идёт.
 func TestRouterRefreshSingleflight(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e, cap := rtSubscriptionEnv(t, true, true, false)
 	const id = "a1b2c3d4"
 	ref := rtPut(t, e, "vless_ws", "trojan_grpc")
@@ -414,6 +420,7 @@ func TestRouterRefreshSingleflight(t *testing.T) {
 
 // Ключи JSON итога обновления — контракт клиента.
 func TestRouterRefreshOutcomeJSONKeys(t *testing.T) {
+	routertest.CoreSpecific(t)
 	raw, err := json.Marshal(RefreshOutcome{
 		Outcome: OutcomeApplied, Added: 1, Removed: 2,
 		Kernels: map[string]KernelOutcome{"xray": {Status: StatusOK, Count: 3}, "mihomo": {Status: StatusRejected, Count: 2, ErrorCode: nodes.CodeAllStubs}},
@@ -453,6 +460,7 @@ func TestRouterRefreshOutcomeJSONKeys(t *testing.T) {
 // конфигурации. После «Применить» метаданные прежнего адреса не действуют: срок
 // нового наступил сразу, запрос идёт с HWID панели, а не без него.
 func TestRouterSchedulerAddressChangeAfterApply(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e, cap := rtSubscriptionEnv(t, true, false, false)
 	const id = "a1b2c3d4"
 	const newURL = "https://xcp-provider-new.invalid/sub"
@@ -511,6 +519,7 @@ func TestRouterSchedulerAddressChangeAfterApply(t *testing.T) {
 // отказ ядра с причиной; статус ok уведомления не даёт; без ссылки кабинета ключа
 // web_url нет.
 func TestRouterNoticesRebuildFromLive(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	e.installed = configlayer.InstalledKernels{Xray: true, Mihomo: true}
 	ref := rtPut(t, e, "vless_ws")
@@ -637,6 +646,7 @@ func TestRouterNoticesRebuildFromLive(t *testing.T) {
 // собираются настоящим parseMeta. Настоящий отказ провайдера проверяет роутерный
 // сценарий Playwright, один за прогон.
 func TestRouterRefreshMetaOnRejection(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	e.installed = configlayer.InstalledKernels{Xray: true, Mihomo: true}
 	now := e.clock.Now()
@@ -827,6 +837,7 @@ func TestRouterRefreshMetaOnRejection(t *testing.T) {
 // Причина отказа ядра: секреты узлов кандидата и части адреса подписки маскируются,
 // текст не длиннее 200 символов.
 func TestRouterMaskReason(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	list := rtNodes(t, "vless_ws")
 	hash, err := e.svc.blobs.put(list)
@@ -856,6 +867,7 @@ func TestRouterMaskReason(t *testing.T) {
 // Stop дожидается цикла и фоновых горутин, повторный Stop безопасен; после Stop
 // горутины не запускаются.
 func TestRouterServiceStopWaits(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnvWith(t, false, false, func(d *Deps) { d.TickInterval = 5 * time.Millisecond })
 	e.svc.Start()
 	e.svc.Start()
@@ -1011,6 +1023,7 @@ func (w *rtApplyWatcher) refreshRuns(wait time.Duration) int {
 // черновика не тронута; повторное обновление без изменений — ни одного запуска
 // конвейера, файл и его время записи прежние.
 func TestRouterRefreshChangedSetTracer(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	subURL := rtSubURL(t)
 	rtNeedKernels(t, true, false)
 	e, cap := rtSubscriptionEnv(t, true, false, true)
@@ -1102,6 +1115,7 @@ func TestRouterRefreshChangedSetTracer(t *testing.T) {
 // Переименование узла у провайдера при прежнем ключе: файл Xray побайтно прежний (тег
 // от ключа), конвейер даёт «применено» без добавленных и убранных узлов.
 func TestRouterRefreshRenameOnlyXrayFileUntouched(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	subURL := rtSubURL(t)
 	rtNeedKernels(t, true, false)
 	e, _ := rtSubscriptionEnv(t, true, false, true)
@@ -1139,6 +1153,7 @@ func TestRouterRefreshRenameOnlyXrayFileUntouched(t *testing.T) {
 // ожидающий со статусом deferred и уведомлением; после «Пересобрать» запись проходит
 // сама, без нового запроса к провайдеру, уведомление снимается.
 func TestRouterRefreshDeferredOnDrift(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	subURL := rtSubURL(t)
 	rtNeedKernels(t, true, false)
 	e, cap := rtSubscriptionEnv(t, true, false, true)
@@ -1219,6 +1234,7 @@ func TestRouterRefreshDeferredOnDrift(t *testing.T) {
 // применённый состав. Ожидающий снимок снимается, статус ok: черновик больше не
 // собирается из устаревшего набора, и «Применить» его не применит.
 func TestRouterRefreshUnchangedDropsStalePending(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	subURL := rtSubURL(t)
 	rtNeedKernels(t, true, false)
 	e, _ := rtSubscriptionEnv(t, true, false, true)
@@ -1276,6 +1292,7 @@ func TestRouterRefreshUnchangedDropsStalePending(t *testing.T) {
 // (планировщик её не обновляет) получает ожидающий набор без второго «Обновить», а
 // итог — не поддельное «без изменений».
 func TestRouterRefreshRetriesWhenChangedDuringFetch(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	subURL := rtSubURL(t)
 	rtNeedKernels(t, true, false)
 	e, cap := rtSubscriptionEnv(t, true, false, true)
@@ -1346,6 +1363,7 @@ func TestRouterRefreshRetriesWhenChangedDuringFetch(t *testing.T) {
 // Сборка после установки ядра (D-01): применённая подписка Xray получает файл Mihomo
 // без «Обновить» — один запрос под Mihomo и файл провайдера на диске.
 func TestRouterOnKernelInstalledBuildsFiles(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	subURL := rtSubURL(t)
 	rtNeedKernels(t, true, true)
 	e, cap := rtSubscriptionEnv(t, true, true, true)

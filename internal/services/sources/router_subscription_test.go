@@ -150,6 +150,7 @@ func rtDraftSubscription(t *testing.T, e *rtEnv) (string, SubscriptionConfig, Li
 // один HWID) → снимки по ядрам → «Добавить» без повторных запросов → «Применить» →
 // свои файлы у каждого ядра, ожидающие снимки стали применёнными.
 func TestRouterSubscriptionTracer(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	subURL := os.Getenv("XCP_RT_SUBSCRIPTION_URL")
 	if subURL == "" {
 		t.Skip("нет XCP_RT_SUBSCRIPTION_URL: настоящая подписка не задана")
@@ -234,6 +235,7 @@ func TestRouterSubscriptionTracer(t *testing.T) {
 // отклоняет защита от SSRF настоящего клиента панели. Оба ядра идут с одним HWID и
 // заголовками устройства, а секрет из пути адреса нигде не выводится.
 func TestRouterSubscriptionAddDespiteError(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e, cap := rtSubscriptionEnv(t, true, true, false)
 	const secret = "tokensecret123"
 	view, err := e.svc.Preview(context.Background(), inputOf("http://127.0.0.1:1/"+secret))
@@ -301,6 +303,7 @@ func TestRouterSubscriptionAddDespiteError(t *testing.T) {
 
 // Неустановленное ядро не запрашивается; ключи JSON подписки — контракт клиента.
 func TestRouterSubscriptionNotInstalledKernelAndJSONKeys(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e, cap := rtSubscriptionEnv(t, true, false, false)
 	view, err := e.svc.Preview(context.Background(), inputOf("http://127.0.0.1:1/x"))
 	if err != nil {
@@ -354,6 +357,7 @@ func TestRouterSubscriptionNotInstalledKernelAndJSONKeys(t *testing.T) {
 // DNS-отказ: домен зарезервированной зоны .invalid не разрешается ни системным, ни
 // резервным резолвером.
 func TestRouterSubscriptionDNSFailed(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e, _ := rtSubscriptionEnv(t, true, false, false)
 	view, err := e.svc.Preview(context.Background(), inputOf("https://xcp-provider.invalid/sub"))
 	if err != nil {
@@ -371,6 +375,7 @@ func TestRouterSubscriptionDNSFailed(t *testing.T) {
 // ErrPrivateNetwork: настоящий клиент панели отказывает адресу частной сети, и
 // вызывающий отличает отказ защиты от сетевого сбоя через errors.Is.
 func TestRouterErrPrivateNetwork(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	for _, target := range []string{"http://10.0.0.1/", "http://127.0.0.1:1/", "http://[::1]:1/"} {
 		client := utils.SafeHTTPClient(5 * time.Second)
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
@@ -391,7 +396,7 @@ func TestRouterErrPrivateNetwork(t *testing.T) {
 // New() не создаёт каталогов, не берёт HWID и не создаёт сетевого клиента; первая
 // запись снимка создаёт каталог 0700.
 func TestRouterServiceNewCreatesNoDirs(t *testing.T) {
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	dir, err := os.MkdirTemp(tg.WorkDir, "src-nodirs-")
 	if err != nil {
 		t.Fatal(err)
@@ -453,7 +458,7 @@ func TestRouterServiceNewCreatesNoDirs(t *testing.T) {
 // Общий HWID старого и нового слоя: экспортированная обёртка стабильна, а сервис без
 // своего HWID берёт именно её.
 func TestRouterLoadOrGenerateHWIDShared(t *testing.T) {
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	dir, err := os.MkdirTemp(tg.WorkDir, "src-hwid-")
 	if err != nil {
 		t.Fatal(err)

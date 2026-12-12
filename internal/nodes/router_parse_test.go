@@ -172,7 +172,7 @@ func rtMustCode(t *testing.T, err error, want string) {
 // Mihomo получает оригинал, Xray — полный xhttpSettings; круговые конвертации
 // сохраняют alpn, flow, xhttp, udp, packet-encoding, encryption (SRC-05, SRC-06).
 func TestRouterParseClashXHTTP(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	data := rtInput(t, "clash_xhttp.yaml")
 	res, err := ParseClash(data)
 	if err != nil || len(res.Nodes) != 1 || len(res.Skipped) != 0 {
@@ -296,7 +296,7 @@ func TestRouterParseClashXHTTP(t *testing.T) {
 // TestRouterParseClashRoundTripXray — Xray → IR → Clash → IR → Xray сохраняет
 // alpn, flow, xhttp (path, host, mode, extra-поля); vless не получает cipher.
 func TestRouterParseClashRoundTripXray(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	res, err := ParseXray(rtInput(t, "xray_xhttp.json"))
 	if err != nil || len(res.Nodes) != 1 {
 		t.Fatalf("ParseXray: узлов %d, ошибка %v", len(res.Nodes), err)
@@ -359,7 +359,7 @@ func TestRouterParseClashRoundTripXray(t *testing.T) {
 // TestRouterParseClashAnchors — merge-ключ раскрыт, short-id без кавычек остаётся
 // строкой, оба узла принимаются ядрами.
 func TestRouterParseClashAnchors(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	res, err := ParseClash(rtInput(t, "clash_anchors.yaml"))
 	if err != nil || len(res.Nodes) != 2 || len(res.Skipped) != 0 {
 		t.Fatalf("ParseClash: узлов %d, пропусков %d, ошибка %v", len(res.Nodes), len(res.Skipped), err)
@@ -409,7 +409,7 @@ func TestRouterParseClashAnchors(t *testing.T) {
 // TestRouterParseClashPassthrough — тип Clash, которого модель не знает, проходит
 // насквозь; прокси без адреса попадает в Skipped, встроенное действие — нет.
 func TestRouterParseClashPassthrough(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	res, err := ParseClash(rtInput(t, "clash_passthrough.yaml"))
 	if err != nil {
 		t.Fatalf("ParseClash: %v", err)
@@ -444,7 +444,7 @@ func TestRouterParseClashPassthrough(t *testing.T) {
 // TestRouterParseClashErrors — ошибки YAML несут номер строки, алиас-бомба
 // отклоняется (T-145-04), список прокси сверх предела — too_large.
 func TestRouterParseClashErrors(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
 	_, err := ParseClash([]byte("proxies:\n  - name: a\n    type: vless\n   server: [broken\n"))
 	rtMustCode(t, err, CodeYAMLError)

@@ -208,6 +208,7 @@ func rtCoresSvcStrings(v any) []string {
 }
 
 func TestRouterCoresServiceFlow(t *testing.T) {
+	routertest.OneCore(t, "сервисный поток управления секциями ядер не зависит от активного ядра стенда", "TestRouterCoresMihomoSeedRoundTrip")
 	e := rtCoresSvcNew(t)
 
 	t.Run("взятие dns с комментарием", func(t *testing.T) {

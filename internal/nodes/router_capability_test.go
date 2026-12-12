@@ -97,7 +97,7 @@ func rtCapExpect(t *testing.T, what string, v Verdict, ok bool, code string, par
 // TestRouterCapabilityTracer: tuic и xhttp не пропадают молча — умеющее ядро
 // получает узел, другое — причину с кодом и порогом версии.
 func TestRouterCapabilityTracer(t *testing.T) {
-	routertest.Current(t)
+	routertest.CoreSpecific(t)
 	latest := CapsLatest()
 
 	tuic := rtCapLink(t, "tuic")
@@ -143,7 +143,7 @@ func TestRouterCapabilityTracer(t *testing.T) {
 // XrayOutbound или ClashProxy отказали, Support отдаёт тот же код и параметры;
 // вердикт OK возможен только при успешной эмиссии.
 func TestRouterCapabilityConsistent(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	latest := CapsLatest()
 	for i, n := range rtCapAll(t) {
 		_, xerr := XrayOutbound(n, "xcp-probe")
@@ -180,7 +180,7 @@ func rtCapSame(t *testing.T, i int, n Node, kernel string, v Verdict, err error)
 
 // TestRouterVerdictJSON: ключи вердикта — контракт клиента.
 func TestRouterVerdictJSON(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	keys := func(v Verdict) []string {
 		raw, err := json.Marshal(v)
 		if err != nil {
@@ -242,7 +242,7 @@ func rtCapFromInput(file string, idx int, mutate func(n *Node)) func(t *testing.
 
 // TestRouterCapabilityMatrix: протоколы, транспорты, TLS, родные узлы Xray-JSON.
 func TestRouterCapabilityMatrix(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	latest := CapsLatest()
 
 	cases := []rtCapCase{
@@ -353,7 +353,7 @@ func rtCapAWG(t *testing.T, file, version string) Node {
 
 // TestRouterCapabilityAWG: пороги диалектов AmneziaWG в Mihomo; в Xray AWG нет.
 func TestRouterCapabilityAWG(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	latest := CapsLatest()
 
 	plain := rtCapLink(t, "wireguard")
@@ -408,7 +408,7 @@ func rtCapHasNote(v Verdict, code string) bool {
 // TestRouterCapabilityLevelB: потери уровня B не меняют вердикт, а добавляют
 // примечания note_*.
 func TestRouterCapabilityLevelB(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	latest := CapsLatest()
 	off := false
 
@@ -533,7 +533,7 @@ func rtCapRawTLS(t *testing.T, pins any, hasPins bool) Node {
 // выхода `xray run -test` на устройстве. Отвергнутая форма даёт
 // xray_forbidden_key и в файл Xray не попадает.
 func TestRouterCapabilityRawPins(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	latest := CapsLatest()
 	h1 := hex.EncodeToString(rtCapPin("a"))
 	h2 := hex.EncodeToString(rtCapPin("b"))
@@ -643,7 +643,7 @@ func rtCapKernels(t *testing.T, name string, n Node) (map[string]any, map[string
 // отключённой проверке сертификата узел отвергается с причиной, без неё идёт с
 // примечанием note_pin_dropped. Вердикт ядер — xray run -test и mihomo -t.
 func TestRouterCapabilityPins(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	latest := CapsLatest()
 	certRaw := rtCapPin("cert")
 	certHex := hex.EncodeToString(certRaw)
@@ -780,7 +780,7 @@ func TestRouterCapabilityPins(t *testing.T) {
 // сертификатом уходит в Xray без allowInsecure (ключ удалён в Xray 26.x), с
 // pinnedPeerCertSha256; вердикт ядра устройства — код выхода `xray run -test`.
 func TestRouterCapabilityPinnedInsecure(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	n := rtCapLink(t, "trojan_ws")
 	n.TLS.Insecure = true
 	n.TLS.PinSHA256 = []string{"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}

@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 )
 
@@ -99,6 +100,7 @@ func rtProxyTypes(proxies []map[string]any) []string {
 }
 
 func TestRouterGenerateOnlyCapableKernel(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	// tuic умеет только Mihomo, vless kcp — только Xray, hysteria v1 — ни одно ядро.
 	in := rtInput(map[string]json.RawMessage{MySection: rtEntries(t, true,
@@ -124,6 +126,7 @@ func TestRouterGenerateOnlyCapableKernel(t *testing.T) {
 }
 
 func TestRouterGenerateDisabledSource(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	link := rtLink(t, "vless_ws")
 	off := rtInput(map[string]json.RawMessage{MySection: rtEntries(t, false, "00000001", link)})
@@ -158,6 +161,7 @@ func TestRouterGenerateDisabledSource(t *testing.T) {
 }
 
 func TestRouterGenerateMihomoNames(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	link := func(host string) string {
 		return "vless://" + rtUUIDA + "@" + host + ":443?encryption=none&security=none&type=tcp#%D0%A3%D0%B7%D0%B5%D0%BB"
@@ -186,6 +190,7 @@ func TestRouterGenerateMihomoNames(t *testing.T) {
 }
 
 func TestRouterGenerateInstalledOnly(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	in := rtInput(map[string]json.RawMessage{MySection: rtEntries(t, true, "00000001", rtLink(t, "vless_ws"))})
 	reg := configlayer.NewRegistry()
@@ -218,6 +223,7 @@ func TestRouterGenerateInstalledOnly(t *testing.T) {
 }
 
 func TestRouterGenerateMemo(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	in := rtInput(map[string]json.RawMessage{MySection: rtEntries(t, true,
 		"00000001", rtLink(t, "vless_ws"), "00000002", rtLink(t, "tuic"), "00000003", rtLink(t, "vless_kcp"))})

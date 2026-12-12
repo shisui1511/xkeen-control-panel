@@ -17,6 +17,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 )
 
@@ -27,6 +28,7 @@ import (
 // не трогаются.
 
 func TestRouterSourcesTracer(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	rtNeedKernels(t, true, true)
 	e := rtNewEnv(t, true, true)
 	link := rtLink(t, "vless_ws")
@@ -115,6 +117,7 @@ func TestRouterSourcesTracer(t *testing.T) {
 }
 
 func TestRouterPreviewTokenSingleUse(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	e.installed = configlayer.InstalledKernels{Xray: true, Mihomo: true}
 	ctx := context.Background()
@@ -162,6 +165,7 @@ func TestRouterPreviewTokenSingleUse(t *testing.T) {
 }
 
 func TestRouterAddRevisionConflict(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	e.installed = configlayer.InstalledKernels{Xray: true, Mihomo: true}
 	view, err := e.svc.Preview(context.Background(), inputOf(rtLink(t, "vless_ws")))
@@ -224,6 +228,7 @@ func rtNoUpperKeys(t *testing.T, where string, v any) {
 }
 
 func TestRouterPreviewViewJSONKeys(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	e.installed = configlayer.InstalledKernels{Xray: true, Mihomo: true}
 	ctx := context.Background()

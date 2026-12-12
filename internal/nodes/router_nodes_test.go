@@ -172,7 +172,7 @@ func rtExpectCode(t *testing.T, kernel string, err error, want string) {
 
 func TestRouterNodeLinks(t *testing.T) {
 	dir := routertest.LinksDir(t)
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
 	files, err := filepath.Glob(filepath.Join(dir, "*.txt"))
 	if err != nil || len(files) == 0 {
@@ -354,6 +354,7 @@ func rtCheckMihomo(t *testing.T, scheme string, n Node, work string, redact func
 // разным транспортом не схлопываются, а полные дубли схлопываются; порядок
 // входа на ключи не влияет.
 func TestRouterNodeKeysUnique(t *testing.T) {
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	dir := routertest.LinksDir(t)
 	base, err := ParseLink(rtFirstLink(t, filepath.Join(dir, "vless_ws.txt")))
 	if err != nil {

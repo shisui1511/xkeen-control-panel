@@ -18,7 +18,7 @@ import (
 // эталонных файлов.
 
 func TestRouterStubs(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	base := rtCapLink(t, "vless_ws")
 	if IsStub(base) {
 		t.Fatalf("рабочий узел распознан заглушкой")
@@ -61,7 +61,7 @@ func TestRouterStubs(t *testing.T) {
 }
 
 func TestRouterMask(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
 	urls := []struct{ in, want string }{
 		{"https://sub.example/api/sub/AbCdEf123456?token=zzz", "https://sub.example/…/AbCd…"},
