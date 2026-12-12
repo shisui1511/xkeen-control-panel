@@ -1,18 +1,13 @@
 // e2e-pages: config/cores
 // router-area: dns
-import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
+import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
-import { escapeRe } from './lib/regex';
-import {
-  emptyDnsTargetPrep,
-  ensureDnsTarget,
-  releaseDnsTarget,
-  type DnsTargetPrep
-} from './lib/dns-target';
+import { assertDnsReadyOrSkip, enterDnsFamily, type DnsFamilyHandle } from './lib/families';
 import { CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 import { api, randomPort, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
+import { switchThemeInPlace } from './lib/pages';
 
 // Поля DNS через прокси формы DNS Mihomo на настоящей панели (фаза 148, DNSF-01):
 // порядок полей, проверка адреса слушателя и диапазона fake-ip, запись верных значений в
@@ -319,28 +314,6 @@ test(
   }
 );
 
-/**
- * Критичные и серьёзные нарушения axe (WCAG 2.0/2.1 A и AA, в том числе color-contrast)
- * внутри карточки секции dns. Вывод — правило и селекторы.
- */
-async function axeSevere(page: Page): Promise<string[]> {
-  // раскрытие карточки идёт с затуханием: axe не должен видеть полупрозрачный кадр
-  await page.waitForTimeout(500);
-  const scan = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-    .include(`[data-testid="section-card-mihomo-${SEC}"]`)
-    .analyze();
-  return scan.violations
-    .filter((v) => v.impact === 'critical' || v.impact === 'serious')
-    .map(
-      (v) =>
-        `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${v.nodes
-          .slice(0, 3)
-          .map((n) => n.target.join(' '))
-          .join(' | ')}`
-    );
-}
-
 /** Строки списков и ошибка поля: состояние формы для axe и вёрстки. */
 async function fillStates(page: Page): Promise<void> {
   for (const list of LISTS) {
@@ -360,23 +333,26 @@ async function fillStates(page: Page): Promise<void> {
   await expect(page.getByTestId(`section-error-mihomo-${SEC}-fake-ip-range`)).toBeVisible();
 }
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`dns-forms: dns axe: форма DNS Mihomo, тема ${theme}`, async ({ page }) => {
-    test.setTimeout(T.save * 3);
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await prepare(page, 1280);
-    await fillStates(page);
+test('dns-forms: dns axe: форма DNS Mihomo, темы dark и light', async ({ page }) => {
+  test.setTimeout(T.save * 3);
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await prepare(page, 1280);
+  await fillStates(page);
 
-    const problems: string[] = [];
+  const problems: string[] = [];
+  for (const theme of ['dark', 'light'] as const) {
+    if (theme !== 'dark') await switchThemeInPlace(page, theme);
     const applied = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
-    if (applied !== theme) problems.push(`тема применена ${applied}, ожидалась ${theme}`);
-    for (const v of await axeSevere(page)) problems.push(`axe ${v}`);
-    expect(problems, problems.join('\n')).toEqual([]);
+    if (applied !== theme) problems.push(`${theme}: тема применена ${applied}`);
+    for (const v of await axeSevere(page, `[data-testid="section-card-mihomo-${SEC}"]`)) {
+      problems.push(`${theme} axe ${v}`);
+    }
+  }
+  expect(problems, problems.join('\n')).toEqual([]);
 
-    await guard.assertClean();
-  });
-}
+  await guard.assertClean();
+});
 
 test('dns-forms: 390 px — без горизонтальной прокрутки, цели нажатия от 44 px', async ({
   page
@@ -427,10 +403,6 @@ test('dns-forms: 390 px — без горизонтальной прокрутк
 const KERNELS = ['xray', 'mihomo'] as const;
 type Kernel = (typeof KERNELS)[number];
 
-/** Файлы ядра, в которые генератор пишет перехват: профиль панели Mihomo и входящие Xray. */
-const MIHOMO_PROFILE = '/opt/etc/mihomo/profiles/xcp-main.yaml';
-const XRAY_DNS_INBOUNDS = '/opt/etc/xray/configs/03_inbounds.xcp-dns.json';
-
 interface PinnedRow {
   key: string;
   value: string;
@@ -446,6 +418,7 @@ interface TakeoverSection {
 async function dnsView(page: Page): Promise<{
   state: string;
   blocks: string[];
+  unavailableReason: string;
   group?: { name: string; missing?: boolean };
 }> {
   const res = await api(page, 'GET', '/api/configlayer/dns');
@@ -454,6 +427,7 @@ async function dnsView(page: Page): Promise<{
   return {
     state: String(d.state ?? ''),
     blocks: (d.blocks ?? []) as string[],
+    unavailableReason: String(d.unavailable_reason ?? ''),
     group: d.group as { name: string; missing?: boolean } | undefined
   };
 }
@@ -508,19 +482,6 @@ async function onlyRunning(page: Page): Promise<Kernel | ''> {
   return running.length === 1 ? running[0] : '';
 }
 
-/** Файл ядра по настоящему API Редактора; null — файла нет. */
-async function readKernelFile(page: Page, path: string): Promise<string | null> {
-  const res = await page.evaluate(async (p) => {
-    const r = await fetch(`/api/config/read?path=${encodeURIComponent(p)}`, {
-      headers: { 'X-CSRF-Token': localStorage.getItem('csrf_token') ?? '' }
-    });
-    return { status: r.status, text: await r.text() };
-  }, path);
-  if (res.status === 404) return null;
-  expect(res.status, `чтение ${path}`).toBe(200);
-  return res.text;
-}
-
 /** Выключает перехват: окно — откат, включён или ждёт ядро — выключение. */
 async function takeoverOff(page: Page): Promise<void> {
   let st = (await dnsView(page)).state;
@@ -571,7 +532,7 @@ async function unfold(page: Page, kernel: Kernel): Promise<void> {
 const takeover = {
   skip: 'подготовка не выполнялась',
   kernel: 'xray' as Kernel,
-  target: emptyDnsTargetPrep() as DnsTargetPrep
+  family: null as DnsFamilyHandle | null
 };
 
 test.describe('dns-forms-takeover', () => {
@@ -585,23 +546,24 @@ test.describe('dns-forms-takeover', () => {
         return;
       }
       takeover.kernel = kernel;
-      if ((await dnsView(page)).state !== 'off') {
-        takeover.skip = `перехват в состоянии ${(await dnsView(page)).state}`;
+      takeover.family = await enterDnsFamily(page);
+      if (takeover.family.skipReason !== null) {
+        takeover.skip = takeover.family.skipReason;
         return;
       }
-      await ensureDnsTarget(page, takeover.target);
       if ((await draftState(page)).changes > 0) await applyDraft(page);
 
       const ready = await dnsView(page);
-      if (ready.blocks.length > 0) {
-        takeover.skip = `включение заблокировано: ${ready.blocks.join(', ')}`;
+      const reason = assertDnsReadyOrSkip(ready);
+      if (reason !== null) {
+        takeover.skip = reason;
         return;
       }
       const enable = await api(page, 'POST', '/api/configlayer/dns/enable', {});
-      if (enable.status !== 200) {
-        takeover.skip = `включение отклонено: ${String(enable.data?.code ?? enable.status)}`;
-        return;
-      }
+      expect(
+        enable.status,
+        `включение перехвата: ${String(enable.data?.code ?? enable.status)}`
+      ).toBe(200);
       const reached = await waitDns(page, ['window', 'on', 'off']);
       if (reached === 'window') {
         const keep = await api(page, 'POST', '/api/configlayer/dns/keep', {});
@@ -617,7 +579,7 @@ test.describe('dns-forms-takeover', () => {
     await withPanel(browser, async (page) => {
       await takeoverOff(page);
       await resetDraft(page);
-      await releaseDnsTarget(page, takeover.target);
+      if (takeover.family) await takeover.family.leave(page);
       if ((await draftState(page)).changes > 0) await applyDraft(page);
       await resetDraft(page);
     });
@@ -645,16 +607,12 @@ test.describe('dns-forms-takeover', () => {
         'строка nameserver-policy с сервера'
       ).toBe(true);
 
-      // строки формы — то, что пришло с сервера; listen совпадает с профилем ядра на диске
+      // строки формы — то, что пришло с сервера (файл профиля проверяет Go TestRouterDNSMihomoSection)
       const block = pinnedBlock(page, 'mihomo');
       await expect(block).toBeVisible({ timeout: T.action });
       await unfold(page, 'mihomo');
       await expect(block).toContainText(listen);
       await expect(block.locator('li', { hasText: 'nameserver-policy' })).toContainText(/\d+.*\d+/);
-      const profile = (await readKernelFile(page, MIHOMO_PROFILE)) ?? '';
-      expect(profile, 'listen в профиле Mihomo').toMatch(
-        new RegExp(`listen:\\s*['"]?${escapeRe(listen)}['"]?`)
-      );
 
       await guard.assertClean();
     }
@@ -723,14 +681,12 @@ test.describe('dns-forms-takeover', () => {
       for (const text of ['xcp-dns-in', 'xcp-dns-out', ':53'])
         await expect(block).toContainText(text);
 
-      // строки блока — с сервера; входящий слушателя есть в файле ядра на диске
+      // строки блока — с сервера (файл Xray проверяют Go TestRouterDNSEnableDisable/TestRouterDNSApplyProbe)
       const pinned = (await takeoverSection(page, 'xray')).pinned;
       expect(
         pinned.some((p) => p.key.startsWith('inbound xcp-dns-in')),
         'строка входящего слушателя с сервера'
       ).toBe(true);
-      const inbounds = (await readKernelFile(page, XRAY_DNS_INBOUNDS)) ?? '';
-      expect(inbounds, 'входящий xcp-dns-in в файле Xray').toContain('"xcp-dns-in"');
 
       // подпись под серверами называет группу-цель (D-20); группы в виде нет — группа по
       // умолчанию «Прокси» (D-09), а не имя пробы резолва
@@ -782,44 +738,42 @@ test.describe('dns-forms-takeover', () => {
     }
   );
 
-  for (const theme of ['dark', 'light'] as const) {
-    test(
-      `dns-forms-takeover: dns axe: форма DNS под перехватом, тема ${theme}`,
-      { tag: CORE_TAG },
-      async ({ page }) => {
-        test.setTimeout(T.save * 2);
-        test.skip(takeover.skip !== '', takeover.skip);
-        const guard = attachConsoleGuard(page);
-        await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-        await startPage(page);
-        await openKernelDns(page, takeover.kernel, 1280);
-        await expect(pinnedBlock(page, takeover.kernel)).toBeVisible({ timeout: T.action });
-        await unfold(page, takeover.kernel);
-        if (takeover.kernel === 'mihomo') {
-          await page.getByTestId(FIELD('enhanced-mode')).selectOption('fake-ip');
-          await expect(page.getByTestId('dns-fake-ip-warn')).toBeVisible({ timeout: T.action });
-        }
+  test(
+    'dns-forms-takeover: dns axe: форма DNS под перехватом, темы dark и light',
+    { tag: CORE_TAG },
+    async ({ page }) => {
+      test.setTimeout(T.save * 2);
+      test.skip(takeover.skip !== '', takeover.skip);
+      const guard = attachConsoleGuard(page);
+      await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+      await startPage(page);
+      await openKernelDns(page, takeover.kernel, 1280);
+      await expect(pinnedBlock(page, takeover.kernel)).toBeVisible({ timeout: T.action });
+      await unfold(page, takeover.kernel);
+      if (takeover.kernel === 'mihomo') {
+        await page.getByTestId(FIELD('enhanced-mode')).selectOption('fake-ip');
+        await expect(page.getByTestId('dns-fake-ip-warn')).toBeVisible({ timeout: T.action });
+      }
 
-        await page.waitForTimeout(500);
-        const scan = await new AxeBuilder({ page })
-          .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-          .include(`[data-testid="section-card-${takeover.kernel}-${SEC}"]`)
-          .analyze();
-        const problems = scan.violations
-          .filter((v) => v.impact === 'critical' || v.impact === 'serious')
-          .map(
-            (v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`
-          );
+      const problems: string[] = [];
+      for (const theme of ['dark', 'light'] as const) {
+        if (theme !== 'dark') await switchThemeInPlace(page, theme);
         const applied = await page.evaluate(() =>
           document.documentElement.getAttribute('data-theme')
         );
-        if (applied !== theme) problems.push(`тема применена ${applied}, ожидалась ${theme}`);
-        expect(problems, problems.join('\n')).toEqual([]);
-
-        await guard.assertClean();
+        if (applied !== theme) problems.push(`${theme}: тема применена ${applied}`);
+        for (const v of await axeSevere(
+          page,
+          `[data-testid="section-card-${takeover.kernel}-${SEC}"]`
+        )) {
+          problems.push(`${theme} axe ${v}`);
+        }
       }
-    );
-  }
+      expect(problems, problems.join('\n')).toEqual([]);
+
+      await guard.assertClean();
+    }
+  );
 
   test(
     'dns-forms-takeover: выключение перехвата убирает закреплённое из формы',

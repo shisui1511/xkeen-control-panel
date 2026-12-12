@@ -3,9 +3,9 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
-import { ensureDnsTarget, releaseDnsTarget } from './lib/dns-target';
-import { CORE_TAG, SLOW_ANNOTATION, knownFailure } from './lib/known';
-import { api, installedKernels, resetDraft, withPanel, type Installed } from './lib/nodes-api';
+import { assertDnsReadyOrSkip, enterDnsFamily, type DnsFamilyHandle } from './lib/families';
+import { CORE_TAG, SLOW_ANNOTATION } from './lib/known';
+import { api, installedKernels, withPanel, type Installed } from './lib/nodes-api';
 
 // Стык со старым перенаправлением DNS XKeen (фаза 148, D-33…D-35). Старого переключателя
 // «Перенаправление DNS» в панели нет: прежний адрес конструктора #/constructor ведёт на вкладку
@@ -37,7 +37,7 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async ({ browser }) => {
   await withPanel(browser, async (page) => {
-    if (prep.enabled || prep.groupId || prep.routingTaken || prep.sectionKernel) {
+    if (prep.enabled || prep.family) {
       await cleanupTakeover(page);
     }
   });
@@ -98,7 +98,7 @@ for (const kernel of KERNELS) {
 const ACTIVE_STATES = ['on', 'window', 'waiting'];
 
 /** Что спек сам поменял на стенде ради перехвата (убирается в afterAll). */
-const prep = { enabled: false, groupId: '', routingTaken: false, sectionKernel: '', nodeName: '' };
+const prep = { enabled: false, family: null as DnsFamilyHandle | null };
 
 interface DnsBrief {
   state: string;
@@ -143,12 +143,13 @@ async function enableTakeover(page: Page): Promise<string | null> {
   if (v.blocks.includes('stopped') || v.blocks.includes('conflict')) {
     return `ядро не готово к перехвату: ${v.blocks.join(', ')}`;
   }
-  if (v.blocks.includes('draft')) await resetDraft(page);
 
-  await ensureDnsTarget(page, prep);
+  prep.family = await enterDnsFamily(page);
+  if (prep.family.skipReason !== null) return prep.family.skipReason;
 
   v = await dnsView(page);
-  expect(v.blocks, 'блокировки включения после подготовки').toEqual([]);
+  const reason = assertDnsReadyOrSkip(v);
+  if (reason !== null) return reason;
   const res = await api(page, 'POST', '/api/configlayer/dns/enable', {});
   expect(res.status, `включение перехвата (${String(res.data?.code ?? '')})`).toBe(200);
   prep.enabled = true;
@@ -179,7 +180,10 @@ async function cleanupTakeover(page: Page): Promise<void> {
       .poll(async () => (await dnsView(page)).state, { timeout: T.save * 4, intervals: [2000] })
       .toBe('off');
   }
-  await releaseDnsTarget(page, prep);
+  if (prep.family) {
+    await prep.family.leave(page);
+    prep.family = null;
+  }
   prep.enabled = false;
 }
 
@@ -243,7 +247,6 @@ test(
   },
   async ({ page }) => {
     test.setTimeout(T.save * 12);
-    knownFailure('*', 'dns-legacy-takeover-probe-external-no-working-node');
     const guard = attachConsoleGuard(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await startPage(page);

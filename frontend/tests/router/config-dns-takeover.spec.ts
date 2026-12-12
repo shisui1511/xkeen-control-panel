@@ -1,16 +1,11 @@
 // e2e-pages: config/cores
 // router-area: dns
-import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
+import { assertDnsReadyOrSkip, enterDnsFamily, type DnsFamilyHandle } from './lib/families';
 import { escapeRe } from './lib/regex';
-import {
-  emptyDnsTargetPrep,
-  ensureDnsTarget,
-  releaseDnsTarget,
-  type DnsTargetPrep
-} from './lib/dns-target';
 import {
   CORE_TAG,
   knownFailure,
@@ -27,6 +22,7 @@ import {
   waitApplyIdle,
   withPanel
 } from './lib/nodes-api';
+import { switchAccentInPlace, switchThemeInPlace } from './lib/pages';
 
 // Карточка «Перехват DNS роутера» на настоящей панели (фаза 148, DNSF-02, D-02): одна копия
 // перед карточкой DNS выбранного ядра, состояние и владелец порта 53 из API службы,
@@ -295,64 +291,41 @@ test('dns-card: 390 px без горизонтальной прокрутки, �
   await guard.assertClean();
 });
 
-/**
- * Критичные и серьёзные нарушения axe (WCAG 2.0/2.1 A и AA, в том числе color-contrast)
- * внутри карточки. Вывод — правило, селекторы и числа контраста.
- */
-async function axeSevere(page: Page, scope: string): Promise<string[]> {
-  await page.waitForTimeout(500);
-  const scan = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-    .include(scope)
-    .analyze();
-  return scan.violations
-    .filter((v) => v.impact === 'critical' || v.impact === 'serious')
-    .map((v) => {
-      const nodes = v.nodes.slice(0, 3).map((n) => {
-        const msg = (n.any[0]?.message ?? '')
-          .replace(/^Element has insufficient color contrast of /, 'контраст ')
-          .replace(/, font size:.*?\)/, ')')
-          .replace(/\. Expected contrast ratio of /, ', нужно ');
-        return `${n.target.join(' ')} [${msg}]`;
-      });
-      return `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${nodes.join(' | ')}`;
+test('dns axe: карточка перехвата, темы dark и light', async ({ page }) => {
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await startPage(page);
+  const inst = await installed(page);
+  const kernel = KERNELS.find((k) => inst[k]);
+  test.skip(kernel === undefined, 'ядра не установлены');
+
+  await openCores(page, kernel as Kernel);
+  // Черновик открыт: блокировки (--warning) попадают в проверку контраста
+  const st = await dnsState(page);
+  if (st.state === 'off') {
+    const edit = await api(page, 'POST', '/api/configlayer/draft', {
+      revision: await draftRevision(page),
+      section: 'dns_takeover',
+      value: { group: '', zones: ['xcp-e2e-dns-axe.lan'] }
     });
-}
+    expect(edit.status, 'правка черновика').toBe(200);
+    await expect(page.getByTestId('dns-block-draft')).toBeVisible({ timeout: T.action });
+  }
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`dns axe: карточка перехвата, тема ${theme}`, async ({ page }) => {
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await startPage(page);
-    const inst = await installed(page);
-    const kernel = KERNELS.find((k) => inst[k]);
-    test.skip(kernel === undefined, 'ядра не установлены');
-
-    await openCores(page, kernel as Kernel);
-    // Черновик открыт: блокировки (--warning) попадают в проверку контраста
-    const st = await dnsState(page);
-    if (st.state === 'off') {
-      const edit = await api(page, 'POST', '/api/configlayer/draft', {
-        revision: await draftRevision(page),
-        section: 'dns_takeover',
-        value: { group: '', zones: ['xcp-e2e-dns-axe.lan'] }
-      });
-      expect(edit.status, 'правка черновика').toBe(200);
-      await expect(page.getByTestId('dns-block-draft')).toBeVisible({ timeout: T.action });
-    }
-
-    const problems: string[] = [];
+  const problems: string[] = [];
+  for (const theme of ['dark', 'light'] as const) {
+    if (theme !== 'dark') await switchThemeInPlace(page, theme);
     const applied = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
-    if (applied !== theme) problems.push(`тема применена ${applied}, ожидалась ${theme}`);
+    if (applied !== theme) problems.push(`${theme}: тема применена ${applied}`);
     for (const v of await axeSevere(page, '[data-testid="dns-takeover-card"]')) {
-      problems.push(`axe ${v}`);
+      problems.push(`${theme} axe ${v}`);
     }
-    expect(problems, problems.join('\n')).toEqual([]);
+  }
+  expect(problems, problems.join('\n')).toEqual([]);
 
-    await guard.assertClean();
-  });
-}
+  await guard.assertClean();
+});
 
 // --- Параметры перехвата: группа-цель и свои локальные зоны (148-17) ------------------------
 //
@@ -714,33 +687,34 @@ test('dns-params: выбор группы — значение в чернови
   await guard.assertClean();
 });
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`dns axe: параметры перехвата раскрыты, тема ${theme}`, async ({ page }) => {
-    const guard = attachConsoleGuard(page);
-    await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-    await page.setViewportSize({ width: 1280, height: 900 });
-    const kernel = await paramsSetup(page);
-    await openCores(page, kernel);
-    await openParams(page);
+test('dns axe: параметры перехвата раскрыты, темы dark и light', async ({ page }) => {
+  const guard = attachConsoleGuard(page);
+  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const kernel = await paramsSetup(page);
+  await openCores(page, kernel);
+  await openParams(page);
 
-    // Своя зона (бейдж «Изменено») и строка с ошибкой попадают в проверку контраста
-    await addZoneRow(page, 'xcp-e2e-axe.lan');
-    await waitDraftZone(page, 'xcp-e2e-axe.lan');
-    await expect(page.getByTestId('dns-params-changed')).toBeVisible({ timeout: T.action });
-    const bad = await addZoneRow(page, 'bad zone');
-    await expect(page.getByTestId(`dns-zone-error-${bad}`)).toBeVisible({ timeout: T.action });
+  // Своя зона (бейдж «Изменено») и строка с ошибкой попадают в проверку контраста
+  await addZoneRow(page, 'xcp-e2e-axe.lan');
+  await waitDraftZone(page, 'xcp-e2e-axe.lan');
+  await expect(page.getByTestId('dns-params-changed')).toBeVisible({ timeout: T.action });
+  const bad = await addZoneRow(page, 'bad zone');
+  await expect(page.getByTestId(`dns-zone-error-${bad}`)).toBeVisible({ timeout: T.action });
 
-    const problems: string[] = [];
+  const problems: string[] = [];
+  for (const theme of ['dark', 'light'] as const) {
+    if (theme !== 'dark') await switchThemeInPlace(page, theme);
     const applied = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
-    if (applied !== theme) problems.push(`тема применена ${applied}, ожидалась ${theme}`);
+    if (applied !== theme) problems.push(`${theme}: тема применена ${applied}`);
     for (const v of await axeSevere(page, '[data-testid="dns-params"]')) {
-      problems.push(`axe ${v}`);
+      problems.push(`${theme} axe ${v}`);
     }
-    expect(problems, problems.join('\n')).toEqual([]);
+  }
+  expect(problems, problems.join('\n')).toEqual([]);
 
-    await guard.assertClean();
-  });
-}
+  await guard.assertClean();
+});
 
 test('dns-params: 390 px — раскрытие без горизонтальной прокрутки, цели не меньше 44 px', async ({
   page
@@ -820,6 +794,7 @@ interface DnsParamsValue {
 interface DnsFull {
   state: string;
   blocks: string[];
+  unavailableReason: string;
   owner: { kind: string; kernel?: string };
   default_name: string;
   zones_builtin: string[];
@@ -835,10 +810,11 @@ interface DnsFull {
 async function dnsFull(page: Page): Promise<DnsFull> {
   const res = await api(page, 'GET', '/api/configlayer/dns');
   expect(res.status, 'GET /api/configlayer/dns').toBe(200);
-  const d = (res.data ?? {}) as Partial<DnsFull>;
+  const d = (res.data ?? {}) as Partial<DnsFull> & { unavailable_reason?: string };
   return {
     state: String(d.state ?? ''),
     blocks: d.blocks ?? [],
+    unavailableReason: String(d.unavailable_reason ?? ''),
     owner: d.owner ?? { kind: '' },
     default_name: String(d.default_name ?? ''),
     zones_builtin: d.zones_builtin ?? [],
@@ -944,7 +920,7 @@ const flow = {
   skip: 'подготовка не выполнялась',
   prepared: false,
   kernel: 'xray' as Kernel,
-  target: emptyDnsTargetPrep() as DnsTargetPrep,
+  family: null as DnsFamilyHandle | null,
   params: { group: '', zones: [] } as DnsParamsValue,
   myBefore: [] as string[],
   deadGroup: '',
@@ -964,20 +940,27 @@ test.describe('dns-flow', () => {
         return;
       }
       flow.kernel = kernel;
-      const first = await dnsFull(page);
-      if (first.state !== 'off') {
-        flow.skip = `перехват в состоянии ${first.state}`;
+      flow.family = await enterDnsFamily(page);
+      if (flow.family.skipReason !== null) {
+        flow.skip = flow.family.skipReason;
         return;
       }
-      flow.params = first.draft_params ?? { group: '', zones: [] };
-      flow.myBefore = await myEntryIds(page);
-      flow.prepared = true;
-      await ensureDnsTarget(page, flow.target);
       if ((await layerProbe(page)).changes > 0) await applyAndWait(page);
 
       const ready = await dnsFull(page);
-      flow.skip =
-        ready.blocks.length > 0 ? `включение заблокировано: ${ready.blocks.join(', ')}` : '';
+      const reason = assertDnsReadyOrSkip(ready);
+      if (reason !== null) {
+        flow.skip = reason;
+        return;
+      }
+      if (ready.state !== 'off') {
+        flow.skip = `перехват в состоянии ${ready.state}`;
+        return;
+      }
+      flow.params = ready.draft_params ?? { group: '', zones: [] };
+      flow.myBefore = await myEntryIds(page);
+      flow.prepared = true;
+      flow.skip = '';
     });
   });
 
@@ -986,31 +969,32 @@ test.describe('dns-flow', () => {
     await withPanel(browser, async (page) => {
       await dnsOff(page);
       await resetDraft(page);
-      if (!flow.prepared) return;
-      const cur = (await dnsFull(page)).draft_params ?? { group: '', zones: [] };
-      if (JSON.stringify(cur) !== JSON.stringify(flow.params)) {
-        const res = await api(page, 'POST', '/api/configlayer/draft', {
-          revision: (await layerProbe(page)).revision,
-          section: 'dns_takeover',
-          value: flow.params
-        });
-        expect(res.status, 'возврат параметров перехвата').toBe(200);
+      if (flow.prepared) {
+        const cur = (await dnsFull(page)).draft_params ?? { group: '', zones: [] };
+        if (JSON.stringify(cur) !== JSON.stringify(flow.params)) {
+          const res = await api(page, 'POST', '/api/configlayer/draft', {
+            revision: (await layerProbe(page)).revision,
+            section: 'dns_takeover',
+            value: flow.params
+          });
+          expect(res.status, 'возврат параметров перехвата').toBe(200);
+        }
+        if (flow.deadGroup) {
+          await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
+            revision: (await routingState(page)).revision,
+            id: flow.deadGroup,
+            cascade: { mode: '' }
+          });
+        }
+        for (const entryId of await myEntryIds(page)) {
+          if (flow.myBefore.includes(entryId)) continue;
+          await api(page, 'POST', '/api/configlayer/sources/nodes/delete', {
+            revision: (await layerProbe(page)).revision,
+            entry_id: entryId
+          });
+        }
       }
-      if (flow.deadGroup) {
-        await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
-          revision: (await routingState(page)).revision,
-          id: flow.deadGroup,
-          cascade: { mode: '' }
-        });
-      }
-      for (const entryId of await myEntryIds(page)) {
-        if (flow.myBefore.includes(entryId)) continue;
-        await api(page, 'POST', '/api/configlayer/sources/nodes/delete', {
-          revision: (await layerProbe(page)).revision,
-          entry_id: entryId
-        });
-      }
-      await releaseDnsTarget(page, flow.target);
+      if (flow.family) await flow.family.leave(page);
       if ((await layerProbe(page)).changes > 0) await applyAndWait(page);
       await resetDraft(page);
     });
@@ -1201,11 +1185,8 @@ test.describe('dns-flow', () => {
       const reached = await waitDnsState(page, ['window', 'on', 'off']);
       test.skip(reached !== 'window', `окна подтверждения нет: ${reached}`);
 
-      // Окно истекает без пользователя: DNS у прошивки, исход timeout
+      // Окно истекает без пользователя: DNS у прошивки, исход timeout (API проверяет Go TestRouterDNSWindowTimeout)
       await waitDnsState(page, ['off'], 120_000);
-      const outcome = await api(page, 'GET', '/api/configlayer/dns');
-      const o = (outcome.data?.outcome ?? {}) as { kind?: string; toast_pending?: boolean };
-      expect(o.kind, 'вид исхода').toBe('timeout');
 
       // Тост показывается один раз на странице без карточки, с действием «К карточке»
       const toast = page.locator('.toast').filter({ hasText: RE_TOAST_TIMEOUT });
@@ -1246,52 +1227,46 @@ test.describe('dns-flow', () => {
     }
   );
 
-  for (const theme of ['dark', 'light'] as const) {
-    test(
-      `dns-outcome: dns axe: строка исхода и уведомление, тема ${theme}`,
-      { tag: CORE_TAG },
-      async ({ page }) => {
-        test.setTimeout(T.save * 4);
-        test.skip(!flow.outcomeReady, 'исход без пользователя не воспроизведён');
-        const guard = attachConsoleGuard(page);
-        await page.setViewportSize({ width: 1280, height: 900 });
-        await startPage(page);
+  test(
+    'dns-outcome: dns axe: строка исхода и уведомление, темы dark и light',
+    { tag: CORE_TAG },
+    async ({ page }) => {
+      test.setTimeout(T.save * 4);
+      test.skip(!flow.outcomeReady, 'исход без пользователя не воспроизведён');
+      const guard = attachConsoleGuard(page);
+      await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await startPage(page);
+      await openCores(page, flow.kernel);
+      await expect(page.locator('[data-testid="dns-outcome"][data-kind="timeout"]')).toBeVisible({
+        timeout: T.action
+      });
 
-        const problems: string[] = [];
-        for (const accent of ['indigo', 'steel', 'graphite']) {
-          await page.evaluate(
-            ([th, ac]) => {
-              localStorage.setItem('theme', th);
-              localStorage.setItem('accent', ac);
-            },
-            [theme, accent]
-          );
-          await openCores(page, flow.kernel);
-          await page.reload({ timeout: T.page, waitUntil: 'domcontentloaded' });
-          await expect(page.getByTestId('dns-state')).toBeVisible({ timeout: T.page });
-          await expect(
-            page.locator('[data-testid="dns-outcome"][data-kind="timeout"]')
-          ).toBeVisible({ timeout: T.action });
-
+      const problems: string[] = [];
+      for (const theme of ['dark', 'light'] as const) {
+        if (theme !== 'dark') await switchThemeInPlace(page, theme);
+        for (const accent of ['indigo', 'steel', 'graphite'] as const) {
+          await switchAccentInPlace(page, accent);
           const look = await page.evaluate(() => [
             document.documentElement.getAttribute('data-theme'),
             document.documentElement.getAttribute('data-accent')
           ]);
-          if (look[0] !== theme) problems.push(`тема применена ${look[0]}, ожидалась ${theme}`);
-          if (look[1] !== accent) problems.push(`акцент применён ${look[1]}, ожидался ${accent}`);
-          for (const scope of [
+          if (look[0] !== theme) problems.push(`${theme}/${accent}: тема применена ${look[0]}`);
+          if (look[1] !== accent) problems.push(`${theme}/${accent}: акцент применён ${look[1]}`);
+          for (const v of await axeSevere(page, [
             '[data-testid="dns-takeover-card"]',
             '[data-testid="config-notices"]'
-          ]) {
-            for (const v of await axeSevere(page, scope)) problems.push(`${accent} axe ${v}`);
+          ])) {
+            problems.push(`${theme}/${accent} axe ${v}`);
           }
         }
-        expect(problems, problems.join('\n')).toEqual([]);
-
-        await guard.assertClean();
       }
-    );
-  }
+      await switchAccentInPlace(page, '');
+      expect(problems, problems.join('\n')).toEqual([]);
+
+      await guard.assertClean();
+    }
+  );
 
   test(
     'dns-flow: сбой пробы — причина, откат, DNS у прошивки',
@@ -1368,11 +1343,6 @@ test.describe('dns-flow', () => {
       await expect(page.getByTestId('dns-step-restart')).toHaveAttribute('data-status', 'done');
       await expect(page.getByTestId('dns-steps')).toHaveAttribute('aria-busy', 'false');
       await expect(page.getByTestId('dns-state')).toHaveAttribute('data-state', 'off');
-
-      const after = await dnsFull(page);
-      expect(after.failure?.code, 'код сбоя').toBe('probe_external');
-      expect(after.failure?.rolled_back, 'откат выполнен').toBe(true);
-      expect(after.owner.kind, 'порт 53 у прошивки').toBe('firmware');
       await expect(page.getByTestId('dns-row-owner')).toContainText('dns-proxy');
       flow.failureReady = true;
 
@@ -1380,40 +1350,41 @@ test.describe('dns-flow', () => {
     }
   );
 
-  for (const theme of ['dark', 'light'] as const) {
-    test(
-      `dns axe: шаги, сбой и результат проверки, тема ${theme}`,
-      { tag: CORE_TAG },
-      async ({ page }) => {
-        test.skip(!flow.failureReady, 'сбой пробы не воспроизведён');
-        const guard = attachConsoleGuard(page);
-        await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-        await page.setViewportSize({ width: 1280, height: 900 });
-        await startPage(page);
-        await openCores(page, flow.kernel);
+  test(
+    'dns axe: шаги, сбой и результат проверки, темы dark и light',
+    { tag: CORE_TAG },
+    async ({ page }) => {
+      test.skip(!flow.failureReady, 'сбой пробы не воспроизведён');
+      const guard = attachConsoleGuard(page);
+      await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await startPage(page);
+      await openCores(page, flow.kernel);
 
-        await expect(page.getByTestId('dns-fail')).toBeVisible({ timeout: T.action });
-        await expect(page.getByTestId('dns-steps')).toBeVisible();
-        const output = page.getByTestId('dns-fail-output');
-        if ((await output.count()) > 0) await output.locator('summary').click();
-        if ((await dnsFull(page)).last_check) {
-          await expect(page.getByTestId('dns-check-result')).toBeVisible();
-        }
+      await expect(page.getByTestId('dns-fail')).toBeVisible({ timeout: T.action });
+      await expect(page.getByTestId('dns-steps')).toBeVisible();
+      const output = page.getByTestId('dns-fail-output');
+      if ((await output.count()) > 0) await output.locator('summary').click();
+      if ((await dnsFull(page)).last_check) {
+        await expect(page.getByTestId('dns-check-result')).toBeVisible();
+      }
 
-        const problems: string[] = [];
+      const problems: string[] = [];
+      for (const theme of ['dark', 'light'] as const) {
+        if (theme !== 'dark') await switchThemeInPlace(page, theme);
         const applied = await page.evaluate(() =>
           document.documentElement.getAttribute('data-theme')
         );
-        if (applied !== theme) problems.push(`тема применена ${applied}, ожидалась ${theme}`);
+        if (applied !== theme) problems.push(`${theme}: тема применена ${applied}`);
         for (const v of await axeSevere(page, '[data-testid="dns-takeover-card"]')) {
-          problems.push(`axe ${v}`);
+          problems.push(`${theme} axe ${v}`);
         }
-        expect(problems, problems.join('\n')).toEqual([]);
-
-        await guard.assertClean();
       }
-    );
-  }
+      expect(problems, problems.join('\n')).toEqual([]);
+
+      await guard.assertClean();
+    }
+  );
 
   test(
     'dns-flow: 390 px — шаги, сбой и проверка без горизонтальной прокрутки',

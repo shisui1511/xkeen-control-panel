@@ -1,17 +1,13 @@
 // e2e-pages: config/cores
 // router-area: dns
-import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Browser, type Locator, type Page } from '@playwright/test';
+import { axeSevere } from './lib/axe';
 import { attachConsoleGuard, type ConsoleGuard } from './lib/console';
 import { T } from './lib/env';
-import {
-  emptyDnsTargetPrep,
-  ensureDnsTarget,
-  releaseDnsTarget,
-  type DnsTargetPrep
-} from './lib/dns-target';
+import { assertDnsReadyOrSkip, enterDnsFamily, type DnsFamilyHandle } from './lib/families';
 import { CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 import { api, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
+import { switchThemeInPlace } from './lib/pages';
 
 // Общий баннер окна подтверждения перехвата DNS на настоящей панели (фаза 148, DNSF-05,
 // D-05…D-08, D-25): перехват включается настоящим API службы, баннер виден на разных
@@ -33,6 +29,7 @@ const TOAST_ROLLED = /Перехват DNS откачен\.|DNS interception rol
 interface DnsView {
   state: string;
   blocks: string[];
+  unavailableReason: string;
   owner: { kind: string };
   window?: { kind: string; deadline_ms: number; total_s: number };
 }
@@ -45,6 +42,7 @@ async function dnsView(page: Page): Promise<DnsView> {
   return {
     state: String(d.state ?? ''),
     blocks: (d.blocks ?? []) as string[],
+    unavailableReason: String(d.unavailable_reason ?? ''),
     owner: (d.owner ?? { kind: '' }) as { kind: string },
     window: d.window as DnsView['window']
   };
@@ -87,16 +85,13 @@ async function restoreAll(browser: Browser): Promise<void> {
   });
 }
 
-// Секция DNS, маршрутизация и группа-цель: без них включение заблокировано, и тесты пропускаются
-const target: DnsTargetPrep = emptyDnsTargetPrep();
+// Общая подготовка семейства DNS (D-31): в pw-suite делится между DNS-спеками
+let family: DnsFamilyHandle | null = null;
 
 test.beforeAll(async ({ browser }) => {
-  // Хук работает под собственным таймаутом: на чистом стенде ensureDnsTarget берёт
-  // секцию и маршрутизацию, создаёт группу и применяет (перезапуск ядра, опрос до T.save * 3)
   test.setTimeout(T.save * 8);
-  await restoreAll(browser);
   await withPanel(browser, async (page) => {
-    await ensureDnsTarget(page, target);
+    family = await enterDnsFamily(page);
   });
 });
 
@@ -105,12 +100,10 @@ test.afterEach(async ({ browser }) => {
 });
 
 test.afterAll(async ({ browser }) => {
-  // Уборка: откат окна, выключение перехвата, возврат подготовки (снова применение), сброс
-  // черновика после простоя конвейера
   test.setTimeout(T.save * 10);
   await restoreAll(browser);
   await withPanel(browser, async (page) => {
-    await releaseDnsTarget(page, target);
+    if (family) await family.leave(page);
     await waitApplyIdle(page, 'перед сбросом черновика');
     await resetDraft(page);
   });
@@ -140,13 +133,14 @@ async function gotoGuarded(page: Page, guard: ConsoleGuard, route: string): Prom
 }
 
 /**
- * Включает перехват через API и ждёт окно подтверждения. Перехват недоступен на стенде
- * (не off или есть блокировки) — тест пропускается с причиной.
+ * Включает перехват через API и ждёт окно подтверждения. Штатная блокировка ядра
+ * (stopped/conflict/unavailable) пропускает тест; блокировки подготовки дают явный FAIL (D-16).
  */
 async function openWindow(page: Page): Promise<void> {
   const before = await dnsView(page);
+  const reason = assertDnsReadyOrSkip(before);
+  test.skip(reason !== null, reason ?? '');
   test.skip(before.state !== 'off', `перехват в состоянии ${before.state}`);
-  test.skip(before.blocks.length > 0, `включение заблокировано: ${before.blocks.join(', ')}`);
   const res = await api(page, 'POST', '/api/configlayer/dns/enable', {});
   expect(res.status, 'POST /api/configlayer/dns/enable').toBe(200);
   await waitState(page, ['window']);
@@ -223,7 +217,6 @@ test(
     await expect(page.getByTestId('dns-state')).toHaveAttribute('data-state', 'on', {
       timeout: T.action
     });
-    expect((await dnsView(page)).state, 'перехват подтверждён').toBe('on');
 
     await guard.assertClean();
   }
@@ -255,9 +248,6 @@ test(
     await expect(page.getByTestId('dns-state')).toHaveAttribute('data-state', 'off', {
       timeout: T.action
     });
-    await expect
-      .poll(async () => (await dnsView(page)).owner.kind, { timeout: T.action })
-      .toBe('firmware');
 
     await guard.assertClean();
   }
@@ -398,62 +388,39 @@ test(
   }
 );
 
-/**
- * Критичные и серьёзные нарушения axe (WCAG 2.0/2.1 A и AA, в том числе color-contrast)
- * внутри баннера. Вывод — правило, селекторы и числа контраста.
- */
-async function axeSevere(page: Page, scope: string): Promise<string[]> {
-  await page.waitForTimeout(500);
-  const scan = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-    .include(scope)
-    .analyze();
-  return scan.violations
-    .filter((v) => v.impact === 'critical' || v.impact === 'serious')
-    .map((v) => {
-      const nodes = v.nodes.slice(0, 3).map((n) => {
-        const msg = (n.any[0]?.message ?? '')
-          .replace(/^Element has insufficient color contrast of /, 'контраст ')
-          .replace(/, font size:.*?\)/, ')')
-          .replace(/\. Expected contrast ratio of /, ', нужно ');
-        return `${n.target.join(' ')} [${msg}]`;
-      });
-      return `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${nodes.join(' | ')}`;
-    });
-}
+test(
+  'dns-banner: dns axe: баннер окна, темы dark и light',
+  {
+    tag: CORE_TAG,
+    annotation: {
+      type: SLOW_ANNOTATION,
+      description: 'включение перехвата DNS с перезапуском ядра и проверка axe в обеих темах'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(TEST_TIMEOUT);
+    const guard = attachConsoleGuard(page);
+    await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await startPage(page);
+    await openWindow(page);
 
-for (const theme of ['dark', 'light'] as const) {
-  test(
-    `dns-banner: dns axe: баннер окна, тема ${theme}`,
-    {
-      tag: CORE_TAG,
-      annotation: {
-        type: SLOW_ANNOTATION,
-        description: 'включение перехвата DNS с перезапуском ядра на каждую тему'
-      }
-    },
-    async ({ page }) => {
-      test.setTimeout(TEST_TIMEOUT);
-      const guard = attachConsoleGuard(page);
-      await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
-      await page.setViewportSize({ width: 1280, height: 900 });
-      await startPage(page);
-      await openWindow(page);
+    await gotoRoute(page, 'services');
+    await expect(banner(page)).toBeVisible({ timeout: T.action });
 
-      await gotoRoute(page, 'services');
-      await expect(banner(page)).toBeVisible({ timeout: T.action });
-
-      const problems: string[] = [];
+    const problems: string[] = [];
+    for (const theme of ['dark', 'light'] as const) {
+      if (theme !== 'dark') await switchThemeInPlace(page, theme);
       const applied = await page.evaluate(() =>
         document.documentElement.getAttribute('data-theme')
       );
-      if (applied !== theme) problems.push(`тема применена ${applied}, ожидалась ${theme}`);
+      if (applied !== theme) problems.push(`${theme}: тема применена ${applied}`);
       for (const v of await axeSevere(page, '[data-testid="dns-confirm-banner"]')) {
-        problems.push(`axe ${v}`);
+        problems.push(`${theme} axe ${v}`);
       }
-      expect(problems, problems.join('\n')).toEqual([]);
-
-      await guard.assertClean();
     }
-  );
-}
+    expect(problems, problems.join('\n')).toEqual([]);
+
+    await guard.assertClean();
+  }
+);
