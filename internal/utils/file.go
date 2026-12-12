@@ -1,11 +1,8 @@
 package utils
 
 import (
-	"errors"
-	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -25,28 +22,6 @@ var (
 // журналируется — только два атомарных сложения.
 func SyncStats() (int64, time.Duration) {
 	return syncCount.Load(), time.Duration(syncNanos.Load())
-}
-
-// validatePathAllowed checks that path is within one of the allowed roots.
-// This is the canonical sanitization pattern recognized by static analysis tools (CWE-22).
-func validatePathAllowed(path string, allowedRoots []string) (string, error) {
-	clean := filepath.Clean(path)
-	abs, err := filepath.Abs(clean)
-	if err != nil {
-		return "", errors.New("invalid path")
-	}
-	for _, root := range allowedRoots {
-		cleanRoot := filepath.Clean(root)
-		absRoot, err := filepath.Abs(cleanRoot)
-		if err != nil {
-			continue
-		}
-		rel, err := filepath.Rel(absRoot, abs)
-		if err == nil && !strings.HasPrefix(rel, "..") && rel != ".." {
-			return filepath.Join(absRoot, rel), nil
-		}
-	}
-	return "", errors.New("path not within allowed roots")
 }
 
 // resolveSymlinkTarget возвращает путь, по которому должна произойти запись.
@@ -160,43 +135,4 @@ func AtomicReplaceFile(path string, data []byte) error {
 		perm = st.Mode().Perm()
 	}
 	return AtomicWriteFile(path, data, perm)
-}
-
-// AtomicWriteFileSafe is like AtomicWriteFile but validates path against allowedRoots first.
-// Use this variant when the path originates from user input (CWE-22).
-func AtomicWriteFileSafe(path string, data []byte, perm os.FileMode, allowedRoots []string) error {
-	validPath, err := validatePathAllowed(path, allowedRoots)
-	if err != nil {
-		return err
-	}
-	return AtomicWriteFile(validPath, data, perm)
-}
-
-// CopyFile copies a file from src to dst.
-// Callers are responsible for validating paths via PathValidator before calling this function.
-func CopyFile(src, dst string) error {
-	// Sanitize paths to prevent directory traversal (CWE-22).
-	src = filepath.Clean(src)
-	dst = filepath.Clean(dst)
-	source, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-
-	// Ensure destination directory exists
-	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
-		return err
-	}
-
-	destination, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer destination.Close()
-
-	if _, err = io.Copy(destination, source); err != nil {
-		return err
-	}
-	return destination.Close()
 }

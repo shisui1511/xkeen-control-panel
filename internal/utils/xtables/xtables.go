@@ -37,14 +37,6 @@ const (
 	probeTimeout = 5 * time.Second
 )
 
-// WaitArgs probes and returns the xtables lock-waiting argument slice supported
-// by the host's iptables binary. Successful results are cached for the lifetime
-// of the process. Failures (e.g. lock contention or missing binary) are not cached
-// and return an empty slice for the current call only.
-func WaitArgs(ctx context.Context) []string {
-	return WaitArgsFor(ctx, "iptables")
-}
-
 // WaitArgsFor probes and returns the xtables lock-waiting argument slice supported
 // by the specified binary (e.g. "iptables", "ip6tables"). Successful results are
 // cached per binary for the lifetime of the process.
