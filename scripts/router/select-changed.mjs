@@ -717,6 +717,88 @@ function routerPackages() {
   return [...found].sort();
 }
 
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
+/** Разбор исторической areas.json (только объект областей); null при ошибке или отсутствии. */
+function parseHistoricalAreas(text) {
+  if (!text) return null;
+  try {
+    const raw = JSON.parse(text);
+    const map = raw?.areas || raw;
+    return map && typeof map === 'object' ? map : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Историческая карта областей в ревизии ref с кэшированием по ref (D-17b). */
+function loadAreasAt(ref, cache) {
+  if (!ref) return null;
+  if (cache.has(ref)) return cache.get(ref);
+  const parsed = parseHistoricalAreas(gitShow(ref, AREAS_FILE));
+  cache.set(ref, parsed);
+  return parsed;
+}
+
+/** Последний SHA коммита, затрагивавшего file (для удалённых файлов, D-17b); null при сбое. */
+function lastCommitOf(file) {
+  if (!SAFE_PATH.test(file)) return null;
+  try {
+    const sha = git(['log', '-n', '1', '--format=%H', '--', file]).trim();
+    return FULL_SHA.test(sha) ? sha : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Области из исторической карты, чьи paths совпадают с file и которые есть в текущей areaMap. */
+function matchHistoricalAreas(histMap, file, areaMap) {
+  if (!histMap) return [];
+  const hits = [];
+  for (const [name, area] of Object.entries(histMap)) {
+    if (!Object.hasOwn(areaMap, name)) continue;
+    if (Array.isArray(area?.paths) && area.paths.some((g) => matchGlob(g, file))) {
+      hits.push(name);
+    }
+  }
+  return hits;
+}
+
+/**
+ * Исторические области для удалённого Go-файла при ретроспективном --head (D-17b).
+ * Каскад: ctx.to → ctx.from → `${lastCommitOf(file)}^` (3-й шаг нужен для PR до появления areas.json).
+ */
+function historicalAreasOf(file, refCtx, areaMap, cache) {
+  const tryRef = (ref) => {
+    const hits = matchHistoricalAreas(loadAreasAt(ref, cache), file, areaMap);
+    return hits.length > 0 ? { ref, hits } : null;
+  };
+  for (const ref of [refCtx.to, refCtx.from]) {
+    const found = tryRef(ref);
+    if (found) return found;
+  }
+  const lastSha = lastCommitOf(file);
+  return lastSha ? tryRef(`${lastSha}^`) : null;
+}
+
+/**
+ * Поиск именованного Go-теста из карты областей (D-17b).
+ * При --head отсутствующий в ревизии тест пропускается с причиной; в живом гейте (to === null)
+ * сохраняется строгий escalate.
+ */
+function resolveGoNamedTest(label, rawName, goRows, refCtx, replaced, reasons, escalate) {
+  const name = rawName.startsWith('go:') ? rawName.slice(3) : rawName;
+  const hit = goRows.filter((r) => r.test === name);
+  if (hit.length > 0) return hit;
+  if (refCtx.to !== null) {
+    const suffix = replaced.has(name) ? ` (${replaced.get(name)} изменён в диффе)` : '';
+    reasons.push(`${label}: go:${name} отсутствует в ревизии head${suffix} — пропущен`);
+    return [];
+  }
+  escalate(`${label}: тест go:${name} не найден`);
+  return [];
+}
+
 /** Ближайший каталог с .go-файлами для изменённого файла (в том числе удалённого). */
 function goDirOf(file) {
   let dir = path.posix.dirname(file);
@@ -742,15 +824,16 @@ function goDirOf(file) {
  */
 
 // Вызовы, допустимые в инициализаторе переменной пакета без отката на пакет целиком. Пополнять
-// только функциями стандартной библиотеки без побочных эффектов, кроме возврата значения или
-// паники: инициализатор с иным вызовом может менять общее состояние до запуска тестов.
+// только чистыми функциями без побочных эффектов, кроме возврата значения или паники:
+// инициализатор с иным вызовом может менять общее состояние до запуска тестов.
 const PURE_INIT_CALLS = [
   /^regexp\.MustCompile(?:POSIX)?$/,
   /^errors\.New$/,
   /^fmt\.(?:Errorf|Sprintf)$/,
   /^strings\.[A-Za-z_]\w*$/,
   /^time\.Duration$/,
-  /^(?:len|make|new|append)$/
+  /^(?:len|make|new|append)$/,
+  /^routertest\.(?:Known|Quarantine)$/
 ];
 // Имена методов стандартных интерфейсов (D-33): добавленный метод с таким именем помечает тип
 // получателя изменённым, как правка существующего метода, — его вызывает не код тестов, а
@@ -1212,11 +1295,13 @@ function depsOf(pkgDir) {
   return out;
 }
 
+const NON_SELECTABLE_SPECS = new Set(['core-switch.spec.ts', 'zz-family-cleanup.spec.ts']);
+
 function listRouterSpecs() {
   const dir = path.join(ROOT, SPEC_DIR);
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
-    .filter((f) => /^[\w.-]+\.spec\.ts$/.test(f) && f !== 'core-switch.spec.ts')
+    .filter((f) => /^[\w.-]+\.spec\.ts$/.test(f) && !NON_SELECTABLE_SPECS.has(f))
     .sort()
     .map((f) => `tests/router/${f}`);
 }
@@ -1840,8 +1925,7 @@ async function select(changed) {
     for (const r of facts) if (r.kind === 'pw' && r.area === name && specOfRow(r)) specs.add(specOfRow(r));
     for (const t of a.tests || []) {
       if (t.startsWith('go:')) {
-        const hit = goRows.filter((r) => r.test === t.slice(3));
-        if (hit.length === 0) escalate(`область ${name}: тест ${t} из поля tests не найден`);
+        const hit = resolveGoNamedTest(`область ${name}`, t, goRows, ctx, replacedTests, reasons, escalate);
         for (const r of hit) { addGo(r.pkg, r.test, direct, fullOk); go++; }
       } else {
         specs.add(t);
@@ -1865,16 +1949,7 @@ async function select(changed) {
     const specs = new Set();
     for (const t of areaMap[name].subareas[sub].tests) {
       if (t.startsWith('go:')) {
-        const hit = goRows.filter((r) => r.test === t.slice(3));
-        if (hit.length === 0 && replacedTests.has(t.slice(3))) {
-          // Повтор слитого PR (--head): файл теста изменён в диффе, его тесты выбраны по правке
-          // файла из ревизии head, а этого имени в head нет — запускать нечего
-          reasons.push(
-            `подобласть ${name}/${sub}: ${t} нет в ревизии head (${replacedTests.get(t.slice(3))} изменён в диффе) — пропущен`
-          );
-          continue;
-        }
-        if (hit.length === 0) escalate(`подобласть ${name}/${sub}: тест ${t} из поля tests не найден`);
+        const hit = resolveGoNamedTest(`подобласть ${name}/${sub}`, t, goRows, ctx, replacedTests, reasons, escalate);
         for (const r of hit) { addGo(r.pkg, r.test, true, true); go++; }
       } else {
         specs.add(t);
@@ -1892,8 +1967,7 @@ async function select(changed) {
   const addCanaries = (why) => {
     for (const [name, a] of Object.entries(areaMap)) {
       if (a.canary.go) {
-        const hit = goRows.filter((r) => r.test === a.canary.go);
-        if (hit.length === 0) escalate(`канарейка ${a.canary.go} области ${name} не найдена`);
+        const hit = resolveGoNamedTest(`канарейка области ${name}`, a.canary.go, goRows, ctx, replacedTests, reasons, escalate);
         for (const r of hit) if (!res.goSel.has(`${r.pkg}:${r.test}`)) addGo(r.pkg, r.test, false);
       }
       if (a.canary.spec && specSelectable(a.canary.spec)) {
@@ -1924,6 +1998,8 @@ async function select(changed) {
   const wholeAreas = new Set();
   // Затронутые подобласти: '<родитель>/<подобласть>'
   const subHits = new Set();
+  // Кэш исторической areas.json по ref для удалённых Go-файлов при --head (D-17b)
+  const histAreasCache = new Map();
   /**
    * Файл продукта в областях hit: подобласть, если её глоб находит файл, иначе область целиком
    * (файл родителя вне подобластей — до заполнения раздела, страж требует покрытия).
@@ -2217,6 +2293,9 @@ async function select(changed) {
     if (/^frontend\/tests\/router\/[\w.-]+\.spec\.ts$/.test(file)) {
       if (file.endsWith('/core-switch.spec.ts')) {
         reasons.push(`${file}: спек матрицы ядер, запускается в каждой ветви`);
+      } else if (file.endsWith('/zz-family-cleanup.spec.ts')) {
+        res.harness = true;
+        reasons.push(`${file}: служебный спек уборки семейств (pw-cleanup) — обвязка`);
       } else if (headText(file) !== null) {
         touchedSpecs.add(`tests/router/${path.posix.basename(file)}`);
         reasons.push(`${file}: изменён сам спек`);
@@ -2261,6 +2340,16 @@ async function select(changed) {
         // Найденная привязка (область или подобласть) — без отката на пакет и go list
         markProduct(file, hit, true);
         continue;
+      }
+      if (ctx.to !== null && !rtGo && !existsSync(path.join(ROOT, file))) {
+        const hist = historicalAreasOf(file, ctx, areaMap, histAreasCache);
+        if (hist && hist.hits.length > 0) {
+          reasons.push(
+            `${file}: историческая область из areas.json (${hist.ref}) для удалённого файла — ${hist.hits.join(', ')}`
+          );
+          markProduct(file, hist.hits, true);
+          continue;
+        }
       }
       if (rtGo) {
         // Разбор по объявлениям — после разделов областей и изменённых тестов (D-32)
