@@ -608,10 +608,6 @@
     font-family: var(--font-family-mono);
   }
 
-  .updated-time {
-    color: var(--fg-secondary);
-  }
-
   .provider-actions {
     display: flex;
     flex-wrap: wrap;

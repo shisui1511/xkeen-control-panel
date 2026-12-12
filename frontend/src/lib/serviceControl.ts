@@ -7,7 +7,14 @@
  */
 import { get } from 'svelte/store';
 import { apiFetch, apiFetchJSON } from './api';
-import { activateRestartGrace, clearRestartGrace } from './serviceGrace';
+import {
+  activateRestartGrace,
+  beginSwitchAwayFromMihomo,
+  clearRestartGrace,
+  endSwitchAwayFromMihomo,
+  restoreRestartGrace,
+  snapshotRestartGrace
+} from './serviceGrace';
 import { kernelGateMessage, readKernelGateMeta } from './kernelGateError';
 import { KERNEL_NAMES, kernelLabel, type KernelName } from './kernelState';
 import {
@@ -63,7 +70,7 @@ const SWITCH_OUTCOMES: ReadonlySet<string> = new Set([
  * Окно перезапуска на время переключения: не меньше дедлайна опроса бэкенда (15 с)
  * плюс запас, иначе баннер конфликта и ApiOffline вспыхнут посреди легального переключения.
  * После исхода `switched` оно снимается (см. API_WARMUP_GRACE_MS), иначе конфликт,
- * возникший сразу после переключения, был бы скрыт до 20 с.
+ * возникший сразу после переключения, был бы скрыт до 45 с.
  */
 const SWITCH_GRACE_MS = 45000;
 
@@ -195,11 +202,24 @@ export async function serviceAction(action: 'start' | 'stop' | 'restart'): Promi
  * Переключает XKeen на ядро и запускает его. Единственный клиент switch_kernel:
  * тип исхода приходит от сервера (D-04), текстовый ответ не поддерживается.
  * При исходе не `switched` и при ошибке окно перезапуска снимается, чтобы баннер
- * конфликта (old_still_running) появился сразу; исключение — 409 kernel_op_in_progress
- * (окно чужой операции). После `switched` окно снимается; для Mihomo вместо него
- * открывается короткое окно прогрева API.
+ * конфликта (old_still_running) появился сразу; исключение — 409 kernel_op_in_progress,
+ * при котором восстанавливаются прежнее окно чужой операции и `mihomoApiState`.
+ * После `switched` окно снимается; для Mihomo вместо него открывается короткое окно
+ * прогрева API.
  */
 export async function switchKernel(kernel: KernelName): Promise<SwitchResult> {
+  const prevGrace = snapshotRestartGrace();
+  const prevApiState = get(mihomoApiState);
+  let switchAwayActive = false;
+  const releaseSwitchAway = () => {
+    if (!switchAwayActive) return;
+    switchAwayActive = false;
+    endSwitchAwayFromMihomo();
+  };
+  if (kernel !== 'mihomo') {
+    beginSwitchAwayFromMihomo();
+    switchAwayActive = true;
+  }
   activateRestartGrace(SWITCH_GRACE_MS);
   // Уходим с Mihomo: закрываем гейт потока трафика сразу до остановки процесса,
   // чтобы при переключении дольше окна перезапуска не получать 409 по /api/traffic/ws.
@@ -215,11 +235,16 @@ export async function switchKernel(kernel: KernelName): Promise<SwitchResult> {
     // а при ином исходе (old_still_running / new_not_started) перечитываем фактический статус.
     if (outcome === 'switched' && kernel !== 'mihomo') {
       mihomoApiState.set('down');
+      clearRestartGrace();
+      releaseSwitchAway();
     } else if (outcome !== 'switched') {
+      releaseSwitchAway();
+      clearRestartGrace();
       void fetchCapabilities();
+    } else {
+      clearRestartGrace();
+      activateRestartGrace(API_WARMUP_GRACE_MS);
     }
-    clearRestartGrace();
-    if (outcome === 'switched' && kernel === 'mihomo') activateRestartGrace(API_WARMUP_GRACE_MS);
     return {
       outcome: outcome as SwitchOutcome,
       old: typeof data.old === 'string' ? data.old : 'none',
@@ -230,11 +255,20 @@ export async function switchKernel(kernel: KernelName): Promise<SwitchResult> {
       check: typeof data.check === 'string' ? data.check : ''
     };
   } catch (e) {
-    if (!isOpInProgress(e)) {
+    releaseSwitchAway();
+    if (isOpInProgress(e)) {
+      restoreRestartGrace(prevGrace);
+      if (kernel !== 'mihomo') {
+        mihomoApiState.set(prevApiState);
+        void fetchCapabilities();
+      }
+    } else {
       clearRestartGrace();
       if (kernel !== 'mihomo') void fetchCapabilities();
     }
     throw e;
+  } finally {
+    releaseSwitchAway();
   }
 }
 

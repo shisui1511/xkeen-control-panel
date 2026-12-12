@@ -1103,7 +1103,7 @@
     onclick={() => (selectedConnectionId = conn.id)}
     onkeydown={(e) => {
       if (e.key === 'Enter' || e.key === ' ') {
-        if ((e.target as HTMLElement)?.tagName !== 'BUTTON') {
+        if (!(e.target as HTMLElement)?.closest('button')) {
           e.preventDefault();
           selectedConnectionId = conn.id;
         }
