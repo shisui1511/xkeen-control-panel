@@ -244,10 +244,6 @@ export function startSpeed(request: SpeedLaunch) {
   return post<SpeedStart>(`${PATH}/start`, body);
 }
 
-export function startDirect(confirmed?: true) {
-  return startSpeed({ scope: 'direct', confirmed });
-}
-
 export function cancelSpeedtest(batch_id: string) {
   return post<{ batch_id: string; batch: SpeedBatch }>(`${PATH}/cancel`, { batch_id });
 }
