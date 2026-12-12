@@ -602,7 +602,7 @@ func (s *LimitsService) Save(l TrafficLimit) (TrafficLimit, error) {
 	if err := s.writeLocked(utils.AtomicWriteFile); err != nil {
 		s.limits = prev
 		s.mu.Unlock()
-		log.Printf("limits: запись лимита %s не удалась", l.ID)
+		log.Printf("limits: запись лимита %s не удалась", utils.SanitizeLogInput(l.ID))
 		return TrafficLimit{}, err
 	}
 	s.mu.Unlock()
@@ -626,7 +626,7 @@ func (s *LimitsService) mutate(id string, fn func(i int)) error {
 	if err := s.writeLocked(utils.AtomicWriteFile); err != nil {
 		s.limits = prev
 		s.mu.Unlock()
-		log.Printf("limits: запись лимита %s не удалась", id)
+		log.Printf("limits: запись лимита %s не удалась", utils.SanitizeLogInput(id))
 		return err
 	}
 	s.mu.Unlock()
@@ -941,7 +941,7 @@ func (s *LimitsService) addAlertLocked(l *TrafficLimit, kind string, now time.Ti
 		Percent:    pct,
 		Timestamp:  now.Unix(),
 	})
-	log.Printf("limits: лимит %s: %s, %d из %d байт", l.ID, kind, l.UsedBytes, l.LimitBytes)
+	log.Printf("limits: лимит %s: %s, %d из %d байт", utils.SanitizeLogInput(l.ID), utils.SanitizeLogInput(kind), l.UsedBytes, l.LimitBytes)
 }
 
 // checkResets обнуляет счётчики лимитов, чей период сменился (неделя — с понедельника).
