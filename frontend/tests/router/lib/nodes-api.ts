@@ -143,3 +143,27 @@ export async function waitApplyIdle(page: Page, what: string): Promise<void> {
     )
     .toBe('idle');
 }
+
+/** Ждёт готовности единственного активного ядра без конфликта по /api/capabilities. */
+export async function waitKernelReady(
+  page: Page,
+  what = 'готовность активного ядра'
+): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const res = await api(page, 'GET', '/api/capabilities');
+        if (res.status !== 200) return `GET /api/capabilities ${res.status}`;
+        if (res.data?.kernel_conflict === true) return 'конфликт ядер';
+        const active = String(res.data?.active_kernel ?? '');
+        const running = Array.isArray(res.data?.running_kernels)
+          ? (res.data.running_kernels as string[])
+          : [];
+        const live = running.filter((k) => k === 'xray' || k === 'mihomo');
+        if (live.length === 1 && (active === 'xray' || active === 'mihomo')) return 'ready';
+        return `активное ядро=${active || 'none'}, запущено=[${live.join(',')}]`;
+      },
+      { message: `готовность ядра: ${what}`, timeout: T.save * 2, intervals: [1000] }
+    )
+    .toBe('ready');
+}
