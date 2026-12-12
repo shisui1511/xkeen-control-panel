@@ -441,7 +441,7 @@ func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, l
 				return speedXrayEmit{}
 			}
 		}
-		gen := hashParts("preserved", cand.GroupID, cand.Ref, cand.Fingerprint, cand.Selection, cand.Canonical, strconv.Itoa(port), user)
+		gen := hashParts("preserved", cand.GroupID, cand.Ref, cand.Fingerprint, cand.Selection, strconv.Itoa(port), user)
 		return speedXrayEmit{
 			Generation: gen, InboundTag: speedXrayInboundTag, OutboundTag: speedXrayOutboundTag,
 			Port: port, User: user, Pass: pass, Outbound: cand.Outbound,
@@ -461,7 +461,7 @@ func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, l
 		if !ok {
 			return speedXrayEmit{}
 		}
-		gen := hashParts("preserved", cand.GroupID, cand.Ref, cand.Fingerprint, cand.Selection, cand.Canonical, strconv.Itoa(port), user)
+		gen := hashParts("preserved", cand.GroupID, cand.Ref, cand.Fingerprint, cand.Selection, strconv.Itoa(port), user)
 		return speedXrayEmit{
 			Generation: gen, InboundTag: speedXrayInboundTag, OutboundTag: speedXrayOutboundTag,
 			Port: port, User: user, Pass: pass, Outbound: cand.Outbound,
@@ -487,7 +487,7 @@ func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, l
 			}
 		}
 	}
-	generation := hashParts(cand.GroupID, cand.Ref, cand.Fingerprint, cand.Selection, cand.Canonical, strconv.Itoa(port), user)
+	generation := hashParts(cand.GroupID, cand.Ref, cand.Fingerprint, cand.Selection, strconv.Itoa(port), user)
 	st := speedXrayState{
 		Owner: owner, Generation: generation, GroupID: cand.GroupID, Ref: cand.Ref,
 		Fingerprint: cand.Fingerprint, Selection: cand.Selection,
