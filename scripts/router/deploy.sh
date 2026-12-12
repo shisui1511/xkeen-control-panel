@@ -5,6 +5,8 @@
 #   scripts/router/deploy.sh --target <id|all>     только эту цель
 #   scripts/router/deploy.sh --release [<тег>]     артефакт GitHub Release вместо сборки
 #                                                  (по умолчанию тег на HEAD), с проверкой sha256
+#   scripts/router/deploy.sh --cover               сборка ветки с инструментацией покрытия Go
+#                                                  (цель router-<арх>-cover; несовместимо с --release)
 #   scripts/router/deploy.sh --no-frontend         не пересобирать frontend/dist
 #
 # Цели ставятся параллельно, у каждой своя строка итога. Код выхода: 0 — все цели
@@ -18,8 +20,8 @@
 # Бинарник заливается во временный файл и подменяется через mv после остановки
 # процесса — без «Text file busy».
 #
-# Шаг установки (общий для сборки ветки и --release) до запуска панели снимает из
-# /opt/etc/xcp/xcp.env блок сокращённых сроков xcp-rt (lib.sh), оставшийся после
+# Шаг установки (общий для сборки ветки, --cover и --release) до запуска панели снимает из
+# /opt/etc/xcp/xcp.env блоки xcp-rt и xcp-rt-cov (lib.sh) и каталог покрытия, оставшиеся после
 # прерванного прогона: строки пользователя в файле не трогаются (D-23).
 #
 # Статус: одиночная установка релиза (--release без родительского run.sh) на цели mipsle
@@ -41,14 +43,16 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 
 BIN_PATH=/opt/sbin/xcp
 INIT_SCRIPT=/opt/etc/init.d/S99xcp
-# Снятие блока сокращённых сроков xcp-rt, оставшегося после прерванного прогона (D-23): текст
-# сценария даёт lib.sh (маркеры живут в одном месте), перезапуска нет — панель запускает установка.
+# Снятие блоков xcp-rt и xcp-rt-cov, оставшихся после прерванного прогона (D-23): текст
+# сценариев даёт lib.sh (маркеры живут в одном месте), перезапуска нет — панель запускает установка.
 RTENV_CLEAR=$(rt_rtenv_script clear --no-restart)
+RTCOV_CLEAR=$(rt_covenv_script clear --no-restart)
 
 TARGET=all
 FRONTEND=1
 RELEASE=0
 RELEASE_TAG=""
+COVER=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --target)
@@ -63,6 +67,10 @@ while [ $# -gt 0 ]; do
       FRONTEND=0
       shift
       ;;
+    --cover)
+      COVER=1
+      shift
+      ;;
     --release)
       RELEASE=1
       shift
@@ -75,7 +83,7 @@ while [ $# -gt 0 ]; do
       esac
       ;;
     -h | --help)
-      sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -85,7 +93,13 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-cd "$(rt_repo_root)"
+if [ "$COVER" = 1 ] && [ "$RELEASE" = 1 ]; then
+  echo "deploy: --cover несовместим с --release" >&2
+  exit 2
+fi
+
+ROOT=$(rt_repo_root)
+cd "$ROOT"
 
 if [ "$TARGET" != all ]; then
   ROUTERS=$TARGET
@@ -160,25 +174,46 @@ else
   # Тег vX.Y.Z-beta.N на HEAD без правок version.sh отдаёт сам; явная XCP_VERSION (проход
   # план-сессии под номером вышедшего релиза) важнее тега.
   VERSION=$(sh scripts/version.sh)
-  echo "deploy: сборка ветки $VERSION"
+  if [ "$COVER" = 1 ]; then
+    echo "deploy: сборка ветки $VERSION (--cover)"
+  else
+    echo "deploy: сборка ветки $VERSION"
+  fi
   if [ "$FRONTEND" = 1 ]; then
     [ -d frontend/node_modules ] || rt_stage all frontend-ci npm --prefix frontend ci
     rt_stage all frontend-build npm --prefix frontend run build
   fi
   for a in $ARCHES; do
-    # Старые теги собираются целью keenetic-<арх>, новые — router-<арх>.
-    mk="router-$a"
-    grep -q "^$mk:" Makefile || mk="keenetic-$a"
-    rt_stage all "build-$a" make "$mk" VERSION="$VERSION"
-    [ -f "build/xcp_${VERSION}_${a}" ] || {
-      echo "deploy: нет build/xcp_${VERSION}_${a}" >&2
-      exit 1
-    }
+    if [ "$COVER" = 1 ]; then
+      mk="router-${a}-cover"
+      grep -q "^${mk}:" "$ROOT/Makefile" || {
+        echo "deploy: в Makefile нет цели $mk" >&2
+        exit 1
+      }
+      rt_stage all "build-${a}-cover" make -C "$ROOT" "$mk" VERSION="$VERSION"
+      [ -f "$ROOT/build/xcp_${VERSION}_${a}_cover" ] || {
+        echo "deploy: нет build/xcp_${VERSION}_${a}_cover" >&2
+        exit 1
+      }
+    else
+      # Старые теги собираются целью keenetic-<арх>, новые — router-<арх>.
+      mk="router-$a"
+      grep -q "^$mk:" "$ROOT/Makefile" || mk="keenetic-$a"
+      rt_stage all "build-$a" make -C "$ROOT" "$mk" VERSION="$VERSION"
+      [ -f "$ROOT/build/xcp_${VERSION}_${a}" ] || {
+        echo "deploy: нет build/xcp_${VERSION}_${a}" >&2
+        exit 1
+      }
+    fi
   done
   bin_for() {
-    printf '%s\n' "build/xcp_${VERSION}_$1"
+    if [ "$COVER" = 1 ]; then
+      printf '%s\n' "$ROOT/build/xcp_${VERSION}_${1}_cover"
+    else
+      printf '%s\n' "$ROOT/build/xcp_${VERSION}_$1"
+    fi
   }
-  SETUP_SRC="$(rt_repo_root)/scripts/setup.sh"
+  SETUP_SRC="$ROOT/scripts/setup.sh"
 fi
 # setup.sh старых тегов не умеет пересоздавать init-скрипт отдельно: его init-скрипт
 # на цели остаётся прежним.
@@ -255,8 +290,9 @@ deploy_one() {
       done
     fi
     mv -f $BIN_PATH.new $BIN_PATH
-    # Блок xcp-rt снимается до запуска панели: установка всегда идёт на настоящих сроках.
+    # Блоки xcp-rt и xcp-rt-cov снимаются до запуска панели: установка всегда идёт на чистом xcp.env (D-23).
     ( $RTENV_CLEAR ) >/dev/null || echo 'блок xcp-rt в xcp.env не снят' >&2
+    ( $RTCOV_CLEAR ) >/dev/null || echo 'блок xcp-rt-cov в xcp.env не снят' >&2
     # Запуск с ожиданием и одним повтором: на медленном устройстве первый запуск
     # после подмены 26 МБ бинарника иногда не поднимает процесс (mipsle).
     $INIT_SCRIPT start >/dev/null 2>&1 || true
@@ -281,7 +317,7 @@ deploy_one() {
     return 1
   fi
   rc=0
-  installed=$(rt_ssh "$id" "$BIN_PATH -v") || rc=$?
+  installed=$(rt_ssh "$id" "$BIN_PATH -v 2>/dev/null") || rc=$?
   if [ "$rc" != 0 ]; then
     echo "deploy[$id]: не удалось получить версию xcp"
     return 1
