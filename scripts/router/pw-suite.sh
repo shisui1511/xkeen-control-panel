@@ -315,14 +315,27 @@ run_pw() {
 
 READ_SPECS=""
 REST_SPECS=""
+EXPLICIT_SPECS=0
+EXPLICIT_CLEANUP=0
 if [ -n "$SWITCH" ]; then
   REST_SPECS=$SPECS
 else
-  [ -n "$SPECS" ] || SPECS=$(cd "$ROOT/frontend/tests/router" && ls ./*.spec.ts | sed 's#^\./##' | tr '\n' ' ')
+  if [ -n "$SPECS" ]; then
+    EXPLICIT_SPECS=1
+  else
+    SPECS=$(cd "$ROOT/frontend/tests/router" && ls ./*.spec.ts | sed 's#^\./##' | tr '\n' ' ')
+  fi
   for _s in $SPECS; do
-    # Хвостовой уборщик семейств идёт отдельным этапом pw-cleanup без фильтров.
+    # При полном автосборе хвостовой уборщик семейств идёт отдельным этапом pw-cleanup без фильтров.
+    # Если zz-family-cleanup.spec.ts передан явно (например, из rerun-plan.mjs / SUITE=rerun),
+    # оставляем его в REST_SPECS и не запускаем повторный pw-cleanup.
     case "${_s#tests/router/}" in
-      zz-family-cleanup.spec.ts) continue ;;
+      zz-family-cleanup.spec.ts)
+        if [ "$EXPLICIT_SPECS" = 0 ]; then
+          continue
+        fi
+        EXPLICIT_CLEANUP=1
+        ;;
     esac
     # вид спека — строка `// e2e-kind: read` в первых пяти строках; без неё спек изменяющий.
     # select-changed.mjs и session.mjs передают пути от frontend/ (`tests/router/x.spec.ts`),
@@ -556,13 +569,21 @@ if [ -n "$SECOND_SPECS" ]; then
   RUNS=$((RUNS + 1))
   stop_check
 fi
-if [ -z "$SWITCH" ] && [ "$PART" != read ] && { [ -f "$FAMILY_DIR/family-dns.json" ] || [ -f "$FAMILY_DIR/family-dns.failed" ]; }; then
+if [ -z "$SWITCH" ] && [ "$PART" != read ] && [ "$EXPLICIT_CLEANUP" = 0 ] && { [ -f "$FAMILY_DIR/family-dns.json" ] || [ -f "$FAMILY_DIR/family-dns.failed" ]; }; then
   use_dir pw-cleanup
   : >"$LOG"
   rc=0
-  RT_PW_GREP="" RT_PW_CORE_ONLY="" RT_PW_GREP_INVERT="" \
-    run_pw "$PW_DIR/report.json" 1 tests/router/zz-family-cleanup.spec.ts || rc=$?
+  _saved_pw_grep=${RT_PW_GREP:-}
+  _saved_pw_core_only=${RT_PW_CORE_ONLY:-}
+  _saved_pw_grep_invert=${RT_PW_GREP_INVERT:-}
+  RT_PW_GREP=""
+  RT_PW_CORE_ONLY=""
+  RT_PW_GREP_INVERT=""
+  run_pw "$PW_DIR/report.json" 1 tests/router/zz-family-cleanup.spec.ts || rc=$?
   finish_run "$PW_DIR/report.json" "$rc"
+  RT_PW_GREP=$_saved_pw_grep
+  RT_PW_CORE_ONLY=$_saved_pw_core_only
+  RT_PW_GREP_INVERT=$_saved_pw_grep_invert
   RUNS=$((RUNS + 1))
   stop_check
 fi
