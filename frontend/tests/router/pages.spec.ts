@@ -56,6 +56,96 @@ test('page:settings router-class actual device', async ({ page }) => {
   await expect(page.getByTestId('router-class-row')).toHaveCount(0);
 });
 
+test('page:dashboard theme:light sw-clean-and-theme-init', async ({ page }) => {
+  let guard = attachConsoleGuard(page);
+  const themeInitStatuses: number[] = [];
+  const onResponse = (res: { url(): string; status(): number }) => {
+    try {
+      if (new URL(res.url()).pathname === '/theme-init.js') {
+        themeInitStatuses.push(res.status());
+      }
+    } catch {
+      // не-HTTP ответ не относится к /theme-init.js
+    }
+  };
+  page.on('response', onResponse);
+
+  const assertLightTheme = async (stage: string) => {
+    const state = await page.evaluate(() => ({
+      stored: localStorage.getItem('theme'),
+      theme: document.documentElement.getAttribute('data-theme'),
+      scheme: document.documentElement.getAttribute('data-scheme'),
+      themeColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content') ?? ''
+    }));
+    expect(state.stored, `${stage}: localStorage.theme`).toBe('light');
+    expect(state.theme, `${stage}: data-theme`).toBe('light');
+    expect(state.scheme, `${stage}: data-scheme`).toBe('light');
+    expect(state.themeColor, `${stage}: meta[name="theme-color"]`).toBe('#22303d');
+  };
+
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.addInitScript(() => {
+      if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return;
+      if (!sessionStorage.getItem('rt_theme_seeded')) {
+        localStorage.setItem('theme', 'light');
+        sessionStorage.setItem('rt_theme_seeded', '1');
+      }
+    });
+
+    await page.goto('/#/dashboard', { timeout: T.page });
+    await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
+    await page.evaluate(() => document.fonts.ready);
+    await assertLightTheme('до перезагрузки');
+    // Контракт ConsoleGuard: assertClean до навигации открепляет сборщики; about:blank
+    // закрывает открытый SSE /api/configlayer/events до подключения второго ConsoleGuard.
+    await guard.assertClean();
+    await page.goto('about:blank');
+
+    guard = attachConsoleGuard(page);
+    await page.goto('/#/dashboard', { timeout: T.page });
+    await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
+    await page.evaluate(() => document.fonts.ready);
+    await assertLightTheme('после перезагрузки');
+
+    expect(
+      themeInitStatuses.filter((status) => status === 200).length,
+      '/theme-init.js загружен с HTTP 200 при входе и после перезагрузки'
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      themeInitStatuses.filter((status) => status !== 200),
+      '/theme-init.js без ошибочных статусов'
+    ).toEqual([]);
+
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async () =>
+            'serviceWorker' in navigator
+              ? (await navigator.serviceWorker.getRegistrations()).length
+              : 0
+          ),
+        { message: 'регистрации Service Worker отсутствуют (G8)', timeout: T.action }
+      )
+      .toBe(0);
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async () =>
+            typeof caches !== 'undefined'
+              ? (await caches.keys()).filter((k) => k.startsWith('xcp-v'))
+              : []
+          ),
+        { message: 'устаревшие кэши xcp-v* отсутствуют (G8)', timeout: T.action }
+      )
+      .toEqual([]);
+    await guard.assertClean();
+  } finally {
+    guard.detach();
+    page.off('response', onResponse);
+  }
+});
+
 // Вкладка раздела «Конфигурация» загружена: адрес цели, вкладка видна, скелетона нет
 function configTabReady(hash: string, testId: string): (page: Page) => Promise<void> {
   return async (page) => {
@@ -187,6 +277,27 @@ const READY: Record<string, (page: Page) => Promise<void>> = {
   proxies: proxiesReady
 };
 
+const LIGHT_NARROW_TINTED_ALL = new Set(['console', 'proxies', 'traffic']);
+
+function markLightTintedKnown(route: string, wide: boolean): void {
+  // Зелёный и синий текст на подкрашенном фоне в светлой теме: контраст 3.8–4.3 из 4.5.
+  // На 1440 px connections, console и traffic проходят, остаются 390 px и proxies на Mihomo.
+  if (route === 'logs' || (!wide && LIGHT_NARROW_TINTED_ALL.has(route))) {
+    knownFailure('*', 'light-tinted-badge-text-contrast');
+  }
+  if ((!wide && route === 'connections') || (wide && route === 'proxies')) {
+    knownFailure('arm64/mihomo', 'light-tinted-badge-text-contrast');
+  }
+}
+
+function markMutedSmallLabelKnown(route: string, light: boolean, wide: boolean): void {
+  // Приглушённый текст мелких меток, счётчиков и подписей
+  if (route === 'proxies') knownFailure('arm64/mihomo', 'muted-small-label-text-contrast');
+  if (light && (route === 'logs' || (!wide && route === 'services'))) {
+    knownFailure('*', 'muted-small-label-text-contrast');
+  }
+}
+
 // Известные находки обхода (D-12): каждая размечена todo из pending и конкретной
 // комбинацией маршрута, темы, ширины и цели/ядра. Страница из обхода не исключается и
 // проверка axe не отключается: помеченный тест обязан падать, иначе XPASS (метка устарела).
@@ -200,25 +311,10 @@ function markKnown(route: string, theme: string, width: number): void {
   if (light && width === 390) {
     knownFailure('*', 'status-capsule-mobile-traffic-contrast');
   }
-
-  // Зелёный и синий текст на подкрашенном фоне в светлой теме: контраст 3.8–4.3 из 4.5
-  // На 1440 px connections, console и traffic проходят (после обновления светлой темы),
-  // остаются 390 px, где метка общая с капсулой, и proxies на Mihomo
-  if (light && !wide && route === 'connections')
-    knownFailure('arm64/mihomo', 'light-tinted-badge-text-contrast');
-  if (light && !wide && route === 'console') knownFailure('*', 'light-tinted-badge-text-contrast');
-  if (light && route === 'logs') knownFailure('*', 'light-tinted-badge-text-contrast');
-  if (light && !wide && route === 'proxies') knownFailure('*', 'light-tinted-badge-text-contrast');
-  if (light && wide && route === 'proxies')
-    knownFailure('arm64/mihomo', 'light-tinted-badge-text-contrast');
-  if (light && !wide && route === 'traffic') knownFailure('*', 'light-tinted-badge-text-contrast');
+  if (light) markLightTintedKnown(route, wide);
   // Бейдж вида выпуска в баннере обновления (dashboard, светлая тема, 1440 px) есть, пока
   // доступен более новый не-stable выпуск: метка ставится в самом тесте, когда бейдж на странице
-
-  // Приглушённый текст мелких меток, счётчиков и подписей
-  if (light && route === 'logs') knownFailure('*', 'muted-small-label-text-contrast');
-  if (route === 'proxies') knownFailure('arm64/mihomo', 'muted-small-label-text-contrast');
-  if (light && !wide && route === 'services') knownFailure('*', 'muted-small-label-text-contrast');
+  markMutedSmallLabelKnown(route, light, wide);
 }
 
 // Маршруты, чей тест читает ядро: connectionsReady ждёт сокет Mihomo только на Mihomo

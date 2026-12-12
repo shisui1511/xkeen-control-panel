@@ -1094,17 +1094,16 @@
   {@const speed = connectionSpeeds.get(conn.id)}
   {@const client = getClientForConn(conn)}
   {@const nodes = getChainNodes(conn)}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <tr
     class="conn-row"
     class:selected={selectedConnectionId === conn.id}
     {@attach rowSwipe(conn.id)}
     tabindex="0"
-    role="button"
-    aria-label={`${getHost(conn)}:${conn.metadata.destinationPort}`}
     onclick={() => (selectedConnectionId = conn.id)}
     onkeydown={(e) => {
       if (e.key === 'Enter' || e.key === ' ') {
-        if ((e.target as HTMLElement)?.tagName !== 'BUTTON') {
+        if (!(e.target as HTMLElement)?.closest('button')) {
           e.preventDefault();
           selectedConnectionId = conn.id;
         }
@@ -1669,8 +1668,9 @@
     font-weight: 700;
     padding: 1px var(--spacing-1);
     border-radius: var(--radius-xs);
-    background: color-mix(in srgb, var(--seq-5) 15%, transparent);
-    color: var(--seq-5);
+    background: var(--surface-tint);
+    color: var(--fg-primary);
+    border: 1px solid color-mix(in srgb, var(--seq-5) 40%, transparent);
   }
 
   /* Host Cell */

@@ -1,7 +1,11 @@
 import type { Component } from 'svelte';
 import { writable, derived, get } from 'svelte/store';
 import { apiFetchJSON } from './lib/api';
-import { isServiceRestarting, clearRestartGrace } from './lib/serviceGrace';
+import {
+  isServiceRestarting,
+  clearRestartGrace,
+  isSwitchingAwayFromMihomo
+} from './lib/serviceGrace';
 import { NAV_CAPS_KEY, parseNavCaps, toNavCaps, mergeNavCaps, type NavCaps } from './lib/navCaps';
 import { kernelStateOf, kernelNameOf, runningKernelsOf } from './lib/kernelState';
 import { humanizeError } from './lib/errorText';
@@ -149,7 +153,7 @@ export async function fetchCapabilities(signal?: AbortSignal): Promise<void> {
     const data = await apiFetchJSON<CapabilitiesData>('/api/capabilities', { signal });
 
     consecutiveCapabilitiesFailures = 0;
-    if (get(isServiceRestarting) && data.mihomo?.api_reachable) {
+    if (get(isServiceRestarting) && data.mihomo?.api_reachable && !isSwitchingAwayFromMihomo()) {
       clearRestartGrace();
     }
 
@@ -199,9 +203,11 @@ export async function fetchCapabilities(signal?: AbortSignal): Promise<void> {
       }
     }
 
-    // Состояние API Mihomo обновляется на каждом успешном ответе. Опросы прокси ядра,
-    // Sidebar и быстрый старт дашборда подписаны на него реактивно (D-08, D-09).
-    mihomoApiState.set(data.mihomo?.api_reachable ? 'up' : 'down');
+    // Состояние API Mihomo обновляется на каждом успешном ответе, кроме момента
+    // активного ухода с Mihomo (switchKernel), когда гейт потока трафика уже закрыт.
+    if (!isSwitchingAwayFromMihomo()) {
+      mihomoApiState.set(data.mihomo?.api_reachable ? 'up' : 'down');
+    }
   } catch (e: any) {
     // Cancelled poll: no state change.
     if (e?.name === 'AbortError') return;

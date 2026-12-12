@@ -1,60 +1,68 @@
-// e2e-pages: editor
+// e2e-pages: config/files
 // router-area: configlayer
+import { randomInt } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { test, expect, type Browser, type Locator, type Page } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
 import { CORE_TAG } from './lib/known';
-import { withPanel } from './lib/nodes-api';
+import { api, withPanel } from './lib/nodes-api';
 
-// Запись в Редакторе настоящей панели и окна, которые появляются только при записи (RT-05):
-// окно подтверждения сохранения (SaveConfirm) и предупреждения Preflight после записи. Проверка
-// на 390 px в обеих темах: кнопки окна видимы целиком внутри экрана и окна, доступны, берут
-// фокус с клавиатуры, нажимаются; ядро принимает файл.
-//
-// Правка безвредная (D-04): уровень журнала активного ядра. Xray — «loglevel» в файле секции
-// log каталога конфигов, Mihomo — «log-level» в config.yaml. Исходное значение возвращается
-// вторым сохранением тем же путём; при падении теста файл возвращает хук afterEach через API
-// (запись и применение к ядру, как делает Редактор). В сессии на стенде снимка нет.
-//
-// Предупреждения Preflight (блок над редактором) приходят не на каждую запись: сервер ищет
-// рискованные правила маршрутизации и DNS. Блок проверяется, когда он открылся, а если нет —
-// тест пишет об этом в вывод (не падение). Для Xray есть безвредная правка, которая его
-// вызывает: файл маршрутизации сервер проверяет на обход частных сетей и порта RDP, поэтому
-// пробельная правка даёт предупреждение, если в маршрутизации стенда этого обхода нет. Правка —
-// пустая строка сразу после первой строки файла: смысл JSON не меняется, а сверка записи не
-// пустая (текст отличается не только хвостовыми пробелами, которые сверка отбрасывает).
-// Для Mihomo то же даёт правка config.yaml без секции rules.
+// Запись во вкладке «Файлы» (#/config/files) настоящей панели и элементы, появляющиеся
+// только при записи: окно подтверждения сохранения (SaveConfirm) и предупреждения Preflight.
+// Проверка на 390 px в обеих темах и на обоих ядрах (Xray и Mihomo):
+// - используются только временные пользовательские файлы (owner === 'user') с префиксом
+//   FIXTURE_PREFIX (вне стоп-списка XKeen и без префикса xcp-), реальные конфиги не трогаются;
+// - правка детерминированно вызывает предупреждения Preflight (preflight.dns_over_vless и
+//   preflight.lan_rdp) и проверяет, что на 390×844 при открытом .preflight-warnings область
+//   CodeMirror (.cm-content) сохраняет кликабельную высоту ≥ 80 px и принимает реальный клик;
+// - исходное содержимое возвращается вторым сохранением, при сбое работает afterEach
+//   (restorePending), а в afterAll фикстура удаляется вместе с резервными копиями.
+
+test.describe.configure({ mode: 'serial' });
 
 const THEMES = ['light', 'dark'] as const;
 const VIEWPORT = { width: 390, height: 844 };
 
 const XRAY_DIR = '/opt/etc/xray/configs';
 const MIHOMO_DIR = '/opt/etc/mihomo';
-const XRAY_LOG = '01_log.json';
-const XRAY_ROUTING = '05_routing.json';
-const MIHOMO_CONFIG = 'config.yaml';
+// без слов стоп-списка XKeen и без префикса xcp- управляемых файлов
+const FIXTURE_PREFIX = 'zz_e2e_preflight_';
 
-/** Безвредная правка: возвращает новое содержимое файла с другим уровнем журнала. */
-function mutateLogLevel(core: string, orig: string): string {
+interface CoreFixtureConfig {
+  dir: string;
+  initial: string;
+  what: string;
+  makeName: () => string;
+  edit: (orig: string) => string;
+}
+
+function fixtureConfig(core: 'xray' | 'mihomo'): CoreFixtureConfig {
   if (core === 'xray') {
-    const re = /("loglevel"\s*:\s*")([a-z]+)(")/;
-    const m = re.exec(orig);
-    if (!m) throw new Error(`в файле ${XRAY_LOG} нет ключа loglevel`);
-    const next = m[2] === 'warning' ? 'error' : 'warning';
-    return orig.replace(re, `$1${next}$3`);
+    return {
+      dir: XRAY_DIR,
+      initial: '{}\n',
+      what: 'фикстура Xray',
+      // подстрока routing в имени без ключа "routing" детерминированно даёт предупреждения Preflight
+      makeName: () => `${FIXTURE_PREFIX}routing_${randomInt(100000, 1000000)}.json`,
+      edit: () => '{\n\n}\n'
+    };
   }
-  const re = /^log-level:\s*([a-z]+)\s*$/m;
-  const m = re.exec(orig);
-  if (m) return orig.replace(re, `log-level: ${m[1] === 'warning' ? 'error' : 'warning'}`);
-  return `log-level: warning\n${orig}`;
+  return {
+    dir: MIHOMO_DIR,
+    initial: 'log-level: warning\n',
+    what: 'фикстура Mihomo',
+    // YAML без секции rules: детерминированно даёт предупреждения Preflight
+    makeName: () => `${FIXTURE_PREFIX}${randomInt(100000, 1000000)}.yaml`,
+    edit: (orig) =>
+      orig.includes('log-level: warning')
+        ? orig.replace('log-level: warning', 'log-level: error')
+        : 'log-level: error\n'
+  };
 }
 
-/** Вставляет пустую строку сразу после первой строки файла (без перевода строки — перед текстом). */
-function insertBlankLine(orig: string): string {
-  const i = orig.indexOf('\n');
-  return i < 0 ? `\n${orig}` : `${orig.slice(0, i)}\n${orig.slice(i)}`;
-}
+let fixtureName = '';
+let fixturePath = '';
 
 /** Пути изменённых файлов с исходным текстом: ждут возврата, пока не подтверждён второй записью. */
 const pendingRestore = new Map<string, string>();
@@ -105,6 +113,63 @@ async function rawRequest(
     },
     { method, path, body }
   );
+}
+
+/** Имена файлов каталога по API панели (ответ — массив или конверт data). */
+async function listFiles(page: Page, dir: string): Promise<{ name: string; path: string }[]> {
+  const res = await page.evaluate(async (d) => {
+    const r = await fetch(`/api/config/list?dir=${encodeURIComponent(d)}`);
+    return { status: r.status, text: await r.text() };
+  }, dir);
+  expect(res.status, `GET /api/config/list ${dir}`).toBe(200);
+  let payload: unknown = null;
+  try {
+    payload = JSON.parse(res.text);
+  } catch {
+    payload = null;
+  }
+  const arr = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object' && Array.isArray((payload as { data?: unknown }).data)
+      ? ((payload as { data: unknown[] }).data as unknown[])
+      : [];
+  return arr.filter(
+    (f): f is { name: string; path: string } =>
+      typeof f === 'object' &&
+      f !== null &&
+      typeof (f as { name?: unknown }).name === 'string' &&
+      typeof (f as { path?: unknown }).path === 'string'
+  );
+}
+
+/** Удаляет файл вместе с его резервными копиями; 404 не ошибка. */
+async function deleteWithBackups(page: Page, path: string): Promise<void> {
+  const q = encodeURIComponent(path);
+  const backups = await page.evaluate(async (p) => {
+    const r = await fetch(`/api/config/backups?path=${p}`);
+    return { status: r.status, text: await r.text() };
+  }, q);
+  if (backups.status === 200) {
+    let list: unknown = [];
+    try {
+      list = JSON.parse(backups.text);
+    } catch {
+      list = [];
+    }
+    for (const b of Array.isArray(list) ? list : []) {
+      if (typeof b !== 'string') continue;
+      const res = await api(page, 'POST', `/api/config/delete?path=${encodeURIComponent(b)}`);
+      expect([200, 404], 'уборка: удаление копии').toContain(res.status);
+    }
+  }
+  const res = await api(page, 'POST', `/api/config/delete?path=${q}`);
+  expect([200, 404], 'уборка: удаление файла').toContain(res.status);
+}
+
+async function sweepFixtures(page: Page, dir: string): Promise<void> {
+  for (const f of await listFiles(page, dir)) {
+    if (f.name.startsWith(FIXTURE_PREFIX)) await deleteWithBackups(page, f.path);
+  }
 }
 
 interface Box {
@@ -163,14 +228,16 @@ async function expectKeyboardReach(page: Page, count: number): Promise<void> {
   expect(reached.size, 'клавиатурой достижимы не все кнопки действий окна').toBe(count);
 }
 
-/** Открывает панель файлов и файл по имени (на узком экране панель выезжает листом). */
+/** Открывает панель файлов и файл по имени (во встроенном #/config/files на 390 px — шторка). */
 async function openFile(page: Page, name: string): Promise<void> {
   const pane = page.locator('.file-tree-pane');
   if (!(await pane.first().isVisible())) {
     const emptyBtn = page.locator('.editor-empty-actions .btn-secondary');
+    const sheetToggle = page.locator('.files-sheet-toggle');
     const toggleBtn = page.locator('.btn-sidebar-toggle');
-    await expect(emptyBtn.or(toggleBtn).first()).toBeVisible({ timeout: T.page });
+    await expect(emptyBtn.or(sheetToggle).or(toggleBtn).first()).toBeVisible({ timeout: T.page });
     if (await emptyBtn.first().isVisible()) await emptyBtn.first().click();
+    else if (await sheetToggle.first().isVisible()) await sheetToggle.first().click();
     else await toggleBtn.first().click();
   }
   await expect(pane.first()).toBeVisible({ timeout: T.action });
@@ -186,7 +253,7 @@ async function openFile(page: Page, name: string): Promise<void> {
 /** Заменяет весь текст в редакторе: выделить всё и вставить одним событием. */
 async function replaceContent(page: Page, content: string): Promise<void> {
   const cm = page.locator('.cm-content').first();
-  await cm.click();
+  await cm.click({ timeout: T.action });
   await page.keyboard.press('Control+a');
   await page.keyboard.insertText(content);
 }
@@ -227,17 +294,21 @@ async function confirmSave(page: Page, what: string): Promise<number> {
   return n;
 }
 
-/** Блок предупреждений Preflight после записи: проверяется, только если он открылся. */
+/** Блок предупреждений Preflight после записи: проверяет геометрию и кнопку закрытия. */
 async function checkPreflight(page: Page, what: string): Promise<boolean> {
   const block = page.locator('.preflight-warnings').first();
-  const shown = await block.isVisible().catch(() => false);
+  const shown = await block.waitFor({ state: 'visible', timeout: T.action }).then(
+    () => true,
+    () => false
+  );
   if (!shown) return false;
   await expectInside(page, block, `${what}: блок предупреждений Preflight`);
   const close = block.locator('.alert-close-btn');
-  if (await close.count()) {
-    await expect(close.first()).toBeEnabled();
-    await expectInside(page, close.first(), `${what}: кнопка закрытия предупреждений`);
-  }
+  await expect(close.first(), `${what}: кнопка закрытия предупреждений`).toBeVisible({
+    timeout: T.action
+  });
+  await expect(close.first()).toBeEnabled();
+  await expectInside(page, close.first(), `${what}: кнопка закрытия предупреждений`);
   return true;
 }
 
@@ -260,8 +331,9 @@ async function clearSuccessToasts(page: Page): Promise<void> {
 }
 
 /**
- * Один цикл: открыть файл, записать правку через окно подтверждения, убедиться, что запись
- * принята, затем вернуть исходное содержимое вторым сохранением. Результат — было ли окно Preflight.
+ * Один цикл: открыть файл во вкладке «Файлы», записать правку через окно подтверждения,
+ * строго проверить Preflight и кликабельность .cm-content при открытых предупреждениях,
+ * закрыть предупреждения и вернуть исходное содержимое вторым сохранением.
  */
 async function writeAndRestore(
   page: Page,
@@ -270,9 +342,8 @@ async function writeAndRestore(
   name: string,
   edit: (orig: string) => string,
   what: string
-): Promise<boolean> {
+): Promise<void> {
   const path = `${dir}/${name}`;
-  // исходный текст файла — из того же API, которым пользуется панель
   const orig = await readFile(page, path);
   const edited = edit(orig);
   expect(edited).not.toBe(orig);
@@ -292,14 +363,40 @@ async function writeAndRestore(
   const buttons = await confirmSave(page, `${what}, запись`);
   await expect(page.locator('.toast--success').first()).toBeVisible({ timeout: T.action });
   await expect(page.locator('.toast--error')).toHaveCount(0);
+  expect(
+    await page.evaluate(() => window.location.hash),
+    `${what}: после записи сбился маршрут #/config/files`
+  ).toBe('#/config/files');
+
   const preflight = await checkPreflight(page, `${what}, запись`);
+  expect(preflight, `${what}: блок предупреждений Preflight не открылся`).toBe(true);
+
+  // Регрессионная проверка на 390×844: при открытом .preflight-warnings область
+  // CodeMirror не перекрыта, сохраняет высоту ≥ 80 px и принимает реальный клик без force.
+  const cm = page.locator('.cm-content').first();
+  await expect(cm, `${what}: .cm-content не виден при открытом Preflight`).toBeVisible({
+    timeout: T.action
+  });
+  const cmBox = await cm.boundingBox();
+  expect(cmBox, `${what}: нет рамки .cm-content при открытом Preflight`).not.toBeNull();
+  expect(
+    cmBox!.height,
+    `${what}: высота .cm-content при открытом Preflight (${cmBox!.height}px) < 80px`
+  ).toBeGreaterThanOrEqual(80);
+  await cm.click({ timeout: T.action });
+
+  // Закрытие предупреждений перед вторым сохранением возврата
+  const preflightBlock = page.locator('.preflight-warnings').first();
+  await preflightBlock.locator('.alert-close-btn').first().click({ timeout: T.action });
+  await expect(preflightBlock, `${what}: блок Preflight не закрылся`).toBeHidden({
+    timeout: T.action
+  });
+
   console.log(
-    `editor-save ${what}: окно подтверждения проверено (кнопок ${buttons}); окно Preflight ${
-      preflight ? 'открылось и проверено' : 'не появлялось (предупреждений на этой записи нет)'
-    }`
+    `files-save ${what} (${name}): SaveConfirm проверен (кнопок ${buttons}); Preflight проверен и закрыт; .cm-content h=${Math.round(cmBox!.height)}px`
   );
 
-  // ядро приняло запись: файл прочитывается обратно, служба работает
+  // ядро приняло запись: файл прочитывается обратно, служба работает без конфликта
   expect((await readFile(page, path)).trimEnd()).toBe(edited.trimEnd());
   const st = await page.request.get('/api/service/status');
   expect(st.ok(), 'статус службы недоступен после записи').toBe(true);
@@ -314,10 +411,14 @@ async function writeAndRestore(
   await replaceContent(page, orig);
   await confirmSave(page, `${what}, возврат`);
   await expect(page.locator('.toast--success').first()).toBeVisible({ timeout: T.action });
+  await expect(page.locator('.toast--error')).toHaveCount(0);
+  expect(
+    await page.evaluate(() => window.location.hash),
+    `${what}: после возврата сбился маршрут #/config/files`
+  ).toBe('#/config/files');
   expect((await readFile(page, path)).trimEnd()).toBe(orig.trimEnd());
   pendingRestore.delete(path);
   persistPending();
-  return preflight;
 }
 
 /**
@@ -375,6 +476,37 @@ async function restorePending(page: Page): Promise<string[]> {
 }
 
 /**
+ * Начало теста: записи упавшего раньше воркера возвращаются до чтения исходного текста, иначе
+ * изменённый файл был бы принят за исходный. Неудача — падение теста: стенд остался грязным.
+ */
+async function recoverLeftovers(browser: Browser): Promise<void> {
+  loadPending();
+  if (pendingRestore.size === 0) return;
+  console.log(`files-save: от прежнего прогона остался файл (${pendingRestore.size}), возвращаю`);
+  const failed = await withPanel(browser, restorePending);
+  if (failed.length > 0) {
+    throw new Error(
+      `стенд не вернулся в исходное состояние до начала теста (${failed.join('; ')})`
+    );
+  }
+}
+
+test.beforeAll(async ({ browser }) => {
+  const core = RT.core;
+  if (core !== 'xray' && core !== 'mihomo') return;
+  await recoverLeftovers(browser);
+  await withPanel(browser, async (page) => {
+    const cfg = fixtureConfig(core);
+    await sweepFixtures(page, cfg.dir);
+    fixtureName = cfg.makeName();
+    fixturePath = `${cfg.dir}/${fixtureName}`;
+    const q = encodeURIComponent(fixturePath);
+    const saved = await rawRequest(page, 'POST', `/api/config/save?path=${q}`, cfg.initial);
+    expect(saved.status, `создание временного файла ${fixtureName}`).toBe(200);
+  });
+});
+
+/**
  * Уборка после падения или тайм-аута. Ошибка уборки добавляется к падению теста, не заменяя
  * его.
  */
@@ -387,82 +519,40 @@ test.afterEach(async ({ browser }, testInfo) => {
   }
 });
 
-/**
- * Начало теста: записи упавшего раньше воркера возвращаются до чтения исходного текста, иначе
- * изменённый файл был бы принят за исходный. Неудача — падение теста: стенд остался грязным.
- */
-async function recoverLeftovers(browser: Browser): Promise<void> {
-  loadPending();
-  if (pendingRestore.size === 0) return;
-  console.log(`editor-save: от прежнего прогона остался файл (${pendingRestore.size}), возвращаю`);
-  const failed = await withPanel(browser, restorePending);
-  if (failed.length > 0) {
-    throw new Error(
-      `стенд не вернулся в исходное состояние до начала теста (${failed.join('; ')})`
-    );
-  }
-}
+test.afterAll(async ({ browser }) => {
+  const core = RT.core;
+  if (core !== 'xray' && core !== 'mihomo') return;
+  await withPanel(browser, async (page) => {
+    const cfg = fixtureConfig(core);
+    if (fixturePath) await deleteWithBackups(page, fixturePath);
+    await sweepFixtures(page, cfg.dir);
+  });
+});
 
 for (const theme of THEMES) {
   test(
-    `editor-save theme:${theme} vp:390 core:${RT.core || 'unknown'}`,
+    `files-save theme:${theme} vp:390 core:${RT.core || 'unknown'}`,
     { tag: CORE_TAG },
     async ({ page, browser }) => {
       test.setTimeout(300_000 * RT.slow);
       const core = RT.core;
       test.skip(core !== 'xray' && core !== 'mihomo', 'активное ядро стенда не определено');
+      if (core !== 'xray' && core !== 'mihomo') return;
       await recoverLeftovers(browser);
 
+      const cfg = fixtureConfig(core);
       const guard = attachConsoleGuard(page);
       await page.setViewportSize(VIEWPORT);
       await page.addInitScript((th) => {
         localStorage.setItem('theme', th);
       }, theme);
-      await page.goto('/#/editor');
+      await page.goto('/#/config/files', { timeout: T.page, waitUntil: 'domcontentloaded' });
+      await expect(page.getByTestId('files-tab')).toBeVisible({ timeout: T.page });
       expect(await page.evaluate(() => document.documentElement.getAttribute('data-theme'))).toBe(
         theme
       );
 
-      // Основной сценарий: уровень журнала активного ядра
-      if (core === 'xray') {
-        await writeAndRestore(
-          page,
-          core,
-          XRAY_DIR,
-          XRAY_LOG,
-          (o) => mutateLogLevel('xray', o),
-          'журнал Xray'
-        );
-      } else {
-        await writeAndRestore(
-          page,
-          core,
-          MIHOMO_DIR,
-          MIHOMO_CONFIG,
-          (o) => mutateLogLevel('mihomo', o),
-          'журнал Mihomo'
-        );
-      }
-
-      // Предупреждения Preflight для Xray: безвредная пробельная правка файла маршрутизации
-      if (core === 'xray') {
-        const list = await page.request.get(`/api/config/list?dir=${encodeURIComponent(XRAY_DIR)}`);
-        const files = list.ok() ? ((await list.json()) as { name: string }[]) : [];
-        if (files.some((f) => f.name === XRAY_ROUTING)) {
-          await writeAndRestore(
-            page,
-            core,
-            XRAY_DIR,
-            XRAY_ROUTING,
-            insertBlankLine,
-            'маршрутизация Xray'
-          );
-        } else {
-          console.log(
-            `editor-save: файла ${XRAY_ROUTING} на стенде нет, проверка Preflight для Xray пропущена`
-          );
-        }
-      }
+      await writeAndRestore(page, core, cfg.dir, fixtureName, cfg.edit, cfg.what);
 
       await guard.assertClean();
     }
