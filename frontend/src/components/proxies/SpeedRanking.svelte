@@ -238,6 +238,9 @@
     return batch.group === selected ? batch : null;
   });
   const perBytes = $derived(snapshot?.profile.limits.speed.bytes ?? 0);
+  const plannedTargets = $derived(
+    eligibleCount > 0 ? eligibleCount + (snapshot?.settings.direct_url ? 1 : 0) : 0
+  );
   const dominantReason = $derived.by(() => {
     const counts = new Map<string, number>();
     for (const row of scopeRows) {
@@ -527,7 +530,12 @@
         </p>
       {:else if eligibleCount > 0 && perBytes > 0}
         <p class="speed-note" data-testid="speed-scope-estimate">
-          {$t('speed.estimate.one', { mb: number(perBytes / 1048576, 2) })}
+          {plannedTargets > 1
+            ? $t('speed.estimate.many', {
+                mb: number(perBytes / 1048576, 2),
+                total: number((plannedTargets * perBytes) / 1048576, 2)
+              })
+            : $t('speed.estimate.one', { mb: number(perBytes / 1048576, 2) })}
         </p>
       {/if}
     </div>
