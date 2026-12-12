@@ -342,7 +342,12 @@ async function startDirect(page: Page) {
 test(
   'speed-direct-flow: запуск, вторая вкладка, отмена и остановленное ядро',
   {
-    tag: CORE_TAG
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'прямой контрольный замер скорости, отмена и синхронизация вкладок не зависят от активного ядра; covered-by: speed-active-core: продуктовый путь узла, отказ адаптера, очередь и выбор'
+    }
   },
   async ({ page, context }) => {
     test.setTimeout(T.save * 5);
@@ -616,7 +621,14 @@ test(
 
 test(
   'speed-limits-note: честный расход на вкладке и в лимитах',
-  { tag: CORE_TAG },
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'отображение расхода трафика замера и пометки в лимитах не зависят от активного ядра; covered-by: speed-active-core: продуктовый путь узла, отказ адаптера, очередь и выбор'
+    }
+  },
   async ({ page }) => {
     test.setTimeout(T.page * 3);
     const guard = attachConsoleGuard(page);
@@ -1267,7 +1279,14 @@ test(
 
 test(
   'speed-selection: переход из плитки не выбирает узел и не запускает замер',
-  { tag: CORE_TAG },
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'навигация из плитки узла на вкладку скорости без побочных действий не зависит от активного ядра; covered-by: speed-active-core: продуктовый путь узла, отказ адаптера, очередь и выбор'
+    }
+  },
   async ({ page }) => {
     test.setTimeout(T.save * 6);
     await page.goto('/#/proxies', { waitUntil: 'domcontentloaded' });

@@ -4,13 +4,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
-import {
-  CORE_TAG,
-  knownFailure,
-  ONE_CORE_ANNOTATION,
-  ONE_CORE_TAG,
-  SLOW_ANNOTATION
-} from './lib/known';
+import { knownFailure, ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 import {
   addToDraft,
   api,
@@ -134,11 +128,18 @@ test(
 test(
   'groups: «Сейчас» — ссылка «Выбрать на «Прокси»» и выбор плиткой без черновика',
   {
-    tag: CORE_TAG,
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'выбор участника группы «Сейчас» с перезапуском Xray и ожиданием живого ядра'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'выбор участника группы «Сейчас» с перезапуском Xray и ожиданием живого ядра'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'переход из карточки группы на «Прокси» и выбор плиткой не зависят от активного ядра; covered-by: routing: взятие и отпускание'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 10);

@@ -7,7 +7,14 @@ import { promisify } from 'node:util';
 import { test, expect, type Browser, type Page, type Request } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
-import { CORE_TAG, FULL_TAG, SLOW_ANNOTATION, TIER_FULL_ANNOTATION } from './lib/known';
+import {
+  CORE_TAG,
+  FULL_TAG,
+  ONE_CORE_ANNOTATION,
+  ONE_CORE_TAG,
+  SLOW_ANNOTATION,
+  TIER_FULL_ANNOTATION
+} from './lib/known';
 import {
   addToDraft,
   api,
@@ -238,11 +245,18 @@ test.afterAll(async ({ browser }) => {
 test(
   'profile ping admission',
   {
-    tag: CORE_TAG,
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'реальное окно запуска после применения и сохранение предыдущих замеров'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'реальное окно запуска после применения и сохранение предыдущих замеров'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'допуск автопинга после применения и сохранение прошлых замеров не зависят от активного ядра; covered-by: routing: взятие и отпускание'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 3);
@@ -493,11 +507,19 @@ test(
 test(
   'proxies-runtime: выбор плиткой без черновика, вторая вкладка видит выбор по событию',
   {
-    tag: CORE_TAG,
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'выбор узла с возможным перезапуском Xray и ожиданием события во второй вкладке'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description:
+          'выбор узла с возможным перезапуском Xray и ожиданием события во второй вкладке'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'синхронизация выбора узла плиткой между вкладками по SSE не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 3);
@@ -630,11 +652,18 @@ test(
 test(
   'proxies-runtime: пинг — «Проверить все», статусы плиток, отмена общей пачки',
   {
-    tag: CORE_TAG,
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'пачка пинга группы до итога с таймаутами узлов и отмена общей пачки'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'пачка пинга группы до итога с таймаутами узлов и отмена общей пачки'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'UI пачки пинга группы, статусы плиток и отмена не зависят от активного ядра; covered-by: routing: взятие и отпускание'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 4);
@@ -792,7 +821,14 @@ test(
 
 test(
   'proxies-runtime: ссылка-звено цепочки и адрес ?group= раскрывают карточку',
-  { tag: CORE_TAG },
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'раскрытие карточки группы по ссылке-звену и параметру ?group= не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+    }
+  },
   async ({ page }) => {
     const guard = attachConsoleGuard(page);
     await openProxies(page);
