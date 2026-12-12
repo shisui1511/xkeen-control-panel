@@ -242,8 +242,8 @@ type Panel struct {
 func NewPanel(t testing.TB) *Panel {
 	t.Helper()
 	stopRequested(t)
-	coverBegin(t)
 	ExitFamiliesExcept(t, "")
+	coverBegin(t)
 	return newPanelRaw(t, "")
 }
 
@@ -252,8 +252,8 @@ func NewPanel(t testing.TB) *Panel {
 func NewPanelForFamily(t testing.TB, family string) *Panel {
 	t.Helper()
 	stopRequested(t)
-	coverBegin(t)
 	ExitFamiliesExcept(t, family)
+	coverBegin(t)
 	return newPanelRaw(t, "")
 }
 

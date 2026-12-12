@@ -22,6 +22,28 @@ var (
 	rtcoverSeqRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 )
 
+func init() {
+	signal.Ignore(syscall.SIGUSR1, syscall.SIGUSR2)
+}
+
+func rtcoverInitDirs(clean string) (string, bool) {
+	metaDir := filepath.Join(clean, "meta")
+	unitsDir := filepath.Join(clean, "units")
+	if err := os.MkdirAll(metaDir, 0o700); err != nil {
+		log.Printf("xcp-rt-cover: meta dir unavailable, disabled")
+		return "", false
+	}
+	if err := os.MkdirAll(unitsDir, 0o700); err != nil {
+		log.Printf("xcp-rt-cover: units dir unavailable, disabled")
+		return "", false
+	}
+	if err := coverage.WriteMetaDir(metaDir); err != nil {
+		log.Printf("xcp-rt-cover: meta unavailable, disabled")
+		return "", false
+	}
+	return unitsDir, true
+}
+
 // rtcoverStart включает выгрузку и сброс счётчиков Go-покрытия по сигналам
 // SIGUSR1 (reset) и SIGUSR2 (dump), когда задана переменная XCP_RT_COVDIR.
 // Возвращает функцию остановки для defer в main(), сохраняющую накопленные
@@ -38,18 +60,8 @@ func rtcoverStart() func() {
 		return func() {}
 	}
 
-	metaDir := filepath.Join(clean, "meta")
-	unitsDir := filepath.Join(clean, "units")
-	if err := os.MkdirAll(metaDir, 0o700); err != nil {
-		log.Printf("xcp-rt-cover: meta dir unavailable, disabled")
-		return func() {}
-	}
-	if err := os.MkdirAll(unitsDir, 0o700); err != nil {
-		log.Printf("xcp-rt-cover: units dir unavailable, disabled")
-		return func() {}
-	}
-	if err := coverage.WriteMetaDir(metaDir); err != nil {
-		log.Printf("xcp-rt-cover: meta unavailable, disabled")
+	unitsDir, ok := rtcoverInitDirs(clean)
+	if !ok {
 		return func() {}
 	}
 
@@ -71,7 +83,7 @@ func rtcoverStart() func() {
 			case sig := <-sigCh:
 				switch sig {
 				case syscall.SIGUSR1:
-					rtcoverHandleReset(&mu, clean, unitsDir)
+					rtcoverHandleReset(&mu, clean)
 				case syscall.SIGUSR2:
 					rtcoverHandleDump(&mu, clean, unitsDir)
 				}
@@ -81,6 +93,7 @@ func rtcoverStart() func() {
 
 	return func() {
 		signal.Stop(sigCh)
+		signal.Ignore(syscall.SIGUSR1, syscall.SIGUSR2)
 		close(done)
 		wg.Wait()
 		rtcoverFlushOnShutdown(&mu, clean, unitsDir)
@@ -88,9 +101,13 @@ func rtcoverStart() func() {
 }
 
 func rtcoverValidCovDir(clean string) bool {
-	return filepath.IsAbs(clean) &&
-		strings.HasPrefix(clean, rtcoverTmpRoot) &&
-		clean != "/opt/tmp"
+	base, ok := strings.CutPrefix(clean, rtcoverTmpRoot)
+	if !ok || base == "" {
+		return false
+	}
+	return !strings.HasPrefix(base, ".") &&
+		!strings.Contains(base, "..") &&
+		!strings.Contains(base, "/")
 }
 
 func rtcoverValidUnit(unit string) bool {
@@ -167,17 +184,13 @@ func rtcoverWriteAck(clean, seq, status, detail string) {
 	_ = os.Rename(tmp, filepath.Join(clean, "ack"))
 }
 
-func rtcoverHandleReset(mu *sync.Mutex, clean, unitsDir string) {
+func rtcoverHandleReset(mu *sync.Mutex, clean string) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	seq, unit, err := rtcoverReadUnit(clean)
+	seq, _, err := rtcoverReadUnit(clean)
 	if err != nil {
 		rtcoverWriteAck(clean, seq, "err", err.Error())
-		return
-	}
-	if _, ok := rtcoverUnitDir(unitsDir, unit); !ok {
-		rtcoverWriteAck(clean, seq, "err", "invalid unit path")
 		return
 	}
 	if err := coverage.ClearCounters(); err != nil {

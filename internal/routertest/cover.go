@@ -28,6 +28,33 @@ var (
 	coverUnitRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,180}$`)
 )
 
+func coverTarget(t testing.TB) (covDir, root, unit string, ok bool) {
+	t.Helper()
+	rawDir := strings.TrimSpace(os.Getenv("XCP_RT_COVDIR"))
+	if rawDir == "" {
+		return "", "", "", false
+	}
+	root, _, _ = strings.Cut(t.Name(), "/")
+	if root == "" || root == "TestRouterZZFamilyCleanup" || !strings.HasPrefix(root, "TestRouter") {
+		return "", "", "", false
+	}
+	covDir = filepath.Clean(rawDir)
+	if !coverValidDir(covDir) {
+		t.Logf("cover: недопустимый XCP_RT_COVDIR=%q", rawDir)
+		return "", "", "", false
+	}
+	core := strings.TrimSpace(os.Getenv("XCP_RT_CORE"))
+	if core == "" {
+		core = "unknown"
+	}
+	unit = fmt.Sprintf("go.%s.%s", core, root)
+	if !coverValidUnit(unit) {
+		t.Logf("cover: недопустимое имя единицы покрытия %q", unit)
+		return "", "", "", false
+	}
+	return covDir, root, unit, true
+}
+
 // coverBegin сбрасывает счётчики Go-покрытия живого процесса xcp в начале
 // корневого TestRouter* и регистрирует выгрузку в t.Cleanup (D-26).
 // Активна только при непустом XCP_RT_COVDIR; идемпотентна по корневому имени
@@ -35,17 +62,8 @@ var (
 // повторный сброс не выполняют).
 func coverBegin(t testing.TB) {
 	t.Helper()
-	rawDir := strings.TrimSpace(os.Getenv("XCP_RT_COVDIR"))
-	if rawDir == "" {
-		return
-	}
-	root, _, _ := strings.Cut(t.Name(), "/")
-	if root == "" || root == "TestRouterZZFamilyCleanup" || !strings.HasPrefix(root, "TestRouter") {
-		return
-	}
-	covDir := filepath.Clean(rawDir)
-	if !coverValidDir(covDir) {
-		t.Logf("cover: недопустимый XCP_RT_COVDIR=%q", rawDir)
+	covDir, root, unit, ok := coverTarget(t)
+	if !ok {
 		return
 	}
 
@@ -57,26 +75,38 @@ func coverBegin(t testing.TB) {
 	coverStarted[root] = true
 	coverMu.Unlock()
 
-	core := strings.TrimSpace(os.Getenv("XCP_RT_CORE"))
-	if core == "" {
-		core = "unknown"
-	}
-	unit := fmt.Sprintf("go.%s.%s", core, root)
-	if !coverValidUnit(unit) {
-		t.Logf("cover: недопустимое имя единицы покрытия %q", unit)
-		return
-	}
-
 	coverSignal(t, covDir, unit, syscall.SIGUSR1, "reset")
 	t.Cleanup(func() {
 		coverSignal(t, covDir, unit, syscall.SIGUSR2, "dump")
 	})
 }
 
+// coverResetIfActive повторно сбрасывает счётчики активного корневого теста после уборки
+// чужих семейств в ExitFamiliesExcept, если окно покрытия уже было открыто до неё
+// (например, через Current(t) или CoreSpecific(t)).
+func coverResetIfActive(t testing.TB) {
+	t.Helper()
+	covDir, root, unit, ok := coverTarget(t)
+	if !ok {
+		return
+	}
+	coverMu.Lock()
+	active := coverStarted[root]
+	coverMu.Unlock()
+	if !active {
+		return
+	}
+	coverSignal(t, covDir, unit, syscall.SIGUSR1, "reset")
+}
+
 func coverValidDir(clean string) bool {
-	return filepath.IsAbs(clean) &&
-		strings.HasPrefix(clean, coverTmpRoot) &&
-		clean != "/opt/tmp"
+	base, ok := strings.CutPrefix(clean, coverTmpRoot)
+	if !ok || base == "" {
+		return false
+	}
+	return !strings.HasPrefix(base, ".") &&
+		!strings.Contains(base, "..") &&
+		!strings.Contains(base, "/")
 }
 
 func coverValidUnit(unit string) bool {
@@ -122,6 +152,61 @@ func coverWriteUnit(covDir, seq, unit string) error {
 	return nil
 }
 
+func coverProcHasCovDir(pid int, covDir string) bool {
+	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
+	if err != nil {
+		return false
+	}
+	want := "XCP_RT_COVDIR=" + covDir
+	for _, entry := range strings.Split(string(raw), "\x00") {
+		if entry == want {
+			return true
+		}
+	}
+	return false
+}
+
+func coverCheckAck(t testing.TB, ackPath, seq, unit, op string) (bool, error) {
+	t.Helper()
+	data, err := os.ReadFile(ackPath)
+	if err != nil {
+		return false, err
+	}
+	line := strings.TrimSpace(string(data))
+	switch {
+	case strings.HasPrefix(line, seq+"\tok\t"):
+		return true, nil
+	case strings.HasPrefix(line, seq+"\terr\t"):
+		t.Logf("cover %s (%s): rtcover err: %s", op, unit, strings.TrimPrefix(line, seq+"\terr\t"))
+		return true, nil
+	case strings.HasPrefix(line, seq+"\t"):
+		t.Logf("cover %s (%s): неожиданный ack: %s", op, unit, line)
+		return true, nil
+	}
+	return false, nil
+}
+
+func coverWaitAck(t testing.TB, covDir, seq, unit, op string) {
+	t.Helper()
+	ackPath := filepath.Join(covDir, "ack")
+	deadline := time.Now().Add(coverAckTimeout)
+	for {
+		done, err := coverCheckAck(t, ackPath, seq, unit, op)
+		if done {
+			return
+		}
+		if time.Now().After(deadline) {
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Logf("cover %s (%s): чтение ack: %v", op, unit, err)
+			} else {
+				t.Logf("cover %s (%s): таймаут ожидания ack (%s)", op, unit, coverAckTimeout)
+			}
+			return
+		}
+		time.Sleep(coverPollInterval)
+	}
+}
+
 func coverSignal(t testing.TB, covDir, unit string, sig syscall.Signal, op string) {
 	t.Helper()
 	seq := coverNextSeq()
@@ -135,38 +220,13 @@ func coverSignal(t testing.TB, covDir, unit string, sig syscall.Signal, op strin
 		t.Logf("cover %s (%s): процессов xcp %d (pidof: %s)", op, unit, len(pids), out)
 		return
 	}
+	if !coverProcHasCovDir(pids[0], covDir) {
+		t.Logf("cover %s (%s): PID %d запущен без XCP_RT_COVDIR=%s, сигнал пропущен", op, unit, pids[0], covDir)
+		return
+	}
 	if err := syscall.Kill(pids[0], sig); err != nil {
 		t.Logf("cover %s (%s): сигнал PID %d: %v", op, unit, pids[0], err)
 		return
 	}
-
-	ackPath := filepath.Join(covDir, "ack")
-	okPrefix := seq + "\tok\t"
-	errPrefix := seq + "\terr\t"
-	anyPrefix := seq + "\t"
-	deadline := time.Now().Add(coverAckTimeout)
-	for {
-		data, err := os.ReadFile(ackPath)
-		if err == nil {
-			line := strings.TrimSpace(string(data))
-			switch {
-			case strings.HasPrefix(line, okPrefix):
-				return
-			case strings.HasPrefix(line, errPrefix):
-				t.Logf("cover %s (%s): rtcover err: %s", op, unit, strings.TrimPrefix(line, errPrefix))
-				return
-			case strings.HasPrefix(line, anyPrefix):
-				t.Logf("cover %s (%s): неожиданный ack: %s", op, unit, line)
-				return
-			}
-		} else if !errors.Is(err, os.ErrNotExist) && time.Now().After(deadline) {
-			t.Logf("cover %s (%s): чтение ack: %v", op, unit, err)
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Logf("cover %s (%s): таймаут ожидания ack (%s)", op, unit, coverAckTimeout)
-			return
-		}
-		time.Sleep(coverPollInterval)
-	}
+	coverWaitAck(t, covDir, seq, unit, op)
 }
