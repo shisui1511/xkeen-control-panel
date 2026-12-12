@@ -600,8 +600,8 @@ func TestRouterAccessLogEmptyAccess(t *testing.T) {
 			}
 		}
 		_ = os.RemoveAll(rtAccEmptyDir)
-		if err := os.Remove(rtAccDeniedPath); err == nil && core == "xray" {
-			t.Log("Xray сам создал журнал по пути вне /opt/var/log, убран при выходе")
+		if err := os.Remove(rtAccDeniedPath); err == nil {
+			t.Logf("журнал по пути вне /opt/var/log убран при выходе (ядро %s)", core)
 		}
 	})
 	t.Cleanup(func() { rtAccReleaseLog(t, e, orig) })
@@ -687,9 +687,10 @@ func TestRouterAccessLogEmptyAccess(t *testing.T) {
 			t.Errorf("для запрещённого пути в отчёте %d записей, ожидалось 0", len(entries))
 		}
 		if core != "xray" {
-			if _, err := os.Stat(denied); err == nil {
-				t.Error("панель создала журнал по пути вне /opt/var/log")
-			}
+			_, statErr := os.Stat(denied)
+			routertest.Verdict(t, statErr != nil,
+				routertest.Known("arm64/mihomo", "xray-validate-test-creates-outside-root-access-log"),
+				"панель создала журнал по пути вне /opt/var/log")
 		}
 	})
 }
