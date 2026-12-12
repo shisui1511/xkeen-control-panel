@@ -49,6 +49,11 @@ async function tabReady(page: Page, testId: string): Promise<void> {
 /** Ожидает окно изменений и подтверждает применение (D-08). */
 async function confirmApply(page: Page): Promise<void> {
   const modal = page.getByTestId('apply-preview-modal');
+  // Если маршрутизацию ещё не принимала панель, сначала открывается диалог «Взять маршрутизацию»:
+  // «Применить только узлы» ведёт в то же окно изменений без взятия
+  const nodesOnly = page.getByTestId('take-routing-nodes-only');
+  await expect(modal.or(nodesOnly)).toBeVisible({ timeout: T.action });
+  if (await nodesOnly.isVisible()) await nodesOnly.click();
   await expect(modal).toBeVisible({ timeout: T.action });
   await modal.getByTestId('apply-preview-confirm').click();
   await expect(modal).toHaveCount(0, { timeout: T.save * 2 });

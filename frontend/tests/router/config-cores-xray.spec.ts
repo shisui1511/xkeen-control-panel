@@ -553,6 +553,9 @@ test(
       // объявление перезапуска перенесено в окно изменений (план 149-08, D-09)
       await page.getByTestId('config-apply').click();
       const modal = page.getByTestId('apply-preview-modal');
+      const nodesOnly = page.getByTestId('take-routing-nodes-only');
+      await expect(modal.or(nodesOnly)).toBeVisible({ timeout: T.action });
+      if (await nodesOnly.isVisible()) await nodesOnly.click();
       await expect(modal).toBeVisible({ timeout: T.action });
       await expect(
         modal.locator('[data-testid="draft-restart-note"][data-kernel="xray"][data-reason="port"]')
