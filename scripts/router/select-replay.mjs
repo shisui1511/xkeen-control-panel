@@ -636,31 +636,41 @@ export function buildModel(snap, root = ROOT) {
     if (!goByPkg.get(r.pkg).includes(r.test)) goByPkg.get(r.pkg).push(r.test);
   }
   // Playwright: проверки истории по спекам (название теста → спек)
-  const literal = new Map();
-  const templates = [];
+  const matchers = [];
   for (const r of facts) {
     if (r.kind !== 'pw') continue;
-    if (r.test) literal.set(r.test, r);
-    else if (r.titleTemplate) templates.push(r);
+    const match = coreMarks.titleMatcher(r);
+    if (!match) continue;
+    matchers.push({ row: r, match, isLiteral: r.test !== null, matched: false });
   }
-  const tplRe = templates.map((r) => ({
-    row: r,
-    re: new RegExp('^' + r.titleTemplate.replace(/[.*+?^()|[\]\\]/g, '\\$&').replace(/\$\{[^}]*\}/g, '.*') + '$')
-  }));
+  matchers.sort((a, b) => Number(b.isLiteral) - Number(a.isLiteral));
   const pwBySpec = new Map(); // спек → [{ title, sec, coreMarked, tier, oneCore }]
-  let pwUnmapped = 0; // секунды проверок истории без спека в фактах (полный выбор их учитывает)
+  const pwUnmapped = 0; // удалённые/переименованные исторические проверки pw: в расчёт не идут
   for (const check of Object.keys(snap.medians).sort()) {
     if (!check.startsWith('pw:')) continue;
-    const title = check.slice(3);
-    const row = literal.get(title) || tplRe.find((t) => t.re.test(title))?.row;
     const sec = secs(check);
     if (sec === null) continue;
-    if (!row) {
-      pwUnmapped += sec;
-      continue;
-    }
+    const hit = matchers.find((m) => m.match(check));
+    if (!hit) continue;
+    hit.matched = true;
+    const row = hit.row;
+    const title = check.slice(3);
     if (!pwBySpec.has(row.spec)) pwBySpec.set(row.spec, []);
-    pwBySpec.get(row.spec).push({ title, sec, coreMarked: row.coreMarked, tier: row.tier, oneCore: Boolean(row.oneCore) });
+    pwBySpec
+      .get(row.spec)
+      .push({ title, sec, coreMarked: row.coreMarked, tier: row.tier, oneCore: Boolean(row.oneCore) });
+  }
+  for (const m of matchers) {
+    if (m.matched) continue;
+    const row = m.row;
+    if (!pwBySpec.has(row.spec)) pwBySpec.set(row.spec, []);
+    pwBySpec.get(row.spec).push({
+      title: row.test || row.titleTemplate,
+      sec: unknown,
+      coreMarked: row.coreMarked,
+      tier: row.tier,
+      oneCore: Boolean(row.oneCore)
+    });
   }
   // Go: секунды каждого теста — массивом (сумма этапа { all }) и по имени (вычет skip «одно ядро»)
   const goNames = [...new Set(facts.filter((r) => r.kind === 'go').map((r) => r.test))];
