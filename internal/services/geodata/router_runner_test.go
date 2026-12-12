@@ -90,11 +90,11 @@ func rtRunUserEntries(t *testing.T) []string {
 
 // TestRouterXKeenUpdateRun запускает настоящий `xkeen -ug` панельным запускателем
 // (как cron, мимо панели), проверяет чистоту строк, разбор итога по файлам и то,
-// что перезапущенное ядро поднялось. Ядро не переключается и не читается для выбора
-// поведения, поэтому метки ядра нет; на обоих ядрах сценарий идёт в сессиях стенда.
+// что перезапущенное ядро поднялось. Метка OneCore (покрытие CoreSpecific —
+// TestRouterGeodataEnableStandard): запускатель и разбор вывода не зависят от активного ядра.
 func TestRouterXKeenUpdateRun(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальная загрузка: настоящий xkeen -ug панельным запускателем")
-	routertest.Current(t)
+	routertest.OneCore(t, "запускатель Runner.Run([-ug]), парсер вывода, буфер и таймаут не зависят от активного ядра; возврат активного ядра после -ug покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	if !rtRunExists(rtRunXKeenBin) {
 		t.Skipf("нет %s: XKeen не установлен", rtRunXKeenBin)
 	}

@@ -27,9 +27,9 @@ import (
 // secret не печатается. Буквальный ключ «<<» в кавычках (T-147-19) панель
 // отклоняет в корне секции (raw_reserved) и пишет в профиль в кавычках во
 // вложенном отображении: без кавычек Mihomo прочёл бы его слиянием и подмешал
-// бы вложенный external-controller в корень без secret. Метка ядра: при активном Mihomo профиль с контроллером
-// идёт перезагрузкой ядра, при Xray пишутся только файлы, а помощник взятия
-// сверяет возврат по ядру цели.
+// бы вложенный external-controller в корень без secret. Метка OneCore (покрытие
+// CoreSpecific — TestRouterCoresRetakeBeforeApply): проверка ключей контроллера и
+// secret профиля Mihomo не зависит от активного ядра.
 
 // rtCoresCtlSecret — непустая строка-фикстура secret.
 const rtCoresCtlSecret = "xcp-ctl-fixture"
@@ -154,10 +154,10 @@ func rtCoresCtlSave(t *testing.T, e *rtSrc, section string, form any, advanced s
 	})
 }
 
-// rtCoresCtlRestore возвращает секции main, inbounds, other к исходным значениям
-// и применяет, если черновик отличается. Save делает секцию управляемой, поэтому
+// rtCoresCtlResetDraft возвращает секции main, inbounds, other к исходным
+// значениям в черновике без «Применить». Save делает секцию управляемой, поэтому
 // возвращает и секцию, снятую с управления через общий черновик.
-func (b *rtCoresCtlBase) rtCoresCtlRestore(t *testing.T) {
+func (b *rtCoresCtlBase) rtCoresCtlResetDraft(t *testing.T) {
 	t.Helper()
 	c := b.e.with(t)
 	for _, section := range rtCoresCtlSections {
@@ -166,7 +166,14 @@ func (b *rtCoresCtlBase) rtCoresCtlRestore(t *testing.T) {
 			t.Errorf("возврат секции %s: %d %s", rtCoresCtlTitle(section), r.Status, r.Code)
 		}
 	}
-	if c.rtRtDraftChanges() > 0 {
+}
+
+// rtCoresCtlRestore возвращает секции main, inbounds, other к исходным значениям
+// и применяет, если черновик отличается.
+func (b *rtCoresCtlBase) rtCoresCtlRestore(t *testing.T) {
+	t.Helper()
+	b.rtCoresCtlResetDraft(t)
+	if c := b.e.with(t); c.rtRtDraftChanges() > 0 {
 		c.rtRtApplyOK("возврат секций Mihomo")
 	}
 }
@@ -321,7 +328,7 @@ func rtCoresCtlUnmanage(t *testing.T, e *rtSrc, section string) {
 // мимо save, блокирует «Применить» этим же кодом в checks снимка.
 func TestRouterCoresMihomoControllerSecret(t *testing.T) {
 	routertest.Slow(t, "серия «Применить» с перезапуском Mihomo: external-controller и secret секций")
-	tg := routertest.CoreSpecific(t)
+	tg := routertest.OneCore(t, "проверка ключей контроллера и secret профиля Mihomo не зависит от активного ядра; применение секций Mihomo на обоих ядрах покрывает TestRouterCoresRetakeBeforeApply", "TestRouterCoresRetakeBeforeApply")
 	e := rtNewSrc(t)
 	e.freshDraft()
 	e.rtRstIdle()
@@ -355,7 +362,7 @@ func TestRouterCoresMihomoControllerSecret(t *testing.T) {
 	t.Cleanup(func() { base.rtCoresCtlRestore(t) })
 
 	t.Run("main_without_secret", func(t *testing.T) {
-		t.Cleanup(func() { base.rtCoresCtlRestore(t) })
+		t.Cleanup(func() { base.rtCoresCtlResetDraft(t) })
 		s := e.with(t)
 		p := base.parts["main"]
 		for _, key := range rtCoresCtlKeys {
@@ -365,13 +372,13 @@ func TestRouterCoresMihomoControllerSecret(t *testing.T) {
 			}
 			r := rtCoresCtlSave(t, s, "main", p.form, text)
 			if rtCoresCtlExpectKey(t, r, "main", key, "save") {
-				base.rtCoresCtlRestore(t)
+				base.rtCoresCtlResetDraft(t)
 			}
 		}
 	})
 
 	t.Run("inbounds_with_and_without_secret", func(t *testing.T) {
-		t.Cleanup(func() { base.rtCoresCtlRestore(t) })
+		t.Cleanup(func() { base.rtCoresCtlResetDraft(t) })
 		s := e.with(t)
 		p := base.parts["inbounds"]
 		for _, key := range rtCoresCtlKeys {
@@ -381,7 +388,7 @@ func TestRouterCoresMihomoControllerSecret(t *testing.T) {
 			}
 			r := rtCoresCtlSave(t, s, "inbounds", p.form, text)
 			if rtCoresCtlExpectKey(t, r, "inbounds", key, "save") {
-				base.rtCoresCtlRestore(t)
+				base.rtCoresCtlResetDraft(t)
 			}
 		}
 		// С secret в той же секции контроллер применяется. external-controller-tls
@@ -397,7 +404,7 @@ func TestRouterCoresMihomoControllerSecret(t *testing.T) {
 	})
 
 	t.Run("secret_in_other_section", func(t *testing.T) {
-		t.Cleanup(func() { base.rtCoresCtlRestore(t) })
+		t.Cleanup(func() { base.rtCoresCtlResetDraft(t) })
 		s := e.with(t)
 		mainP, otherP := base.parts["main"], base.parts["other"]
 
@@ -432,7 +439,7 @@ func TestRouterCoresMihomoControllerSecret(t *testing.T) {
 	})
 
 	t.Run("secret_edge_cases", func(t *testing.T) {
-		t.Cleanup(func() { base.rtCoresCtlRestore(t) })
+		t.Cleanup(func() { base.rtCoresCtlResetDraft(t) })
 		s := e.with(t)
 		mainP, otherP := base.parts["main"], base.parts["other"]
 
@@ -443,7 +450,7 @@ func TestRouterCoresMihomoControllerSecret(t *testing.T) {
 			rtCoresCtlAccepted(t, "Прочие ключи", "external-controller-tls", "raw/parse")
 		}
 		if rtCoresCtlExpectKey(t, rtCoresCtlSave(t, s, "other", otherP.form, tls), "other", "external-controller-tls", "save") {
-			base.rtCoresCtlRestore(t)
+			base.rtCoresCtlResetDraft(t)
 		}
 
 		// 2. Пустой secret рядом с непустым в другой секции: корень получил бы
@@ -482,7 +489,7 @@ func TestRouterCoresMihomoControllerSecret(t *testing.T) {
 	})
 
 	t.Run("root_key_duplicate", func(t *testing.T) {
-		t.Cleanup(func() { base.rtCoresCtlRestore(t) })
+		t.Cleanup(func() { base.rtCoresCtlResetDraft(t) })
 		s := e.with(t)
 		mainP, inbP, otherP := base.parts["main"], base.parts["inbounds"], base.parts["other"]
 
@@ -497,7 +504,7 @@ func TestRouterCoresMihomoControllerSecret(t *testing.T) {
 		}
 		r := rtCoresCtlSave(t, s, "main", mainP.form, mainSecret)
 		if rtCoresCtlExpectIssue(t, r, "main", "secret", rtCoresCtlDupCode, "save") {
-			base.rtCoresCtlRestore(t)
+			base.rtCoresCtlResetDraft(t)
 			if back := rtCoresCtlSave(t, s, "other", otherP.form, withSecret); back.Status != http.StatusOK {
 				t.Fatalf("Прочие ключи: secret: %d %s", back.Status, back.Code)
 			}
@@ -505,7 +512,7 @@ func TestRouterCoresMihomoControllerSecret(t *testing.T) {
 		inbSecret := rtCoresCtlAdvanced(t, inbP.advanced, map[string]any{"secret": rtCoresCtlSecret})
 		r = rtCoresCtlSave(t, s, "inbounds", inbP.form, inbSecret)
 		if rtCoresCtlExpectIssue(t, r, "inbounds", "secret", rtCoresCtlDupCode, "save") {
-			base.rtCoresCtlRestore(t)
+			base.rtCoresCtlResetDraft(t)
 			if back := rtCoresCtlSave(t, s, "other", otherP.form, withSecret); back.Status != http.StatusOK {
 				t.Fatalf("Прочие ключи: secret: %d %s", back.Status, back.Code)
 			}
@@ -522,7 +529,7 @@ func TestRouterCoresMihomoControllerSecret(t *testing.T) {
 		}
 		r = rtCoresCtlSave(t, s, "main", mainP.form, mainCtl)
 		if rtCoresCtlExpectIssue(t, r, "main", "external-controller", rtCoresCtlDupCode, "save") {
-			base.rtCoresCtlRestore(t)
+			base.rtCoresCtlResetDraft(t)
 		}
 
 		// 3. Дубль, записанный мимо save (общий черновик): проверка черновика
@@ -556,7 +563,7 @@ func TestRouterCoresMihomoControllerSecret(t *testing.T) {
 	})
 
 	t.Run("merge_key_literal", func(t *testing.T) {
-		t.Cleanup(func() { base.rtCoresCtlRestore(t) })
+		t.Cleanup(func() { base.rtCoresCtlResetDraft(t) })
 		s := e.with(t)
 
 		// 1. Ключ «<<» в кавычках в корне секции: в профиле без кавычек он стал бы
@@ -570,7 +577,7 @@ func TestRouterCoresMihomoControllerSecret(t *testing.T) {
 			}
 			r := rtCoresCtlSave(t, s, section, p.form, text)
 			if rtCoresCtlExpectIssue(t, r, section, "<<", configlayer.IssueRawReserved, "save") {
-				base.rtCoresCtlRestore(t)
+				base.rtCoresCtlResetDraft(t)
 			}
 		}
 

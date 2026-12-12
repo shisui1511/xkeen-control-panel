@@ -151,7 +151,7 @@ func rtTplProfileCount() int {
 // заглушки подписки, настоящий mihomo -t принял; затем предпросмотр, занятое имя (409),
 // шаблон вне списка (400) и профиль без единого источника.
 func TestRouterProfileTemplates(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "создание профилей из шаблонов и проверка mihomo -t не зависят от активного ядра; применение профиля на обоих ядрах покрывает TestRouterProfileActivatePID", "TestRouterProfileActivatePID")
 	if _, err := os.Stat(rtSaveBinary); err != nil {
 		t.Skip("Mihomo не установлен на стенде")
 	}
@@ -366,10 +366,11 @@ func rtCpExists(path string) bool {
 // proxy_providers/xcp-*; отказ `mihomo -t` не оставляет ни профиля, ни копий; отпускание
 // удаляет файлы xcp-* списков, копия и её списки остаются и принимаются mihomo -t;
 // при отпущенном — 409 panel_absent; копия профиля пользователя и обычного config.yaml
-// побайтная. Метки ядра нет: взятие идёт при любом активном ядре.
+// побайтная. Метка OneCore (покрытие CoreSpecific — TestRouterProfileActivatePID):
+// взятие и копирование профиля не зависят от активного ядра.
 func TestRouterProfileCopyPanel(t *testing.T) {
 	routertest.Slow(t, "взятие маршрутизации Mihomo с «Применить», перезапуском и проверками mihomo -t")
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "копирование профиля панели Mihomo и проверка mihomo -t не зависят от активного ядра; применение профиля на обоих ядрах покрывает TestRouterProfileActivatePID", "TestRouterProfileActivatePID")
 	if _, err := os.Stat(rtSaveBinary); err != nil {
 		t.Skip("Mihomo не установлен на стенде")
 	}
@@ -624,10 +625,10 @@ func rtDepNames(t *testing.T, r rtSrcResp) []string {
 // Трасса: профили rt-dep-a (ссылка на xcp-my), rt-dep-b (без неё) и профиль с битым
 // YAML со строкой path proxy_providers/xcp-my.yaml → deps?source=my называет a и битый,
 // all=1 — тех же, неверный source — 400; источник «Мои узлы» удаляется и применяется,
-// удаление не блокируется, файл rt-dep-a не меняется побайтно. Метки ядра нет: поиск
-// только читает файлы профилей.
+// удаление не блокируется, файл rt-dep-a не меняется побайтно. Метка OneCore
+// (покрытие CoreSpecific — TestRouterProfileActivatePID): поиск только читает файлы профилей.
 func TestRouterProfileDeps(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "проверка зависимостей профилей Mihomo по файлам не зависит от активного ядра; применение профиля на обоих ядрах покрывает TestRouterProfileActivatePID", "TestRouterProfileActivatePID")
 	if _, err := os.Stat(rtSaveBinary); err != nil {
 		t.Skip("Mihomo не установлен на стенде")
 	}
@@ -698,23 +699,55 @@ func (e *rtSrc) rtFillSniffer() (value map[string]any, dirty bool) {
 	return value, dirty
 }
 
-// rtFillDropSaved удаляет сохранённые значения секций Mihomo из черновика и
-// применяет, если они там были. Секции под управлением панели не трогаются.
-func (e *rtSrc) rtFillDropSaved() {
+// rtFillPresetSniffer сбрасывает в черновике только секцию sniffer Mihomo на
+// встроенный пресет без «Применить» (работает в состояниях pending и panel),
+// сохраняя родные main/inbounds/dns/other стенда (порты, tun, listeners).
+func (e *rtSrc) rtFillPresetSniffer() {
 	e.t.Helper()
-	if _, taken := e.rtRtOwnership("mihomo"); taken {
-		return
+	r := e.rtCoresPost("/preset", map[string]any{"kernel": "mihomo", "section": "sniffer"})
+	if r.Status != http.StatusOK {
+		e.t.Fatalf("пресет секции Mihomo sniffer: %d %s", r.Status, r.Code)
 	}
+}
+
+// rtFillSnapshot сохраняет form и advanced всех 5 секций Mihomo из одного вида
+// для последующего возврата в черновик через /cores/save.
+func (e *rtSrc) rtFillSnapshot() map[string]rtCoresCtlPart {
+	e.t.Helper()
+	view := e.rtCoresView("mihomo")
+	snap := make(map[string]rtCoresCtlPart, len(configlayer.MihomoSectionIDs))
 	for _, id := range configlayer.MihomoSectionIDs {
-		r := e.call(http.MethodPost, "/api/configlayer/draft", map[string]any{"revision": e.revision(), "section": configlayer.CoreSectionName(configlayer.KernelMihomo, id), "value": nil})
+		sec := rtCoresSection(view, id)
+		if sec == nil {
+			e.t.Fatalf("в виде Mihomo нет секции %s", id)
+		}
+		form := sec["form"]
+		if form == nil {
+			form = map[string]any{}
+		}
+		adv, _ := sec["advanced"].(string)
+		snap[id] = rtCoresCtlPart{form: form, advanced: adv}
+	}
+	return snap
+}
+
+// rtFillRestoreDraft возвращает в черновик сохранённые секции Mihomo без «Применить».
+// Ошибки отмечает через Errorf, чтобы сбой одной секции не прерывал остальные
+// и не срывал rtCoresLiveCleanup.
+func (e *rtSrc) rtFillRestoreDraft(snap map[string]rtCoresCtlPart) {
+	e.t.Helper()
+	for _, id := range configlayer.MihomoSectionIDs {
+		p, ok := snap[id]
+		if !ok {
+			continue
+		}
+		r := e.rtCoresPost("/save", map[string]any{
+			"kernel": "mihomo", "section": id, "form": p.form, "advanced": p.advanced,
+		})
 		if r.Status != http.StatusOK {
-			e.t.Fatalf("удаление сохранённой секции Mihomo %s: %d %s", id, r.Status, r.Code)
+			e.t.Errorf("возврат секции Mihomo %s: %d %s", id, r.Status, r.Code)
 		}
 	}
-	if e.rtRtDraftChanges() > 0 {
-		e.rtRtApplyOK("сброс сохранённых секций Mihomo")
-	}
-	e.rtRstIdle()
 }
 
 // rtFillHasSkip — в секции sniffer есть skip-domain с записью шаблона.
@@ -733,11 +766,11 @@ func rtFillHasSkip(sniffer map[string]any) bool {
 // sniffer шаблона и нет его proxy-providers (заглушка подписки) → неизвестный шаблон,
 // профиль и пустой запрос — 400 invalid_input → Mihomo отпущен: fill — 409
 // section_not_managed. Взят шаблон smart-antifilter: у zkeen в sniffer есть ссылка на
-// набор правил rule-set:..., которого в профиле панели нет. Метки ядра нет: взятие идёт
-// при любом активном ядре.
+// набор правил rule-set:..., которого в профиле панели нет. Метка OneCore (покрытие
+// CoreSpecific — TestRouterProfileActivatePID): заполнение секций не зависит от активного ядра.
 func TestRouterCoresFill(t *testing.T) {
 	routertest.Slow(t, "«Применить» с перезапуском Mihomo после fill шаблона и отпускание")
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "заполнение секций Mihomo из шаблона и проверка mihomo -t не зависят от активного ядра; применение профиля на обоих ядрах покрывает TestRouterProfileActivatePID", "TestRouterProfileActivatePID")
 	if _, err := os.Stat(rtSaveBinary); err != nil {
 		t.Skip("Mihomo не установлен на стенде")
 	}
@@ -750,12 +783,23 @@ func TestRouterCoresFill(t *testing.T) {
 		t.Fatalf("шаблон %s больше не содержит заглушки подписки или skip-domain: сценарий устарел", file)
 	}
 
-	// Значения секций Mihomo переживают отпускание (D-09): прошлый прогон оставил
-	// бы sniffer шаблона в черновике, и проверка «до заполнения» не имела бы смысла.
-	e.rtFillDropSaved()
-	t.Cleanup(e.rtFillDropSaved)
-
-	m := rtCoresLiveMihomoTake(t, e, tg)
+	// Значения секций Mihomo переживают отпускание (D-09): сбрасываем на пресет
+	// только секцию sniffer, чтобы убрать чужие ссылки rule-set из config.yaml стенда,
+	// не затирая родные порты и tun/listeners в main/inbounds/dns/other. После
+	// применения запоминаем снимок всех 5 секций и возвращаем его в черновик перед
+	// отпусканием и в t.Cleanup.
+	m := rtCoresLiveMihomoTakeDraft(t, e, tg)
+	e.rtFillPresetSniffer()
+	e.rtRtApplyOK("взятие маршрутизации Mihomo с пресетом sniffer")
+	saved := e.rtFillSnapshot()
+	t.Cleanup(func() {
+		if !m.taken {
+			return
+		}
+		c := e.with(t)
+		c.rtRstIdle()
+		c.rtFillRestoreDraft(saved)
+	})
 	panelFile := rtTplProfilePath("xcp-main")
 	before, err := os.ReadFile(panelFile)
 	if err != nil {
@@ -807,6 +851,8 @@ func TestRouterCoresFill(t *testing.T) {
 		}
 	}
 
+	e.rtRstIdle()
+	e.rtFillRestoreDraft(saved)
 	if !m.rtCoresLiveRelease(t) {
 		t.FailNow()
 	}

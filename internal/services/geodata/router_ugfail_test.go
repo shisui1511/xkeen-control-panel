@@ -164,7 +164,7 @@ func rtFailEntry(t *testing.T, store *lists.GeodataStore, file, url string) {
 // GitHub — updated.
 func TestRouterGeodataUpdateFailures(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "внесение сбоя: отказ загрузки через настоящий XKeen, плюс реальная загрузка небольшого файла")
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "разбор сбоев -ug на loopback и roscomvpn_geosite не зависит от активного ядра; возврат активного ядра после -ug покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	if _, err := os.Stat(rtRunXKeenBin); err != nil {
 		t.Skipf("нет %s: XKeen не установлен", rtRunXKeenBin)
 	}

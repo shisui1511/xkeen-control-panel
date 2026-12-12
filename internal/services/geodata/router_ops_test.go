@@ -22,8 +22,10 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
-// Сценарии операций записи менеджера geodata на устройстве. Ядро не читается и не
-// переключается — метки ядра нет.
+// Сценарии операций записи менеджера geodata на устройстве.
+// TestRouterGeodataEnableStandard проверяет возврат активного ядра после двух
+// настоящих `xkeen -ug` (CoreSpecific); TestRouterGeodataOps работает во временном
+// каталоге без запуска `-ug` (OneCore).
 
 // rtOpsEntry — запись с этим файлом и адресом есть в xkeen.json хранилища.
 func rtOpsEntry(t *testing.T, store *lists.GeodataStore, file, url string) bool {
@@ -90,11 +92,12 @@ func rtOpsBlocks(lines []string, name string) int {
 
 // TestRouterGeodataEnableStandard — двухшаговое включение стандартного набора (D-01)
 // настоящим XKeen: временная запись, первый `-ug` качает файл, панель убирает запись и
-// сообщает об этом, второй `-ug` качает файл один раз по стандартной ветке XKeen.
+// сообщает об этом, второй `-ug` качает файл один раз по стандартной ветке XKeen;
+// после обоих `-ug` проверяется возврат активного ядра (CoreSpecific).
 // xkeen.json стенда возвращается целиком, файл набора — как был.
 func TestRouterGeodataEnableStandard(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальная загрузка: два настоящих xkeen -ug качают файл стандартного набора")
-	tg := routertest.Current(t)
+	tg := routertest.CoreSpecific(t)
 	if _, err := os.Stat(rtRunXKeenBin); err != nil {
 		t.Skipf("нет %s: XKeen не установлен", rtRunXKeenBin)
 	}
@@ -282,7 +285,7 @@ const rtOpsComment = "комментарий владельца должен п�
 // loopback, блок проверки, занятое имя, смена адреса, gh_proxy, дубль, набор каталога,
 // «довести включение», отказы и установка jq. `-ug` не запускается.
 func TestRouterGeodataOps(t *testing.T) {
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "операции записи xkeen.json во временном каталоге и loopback probe не зависят от активного ядра; работу -ug с активным ядром покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	rtAllowPrivate(t)
 	if _, err := os.Stat(rtRunXKeenBin); err != nil {
 		t.Skipf("нет %s: XKeen не установлен", rtRunXKeenBin)
@@ -324,9 +327,15 @@ func TestRouterGeodataOps(t *testing.T) {
 			t.Skip("стенд: нет jq")
 		}
 	}
-	backups := func() int {
-		m, _ := filepath.Glob(filepath.Join(tg.WorkDir, "rt-geodata-*", "backup", "xkeen", "*"))
-		return len(m)
+	backupSnap := func() map[string][]byte {
+		m, _ := filepath.Glob(filepath.Join(tg.WorkDir, "rt-geodata-*", "backup", "xkeen", "xkeen.json.*"))
+		snap := make(map[string][]byte, len(m))
+		for _, p := range m {
+			if b, err := os.ReadFile(p); err == nil {
+				snap[p] = b
+			}
+		}
+		return snap
 	}
 	if err := svc.staticCheck(); err != nil {
 		t.Skipf("стенд: %v", err)
@@ -399,7 +408,7 @@ func TestRouterGeodataOps(t *testing.T) {
 		if pv.Base != lists.ContentBase(before) || pv.Before != before || !pv.CommentsKept {
 			t.Fatalf("предпросмотр: base совпадает=%v comments_kept=%v", pv.Base == lists.ContentBase(before), pv.CommentsKept)
 		}
-		nb := backups()
+		beforeBackups := backupSnap()
 		if err := svc.Write(ctx, op, pv.Base, false, false); err != nil {
 			t.Fatalf("Write: %v", err)
 		}
@@ -412,7 +421,15 @@ func TestRouterGeodataOps(t *testing.T) {
 		if !strings.Contains(read(), rtOpsComment) {
 			t.Errorf("комментарии потеряны")
 		}
-		if backups() <= nb {
+		afterBackups := backupSnap()
+		created := false
+		for p, data := range afterBackups {
+			if !bytes.Equal(beforeBackups[p], data) && bytes.Equal(data, []byte(before)) {
+				created = true
+				break
+			}
+		}
+		if !created {
 			t.Errorf("резервная копия xkeen.json не создана")
 		}
 		if svc.hasPending() {

@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing"
 )
@@ -20,8 +21,8 @@ import (
 // Сценарии WR-05 на устройстве: чужой конфиг, который не удалось прочитать, не
 // превращается в «ссылок нет». Разреженный файл больше foreignMaxSize и FIFO вместо
 // профиля — настоящие случаи «не прочитан» (root игнорирует права доступа, chmod не
-// годится); разреженный файл не пишет данные на флешку. Ядро не переключается —
-// метки ядра нет.
+// годится); разреженный файл не пишет данные на флешку. Метка OneCore (покрытие
+// CoreSpecific — TestRouterGeodataEnableStandard): ядро не переключается.
 
 // rtForeignSparse создаёт разреженный файл размером foreignMaxSize+1.
 func rtForeignSparse(t *testing.T, path string) {
@@ -50,6 +51,7 @@ func rtForeignHas(refs []ForeignRef, file string, line int) bool {
 // не обычный файл) даёт место со строкой 0, и удаление блокируется на двух путях:
 // пометка (Drop) и шаг после «Применить» (AfterApply); файл dat остаётся на месте.
 func TestRouterGeodataForeignUnreadable(t *testing.T) {
+	routertest.OneCore(t, "проверка нечитаемого чужого конфига во временном слое не зависит от активного ядра; работу geodata с активным ядром покрывает TestRouterGeodataEnableStandard", "TestRouterGeodataEnableStandard")
 	e := rtRemoveNewEnv(t)
 	e.apply(t)
 

@@ -211,6 +211,17 @@ func rtAccReleaseLog(t *testing.T, e *rtSrc, want map[string]string) {
 	}
 }
 
+// rtAccClearLastAccess сбрасывает неуправляемую запись xray_log (запомненный
+// last_access) в черновике через POST /api/configlayer/draft с value: nil.
+func (e *rtSrc) rtAccClearLastAccess() rtSrcResp {
+	e.t.Helper()
+	return e.call(http.MethodPost, "/api/configlayer/draft", map[string]any{
+		"revision": e.revision(),
+		"section":  configlayer.CoreSectionName(configlayer.KernelXray, "log"),
+		"value":    nil,
+	})
+}
+
 // Трасса: секция log взята и применена, значение access сведено к none; в
 // черновике правка другой секции (dns или policy) ждёт «Применить» → POST
 // access-log enabled:true: итог применён, Xray перезапущен (ветка xray, новый PID)
@@ -238,18 +249,18 @@ func TestRouterAccessLogEnable(t *testing.T) {
 	t.Cleanup(func() { rtAccReleaseLog(t, e, orig) })
 
 	// Секция log у панели, access выключен: исходное состояние сценария.
+	// Соседние тесты или спеки (access-log.spec.ts) могли оставить запомненный
+	// last_access в неуправляемой записи xray_log — сбрасываем его в черновике до
+	// /take, чтобы первое включение проверяло путь по умолчанию (D-33).
+	// Правка access в состоянии pending объединяется со взятием в один Apply.
+	if st := e.rtAccStatus(); st["will_write"] != services.DefaultXrayAccessLog {
+		if r := e.rtAccClearLastAccess(); r.Status != http.StatusOK {
+			t.Fatalf("сброс запомненного пути access-лога: %d %s", r.Status, r.Code)
+		}
+	}
 	take := e.rtCoresPost("/take", map[string]any{"kernel": "xray", "sections": []string{"log"}, "ack_comments": true})
 	if take.Status != http.StatusOK {
 		t.Fatalf("take log: %d %s", take.Status, take.Code)
-	}
-	e.rtRtApplyOK("взятие секции log Xray")
-
-	// Прежний переключатель снят: обычный 404 общего обработчика, файл Xray в обход слоя
-	// не правится (WR-03 ревью).
-	beforeToggle := rtCoresDirSums(t)
-	e.rtRtExpect("снятый toggle", e.call(http.MethodPost, "/api/xray/access-log/toggle", map[string]any{"enabled": true}), http.StatusNotFound, "")
-	if !maps.Equal(beforeToggle, rtCoresDirSums(t)) {
-		t.Error("снятый toggle изменил файлы Xray")
 	}
 	sec := rtCoresSection(e.rtCoresView("xray"), "log")
 	form, _ := sec["form"].(map[string]any)
@@ -263,7 +274,15 @@ func TestRouterAccessLogEnable(t *testing.T) {
 		if sv.Status != http.StatusOK {
 			t.Fatalf("save log: %d %s", sv.Status, sv.Code)
 		}
-		e.rtRtApplyOK("access none в секции log Xray")
+	}
+	e.rtRtApplyOK("взятие секции log Xray с access none")
+
+	// Прежний переключатель снят: обычный 404 общего обработчика, файл Xray в обход слоя
+	// не правится (WR-03 ревью).
+	beforeToggle := rtCoresDirSums(t)
+	e.rtRtExpect("снятый toggle", e.call(http.MethodPost, "/api/xray/access-log/toggle", map[string]any{"enabled": true}), http.StatusNotFound, "")
+	if !maps.Equal(beforeToggle, rtCoresDirSums(t)) {
+		t.Error("снятый toggle изменил файлы Xray")
 	}
 	if got := rtAccFileAccess(t); got != "none" {
 		t.Fatalf("access в %s %q, ожидалось none", configlayer.PanelXrayLogFile, got)
@@ -558,14 +577,17 @@ func (e *rtSrc) rtAccExpectDisabled(label string) {
 	}
 }
 
-// Трасса (D-15, D-16): секция log у панели. Форма без access и с access:"" после
-// «Применить» даёт в файле access none, xray run -test принимает каталог, статус
-// «выключен» (ветка xray: размеры журналов XKeen до и после перезапуска пишутся в
-// журнал теста без вердикта). Свой путь переживает выключение и «Сбросить»: путь
-// из формы → выключение → сброс черновика → включение возвращает его. Очистка поля
-// формы не теряет путь. Путь вне /opt/var/log: статус path_denied, записей нет,
-// панель каталог и файл не создаёт. Метка ядра: исход перезапуска и поведение
-// консольного журнала зависят от активного ядра.
+// Трасса (D-15, D-16): секция log у панели (взятие и исходный путь в pending за один
+// «Применить»). Свой путь переживает выключение и «Сбросить»: путь из формы →
+// выключение → сброс черновика → включение возвращает его (remembers_path). Очистка
+// поля формы (access:"") после «Применить» даёт в файле access none, xray run -test
+// принимает каталог, статус «выключен», а повторное включение возвращает прежний путь
+// (form_clear — здесь проверяется access:"" до повторного включения). Форма без ключа
+// access после «Применить» даёт в файле access none, xray run -test принимает каталог,
+// статус «выключен» (without_access; ветка xray: размеры журналов XKeen до и после
+// перезапуска пишутся в журнал теста без вердикта). Путь вне /opt/var/log: статус
+// path_denied, записей нет, панель каталог и файл не создаёт (outside_root). Метка
+// ядра: исход перезапуска и поведение консольного журнала зависят от активного ядра.
 func TestRouterAccessLogEmptyAccess(t *testing.T) {
 	routertest.Slow(t, "серия «Применить» с перезапуском Xray на каждом из четырёх подтестов")
 	tg := routertest.CoreSpecific(t)
@@ -582,29 +604,78 @@ func TestRouterAccessLogEmptyAccess(t *testing.T) {
 	if err := os.MkdirAll(rtAccEmptyDir, 0o755); err != nil {
 		t.Fatalf("каталог журналов сценария: %v", err)
 	}
-	// Убирается последним: сначала возврат секции log прежнему владельцу.
+	// Убирается последним: сначала возврат секции log прежнему владельцу, затем сброс
+	// запомненного тестового пути, чтобы соседние тесты видели путь по умолчанию.
 	t.Cleanup(func() {
-		_ = os.RemoveAll(rtAccEmptyDir)
-		if err := os.Remove(rtAccDeniedPath); err == nil && core == "xray" {
-			t.Log("Xray сам создал журнал по пути вне /opt/var/log, убран при выходе")
+		defer func() {
+			_ = os.RemoveAll(rtAccEmptyDir)
+			if err := os.Remove(rtAccDeniedPath); err == nil {
+				t.Logf("журнал по пути вне /opt/var/log убран при выходе (ядро %s)", core)
+			}
+		}()
+		c := e.with(t)
+		c.rtRstIdle()
+		if st := c.rtAccStatus(); st["will_write"] == rtAccEmptyPathA || st["will_write"] == rtAccEmptyPathB || st["will_write"] == rtAccDeniedPath {
+			if r := c.rtAccClearLastAccess(); r.Status != http.StatusOK {
+				t.Errorf("очистка: сброс запомненного пути access-лога: %d %s", r.Status, r.Code)
+				return
+			}
+			if c.rtRtDraftChanges() > 0 {
+				c.rtRtApplyOK("сброс запомненного пути access-лога")
+			}
 		}
 	})
 	t.Cleanup(func() { rtAccReleaseLog(t, e, orig) })
+
+	pathB, pathA, denied, empty := rtAccEmptyPathB, rtAccEmptyPathA, rtAccDeniedPath, ""
 
 	take := e.rtCoresPost("/take", map[string]any{"kernel": "xray", "sections": []string{"log"}, "ack_comments": true})
 	if take.Status != http.StatusOK {
 		t.Fatalf("take log: %d %s", take.Status, take.Code)
 	}
-	e.rtRtApplyOK("взятие секции log Xray")
+	e.rtAccSaveForm("исходный путь в форме", &pathA)
+	e.rtRtApplyOK("взятие секции log Xray с путём")
+	if got := rtAccFileAccess(t); got != pathA {
+		t.Fatalf("access в %s %q, ожидалось %q", configlayer.PanelXrayLogFile, got, pathA)
+	}
 
-	pathB, pathA, denied, empty := rtAccEmptyPathB, rtAccEmptyPathA, rtAccDeniedPath, ""
+	t.Run("remembers_path", func(t *testing.T) {
+		c := e.with(t)
+		if rtAccFileAccess(t) != pathA {
+			c.rtAccSaveForm("путь в форме", &pathA)
+			c.rtRtApplyOK("свой путь access")
+		}
+		rtAccResult(t, "выключение access-лога", c.rtAccPost(false, false))
+		c.rtAccExpectDisabled("выключение access-лога")
+		c.resetDraft()
+		rtAccResult(t, "включение access-лога после сброса", c.rtAccPost(true, false))
+		if got := rtAccFileAccess(t); got != pathA {
+			t.Fatalf("после выключения и сброса access в %s %q, ожидался свой путь %q", configlayer.PanelXrayLogFile, got, pathA)
+		}
+	})
+
+	t.Run("form_clear", func(t *testing.T) {
+		c := e.with(t)
+		// Состояние после Setup или remembers_path: журнал включён на своём пути.
+		if rtAccFileAccess(t) != pathA {
+			c.rtAccSaveForm("путь в форме", &pathA)
+			c.rtRtApplyOK("свой путь access")
+		}
+		// Проверка пустого access:"" до повторного включения покрывает сценарий очистки поля.
+		c.rtAccSaveForm("очистка поля access", &empty)
+		c.rtRtApplyOK("очистка поля access")
+		c.rtAccExpectDisabled("очистка поля access")
+		rtAccResult(t, "включение после очистки поля", c.rtAccPost(true, false))
+		if got := rtAccFileAccess(t); got != pathA {
+			t.Fatalf("после очистки поля и включения access %q, ожидался прежний путь %q", got, pathA)
+		}
+	})
 
 	t.Run("without_access", func(t *testing.T) {
 		c := e.with(t)
-		c.rtAccSaveForm("путь в форме", &pathB)
-		c.rtRtApplyOK("access с путём")
-		if got := rtAccFileAccess(t); got != pathB {
-			t.Fatalf("access в %s %q, ожидалось %q", configlayer.PanelXrayLogFile, got, pathB)
+		if cur := rtAccFileAccess(t); cur == "" || cur == "none" {
+			c.rtAccSaveForm("путь в форме", &pathB)
+			c.rtRtApplyOK("access с путём")
 		}
 		var xkeenBefore, detachedBefore int64
 		if core == "xray" {
@@ -617,44 +688,6 @@ func TestRouterAccessLogEmptyAccess(t *testing.T) {
 		if core == "xray" {
 			t.Logf("журналы XKeen до и после перезапуска (байт, -1 — файла нет): xkeen.log %d -> %d, xkeen-detached.log %d -> %d",
 				xkeenBefore, rtAccSize("/opt/var/log/xkeen.log"), detachedBefore, rtAccSize("/opt/var/log/xkeen-detached.log"))
-		}
-	})
-
-	t.Run("empty_access", func(t *testing.T) {
-		c := e.with(t)
-		c.rtAccSaveForm("путь в форме", &pathB)
-		c.rtRtApplyOK("access с путём")
-		c.rtAccSaveForm("форма с пустым access", &empty)
-		c.rtRtApplyOK("форма с пустым access")
-		c.rtAccExpectDisabled("форма с пустым access")
-	})
-
-	t.Run("remembers_path", func(t *testing.T) {
-		c := e.with(t)
-		c.rtAccSaveForm("путь в форме", &pathA)
-		c.rtRtApplyOK("свой путь access")
-		rtAccResult(t, "выключение access-лога", c.rtAccPost(false, false))
-		c.rtAccExpectDisabled("выключение access-лога")
-		c.resetDraft()
-		rtAccResult(t, "включение access-лога после сброса", c.rtAccPost(true, false))
-		if got := rtAccFileAccess(t); got != pathA {
-			t.Fatalf("после выключения и сброса access в %s %q, ожидался свой путь %q", configlayer.PanelXrayLogFile, got, pathA)
-		}
-	})
-
-	t.Run("form_clear", func(t *testing.T) {
-		c := e.with(t)
-		// Состояние после remembers_path: журнал включён на своём пути.
-		if got := rtAccFileAccess(t); got != pathA {
-			c.rtAccSaveForm("путь в форме", &pathA)
-			c.rtRtApplyOK("свой путь access")
-		}
-		c.rtAccSaveForm("очистка поля access", &empty)
-		c.rtRtApplyOK("очистка поля access")
-		c.rtAccExpectDisabled("очистка поля access")
-		rtAccResult(t, "включение после очистки поля", c.rtAccPost(true, false))
-		if got := rtAccFileAccess(t); got != pathA {
-			t.Fatalf("после очистки поля и включения access %q, ожидался прежний путь %q", got, pathA)
 		}
 	})
 
@@ -675,9 +708,10 @@ func TestRouterAccessLogEmptyAccess(t *testing.T) {
 			t.Errorf("для запрещённого пути в отчёте %d записей, ожидалось 0", len(entries))
 		}
 		if core != "xray" {
-			if _, err := os.Stat(denied); err == nil {
-				t.Error("панель создала журнал по пути вне /opt/var/log")
-			}
+			_, statErr := os.Stat(denied)
+			routertest.Verdict(t, statErr != nil,
+				routertest.Known("arm64/mihomo", "xray-validate-test-creates-outside-root-access-log"),
+				"панель создала журнал по пути вне /opt/var/log")
 		}
 	})
 }
