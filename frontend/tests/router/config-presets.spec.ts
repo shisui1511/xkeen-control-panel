@@ -5,7 +5,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
-import { CORE_TAG, SLOW_ANNOTATION } from './lib/known';
+import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 import {
   addToDraft,
   api,
@@ -75,70 +75,81 @@ async function confirmApply(page: Page): Promise<void> {
   await expect(modal).toHaveCount(0, { timeout: T.save * 2 });
 }
 
-test('presets: выбор списка', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  await resetDraft(page);
+test(
+  'presets: выбор списка',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'выбор списков в пресетах в черновике не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    await resetDraft(page);
 
-  const lists = await siteLists(page);
-  test.skip(lists.length === 0, 'на стенде нет установленных geosite-баз: каталог пуст');
-  // Самый длинный тег: подстрока в поиске почти не даёт чужих совпадений
-  const target = [...lists].sort((a, b) => b.tag.length - a.tag.length)[0];
-  const label = `${target.file} · ${target.tag}`;
+    const lists = await siteLists(page);
+    test.skip(lists.length === 0, 'на стенде нет установленных geosite-баз: каталог пуст');
+    // Самый длинный тег: подстрока в поиске почти не даёт чужих совпадений
+    const target = [...lists].sort((a, b) => b.tag.length - a.tag.length)[0];
+    const label = `${target.file} · ${target.tag}`;
 
-  await openRules(page);
-  await page.getByTestId('rules-add').click();
-  const modal = page.getByTestId('rule-modal');
-  await expect(modal).toBeVisible({ timeout: T.action });
-  await modal.getByTestId('rule-cond-type-0').selectOption('geosite');
-  await expect(modal.getByTestId('rule-save')).toBeDisabled();
+    await openRules(page);
+    await page.getByTestId('rules-add').click();
+    const modal = page.getByTestId('rule-modal');
+    await expect(modal).toBeVisible({ timeout: T.action });
+    await modal.getByTestId('rule-cond-type-0').selectOption('geosite');
+    await expect(modal.getByTestId('rule-save')).toBeDisabled();
 
-  // «Выбрать список» открывает диалог выбора поверх диалога правила
-  await modal.getByTestId('rule-cond-pick-0').click();
-  const picker = page.getByTestId('list-picker');
-  await expect(picker).toBeVisible({ timeout: T.action });
-  await expect(picker.getByTestId('list-picker-pick')).toBeDisabled();
-  await expect(picker.getByTestId('list-picker-loading')).toHaveCount(0, { timeout: T.page });
+    // «Выбрать список» открывает диалог выбора поверх диалога правила
+    await modal.getByTestId('rule-cond-pick-0').click();
+    const picker = page.getByTestId('list-picker');
+    await expect(picker).toBeVisible({ timeout: T.action });
+    await expect(picker.getByTestId('list-picker-pick')).toBeDisabled();
+    await expect(picker.getByTestId('list-picker-loading')).toHaveCount(0, { timeout: T.page });
 
-  // «Все списки»: поиск по тегу из каталога, строка «файл · тег»
-  await picker.getByTestId('list-picker-seg').locator('[data-value="all"]').click();
-  await picker.getByTestId('list-picker-search').fill(target.tag);
-  const row = picker.getByTestId(`list-row-${target.file}:${target.tag}`);
-  await expect(row).toBeVisible({ timeout: T.action });
-  await expect(picker.getByTestId('list-picker-all')).toContainText(label);
-  await row.check();
-  await expect(picker.getByTestId('list-picker-pick')).toBeEnabled();
-  await picker.getByTestId('list-picker-pick').click();
-  await expect(picker).toBeHidden({ timeout: T.action });
+    // «Все списки»: поиск по тегу из каталога, строка «файл · тег»
+    await picker.getByTestId('list-picker-seg').locator('[data-value="all"]').click();
+    await picker.getByTestId('list-picker-search').fill(target.tag);
+    const row = picker.getByTestId(`list-row-${target.file}:${target.tag}`);
+    await expect(row).toBeVisible({ timeout: T.action });
+    await expect(picker.getByTestId('list-picker-all')).toContainText(label);
+    await row.check();
+    await expect(picker.getByTestId('list-picker-pick')).toBeEnabled();
+    await picker.getByTestId('list-picker-pick').click();
+    await expect(picker).toBeHidden({ timeout: T.action });
 
-  // чип «файл · тег» в условии, сохранение активно
-  const chips = modal.getByTestId('rule-cond-lists-0');
-  await expect(chips).toContainText(label);
-  await expect(modal.getByTestId('rule-save')).toBeEnabled();
+    // чип «файл · тег» в условии, сохранение активно
+    const chips = modal.getByTestId('rule-cond-lists-0');
+    await expect(chips).toContainText(label);
+    await expect(modal.getByTestId('rule-save')).toBeEnabled();
 
-  // повторное открытие помнит выбор; «Отмена» ничего не меняет
-  await modal.getByTestId('rule-cond-pick-0').click();
-  await expect(picker).toBeVisible({ timeout: T.action });
-  await picker.getByTestId('list-picker-seg').locator('[data-value="all"]').click();
-  await picker.getByTestId('list-picker-search').fill(target.tag);
-  await expect(picker.getByTestId(`list-row-${target.file}:${target.tag}`)).toBeChecked({
-    timeout: T.action
-  });
-  await picker.getByTestId('list-picker-cancel').click();
-  await expect(picker).toBeHidden({ timeout: T.action });
-  await expect(chips).toContainText(label);
+    // повторное открытие помнит выбор; «Отмена» ничего не меняет
+    await modal.getByTestId('rule-cond-pick-0').click();
+    await expect(picker).toBeVisible({ timeout: T.action });
+    await picker.getByTestId('list-picker-seg').locator('[data-value="all"]').click();
+    await picker.getByTestId('list-picker-search').fill(target.tag);
+    await expect(picker.getByTestId(`list-row-${target.file}:${target.tag}`)).toBeChecked({
+      timeout: T.action
+    });
+    await picker.getByTestId('list-picker-cancel').click();
+    await expect(picker).toBeHidden({ timeout: T.action });
+    await expect(chips).toContainText(label);
 
-  // сохранение: строка правила со ссылкой «файл · тег»
-  await modal.getByTestId('rule-save').click();
-  await expect(modal).toBeHidden({ timeout: T.action });
-  await expect(
-    page.getByTestId('rules-tab').locator('[data-testid^="rule-row-"]').filter({ hasText: label })
-  ).toHaveCount(1, { timeout: T.action });
+    // сохранение: строка правила со ссылкой «файл · тег»
+    await modal.getByTestId('rule-save').click();
+    await expect(modal).toBeHidden({ timeout: T.action });
+    await expect(
+      page.getByTestId('rules-tab').locator('[data-testid^="rule-row-"]').filter({ hasText: label })
+    ).toHaveCount(1, { timeout: T.action });
 
-  await guard.assertClean();
-  await resetDraft(page);
-});
+    await guard.assertClean();
+    await resetDraft(page);
+  }
+);
 
 interface ExtendedApi {
   id: string;
@@ -165,62 +176,73 @@ async function xkeenJsonNow(page: Page, set: string): Promise<string> {
   return String(res.data?.before ?? '');
 }
 
-test('presets: добавить в XKeen', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  await resetDraft(page);
+test(
+  'presets: добавить в XKeen',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'диалог добавления списка в XKeen не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    await resetDraft(page);
 
-  const free = await freeExtendedSets(page);
-  test.skip(
-    free.length === 0,
-    'на стенде все наборы geosite уже в xkeen.json или каталог не прочитан'
-  );
-  const target = free[0];
-  const before = await xkeenJsonNow(page, target.id);
+    const free = await freeExtendedSets(page);
+    test.skip(
+      free.length === 0,
+      'на стенде все наборы geosite уже в xkeen.json или каталог не прочитан'
+    );
+    const target = free[0];
+    const before = await xkeenJsonNow(page, target.id);
 
-  await openRules(page);
-  await page.getByTestId('rules-add').click();
-  const rule = page.getByTestId('rule-modal');
-  await expect(rule).toBeVisible({ timeout: T.action });
-  await rule.getByTestId('rule-cond-type-0').selectOption('geosite');
-  await rule.getByTestId('rule-cond-pick-0').click();
-  const picker = page.getByTestId('list-picker');
-  await expect(picker).toBeVisible({ timeout: T.action });
-  await expect(picker.getByTestId('list-picker-loading')).toHaveCount(0, { timeout: T.page });
+    await openRules(page);
+    await page.getByTestId('rules-add').click();
+    const rule = page.getByTestId('rule-modal');
+    await expect(rule).toBeVisible({ timeout: T.action });
+    await rule.getByTestId('rule-cond-type-0').selectOption('geosite');
+    await rule.getByTestId('rule-cond-pick-0').click();
+    const picker = page.getByTestId('list-picker');
+    await expect(picker).toBeVisible({ timeout: T.action });
+    await expect(picker.getByTestId('list-picker-loading')).toHaveCount(0, { timeout: T.page });
 
-  // блок расширенных наборов под списком; у набора вне xkeen.json есть «Добавить в XKeen»
-  const block = picker.getByTestId('list-picker-extended');
-  await expect(block).toBeVisible({ timeout: T.action });
-  await expect(block.getByTestId(`list-ext-${target.id}`)).toBeVisible();
-  await block.getByTestId(`list-ext-add-${target.id}`).click();
+    // блок расширенных наборов под списком; у набора вне xkeen.json есть «Добавить в XKeen»
+    const block = picker.getByTestId('list-picker-extended');
+    await expect(block).toBeVisible({ timeout: T.action });
+    await expect(block.getByTestId(`list-ext-${target.id}`)).toBeVisible();
+    await block.getByTestId(`list-ext-add-${target.id}`).click();
 
-  // диалог: запись geodata с набором в diff, по умолчанию «дождаться ночного обновления»
-  const modal = page.getByTestId('geodata-add-modal');
-  await expect(modal).toBeVisible({ timeout: T.action });
-  await expect(modal.getByTestId('geodata-add-loading')).toHaveCount(0, { timeout: T.page });
-  const diff = modal.getByTestId('geodata-add-diff');
-  await expect(diff).toContainText(target.file, { timeout: T.action });
-  await expect(diff.locator('.diff-line-added').first()).toBeVisible();
-  await expect(modal.getByTestId('geodata-update-later')).toBeChecked();
-  await expect(modal.getByTestId('geodata-update-now')).not.toBeChecked();
-  // адрес набора в интерфейсе не вводится
-  await expect(modal.locator('input[type="url"], input[type="text"], textarea')).toHaveCount(0);
+    // диалог: запись geodata с набором в diff, по умолчанию «дождаться ночного обновления»
+    const modal = page.getByTestId('geodata-add-modal');
+    await expect(modal).toBeVisible({ timeout: T.action });
+    await expect(modal.getByTestId('geodata-add-loading')).toHaveCount(0, { timeout: T.page });
+    const diff = modal.getByTestId('geodata-add-diff');
+    await expect(diff).toContainText(target.file, { timeout: T.action });
+    await expect(diff.locator('.diff-line-added').first()).toBeVisible();
+    await expect(modal.getByTestId('geodata-update-later')).toBeChecked();
+    await expect(modal.getByTestId('geodata-update-now')).not.toBeChecked();
+    // адрес набора в интерфейсе не вводится
+    await expect(modal.locator('input[type="url"], input[type="text"], textarea')).toHaveCount(0);
 
-  // «Отмена»: диалог закрыт, xkeen.json не менялся (запись в сценарии не выполняется)
-  await modal.getByTestId('geodata-add-cancel').click();
-  await expect(modal).toBeHidden({ timeout: T.action });
-  await expect(picker).toBeVisible();
-  expect(await xkeenJsonNow(page, target.id), 'xkeen.json стенда не изменён').toBe(before);
+    // «Отмена»: диалог закрыт, xkeen.json не менялся (запись в сценарии не выполняется)
+    await modal.getByTestId('geodata-add-cancel').click();
+    await expect(modal).toBeHidden({ timeout: T.action });
+    await expect(picker).toBeVisible();
+    expect(await xkeenJsonNow(page, target.id), 'xkeen.json стенда не изменён').toBe(before);
 
-  await picker.getByTestId('list-picker-cancel').click();
-  await expect(picker).toBeHidden({ timeout: T.action });
-  await rule.getByTestId('rule-cancel').click();
-  await expect(rule).toBeHidden({ timeout: T.action });
+    await picker.getByTestId('list-picker-cancel').click();
+    await expect(picker).toBeHidden({ timeout: T.action });
+    await rule.getByTestId('rule-cancel').click();
+    await expect(rule).toBeHidden({ timeout: T.action });
 
-  await guard.assertClean();
-  await resetDraft(page);
-});
+    await guard.assertClean();
+    await resetDraft(page);
+  }
+);
 
 // --- Пресеты ---
 
@@ -285,73 +307,84 @@ async function pickCard(page: Page, id: string): Promise<void> {
   await expect(radio).toBeChecked();
 }
 
-test('presets: пресет на «Правилах»', async ({ page }) => {
-  test.setTimeout(T.save * 3);
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  await resetDraft(page);
+test(
+  'presets: пресет на «Правилах»',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'применение пресета в черновик правил не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 3);
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    await resetDraft(page);
 
-  const except = await presetInfo(page, 'except_country');
-  test.skip(
-    !except || except.countries.length === 0,
-    'на стенде нет данных стран: «Всё кроме страны» недоступно'
-  );
-  expect((await routingNow(page)).rules, 'после сброса черновика правил нет').toHaveLength(0);
+    const except = await presetInfo(page, 'except_country');
+    test.skip(
+      !except || except.countries.length === 0,
+      'на стенде нет данных стран: «Всё кроме страны» недоступно'
+    );
+    expect((await routingNow(page)).rules, 'после сброса черновика правил нет').toHaveLength(0);
 
-  await openRules(page);
-  await page.getByTestId('rules-preset').click();
-  const modal = page.getByTestId('preset-modal');
-  await expect(modal).toBeVisible({ timeout: T.action });
-  await expect(modal.getByTestId('preset-loading')).toHaveCount(0, { timeout: T.page });
-  // «Начать с пустого» — только при взятии
-  await expect(modal.getByTestId('preset-card-empty')).toHaveCount(0);
-  await expect(modal.getByTestId('preset-create')).toBeDisabled();
+    await openRules(page);
+    await page.getByTestId('rules-preset').click();
+    const modal = page.getByTestId('preset-modal');
+    await expect(modal).toBeVisible({ timeout: T.action });
+    await expect(modal.getByTestId('preset-loading')).toHaveCount(0, { timeout: T.page });
+    // «Начать с пустого» — только при взятии
+    await expect(modal.getByTestId('preset-card-empty')).toHaveCount(0);
+    await expect(modal.getByTestId('preset-create')).toBeDisabled();
 
-  // первый пресет: страна по умолчанию, план «Будет создано» до записи
-  await pickCard(page, 'except_country');
-  await expect(modal.getByTestId('preset-country')).toBeVisible();
-  await expect(modal.getByTestId('preset-plan-first')).toBeVisible({ timeout: T.action });
-  await expect(modal.getByTestId('preset-plan-first')).toContainText(/\d/);
-  expect((await routingNow(page)).rules, 'план ничего не пишет').toHaveLength(0);
-  await expect(modal.getByTestId('preset-create')).toBeEnabled();
-  await modal.getByTestId('preset-create').click();
-  await expect(modal).toBeHidden({ timeout: T.action });
+    // первый пресет: страна по умолчанию, план «Будет создано» до записи
+    await pickCard(page, 'except_country');
+    await expect(modal.getByTestId('preset-country')).toBeVisible();
+    await expect(modal.getByTestId('preset-plan-first')).toBeVisible({ timeout: T.action });
+    await expect(modal.getByTestId('preset-plan-first')).toContainText(/\d/);
+    expect((await routingNow(page)).rules, 'план ничего не пишет').toHaveLength(0);
+    await expect(modal.getByTestId('preset-create')).toBeEnabled();
+    await modal.getByTestId('preset-create').click();
+    await expect(modal).toBeHidden({ timeout: T.action });
 
-  // строки с чипом «из пресета», «Всё остальное → Прокси»
-  const first = await routingNow(page);
-  expect(first.rules.length, 'правила пресета в черновике').toBeGreaterThan(0);
-  expect(first.rules.every((r) => r.origin === 'preset')).toBe(true);
-  expect(first.final.kind, 'Всё остальное идёт в группу').toBe('group');
-  const rows = page.getByTestId('rules-tab').locator('[data-testid^="rule-row-"]');
-  await expect(rows).toHaveCount(first.rules.length, { timeout: T.action });
-  await expect(rows.first().locator('[data-chip="preset"]')).toBeVisible();
-  await expect(page.getByTestId('rules-fallback-select').locator('option:checked')).toHaveText(
-    'Прокси'
-  );
+    // строки с чипом «из пресета», «Всё остальное → Прокси»
+    const first = await routingNow(page);
+    expect(first.rules.length, 'правила пресета в черновике').toBeGreaterThan(0);
+    expect(first.rules.every((r) => r.origin === 'preset')).toBe(true);
+    expect(first.final.kind, 'Всё остальное идёт в группу').toBe('group');
+    const rows = page.getByTestId('rules-tab').locator('[data-testid^="rule-row-"]');
+    await expect(rows).toHaveCount(first.rules.length, { timeout: T.action });
+    await expect(rows.first().locator('[data-chip="preset"]')).toBeVisible();
+    await expect(page.getByTestId('rules-fallback-select').locator('option:checked')).toHaveText(
+      'Прокси'
+    );
 
-  // замена: правило пользователя остаётся выше, план «Уйдёт / Придёт»
-  const own = await seedUserRule(page);
-  await openRules(page);
-  await page.getByTestId('rules-preset').click();
-  await expect(modal).toBeVisible({ timeout: T.action });
-  await pickCard(page, 'all_proxy');
-  await expect(modal.getByTestId('preset-plan-leave')).toBeVisible({ timeout: T.action });
-  await expect(modal.getByTestId('preset-plan-come')).toBeVisible();
-  await expect(modal.getByTestId('preset-plan-note')).toBeVisible();
-  await modal.getByTestId('preset-create').click();
-  await expect(modal).toBeHidden({ timeout: T.action });
+    // замена: правило пользователя остаётся выше, план «Уйдёт / Придёт»
+    const own = await seedUserRule(page);
+    await openRules(page);
+    await page.getByTestId('rules-preset').click();
+    await expect(modal).toBeVisible({ timeout: T.action });
+    await pickCard(page, 'all_proxy');
+    await expect(modal.getByTestId('preset-plan-leave')).toBeVisible({ timeout: T.action });
+    await expect(modal.getByTestId('preset-plan-come')).toBeVisible();
+    await expect(modal.getByTestId('preset-plan-note')).toBeVisible();
+    await modal.getByTestId('preset-create').click();
+    await expect(modal).toBeHidden({ timeout: T.action });
 
-  const after = await routingNow(page);
-  expect(after.rules[0]?.id, 'правило пользователя первое').toBe(own);
-  expect(after.rules.slice(1).every((r) => r.origin === 'preset')).toBe(true);
-  await expect(rows.first()).toHaveAttribute('data-testid', `rule-row-${own}`, {
-    timeout: T.action
-  });
+    const after = await routingNow(page);
+    expect(after.rules[0]?.id, 'правило пользователя первое').toBe(own);
+    expect(after.rules.slice(1).every((r) => r.origin === 'preset')).toBe(true);
+    await expect(rows.first()).toHaveAttribute('data-testid', `rule-row-${own}`, {
+      timeout: T.action
+    });
 
-  await guard.assertClean();
-  await resetDraft(page);
-});
+    await guard.assertClean();
+    await resetDraft(page);
+  }
+);
 
 // --- Взятие маршрутизации с пресетом ---
 
@@ -536,78 +569,35 @@ async function setWidth(page: Page, width: number): Promise<void> {
   await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
 }
 
-test('presets axe: пресет, темы dark и light', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
-  await setWidth(page, 1280);
-  await startPage(page);
-  await resetDraft(page);
-
-  const problems: string[] = [];
-  for (const width of WIDTHS) {
-    await setWidth(page, width);
-    await openRules(page);
-
-    // диалог пресета: выбрана карточка «Всё через прокси», план «Будет создано» показан
-    await page.getByTestId('rules-preset').click();
-    const modal = page.getByTestId('preset-modal');
-    await expect(modal).toBeVisible({ timeout: T.action });
-    await expect(modal.getByTestId('preset-loading')).toHaveCount(0, { timeout: T.page });
-    await pickCard(page, 'all_proxy');
-    await expect(modal.getByTestId('preset-plan-first')).toBeVisible({ timeout: T.action });
-    for (const theme of ['dark', 'light'] as const) {
-      await switchThemeInPlace(page, theme);
-      const applied = await page.evaluate(() =>
-        document.documentElement.getAttribute('data-theme')
-      );
-      if (applied !== theme)
-        problems.push(`${width}px ${theme}: тема применена ${applied}, ожидалась ${theme}`);
-      for (const v of await axeSevere(page, ['[data-testid="preset-modal"]'])) {
-        problems.push(`пресет ${width}px ${theme}: axe ${v}`);
-      }
+test(
+  'presets axe: пресет, темы dark и light',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка axe диалога пресета не зависит от активного ядра; covered-by: routing: взятие и отпускание'
     }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+    await setWidth(page, 1280);
+    await startPage(page);
+    await resetDraft(page);
 
-    // «Отмена»: в черновике ничего не создано
-    await modal.getByTestId('preset-cancel').click();
-    await expect(modal).toBeHidden({ timeout: T.action });
-    expect((await routingNow(page)).rules, 'отмена ничего не создаёт').toHaveLength(0);
-  }
-  expect(problems, problems.join('\n')).toEqual([]);
+    const problems: string[] = [];
+    for (const width of WIDTHS) {
+      await setWidth(page, width);
+      await openRules(page);
 
-  await guard.assertClean();
-  await resetDraft(page);
-});
-
-test('presets axe: списки и XKeen, темы dark и light', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
-  await setWidth(page, 1280);
-  await startPage(page);
-  await resetDraft(page);
-  test.skip(
-    (await siteLists(page)).length === 0,
-    'на стенде нет установленных geosite-баз: каталог пуст'
-  );
-  const free = await freeExtendedSets(page);
-
-  const problems: string[] = [];
-  for (const width of WIDTHS) {
-    await setWidth(page, width);
-    await openRules(page);
-
-    // диалог выбора списка лежит поверх диалога правила: область — по testid
-    await page.getByTestId('rules-add').click();
-    const rule = page.getByTestId('rule-modal');
-    await expect(rule).toBeVisible({ timeout: T.action });
-    await rule.getByTestId('rule-cond-type-0').selectOption('geosite');
-    await rule.getByTestId('rule-cond-pick-0').click();
-    const picker = page.getByTestId('list-picker');
-    await expect(picker).toBeVisible({ timeout: T.action });
-    await expect(picker.getByTestId('list-picker-loading')).toHaveCount(0, { timeout: T.page });
-    await expect(picker.getByTestId('list-picker-extended')).toBeVisible({ timeout: T.action });
-
-    for (const seg of ['services', 'all'] as const) {
-      await picker.getByTestId('list-picker-seg').locator(`[data-value="${seg}"]`).click();
+      // диалог пресета: выбрана карточка «Всё через прокси», план «Будет создано» показан
+      await page.getByTestId('rules-preset').click();
+      const modal = page.getByTestId('preset-modal');
+      await expect(modal).toBeVisible({ timeout: T.action });
+      await expect(modal.getByTestId('preset-loading')).toHaveCount(0, { timeout: T.page });
+      await pickCard(page, 'all_proxy');
+      await expect(modal.getByTestId('preset-plan-first')).toBeVisible({ timeout: T.action });
       for (const theme of ['dark', 'light'] as const) {
         await switchThemeInPlace(page, theme);
         const applied = await page.evaluate(() =>
@@ -615,36 +605,101 @@ test('presets axe: списки и XKeen, темы dark и light', async ({ page
         );
         if (applied !== theme)
           problems.push(`${width}px ${theme}: тема применена ${applied}, ожидалась ${theme}`);
-        for (const v of await axeSevere(page, ['[data-testid="list-picker"]'])) {
-          problems.push(`список (${seg}) ${width}px ${theme}: axe ${v}`);
+        for (const v of await axeSevere(page, ['[data-testid="preset-modal"]'])) {
+          problems.push(`пресет ${width}px ${theme}: axe ${v}`);
         }
       }
-    }
 
-    // «Добавить в XKeen» у набора, которого нет в xkeen.json; запись не выполняется
-    if (free.length > 0) {
-      await picker.getByTestId(`list-ext-add-${free[0].id}`).click();
-      const add = page.getByTestId('geodata-add-modal');
-      await expect(add).toBeVisible({ timeout: T.action });
-      await expect(add.getByTestId('geodata-add-diff')).toBeVisible({ timeout: T.page });
-      for (const theme of ['dark', 'light'] as const) {
-        await switchThemeInPlace(page, theme);
-        for (const v of await axeSevere(page, ['[data-testid="geodata-add-modal"]'])) {
-          problems.push(`добавить в XKeen ${width}px ${theme}: axe ${v}`);
-        }
-      }
-      await add.getByTestId('geodata-add-cancel').click();
-      await expect(add).toBeHidden({ timeout: T.action });
+      // «Отмена»: в черновике ничего не создано
+      await modal.getByTestId('preset-cancel').click();
+      await expect(modal).toBeHidden({ timeout: T.action });
+      expect((await routingNow(page)).rules, 'отмена ничего не создаёт').toHaveLength(0);
     }
+    expect(problems, problems.join('\n')).toEqual([]);
 
-    await picker.getByTestId('list-picker-cancel').click();
-    await expect(picker).toBeHidden({ timeout: T.action });
-    await rule.getByTestId('rule-cancel').click();
-    await expect(rule).toBeHidden({ timeout: T.action });
+    await guard.assertClean();
+    await resetDraft(page);
   }
-  expect(problems, problems.join('\n')).toEqual([]);
-  expect((await routingNow(page)).rules, 'черновик не изменён').toHaveLength(0);
+);
 
-  await guard.assertClean();
-  await resetDraft(page);
-});
+test(
+  'presets axe: списки и XKeen, темы dark и light',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка axe списков и XKeen не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+    await setWidth(page, 1280);
+    await startPage(page);
+    await resetDraft(page);
+    test.skip(
+      (await siteLists(page)).length === 0,
+      'на стенде нет установленных geosite-баз: каталог пуст'
+    );
+    const free = await freeExtendedSets(page);
+
+    const problems: string[] = [];
+    for (const width of WIDTHS) {
+      await setWidth(page, width);
+      await openRules(page);
+
+      // диалог выбора списка лежит поверх диалога правила: область — по testid
+      await page.getByTestId('rules-add').click();
+      const rule = page.getByTestId('rule-modal');
+      await expect(rule).toBeVisible({ timeout: T.action });
+      await rule.getByTestId('rule-cond-type-0').selectOption('geosite');
+      await rule.getByTestId('rule-cond-pick-0').click();
+      const picker = page.getByTestId('list-picker');
+      await expect(picker).toBeVisible({ timeout: T.action });
+      await expect(picker.getByTestId('list-picker-loading')).toHaveCount(0, { timeout: T.page });
+      await expect(picker.getByTestId('list-picker-extended')).toBeVisible({ timeout: T.action });
+
+      for (const seg of ['services', 'all'] as const) {
+        await picker.getByTestId('list-picker-seg').locator(`[data-value="${seg}"]`).click();
+        for (const theme of ['dark', 'light'] as const) {
+          await switchThemeInPlace(page, theme);
+          const applied = await page.evaluate(() =>
+            document.documentElement.getAttribute('data-theme')
+          );
+          if (applied !== theme)
+            problems.push(`${width}px ${theme}: тема применена ${applied}, ожидалась ${theme}`);
+          for (const v of await axeSevere(page, ['[data-testid="list-picker"]'])) {
+            problems.push(`список (${seg}) ${width}px ${theme}: axe ${v}`);
+          }
+        }
+      }
+
+      // «Добавить в XKeen» у набора, которого нет в xkeen.json; запись не выполняется
+      if (free.length > 0) {
+        await picker.getByTestId(`list-ext-add-${free[0].id}`).click();
+        const add = page.getByTestId('geodata-add-modal');
+        await expect(add).toBeVisible({ timeout: T.action });
+        await expect(add.getByTestId('geodata-add-diff')).toBeVisible({ timeout: T.page });
+        for (const theme of ['dark', 'light'] as const) {
+          await switchThemeInPlace(page, theme);
+          for (const v of await axeSevere(page, ['[data-testid="geodata-add-modal"]'])) {
+            problems.push(`добавить в XKeen ${width}px ${theme}: axe ${v}`);
+          }
+        }
+        await add.getByTestId('geodata-add-cancel').click();
+        await expect(add).toBeHidden({ timeout: T.action });
+      }
+
+      await picker.getByTestId('list-picker-cancel').click();
+      await expect(picker).toBeHidden({ timeout: T.action });
+      await rule.getByTestId('rule-cancel').click();
+      await expect(rule).toBeHidden({ timeout: T.action });
+    }
+    expect(problems, problems.join('\n')).toEqual([]);
+    expect((await routingNow(page)).rules, 'черновик не изменён').toHaveLength(0);
+
+    await guard.assertClean();
+    await resetDraft(page);
+  }
+);

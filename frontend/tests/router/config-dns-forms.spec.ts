@@ -5,7 +5,7 @@ import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
 import { assertDnsReadyOrSkip, enterDnsFamily, type DnsFamilyHandle } from './lib/families';
-import { CORE_TAG, SLOW_ANNOTATION } from './lib/known';
+import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 import { api, randomPort, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
 import { switchThemeInPlace } from './lib/pages';
 
@@ -141,139 +141,183 @@ async function formList(page: Page, path: string): Promise<string[] | undefined>
   return Array.isArray(v) ? v.map((x) => String(x)) : undefined;
 }
 
-test('dns-forms: поля DNSF-01 в порядке UI-SPEC', async ({ page }) => {
-  test.setTimeout(T.save * 3);
-  const guard = attachConsoleGuard(page);
-  await prepare(page);
+test(
+  'dns-forms: поля DNSF-01 в порядке UI-SPEC',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'форма DNS Mihomo в черновике без Apply не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 3);
+    const guard = attachConsoleGuard(page);
+    await prepare(page);
 
-  // Списки представлены кнопкой «Добавить», скаляры — полем: порядок по документу
-  const order = [
-    FIELD('enable'),
-    FIELD('enhanced-mode'),
-    FIELD('ipv6'),
-    FIELD('listen'),
-    `section-add-mihomo-${SEC}-nameserver`,
-    `section-add-mihomo-${SEC}-default-nameserver`,
-    `section-add-mihomo-${SEC}-proxy-server-nameserver`,
-    FIELD('fake-ip-range'),
-    `section-add-mihomo-${SEC}-fake-ip-filter`
-  ];
-  for (const id of order) await expect(page.getByTestId(id).first()).toBeAttached();
-  const sorted = await page.evaluate((ids) => {
-    const els = ids.map((id) => document.querySelector(`[data-testid="${id}"]`));
-    return els.every(
-      (el, i) =>
-        i === 0 ||
-        (el !== null &&
-          els[i - 1] !== null &&
-          (els[i - 1] as Element).compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+    // Списки представлены кнопкой «Добавить», скаляры — полем: порядок по документу
+    const order = [
+      FIELD('enable'),
+      FIELD('enhanced-mode'),
+      FIELD('ipv6'),
+      FIELD('listen'),
+      `section-add-mihomo-${SEC}-nameserver`,
+      `section-add-mihomo-${SEC}-default-nameserver`,
+      `section-add-mihomo-${SEC}-proxy-server-nameserver`,
+      FIELD('fake-ip-range'),
+      `section-add-mihomo-${SEC}-fake-ip-filter`
+    ];
+    for (const id of order) await expect(page.getByTestId(id).first()).toBeAttached();
+    const sorted = await page.evaluate((ids) => {
+      const els = ids.map((id) => document.querySelector(`[data-testid="${id}"]`));
+      return els.every(
+        (el, i) =>
+          i === 0 ||
+          (el !== null &&
+            els[i - 1] !== null &&
+            (els[i - 1] as Element).compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+      );
+    }, order);
+    expect(sorted, `порядок полей: ${order.join(', ')}`).toBe(true);
+
+    // Новые поля идут до «Закреплено» и «Дополнительно»
+    const before = await page.evaluate(
+      ([last, adv]) => {
+        const a = document.querySelector(`[data-testid="${last}"]`);
+        const b = document.querySelector(`[data-testid="${adv}"]`);
+        return a !== null && b !== null && !!(a.compareDocumentPosition(b) & 4);
+      },
+      [`section-add-mihomo-${SEC}-fake-ip-filter`, `section-advanced-block-mihomo-${SEC}`]
     );
-  }, order);
-  expect(sorted, `порядок полей: ${order.join(', ')}`).toBe(true);
+    expect(before, 'fake-ip-filter стоит перед «Дополнительно»').toBe(true);
 
-  // Новые поля идут до «Закреплено» и «Дополнительно»
-  const before = await page.evaluate(
-    ([last, adv]) => {
-      const a = document.querySelector(`[data-testid="${last}"]`);
-      const b = document.querySelector(`[data-testid="${adv}"]`);
-      return a !== null && b !== null && !!(a.compareDocumentPosition(b) & 4);
-    },
-    [`section-add-mihomo-${SEC}-fake-ip-filter`, `section-advanced-block-mihomo-${SEC}`]
-  );
-  expect(before, 'fake-ip-filter стоит перед «Дополнительно»').toBe(true);
+    // Ключа нет — у диапазона fake-ip подсказка с умолчанием ядра
+    const range = page.getByTestId(FIELD('fake-ip-range'));
+    if ((await range.inputValue()) === '') {
+      const hintId = (await range.getAttribute('aria-describedby')) ?? '';
+      expect(hintId, 'подсказка диапазона связана с полем').not.toBe('');
+      await expect(page.locator(`[id="${hintId}"]`)).toContainText('198.18.0.1/16');
+    }
 
-  // Ключа нет — у диапазона fake-ip подсказка с умолчанием ядра
-  const range = page.getByTestId(FIELD('fake-ip-range'));
-  if ((await range.inputValue()) === '') {
-    const hintId = (await range.getAttribute('aria-describedby')) ?? '';
-    expect(hintId, 'подсказка диапазона связана с полем').not.toBe('');
-    await expect(page.locator(`[id="${hintId}"]`)).toContainText('198.18.0.1/16');
+    await guard.assertClean();
   }
+);
 
-  await guard.assertClean();
-});
+test(
+  'dns-forms: неверные адрес слушателя и CIDR не попадают в черновик',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'валидация полей формы DNS Mihomo в черновике не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 3);
+    const guard = attachConsoleGuard(page);
+    await prepare(page);
+    const was = await draftState(page);
+    const sectionBefore = await dnsSection(page);
 
-test('dns-forms: неверные адрес слушателя и CIDR не попадают в черновик', async ({ page }) => {
-  test.setTimeout(T.save * 3);
-  const guard = attachConsoleGuard(page);
-  await prepare(page);
-  const was = await draftState(page);
-  const sectionBefore = await dnsSection(page);
+    for (const [path, bad] of [
+      ['listen', 'xcp-not-an-address'],
+      ['listen', '127.0.0.1:70000'],
+      ['fake-ip-range', '198.18.0.1/40'],
+      ['fake-ip-range', '300.18.0.1/16']
+    ] as const) {
+      const field = page.getByTestId(FIELD(path));
+      await field.fill(bad);
+      await field.blur();
+      const error = page.getByTestId(`section-error-mihomo-${SEC}-${path}`);
+      await expect(error, `${path}: текст ошибки для ${bad}`).toBeVisible({ timeout: T.action });
+      await expect(error).toHaveAttribute('role', 'alert');
+      await expect(field).toHaveClass(/input-error/);
+      await expect(field).toHaveAttribute('aria-invalid', 'true');
+      await expect(field).toHaveAttribute(
+        'aria-describedby',
+        (await error.getAttribute('id')) ?? ''
+      );
+      await expect(field, 'текст остаётся в поле').toHaveValue(bad);
+    }
 
-  for (const [path, bad] of [
-    ['listen', 'xcp-not-an-address'],
-    ['listen', '127.0.0.1:70000'],
-    ['fake-ip-range', '198.18.0.1/40'],
-    ['fake-ip-range', '300.18.0.1/16']
-  ] as const) {
-    const field = page.getByTestId(FIELD(path));
-    await field.fill(bad);
-    await field.blur();
-    const error = page.getByTestId(`section-error-mihomo-${SEC}-${path}`);
-    await expect(error, `${path}: текст ошибки для ${bad}`).toBeVisible({ timeout: T.action });
-    await expect(error).toHaveAttribute('role', 'alert');
-    await expect(field).toHaveClass(/input-error/);
-    await expect(field).toHaveAttribute('aria-invalid', 'true');
-    await expect(field).toHaveAttribute('aria-describedby', (await error.getAttribute('id')) ?? '');
-    await expect(field, 'текст остаётся в поле').toHaveValue(bad);
+    // Черновик не изменился: ни ревизии, ни счётчика DraftBar, форма секции прежняя
+    await page.waitForTimeout(1000);
+    expect(await draftState(page), 'черновик после неверного ввода').toEqual(was);
+    expect((await dnsSection(page)).form, 'форма секции dns').toEqual(sectionBefore.form);
+
+    await guard.assertClean();
   }
+);
 
-  // Черновик не изменился: ни ревизии, ни счётчика DraftBar, форма секции прежняя
-  await page.waitForTimeout(1000);
-  expect(await draftState(page), 'черновик после неверного ввода').toEqual(was);
-  expect((await dnsSection(page)).form, 'форма секции dns').toEqual(sectionBefore.form);
+test(
+  'dns-forms: верные адрес слушателя и диапазон уходят в черновик',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'запись полей формы DNS Mihomo в черновик не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 3);
+    const guard = attachConsoleGuard(page);
+    await prepare(page);
 
-  await guard.assertClean();
-});
+    const listen = `127.0.0.1:${randomPort()}`;
+    const range = '198.18.0.1/15';
+    for (const [path, value] of [
+      ['listen', listen],
+      ['fake-ip-range', range]
+    ] as const) {
+      const field = page.getByTestId(FIELD(path));
+      await field.fill(value);
+      await field.blur();
+      await expect(page.getByTestId(`section-error-mihomo-${SEC}-${path}`)).toHaveCount(0);
+      await expect
+        .poll(async () => (await dnsSection(page)).form?.[path], { timeout: T.action })
+        .toBe(value);
+    }
 
-test('dns-forms: верные адрес слушателя и диапазон уходят в черновик', async ({ page }) => {
-  test.setTimeout(T.save * 3);
-  const guard = attachConsoleGuard(page);
-  await prepare(page);
-
-  const listen = `127.0.0.1:${randomPort()}`;
-  const range = '198.18.0.1/15';
-  for (const [path, value] of [
-    ['listen', listen],
-    ['fake-ip-range', range]
-  ] as const) {
-    const field = page.getByTestId(FIELD(path));
-    await field.fill(value);
+    // Ошибка снимается верным значением: неверный ввод, затем исправление
+    const field = page.getByTestId(FIELD('listen'));
+    await field.fill('xcp-not-an-address');
     await field.blur();
-    await expect(page.getByTestId(`section-error-mihomo-${SEC}-${path}`)).toHaveCount(0);
+    await expect(page.getByTestId(`section-error-mihomo-${SEC}-listen`)).toBeVisible();
+    await field.fill(':53');
+    await field.blur();
+    await expect(page.getByTestId(`section-error-mihomo-${SEC}-listen`)).toHaveCount(0);
     await expect
-      .poll(async () => (await dnsSection(page)).form?.[path], { timeout: T.action })
-      .toBe(value);
+      .poll(async () => (await dnsSection(page)).form?.listen, { timeout: T.action })
+      .toBe(':53');
+
+    // Поля формы не дублируются в «Дополнительно»
+    const adv = (await dnsSection(page)).advanced;
+    expect(adv, '«Дополнительно» без listen и fake-ip-range').not.toMatch(
+      /^(listen|fake-ip-range):/m
+    );
+
+    await guard.assertClean();
   }
-
-  // Ошибка снимается верным значением: неверный ввод, затем исправление
-  const field = page.getByTestId(FIELD('listen'));
-  await field.fill('xcp-not-an-address');
-  await field.blur();
-  await expect(page.getByTestId(`section-error-mihomo-${SEC}-listen`)).toBeVisible();
-  await field.fill(':53');
-  await field.blur();
-  await expect(page.getByTestId(`section-error-mihomo-${SEC}-listen`)).toHaveCount(0);
-  await expect
-    .poll(async () => (await dnsSection(page)).form?.listen, { timeout: T.action })
-    .toBe(':53');
-
-  // Поля формы не дублируются в «Дополнительно»
-  const adv = (await dnsSection(page)).advanced;
-  expect(adv, '«Дополнительно» без listen и fake-ip-range').not.toMatch(
-    /^(listen|fake-ip-range):/m
-  );
-
-  await guard.assertClean();
-});
+);
 
 test(
   'dns-forms: строки proxy-server-nameserver и fake-ip-filter, включая последнюю',
   {
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'правки формы DNS Mihomo и «Применить» с перезапуском Mihomo'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'правки формы DNS Mihomo и «Применить» с перезапуском Mihomo'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'редактирование списков формы DNS Mihomo в черновике не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 4);
@@ -333,70 +377,92 @@ async function fillStates(page: Page): Promise<void> {
   await expect(page.getByTestId(`section-error-mihomo-${SEC}-fake-ip-range`)).toBeVisible();
 }
 
-test('dns-forms: dns axe: форма DNS Mihomo, темы dark и light', async ({ page }) => {
-  test.setTimeout(T.save * 3);
-  const guard = attachConsoleGuard(page);
-  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
-  await prepare(page, 1280);
-  await fillStates(page);
-
-  const problems: string[] = [];
-  for (const theme of ['dark', 'light'] as const) {
-    if (theme !== 'dark') await switchThemeInPlace(page, theme);
-    const applied = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
-    if (applied !== theme) problems.push(`${theme}: тема применена ${applied}`);
-    for (const v of await axeSevere(page, `[data-testid="section-card-mihomo-${SEC}"]`)) {
-      problems.push(`${theme} axe ${v}`);
+test(
+  'dns-forms: dns axe: форма DNS Mihomo, темы dark и light',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка axe формы DNS Mihomo не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
     }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 3);
+    const guard = attachConsoleGuard(page);
+    await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+    await prepare(page, 1280);
+    await fillStates(page);
+
+    const problems: string[] = [];
+    for (const theme of ['dark', 'light'] as const) {
+      if (theme !== 'dark') await switchThemeInPlace(page, theme);
+      const applied = await page.evaluate(() =>
+        document.documentElement.getAttribute('data-theme')
+      );
+      if (applied !== theme) problems.push(`${theme}: тема применена ${applied}`);
+      for (const v of await axeSevere(page, `[data-testid="section-card-mihomo-${SEC}"]`)) {
+        problems.push(`${theme} axe ${v}`);
+      }
+    }
+    expect(problems, problems.join('\n')).toEqual([]);
+
+    await guard.assertClean();
   }
-  expect(problems, problems.join('\n')).toEqual([]);
+);
 
-  await guard.assertClean();
-});
+test(
+  'dns-forms: 390 px — без горизонтальной прокрутки, цели нажатия от 44 px',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'вёрстка формы DNS Mihomo на 390 px не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 3);
+    const guard = attachConsoleGuard(page);
+    await prepare(page, 390);
+    await fillStates(page);
 
-test('dns-forms: 390 px — без горизонтальной прокрутки, цели нажатия от 44 px', async ({
-  page
-}) => {
-  test.setTimeout(T.save * 3);
-  const guard = attachConsoleGuard(page);
-  await prepare(page, 390);
-  await fillStates(page);
-
-  const pageScroll = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-  );
-  expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
-
-  const boxes = await page
-    .locator(`[data-testid="section-form-mihomo-${SEC}"] :is(input, select, button)`)
-    .evaluateAll((els) =>
-      els
-        .filter((e) => (e as HTMLElement).offsetParent !== null)
-        .map((e) => {
-          const r = e.getBoundingClientRect();
-          return {
-            id: e.getAttribute('data-testid') ?? e.tagName,
-            right: r.right,
-            height: r.height,
-            target:
-              (e.tagName === 'BUTTON' && e.getAttribute('type') === 'button') ||
-              (e.tagName === 'INPUT' && (e as HTMLInputElement).type === 'text')
-          };
-        })
+    const pageScroll = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
     );
-  for (const b of boxes) {
-    expect(b.right, `${b.id} в пределах экрана`).toBeLessThanOrEqual(390);
-    if (b.target) expect(b.height, `${b.id}: высота цели нажатия`).toBeGreaterThanOrEqual(44);
+    expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
+
+    const boxes = await page
+      .locator(`[data-testid="section-form-mihomo-${SEC}"] :is(input, select, button)`)
+      .evaluateAll((els) =>
+        els
+          .filter((e) => (e as HTMLElement).offsetParent !== null)
+          .map((e) => {
+            const r = e.getBoundingClientRect();
+            return {
+              id: e.getAttribute('data-testid') ?? e.tagName,
+              right: r.right,
+              height: r.height,
+              target:
+                (e.tagName === 'BUTTON' && e.getAttribute('type') === 'button') ||
+                (e.tagName === 'INPUT' && (e as HTMLInputElement).type === 'text')
+            };
+          })
+      );
+    for (const b of boxes) {
+      expect(b.right, `${b.id} в пределах экрана`).toBeLessThanOrEqual(390);
+      if (b.target) expect(b.height, `${b.id}: высота цели нажатия`).toBeGreaterThanOrEqual(44);
+    }
+
+    // ошибка поля и подсказки переносятся, а не выходят за край
+    const msgRight = await page
+      .locator(`[data-testid="section-form-mihomo-${SEC}"] :is(.error-text, .mf-hint)`)
+      .evaluateAll((els) => Math.max(0, ...els.map((e) => e.getBoundingClientRect().right)));
+    expect(msgRight, 'ошибки и подсказки в пределах экрана').toBeLessThanOrEqual(390);
+
+    await guard.assertClean();
   }
-
-  // ошибка поля и подсказки переносятся, а не выходят за край
-  const msgRight = await page
-    .locator(`[data-testid="section-form-mihomo-${SEC}"] :is(.error-text, .mf-hint)`)
-    .evaluateAll((els) => Math.max(0, ...els.map((e) => e.getBoundingClientRect().right)));
-  expect(msgRight, 'ошибки и подсказки в пределах экрана').toBeLessThanOrEqual(390);
-
-  await guard.assertClean();
-});
+);
 
 // --- формы DNS под перехватом (148-18) ---
 

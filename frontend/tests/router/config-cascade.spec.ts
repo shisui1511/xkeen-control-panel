@@ -4,6 +4,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
+import { ONE_CORE_ANNOTATION, ONE_CORE_TAG } from './lib/known';
 import {
   addToDraft,
   api,
@@ -139,163 +140,194 @@ async function seedReferenced(page: Page, tag: string): Promise<Seeded> {
   return { autoId, targetId, ruleId };
 }
 
-test('cascade: группа со ссылками — зависимости, последствия, перенаправление без висячих ссылок', async ({
-  page
-}) => {
-  test.setTimeout(T.save * 4);
-  const guard = attachConsoleGuard(page);
-  await startPage(page);
-  await resetDraft(page);
-  const inst = await installedKernels(page);
-  try {
-    const { autoId, targetId, ruleId } = await seedReferenced(page, 'A');
-
-    await openGroups(page);
-    await page.getByTestId(`group-delete-${autoId}`).click();
-    const modal = page.getByTestId('group-delete-modal');
-    await expect(modal).toBeVisible({ timeout: T.action });
-    await expect(modal.getByTestId('group-delete-summary')).toContainText(/\d/);
-    // строка правила и строка группы-участника
-    const deps = modal.getByTestId('group-delete-deps');
-    await expect(deps.locator('li')).toHaveCount(2);
-    await expect(deps).toContainText('rt-cascade.example');
-    await expect(deps).toContainText(TARGET_NAME);
-    // «Всё остальное» ссылается на группу: «Удалить эти правила» неактивно, замена обязательна
-    await expect(modal.getByTestId('group-delete-drop')).toBeDisabled();
-    await expect(modal.getByTestId('group-delete-final-required')).toBeVisible();
-    await expect(modal.getByTestId('group-delete-redirect')).toBeChecked();
-    // последствия по ядрам
-    // (без установленных ядер последствий по ядрам нет)
-    if (inst.xray || inst.mihomo) {
-      await expect(modal.getByTestId('group-delete-effects')).toBeVisible();
-      await expect(modal.getByTestId('group-delete-effects')).toContainText(AUTO_NAME);
+test(
+  'cascade: группа со ссылками — зависимости, последствия, перенаправление без висячих ссылок',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'каскад удаления группы со ссылками в черновике не зависит от активного ядра; covered-by: config-setup start-failure vp:1280'
     }
-    if (inst.xray) {
-      await expect(modal.getByTestId('group-delete-effects')).toContainText('Xray');
-    }
-
-    // перенаправление на группу-цель: правило и «Остальное» уходят на неё
-    // замена по умолчанию — группа, в состав которой входила удаляемая (в наборе по умолчанию «Прокси»)
-    await expect(modal.getByTestId('group-delete-target')).toHaveValue(`group:${targetId}`);
-    await modal.getByTestId('group-delete-target').selectOption({ label: TARGET_NAME });
-    await modal.getByTestId('group-delete-confirm').click();
-    await expect(modal).toHaveCount(0, { timeout: T.action });
-    await expect(
-      page.locator('.toast--success').filter({ hasText: /удален|deleted/i })
-    ).toBeVisible({ timeout: T.action });
-
-    const after = await routingInfo(page);
-    expect(
-      after.groups.some((g) => g.id === autoId),
-      'группа удалена'
-    ).toBe(false);
-    expect(after.rules.find((r) => r.id === ruleId)?.target, 'цель правила').toEqual({
-      kind: 'group',
-      id: targetId
-    });
-    expect(after.final, 'цель «Всё остальное»').toEqual({ kind: 'group', id: targetId });
-    const target = after.groups.find((g) => g.id === targetId);
-    expect(
-      target?.members.some((m) => m.kind === 'group' && m.id === autoId),
-      'в составе цели нет удалённой группы'
-    ).toBe(false);
-    expect(
-      after.issues.some((i) => i.code === 'target_missing'),
-      'висячих ссылок на цель нет'
-    ).toBe(false);
-
-    await guard.assertClean();
-  } finally {
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 4);
+    const guard = attachConsoleGuard(page);
+    await startPage(page);
     await resetDraft(page);
-  }
-});
+    const inst = await installedKernels(page);
+    try {
+      const { autoId, targetId, ruleId } = await seedReferenced(page, 'A');
 
-test('cascade: группа без ссылок — простое подтверждение и тост', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await startPage(page);
-  await resetDraft(page);
-  try {
-    const id = await createGroup(page, {
-      name: 'RT Без ссылок',
-      mode: 'manual',
-      members: [{ kind: 'direct' }]
-    });
-
-    await openGroups(page);
-    await page.getByTestId(`group-delete-${id}`).click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible({ timeout: T.action });
-    await expect(page.getByTestId('group-delete-modal')).toHaveCount(0);
-    await expect(dialog).toContainText(/Ссылок на неё нет|Nothing refers to it/);
-
-    // отмена: группа остаётся
-    await dialog.getByRole('button', { name: /Отмена|Cancel/ }).click();
-    await expect(dialog).toHaveCount(0, { timeout: T.action });
-    expect((await routingInfo(page)).groups.some((g) => g.id === id)).toBe(true);
-
-    await page.getByTestId(`group-delete-${id}`).click();
-    await expect(dialog).toBeVisible({ timeout: T.action });
-    await dialog.locator('.btn-danger').click();
-    await expect(dialog).toHaveCount(0, { timeout: T.action });
-    await expect(
-      page.locator('.toast--success').filter({ hasText: /удален|deleted/i })
-    ).toBeVisible({ timeout: T.action });
-    expect((await routingInfo(page)).groups.some((g) => g.id === id)).toBe(false);
-    await expect(page.getByTestId(`group-card-${id}`)).toHaveCount(0);
-
-    await guard.assertClean();
-  } finally {
-    await resetDraft(page);
-  }
-});
-
-test('cascade axe: диалог удаления, темы dark и light', async ({ page }) => {
-  test.setTimeout(T.save * 4);
-  const guard = attachConsoleGuard(page);
-  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await startPage(page);
-  await resetDraft(page);
-  const inst = await installedKernels(page);
-  const problems: string[] = [];
-  try {
-    const { autoId } = await seedReferenced(page, 'X');
-
-    for (const width of [1280, 390]) {
-      await openGroups(page, width);
-      const at = `${width}px`;
-
+      await openGroups(page);
       await page.getByTestId(`group-delete-${autoId}`).click();
       const modal = page.getByTestId('group-delete-modal');
       await expect(modal).toBeVisible({ timeout: T.action });
+      await expect(modal.getByTestId('group-delete-summary')).toContainText(/\d/);
+      // строка правила и строка группы-участника
+      const deps = modal.getByTestId('group-delete-deps');
+      await expect(deps.locator('li')).toHaveCount(2);
+      await expect(deps).toContainText('rt-cascade.example');
+      await expect(deps).toContainText(TARGET_NAME);
+      // «Всё остальное» ссылается на группу: «Удалить эти правила» неактивно, замена обязательна
       await expect(modal.getByTestId('group-delete-drop')).toBeDisabled();
+      await expect(modal.getByTestId('group-delete-final-required')).toBeVisible();
+      await expect(modal.getByTestId('group-delete-redirect')).toBeChecked();
+      // последствия по ядрам
+      // (без установленных ядер последствий по ядрам нет)
       if (inst.xray || inst.mihomo) {
         await expect(modal.getByTestId('group-delete-effects')).toBeVisible();
+        await expect(modal.getByTestId('group-delete-effects')).toContainText(AUTO_NAME);
       }
-      for (const theme of ['dark', 'light'] as const) {
-        await switchThemeInPlace(page, theme);
-        const applied = await page.evaluate(() =>
-          document.documentElement.getAttribute('data-theme')
-        );
-        if (applied !== theme)
-          problems.push(`${at} ${theme}: тема применена ${applied}, ожидалась ${theme}`);
-        for (const v of await axeSevere(page, ['[data-testid="group-delete-modal"]'])) {
-          problems.push(`диалог удаления ${at} ${theme}: axe ${v}`);
-        }
+      if (inst.xray) {
+        await expect(modal.getByTestId('group-delete-effects')).toContainText('Xray');
       }
 
-      // «Отмена»: группа остаётся, черновик не меняется
-      await modal.getByTestId('group-delete-cancel').click();
+      // перенаправление на группу-цель: правило и «Остальное» уходят на неё
+      // замена по умолчанию — группа, в состав которой входила удаляемая (в наборе по умолчанию «Прокси»)
+      await expect(modal.getByTestId('group-delete-target')).toHaveValue(`group:${targetId}`);
+      await modal.getByTestId('group-delete-target').selectOption({ label: TARGET_NAME });
+      await modal.getByTestId('group-delete-confirm').click();
       await expect(modal).toHaveCount(0, { timeout: T.action });
-      expect((await routingInfo(page)).groups.some((g) => g.id === autoId)).toBe(true);
-    }
-    expect(problems, problems.join('\n')).toEqual([]);
+      await expect(
+        page.locator('.toast--success').filter({ hasText: /удален|deleted/i })
+      ).toBeVisible({ timeout: T.action });
 
-    await guard.assertClean();
-  } finally {
-    await resetDraft(page);
+      const after = await routingInfo(page);
+      expect(
+        after.groups.some((g) => g.id === autoId),
+        'группа удалена'
+      ).toBe(false);
+      expect(after.rules.find((r) => r.id === ruleId)?.target, 'цель правила').toEqual({
+        kind: 'group',
+        id: targetId
+      });
+      expect(after.final, 'цель «Всё остальное»').toEqual({ kind: 'group', id: targetId });
+      const target = after.groups.find((g) => g.id === targetId);
+      expect(
+        target?.members.some((m) => m.kind === 'group' && m.id === autoId),
+        'в составе цели нет удалённой группы'
+      ).toBe(false);
+      expect(
+        after.issues.some((i) => i.code === 'target_missing'),
+        'висячих ссылок на цель нет'
+      ).toBe(false);
+
+      await guard.assertClean();
+    } finally {
+      await resetDraft(page);
+    }
   }
-});
+);
+
+test(
+  'cascade: группа без ссылок — простое подтверждение и тост',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'удаление группы без ссылок в черновике не зависит от активного ядра; covered-by: config-setup start-failure vp:1280'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await startPage(page);
+    await resetDraft(page);
+    try {
+      const id = await createGroup(page, {
+        name: 'RT Без ссылок',
+        mode: 'manual',
+        members: [{ kind: 'direct' }]
+      });
+
+      await openGroups(page);
+      await page.getByTestId(`group-delete-${id}`).click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toBeVisible({ timeout: T.action });
+      await expect(page.getByTestId('group-delete-modal')).toHaveCount(0);
+      await expect(dialog).toContainText(/Ссылок на неё нет|Nothing refers to it/);
+
+      // отмена: группа остаётся
+      await dialog.getByRole('button', { name: /Отмена|Cancel/ }).click();
+      await expect(dialog).toHaveCount(0, { timeout: T.action });
+      expect((await routingInfo(page)).groups.some((g) => g.id === id)).toBe(true);
+
+      await page.getByTestId(`group-delete-${id}`).click();
+      await expect(dialog).toBeVisible({ timeout: T.action });
+      await dialog.locator('.btn-danger').click();
+      await expect(dialog).toHaveCount(0, { timeout: T.action });
+      await expect(
+        page.locator('.toast--success').filter({ hasText: /удален|deleted/i })
+      ).toBeVisible({ timeout: T.action });
+      expect((await routingInfo(page)).groups.some((g) => g.id === id)).toBe(false);
+      await expect(page.getByTestId(`group-card-${id}`)).toHaveCount(0);
+
+      await guard.assertClean();
+    } finally {
+      await resetDraft(page);
+    }
+  }
+);
+
+test(
+  'cascade axe: диалог удаления, темы dark и light',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка axe диалога каскадного удаления не зависит от активного ядра; covered-by: config-setup start-failure vp:1280'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 4);
+    const guard = attachConsoleGuard(page);
+    await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await startPage(page);
+    await resetDraft(page);
+    const inst = await installedKernels(page);
+    const problems: string[] = [];
+    try {
+      const { autoId } = await seedReferenced(page, 'X');
+
+      for (const width of [1280, 390]) {
+        await openGroups(page, width);
+        const at = `${width}px`;
+
+        await page.getByTestId(`group-delete-${autoId}`).click();
+        const modal = page.getByTestId('group-delete-modal');
+        await expect(modal).toBeVisible({ timeout: T.action });
+        await expect(modal.getByTestId('group-delete-drop')).toBeDisabled();
+        if (inst.xray || inst.mihomo) {
+          await expect(modal.getByTestId('group-delete-effects')).toBeVisible();
+        }
+        for (const theme of ['dark', 'light'] as const) {
+          await switchThemeInPlace(page, theme);
+          const applied = await page.evaluate(() =>
+            document.documentElement.getAttribute('data-theme')
+          );
+          if (applied !== theme)
+            problems.push(`${at} ${theme}: тема применена ${applied}, ожидалась ${theme}`);
+          for (const v of await axeSevere(page, ['[data-testid="group-delete-modal"]'])) {
+            problems.push(`диалог удаления ${at} ${theme}: axe ${v}`);
+          }
+        }
+
+        // «Отмена»: группа остаётся, черновик не меняется
+        await modal.getByTestId('group-delete-cancel').click();
+        await expect(modal).toHaveCount(0, { timeout: T.action });
+        expect((await routingInfo(page)).groups.some((g) => g.id === autoId)).toBe(true);
+      }
+      expect(problems, problems.join('\n')).toEqual([]);
+
+      await guard.assertClean();
+    } finally {
+      await resetDraft(page);
+    }
+  }
+);
 
 /** Коды проблем проверки черновика из снимка слоя. */
 async function checkCodes(page: Page): Promise<string[]> {
@@ -305,65 +337,74 @@ async function checkCodes(page: Page): Promise<string[]> {
   return checks.map((c) => c.code);
 }
 
-test('cascade: источник опустошает группу — предупреждение в подтверждении, «Применить» недоступно, новый узел снимает блок', async ({
-  page
-}) => {
-  test.setTimeout(T.save * 4);
-  const guard = attachConsoleGuard(page);
-  await startPage(page);
-  await resetDraft(page);
-  const port = randomPort();
-  const uniq = `CasEmpty${port}`;
-  try {
-    // группа только из одного узла «Моих узлов»: фильтр по имени, источник — «Мои узлы».
-    // Второй узел держит непустыми группы со всеми источниками (по умолчанию «Авто»):
-    // иначе диалог назвал бы первой их, а «RT Пустеет» ушла бы в счётчик остальных
-    await addToDraft(page, nodeLink('vless_ws.txt', port + 2, `CasKeep${port}`));
-    await addToDraft(page, nodeLink('vless_ws.txt', port, uniq));
-    await createGroup(page, {
-      name: 'RT Пустеет',
-      mode: 'auto',
-      sources: { all: false, ids: ['my'] },
-      include: [uniq]
-    });
-
-    await openConfigTab(page, 'nodes', 1440);
-    const toggle = page.getByTestId('nodes-source-my').locator('.sc-expand');
-    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-
-    const row = page
-      .locator('.node-row')
-      .filter({ hasText: `:${port}` })
-      .first();
-    await expect(row).toBeVisible({ timeout: T.action });
-    await row.locator('[data-testid^="nodes-delete-"]').click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible({ timeout: T.action });
-    await expect(dialog).toContainText('RT Пустеет');
-    await expect(dialog).toContainText(/станет пустой|will become empty/);
-    await dialog.locator('.btn-danger').click();
-    await expect(dialog).toHaveCount(0, { timeout: T.action });
-    await expect(page.locator('.node-row').filter({ hasText: `:${port}` })).toHaveCount(0, {
-      timeout: T.action
-    });
-
-    // пустая группа — проблема проверки; при управлении маршрутизацией панелью она блокирует «Применить»
-    const take = await api(page, 'POST', '/api/configlayer/routing/take', {
-      revision: (await routingInfo(page)).revision
-    });
-    expect(take.status, 'взятие маршрутизации в черновике').toBe(200);
-    await expect.poll(() => checkCodes(page), { timeout: T.action }).toContain('group_empty');
-    await expect(page.getByTestId('config-apply-blocked')).toBeVisible({ timeout: T.action });
-    await expect(page.getByTestId('config-apply')).toBeDisabled();
-
-    // новый узел с тем же именем возвращает группе состав и снимает блок
-    await addToDraft(page, nodeLink('vless_ws.txt', port + 1, `${uniq}b`));
-    await expect.poll(() => checkCodes(page), { timeout: T.action }).not.toContain('group_empty');
-    await expect(page.getByTestId('config-apply-blocked')).toHaveCount(0, { timeout: T.action });
-
-    await guard.assertClean();
-  } finally {
+test(
+  'cascade: источник опустошает группу — предупреждение в подтверждении, «Применить» недоступно, новый узел снимает блок',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'блокировка «Применить» при опустошении группы в черновике не зависит от активного ядра; covered-by: config-setup start-failure vp:1280'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 4);
+    const guard = attachConsoleGuard(page);
+    await startPage(page);
     await resetDraft(page);
+    const port = randomPort();
+    const uniq = `CasEmpty${port}`;
+    try {
+      // группа только из одного узла «Моих узлов»: фильтр по имени, источник — «Мои узлы».
+      // Второй узел держит непустыми группы со всеми источниками (по умолчанию «Авто»):
+      // иначе диалог назвал бы первой их, а «RT Пустеет» ушла бы в счётчик остальных
+      await addToDraft(page, nodeLink('vless_ws.txt', port + 2, `CasKeep${port}`));
+      await addToDraft(page, nodeLink('vless_ws.txt', port, uniq));
+      await createGroup(page, {
+        name: 'RT Пустеет',
+        mode: 'auto',
+        sources: { all: false, ids: ['my'] },
+        include: [uniq]
+      });
+
+      await openConfigTab(page, 'nodes', 1440);
+      const toggle = page.getByTestId('nodes-source-my').locator('.sc-expand');
+      if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+      const row = page
+        .locator('.node-row')
+        .filter({ hasText: `:${port}` })
+        .first();
+      await expect(row).toBeVisible({ timeout: T.action });
+      await row.locator('[data-testid^="nodes-delete-"]').click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toBeVisible({ timeout: T.action });
+      await expect(dialog).toContainText('RT Пустеет');
+      await expect(dialog).toContainText(/станет пустой|will become empty/);
+      await dialog.locator('.btn-danger').click();
+      await expect(dialog).toHaveCount(0, { timeout: T.action });
+      await expect(page.locator('.node-row').filter({ hasText: `:${port}` })).toHaveCount(0, {
+        timeout: T.action
+      });
+
+      // пустая группа — проблема проверки; при управлении маршрутизацией панелью она блокирует «Применить»
+      const take = await api(page, 'POST', '/api/configlayer/routing/take', {
+        revision: (await routingInfo(page)).revision
+      });
+      expect(take.status, 'взятие маршрутизации в черновике').toBe(200);
+      await expect.poll(() => checkCodes(page), { timeout: T.action }).toContain('group_empty');
+      await expect(page.getByTestId('config-apply-blocked')).toBeVisible({ timeout: T.action });
+      await expect(page.getByTestId('config-apply')).toBeDisabled();
+
+      // новый узел с тем же именем возвращает группе состав и снимает блок
+      await addToDraft(page, nodeLink('vless_ws.txt', port + 1, `${uniq}b`));
+      await expect.poll(() => checkCodes(page), { timeout: T.action }).not.toContain('group_empty');
+      await expect(page.getByTestId('config-apply-blocked')).toHaveCount(0, { timeout: T.action });
+
+      await guard.assertClean();
+    } finally {
+      await resetDraft(page);
+    }
   }
-});
+);

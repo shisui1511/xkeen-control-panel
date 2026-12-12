@@ -4,7 +4,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
 import { assertDnsReadyOrSkip, enterDnsFamily, type DnsFamilyHandle } from './lib/families';
-import { CORE_TAG, SLOW_ANNOTATION } from './lib/known';
+import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 import { api, installedKernels, withPanel, type Installed } from './lib/nodes-api';
 
 // Стык со старым перенаправлением DNS XKeen (фаза 148, D-33…D-35). Старого переключателя
@@ -76,21 +76,32 @@ async function openCoresDns(page: Page, kernel: Kernel): Promise<void> {
 }
 
 for (const kernel of KERNELS) {
-  test(`dns-legacy: старого переключателя нет (${kernel})`, async ({ page }) => {
-    const guard = attachConsoleGuard(page);
-    await page.setViewportSize({ width: 1440, height: 900 });
-    test.skip(!installed[kernel], `${kernel} не установлен на стенде`);
-    await startPage(page);
+  test(
+    `dns-legacy: старого переключателя нет (${kernel})`,
+    {
+      tag: ONE_CORE_TAG,
+      annotation: {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'проверка отсутствия старого переключателя обходит оба установленных ядра независимо от активного; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+      }
+    },
+    async ({ page }) => {
+      const guard = attachConsoleGuard(page);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      test.skip(!installed[kernel], `${kernel} не установлен на стенде`);
+      await startPage(page);
 
-    await openCoresDns(page, kernel);
-    // Ни блока, ни заглушки вместо него (D-34)
-    await expect(page.getByTestId(LEGACY)).toHaveCount(0);
-    await expect(
-      page.getByRole('button', { name: /^(Включить перехват DNS|Enable DNS Interception)$/ })
-    ).toHaveCount(0);
+      await openCoresDns(page, kernel);
+      // Ни блока, ни заглушки вместо него (D-34)
+      await expect(page.getByTestId(LEGACY)).toHaveCount(0);
+      await expect(
+        page.getByRole('button', { name: /^(Включить перехват DNS|Enable DNS Interception)$/ })
+      ).toHaveCount(0);
 
-    await guard.assertClean();
-  });
+      await guard.assertClean();
+    }
+  );
 }
 
 // --- D-33, D-35: настоящий proxy_dns и предупреждение «Выключить старое перенаправление» ---

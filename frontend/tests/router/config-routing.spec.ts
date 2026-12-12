@@ -4,7 +4,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
-import { CORE_TAG, SLOW_ANNOTATION } from './lib/known';
+import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 import {
   addToDraft,
   api,
@@ -71,195 +71,235 @@ async function routingProbe(page: Page): Promise<RoutingProbe> {
   };
 }
 
-test('routing: вкладки открываются кликом и по маршруту, полоса черновика общая', async ({
-  page
-}) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-
-  await openConfig(page, '#/config');
-  await expect(page.getByTestId('config-tab-nodes')).toHaveAttribute('aria-selected', 'true');
-  const bar = page.getByTestId('config-draftbar');
-  await expect(bar).toBeVisible({ timeout: T.action });
-  // метка на элементе полосы: если вкладки пересоздали бы её, метка пропала бы
-  await bar.evaluate((el) => {
-    (el as HTMLElement & { __kept?: boolean }).__kept = true;
-  });
-  const kept = () =>
-    bar.evaluate((el) => (el as HTMLElement & { __kept?: boolean }).__kept === true);
-
-  await page.getByTestId('config-tab-groups').click();
-  await expect(page).toHaveURL(/#\/config\/groups$/);
-  await expect(page.getByTestId('config-tab-groups')).toHaveAttribute('aria-selected', 'true');
-  await tabReady(page, 'groups-tab');
-  await expect(page.getByTestId('nodes-tab')).toHaveCount(0);
-  expect(await kept()).toBe(true);
-
-  await page.getByTestId('config-tab-rules').click();
-  await expect(page).toHaveURL(/#\/config\/rules$/);
-  await expect(page.getByTestId('config-tab-rules')).toHaveAttribute('aria-selected', 'true');
-  await tabReady(page, 'rules-tab');
-  await expect(page.getByTestId('groups-tab')).toHaveCount(0);
-  expect(await kept()).toBe(true);
-
-  await page.getByTestId('config-tab-files').click();
-  await expect(page).toHaveURL(/#\/config\/files$/);
-  await expect(page.getByTestId('files-tab')).toBeVisible({ timeout: T.action });
-  await expect(page.getByTestId('rules-tab')).toHaveCount(0);
-  expect(await kept()).toBe(true);
-
-  // порядок вкладок: Узлы, Группы, Правила, Списки, Xray │ Mihomo, Файлы
-  const order = await page
-    .locator('[data-testid="config-tabs"] [role="tab"]')
-    .evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')));
-  expect(order).toEqual([
-    'config-tab-nodes',
-    'config-tab-groups',
-    'config-tab-rules',
-    'config-tab-lists',
-    'config-tab-cores',
-    'config-tab-files'
-  ]);
-
-  // прямой переход и перезагрузка открывают ту же вкладку
-  for (const [hash, tab, other] of [
-    ['#/config/groups', 'groups-tab', 'rules-tab'],
-    ['#/config/rules', 'rules-tab', 'groups-tab']
-  ] as const) {
-    await openConfig(page, hash);
-    await page.reload({ timeout: T.page, waitUntil: 'domcontentloaded' });
-    await expect(page.getByTestId('config-page')).toBeVisible({ timeout: T.page });
-    await tabReady(page, tab);
-    await expect(page.getByTestId(other)).toHaveCount(0);
-  }
-
-  await guard.assertClean();
-});
-
-test('routing: пустые состояния и список по данным настоящего представления', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  await resetDraft(page);
-  const probe = await routingProbe(page);
-
-  await openConfig(page, '#/config/groups');
-  await tabReady(page, 'groups-tab');
-  const groupsTab = page.getByTestId('groups-tab');
-  if (probe.groups > 0) {
-    await expect(groupsTab.locator('[data-testid^="group-row-"]')).toHaveCount(probe.groups);
-    await expect(page.getByTestId('groups-count')).toBeVisible();
-  } else if (!probe.hasSources) {
-    // источников нет: группы по умолчанию ещё не созданы (D-09)
-    await expect(
-      groupsTab.getByRole('heading', { name: /Групп пока нет|No groups yet/ })
-    ).toBeVisible();
-    await groupsTab.getByRole('button', { name: /Перейти к узлам|Go to nodes/ }).click();
-    await expect(page).toHaveURL(/#\/config\/nodes$/);
-    await expect(page.getByTestId('nodes-tab')).toBeVisible({ timeout: T.action });
-  } else {
-    await expect(groupsTab.getByRole('heading', { name: /Групп нет|No groups/ })).toBeVisible();
-  }
-
-  await openConfig(page, '#/config/rules');
-  await tabReady(page, 'rules-tab');
-  const rulesTab = page.getByTestId('rules-tab');
-  if (probe.rules === 0) {
-    await expect(
-      rulesTab.getByRole('heading', { name: /Правил пока нет|No rules yet/ })
-    ).toBeVisible();
-  } else {
-    await expect(rulesTab.locator('[data-testid^="rule-row-"]')).toHaveCount(probe.rules);
-    await expect(page.getByTestId('rules-fallback')).toBeVisible();
-  }
-
-  await guard.assertClean();
-});
-
-test('routing: 390 px, темы dark и light — без горизонтальной прокрутки, полоса вкладок прокручивается внутри себя', async ({
-  page
-}) => {
-  const guard = attachConsoleGuard(page);
-  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
-  await page.setViewportSize({ width: 390, height: 844 });
-  await startPage(page);
-
-  for (const [hash, tab] of [
-    ['#/config/groups', 'groups-tab'],
-    ['#/config/rules', 'rules-tab']
-  ] as const) {
-    await openConfig(page, hash);
-    await tabReady(page, tab);
-    for (const theme of ['dark', 'light'] as const) {
-      await switchThemeInPlace(page, theme);
-      expect(
-        await page.evaluate(() => document.documentElement.getAttribute('data-theme')),
-        `${hash} ${theme}: применена тема`
-      ).toBe(theme);
-
-      const metrics = await page.evaluate(() => {
-        const strip = document.querySelector(
-          '[data-testid="config-tabs"] .tabs'
-        ) as HTMLElement | null;
-        const root = document.documentElement;
-        return {
-          overflowX: strip ? getComputedStyle(strip).overflowX : '',
-          wrap: strip ? getComputedStyle(strip).flexWrap : '',
-          pageScroll: root.scrollWidth - root.clientWidth
-        };
-      });
-      expect(metrics.overflowX, `${hash} ${theme}: прокрутка полосы`).toBe('auto');
-      expect(metrics.wrap, `${hash} ${theme}: вкладки не переносятся`).toBe('nowrap');
-      expect(
-        metrics.pageScroll,
-        `${hash} ${theme}: горизонтальная прокрутка страницы`
-      ).toBeLessThanOrEqual(0);
+test(
+  'routing: вкладки открываются кликом и по маршруту, полоса черновика общая',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'навигация по вкладкам маршрутизации и общая полоса черновика не зависят от активного ядра; covered-by: routing: взятие и отпускание'
     }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+
+    await openConfig(page, '#/config');
+    await expect(page.getByTestId('config-tab-nodes')).toHaveAttribute('aria-selected', 'true');
+    const bar = page.getByTestId('config-draftbar');
+    await expect(bar).toBeVisible({ timeout: T.action });
+    // метка на элементе полосы: если вкладки пересоздали бы её, метка пропала бы
+    await bar.evaluate((el) => {
+      (el as HTMLElement & { __kept?: boolean }).__kept = true;
+    });
+    const kept = () =>
+      bar.evaluate((el) => (el as HTMLElement & { __kept?: boolean }).__kept === true);
+
+    await page.getByTestId('config-tab-groups').click();
+    await expect(page).toHaveURL(/#\/config\/groups$/);
+    await expect(page.getByTestId('config-tab-groups')).toHaveAttribute('aria-selected', 'true');
+    await tabReady(page, 'groups-tab');
+    await expect(page.getByTestId('nodes-tab')).toHaveCount(0);
+    expect(await kept()).toBe(true);
+
+    await page.getByTestId('config-tab-rules').click();
+    await expect(page).toHaveURL(/#\/config\/rules$/);
+    await expect(page.getByTestId('config-tab-rules')).toHaveAttribute('aria-selected', 'true');
+    await tabReady(page, 'rules-tab');
+    await expect(page.getByTestId('groups-tab')).toHaveCount(0);
+    expect(await kept()).toBe(true);
+
+    await page.getByTestId('config-tab-files').click();
+    await expect(page).toHaveURL(/#\/config\/files$/);
+    await expect(page.getByTestId('files-tab')).toBeVisible({ timeout: T.action });
+    await expect(page.getByTestId('rules-tab')).toHaveCount(0);
+    expect(await kept()).toBe(true);
+
+    // порядок вкладок: Узлы, Группы, Правила, Списки, Xray │ Mihomo, Файлы
+    const order = await page
+      .locator('[data-testid="config-tabs"] [role="tab"]')
+      .evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')));
+    expect(order).toEqual([
+      'config-tab-nodes',
+      'config-tab-groups',
+      'config-tab-rules',
+      'config-tab-lists',
+      'config-tab-cores',
+      'config-tab-files'
+    ]);
+
+    // прямой переход и перезагрузка открывают ту же вкладку
+    for (const [hash, tab, other] of [
+      ['#/config/groups', 'groups-tab', 'rules-tab'],
+      ['#/config/rules', 'rules-tab', 'groups-tab']
+    ] as const) {
+      await openConfig(page, hash);
+      await page.reload({ timeout: T.page, waitUntil: 'domcontentloaded' });
+      await expect(page.getByTestId('config-page')).toBeVisible({ timeout: T.page });
+      await tabReady(page, tab);
+      await expect(page.getByTestId(other)).toHaveCount(0);
+    }
+
+    await guard.assertClean();
   }
+);
 
-  await guard.assertClean();
-});
+test(
+  'routing: пустые состояния и список по данным настоящего представления',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'отображение пустых состояний маршрутизации не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    await resetDraft(page);
+    const probe = await routingProbe(page);
 
-test('routing axe: вкладки, темы dark и light', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await startPage(page);
-  await resetDraft(page);
+    await openConfig(page, '#/config/groups');
+    await tabReady(page, 'groups-tab');
+    const groupsTab = page.getByTestId('groups-tab');
+    if (probe.groups > 0) {
+      await expect(groupsTab.locator('[data-testid^="group-row-"]')).toHaveCount(probe.groups);
+      await expect(page.getByTestId('groups-count')).toBeVisible();
+    } else if (!probe.hasSources) {
+      // источников нет: группы по умолчанию ещё не созданы (D-09)
+      await expect(
+        groupsTab.getByRole('heading', { name: /Групп пока нет|No groups yet/ })
+      ).toBeVisible();
+      await groupsTab.getByRole('button', { name: /Перейти к узлам|Go to nodes/ }).click();
+      await expect(page).toHaveURL(/#\/config\/nodes$/);
+      await expect(page.getByTestId('nodes-tab')).toBeVisible({ timeout: T.action });
+    } else {
+      await expect(groupsTab.getByRole('heading', { name: /Групп нет|No groups/ })).toBeVisible();
+    }
 
-  const problems: string[] = [];
-  for (const [hash, tab] of [
-    ['#/config/groups', 'groups-tab'],
-    ['#/config/rules', 'rules-tab']
-  ] as const) {
-    await openConfig(page, hash);
-    await tabReady(page, tab);
+    await openConfig(page, '#/config/rules');
+    await tabReady(page, 'rules-tab');
+    const rulesTab = page.getByTestId('rules-tab');
+    if (probe.rules === 0) {
+      await expect(
+        rulesTab.getByRole('heading', { name: /Правил пока нет|No rules yet/ })
+      ).toBeVisible();
+    } else {
+      await expect(rulesTab.locator('[data-testid^="rule-row-"]')).toHaveCount(probe.rules);
+      await expect(page.getByTestId('rules-fallback')).toBeVisible();
+    }
 
-    for (const width of [1280, 390]) {
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      // области должны быть видимы: include без совпадений axe считает ошибкой
-      await expect(page.locator('[role="tablist"]').first()).toBeVisible({ timeout: T.action });
-      await expect(page.getByTestId(tab)).toBeVisible({ timeout: T.action });
+    await guard.assertClean();
+  }
+);
+
+test(
+  'routing: 390 px, темы dark и light — без горизонтальной прокрутки, полоса вкладок прокручивается внутри себя',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'вёрстка вкладок маршрутизации на 390 px не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await startPage(page);
+
+    for (const [hash, tab] of [
+      ['#/config/groups', 'groups-tab'],
+      ['#/config/rules', 'rules-tab']
+    ] as const) {
+      await openConfig(page, hash);
+      await tabReady(page, tab);
       for (const theme of ['dark', 'light'] as const) {
         await switchThemeInPlace(page, theme);
-        const applied = await page.evaluate(() =>
-          document.documentElement.getAttribute('data-theme')
-        );
-        if (applied !== theme)
-          problems.push(
-            `${hash} ${width}px ${theme}: тема применена ${applied}, ожидалась ${theme}`
+        expect(
+          await page.evaluate(() => document.documentElement.getAttribute('data-theme')),
+          `${hash} ${theme}: применена тема`
+        ).toBe(theme);
+
+        const metrics = await page.evaluate(() => {
+          const strip = document.querySelector(
+            '[data-testid="config-tabs"] .tabs'
+          ) as HTMLElement | null;
+          const root = document.documentElement;
+          return {
+            overflowX: strip ? getComputedStyle(strip).overflowX : '',
+            wrap: strip ? getComputedStyle(strip).flexWrap : '',
+            pageScroll: root.scrollWidth - root.clientWidth
+          };
+        });
+        expect(metrics.overflowX, `${hash} ${theme}: прокрутка полосы`).toBe('auto');
+        expect(metrics.wrap, `${hash} ${theme}: вкладки не переносятся`).toBe('nowrap');
+        expect(
+          metrics.pageScroll,
+          `${hash} ${theme}: горизонтальная прокрутка страницы`
+        ).toBeLessThanOrEqual(0);
+      }
+    }
+
+    await guard.assertClean();
+  }
+);
+
+test(
+  'routing axe: вкладки, темы dark и light',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка axe вкладок маршрутизации не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await startPage(page);
+    await resetDraft(page);
+
+    const problems: string[] = [];
+    for (const [hash, tab] of [
+      ['#/config/groups', 'groups-tab'],
+      ['#/config/rules', 'rules-tab']
+    ] as const) {
+      await openConfig(page, hash);
+      await tabReady(page, tab);
+
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        // области должны быть видимы: include без совпадений axe считает ошибкой
+        await expect(page.locator('[role="tablist"]').first()).toBeVisible({ timeout: T.action });
+        await expect(page.getByTestId(tab)).toBeVisible({ timeout: T.action });
+        for (const theme of ['dark', 'light'] as const) {
+          await switchThemeInPlace(page, theme);
+          const applied = await page.evaluate(() =>
+            document.documentElement.getAttribute('data-theme')
           );
-        for (const v of await axeSevere(page, ['[role="tablist"]', `[data-testid="${tab}"]`])) {
-          problems.push(`${hash} ${width}px ${theme}: axe ${v}`);
+          if (applied !== theme)
+            problems.push(
+              `${hash} ${width}px ${theme}: тема применена ${applied}, ожидалась ${theme}`
+            );
+          for (const v of await axeSevere(page, ['[role="tablist"]', `[data-testid="${tab}"]`])) {
+            problems.push(`${hash} ${width}px ${theme}: axe ${v}`);
+          }
         }
       }
     }
-  }
-  expect(problems, problems.join('\n')).toEqual([]);
+    expect(problems, problems.join('\n')).toEqual([]);
 
-  await guard.assertClean();
-});
+    await guard.assertClean();
+  }
+);
 
 // --- Владение маршрутизацией (фаза 146, план 18) ---
 
@@ -478,81 +518,101 @@ async function seedBlockedDraft(page: Page): Promise<void> {
     .toBeGreaterThan(0);
 }
 
-test('routing: блок «Применить»', async ({ page }) => {
-  test.setTimeout(T.save * 6);
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  const snap = await ownerSnap(page);
-  test.skip(!snap.xray && !snap.mihomo, 'на стенде нет установленных ядер');
-  const restore = await prepareXKeen(page);
-  try {
-    await seedBlockedDraft(page);
-    await openConfig(page, '#/config/rules');
-    await tabReady(page, 'rules-tab');
-
-    const blocked = page.getByTestId('config-apply-blocked');
-    await expect(blocked).toBeVisible({ timeout: T.action });
-    await expect(blocked).toContainText(/Применить недоступно|Apply unavailable/);
-    expect(await blocked.getAttribute('title'), 'в подсказке причины').toBeTruthy();
-    const apply = page.getByTestId('config-apply');
-    await expect(apply).toBeDisabled();
-    expect(await apply.getAttribute('title'), 'кнопка объясняет отказ').toBeTruthy();
-    // отказ не даёт открыть диалог взятия: «Применить» неактивно
-    await expect(page.getByTestId('take-routing-modal')).toHaveCount(0);
-
-    await guard.assertClean();
-  } finally {
-    await restore();
-  }
-});
-
-test('routing: 390 px — «Применить недоступно» переносится, кнопки полосы не обрезаны', async ({
-  page
-}) => {
-  test.setTimeout(T.save * 6);
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await startPage(page);
-  const snap = await ownerSnap(page);
-  test.skip(!snap.xray && !snap.mihomo, 'на стенде нет установленных ядер');
-  const restore = await prepareXKeen(page);
-  try {
-    await seedBlockedDraft(page);
-    await openConfig(page, '#/config/rules');
-    await tabReady(page, 'rules-tab');
-    await expect(page.getByTestId('config-apply-blocked')).toBeVisible({ timeout: T.action });
-
-    const m = await page.evaluate(() => {
-      const bar = document.querySelector('[data-testid="config-draftbar"]') as HTMLElement;
-      const sub = bar.querySelector('[data-testid="config-apply-blocked"]') as HTMLElement;
-      const root = document.documentElement;
-      const btns = Array.from(bar.querySelectorAll('button')).map((b) => {
-        const r = b.getBoundingClientRect();
-        return { left: r.left, right: r.right, clipped: b.scrollWidth > b.clientWidth + 1 };
-      });
-      return {
-        subClipped: sub.scrollWidth > sub.clientWidth + 1,
-        subRight: sub.getBoundingClientRect().right,
-        btns,
-        pageScroll: root.scrollWidth - root.clientWidth
-      };
-    });
-    expect(m.subClipped, 'текст не обрезан, а переносится').toBe(false);
-    expect(m.subRight, 'текст в пределах экрана').toBeLessThanOrEqual(390);
-    expect(m.btns.length, 'в полосе две кнопки').toBe(2);
-    for (const b of m.btns) {
-      expect(b.left, 'кнопка не уходит влево').toBeGreaterThanOrEqual(0);
-      expect(b.right, 'кнопка не уходит вправо').toBeLessThanOrEqual(390);
-      expect(b.clipped, 'подпись кнопки не обрезана').toBe(false);
+test(
+  'routing: блок «Применить»',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'блокировка кнопки «Применить» в черновике маршрутизации не зависит от активного ядра; covered-by: routing: взятие и отпускание'
     }
-    expect(m.pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 6);
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    const snap = await ownerSnap(page);
+    test.skip(!snap.xray && !snap.mihomo, 'на стенде нет установленных ядер');
+    const restore = await prepareXKeen(page);
+    try {
+      await seedBlockedDraft(page);
+      await openConfig(page, '#/config/rules');
+      await tabReady(page, 'rules-tab');
 
-    await guard.assertClean();
-  } finally {
-    await restore();
+      const blocked = page.getByTestId('config-apply-blocked');
+      await expect(blocked).toBeVisible({ timeout: T.action });
+      await expect(blocked).toContainText(/Применить недоступно|Apply unavailable/);
+      expect(await blocked.getAttribute('title'), 'в подсказке причины').toBeTruthy();
+      const apply = page.getByTestId('config-apply');
+      await expect(apply).toBeDisabled();
+      expect(await apply.getAttribute('title'), 'кнопка объясняет отказ').toBeTruthy();
+      // отказ не даёт открыть диалог взятия: «Применить» неактивно
+      await expect(page.getByTestId('take-routing-modal')).toHaveCount(0);
+
+      await guard.assertClean();
+    } finally {
+      await restore();
+    }
   }
-});
+);
+
+test(
+  'routing: 390 px — «Применить недоступно» переносится, кнопки полосы не обрезаны',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'вёрстка полосы черновика при блокировке «Применить» на 390 px не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 6);
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await startPage(page);
+    const snap = await ownerSnap(page);
+    test.skip(!snap.xray && !snap.mihomo, 'на стенде нет установленных ядер');
+    const restore = await prepareXKeen(page);
+    try {
+      await seedBlockedDraft(page);
+      await openConfig(page, '#/config/rules');
+      await tabReady(page, 'rules-tab');
+      await expect(page.getByTestId('config-apply-blocked')).toBeVisible({ timeout: T.action });
+
+      const m = await page.evaluate(() => {
+        const bar = document.querySelector('[data-testid="config-draftbar"]') as HTMLElement;
+        const sub = bar.querySelector('[data-testid="config-apply-blocked"]') as HTMLElement;
+        const root = document.documentElement;
+        const btns = Array.from(bar.querySelectorAll('button')).map((b) => {
+          const r = b.getBoundingClientRect();
+          return { left: r.left, right: r.right, clipped: b.scrollWidth > b.clientWidth + 1 };
+        });
+        return {
+          subClipped: sub.scrollWidth > sub.clientWidth + 1,
+          subRight: sub.getBoundingClientRect().right,
+          btns,
+          pageScroll: root.scrollWidth - root.clientWidth
+        };
+      });
+      expect(m.subClipped, 'текст не обрезан, а переносится').toBe(false);
+      expect(m.subRight, 'текст в пределах экрана').toBeLessThanOrEqual(390);
+      expect(m.btns.length, 'в полосе две кнопки').toBe(2);
+      for (const b of m.btns) {
+        expect(b.left, 'кнопка не уходит влево').toBeGreaterThanOrEqual(0);
+        expect(b.right, 'кнопка не уходит вправо').toBeLessThanOrEqual(390);
+        expect(b.clipped, 'подпись кнопки не обрезана').toBe(false);
+      }
+      expect(m.pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
+
+      await guard.assertClean();
+    } finally {
+      await restore();
+    }
+  }
+);
 
 test(
   'routing: перехват «Применить»',
@@ -629,83 +689,96 @@ test(
   }
 );
 
-test('routing axe: владение и взятие, темы dark и light', async ({ page }) => {
-  test.setTimeout(T.save * 10);
-  const guard = attachConsoleGuard(page);
-  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await startPage(page);
-  const snap = await ownerSnap(page);
-  test.skip(!snap.xray && !snap.mihomo, 'на стенде нет установленных ядер');
-  // маршрутизация в тесте не берётся: диалог зависит от установленных ядер, не от активного
-  const restore = await prepareXKeen(page);
-  const problems: string[] = [];
-  try {
-    await addToDraft(page, nodeLink('vless_ws.txt', randomPort(), 'RtOwnD'));
-    for (const width of [1280, 390]) {
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      const at = `${width}px`;
+test(
+  'routing axe: владение и взятие, темы dark и light',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка axe плашек владения и диалога взятия маршрутизации не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 10);
+    const guard = attachConsoleGuard(page);
+    await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await startPage(page);
+    const snap = await ownerSnap(page);
+    test.skip(!snap.xray && !snap.mihomo, 'на стенде нет установленных ядер');
+    // маршрутизация в тесте не берётся: диалог зависит от установленных ядер, не от активного
+    const restore = await prepareXKeen(page);
+    const problems: string[] = [];
+    try {
+      await addToDraft(page, nodeLink('vless_ws.txt', randomPort(), 'RtOwnD'));
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        const at = `${width}px`;
 
-      // плашка владения на «Группах» и «Правилах»
-      for (const [hash, tab] of [
-        ['#/config/groups', 'groups-tab'],
-        ['#/config/rules', 'rules-tab']
-      ] as const) {
-        await openConfig(page, hash);
-        await tabReady(page, tab);
-        await expect(page.getByTestId('routing-notice')).toBeVisible({ timeout: T.action });
-        for (const theme of ['dark', 'light'] as const) {
-          await switchThemeInPlace(page, theme);
-          const applied = await page.evaluate(() =>
-            document.documentElement.getAttribute('data-theme')
-          );
-          if (applied !== theme)
-            problems.push(`${hash} ${at} ${theme}: тема применена ${applied}, ожидалась ${theme}`);
-          for (const v of await axeSevere(page, ['[data-testid="routing-notice"]'])) {
-            problems.push(`${hash} ${at} ${theme}: плашка, axe ${v}`);
+        // плашка владения на «Группах» и «Правилах»
+        for (const [hash, tab] of [
+          ['#/config/groups', 'groups-tab'],
+          ['#/config/rules', 'rules-tab']
+        ] as const) {
+          await openConfig(page, hash);
+          await tabReady(page, tab);
+          await expect(page.getByTestId('routing-notice')).toBeVisible({ timeout: T.action });
+          for (const theme of ['dark', 'light'] as const) {
+            await switchThemeInPlace(page, theme);
+            const applied = await page.evaluate(() =>
+              document.documentElement.getAttribute('data-theme')
+            );
+            if (applied !== theme)
+              problems.push(
+                `${hash} ${at} ${theme}: тема применена ${applied}, ожидалась ${theme}`
+              );
+            for (const v of await axeSevere(page, ['[data-testid="routing-notice"]'])) {
+              problems.push(`${hash} ${at} ${theme}: плашка, axe ${v}`);
+            }
           }
         }
-      }
 
-      // диалог взятия, режим take (последняя открытая вкладка — «Правила»)
-      await page.getByTestId('routing-take').click();
-      const modal = page.getByTestId('take-routing-modal');
-      await expect(modal).toBeVisible({ timeout: T.action });
-      await expect(modal.getByTestId('take-routing-consequence')).toBeVisible({
-        timeout: T.action
-      });
-      for (const theme of ['dark', 'light'] as const) {
-        await switchThemeInPlace(page, theme);
-        for (const v of await axeSevere(page, ['[data-testid="take-routing-modal"]'])) {
-          problems.push(`диалог take ${at} ${theme}: axe ${v}`);
+        // диалог взятия, режим take (последняя открытая вкладка — «Правила»)
+        await page.getByTestId('routing-take').click();
+        const modal = page.getByTestId('take-routing-modal');
+        await expect(modal).toBeVisible({ timeout: T.action });
+        await expect(modal.getByTestId('take-routing-consequence')).toBeVisible({
+          timeout: T.action
+        });
+        for (const theme of ['dark', 'light'] as const) {
+          await switchThemeInPlace(page, theme);
+          for (const v of await axeSevere(page, ['[data-testid="take-routing-modal"]'])) {
+            problems.push(`диалог take ${at} ${theme}: axe ${v}`);
+          }
         }
-      }
-      await modal.getByTestId('take-routing-cancel').click();
-      await expect(modal).toHaveCount(0, { timeout: T.action });
+        await modal.getByTestId('take-routing-cancel').click();
+        await expect(modal).toHaveCount(0, { timeout: T.action });
 
-      // диалог «Применить» при группах по умолчанию, режим intercept
-      await page.getByTestId('config-apply').click();
-      await expect(modal).toBeVisible({ timeout: T.action });
-      await expect(modal.getByTestId('take-routing-consequence')).toBeVisible({
-        timeout: T.action
-      });
-      await expect(modal.getByTestId('take-routing-nodes-only')).toBeVisible();
-      for (const theme of ['dark', 'light'] as const) {
-        await switchThemeInPlace(page, theme);
-        for (const v of await axeSevere(page, ['[data-testid="take-routing-modal"]'])) {
-          problems.push(`диалог intercept ${at} ${theme}: axe ${v}`);
+        // диалог «Применить» при группах по умолчанию, режим intercept
+        await page.getByTestId('config-apply').click();
+        await expect(modal).toBeVisible({ timeout: T.action });
+        await expect(modal.getByTestId('take-routing-consequence')).toBeVisible({
+          timeout: T.action
+        });
+        await expect(modal.getByTestId('take-routing-nodes-only')).toBeVisible();
+        for (const theme of ['dark', 'light'] as const) {
+          await switchThemeInPlace(page, theme);
+          for (const v of await axeSevere(page, ['[data-testid="take-routing-modal"]'])) {
+            problems.push(`диалог intercept ${at} ${theme}: axe ${v}`);
+          }
         }
+        await modal.getByTestId('take-routing-cancel').click();
+        await expect(modal).toHaveCount(0, { timeout: T.action });
       }
-      await modal.getByTestId('take-routing-cancel').click();
-      await expect(modal).toHaveCount(0, { timeout: T.action });
+      expect(problems, problems.join('\n')).toEqual([]);
+
+      await guard.assertClean();
+    } finally {
+      await restore();
     }
-    expect(problems, problems.join('\n')).toEqual([]);
-
-    await guard.assertClean();
-  } finally {
-    await restore();
   }
-});
+);
 
 test(
   'routing: уведомления',

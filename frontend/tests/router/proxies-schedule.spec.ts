@@ -6,7 +6,7 @@ import { test, expect, type Browser, type Locator, type Page } from '@playwright
 import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
-import { SLOW_ANNOTATION } from './lib/known';
+import { ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 import { settleMotion } from './lib/motion';
 import { switchThemeInPlace } from './lib/pages';
 import { escapeRe } from './lib/regex';
@@ -393,11 +393,19 @@ test.afterAll(async ({ browser }) => {
 test(
   'proxies-schedule: окно в карточке — добавление, пересечение, через полночь, удаление',
   {
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description:
-        'выбор узла арбитром при входе в окно и возврат при удалении: Xray перезапускается'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description:
+          'выбор узла арбитром при входе в окно и возврат при удалении: Xray перезапускается'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'логика окон расписания в карточке прокси не зависит от ядра; covered-by: routing: взятие и отпускание'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 4);
@@ -520,10 +528,18 @@ test(
 test(
   'proxies-schedule: перехват и «Вернуть расписание»',
   {
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'вход в окно, выбор плиткой и возврат расписания: Xray перезапускается трижды'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'вход в окно, выбор плиткой и возврат расписания: Xray перезапускается трижды'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'перехват и возврат расписания на странице прокси не зависит от ядра; covered-by: routing: взятие и отпускание'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 5);
@@ -592,148 +608,170 @@ test(
   }
 );
 
-test('proxies-schedule: «Задать лимит» открывает форму на «Трафике»', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await openProxies(page, `#/proxies?group=${manualId}`);
-  // Ссылка есть, только пока на группу не действует ни один лимит (свой или общий)
-  const limits = await api(page, 'GET', '/api/traffic/limits');
-  expect(limits.status, 'GET /api/traffic/limits').toBe(200);
-  const list = (limits.data?.limits ?? []) as { target_type: string; target_id: string }[];
-  const before = list.length;
-  test.skip(
-    list.some((l) => l.target_type === 'all' || l.target_id === manualId),
-    'на стенде есть общий лимит: у группы нет ссылки «Задать лимит»'
-  );
-  await expandCard(page, manualId);
-  const set = page.getByTestId(`proxy-group-quota-set-${manualId}`);
-  await expect(set).toBeVisible({ timeout: T.page });
-  await expect(set).toHaveText(say('proxies.rt.quota.set'));
-  // уход со страницы обрывает опрос «Прокси» самой панелью: «Прокси» проверяется до перехода,
-  // «Трафик» — своим сборщиком после него
-  await guard.assertClean();
-  await set.click();
-  const trafficGuard = attachConsoleGuard(page);
-  await expect
-    .poll(() => page.evaluate(() => window.location.hash), { timeout: T.page })
-    .toBe(`#/traffic?tab=limits&new=1&group=${encodeURIComponent(manualId)}`);
-  await expect(page.getByTestId('traffic-tab-limits')).toHaveAttribute('aria-selected', 'true', {
-    timeout: T.page
-  });
-  const modal = page.getByTestId('traffic-limit-modal');
-  await expect(modal).toBeVisible({ timeout: T.page });
-  // Цель формы — группа карточки (D-17)
-  await expect(page.getByTestId('traffic-limit-field-target')).toHaveValue(manualId, {
-    timeout: T.action
-  });
-  await modal.getByRole('button', { name: say('traffic.limits.cancel', true) }).click();
-  await expect(modal).toHaveCount(0, { timeout: T.action });
-  const after = await api(page, 'GET', '/api/traffic/limits');
-  expect(((after.data?.limits ?? []) as unknown[]).length, 'лимит не создан').toBe(before);
-  await trafficGuard.assertClean();
-});
-
-test('proxies-schedule axe: блок расписания и модалка, темы dark и light', async ({ page }) => {
-  test.setTimeout(T.page * 4);
-  const guard = attachConsoleGuard(page);
-  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
-  const problems: string[] = [];
-  for (const width of [390, 1280]) {
-    await openProxies(page, `#/proxies?group=${manualId}`, width);
+test(
+  'proxies-schedule: «Задать лимит» открывает форму на «Трафике»',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'переход «Задать лимит» с карточки прокси на вкладку трафика не зависит от ядра; covered-by: routing: взятие и отпускание'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await openProxies(page, `#/proxies?group=${manualId}`);
+    // Ссылка есть, только пока на группу не действует ни один лимит (свой или общий)
+    const limits = await api(page, 'GET', '/api/traffic/limits');
+    expect(limits.status, 'GET /api/traffic/limits').toBe(200);
+    const list = (limits.data?.limits ?? []) as { target_type: string; target_id: string }[];
+    const before = list.length;
+    test.skip(
+      list.some((l) => l.target_type === 'all' || l.target_id === manualId),
+      'на стенде есть общий лимит: у группы нет ссылки «Задать лимит»'
+    );
     await expandCard(page, manualId);
-    const block = page.getByTestId(`proxy-group-schedule-${manualId}`);
-    await expect(block).toBeVisible({ timeout: T.page });
-    await expect(block.locator('.skeleton')).toHaveCount(0, { timeout: T.page });
-    for (const theme of ['dark', 'light'] as const) {
-      await switchThemeInPlace(page, theme);
-      expect(
-        await page.evaluate(() => document.documentElement.getAttribute('data-theme')),
-        `${width} px, ${theme}: применена тема`
-      ).toBe(theme);
-      if (width === 390) {
-        expect(
-          await page.evaluate(() => document.documentElement.dataset.density),
-          `${theme}: на 390 px авто-плотность compact`
-        ).toBe('compact');
-        for (const v of await touchTargetsBelow44(block)) {
-          problems.push(`390 px ${theme}, касание блока: ${v}`);
-        }
-        for (const v of await touchZonesOverlapping(block)) {
-          problems.push(`390 px ${theme}, пересечение зон касания блока: ${v}`);
-        }
-        const wide = await page.evaluate(() => ({
-          scroll: document.documentElement.scrollWidth,
-          inner: window.innerWidth
-        }));
-        if (wide.scroll > wide.inner + 1) {
-          problems.push(`390 px ${theme}: scrollWidth ${wide.scroll} шире окна ${wide.inner}`);
-        }
-      }
-      for (const v of await axeSevere(page, `[data-testid="proxy-group-schedule-${manualId}"]`)) {
-        problems.push(`${width} px ${theme}, блок: ${v}`);
-      }
-    }
-    await page.getByTestId(`proxy-group-schedule-add-${manualId}`).click();
-    const modal = page.getByTestId('schedule-window-modal');
-    await expect(modal).toBeVisible({ timeout: T.action });
-    for (const theme of ['dark', 'light'] as const) {
-      await switchThemeInPlace(page, theme);
-      for (const v of await axeSevere(page, '.modal-container[role="dialog"]')) {
-        problems.push(`${width} px ${theme}, модалка: ${v}`);
-      }
-      if (width === 390) {
-        for (const v of await touchTargetsBelow44(
-          page.locator('.modal-container[role="dialog"]')
-        )) {
-          problems.push(`390 px ${theme}, касание модалки окна: ${v}`);
-        }
-        for (const v of await touchZonesOverlapping(
-          page.locator('.modal-container[role="dialog"]')
-        )) {
-          problems.push(`390 px ${theme}, пересечение зон касания модалки окна: ${v}`);
-        }
-      }
-    }
-    await modal.getByRole('button', { name: say('proxies.rt.sched.cancel', true) }).click();
+    const set = page.getByTestId(`proxy-group-quota-set-${manualId}`);
+    await expect(set).toBeVisible({ timeout: T.page });
+    await expect(set).toHaveText(say('proxies.rt.quota.set'));
+    // уход со страницы обрывает опрос «Прокси» самой панелью: «Прокси» проверяется до перехода,
+    // «Трафик» — своим сборщиком после него
+    await guard.assertClean();
+    await set.click();
+    const trafficGuard = attachConsoleGuard(page);
+    await expect
+      .poll(() => page.evaluate(() => window.location.hash), { timeout: T.page })
+      .toBe(`#/traffic?tab=limits&new=1&group=${encodeURIComponent(manualId)}`);
+    await expect(page.getByTestId('traffic-tab-limits')).toHaveAttribute('aria-selected', 'true', {
+      timeout: T.page
+    });
+    const modal = page.getByTestId('traffic-limit-modal');
+    await expect(modal).toBeVisible({ timeout: T.page });
+    // Цель формы — группа карточки (D-17)
+    await expect(page.getByTestId('traffic-limit-field-target')).toHaveValue(manualId, {
+      timeout: T.action
+    });
+    await modal.getByRole('button', { name: say('traffic.limits.cancel', true) }).click();
     await expect(modal).toHaveCount(0, { timeout: T.action });
-    if (width === 390) {
-      // Ветка списка: окон к этому шагу нет (предыдущие тесты их удаляют). Шесть окон на день
-      // «сегодня + 3» по часам роутера (не сегодня, не вчера, не завтра), 01:00–01:30 …
-      // 06:00–06:30: не пересекаются, не идут через полночь и сейчас не действуют — арбитр
-      // узел не выбирает, ядро не перезапускается. Страница открывается заново, замер не
-      // зависит от канала обновлений.
-      try {
-        const { g, clock } = await runtimeView(page, manualId);
-        const member = g.members[nodeIndexes(g)[0]].member;
-        const local = new Date((clock.now + clock.offset) * 1000);
-        const day = (((local.getUTCDay() + 6) % 7) + 3) % 7;
-        for (let h = 1; h <= 6; h++) {
-          await saveWindow(page, member, {
-            days: [day],
-            from: hhmm(h * 60),
-            to: hhmm(h * 60 + 30)
-          });
-        }
-        await openProxies(page, `#/proxies?group=${manualId}`, 390);
-        await expandCard(page, manualId);
-        const listBlock = page.getByTestId(`proxy-group-schedule-${manualId}`);
-        await expect(page.getByTestId(`proxy-group-schedule-more-${manualId}`)).toBeVisible({
-          timeout: T.page
-        });
-        await expect(
-          listBlock.locator('[data-testid^="proxy-group-schedule-window-"]')
-        ).toHaveCount(5, { timeout: T.page });
-        for (const v of await touchTargetsBelow44(listBlock)) {
-          problems.push(`390 px, касание блока с окнами: ${v}`);
-        }
-        for (const v of await touchZonesOverlapping(listBlock)) {
-          problems.push(`390 px, пересечение зон касания блока с окнами: ${v}`);
-        }
-      } finally {
-        await dropWindows(page);
-      }
-      expect(windows.size, 'окна замера удалены').toBe(0);
-    }
+    const after = await api(page, 'GET', '/api/traffic/limits');
+    expect(((after.data?.limits ?? []) as unknown[]).length, 'лимит не создан').toBe(before);
+    await trafficGuard.assertClean();
   }
-  expect(problems, problems.join('\n')).toEqual([]);
-  await guard.assertClean();
-});
+);
+
+test(
+  'proxies-schedule axe: блок расписания и модалка, темы dark и light',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка axe блока расписания и модалки не зависит от ядра; covered-by: routing: взятие и отпускание'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.page * 4);
+    const guard = attachConsoleGuard(page);
+    await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+    const problems: string[] = [];
+    for (const width of [390, 1280]) {
+      await openProxies(page, `#/proxies?group=${manualId}`, width);
+      await expandCard(page, manualId);
+      const block = page.getByTestId(`proxy-group-schedule-${manualId}`);
+      await expect(block).toBeVisible({ timeout: T.page });
+      await expect(block.locator('.skeleton')).toHaveCount(0, { timeout: T.page });
+      for (const theme of ['dark', 'light'] as const) {
+        await switchThemeInPlace(page, theme);
+        expect(
+          await page.evaluate(() => document.documentElement.getAttribute('data-theme')),
+          `${width} px, ${theme}: применена тема`
+        ).toBe(theme);
+        if (width === 390) {
+          expect(
+            await page.evaluate(() => document.documentElement.dataset.density),
+            `${theme}: на 390 px авто-плотность compact`
+          ).toBe('compact');
+          for (const v of await touchTargetsBelow44(block)) {
+            problems.push(`390 px ${theme}, касание блока: ${v}`);
+          }
+          for (const v of await touchZonesOverlapping(block)) {
+            problems.push(`390 px ${theme}, пересечение зон касания блока: ${v}`);
+          }
+          const wide = await page.evaluate(() => ({
+            scroll: document.documentElement.scrollWidth,
+            inner: window.innerWidth
+          }));
+          if (wide.scroll > wide.inner + 1) {
+            problems.push(`390 px ${theme}: scrollWidth ${wide.scroll} шире окна ${wide.inner}`);
+          }
+        }
+        for (const v of await axeSevere(page, `[data-testid="proxy-group-schedule-${manualId}"]`)) {
+          problems.push(`${width} px ${theme}, блок: ${v}`);
+        }
+      }
+      await page.getByTestId(`proxy-group-schedule-add-${manualId}`).click();
+      const modal = page.getByTestId('schedule-window-modal');
+      await expect(modal).toBeVisible({ timeout: T.action });
+      for (const theme of ['dark', 'light'] as const) {
+        await switchThemeInPlace(page, theme);
+        for (const v of await axeSevere(page, '.modal-container[role="dialog"]')) {
+          problems.push(`${width} px ${theme}, модалка: ${v}`);
+        }
+        if (width === 390) {
+          for (const v of await touchTargetsBelow44(
+            page.locator('.modal-container[role="dialog"]')
+          )) {
+            problems.push(`390 px ${theme}, касание модалки окна: ${v}`);
+          }
+          for (const v of await touchZonesOverlapping(
+            page.locator('.modal-container[role="dialog"]')
+          )) {
+            problems.push(`390 px ${theme}, пересечение зон касания модалки окна: ${v}`);
+          }
+        }
+      }
+      await modal.getByRole('button', { name: say('proxies.rt.sched.cancel', true) }).click();
+      await expect(modal).toHaveCount(0, { timeout: T.action });
+      if (width === 390) {
+        // Ветка списка: окон к этому шагу нет (предыдущие тесты их удаляют). Шесть окон на день
+        // «сегодня + 3» по часам роутера (не сегодня, не вчера, не завтра), 01:00–01:30 …
+        // 06:00–06:30: не пересекаются, не идут через полночь и сейчас не действуют — арбитр
+        // узел не выбирает, ядро не перезапускается. Страница открывается заново, замер не
+        // зависит от канала обновлений.
+        try {
+          const { g, clock } = await runtimeView(page, manualId);
+          const member = g.members[nodeIndexes(g)[0]].member;
+          const local = new Date((clock.now + clock.offset) * 1000);
+          const day = (((local.getUTCDay() + 6) % 7) + 3) % 7;
+          for (let h = 1; h <= 6; h++) {
+            await saveWindow(page, member, {
+              days: [day],
+              from: hhmm(h * 60),
+              to: hhmm(h * 60 + 30)
+            });
+          }
+          await openProxies(page, `#/proxies?group=${manualId}`, 390);
+          await expandCard(page, manualId);
+          const listBlock = page.getByTestId(`proxy-group-schedule-${manualId}`);
+          await expect(page.getByTestId(`proxy-group-schedule-more-${manualId}`)).toBeVisible({
+            timeout: T.page
+          });
+          await expect(
+            listBlock.locator('[data-testid^="proxy-group-schedule-window-"]')
+          ).toHaveCount(5, { timeout: T.page });
+          for (const v of await touchTargetsBelow44(listBlock)) {
+            problems.push(`390 px, касание блока с окнами: ${v}`);
+          }
+          for (const v of await touchZonesOverlapping(listBlock)) {
+            problems.push(`390 px, пересечение зон касания блока с окнами: ${v}`);
+          }
+        } finally {
+          await dropWindows(page);
+        }
+        expect(windows.size, 'окна замера удалены').toBe(0);
+      }
+    }
+    expect(problems, problems.join('\n')).toEqual([]);
+    await guard.assertClean();
+  }
+);

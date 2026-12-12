@@ -5,7 +5,7 @@ import { axeSevere } from './lib/axe';
 import { attachConsoleGuard, type ConsoleGuard } from './lib/console';
 import { T } from './lib/env';
 import { assertDnsReadyOrSkip, enterDnsFamily, type DnsFamilyHandle } from './lib/families';
-import { CORE_TAG, SLOW_ANNOTATION } from './lib/known';
+import { ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 import { api, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
 import { switchThemeInPlace } from './lib/pages';
 
@@ -158,11 +158,18 @@ async function bannerSeconds(page: Page): Promise<number> {
 test(
   'dns-banner: окно видно на разных страницах, «Оставить» подтверждает',
   {
-    tag: CORE_TAG,
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'включение перехвата DNS с перезапуском ядра и окном подтверждения'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'включение перехвата DNS с перезапуском ядра и окном подтверждения'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'баннер окна подтверждения перехвата DNS не зависит от ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(TEST_TIMEOUT);
@@ -225,11 +232,18 @@ test(
 test(
   'dns-banner: «Откатить сейчас» возвращает DNS прошивке',
   {
-    tag: CORE_TAG,
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'включение перехвата DNS и откат с перезапуском ядра'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'включение перехвата DNS и откат с перезапуском ядра'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'кнопка отката в баннере окна перехвата DNS не зависит от ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(TEST_TIMEOUT);
@@ -256,12 +270,19 @@ test(
 test(
   'dns-banner: решение в одной вкладке снимает баннер в другой',
   {
-    tag: CORE_TAG,
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description:
-        'включение перехвата DNS с перезапуском ядра и окном подтверждения в двух вкладках'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description:
+          'включение перехвата DNS с перезапуском ядра и окном подтверждения в двух вкладках'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'синхронизация баннера перехвата DNS между вкладками не зависит от ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(TEST_TIMEOUT);
@@ -302,12 +323,19 @@ test(
 test(
   'dns-banner: 390 px — под мобильной шапкой, над полосой черновика, цели 44 px',
   {
-    tag: CORE_TAG,
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description:
-        'включение перехвата DNS с перезапуском ядра и окном подтверждения на узком экране'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description:
+          'включение перехвата DNS с перезапуском ядра и окном подтверждения на узком экране'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'вёрстка баннера перехвата DNS на 390 px не зависит от ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(TEST_TIMEOUT);
@@ -391,11 +419,18 @@ test(
 test(
   'dns-banner: dns axe: баннер окна, темы dark и light',
   {
-    tag: CORE_TAG,
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'включение перехвата DNS с перезапуском ядра и проверка axe в обеих темах'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'включение перехвата DNS с перезапуском ядра и проверка axe в обеих темах'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'проверка доступности axe баннера перехвата DNS не зависит от ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(TEST_TIMEOUT);

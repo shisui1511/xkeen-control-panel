@@ -9,6 +9,8 @@ import { escapeRe } from './lib/regex';
 import {
   CORE_TAG,
   knownFailure,
+  ONE_CORE_ANNOTATION,
+  ONE_CORE_TAG,
   SLOW_ANNOTATION,
   FULL_TAG,
   TIER_FULL_ANNOTATION
@@ -130,202 +132,259 @@ async function draftRevision(page: Page): Promise<number> {
   return Number(st.data?.draft_revision ?? 0);
 }
 
-test('dns-card: одна карточка перед секцией DNS выбранного ядра', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  const inst = await installed(page);
-  const kernels = KERNELS.filter((k) => inst[k]);
-  test.skip(kernels.length === 0, 'ядра не установлены');
+test(
+  'dns-card: одна карточка перед секцией DNS выбранного ядра',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'UI карточки перехвата DNS без Apply не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    const inst = await installed(page);
+    const kernels = KERNELS.filter((k) => inst[k]);
+    test.skip(kernels.length === 0, 'ядра не установлены');
 
-  for (const k of kernels) {
-    await openCores(page, k);
-    const card = page.getByTestId('dns-takeover-card');
-    await expect(card, `${k}: одна копия карточки в DOM`).toHaveCount(1);
-    await expect(page.getByTestId(`cores-panel-${k}`).getByTestId('dns-takeover-card')).toHaveCount(
-      1
-    );
-    expect(await nextAfterCard(page), `${k}: карточка стоит перед секцией DNS`).toBe(
-      `section-card-${k}-dns`
-    );
-    await expect(card.getByRole('heading', { level: 3 })).toBeVisible();
+    for (const k of kernels) {
+      await openCores(page, k);
+      const card = page.getByTestId('dns-takeover-card');
+      await expect(card, `${k}: одна копия карточки в DOM`).toHaveCount(1);
+      await expect(
+        page.getByTestId(`cores-panel-${k}`).getByTestId('dns-takeover-card')
+      ).toHaveCount(1);
+      expect(await nextAfterCard(page), `${k}: карточка стоит перед секцией DNS`).toBe(
+        `section-card-${k}-dns`
+      );
+      await expect(card.getByRole('heading', { level: 3 })).toBeVisible();
+    }
+
+    // Переключение ядра туда и обратно: карточка остаётся одна и снова на месте
+    if (kernels.length === 2) {
+      await page.getByTestId('kernel-switch-xray').click();
+      await expect(page.getByTestId('cores-panel-xray')).toBeVisible({ timeout: T.action });
+      await expect(page.getByTestId('dns-takeover-card')).toHaveCount(1);
+      expect(await nextAfterCard(page)).toBe('section-card-xray-dns');
+      await expect(page.getByTestId('dns-state')).toBeVisible({ timeout: T.action });
+    }
+
+    await guard.assertClean();
   }
+);
 
-  // Переключение ядра туда и обратно: карточка остаётся одна и снова на месте
-  if (kernels.length === 2) {
-    await page.getByTestId('kernel-switch-xray').click();
-    await expect(page.getByTestId('cores-panel-xray')).toBeVisible({ timeout: T.action });
-    await expect(page.getByTestId('dns-takeover-card')).toHaveCount(1);
-    expect(await nextAfterCard(page)).toBe('section-card-xray-dns');
-    await expect(page.getByTestId('dns-state')).toBeVisible({ timeout: T.action });
+test(
+  'dns-card: выключенный перехват — DNS у прошивки',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'UI карточки выключенного перехвата DNS не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    const inst = await installed(page);
+    const kernel = KERNELS.find((k) => inst[k]);
+    test.skip(kernel === undefined, 'ядра не установлены');
+    const st = await dnsState(page);
+    test.skip(st.state !== 'off', `перехват в состоянии ${st.state}`);
+
+    await openCores(page, kernel as Kernel);
+    const state = page.getByTestId('dns-state');
+    await expect(state).toHaveAttribute('data-state', 'off');
+    await expect(state).toHaveAttribute('role', 'status');
+    await expect(state).toHaveText(STATUS_FIRMWARE);
+    await expect(page.getByTestId('dns-enable')).toBeVisible();
+    await expect(page.getByTestId('dns-disable')).toHaveCount(0);
+    // в карточке не больше одной основной кнопки
+    await expect(page.getByTestId('dns-takeover-card').locator('.btn-primary')).toHaveCount(1);
+    // зоны role="status" стоят постоянно (пустые), чтобы появление текста озвучивалось
+    for (const id of ['dns-stale', 'dns-other-kernel', 'dns-check-transport', 'dns-check-live']) {
+      await expect(page.getByTestId(id), `зона ${id}`).toHaveAttribute('role', 'status');
+    }
+    if (st.owner.kind === 'firmware') {
+      await expect(page.getByTestId('dns-row-owner')).toContainText('dns-proxy');
+    }
+    // Итог последней проверки — один раз: блок проверки резолва под сеткой; строка сетки
+    // «Последняя проверка» — только пока проверки не было
+    if (st.lastCheck) {
+      await expect(page.getByTestId('dns-check-result')).toBeVisible();
+      await expect(page.getByTestId('dns-row-last-check')).toHaveCount(0);
+    } else {
+      await expect(page.getByTestId('dns-row-last-check')).toContainText(RE_CHECK_NONE);
+      await expect(page.getByTestId('dns-check-result')).toHaveCount(0);
+    }
+
+    await guard.assertClean();
   }
+);
 
-  await guard.assertClean();
-});
+test(
+  'dns-card: открытый черновик блокирует включение',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'блокировка включения перехвата DNS открытым черновиком не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    const inst = await installed(page);
+    const kernel = KERNELS.find((k) => inst[k]);
+    test.skip(kernel === undefined, 'ядра не установлены');
+    const st = await dnsState(page);
+    test.skip(st.state !== 'off', `перехват в состоянии ${st.state}`);
 
-test('dns-card: выключенный перехват — DNS у прошивки', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  const inst = await installed(page);
-  const kernel = KERNELS.find((k) => inst[k]);
-  test.skip(kernel === undefined, 'ядра не установлены');
-  const st = await dnsState(page);
-  test.skip(st.state !== 'off', `перехват в состоянии ${st.state}`);
+    await openCores(page, kernel as Kernel);
+    await expect(page.getByTestId('dns-block-draft')).toHaveCount(0);
 
-  await openCores(page, kernel as Kernel);
-  const state = page.getByTestId('dns-state');
-  await expect(state).toHaveAttribute('data-state', 'off');
-  await expect(state).toHaveAttribute('role', 'status');
-  await expect(state).toHaveText(STATUS_FIRMWARE);
-  await expect(page.getByTestId('dns-enable')).toBeVisible();
-  await expect(page.getByTestId('dns-disable')).toHaveCount(0);
-  // в карточке не больше одной основной кнопки
-  await expect(page.getByTestId('dns-takeover-card').locator('.btn-primary')).toHaveCount(1);
-  // зоны role="status" стоят постоянно (пустые), чтобы появление текста озвучивалось
-  for (const id of ['dns-stale', 'dns-other-kernel', 'dns-check-transport', 'dns-check-live']) {
-    await expect(page.getByTestId(id), `зона ${id}`).toHaveAttribute('role', 'status');
-  }
-  if (st.owner.kind === 'firmware') {
-    await expect(page.getByTestId('dns-row-owner')).toContainText('dns-proxy');
-  }
-  // Итог последней проверки — один раз: блок проверки резолва под сеткой; строка сетки
-  // «Последняя проверка» — только пока проверки не было
-  if (st.lastCheck) {
-    await expect(page.getByTestId('dns-check-result')).toBeVisible();
-    await expect(page.getByTestId('dns-row-last-check')).toHaveCount(0);
-  } else {
-    await expect(page.getByTestId('dns-row-last-check')).toContainText(RE_CHECK_NONE);
-    await expect(page.getByTestId('dns-check-result')).toHaveCount(0);
-  }
-
-  await guard.assertClean();
-});
-
-test('dns-card: открытый черновик блокирует включение', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  const inst = await installed(page);
-  const kernel = KERNELS.find((k) => inst[k]);
-  test.skip(kernel === undefined, 'ядра не установлены');
-  const st = await dnsState(page);
-  test.skip(st.state !== 'off', `перехват в состоянии ${st.state}`);
-
-  await openCores(page, kernel as Kernel);
-  await expect(page.getByTestId('dns-block-draft')).toHaveCount(0);
-
-  // Правка параметров перехвата открывает черновик (секция dns_takeover)
-  const edit = await api(page, 'POST', '/api/configlayer/draft', {
-    revision: await draftRevision(page),
-    section: 'dns_takeover',
-    value: { group: '', zones: ['xcp-e2e-dns-card.lan'] }
-  });
-  expect(edit.status, 'правка черновика').toBe(200);
-
-  const block = page.getByTestId('dns-block-draft');
-  await expect(block).toBeVisible({ timeout: T.action });
-  const enable = page.getByTestId('dns-enable');
-  await expect(enable).toBeDisabled();
-  const blockId = await block.getAttribute('id');
-  expect(blockId, 'у строки блокировки есть id').toBeTruthy();
-  const describedBy = (await enable.getAttribute('aria-describedby')) ?? '';
-  expect(describedBy.split(' '), 'кнопка связана со строкой блокировки').toContain(blockId);
-
-  // Сброс черновика снимает блокировку
-  await resetDraft(page);
-  await expect(page.getByTestId('dns-block-draft')).toHaveCount(0, { timeout: T.action });
-
-  await guard.assertClean();
-});
-
-test('dns-card: 390 px без горизонтальной прокрутки, цели не меньше 44 px', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await startPage(page);
-  const inst = await installed(page);
-  const kernel = KERNELS.find((k) => inst[k]);
-  test.skip(kernel === undefined, 'ядра не установлены');
-
-  await openCores(page, kernel as Kernel);
-  const card = page.getByTestId('dns-takeover-card');
-  await card.scrollIntoViewIfNeeded();
-
-  const pageScroll = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-  );
-  expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
-
-  const cardBox = await card.boundingBox();
-  expect(cardBox, 'карточка видна').toBeTruthy();
-  expect(
-    (cardBox?.x ?? 0) + (cardBox?.width ?? 0),
-    'карточка в пределах экрана'
-  ).toBeLessThanOrEqual(390);
-
-  const boxes = await card.locator(':is(button, a)').evaluateAll((els) =>
-    els
-      .filter((e) => (e as HTMLElement).offsetParent !== null)
-      .map((e) => {
-        const r = e.getBoundingClientRect();
-        return {
-          id: e.getAttribute('data-testid') ?? e.textContent?.trim() ?? e.tagName,
-          right: r.right,
-          height: r.height
-        };
-      })
-  );
-  for (const b of boxes) {
-    expect(b.right, `${b.id} в пределах экрана`).toBeLessThanOrEqual(390);
-    expect(b.height, `${b.id}: высота цели нажатия`).toBeGreaterThanOrEqual(44);
-  }
-
-  // Строки сетки на узком экране — в одну колонку: значение под подписью
-  const row = page.getByTestId('dns-row-owner');
-  const [dt, dd] = await Promise.all([
-    row.locator('dt').boundingBox(),
-    row.locator('dd').boundingBox()
-  ]);
-  expect(dt && dd && dd.y >= dt.y + dt.height - 1, 'значение под подписью').toBeTruthy();
-
-  await guard.assertClean();
-});
-
-test('dns axe: карточка перехвата, темы dark и light', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await startPage(page);
-  const inst = await installed(page);
-  const kernel = KERNELS.find((k) => inst[k]);
-  test.skip(kernel === undefined, 'ядра не установлены');
-
-  await openCores(page, kernel as Kernel);
-  // Черновик открыт: блокировки (--warning) попадают в проверку контраста
-  const st = await dnsState(page);
-  if (st.state === 'off') {
+    // Правка параметров перехвата открывает черновик (секция dns_takeover)
     const edit = await api(page, 'POST', '/api/configlayer/draft', {
       revision: await draftRevision(page),
       section: 'dns_takeover',
-      value: { group: '', zones: ['xcp-e2e-dns-axe.lan'] }
+      value: { group: '', zones: ['xcp-e2e-dns-card.lan'] }
     });
     expect(edit.status, 'правка черновика').toBe(200);
-    await expect(page.getByTestId('dns-block-draft')).toBeVisible({ timeout: T.action });
-  }
 
-  const problems: string[] = [];
-  for (const theme of ['dark', 'light'] as const) {
-    if (theme !== 'dark') await switchThemeInPlace(page, theme);
-    const applied = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
-    if (applied !== theme) problems.push(`${theme}: тема применена ${applied}`);
-    for (const v of await axeSevere(page, '[data-testid="dns-takeover-card"]')) {
-      problems.push(`${theme} axe ${v}`);
+    const block = page.getByTestId('dns-block-draft');
+    await expect(block).toBeVisible({ timeout: T.action });
+    const enable = page.getByTestId('dns-enable');
+    await expect(enable).toBeDisabled();
+    const blockId = await block.getAttribute('id');
+    expect(blockId, 'у строки блокировки есть id').toBeTruthy();
+    const describedBy = (await enable.getAttribute('aria-describedby')) ?? '';
+    expect(describedBy.split(' '), 'кнопка связана со строкой блокировки').toContain(blockId);
+
+    // Сброс черновика снимает блокировку
+    await resetDraft(page);
+    await expect(page.getByTestId('dns-block-draft')).toHaveCount(0, { timeout: T.action });
+
+    await guard.assertClean();
+  }
+);
+
+test(
+  'dns-card: 390 px без горизонтальной прокрутки, цели не меньше 44 px',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'вёрстка карточки перехвата DNS на 390 px не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
     }
-  }
-  expect(problems, problems.join('\n')).toEqual([]);
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await startPage(page);
+    const inst = await installed(page);
+    const kernel = KERNELS.find((k) => inst[k]);
+    test.skip(kernel === undefined, 'ядра не установлены');
 
-  await guard.assertClean();
-});
+    await openCores(page, kernel as Kernel);
+    const card = page.getByTestId('dns-takeover-card');
+    await card.scrollIntoViewIfNeeded();
+
+    const pageScroll = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
+
+    const cardBox = await card.boundingBox();
+    expect(cardBox, 'карточка видна').toBeTruthy();
+    expect(
+      (cardBox?.x ?? 0) + (cardBox?.width ?? 0),
+      'карточка в пределах экрана'
+    ).toBeLessThanOrEqual(390);
+
+    const boxes = await card.locator(':is(button, a)').evaluateAll((els) =>
+      els
+        .filter((e) => (e as HTMLElement).offsetParent !== null)
+        .map((e) => {
+          const r = e.getBoundingClientRect();
+          return {
+            id: e.getAttribute('data-testid') ?? e.textContent?.trim() ?? e.tagName,
+            right: r.right,
+            height: r.height
+          };
+        })
+    );
+    for (const b of boxes) {
+      expect(b.right, `${b.id} в пределах экрана`).toBeLessThanOrEqual(390);
+      expect(b.height, `${b.id}: высота цели нажатия`).toBeGreaterThanOrEqual(44);
+    }
+
+    // Строки сетки на узком экране — в одну колонку: значение под подписью
+    const row = page.getByTestId('dns-row-owner');
+    const [dt, dd] = await Promise.all([
+      row.locator('dt').boundingBox(),
+      row.locator('dd').boundingBox()
+    ]);
+    expect(dt && dd && dd.y >= dt.y + dt.height - 1, 'значение под подписью').toBeTruthy();
+
+    await guard.assertClean();
+  }
+);
+
+test(
+  'dns axe: карточка перехвата, темы dark и light',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка axe карточки перехвата DNS не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await startPage(page);
+    const inst = await installed(page);
+    const kernel = KERNELS.find((k) => inst[k]);
+    test.skip(kernel === undefined, 'ядра не установлены');
+
+    await openCores(page, kernel as Kernel);
+    // Черновик открыт: блокировки (--warning) попадают в проверку контраста
+    const st = await dnsState(page);
+    if (st.state === 'off') {
+      const edit = await api(page, 'POST', '/api/configlayer/draft', {
+        revision: await draftRevision(page),
+        section: 'dns_takeover',
+        value: { group: '', zones: ['xcp-e2e-dns-axe.lan'] }
+      });
+      expect(edit.status, 'правка черновика').toBe(200);
+      await expect(page.getByTestId('dns-block-draft')).toBeVisible({ timeout: T.action });
+    }
+
+    const problems: string[] = [];
+    for (const theme of ['dark', 'light'] as const) {
+      if (theme !== 'dark') await switchThemeInPlace(page, theme);
+      const applied = await page.evaluate(() =>
+        document.documentElement.getAttribute('data-theme')
+      );
+      if (applied !== theme) problems.push(`${theme}: тема применена ${applied}`);
+      for (const v of await axeSevere(page, '[data-testid="dns-takeover-card"]')) {
+        problems.push(`${theme} axe ${v}`);
+      }
+    }
+    expect(problems, problems.join('\n')).toEqual([]);
+
+    await guard.assertClean();
+  }
+);
 
 // --- Параметры перехвата: группа-цель и свои локальные зоны (148-17) ------------------------
 //
@@ -419,349 +478,420 @@ async function paramsSetup(page: Page): Promise<Kernel> {
   return kernel as Kernel;
 }
 
-test('dns-params: раскрытие закрыто, встроенные зоны — бейджи, служебный домен с сервера', async ({
-  page
-}) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const kernel = await paramsSetup(page);
-  const view = await dnsFull(page);
-  await openCores(page, kernel);
+test(
+  'dns-params: раскрытие закрыто, встроенные зоны — бейджи, служебный домен с сервера',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'UI параметров перехвата DNS без Apply не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const kernel = await paramsSetup(page);
+    const view = await dnsFull(page);
+    await openCores(page, kernel);
 
-  // По умолчанию закрыто: встроенных зон и полей не видно
-  const details = page.getByTestId('dns-params');
-  await expect(details).toBeVisible();
-  expect(await details.evaluate((el) => (el as HTMLDetailsElement).open), 'закрыто').toBe(false);
-  await expect(page.getByTestId('dns-zones-builtin')).toBeHidden();
-  await openParams(page);
-  expect(await details.evaluate((el) => (el as HTMLDetailsElement).open), 'открыто').toBe(true);
+    // По умолчанию закрыто: встроенных зон и полей не видно
+    const details = page.getByTestId('dns-params');
+    await expect(details).toBeVisible();
+    expect(await details.evaluate((el) => (el as HTMLDetailsElement).open), 'закрыто').toBe(false);
+    await expect(page.getByTestId('dns-zones-builtin')).toBeHidden();
+    await openParams(page);
+    expect(await details.evaluate((el) => (el as HTMLDetailsElement).open), 'открыто').toBe(true);
 
-  // Встроенные зоны с сервера: обычные — бейдж с именем, обратные — одна общая метка
-  const badges = page.getByTestId('dns-zones-builtin').locator('.badge');
-  const plain = view.zones_builtin.filter((z) => !z.endsWith('.arpa') || z === 'home.arpa');
-  const reverse = view.zones_builtin.some((z) => z.endsWith('.arpa') && z !== 'home.arpa');
-  await expect(badges).toHaveCount(plain.length + (reverse ? 1 : 0));
-  for (const z of plain) {
-    await expect(badges.filter({ hasText: exactText(z) })).toHaveCount(1);
-  }
-  if (reverse) await expect(badges.filter({ hasText: RE_ZONES_REVERSE })).toHaveCount(1);
-  for (const z of ['lan', 'local', 'home.arpa']) {
-    expect(view.zones_builtin, `встроенная зона ${z}`).toContain(z);
-  }
-  // Служебный домен роутера — только из ответа сервера, интерфейс его не придумывает
-  const service = plain.filter((z) => !['lan', 'local', 'home.arpa'].includes(z));
-  for (const z of service) {
-    await expect(badges.filter({ hasText: exactText(z) })).toBeVisible();
-  }
-  // Встроенные не редактируются: в ряду бейджей нет полей и кнопок
-  await expect(page.getByTestId('dns-zones-builtin').locator(':is(input, button, a)')).toHaveCount(
-    0
-  );
+    // Встроенные зоны с сервера: обычные — бейдж с именем, обратные — одна общая метка
+    const badges = page.getByTestId('dns-zones-builtin').locator('.badge');
+    const plain = view.zones_builtin.filter((z) => !z.endsWith('.arpa') || z === 'home.arpa');
+    const reverse = view.zones_builtin.some((z) => z.endsWith('.arpa') && z !== 'home.arpa');
+    await expect(badges).toHaveCount(plain.length + (reverse ? 1 : 0));
+    for (const z of plain) {
+      await expect(badges.filter({ hasText: exactText(z) })).toHaveCount(1);
+    }
+    if (reverse) await expect(badges.filter({ hasText: RE_ZONES_REVERSE })).toHaveCount(1);
+    for (const z of ['lan', 'local', 'home.arpa']) {
+      expect(view.zones_builtin, `встроенная зона ${z}`).toContain(z);
+    }
+    // Служебный домен роутера — только из ответа сервера, интерфейс его не придумывает
+    const service = plain.filter((z) => !['lan', 'local', 'home.arpa'].includes(z));
+    for (const z of service) {
+      await expect(badges.filter({ hasText: exactText(z) })).toBeVisible();
+    }
+    // Встроенные не редактируются: в ряду бейджей нет полей и кнопок
+    await expect(
+      page.getByTestId('dns-zones-builtin').locator(':is(input, button, a)')
+    ).toHaveCount(0);
 
-  // Группа: стилизованный выбор с подписью, нативного выбора без обёртки нет
-  const select = page.getByTestId('dns-group-select');
-  await expect(select).toBeVisible();
-  const selectId = await select.getAttribute('id');
-  expect(selectId, 'у выбора группы есть id').toBeTruthy();
-  await expect(page.locator(`label[for="${selectId}"]`)).toHaveCount(1);
-  expect(
-    await select.evaluate((el) => el.parentElement?.classList.contains('xcp-select') ?? false),
-    'выбор группы в обёртке Select'
-  ).toBe(true);
+    // Группа: стилизованный выбор с подписью, нативного выбора без обёртки нет
+    const select = page.getByTestId('dns-group-select');
+    await expect(select).toBeVisible();
+    const selectId = await select.getAttribute('id');
+    expect(selectId, 'у выбора группы есть id').toBeTruthy();
+    await expect(page.locator(`label[for="${selectId}"]`)).toHaveCount(1);
+    expect(
+      await select.evaluate((el) => el.parentElement?.classList.contains('xcp-select') ?? false),
+      'выбор группы в обёртке Select'
+    ).toBe(true);
 
-  // Признак раскрытия — шеврон в заголовке: при открытом раскрытии повёрнут
-  const chevron = page.getByTestId('dns-params-summary').locator('.dns-summary-chevron');
-  await expect(chevron).toBeVisible();
-  await expect(chevron).toHaveAttribute('aria-hidden', 'true');
-  const turned = () => chevron.evaluate((el) => getComputedStyle(el).transform);
-  await expect.poll(turned).not.toBe('none');
+    // Признак раскрытия — шеврон в заголовке: при открытом раскрытии повёрнут
+    const chevron = page.getByTestId('dns-params-summary').locator('.dns-summary-chevron');
+    await expect(chevron).toBeVisible();
+    await expect(chevron).toHaveAttribute('aria-hidden', 'true');
+    const turned = () => chevron.evaluate((el) => getComputedStyle(el).transform);
+    await expect.poll(turned).not.toBe('none');
 
-  // Повторный клик по заголовку закрывает раскрытие, шеврон возвращается
-  await page.getByTestId('dns-params-summary').click();
-  await expect(page.getByTestId('dns-zones-builtin')).toBeHidden();
-  await expect.poll(turned).toBe('none');
+    // Повторный клик по заголовку закрывает раскрытие, шеврон возвращается
+    await page.getByTestId('dns-params-summary').click();
+    await expect(page.getByTestId('dns-zones-builtin')).toBeHidden();
+    await expect.poll(turned).toBe('none');
 
-  await guard.assertClean();
-});
-
-test('dns-params: своя зона попадает в черновик, DraftBar показывает изменение, сброс возвращает прежнее', async ({
-  page
-}) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const kernel = await paramsSetup(page);
-  const before = await draftParamsOf(page);
-  const zone = before.zones.includes('office.lan') ? 'xcp-e2e-params.lan' : 'office.lan';
-  await openCores(page, kernel);
-  await openParams(page);
-
-  const rowsBefore = await zoneInputs(page).count();
-  expect(rowsBefore, 'строки своих зон — из черновика').toBe(before.zones.length);
-  const i = await addZoneRow(page, zone);
-  const input = page.getByTestId(`dns-zone-${i}`);
-  await expect(input).toHaveAttribute('spellcheck', 'false');
-  await expect(input).toHaveAttribute('autocomplete', 'off');
-  await expect(page.getByTestId(`dns-zone-remove-${i}`)).toBeVisible();
-
-  // Значение черновика: секция dns_takeover содержит зону, прежние зоны на месте
-  await waitDraftZone(page, zone);
-  const after = await draftParamsOf(page);
-  for (const z of before.zones) expect(after.zones, `прежняя зона ${z}`).toContain(z);
-  expect(after.group, 'группа не меняется правкой зон').toBe(before.group);
-  await expect(page.getByTestId('config-draftbar')).toContainText(RE_DRAFT_DIRTY, {
-    timeout: T.action
-  });
-  await expect(page.getByTestId('dns-params-changed')).toBeVisible({ timeout: T.action });
-  await expect(page.getByTestId(`dns-zone-error-${i}`)).toHaveCount(0);
-  // Раскрытие и ввод переживают обновление вида после записи
-  expect(
-    await page.getByTestId('dns-params').evaluate((el) => (el as HTMLDetailsElement).open),
-    'раскрытие осталось открытым'
-  ).toBe(true);
-  await expect(input).toHaveValue(zone);
-
-  // Сброс черновика возвращает прежние зоны и в API, и в строках раскрытия
-  await resetDraft(page);
-  await waitDraftZone(page, zone, false);
-  await expect(zoneInputs(page)).toHaveCount(before.zones.length, { timeout: T.action });
-  expect((await draftParamsOf(page)).zones).toEqual(before.zones);
-  await expect(page.getByTestId('dns-params-changed')).toHaveCount(0, { timeout: T.action });
-
-  await guard.assertClean();
-});
-
-test('dns-params: неверная зона и повтор встроенной — ошибка у строки, черновик не меняется', async ({
-  page
-}) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const kernel = await paramsSetup(page);
-  const before = await draftParamsOf(page);
-  const revision = await draftRevision(page);
-  await openCores(page, kernel);
-  await openParams(page);
-
-  // Неверный формат: ошибка под полем, связанная с ним, поле помечено
-  const i = await addZoneRow(page, 'bad zone');
-  const input = page.getByTestId(`dns-zone-${i}`);
-  const err = page.getByTestId(`dns-zone-error-${i}`);
-  await expect(err).toHaveText(RE_ZONE_FORMAT, { timeout: T.action });
-  await expect(err).toHaveAttribute('role', 'alert');
-  await expect(err).toHaveClass(/error-text/);
-  await expect(input).toHaveClass(/input-error/);
-  await expect(input).toHaveAttribute('aria-invalid', 'true');
-  const errId = await err.getAttribute('id');
-  expect(errId, 'у ошибки есть id').toBeTruthy();
-  await expect(input).toHaveAttribute('aria-describedby', errId as string);
-  await input.blur();
-
-  // Повтор встроенной зоны
-  await input.fill('lan');
-  await expect(err).toHaveText(reDup('lan'), { timeout: T.action });
-
-  // Строка с ошибкой среди верных: ошибка только у неё, запись в черновик не идёт
-  const j = await addZoneRow(page, 'xcp-e2e-partial.lan');
-  await expect(page.getByTestId(`dns-zone-error-${j}`)).toHaveCount(0);
-  await expect(page.getByTestId(`dns-zone-${j}`)).not.toHaveClass(/input-error/);
-  await expect(err).toBeVisible();
-  await page.getByTestId(`dns-zone-${j}`).blur();
-  await page.waitForTimeout(1000);
-  expect(await draftRevision(page), 'ревизия черновика не меняется').toBe(revision);
-  expect(await draftParamsOf(page), 'параметры черновика прежние').toEqual(before);
-
-  // Повтор своей зоны: вторая строка с тем же именем — ошибка у неё
-  await input.fill('xcp-e2e-partial.lan');
-  await expect(page.getByTestId(`dns-zone-error-${j}`)).toHaveText(reDup('xcp-e2e-partial.lan'), {
-    timeout: T.action
-  });
-  await expect(err).toHaveCount(0);
-
-  // Ошибочная строка удалена — верная уходит в черновик
-  await page.getByTestId(`dns-zone-remove-${j}`).click();
-  await expect(page.getByTestId('dns-params').locator('.error-text')).toHaveCount(0);
-  await waitDraftZone(page, 'xcp-e2e-partial.lan');
-
-  await guard.assertClean();
-});
-
-test('dns-params: удалить можно и последнюю зону — «Своих зон нет»', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const kernel = await paramsSetup(page);
-  await openCores(page, kernel);
-  await openParams(page);
-
-  await addZoneRow(page, 'xcp-e2e-last.lan');
-  await waitDraftZone(page, 'xcp-e2e-last.lan');
-  await expect(page.getByTestId('dns-zones-empty')).toHaveCount(0);
-
-  // Строки удаляются по одной сверху, пока не останется ни одной
-  for (let n = await zoneInputs(page).count(); n > 0; n--) {
-    await page.getByTestId('dns-zone-remove-0').click();
-    await expect(zoneInputs(page)).toHaveCount(n - 1, { timeout: T.action });
-  }
-  await expect(page.getByTestId('dns-zones-empty')).toHaveText(RE_ZONES_EMPTY);
-  await expect
-    .poll(async () => (await draftParamsOf(page)).zones, { timeout: T.action })
-    .toEqual([]);
-  // Встроенные показаны всегда, «Добавить зону» на месте
-  await expect(page.getByTestId('dns-zones-builtin').locator('.badge').first()).toBeVisible();
-  await expect(page.getByTestId('dns-zone-add')).toBeEnabled();
-
-  await guard.assertClean();
-});
-
-test('dns-params: выбор группы — значение в черновике, удалённая группа — ошибка', async ({
-  page
-}) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const kernel = await paramsSetup(page);
-  const before = await draftParamsOf(page);
-  const groups = await routingGroups(page);
-  await openCores(page, kernel);
-  await openParams(page);
-  const select = page.getByTestId('dns-group-select');
-
-  if (groups.length === 0) {
-    // Групп нет (маршрутизацию ведёт не панель): выбор неактивен, причина — постоянной строкой
-    await expect(select).toBeDisabled({ timeout: T.action });
-    await expect(page.getByTestId('dns-group-none')).toBeVisible();
-    await expect(page.getByTestId('dns-group-missing')).toHaveCount(0);
-    await expectDescribedBy(select, page.getByTestId('dns-group-none'));
     await guard.assertClean();
-    return;
   }
+);
 
-  await expect(select).toBeEnabled({ timeout: T.action });
-  // Поле связано с постоянной подсказкой и не помечено ошибочным
-  await expectDescribedBy(select, page.getByTestId('dns-group-hint'));
-  await expect(select).not.toHaveAttribute('aria-invalid', 'true');
-  // Список выбора — группы маршрутизации черновика
-  for (const g of groups) {
-    await expect(select.locator(`option[value="${g.id}"]`)).toHaveCount(1);
-  }
-  const current = await select.inputValue();
-  const target = groups.find((g) => g.id !== current) ?? groups[0];
-  await select.selectOption(target.id);
-  await expect
-    .poll(async () => (await draftParamsOf(page)).group, { timeout: T.action })
-    .toBe(target.id);
-  await expect(select).toHaveValue(target.id);
-  expect((await draftParamsOf(page)).zones, 'зоны не меняются выбором группы').toEqual(
-    before.zones
-  );
-  if (target.id !== before.group) {
+test(
+  'dns-params: своя зона попадает в черновик, DraftBar показывает изменение, сброс возвращает прежнее',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'правка своей зоны перехвата DNS в черновике не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const kernel = await paramsSetup(page);
+    const before = await draftParamsOf(page);
+    const zone = before.zones.includes('office.lan') ? 'xcp-e2e-params.lan' : 'office.lan';
+    await openCores(page, kernel);
+    await openParams(page);
+
+    const rowsBefore = await zoneInputs(page).count();
+    expect(rowsBefore, 'строки своих зон — из черновика').toBe(before.zones.length);
+    const i = await addZoneRow(page, zone);
+    const input = page.getByTestId(`dns-zone-${i}`);
+    await expect(input).toHaveAttribute('spellcheck', 'false');
+    await expect(input).toHaveAttribute('autocomplete', 'off');
+    await expect(page.getByTestId(`dns-zone-remove-${i}`)).toBeVisible();
+
+    // Значение черновика: секция dns_takeover содержит зону, прежние зоны на месте
+    await waitDraftZone(page, zone);
+    const after = await draftParamsOf(page);
+    for (const z of before.zones) expect(after.zones, `прежняя зона ${z}`).toContain(z);
+    expect(after.group, 'группа не меняется правкой зон').toBe(before.group);
     await expect(page.getByTestId('config-draftbar')).toContainText(RE_DRAFT_DIRTY, {
       timeout: T.action
     });
+    await expect(page.getByTestId('dns-params-changed')).toBeVisible({ timeout: T.action });
+    await expect(page.getByTestId(`dns-zone-error-${i}`)).toHaveCount(0);
+    // Раскрытие и ввод переживают обновление вида после записи
+    expect(
+      await page.getByTestId('dns-params').evaluate((el) => (el as HTMLDetailsElement).open),
+      'раскрытие осталось открытым'
+    ).toBe(true);
+    await expect(input).toHaveValue(zone);
+
+    // Сброс черновика возвращает прежние зоны и в API, и в строках раскрытия
+    await resetDraft(page);
+    await waitDraftZone(page, zone, false);
+    await expect(zoneInputs(page)).toHaveCount(before.zones.length, { timeout: T.action });
+    expect((await draftParamsOf(page)).zones).toEqual(before.zones);
+    await expect(page.getByTestId('dns-params-changed')).toHaveCount(0, { timeout: T.action });
+
+    await guard.assertClean();
   }
+);
 
-  // Группы из черновика нет среди групп маршрутизации — пустое значение и ошибка
-  const missingId = 'xcp-e2e-missing-group';
-  const edit = await api(page, 'POST', '/api/configlayer/draft', {
-    revision: await draftRevision(page),
-    section: 'dns_takeover',
-    value: { group: missingId, zones: before.zones }
-  });
-  expect(edit.status, 'правка черновика').toBe(200);
-  const missing = page.getByTestId('dns-group-missing');
-  await expect(missing).toBeVisible({ timeout: T.action });
-  await expect(missing).toHaveAttribute('role', 'alert');
-  await expect(missing).toHaveText(reGroupMissing(missingId));
-  await expect(select).toHaveValue('');
-  await expect(select).toHaveClass(/input-error/);
-  // Ошибка связана с полем: скринридер называет значение неверным и читает причину
-  await expect(select).toHaveAttribute('aria-invalid', 'true');
-  await expectDescribedBy(select, missing);
-
-  // Сброс черновика возвращает прежнюю группу
-  await resetDraft(page);
-  await expect
-    .poll(async () => (await draftParamsOf(page)).group, { timeout: T.action })
-    .toBe(before.group);
-  await expect(missing).toHaveCount(0, { timeout: T.action });
-  await expect(select).toHaveValue(current, { timeout: T.action });
-  await expect(select).not.toHaveAttribute('aria-invalid', 'true');
-
-  await guard.assertClean();
-});
-
-test('dns axe: параметры перехвата раскрыты, темы dark и light', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
-  await page.setViewportSize({ width: 1280, height: 900 });
-  const kernel = await paramsSetup(page);
-  await openCores(page, kernel);
-  await openParams(page);
-
-  // Своя зона (бейдж «Изменено») и строка с ошибкой попадают в проверку контраста
-  await addZoneRow(page, 'xcp-e2e-axe.lan');
-  await waitDraftZone(page, 'xcp-e2e-axe.lan');
-  await expect(page.getByTestId('dns-params-changed')).toBeVisible({ timeout: T.action });
-  const bad = await addZoneRow(page, 'bad zone');
-  await expect(page.getByTestId(`dns-zone-error-${bad}`)).toBeVisible({ timeout: T.action });
-
-  const problems: string[] = [];
-  for (const theme of ['dark', 'light'] as const) {
-    if (theme !== 'dark') await switchThemeInPlace(page, theme);
-    const applied = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
-    if (applied !== theme) problems.push(`${theme}: тема применена ${applied}`);
-    for (const v of await axeSevere(page, '[data-testid="dns-params"]')) {
-      problems.push(`${theme} axe ${v}`);
+test(
+  'dns-params: неверная зона и повтор встроенной — ошибка у строки, черновик не меняется',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'валидация зон перехвата DNS в черновике не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
     }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const kernel = await paramsSetup(page);
+    const before = await draftParamsOf(page);
+    const revision = await draftRevision(page);
+    await openCores(page, kernel);
+    await openParams(page);
+
+    // Неверный формат: ошибка под полем, связанная с ним, поле помечено
+    const i = await addZoneRow(page, 'bad zone');
+    const input = page.getByTestId(`dns-zone-${i}`);
+    const err = page.getByTestId(`dns-zone-error-${i}`);
+    await expect(err).toHaveText(RE_ZONE_FORMAT, { timeout: T.action });
+    await expect(err).toHaveAttribute('role', 'alert');
+    await expect(err).toHaveClass(/error-text/);
+    await expect(input).toHaveClass(/input-error/);
+    await expect(input).toHaveAttribute('aria-invalid', 'true');
+    const errId = await err.getAttribute('id');
+    expect(errId, 'у ошибки есть id').toBeTruthy();
+    await expect(input).toHaveAttribute('aria-describedby', errId as string);
+    await input.blur();
+
+    // Повтор встроенной зоны
+    await input.fill('lan');
+    await expect(err).toHaveText(reDup('lan'), { timeout: T.action });
+
+    // Строка с ошибкой среди верных: ошибка только у неё, запись в черновик не идёт
+    const j = await addZoneRow(page, 'xcp-e2e-partial.lan');
+    await expect(page.getByTestId(`dns-zone-error-${j}`)).toHaveCount(0);
+    await expect(page.getByTestId(`dns-zone-${j}`)).not.toHaveClass(/input-error/);
+    await expect(err).toBeVisible();
+    await page.getByTestId(`dns-zone-${j}`).blur();
+    await page.waitForTimeout(1000);
+    expect(await draftRevision(page), 'ревизия черновика не меняется').toBe(revision);
+    expect(await draftParamsOf(page), 'параметры черновика прежние').toEqual(before);
+
+    // Повтор своей зоны: вторая строка с тем же именем — ошибка у неё
+    await input.fill('xcp-e2e-partial.lan');
+    await expect(page.getByTestId(`dns-zone-error-${j}`)).toHaveText(reDup('xcp-e2e-partial.lan'), {
+      timeout: T.action
+    });
+    await expect(err).toHaveCount(0);
+
+    // Ошибочная строка удалена — верная уходит в черновик
+    await page.getByTestId(`dns-zone-remove-${j}`).click();
+    await expect(page.getByTestId('dns-params').locator('.error-text')).toHaveCount(0);
+    await waitDraftZone(page, 'xcp-e2e-partial.lan');
+
+    await guard.assertClean();
   }
-  expect(problems, problems.join('\n')).toEqual([]);
+);
 
-  await guard.assertClean();
-});
+test(
+  'dns-params: удалить можно и последнюю зону — «Своих зон нет»',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'удаление зоны перехвата DNS в черновике не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const kernel = await paramsSetup(page);
+    await openCores(page, kernel);
+    await openParams(page);
 
-test('dns-params: 390 px — раскрытие без горизонтальной прокрутки, цели не меньше 44 px', async ({
-  page
-}) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 390, height: 844 });
-  const kernel = await paramsSetup(page);
-  await openCores(page, kernel);
-  await openParams(page);
+    await addZoneRow(page, 'xcp-e2e-last.lan');
+    await waitDraftZone(page, 'xcp-e2e-last.lan');
+    await expect(page.getByTestId('dns-zones-empty')).toHaveCount(0);
 
-  // Длинное имя зоны переносится, а не растягивает карточку
-  const long = 'a-very-long-subdomain-label-for-layout-check.another-long-label.xcp-e2e.lan';
-  const i = await addZoneRow(page, long);
-  await waitDraftZone(page, long);
-  await page.getByTestId(`dns-zone-${i}`).scrollIntoViewIfNeeded();
+    // Строки удаляются по одной сверху, пока не останется ни одной
+    for (let n = await zoneInputs(page).count(); n > 0; n--) {
+      await page.getByTestId('dns-zone-remove-0').click();
+      await expect(zoneInputs(page)).toHaveCount(n - 1, { timeout: T.action });
+    }
+    await expect(page.getByTestId('dns-zones-empty')).toHaveText(RE_ZONES_EMPTY);
+    await expect
+      .poll(async () => (await draftParamsOf(page)).zones, { timeout: T.action })
+      .toEqual([]);
+    // Встроенные показаны всегда, «Добавить зону» на месте
+    await expect(page.getByTestId('dns-zones-builtin').locator('.badge').first()).toBeVisible();
+    await expect(page.getByTestId('dns-zone-add')).toBeEnabled();
 
-  const pageScroll = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-  );
-  expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
-  const details = page.getByTestId('dns-params');
-  const box = await details.boundingBox();
-  expect(box, 'раскрытие видно').toBeTruthy();
-  expect((box?.x ?? 0) + (box?.width ?? 0), 'раскрытие в пределах экрана').toBeLessThanOrEqual(390);
+    await guard.assertClean();
+  }
+);
 
-  const targets = await details
-    .locator(':is(summary, button, a, input, select)')
-    .evaluateAll((els) =>
-      els
-        .filter((e) => (e as HTMLElement).offsetParent !== null)
-        .map((e) => {
-          const r = e.getBoundingClientRect();
-          return {
-            id: e.getAttribute('data-testid') ?? e.textContent?.trim() ?? e.tagName,
-            right: r.right,
-            height: r.height
-          };
-        })
+test(
+  'dns-params: выбор группы — значение в черновике, удалённая группа — ошибка',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'выбор группы-цели перехвата DNS в черновике не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const kernel = await paramsSetup(page);
+    const before = await draftParamsOf(page);
+    const groups = await routingGroups(page);
+    await openCores(page, kernel);
+    await openParams(page);
+    const select = page.getByTestId('dns-group-select');
+
+    if (groups.length === 0) {
+      // Групп нет (маршрутизацию ведёт не панель): выбор неактивен, причина — постоянной строкой
+      await expect(select).toBeDisabled({ timeout: T.action });
+      await expect(page.getByTestId('dns-group-none')).toBeVisible();
+      await expect(page.getByTestId('dns-group-missing')).toHaveCount(0);
+      await expectDescribedBy(select, page.getByTestId('dns-group-none'));
+      await guard.assertClean();
+      return;
+    }
+
+    await expect(select).toBeEnabled({ timeout: T.action });
+    // Поле связано с постоянной подсказкой и не помечено ошибочным
+    await expectDescribedBy(select, page.getByTestId('dns-group-hint'));
+    await expect(select).not.toHaveAttribute('aria-invalid', 'true');
+    // Список выбора — группы маршрутизации черновика
+    for (const g of groups) {
+      await expect(select.locator(`option[value="${g.id}"]`)).toHaveCount(1);
+    }
+    const current = await select.inputValue();
+    const target = groups.find((g) => g.id !== current) ?? groups[0];
+    await select.selectOption(target.id);
+    await expect
+      .poll(async () => (await draftParamsOf(page)).group, { timeout: T.action })
+      .toBe(target.id);
+    await expect(select).toHaveValue(target.id);
+    expect((await draftParamsOf(page)).zones, 'зоны не меняются выбором группы').toEqual(
+      before.zones
     );
-  expect(targets.length, 'цели нажатия найдены').toBeGreaterThan(0);
-  for (const b of targets) {
-    expect(b.right, `${b.id} в пределах экрана`).toBeLessThanOrEqual(390);
-    expect(b.height, `${b.id}: высота цели нажатия`).toBeGreaterThanOrEqual(44);
-  }
+    if (target.id !== before.group) {
+      await expect(page.getByTestId('config-draftbar')).toContainText(RE_DRAFT_DIRTY, {
+        timeout: T.action
+      });
+    }
 
-  await guard.assertClean();
-});
+    // Группы из черновика нет среди групп маршрутизации — пустое значение и ошибка
+    const missingId = 'xcp-e2e-missing-group';
+    const edit = await api(page, 'POST', '/api/configlayer/draft', {
+      revision: await draftRevision(page),
+      section: 'dns_takeover',
+      value: { group: missingId, zones: before.zones }
+    });
+    expect(edit.status, 'правка черновика').toBe(200);
+    const missing = page.getByTestId('dns-group-missing');
+    await expect(missing).toBeVisible({ timeout: T.action });
+    await expect(missing).toHaveAttribute('role', 'alert');
+    await expect(missing).toHaveText(reGroupMissing(missingId));
+    await expect(select).toHaveValue('');
+    await expect(select).toHaveClass(/input-error/);
+    // Ошибка связана с полем: скринридер называет значение неверным и читает причину
+    await expect(select).toHaveAttribute('aria-invalid', 'true');
+    await expectDescribedBy(select, missing);
+
+    // Сброс черновика возвращает прежнюю группу
+    await resetDraft(page);
+    await expect
+      .poll(async () => (await draftParamsOf(page)).group, { timeout: T.action })
+      .toBe(before.group);
+    await expect(missing).toHaveCount(0, { timeout: T.action });
+    await expect(select).toHaveValue(current, { timeout: T.action });
+    await expect(select).not.toHaveAttribute('aria-invalid', 'true');
+
+    await guard.assertClean();
+  }
+);
+
+test(
+  'dns axe: параметры перехвата раскрыты, темы dark и light',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'проверка axe параметров перехвата DNS не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const kernel = await paramsSetup(page);
+    await openCores(page, kernel);
+    await openParams(page);
+
+    // Своя зона (бейдж «Изменено») и строка с ошибкой попадают в проверку контраста
+    await addZoneRow(page, 'xcp-e2e-axe.lan');
+    await waitDraftZone(page, 'xcp-e2e-axe.lan');
+    await expect(page.getByTestId('dns-params-changed')).toBeVisible({ timeout: T.action });
+    const bad = await addZoneRow(page, 'bad zone');
+    await expect(page.getByTestId(`dns-zone-error-${bad}`)).toBeVisible({ timeout: T.action });
+
+    const problems: string[] = [];
+    for (const theme of ['dark', 'light'] as const) {
+      if (theme !== 'dark') await switchThemeInPlace(page, theme);
+      const applied = await page.evaluate(() =>
+        document.documentElement.getAttribute('data-theme')
+      );
+      if (applied !== theme) problems.push(`${theme}: тема применена ${applied}`);
+      for (const v of await axeSevere(page, '[data-testid="dns-params"]')) {
+        problems.push(`${theme} axe ${v}`);
+      }
+    }
+    expect(problems, problems.join('\n')).toEqual([]);
+
+    await guard.assertClean();
+  }
+);
+
+test(
+  'dns-params: 390 px — раскрытие без горизонтальной прокрутки, цели не меньше 44 px',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'вёрстка параметров перехвата DNS на 390 px не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const kernel = await paramsSetup(page);
+    await openCores(page, kernel);
+    await openParams(page);
+
+    // Длинное имя зоны переносится, а не растягивает карточку
+    const long = 'a-very-long-subdomain-label-for-layout-check.another-long-label.xcp-e2e.lan';
+    const i = await addZoneRow(page, long);
+    await waitDraftZone(page, long);
+    await page.getByTestId(`dns-zone-${i}`).scrollIntoViewIfNeeded();
+
+    const pageScroll = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
+    const details = page.getByTestId('dns-params');
+    const box = await details.boundingBox();
+    expect(box, 'раскрытие видно').toBeTruthy();
+    expect((box?.x ?? 0) + (box?.width ?? 0), 'раскрытие в пределах экрана').toBeLessThanOrEqual(
+      390
+    );
+
+    const targets = await details
+      .locator(':is(summary, button, a, input, select)')
+      .evaluateAll((els) =>
+        els
+          .filter((e) => (e as HTMLElement).offsetParent !== null)
+          .map((e) => {
+            const r = e.getBoundingClientRect();
+            return {
+              id: e.getAttribute('data-testid') ?? e.textContent?.trim() ?? e.tagName,
+              right: r.right,
+              height: r.height
+            };
+          })
+      );
+    expect(targets.length, 'цели нажатия найдены').toBeGreaterThan(0);
+    for (const b of targets) {
+      expect(b.right, `${b.id} в пределах экрана`).toBeLessThanOrEqual(390);
+      expect(b.height, `${b.id}: высота цели нажатия`).toBeGreaterThanOrEqual(44);
+    }
+
+    await guard.assertClean();
+  }
+);
 
 // --- Включение, проверка резолва, выключение, сбой пробы (148-13) --------------------------
 //
