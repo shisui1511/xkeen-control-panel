@@ -1745,16 +1745,19 @@ func rtSpeedFindResult(results []speedtest.Result, ref string) (speedtest.Result
 func TestRouterSpeedtestActiveCoreAPI(t *testing.T) {
 	core := routertest.CoreSpecific(t).Core
 	routertest.Slow(t, "продуктовый active-core замер скорости, контроль квот и восстановление")
-	t.Run("product_path", func(t *testing.T) { rtSpeedActiveProductPath(t, core) })
-	t.Run("failures_recovery", func(t *testing.T) { rtSpeedActiveFailuresRecovery(t, core) })
-}
-
-func rtSpeedActiveProductPath(t *testing.T, core string) {
-	t.Helper()
 	e := rtNewSrc(t)
 	input := rtReadSpeedInput(t, core)
 	before := rtSpeedSnapshot(t, e.p)
-	t.Cleanup(func() { rtSpeedRestoreSettings(t, e, before.Settings) })
+	t.Cleanup(func() { rtSpeedRestoreSettings(t, e.with(t), before.Settings) })
+	env := rtSpeedPrepareActivePath(t, e, core, input)
+	t.Run("product_path", func(t *testing.T) { rtSpeedActiveProductPath(t, core, e, input, env, before.Settings) })
+	t.Run("failures_recovery", func(t *testing.T) { rtSpeedActiveFailuresRecovery(t, core, e, input, env, before.Settings) })
+}
+
+func rtSpeedActiveProductPath(t *testing.T, core string, e *rtSrc, input rtSpeedInput, env rtSpeedActiveEnv, beforeSettings speedtest.Settings) {
+	t.Helper()
+	e = e.with(t)
+	t.Cleanup(func() { rtSpeedRestoreSettings(t, e, beforeSettings) })
 
 	// 1. Защита сессии, CSRF, запрет скрытого включения адаптера и безопасного URL.
 	for _, rt := range []struct{ method, path string }{
@@ -1779,7 +1782,6 @@ func rtSpeedActiveProductPath(t *testing.T, core string) {
 		}
 	}
 
-	env := rtSpeedPrepareActivePath(t, e, core, input)
 	version := rtSpeedKernelVersion(t, e, core)
 	pidsBefore, _ := rtRstKernelPIDs(core)
 	if len(pidsBefore) != 1 {
@@ -2023,15 +2025,12 @@ func rtSpeedActiveProductPath(t *testing.T, core string) {
 		measureTagDelta, groupTagDelta, groupQuotaDelta, allQuotaDelta, ordinaryQuotaOK, clientBefore, clientDuring, clientAfter)
 }
 
-func rtSpeedActiveFailuresRecovery(t *testing.T, core string) {
+func rtSpeedActiveFailuresRecovery(t *testing.T, core string, e *rtSrc, input rtSpeedInput, env rtSpeedActiveEnv, beforeSettings speedtest.Settings) {
 	t.Helper()
-	e := rtNewSrc(t)
+	e = e.with(t)
 	other := routertest.SecondPanel(t)
-	input := rtReadSpeedInput(t, core)
-	before := rtSpeedSnapshot(t, e.p)
-	t.Cleanup(func() { rtSpeedRestoreSettings(t, e, before.Settings) })
+	t.Cleanup(func() { rtSpeedRestoreSettings(t, e, beforeSettings) })
 
-	env := rtSpeedPrepareActivePath(t, e, core, input)
 	version := rtSpeedKernelVersion(t, e, core)
 	pidsBefore, _ := rtRstKernelPIDs(core)
 	if len(pidsBefore) != 1 {
