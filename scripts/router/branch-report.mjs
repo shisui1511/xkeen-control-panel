@@ -218,7 +218,7 @@ for (const line of raw.split("\n")) {
   const m = name.match(CORE_SUFFIX);
   const base = m ? name.slice(0, -m[0].length) : name;
   const col6 = f[5] && f[5] !== "-" ? f[5] : "";
-  let kind = "";
+  let kind;
   if (isCommon(name)) kind = "common";
   else if (BRANCH.includes(base)) kind = "branch";
   else continue; // подэтапы (smoke-kernel, go-build-…, go-run-…) и чужие этапы в таблицу не входят
@@ -385,7 +385,7 @@ function mdName(text) {
   return cleanName(text).replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 }
 const coreDir = path.join(report, target);
-let coreDirs = [];
+let coreDirs;
 try {
   coreDirs = fs
     .readdirSync(coreDir, { withFileTypes: true })
@@ -408,8 +408,8 @@ function list(dir, re) {
 // устройства>»). Перезапуск — строка, чьё значение отличается от предыдущей и не равно «-»
 // (первая строка — исходное состояние). Нет файлов ветви — null: в таблицах «-».
 function kernelRestarts(core) {
-  let pids = "";
-  let clock = "";
+  let pids;
+  let clock;
   try {
     pids = fs.readFileSync(path.join(coreDir, core, "kernel-pids.tsv"), "utf8");
     clock = fs.readFileSync(path.join(coreDir, core, "clock.tsv"), "utf8");
@@ -473,7 +473,7 @@ for (const core of coreDirs) {
   // уровня идут последовательно: начало теста — начало этапа go-run-<имя> плюс сумма Elapsed
   // предыдущих тестов верхнего уровня этого файла.
   for (const f of list(base, /^go-.*\.jsonl$/)) {
-    let text = "";
+    let text;
     try {
       text = fs.readFileSync(path.join(base, f), "utf8");
     } catch {
@@ -513,36 +513,9 @@ for (const core of coreDirs) {
       } catch {
         continue;
       }
-      const visit = (suiteNode, titles) => {
-        for (const spec of suiteNode.specs || []) {
-          const name = [...titles, spec.title].join(" > ");
-          const tagKey = cleanName(name);
-          if (!pwTags.has(tagKey)) pwTags.set(tagKey, new Set());
-          for (const tag of spec.tags || []) pwTags.get(tagKey).add(String(tag).replace(/^@/, ""));
-          for (const test of spec.tests || []) {
-            let ms = 0;
-            let restarts = null;
-            // ярус full и Slow: тег @full / аннотации tier-full и slow (lib/known.ts)
-            const notes = new Set((test.annotations || []).map((a) => String(a && a.type)));
-            const flags = {
-              full: (spec.tags || []).some((tag) => String(tag).replace(/^@/, "") === "full") || notes.has("tier-full"),
-              slow: notes.has("slow"),
-            };
-            for (const r of test.results || []) {
-              const dur = Number(r.duration) || 0;
-              ms += dur;
-              const st = Date.parse(r.startTime || "");
-              if (windows && Number.isFinite(st)) {
-                const n = restartsIn(events, st / 1000, (st + dur) / 1000);
-                if (n !== null) restarts = (restarts || 0) + n;
-              }
-            }
-            addTest("pw", core, name, ms / 1000, restarts, flags);
-          }
-        }
-        for (const child of suiteNode.suites || []) visit(child, [...titles, child.title]);
-      };
-      for (const top of rep.suites || []) visit(top, top.file === top.title ? [] : [top.title]);
+      for (const top of rep.suites || []) {
+        visitPwSuite(core, windows, events, top, top.file === top.title ? [] : [top.title]);
+      }
     }
   }
 }
@@ -633,8 +606,43 @@ if (testMap.size > 0) {
 // QFAIL и QPASS — исход теста в карантине (D-17): отдельный класс, на итог не влияет
 const RESULT_ORDER = ["FAIL", "XPASS", "QFAIL", "KNOWN", "QPASS", "SKIP", "PASS"];
 const classOf = (st) => (st === "FAIL" || st === "XPASS" ? "FAIL" : st === "QFAIL" || st === "QPASS" ? "quarantine" : st);
+function recordPwTags(spec, name) {
+  const tagKey = cleanName(name);
+  if (!pwTags.has(tagKey)) pwTags.set(tagKey, new Set());
+  for (const tag of spec.tags || []) pwTags.get(tagKey).add(String(tag).replace(/^@/, ""));
+}
+
+function pwTestFlags(spec, test) {
+  const notes = new Set((test.annotations || []).map((a) => String(a && a.type)));
+  const hasFullTag = (spec.tags || []).some((tag) => String(tag).replace(/^@/, "") === "full");
+  return { full: hasFullTag || notes.has("tier-full"), slow: notes.has("slow") };
+}
+
+function collectPwTest(core, name, spec, test, windows, events) {
+  let ms = 0;
+  let restarts = null;
+  for (const r of test.results || []) {
+    const dur = Number(r.duration) || 0;
+    ms += dur;
+    const st = Date.parse(r.startTime || "");
+    if (!windows || !Number.isFinite(st)) continue;
+    const n = restartsIn(events, st / 1000, (st + dur) / 1000);
+    if (n !== null) restarts = (restarts || 0) + n;
+  }
+  addTest("pw", core, name, ms / 1000, restarts, pwTestFlags(spec, test));
+}
+
+function visitPwSuite(core, windows, events, suiteNode, titles) {
+  for (const spec of suiteNode.specs || []) {
+    const name = [...titles, spec.title].join(" > ");
+    recordPwTags(spec, name);
+    for (const test of spec.tests || []) collectPwTest(core, name, spec, test, windows, events);
+  }
+  for (const child of suiteNode.suites || []) visitPwSuite(core, windows, events, child, [...titles, child.title]);
+}
+
 const resultsFile = path.join(report, target, "results.tsv");
-let resultsRaw = "";
+let resultsRaw;
 try {
   resultsRaw = fs.readFileSync(resultsFile, "utf8");
 } catch {

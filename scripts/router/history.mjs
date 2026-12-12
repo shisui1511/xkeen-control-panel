@@ -239,7 +239,7 @@ function readIdx(idx) {
 }
 
 export function listReports(dir) {
-  let names = [];
+  let names;
   try {
     names = readdirSync(dir);
   } catch {
@@ -279,7 +279,7 @@ function reportInfo(dir) {
 }
 
 function targetsOf(dir, results = 'results.tsv') {
-  let names = [];
+  let names;
   try {
     names = readdirSync(dir);
   } catch {
@@ -522,29 +522,37 @@ function inWindow(row, days, now = Date.now()) {
   return Number.isFinite(t) && now - t <= days * 86400 * 1000;
 }
 
+function matchesDurationRow(r, opts) {
+  const { suite, days, core, noSkip } = opts;
+  if (r.seconds === null || r.seconds === undefined) return false;
+  if (suite && r.suite !== suite) return false;
+  if (!suite && r.suite === 'coverage') return false;
+  if (core && r.core !== core) return false;
+  if (noSkip && r.status === 'SKIP') return false;
+  return inWindow(r, days);
+}
+
+function durationSecs(items, last) {
+  if (!last) return items;
+  return items
+    .sort((a, b) => a.t - b.t)
+    .slice(-last)
+    .map((x) => x.sec);
+}
+
 export function durations(rows, opts = {}) {
-  const { suite, days, core, last, noSkip } = opts;
+  const { last } = opts;
   const acc = new Map();
   for (const r of rows) {
-    if (r.seconds === null || r.seconds === undefined) continue;
-    if (suite && r.suite !== suite) continue;
-    if (!suite && r.suite === 'coverage') continue;
-    if (core && r.core !== core) continue;
-    if (noSkip && r.status === 'SKIP') continue;
-    if (!inWindow(r, days)) continue;
+    if (!matchesDurationRow(r, opts)) continue;
     const key = `${r.check}\t${r.core}`;
     if (!acc.has(key)) acc.set(key, []);
     acc.get(key).push(last ? { t: Date.parse(r.finished_utc) || 0, sec: r.seconds } : r.seconds);
   }
   const out = new Map();
-  for (const [key, list] of acc) {
+  for (const [key, items] of acc) {
     // последние N: поведение теста меняется (метка known, новый таймаут), старые прогоны врут
-    const secs = last
-      ? list
-          .sort((a, b) => a.t - b.t)
-          .slice(-last)
-          .map((x) => x.sec)
-      : list;
+    const secs = durationSecs(items, last);
     out.set(key, { median: median(secs), runs: secs.length });
   }
   return out;

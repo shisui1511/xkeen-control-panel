@@ -313,7 +313,7 @@ function evaluateChecks(checks, ctx) {
 }
 
 function escapeCell(text) {
-  return String(text).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+  return String(text).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 }
 
 function renderErrorMarkdown(reason, stats) {
