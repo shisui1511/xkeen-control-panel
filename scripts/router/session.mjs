@@ -340,6 +340,13 @@ const RT_ENV_TEST = 'rt-env: блок xcp-rt';
 const SERVICE = new Set(['pw:run', 'pw:setup', 'go:TestRouterZZFamilyCleanup']);
 // Страховочный предел ожидания мягкой остановки Go-этапа (файл-флаг stop → SIGTERM, D-14).
 const SOFT_STOP_TIMEOUT_MS = 180_000;
+// Маркеры строк вывода Go-тестов, распознаваемые сторожем goWatch.
+const GO_WATCH_MARKS = [
+  ['known', /KNOWN-FAILURE slug=[a-z0-9-]+/],
+  ['xpass', /XPASS slug=[a-z0-9-]+/],
+  ['quarantine', /QUARANTINE slug=[a-z0-9-]+/],
+  ['softskip', /сессия остановлена/]
+];
 // Окно истории для медиан длительности (дни); проверки без строк в окне берут всю историю.
 const HISTORY_DAYS = 30;
 // Медиана длительности проверки — по последним прогонам, не по всему окну.
@@ -1399,6 +1406,181 @@ function dryRun(spec, specFile, root) {
   return plan;
 }
 
+// --- помощники сторожа Go и сверки результатов --------------------------------
+
+function listGoArtifacts(art) {
+  const out = [];
+  const walk = (d, depth) => {
+    let ents;
+    try {
+      ents = readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of ents) {
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) {
+        if (depth === 0) walk(f, 1);
+      } else if (/^go-.+\.(raw|parsed)$/.test(e.name)) {
+        out.push(f);
+      }
+    }
+  };
+  walk(art, 0);
+  return out;
+}
+
+function hasGoMark(st, name, kind) {
+  return st.marks.get(name)?.has(kind) ?? false;
+}
+
+function hasGoAncestorMark(st, name, kind) {
+  const parts = name.split('/');
+  return parts.some((_, i) => hasGoMark(st, parts.slice(0, i + 1).join('/'), kind));
+}
+
+function recordGoMarks(st, line) {
+  if (!st.cur) return;
+  for (const [kind, re] of GO_WATCH_MARKS) {
+    if (!re.test(line)) continue;
+    if (!st.marks.has(st.cur)) st.marks.set(st.cur, new Set());
+    st.marks.get(st.cur).add(kind);
+  }
+}
+
+function classifyGoFail(st, name) {
+  // родитель, упавший из-за подтеста, отдельно не сверяется (badchild в go-parse.awk)
+  const byChild = [...st.failed].some((f) => f.startsWith(`${name}/`));
+  st.failed.add(name);
+  if (byChild) return null;
+  if (hasGoMark(st, name, 'xpass')) return 'XPASS';
+  if (hasGoAncestorMark(st, name, 'quarantine')) return 'QFAIL';
+  return 'FAIL';
+}
+
+function classifyGoPassOrSkip(st, kind, name) {
+  let status = kind;
+  if (kind === 'PASS') {
+    if (hasGoMark(st, name, 'known')) status = 'KNOWN';
+    else if (hasGoAncestorMark(st, name, 'quarantine')) status = 'QPASS';
+  }
+  const softSkip = kind === 'SKIP' && hasGoAncestorMark(st, name, 'softskip');
+  return { status, detail: softSkip ? 'сессия остановлена' : '' };
+}
+
+function readGoRawLines(f, raws) {
+  let st = raws.get(f);
+  if (!st) {
+    st = { pos: 0, dec: new StringDecoder('utf8'), rest: '', cur: '', marks: new Map(), failed: new Set() };
+    raws.set(f, st);
+  }
+  let fd;
+  try {
+    fd = openSync(f, 'r');
+  } catch {
+    return null;
+  }
+  try {
+    const size = fstatSync(fd).size;
+    while (st.pos < size) {
+      const buf = Buffer.alloc(Math.min(size - st.pos, 1 << 20));
+      const n = readSync(fd, buf, 0, buf.length, st.pos);
+      if (n <= 0) break;
+      st.pos += n;
+      st.rest += st.dec.write(buf.subarray(0, n));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  const lines = st.rest.split('\n');
+  st.rest = lines.pop();
+  return { st, lines };
+}
+
+function readGoParsedEntries(f) {
+  let text = '';
+  try {
+    text = readFileSync(f, 'utf8');
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const line of text.split('\n')) {
+    const [status, name = ''] = line.split('\t');
+    if (name.startsWith('go:')) out.push([status, name.slice(3)]);
+  }
+  return out;
+}
+
+function isReadyParsed(f, parsedDone) {
+  return f.endsWith('.parsed') && !parsedDone.has(f) && !existsSync(f.replace(/\.parsed$/, '.raw'));
+}
+
+function readStageResults(dirs, target, root) {
+  const got = new Map();
+  const extra = [];
+  for (const dir of dirs) {
+    const file = path.join(dir, target, 'results.tsv');
+    if (!existsSync(file)) continue;
+    const rel = path.relative(root, dir);
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      if (!line) continue;
+      const [status, , check, detail = ''] = line.split('\t');
+      if (/^(pw|go):/.test(check)) {
+        // служебная строка (pw:run) есть у каждого запуска pw-suite: FAIL не затирается
+        if (!(SERVICE.has(check) && got.get(check)?.status === 'FAIL')) {
+          got.set(check, { status, detail, rel });
+        }
+      } else if (status === 'FAIL' || status === 'XPASS') {
+        extra.push({ check, status, detail, rel });
+      }
+    }
+  }
+  return { got, extra };
+}
+
+function pushExpectedVerdict(name, want, r, ctx) {
+  if (!r || ctx.isSoftSkipped(r)) {
+    if (ctx.halted) return;
+    if (ctx.notOnCore(name)) {
+      ctx.push(name, want.status, 'не шёл', 'не шёл на ядре — ядро не важно', true);
+      return;
+    }
+    ctx.push(name, want.status, 'нет', 'тест не запускался: имя или --grep', false);
+    return;
+  }
+  const okStatus = want.status.includes(r.status);
+  const okDetail = want.detail === null || r.detail.includes(want.detail);
+  const why = okStatus && !okDetail ? `в детали нет «${want.detail}»: ${r.detail}` : r.detail;
+  ctx.push(name, want.status, r.status, why, okStatus && okDetail, r.rel);
+}
+
+function pushUnexpectedVerdict(name, r, expect, push) {
+  if (SERVICE.has(name)) {
+    push(name, ['PASS'], r.status, r.detail, r.status === 'PASS', r.rel);
+  } else if (QUARANTINE.has(r.status)) {
+    // карантин (D-17): исход виден, на итог не влияет
+    push(name, ['карантин'], r.status, r.detail, true, r.rel);
+  } else if (expect.def) {
+    push(name, expect.def, r.status, r.detail, expect.def.includes(r.status), r.rel);
+  } else if (r.status === 'FAIL' || r.status === 'XPASS') {
+    push(name, ['справочно'], r.status, `неожиданное падение: ${r.detail}`, false, r.rel);
+  } else {
+    push(name, ['справочно'], r.status, r.detail, true, r.rel);
+  }
+}
+
+function pushCountVerdict(got, count, comp, push) {
+  // count — по тестам, шедшим на ядре; на ядре без полного состава (только тесты с меткой
+  // ядра) число справочное: count задаёт число тестов прохода целиком
+  const n = [...got.keys()].filter((k) => !SERVICE.has(k)).length;
+  if (comp && !comp.full) {
+    push(`число тестов`, ['справочно'], String(n), 'только тесты с меткой ядра', true);
+  } else {
+    push(`число тестов`, [String(count)], String(n), '', n === count);
+  }
+}
+
 // --- сессия -------------------------------------------------------------------
 
 class Session {
@@ -2352,12 +2534,6 @@ class Session {
     let fellBack = false;
     let softTimer = null;
     let child = null;
-    const MARKS = [
-      ['known', /KNOWN-FAILURE slug=[a-z0-9-]+/],
-      ['xpass', /XPASS slug=[a-z0-9-]+/],
-      ['quarantine', /QUARANTINE slug=[a-z0-9-]+/],
-      ['softskip', /сессия остановлена/]
-    ];
     const clearSoftTimer = () => {
       if (!softTimer) return;
       clearTimeout(softTimer);
@@ -2405,52 +2581,17 @@ class Session {
       if (root !== name) pendingRoot = root;
       else signal();
     };
-    const list = () => {
-      const out = [];
-      const walk = (d, depth) => {
-        let ents;
-        try {
-          ents = readdirSync(d, { withFileTypes: true });
-        } catch {
-          return;
-        }
-        for (const e of ents) {
-          const f = path.join(d, e.name);
-          if (e.isDirectory()) {
-            if (depth === 0) walk(f, 1);
-          } else if (/^go-.+\.(raw|parsed)$/.test(e.name)) {
-            out.push(f);
-          }
-        }
-      };
-      walk(art, 0);
-      return out;
-    };
-    const hasMark = (st, name, kind) => st.marks.get(name)?.has(kind) ?? false;
-    const hasAncestorMark = (st, name, kind) => {
-      const parts = name.split('/');
-      return parts.some((_, i) => hasMark(st, parts.slice(0, i + 1).join('/'), kind));
-    };
-    const onFail = (st, name) => {
-      // родитель, упавший из-за подтеста, отдельно не сверяется (badchild в go-parse.awk)
-      const byChild = [...st.failed].some((f) => f.startsWith(`${name}/`));
-      st.failed.add(name);
-      if (byChild) return;
-      let status = 'FAIL';
-      if (hasMark(st, name, 'xpass')) status = 'XPASS';
-      else if (hasAncestorMark(st, name, 'quarantine')) status = 'QFAIL';
-      seen.set(name, { status, detail: '' });
-      check(name, status, true);
-    };
-    const onPassOrSkip = (st, kind, name) => {
-      let status = kind;
-      if (kind === 'PASS') {
-        if (hasMark(st, name, 'known')) status = 'KNOWN';
-        else if (hasAncestorMark(st, name, 'quarantine')) status = 'QPASS';
+    const onResult = (st, kind, name) => {
+      if (kind === 'FAIL') {
+        const status = classifyGoFail(st, name);
+        if (!status) return;
+        seen.set(name, { status, detail: '' });
+        check(name, status, true);
+        return;
       }
-      const softSkip = kind === 'SKIP' && hasAncestorMark(st, name, 'softskip');
-      seen.set(name, { status, detail: softSkip ? 'сессия остановлена' : '' });
-      check(name, status, true);
+      const entry = classifyGoPassOrSkip(st, kind, name);
+      seen.set(name, entry);
+      check(name, entry.status, true);
     };
     const rawLine = (st, line) => {
       // вывод -test.v=test2json: служебные строки начинаются с \x16, у подтестов — с отступом
@@ -2464,69 +2605,24 @@ class Session {
       }
       m = l.match(/^--- (FAIL|PASS|SKIP): (\S+)/);
       if (m) {
-        if (m[1] === 'FAIL') onFail(st, m[2]);
-        else onPassOrSkip(st, m[1], m[2]);
+        onResult(st, m[1], m[2]);
         if (pendingRoot && m[2] === pendingRoot) signal();
         return;
       }
-      if (!st.cur) return;
-      for (const [kind, re] of MARKS) {
-        if (!re.test(l)) continue;
-        if (!st.marks.has(st.cur)) st.marks.set(st.cur, new Set());
-        st.marks.get(st.cur).add(kind);
-      }
+      recordGoMarks(st, l);
     };
     const readRaw = (f) => {
-      let st = raws.get(f);
-      if (!st) {
-        st = {
-          pos: 0,
-          dec: new StringDecoder('utf8'),
-          rest: '',
-          cur: '',
-          marks: new Map(),
-          failed: new Set()
-        };
-        raws.set(f, st);
-      }
-      let fd;
-      try {
-        fd = openSync(f, 'r');
-      } catch {
-        return;
-      }
-      try {
-        const size = fstatSync(fd).size;
-        while (st.pos < size) {
-          const buf = Buffer.alloc(Math.min(size - st.pos, 1 << 20));
-          const n = readSync(fd, buf, 0, buf.length, st.pos);
-          if (n <= 0) break;
-          st.pos += n;
-          st.rest += st.dec.write(buf.subarray(0, n));
-        }
-      } finally {
-        closeSync(fd);
-      }
-      const lines = st.rest.split('\n');
-      st.rest = lines.pop();
-      for (const line of lines) rawLine(st, line);
+      const chunk = readGoRawLines(f, raws);
+      if (!chunk) return;
+      for (const line of chunk.lines) rawLine(chunk.st, line);
     };
     const readParsed = (f) => {
       parsedDone.add(f);
-      let text = '';
-      try {
-        text = readFileSync(f, 'utf8');
-      } catch {
-        return;
-      }
-      for (const line of text.split('\n')) {
-        const [status, name = ''] = line.split('\t');
-        if (name.startsWith('go:')) check(name.slice(3), status, false);
-      }
+      for (const [status, name] of readGoParsedEntries(f)) check(name, status, false);
     };
     const poll = () => {
       if (sent || this.aborted) return;
-      const files = list();
+      const files = listGoArtifacts(art);
       const live = files.filter((f) => f.endsWith('.raw'));
       if (found && pendingRoot) {
         // упал подтест: дочитывать вывод до конца теста верхнего уровня (сигнал — в rawLine)
@@ -2541,9 +2637,7 @@ class Session {
       for (const f of live) readRaw(f);
       for (const f of files) {
         if (found) break;
-        if (!f.endsWith('.parsed') || parsedDone.has(f)) continue;
-        if (existsSync(f.replace(/\.parsed$/, '.raw'))) continue;
-        readParsed(f);
+        if (isReadyParsed(f, parsedDone)) readParsed(f);
       }
       if (found && !sent && !pendingRoot && live.some((f) => existsSync(f))) signal();
     };
@@ -2557,7 +2651,7 @@ class Session {
           clearSoftTimer();
           child = null;
           if (sent) {
-            for (const f of list()) if (f.endsWith('.raw')) readRaw(f);
+            for (const f of listGoArtifacts(art)) if (f.endsWith('.raw')) readRaw(f);
             this.writeSeen(dir, core, seen);
           }
         };
@@ -3290,25 +3384,7 @@ class Session {
   // ожиданиями прохода. comp — состав прохода на ядре.
   judge(p, core, dirs, comp = null) {
     const rel0 = dirs.length ? path.relative(this.root, dirs[0]) : '-';
-    const got = new Map();
-    const extra = [];
-    for (const dir of dirs) {
-      const file = path.join(dir, this.t, 'results.tsv');
-      if (!existsSync(file)) continue;
-      const rel = path.relative(this.root, dir);
-      for (const line of readFileSync(file, 'utf8').split('\n')) {
-        if (!line) continue;
-        const [status, , check, detail = ''] = line.split('\t');
-        if (/^(pw|go):/.test(check)) {
-          // служебная строка (pw:run) есть у каждого запуска pw-suite: FAIL не затирается
-          if (!(SERVICE.has(check) && got.get(check)?.status === 'FAIL')) {
-            got.set(check, { status, detail, rel });
-          }
-        } else if (status === 'FAIL' || status === 'XPASS') {
-          extra.push({ check, status, detail, rel });
-        }
-      }
-    }
+    const { got, extra } = readStageResults(dirs, this.t, this.root);
     const push = (test, expected, actual, detail, ok, rel = rel0) =>
       this.verdicts.push({
         pass: p.name,
@@ -3338,49 +3414,23 @@ class Session {
         false
       );
     }
+    const expCtx = {
+      halted,
+      isSoftSkipped,
+      notOnCore: (name) => this.notOnCore(comp, name),
+      push
+    };
     for (const [name, want] of expect.tests) {
       if (stop && name === stop.test) continue;
-      const r = got.get(name);
-      if (!r || isSoftSkipped(r)) {
-        if (halted) continue;
-        if (this.notOnCore(comp, name)) {
-          push(name, want.status, 'не шёл', 'не шёл на ядре — ядро не важно', true);
-          continue;
-        }
-        push(name, want.status, 'нет', 'тест не запускался: имя или --grep', false);
-        continue;
-      }
-      const okStatus = want.status.includes(r.status);
-      const okDetail = want.detail === null || r.detail.includes(want.detail);
-      const why = okStatus && !okDetail ? `в детали нет «${want.detail}»: ${r.detail}` : r.detail;
-      push(name, want.status, r.status, why, okStatus && okDetail, r.rel);
+      pushExpectedVerdict(name, want, got.get(name), expCtx);
     }
     for (const [name, r] of got) {
-      if (expect.tests.has(name) || (stop && name === stop.test)) continue;
-      if (isSoftSkipped(r)) continue;
-      if (SERVICE.has(name)) {
-        push(name, ['PASS'], r.status, r.detail, r.status === 'PASS', r.rel);
-      } else if (QUARANTINE.has(r.status)) {
-        // карантин (D-17): исход виден, на итог не влияет
-        push(name, ['карантин'], r.status, r.detail, true, r.rel);
-      } else if (expect.def) {
-        push(name, expect.def, r.status, r.detail, expect.def.includes(r.status), r.rel);
-      } else if (r.status === 'FAIL' || r.status === 'XPASS') {
-        push(name, ['справочно'], r.status, `неожиданное падение: ${r.detail}`, false, r.rel);
-      } else {
-        push(name, ['справочно'], r.status, r.detail, true, r.rel);
-      }
+      if (expect.tests.has(name) || (stop && name === stop.test) || isSoftSkipped(r)) continue;
+      pushUnexpectedVerdict(name, r, expect, push);
     }
     for (const e of extra) push(e.check, ['PASS'], e.status, e.detail, false, e.rel);
     if (expect.count !== null && !halted) {
-      // count — по тестам, шедшим на ядре; на ядре без полного состава (только тесты с меткой
-      // ядра) число справочное: count задаёт число тестов прохода целиком
-      const n = [...got.keys()].filter((k) => !SERVICE.has(k)).length;
-      if (comp && !comp.full) {
-        push(`число тестов`, ['справочно'], String(n), 'только тесты с меткой ядра', true);
-      } else {
-        push(`число тестов`, [String(expect.count)], String(n), '', n === expect.count);
-      }
+      pushCountVerdict(got, expect.count, comp, push);
     }
   }
 
