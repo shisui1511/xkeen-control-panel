@@ -284,7 +284,7 @@ func (s *Service) Update(rev int64, id string, p Patch) (configlayer.DraftEvent,
 // вызывающий (каскад групп, SRC-07): секции источников в extra запрещены, имена
 // остальных проверяет слой при записи, значение nil удаляет секцию.
 func mergeExtra(base, extra map[string]json.RawMessage) (map[string]json.RawMessage, error) {
-	out := make(map[string]json.RawMessage, len(base)+len(extra))
+	out := make(map[string]json.RawMessage)
 	for name, v := range extra {
 		if strings.HasPrefix(name, SectionPrefix) {
 			return nil, invalid("секции источников нельзя менять дополнительными секциями")
