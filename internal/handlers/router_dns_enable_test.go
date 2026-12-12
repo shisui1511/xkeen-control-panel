@@ -661,7 +661,7 @@ func rtDNSVerifyRoutingAndState(c *rtDNSClient, st rtDNSFamilyState) error {
 	if err != nil {
 		return err
 	}
-	if err := rtDNSCheckBlocks(dnsView, false); err != nil {
+	if err := rtDNSCheckBlocks(dnsView, true); err != nil {
 		return err
 	}
 	state, _ := dnsView["state"].(string)
@@ -740,6 +740,21 @@ func rtDNSTakeRoutingAndSection(c *rtDNSClient, kernel string) (bool, error) {
 	return true, nil
 }
 
+// rtDNSCheckKernelBlocks заранее отсекает штатные блокировки ядра (stopped, conflict)
+// до сброса стенда, добавления подписки и записи family-dns.json (D-16).
+func rtDNSCheckKernelBlocks(c *rtDNSClient) error {
+	dnsView, err := c.getObj(rtDNSBase)
+	if err != nil {
+		return nil
+	}
+	for _, code := range rtDNSExtractBlocks(dnsView) {
+		if code == "stopped" || code == "conflict" {
+			return fmt.Errorf("%w: блокировка ядра [%s]", routertest.ErrFamilySkip, code)
+		}
+	}
+	return nil
+}
+
 // rtDNSPrepareOnce выполняет идемпотентную подготовку Уровня 1 семейства DNS (D-10, D-12, D-16).
 func rtDNSPrepareOnce(t testing.TB) error {
 	subURL := os.Getenv("XCP_RT_SUBSCRIPTION_URL")
@@ -751,6 +766,9 @@ func rtDNSPrepareOnce(t testing.TB) error {
 		return errors.New("целевое ядро семейства DNS не задано")
 	}
 	c := &rtDNSClient{p: routertest.NewPanelNoStop(t)}
+	if err := rtDNSCheckKernelBlocks(c); err != nil {
+		return err
+	}
 	if err := rtDNSResetBeforePrepare(t, c); err != nil {
 		return err
 	}

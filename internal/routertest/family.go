@@ -191,6 +191,10 @@ func (f *Family) tryReuse(t *testing.T, active, dirty, stateExists bool) bool {
 		return false
 	}
 	if err := f.Verify(t); err != nil {
+		if errors.Is(err, ErrFamilySkip) {
+			t.Skip(err.Error())
+			return true
+		}
 		t.Logf("семейство %s: проверка готовности не прошла (%v), переподготовка", f.Name, err)
 		return false
 	}
