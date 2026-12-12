@@ -18,6 +18,7 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/services/proxyping"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing/lists"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/sources"
+	"github.com/shisui1511/xkeen-control-panel/internal/xrayapi"
 )
 
 // Имена групп по умолчанию (D-09). Это данные пользователя, не строки
@@ -73,6 +74,9 @@ type Deps struct {
 	KernelState func() services.ActiveKernelState
 	// XrayBalancer подключает main.go; nil — API текущей цели недоступен.
 	XrayBalancer func(ctx context.Context, tag string) (target string, known bool, err error)
+	// XrayClient подключает main.go (общий gRPC-сервис); при nil в тестах
+	// используется прямое подключение к XrayAPIPort.
+	XrayClient func(ctx context.Context) (*xrayapi.Client, func(), error)
 	// InRestart подключает main.go; nil — перезапуск не известен.
 	InRestart func() bool
 	// Probe подключает main.go к общему раннеру. Пустая функция оставляет прежнюю

@@ -721,6 +721,7 @@ func main() {
 				Running:       kernelRunning,
 				KernelState:   kernelSvc.ActiveState,
 				XrayBalancer:  xrayGRPCSvc.BalancerTarget,
+				XrayClient:    xrayGRPCSvc.Acquire,
 				InRestart:     api.XKeenService().InRestart,
 				XrayBin:       func() string { return installedKernelBinary(kernelSvc, "xray") },
 				XrayAPIPort:   func() int { return cfg.XRayAPIPort },

@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/net/proxy"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
 	"github.com/shisui1511/xkeen-control-panel/internal/services"
@@ -857,17 +859,15 @@ func (s *Service) speedXrayCounters(ctx context.Context) error {
 }
 
 func (s *Service) speedXrayClient(ctx context.Context) (*xrayapi.Client, func(), error) {
+	if s.d.XrayClient != nil {
+		return s.d.XrayClient(ctx)
+	}
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(s.xrayAPIPort()))
-	svc := services.NewXrayGRPCService(addr)
-	client, release, err := svc.Acquire(ctx)
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
-		svc.Stop()
 		return nil, nil, err
 	}
-	return client, func() {
-		release()
-		svc.Stop()
-	}, nil
+	return xrayapi.NewClient(conn), func() { _ = conn.Close() }, nil
 }
 
 func (s *Service) currentRefusal() string {
