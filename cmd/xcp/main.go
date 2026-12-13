@@ -955,7 +955,8 @@ func main() {
 			if speedSvc != nil {
 				speedSvc.Start()
 				api.SetSpeedtest(speedSvc)
-				defer stops.run("speedtest", speedSvc.Stop)
+				// Финальная запись состояния замера — со своим бюджетом (shutdownSteps.save).
+				defer stops.save("speedtest", speedSvc.Stop)
 			}
 		}
 		if coresSvc != nil {

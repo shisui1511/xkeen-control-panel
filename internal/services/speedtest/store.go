@@ -182,10 +182,14 @@ func (s *Service) persist() {
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
 	s.mu.Lock()
+	seq := s.dirtySeq
 	state := s.stateLocked()
 	s.mu.Unlock()
 	err := saveState(s.d.DataDir, state)
 	s.mu.Lock()
 	s.recoveryError = err != nil
+	if err == nil && seq > s.savedSeq {
+		s.savedSeq = seq
+	}
 	s.mu.Unlock()
 }
