@@ -288,9 +288,6 @@ func rtGeoCleanupMihomoInboundsRestore(t *testing.T, e *rtSrc, origForm any, ori
 
 func rtGeoPrepareMihomoApply(t *testing.T, e *rtSrc, tg routertest.Target) *rtGeoMihomoApply {
 	t.Helper()
-	if tg.Core != "mihomo" {
-		return nil
-	}
 	wasDesired, _ := e.rtRtOwnership("mihomo")
 	if !wasDesired {
 		t.Cleanup(func() { rtGeoCleanupMihomoInboundsClear(t, e) })
@@ -416,7 +413,10 @@ func TestRouterGeodataScheduleWaitsApply(t *testing.T) {
 	e.rtGeoKeepState()
 	e.rtGeoNodeCleanup()
 	link := rtLinkText(t, "vless_ws")
-	mh := rtGeoPrepareMihomoApply(t, e, tg)
+	var mh *rtGeoMihomoApply
+	if tg.Core == "mihomo" {
+		mh = rtGeoPrepareMihomoApply(t, e, tg)
+	}
 
 	// Опережение слота началом «Применить». На Mihomo применение со сменой tun.stack
 	// идёт полным перезапуском (как xkeen -restart на Xray), а повтор при более быстром
