@@ -409,9 +409,12 @@ func rtmtReserveCase(t *testing.T, mainAlive bool) {
 	}
 
 	mainNode := rtsNode(t, e.catalog(t).Mihomo, "rt-main")
-	rtWaitCond(t, 20*time.Second, "группа Резерв выбрала живой основной узел", func() bool {
-		now, err := core.svc.ProxyNow(context.Background(), "Резерв")
-		return err == nil && now == mainNode.MihomoName
+	hidden := hiddenName(group.ID)
+	rtWaitCond(t, 30*time.Second, "группа Резерв выбрала живой основной узел", func() bool {
+		_, _ = rtSocksGet(core.port, "http://warmup.example.test/", 3*time.Second)
+		topNow, err1 := core.svc.ProxyNow(context.Background(), "Резерв")
+		subNow, err2 := core.svc.ProxyNow(context.Background(), hidden)
+		return err1 == nil && topNow == hidden && err2 == nil && subNow == mainNode.MihomoName
 	})
 
 	const domain = "primary.example.test"

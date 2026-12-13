@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -102,9 +103,23 @@ func (p *rtProc) stop() {
 	}
 }
 
-// rtFreePort возвращает свободный порт loopback, выбранный системой.
+var rtPortSeq atomic.Uint32
+
+// rtFreePort возвращает свободный порт loopback ниже диапазона эфемерных
+// исходящих портов ядра (49000–61001 на стенде), чтобы параллельные исходящие
+// соединения не перехватили порт до старта отдельного процесса ядра.
 func rtFreePort(t *testing.T) int {
 	t.Helper()
+	const base, span = 24000, 20000
+	start := int(rtPortSeq.Add(17)) + os.Getpid()*31
+	for i := 0; i < span; i++ {
+		port := base + (start+i)%span
+		l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err == nil {
+			_ = l.Close()
+			return port
+		}
+	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("свободный порт: %v", err)

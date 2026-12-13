@@ -273,9 +273,19 @@ function ipReady(view: WizardView): boolean {
 /** Раскрывает шаг n (если свёрнут) и ждёт видимое тело. */
 async function expandStep(page: Page, n: number): Promise<void> {
   const toggle = page.getByTestId(`setup-step-${n}-toggle`);
+  const body = page.getByTestId(`setup-step-${n}-body`);
   await expect(toggle).toBeVisible({ timeout: T.action });
-  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-  await expect(page.getByTestId(`setup-step-${n}-body`)).toBeVisible({ timeout: T.action });
+  await expect
+    .poll(
+      async () => {
+        if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
+          await toggle.click();
+        }
+        return await body.isVisible();
+      },
+      { message: `раскрытие шага ${n}`, timeout: T.action, intervals: [250, 500, 1000] }
+    )
+    .toBe(true);
 }
 
 /** Число изменений черновика по снимку слоя. */
