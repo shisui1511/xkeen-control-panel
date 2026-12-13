@@ -247,8 +247,6 @@ func (g *rtmhGate) failures(t *testing.T) {
 		t.Fatalf("failures_recovery: положительный путь требует доказанного контракта, которого нет")
 	}
 	g.rejectAnonymous(t)
-	beforeHits := g.targetHits.Load()
-	beforeA := rtmhHostCount(g.logA, g.host)
 	if g.speedPort > 0 {
 		bind := speedXrayBindOf(g.speedPort)
 		if bind.Other > 0 || (g.prepared && bind.Loopback == 0) {
@@ -261,10 +259,15 @@ func (g *rtmhGate) failures(t *testing.T) {
 	if !rtlmUntil(10*time.Second, func() bool { return rtlmSel(t, g.e, g.group) == g.memberB }) {
 		t.Fatalf("внешний выбор не сохранился")
 	}
+	// Даём Xray сбросить буфер access-лога от закрытого keep-alive соединения прошлого подтеста.
+	time.Sleep(150 * time.Millisecond)
+	beforeHits := g.targetHits.Load()
+	beforeA := rtmhHostCount(g.logA, g.host)
+	beforeB := rtmhHostCount(g.logB, g.host)
 	if _, err := g.adapter.Open(context.Background(), g.ref); err == nil {
 		t.Fatalf("после смены узла замер открыл передачу")
 	}
-	if g.targetHits.Load() != beforeHits || rtmhHostCount(g.logA, g.host) != beforeA {
+	if g.targetHits.Load() != beforeHits || rtmhHostCount(g.logA, g.host) != beforeA || rtmhHostCount(g.logB, g.host) != beforeB {
 		t.Fatalf("смена узла или отказ замера передали измерительный трафик")
 	}
 	if !g.clientWorks(t) || !g.sameProc() {

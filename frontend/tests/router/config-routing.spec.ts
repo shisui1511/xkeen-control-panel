@@ -137,6 +137,8 @@ test(
       ['#/config/rules', 'rules-tab', 'groups-tab']
     ] as const) {
       await openConfig(page, hash);
+      await tabReady(page, tab);
+      await page.waitForLoadState('networkidle', { timeout: T.network }).catch(() => {});
       await page.reload({ timeout: T.page, waitUntil: 'domcontentloaded' });
       await expect(page.getByTestId('config-page')).toBeVisible({ timeout: T.page });
       await tabReady(page, tab);

@@ -1,7 +1,7 @@
 // router-area: update
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
@@ -153,15 +153,36 @@ function farWindow(): string {
 }
 
 /** Ждёт конца проверки обновлений: виден блок «Доступна версия», «последняя версия» или ошибка. */
-async function waitCheckDone(page: Page): Promise<void> {
+async function waitCheckDone(page: Page, lang: 'ru' | 'en' = 'ru'): Promise<void> {
   const done = page
     .locator('.update-available')
-    .or(page.getByText(text('ru', 'settings.update_up_to_date'), { exact: true }))
+    .or(page.getByText(text(lang, 'settings.update_up_to_date'), { exact: true }))
     .or(page.locator('.update-state.state-error'))
     .first();
   await expect(done).toBeVisible({ timeout: T.page });
   // после проверки панель обновляет общее состояние отдельным запросом
   await page.waitForLoadState('networkidle', { timeout: T.network }).catch(() => {});
+}
+
+async function githubUpdatesAvailable(page: Page): Promise<boolean> {
+  const stable = await page.request.get('/api/update/check?channel=stable');
+  if (stable.status() === 500) return false;
+  const beta = await page.request.get('/api/update/check?channel=beta');
+  return beta.status() !== 500;
+}
+
+async function clickChannelSegment(page: Page, segment: Locator, lang: 'ru' | 'en'): Promise<void> {
+  const saveResp = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && r.url().includes('/api/update/channel'),
+    { timeout: T.save }
+  );
+  const checkResp = page.waitForResponse(
+    (r) => r.request().method() === 'GET' && r.url().includes('/api/update/check'),
+    { timeout: T.page }
+  );
+  await segment.click();
+  await Promise.all([saveResp, checkResp]);
+  await waitCheckDone(page, lang);
 }
 
 // Коды, для которых панель рисует строку; остальные (none, failed_version, неизвестные) — нет
@@ -445,8 +466,13 @@ for (const lang of ['ru', 'en'] as const) {
     },
     async ({ page }) => {
       test.setTimeout(T.page * 3 + T.action * 4);
+      test.skip(
+        !(await githubUpdatesAvailable(page)),
+        'данные релизов GitHub временно недоступны со стенда'
+      );
       const guard = attachConsoleGuard(page);
       await openUpdates(page, lang);
+      await waitCheckDone(page, lang);
 
       const row = page.locator('[data-testid="update-channel-row"]');
       const main = row.getByRole('button', { name: text(lang, 'settings.channel_stable') });
@@ -457,7 +483,7 @@ for (const lang of ['ru', 'en'] as const) {
       // выбираем сегмент, отличный от сохранённого, чтобы путь сохранения точно выполнялся
       const target: Channel = (savedChannel ?? 'stable') === 'beta' ? 'stable' : 'beta';
       const segment = target === 'beta' ? preview : main;
-      await segment.click();
+      await clickChannelSegment(page, segment, lang);
 
       await expect
         .poll(async () => readChannel(page), {
@@ -469,10 +495,10 @@ for (const lang of ['ru', 'en'] as const) {
         text(lang, `settings.channel_${target}_desc`),
         { timeout: T.action }
       );
-      await waitCheckDone(page);
 
       await page.reload();
       await expect(row).toBeVisible({ timeout: T.page });
+      await waitCheckDone(page, lang);
       await expect(
         row.getByRole('button', { name: text(lang, `settings.channel_${target}`) })
       ).toHaveAttribute('aria-pressed', 'true', { timeout: T.action });

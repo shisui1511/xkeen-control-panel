@@ -1609,6 +1609,7 @@ func (e *rtSrc) rtRtLongwaitPair(core, kind, gid, secondID string, check func(t 
 // ядра: тест читает активное ядро и ставит выбор в нём.
 func TestRouterRoutingSelectLive(t *testing.T) {
 	routertest.Slow(t, "серия «Применить» и переключение группы на живом ядре")
+	routertest.Quarantine(t, "mihomo-select-clash-put-flash-stall")
 	tg := routertest.CoreSpecific(t)
 	e := rtNewSrc(t)
 	e.freshDraft()

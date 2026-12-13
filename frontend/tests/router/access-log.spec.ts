@@ -184,6 +184,26 @@ async function isXrayRunning(page: Page): Promise<boolean> {
   return running.includes('xray');
 }
 
+/** Если у секции «Лог» остался запрещённый путь (или LastAccess), возвращает разрешённый путь. */
+async function ensureAllowedAccessPath(page: Page): Promise<void> {
+  const sec = await logSection(page);
+  const st = await api(page, 'GET', '/api/xray/access-log');
+  expect(st.status, 'GET /api/xray/access-log').toBe(200);
+  const status = (st.data?.status ?? {}) as { will_write?: string };
+  const cur = String(sec.form.access ?? '');
+  const willWrite = String(status.will_write ?? '');
+  if (cur !== DENIED_PATH && (willWrite === '' || willWrite.startsWith('/opt/var/log/'))) return;
+  const res = await api(page, 'POST', '/api/configlayer/cores/save', {
+    revision: (await layerProbe(page)).revision,
+    kernel: 'xray',
+    section: 'log',
+    form: { ...sec.form, access: '/opt/var/log/xray/access.log' },
+    advanced: sec.advanced
+  });
+  expect(res.status, 'сброс пути секции «Лог» на разрешённый').toBe(200);
+  await applyAndWait(page);
+}
+
 /** Выключает access-лог настоящим маршрутом (исходная точка сценария). */
 async function accessOffViaApi(page: Page): Promise<void> {
   const res = await api(page, 'POST', '/api/configlayer/cores/access-log', { enabled: false });
@@ -317,6 +337,7 @@ test(
     await startPage(page);
     await resetDraft(page);
     await takeLog(page);
+    await ensureAllowedAccessPath(page);
     await accessOffViaApi(page);
     const running = await isXrayRunning(page);
 

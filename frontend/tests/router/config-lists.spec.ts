@@ -49,7 +49,7 @@ test(
   async ({ page }) => {
     const guard = attachConsoleGuard(page);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await openConfig(page, '#/config');
+    await openConfig(page, '#/config/nodes');
 
     await page.getByTestId('config-tab-lists').click();
     await expect(page).toHaveURL(/#\/config\/lists$/);

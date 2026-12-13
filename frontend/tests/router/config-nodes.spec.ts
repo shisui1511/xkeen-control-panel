@@ -344,6 +344,10 @@ test(
     await page.goto('/', { timeout: T.page, waitUntil: 'domcontentloaded' });
     await page.locator('.main-content').first().waitFor({ state: 'visible', timeout: T.page });
     const total = await sourcesCount(page);
+    const wiz = await api(page, 'GET', '/api/configlayer/wizard');
+    if (wiz.data?.auto_open === true) {
+      await api(page, 'POST', '/api/configlayer/wizard/close', {});
+    }
 
     await openConfig(page, '#/config');
     await expect(page.getByTestId('config-tab-nodes')).toHaveAttribute('aria-selected', 'true');

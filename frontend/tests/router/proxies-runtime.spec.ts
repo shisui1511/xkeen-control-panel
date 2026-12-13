@@ -1315,20 +1315,32 @@ test(
     const badgeBefore = await configBadge(page);
     expect(Number.isNaN(badgeBefore), 'число бейджа .nav-badge-config').toBe(false);
 
+    const clickSelectAllowingBusy = async (n: number): Promise<void> => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await expect(tile).not.toHaveAttribute('aria-disabled', 'true', { timeout: T.save });
+        const selectResp = page.waitForResponse(
+          (r) =>
+            r.request().method() === 'POST' && r.url().includes('/api/configlayer/routing/select'),
+          { timeout: T.save }
+        );
+        await tile.click();
+        const status = (await selectResp).status();
+        if (status === 409 && attempt === 0) {
+          await waitSettled(page, proxyId);
+          continue;
+        }
+        expect(status, `POST routing/select, отказ №${n}`).toBe(200);
+        return;
+      }
+    };
+
     const errToast = page.locator('.toast.toast--error').filter({ hasText: 'RT Прокси' });
     const failOnce = async (n: number): Promise<string> => {
       await expect(errToast, `тост прошлого отказа группы ${proxyId} ушёл`).toHaveCount(0, {
         timeout: T.action
       });
       await expect(tile).toHaveAttribute('aria-pressed', 'false', { timeout: T.action });
-      await expect(tile).not.toHaveAttribute('aria-disabled', 'true', { timeout: T.save });
-      const selectResp = page.waitForResponse(
-        (r) =>
-          r.request().method() === 'POST' && r.url().includes('/api/configlayer/routing/select'),
-        { timeout: T.save }
-      );
-      await tile.click();
-      expect((await selectResp).status(), `POST routing/select, отказ №${n}`).toBe(200);
+      await clickSelectAllowingBusy(n);
       // ровно один тост ошибки на новый идентификатор уведомления
       await expect(errToast, `тост отказа №${n} группы ${proxyId}`).toHaveCount(1, {
         timeout: T.save

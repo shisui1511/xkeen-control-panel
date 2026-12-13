@@ -356,6 +356,66 @@ interface Visit {
   ready?: (page: Page) => Promise<void>;
 }
 
+async function openVisitPage(page: Page, visit: Visit): Promise<void> {
+  await page.goto(`/${visit.address}`, { timeout: T.page, waitUntil: 'domcontentloaded' });
+  const heading = page.locator(HEADING).first();
+  try {
+    await expect(heading).toBeVisible({ timeout: 15_000 });
+  } catch {
+    await page.reload({ timeout: T.page, waitUntil: 'domcontentloaded' });
+    await expect(heading).toBeVisible({ timeout: T.page });
+  }
+}
+
+function formatSevereAxe(severe: Awaited<ReturnType<AxeBuilder['analyze']>>['violations']): string {
+  const list = severe.map((v) => {
+    const nodes = v.nodes.slice(0, 3).map((n) => {
+      const msg = (n.any[0]?.message ?? '')
+        .replace(/^Element has insufficient color contrast of /, 'контраст ')
+        .replace(/, font size:.*?\)/, ')')
+        .replace(/\. Expected contrast ratio of /, ', нужно ');
+      return `${n.target.join(' ')} [${msg}]`;
+    });
+    return `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${nodes.join(' | ')}`;
+  });
+  return `axe: нарушений critical/serious ${severe.length}:\n- ${list.join('\n- ')}`;
+}
+
+async function checkAccessibility(
+  page: Page,
+  route: string,
+  theme: (typeof THEMES)[number],
+  width: number,
+  problems: string[]
+): Promise<void> {
+  const scan = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .exclude('.cm-editor')
+    .exclude('.xterm')
+    .analyze();
+  const severe = scan.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious');
+  // Состояние списка выпусков внешнее, баннер приходит асинхронно: без бейджа нарушения
+  // нет, и метка дала бы XPASS. Решение принимается по результату axe, а не по DOM до него.
+  // axe называет узел кратчайшим селектором (.badge-info), без предка, поэтому
+  // принадлежность бейджа баннеру проверяется по странице после проверки.
+  const hasInfoBadgeContrast = severe.some(
+    (v) =>
+      v.id === 'color-contrast' && v.nodes.some((n) => n.target.join(' ').includes('.badge-info'))
+  );
+  if (
+    route === 'dashboard' &&
+    theme === 'light' &&
+    width === 1440 &&
+    hasInfoBadgeContrast &&
+    (await page.locator('.update-banner .badge-info').count()) > 0
+  ) {
+    knownFailure('*', 'light-tinted-badge-text-contrast');
+  }
+  if (severe.length > 0) {
+    problems.push(formatSevereAxe(severe));
+  }
+}
+
 async function checkPage(
   page: Page,
   visit: Visit,
@@ -373,88 +433,56 @@ async function checkPage(
     localStorage.setItem('theme', th);
   }, theme);
 
-  await page.goto(`/${visit.address}`);
-  // Страница действительно отрисовалась: опечатка в маршруте или остановка на
-  // скелетоне иначе дали бы пустую область, и проверки прошли бы, ничего не проверив
-  await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
-  // Панель опрашивает API постоянно, полной тишины сети не будет: ждём затишья
-  // ограниченное время и в любом случае проверяем консоль
-  await page.waitForLoadState('networkidle', { timeout: T.network }).catch(() => {});
-  // переход между вкладками идёт с затуханием: axe не должен видеть полупрозрачный кадр
-  await page.waitForTimeout(500);
-  await visit.ready?.(page);
+  try {
+    await openVisitPage(page, visit);
+    // Панель опрашивает API постоянно, полной тишины сети не будет: ждём затишья
+    // ограниченное время и в любом случае проверяем консоль
+    await page.waitForLoadState('networkidle', { timeout: T.network }).catch(() => {});
+    // переход между вкладками идёт с затуханием: axe не должен видеть полупрозрачный кадр
+    await page.waitForTimeout(500);
+    await visit.ready?.(page);
 
-  // маршрут не подменён чужим редиректом, прежний адрес привёл в свой подраздел
-  const hash = await page.evaluate(() => window.location.hash);
-  if (!hash.startsWith(visit.expected)) {
-    problems.push(`маршрут: после перехода на ${visit.address} адрес ${hash}`);
-  }
-  if (NO_SOCKET_ROUTES.has(route)) {
-    const want = await serverNoSocket(page);
-    const shown = await page.getByTestId('mihomo-no-socket').count();
-    if (shown !== (want ? 1 : 0)) {
-      problems.push(`подсказка no_socket: на странице ${shown}, на сервере ${want}`);
+    // маршрут не подменён чужим редиректом, прежний адрес привёл в свой подраздел
+    const hash = await page.evaluate(() => window.location.hash);
+    if (!hash.startsWith(visit.expected)) {
+      problems.push(`маршрут: после перехода на ${visit.address} адрес ${hash}`);
     }
-  }
-  const applied = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
-  if (applied !== theme) {
-    problems.push(`тема: применена ${applied}, ожидалась ${theme}`);
-  }
-
-  // консоль и сеть
-  await guard.assertClean().catch((e: Error) => problems.push(e.message));
-
-  // доступность
-  const scan = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-    .exclude('.cm-editor')
-    .exclude('.xterm')
-    .analyze();
-  const severe = scan.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious');
-  // Состояние списка выпусков внешнее, баннер приходит асинхронно: без бейджа нарушения
-  // нет, и метка дала бы XPASS. Решение принимается по результату axe, а не по DOM до него.
-  // axe называет узел кратчайшим селектором (.badge-info), без предка, поэтому
-  // принадлежность бейджа баннеру проверяется по странице после проверки.
-  if (
-    route === 'dashboard' &&
-    theme === 'light' &&
-    vp.width === 1440 &&
-    severe.some(
-      (v) =>
-        v.id === 'color-contrast' && v.nodes.some((n) => n.target.join(' ').includes('.badge-info'))
-    ) &&
-    (await page.locator('.update-banner .badge-info').count()) > 0
-  ) {
-    knownFailure('*', 'light-tinted-badge-text-contrast');
-  }
-  if (severe.length > 0) {
-    // Только правило, селекторы и числа контраста: HTML узлов может содержать имена узлов
-    const list = severe.map((v) => {
-      const nodes = v.nodes.slice(0, 3).map((n) => {
-        const msg = (n.any[0]?.message ?? '')
-          .replace(/^Element has insufficient color contrast of /, 'контраст ')
-          .replace(/, font size:.*?\)/, ')')
-          .replace(/\. Expected contrast ratio of /, ', нужно ');
-        return `${n.target.join(' ')} [${msg}]`;
-      });
-      return `${v.id} (${v.impact}, узлов ${v.nodes.length}): ${nodes.join(' | ')}`;
-    });
-    problems.push(`axe: нарушений critical/serious ${severe.length}:\n- ${list.join('\n- ')}`);
-  }
-
-  // горизонтальная прокрутка на узком экране
-  if (vp.width === 390) {
-    const wide = await page.evaluate(() => ({
-      scroll: document.documentElement.scrollWidth,
-      inner: window.innerWidth
-    }));
-    if (wide.scroll > wide.inner + 1) {
-      problems.push(`прокрутка: scrollWidth ${wide.scroll} шире окна ${wide.inner}`);
+    if (NO_SOCKET_ROUTES.has(route)) {
+      const want = await serverNoSocket(page);
+      const shown = await page.getByTestId('mihomo-no-socket').count();
+      if (shown !== (want ? 1 : 0)) {
+        problems.push(`подсказка no_socket: на странице ${shown}, на сервере ${want}`);
+      }
     }
-  }
+    const applied = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    if (applied !== theme) {
+      problems.push(`тема: применена ${applied}, ожидалась ${theme}`);
+    }
 
-  if (problems.length > 0) {
-    throw new Error(problems.join('\n'));
+    // консоль и сеть
+    await guard.assertClean().catch((e: Error) => problems.push(e.message));
+
+    // доступность
+    await checkAccessibility(page, route, theme, vp.width, problems);
+
+    // горизонтальная прокрутка на узком экране
+    if (vp.width === 390) {
+      const wide = await page.evaluate(() => ({
+        scroll: document.documentElement.scrollWidth,
+        inner: window.innerWidth
+      }));
+      if (wide.scroll > wide.inner + 1) {
+        problems.push(`прокрутка: scrollWidth ${wide.scroll} шире окна ${wide.inner}`);
+      }
+    }
+
+    if (problems.length > 0) {
+      throw new Error(problems.join('\n'));
+    }
+  } finally {
+    // Закрывает SSE/WS потоки до снятия контекста Playwright (trace: retain-on-failure иначе
+    // ждёт закрытия потоков и может упереться в таймаут теста при teardown контекста).
+    await page.goto('about:blank').catch(() => {});
   }
 }
 

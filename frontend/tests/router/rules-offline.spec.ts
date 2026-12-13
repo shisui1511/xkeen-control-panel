@@ -17,6 +17,12 @@ import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG } from './lib/known';
 
 const PROVIDER_CARD = '[data-testid^="provider-card-"]';
 
+// Закрывает SSE/WS потоки до снятия контекста Playwright (иначе trace: retain-on-failure
+// может упереться в таймаут теста при teardown контекста).
+test.afterEach(async ({ page }) => {
+  await page.goto('about:blank').catch(() => {});
+});
+
 /** Страница «Правила» открыта и загружена: скелетона состояния ядра и списка провайдеров нет. */
 async function openRules(page: Page, hash = '#/rules'): Promise<void> {
   await page.goto(`/${hash}`, { timeout: T.page, waitUntil: 'domcontentloaded' });

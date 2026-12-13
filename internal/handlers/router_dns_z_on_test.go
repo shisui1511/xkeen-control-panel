@@ -525,6 +525,9 @@ func TestRouterDNSGuardKernelChanged(t *testing.T) {
 		c.rtDNSEnsureOff()
 	})
 	e.rtDNSGuardQuiet()
+	// Отключаем сторонние браузерные сессии на время проверки однократного toast_pending,
+	// чтобы неперезагруженная вкладка со старым клиентом не вызвала outcome-seen раньше теста.
+	_ = e.call(http.MethodPost, "/api/auth/sessions/terminate-others", nil)
 
 	rtDNSXKeen(t, "-"+other)
 	v := e.rtDNSWaitState("off", rtDNSGuardChangedWait)
