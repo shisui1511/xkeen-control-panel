@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 )
 
@@ -93,6 +94,7 @@ func rtSecretsOf(t *testing.T, names ...string) []string {
 // Подписка с разными ответами ядер и «Мои узлы»: счётчики по ядрам, объединённый
 // список с in_set и вердиктами, статус, снимок; в ответе нет секретов.
 func TestRouterViewTracer(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtViewEnv(t, "xray", kernelXray)
 	const id = "a1b2c3d4"
 	names := []string{"vless_ws", "trojan_grpc"}
@@ -185,6 +187,7 @@ func TestRouterViewTracer(t *testing.T) {
 // Подписки идут по дате добавления (новые сверху), «Мои узлы» — последними;
 // пустое состояние — пустой список.
 func TestRouterViewOrderAndEmpty(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtViewEnv(t, "")
 	if v := rtView(t, e); v.Sources == nil || len(v.Sources) != 0 {
 		t.Fatalf("пустой слой: %+v", v.Sources)
@@ -208,6 +211,7 @@ func TestRouterViewOrderAndEmpty(t *testing.T) {
 
 // Ядро просмотра по умолчанию: активное, иначе первое установленное.
 func TestRouterViewDefaultKernel(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	cases := []struct {
 		active    string
 		installed configlayer.InstalledKernels
@@ -230,6 +234,7 @@ func TestRouterViewDefaultKernel(t *testing.T) {
 
 // Правка настроек подписки идёт в черновик с ревизией и проверкой значений.
 func TestRouterManageUpdate(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtViewEnv(t, "xray", kernelXray)
 	const id = "a1b2c3d4"
 	rtAddSub(t, e, rtSubAt(t, id, "Провайдер", rtViewSubURL, e.clock.Now()), id, false,
@@ -374,6 +379,7 @@ func TestRouterManageUpdate(t *testing.T) {
 
 // «Мои узлы» меняют только включение; ссылка и прочие настройки отклоняются.
 func TestRouterManageUpdateMySource(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtViewEnv(t, "")
 	e.addLinks(t, rtLink(t, "vless_ws"))
 	off, u := false, "https://x.example/s"
@@ -394,6 +400,7 @@ func TestRouterManageUpdateMySource(t *testing.T) {
 // Удаление убирает секцию из черновика и живые данные подписки, которой нет в
 // применённом состоянии; раскрытие URL — только по Reveal и без записи в журнал.
 func TestRouterManageDeleteAndReveal(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtViewEnv(t, "")
 	const id = "a1b2c3d4"
 	rtAddSub(t, e, rtSubAt(t, id, "Провайдер", rtViewSubURL, e.clock.Now()), id, false,
@@ -446,6 +453,7 @@ func TestRouterManageDeleteAndReveal(t *testing.T) {
 // Дубли «Моих узлов» с подпиской и состояние ядра: остановленное, ожидающий
 // снимок, разница, повтор после сети.
 func TestRouterViewDupAndKernelState(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtViewEnv(t, "xray", kernelXray)
 	const id = "a1b2c3d4"
 	rtAddSub(t, e, rtSubAt(t, id, "Провайдер", rtViewSubURL, e.clock.Now()), id, false,
@@ -493,6 +501,7 @@ func TestRouterViewDupAndKernelState(t *testing.T) {
 // Диагностика по ядру: записанный при запросе файл отдаётся замаскированным;
 // без запроса — empty; чужое ядро и неизвестный источник — ошибки.
 func TestRouterDiagnosticsView(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtViewEnv(t, "")
 	const id = "a1b2c3d4"
 	rtAddSub(t, e, rtSubAt(t, id, "Провайдер", rtViewSubURL, e.clock.Now()), id, false,
@@ -545,6 +554,7 @@ func TestRouterDiagnosticsView(t *testing.T) {
 // обновление — повтора нет; правка интервала в черновике срок не меняет до «Применить»;
 // подписка только в черновике повтора не обещает до «Применить».
 func TestRouterViewNetworkRetryFollowsScheduler(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtViewEnv(t, "xray", kernelXray)
 	const id, draftOnly = "a1b2c3d4", "b1b2c3d4"
 	netFail := func(l configlayer.Sections, sid string) error {
@@ -624,6 +634,7 @@ func TestRouterViewNetworkRetryFollowsScheduler(t *testing.T) {
 // Пропуски в карточке не складываются по ядрам: ответы под оба ядра несут одни и те
 // же неразбираемые прокси, число совпадает с пропусками каждого ядра.
 func TestRouterViewSkippedNotSummedAcrossKernels(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtViewEnv(t, "xray", kernelXray, kernelMihomo)
 	const id = "a1b2c3d4"
 	xr, mh := rtPut(t, e, "vless_ws"), rtPut(t, e, "vless_ws")

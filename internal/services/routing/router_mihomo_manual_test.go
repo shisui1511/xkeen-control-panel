@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Ручные группы Mihomo по правилу D-36 (146-31, закрытие CR-01): группа без
@@ -30,6 +32,7 @@ const rtmXrayOnlyLink = "vless://11111111-1111-4111-8111-111111111111@127.0.0.1:
 // профиле нет, правило ведёт в REJECT, у группы предупреждение ядра, трафик цели на
 // loopback через отдельный процесс Mihomo не проходит.
 func TestRouterMihomoManualFailClosed(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	_, targetURL := rtmtTarget(t)
 	core := rtNewMihomoCore(t)
 	e := rtNewEnv(t, rtWithMihomoCore(core))
@@ -135,6 +138,7 @@ func TestRouterMihomoManualFailClosed(t *testing.T) {
 // настоящий процесс Mihomo без сверки выбирает узел, и запрос по правилу группы
 // доходит до узла-процесса.
 func TestRouterMihomoManualDefaultNode(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	nodePort, accessLog := rtStartNode(t)
 	core := rtNewMihomoCore(t)
 	e := rtNewEnv(t, rtWithMihomoCore(core))

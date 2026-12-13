@@ -203,6 +203,7 @@ const SPEC_DIR = 'frontend/tests/router';
 
 // Только безопасные имена путей: значения уходят в eval и в командную строку.
 const SAFE_PATH = /^[A-Za-z0-9_.][A-Za-z0-9_./-]*$/;
+const isSafePath = (file) => typeof file === 'string' && SAFE_PATH.test(file) && !file.split('/').includes('..');
 const SAFE_ROUTE = /^[a-z][a-z0-9_-]*$/;
 const SEQ_ENTRY = /^[A-Za-z0-9_./-]+:TestRouter[A-Za-z0-9_]+$/;
 
@@ -356,6 +357,7 @@ function gitShow(ref, file) {
 
 /** Текст файла на стороне head: в ref, если задан --head, иначе в рабочем дереве. */
 function headText(file) {
+  if (!isSafePath(file)) return null;
   if (ctx.to) return gitShow(ctx.to, file);
   const abs = path.join(ROOT, file);
   return existsSync(abs) ? readFileSync(abs, 'utf8') : null;
@@ -672,7 +674,7 @@ function areaMarksAt(ref) {
     });
   } catch (e) {
     if (e.status === 1) return marks; // совпадений нет
-    throw new Error(`метки router-area ревизии ${ref} не прочитаны (${firstLine(e)})`);
+    throw new Error(`метки router-area ревизии ${ref} не прочитаны (${firstLine(e)})`, { cause: e });
   }
   const seen = new Map();
   for (const line of text.split('\n')) {
@@ -717,6 +719,203 @@ function routerPackages() {
   return [...found].sort();
 }
 
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
+/** Разбор исторической areas.json (только объект областей); null при ошибке или отсутствии. */
+function parseHistoricalAreas(text) {
+  if (!text) return null;
+  try {
+    const raw = JSON.parse(text);
+    const map = raw?.areas || raw;
+    return map && typeof map === 'object' ? map : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Историческая карта областей в ревизии ref с кэшированием по ref (D-17b). */
+function loadAreasAt(ref, cache) {
+  if (!ref) return null;
+  if (cache.has(ref)) return cache.get(ref);
+  const parsed = parseHistoricalAreas(gitShow(ref, AREAS_FILE));
+  cache.set(ref, parsed);
+  return parsed;
+}
+
+/** Последний SHA коммита, затрагивавшего file (для удалённых файлов, D-17b); null при сбое. */
+function lastCommitOf(file) {
+  if (!isSafePath(file)) return null;
+  try {
+    const sha = git(['log', '-n', '1', '--format=%H', '--', file]).trim();
+    return FULL_SHA.test(sha) ? sha : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Области из исторической карты, чьи paths совпадают с file и которые есть в текущей areaMap. */
+function matchHistoricalAreas(histMap, file, areaMap) {
+  if (!histMap) return [];
+  const hits = [];
+  for (const [name, area] of Object.entries(histMap)) {
+    if (!Object.hasOwn(areaMap, name)) continue;
+    if (Array.isArray(area?.paths) && area.paths.some((g) => matchGlob(g, file))) {
+      hits.push(name);
+    }
+  }
+  return hits;
+}
+
+/**
+ * Исторические области для удалённого Go-файла при ретроспективном --head (D-17b).
+ * Каскад: ctx.to → ctx.from → `${lastCommitOf(file)}^` (3-й шаг нужен для PR до появления areas.json).
+ */
+function historicalAreasOf(file, refCtx, areaMap, cache) {
+  const tryRef = (ref) => {
+    const hits = matchHistoricalAreas(loadAreasAt(ref, cache), file, areaMap);
+    return hits.length > 0 ? { ref, hits } : null;
+  };
+  for (const ref of [refCtx.to, refCtx.from]) {
+    const found = tryRef(ref);
+    if (found) return found;
+  }
+  const lastSha = lastCommitOf(file);
+  return lastSha ? tryRef(`${lastSha}^`) : null;
+}
+
+/**
+ * Поиск именованного Go-теста из карты областей (D-17b).
+ * При --head отсутствующий в ревизии тест пропускается с причиной; в живом гейте (to === null)
+ * сохраняется строгий escalate.
+ */
+function resolveGoNamedTest(label, rawName, goRows, refCtx, replaced, reasons, escalate) {
+  const name = rawName.startsWith('go:') ? rawName.slice(3) : rawName;
+  const hit = goRows.filter((r) => r.test === name);
+  if (hit.length > 0) return hit;
+  if (refCtx.to !== null) {
+    const suffix = replaced.has(name) ? ` (${replaced.get(name)} изменён в диффе)` : '';
+    reasons.push(`${label}: go:${name} отсутствует в ревизии head${suffix} — пропущен`);
+    return [];
+  }
+  escalate(`${label}: тест go:${name} не найден`);
+  return [];
+}
+
+/** Консервативное добавление спека, чьи маршруты не удалось определить. */
+function collectUnknownRouteSpec(spec, specAbs, touchedAbs, graph, out) {
+  out.picked.push(spec);
+  const hit = touchedAbs.filter((a) => graph.specSources(specAbs).has(a));
+  out.logs.push(
+    hit.length > 0
+      ? `${spec}: маршруты не определены, ссылается напрямую на ${hit.map((a) => path.relative(ROOT, a)).join(', ')}`
+      : `${spec}: маршруты не определены (нет #/…, литералов маршрутов и e2e-pages) — включается консервативно`
+  );
+}
+
+/** Прямые ссылки спеков на не-special модули (вне стилей/каркаса/локалей) при веере маршрутов (D-17a). */
+function addFanoutDirectSpecs(specsAll, directSrcAbs, graph, res, reasons) {
+  if (directSrcAbs.length === 0) return;
+  for (const spec of specsAll) {
+    if (res.specsForced.has(spec)) continue;
+    const sources = graph.specSources(path.join(ROOT, 'frontend', spec));
+    const hit = directSrcAbs.filter((a) => sources.has(a));
+    if (hit.length === 0) continue;
+    res.specsDirect.add(spec);
+    reasons.push(`${spec}: ссылается напрямую на ${hit.map((a) => path.relative(ROOT, a)).join(', ')} (при веере маршрутов)`);
+  }
+}
+
+/** Свёртка косвенного фронтенд-веера (> hubPercent) к контракту оболочки (D-17a). */
+function applyRouteFanout(opts, whyText) {
+  const { specsAll, directSrcAbs, graph, res, reasons, addForced, addShellCanary, isReadSpec, isPwAll } = opts;
+  addForced(PAGES_SPEC, 'обход всех маршрутов без сужения (косвенный веер маршрутов)');
+  addShellCanary(SHELL_READ_CANARY, isReadSpec, 'читающая канарейка оболочки', 'косвенный веер маршрутов');
+  addShellCanary(
+    SHELL_APPLY_CANARY,
+    (t) => /\bconfirmApply\(/.test(t),
+    'канарейка каркаса «правка → Применить»',
+    'косвенный веер маршрутов'
+  );
+  if (isPwAll()) {
+    specsAll.forEach((s) => res.specsDirect.add(s));
+    return;
+  }
+  addFanoutDirectSpecs(specsAll, directSrcAbs, graph, res, reasons);
+  reasons.push(
+    `косвенный веер маршрутов: ${whyText} — pages без сужения, канарейки оболочки и прямые ссылки спеков (D-17a)`
+  );
+}
+
+/** Сопоставление одного спека с затронутыми маршрутами (обычный режим без веера). */
+function matchSpecByRoutes(spec, opts, out) {
+  const { affected, touchedAbs, graph, star } = opts;
+  if (star.has(spec)) {
+    out.picked.push(spec);
+    out.logs.push(`${spec}: обходит все страницы — сужается до затронутых`);
+    return;
+  }
+  const specAbs = path.join(ROOT, 'frontend', spec);
+  const text = readFileSync(specAbs, 'utf8');
+  const routes = graph.mod.specRoutes(text, graph.routes);
+  if (routes === null) {
+    collectUnknownRouteSpec(spec, specAbs, touchedAbs, graph, out);
+    return;
+  }
+  const hitRoutes = [...routes].filter((r) => affected.has(r)).sort();
+  if (hitRoutes.length > 0) {
+    out.picked.push(spec);
+    out.logs.push(`${spec}: открывает затронутые страницы (${hitRoutes.join(', ')})`);
+  } else if (affected.has('dashboard') && graph.mod.rootEntryIgnored(text, routes)) {
+    // сужение принято (D-32): вход через корень не считается маршрутом dashboard, если у спека
+    // есть другие маршруты (в том числе случайный литерал); страховка — pages и канарейка
+    out.logs.push(`${spec}: вход через корень не считается маршрутом dashboard (у спека есть другие маршруты) — не выбран`);
+  }
+}
+
+/** Сбор спеков по маршрутам без мутации res (для оценки веера до применения). */
+function collectRouteMatches(opts) {
+  const out = { picked: [], logs: [] };
+  for (const spec of opts.specsAll) {
+    if (!opts.res.specsForced.has(spec)) matchSpecByRoutes(spec, opts, out);
+  }
+  return out;
+}
+
+/** Сужение обхода `// e2e-pages: *` до затронутых верхних маршрутов, если нет forced-обхода. */
+function narrowWalkRoutes(affected, graph, star, res, reasons) {
+  const all = new Set([...res.specsDirect, ...res.specsOther]);
+  const walkSelected = [...all].some((s) => star.has(s));
+  const walkForced = [...res.specsForced].some((s) => star.has(s));
+  if (!walkSelected || walkForced) return;
+  // Обход pages называет страницы (`page:config`), не вкладки: вкладка сужает до страницы
+  const tops = new Set([...affected].map((r) => graph.mod.topRoute(r)));
+  const routes = [...tops].filter((r) => SAFE_ROUTE.test(r)).sort();
+  if (routes.length !== tops.size) {
+    reasons.push('маршрут с небезопасным именем — обход идёт целиком');
+  } else {
+    res.grepRoutes = routes;
+  }
+}
+
+/** Помаршрутный выбор спеков Playwright: свёртка веера > hubPercent (D-17a) или точечный отбор. */
+function applyAffectedRoutes(opts) {
+  const { affected, graph, specsAll, star, res, reasons } = opts;
+  const affectedTops = new Set([...affected].map((r) => graph.mod.topRoute(r)));
+  const topRoutesTotal = new Set([...graph.routes].map((r) => graph.mod.topRoute(r))).size;
+  if (topRoutesTotal > 0 && affectedTops.size * 100 > topRoutesTotal * hubPercent) {
+    applyRouteFanout(opts, `затронуто ${affectedTops.size} из ${topRoutesTotal} верхних маршрутов (> ${hubPercent}%)`);
+    return;
+  }
+  const matches = collectRouteMatches(opts);
+  if (specsAll.length > 0 && matches.picked.length * 100 > specsAll.length * hubPercent) {
+    applyRouteFanout(opts, `по маршрутам выбрано ${matches.picked.length} из ${specsAll.length} спеков (> ${hubPercent}%)`);
+    return;
+  }
+  for (const s of matches.picked) res.specsDirect.add(s);
+  reasons.push(...matches.logs);
+  narrowWalkRoutes(affected, graph, star, res, reasons);
+}
+
 /** Ближайший каталог с .go-файлами для изменённого файла (в том числе удалённого). */
 function goDirOf(file) {
   let dir = path.posix.dirname(file);
@@ -742,15 +941,16 @@ function goDirOf(file) {
  */
 
 // Вызовы, допустимые в инициализаторе переменной пакета без отката на пакет целиком. Пополнять
-// только функциями стандартной библиотеки без побочных эффектов, кроме возврата значения или
-// паники: инициализатор с иным вызовом может менять общее состояние до запуска тестов.
+// только чистыми функциями без побочных эффектов, кроме возврата значения или паники:
+// инициализатор с иным вызовом может менять общее состояние до запуска тестов.
 const PURE_INIT_CALLS = [
   /^regexp\.MustCompile(?:POSIX)?$/,
   /^errors\.New$/,
   /^fmt\.(?:Errorf|Sprintf)$/,
   /^strings\.[A-Za-z_]\w*$/,
   /^time\.Duration$/,
-  /^(?:len|make|new|append)$/
+  /^(?:len|make|new|append)$/,
+  /^routertest\.(?:Known|Quarantine)$/
 ];
 // Имена методов стандартных интерфейсов (D-33): добавленный метод с таким именем помечает тип
 // получателя изменённым, как правка существующего метода, — его вызывает не код тестов, а
@@ -1212,11 +1412,13 @@ function depsOf(pkgDir) {
   return out;
 }
 
+const NON_SELECTABLE_SPECS = new Set(['core-switch.spec.ts', 'zz-family-cleanup.spec.ts']);
+
 function listRouterSpecs() {
   const dir = path.join(ROOT, SPEC_DIR);
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
-    .filter((f) => /^[\w.-]+\.spec\.ts$/.test(f) && f !== 'core-switch.spec.ts')
+    .filter((f) => /^[\w.-]+\.spec\.ts$/.test(f) && !NON_SELECTABLE_SPECS.has(f))
     .sort()
     .map((f) => `tests/router/${f}`);
 }
@@ -1475,7 +1677,7 @@ function localeKeyChanges(file) {
       if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new Error('не объект');
       return flattenLocale(v);
     } catch (e) {
-      throw new Error(`${side}: JSON не разобран (${String(e.message ?? e).split('\n', 1)[0]})`);
+      throw new Error(`${side}: JSON не разобран (${String(e.message ?? e).split('\n', 1)[0]})`, { cause: e });
     }
   };
   const a = parse(gitShow(ctx.from, file), 'база');
@@ -1628,7 +1830,7 @@ function buildFacts(changed) {
   let rows = testFacts(ROOT);
   const isGoTest = (f) => /^(internal|cmd)\/.*_test\.go$/.test(f) && !f.startsWith('internal/routertest/');
   const isSpec = (f) => /^frontend\/tests\/router\/[\w.-]+\.spec\.ts$/.test(f);
-  const own = new Set(changed.filter((f) => SAFE_PATH.test(f) && (isGoTest(f) || isSpec(f))));
+  const own = new Set(changed.filter((f) => isSafePath(f) && (isGoTest(f) || isSpec(f))));
   // С --head изменённые тесты берутся из коммита слияния, а не из рабочей копии. Имена, которые
   // были только в рабочей копии, запоминаются: подобласть, назвавшая такой тест, при повторе
   // слитого PR не расширяет выбор до полного — в ревизии head этого теста ещё (или уже) нет
@@ -1711,7 +1913,7 @@ async function select(changed) {
   // признак shared. Строки «обязательный полный выбор: <основание>» читает повтор выбора (D-29).
   const required = [];
   for (const f of changed) {
-    if (SAFE_PATH.test(f) && SELECTOR_SELF.some((re) => re.test(f))) required.push(`механизм выбора (${f})`);
+    if (isSafePath(f) && SELECTOR_SELF.some((re) => re.test(f))) required.push(`механизм выбора (${f})`);
   }
   // Правка карты областей: две версии сравниваются по смыслу (D-21), выбор — ниже, в разделе
   // областей. Карты нельзя надёжно сравнить — остановка (D-24), если её не перекрывает
@@ -1840,8 +2042,7 @@ async function select(changed) {
     for (const r of facts) if (r.kind === 'pw' && r.area === name && specOfRow(r)) specs.add(specOfRow(r));
     for (const t of a.tests || []) {
       if (t.startsWith('go:')) {
-        const hit = goRows.filter((r) => r.test === t.slice(3));
-        if (hit.length === 0) escalate(`область ${name}: тест ${t} из поля tests не найден`);
+        const hit = resolveGoNamedTest(`область ${name}`, t, goRows, ctx, replacedTests, reasons, escalate);
         for (const r of hit) { addGo(r.pkg, r.test, direct, fullOk); go++; }
       } else {
         specs.add(t);
@@ -1865,16 +2066,7 @@ async function select(changed) {
     const specs = new Set();
     for (const t of areaMap[name].subareas[sub].tests) {
       if (t.startsWith('go:')) {
-        const hit = goRows.filter((r) => r.test === t.slice(3));
-        if (hit.length === 0 && replacedTests.has(t.slice(3))) {
-          // Повтор слитого PR (--head): файл теста изменён в диффе, его тесты выбраны по правке
-          // файла из ревизии head, а этого имени в head нет — запускать нечего
-          reasons.push(
-            `подобласть ${name}/${sub}: ${t} нет в ревизии head (${replacedTests.get(t.slice(3))} изменён в диффе) — пропущен`
-          );
-          continue;
-        }
-        if (hit.length === 0) escalate(`подобласть ${name}/${sub}: тест ${t} из поля tests не найден`);
+        const hit = resolveGoNamedTest(`подобласть ${name}/${sub}`, t, goRows, ctx, replacedTests, reasons, escalate);
         for (const r of hit) { addGo(r.pkg, r.test, true, true); go++; }
       } else {
         specs.add(t);
@@ -1892,8 +2084,7 @@ async function select(changed) {
   const addCanaries = (why) => {
     for (const [name, a] of Object.entries(areaMap)) {
       if (a.canary.go) {
-        const hit = goRows.filter((r) => r.test === a.canary.go);
-        if (hit.length === 0) escalate(`канарейка ${a.canary.go} области ${name} не найдена`);
+        const hit = resolveGoNamedTest(`канарейка области ${name}`, a.canary.go, goRows, ctx, replacedTests, reasons, escalate);
         for (const r of hit) if (!res.goSel.has(`${r.pkg}:${r.test}`)) addGo(r.pkg, r.test, false);
       }
       if (a.canary.spec && specSelectable(a.canary.spec)) {
@@ -1924,6 +2115,8 @@ async function select(changed) {
   const wholeAreas = new Set();
   // Затронутые подобласти: '<родитель>/<подобласть>'
   const subHits = new Set();
+  // Кэш исторической areas.json по ref для удалённых Go-файлов при --head (D-17b)
+  const histAreasCache = new Map();
   /**
    * Файл продукта в областях hit: подобласть, если её глоб находит файл, иначе область целиком
    * (файл родителя вне подобластей — до заполнения раздела, страж требует покрытия).
@@ -2038,26 +2231,11 @@ async function select(changed) {
     };
     const signed = (added, removed) => [...added.map((x) => `+${x}`), ...removed.map((x) => `−${x}`)].join(' ');
 
-    for (const m of d.paths) {
-      const names = [...new Set([...m.from, ...m.to])].sort();
-      const a = merged(names.map(wholeArea));
-      const what =
-        m.from.length > 0 && m.to.length > 0
-          ? `перенесён: ${m.from.join(', ')} → ${m.to.join(', ')}`
-          : m.to.length > 0
-            ? `добавлен: ${m.to.join(', ')}`
-            : `удалён: ${m.from.join(', ')}`;
-      reasons.push(`карта: шаблон ${m.pattern} ${what} — ${tally(a)}`);
-    }
-    for (const t of d.tests) {
-      const a = acc();
-      const fullOk = !sharedOf(t.area);
-      touch(t.area);
-      pickEntries(t.added, fullOk, true, `область ${t.area}`, a);
-      pickEntries(t.removed, fullOk, false, `область ${t.area}`, a);
-      reasons.push(`карта: область ${t.area}, tests ${signed(t.added, t.removed)} — ${tally(a)}`);
-    }
-    for (const s of d.subareas) {
+    const formatPathChange = (m) => {
+      if (m.from.length > 0 && m.to.length > 0) return `перенесён: ${m.from.join(', ')} → ${m.to.join(', ')}`;
+      return m.to.length > 0 ? `добавлен: ${m.to.join(', ')}` : `удалён: ${m.from.join(', ')}`;
+    };
+    const applySubareaDiff = (s) => {
       const a = acc();
       const key = `${s.area}/${s.sub}`;
       touch(s.area);
@@ -2083,65 +2261,86 @@ async function select(changed) {
         what = parts.join(', ');
       }
       reasons.push(`карта: подобласть ${key} ${what} — ${tally(a)}`);
-    }
+    };
+    const pickCanaryGo = (ch, a) => {
+      for (const name of [ch.to, ch.from]) {
+        if (!name) continue;
+        const hit = goRows.filter((r) => r.test === name);
+        if (hit.length === 0) {
+          // новая канарейка не найдена — расширение, как в addCanaries
+          if (name === ch.to) escalate(`канарейка ${name} области ${ch.area} не найдена`);
+          a.missing.push(`go:${name}`);
+          continue;
+        }
+        for (const r of hit) {
+          addGo(r.pkg, r.test, false);
+          a.go.add(`${r.pkg}:${r.test}`);
+        }
+      }
+    };
+    const pickCanarySpec = (ch, a) => {
+      for (const s of [ch.to, ch.from]) {
+        if (!s) continue;
+        if (!specSelectable(s)) {
+          a.missing.push(s.endsWith('/core-switch.spec.ts') ? `${s} — спек матрицы ядер, идёт в каждой ветви` : s);
+          continue;
+        }
+        res.specsForced.add(s);
+        if (!res.specsDirect.has(s)) res.specsOther.add(s);
+        a.specs.add(s);
+      }
+    };
     // Канарейки (D-22): добавленная — новая, замена — прежняя (если тест есть) и новая,
     // удалённая (null с reason) — прежняя, если тест есть. Удаление без reason карта head не
     // проходит validateAreas — до сюда не доходит (остановка). Канарейка — не прямое
     // затрагивание: ярус full ей не положен, область в RT_AREAS не отмечается.
-    for (const ch of d.canary) {
+    const applyCanaryDiff = (ch) => {
       const a = acc();
-      if (ch.kind === 'go') {
-        for (const name of [ch.to, ch.from]) {
-          if (!name) continue;
-          const hit = goRows.filter((r) => r.test === name);
-          if (hit.length === 0) {
-            // новая канарейка не найдена — расширение, как в addCanaries
-            if (name === ch.to) escalate(`канарейка ${name} области ${ch.area} не найдена`);
-            a.missing.push(`go:${name}`);
-            continue;
-          }
-          for (const r of hit) {
-            addGo(r.pkg, r.test, false);
-            a.go.add(`${r.pkg}:${r.test}`);
-          }
-        }
-      } else {
-        for (const s of [ch.to, ch.from]) {
-          if (!s) continue;
-          if (!specSelectable(s)) {
-            a.missing.push(s.endsWith('/core-switch.spec.ts') ? `${s} — спек матрицы ядер, идёт в каждой ветви` : s);
-            continue;
-          }
-          res.specsForced.add(s);
-          if (!res.specsDirect.has(s)) res.specsOther.add(s);
-          a.specs.add(s);
-        }
-      }
+      if (ch.kind === 'go') pickCanaryGo(ch, a);
+      else pickCanarySpec(ch, a);
       reasons.push(
         `карта: канарейка ${ch.kind === 'go' ? 'Go' : 'спек'} области ${ch.area}: ${ch.from ?? 'нет'} → ${ch.to ?? 'нет'} — ${tally(a)}`
       );
+    };
+    const applyCosmeticSummary = () => {
+      const substantive =
+        d.format.length + d.shared.length + d.paths.length + d.tests.length + d.subareas.length + d.canary.length +
+          d.added.length + d.removed.length >
+          0 || d.harness;
+      const tail = d.cosmetic.length > 0 ? `${d.cosmetic.slice(0, 8).join('; ')}${d.cosmetic.length > 8 ? '; …' : ''}` : '';
+      if (!substantive) {
+        reasons.push(`карта: изменены только названия или порядок — выбор не расширяется${tail ? ` (${tail})` : ''}`);
+      } else if (tail) {
+        reasons.push(`карта: без влияния на выбор — ${tail}`);
+      }
+    };
+
+    for (const m of d.paths) {
+      const names = [...new Set([...m.from, ...m.to])].sort();
+      const a = merged(names.map(wholeArea));
+      reasons.push(`карта: шаблон ${m.pattern} ${formatPathChange(m)} — ${tally(a)}`);
     }
-    for (const name of d.added) reasons.push(`карта: область ${name} добавлена — ${tally(wholeArea(name))}`);
-    for (const name of d.removed) reasons.push(`карта: область ${name} удалена — ${tally(wholeArea(name))}`);
+    for (const t of d.tests) {
+      const a = acc();
+      const fullOk = !sharedOf(t.area);
+      touch(t.area);
+      pickEntries(t.added, fullOk, true, `область ${t.area}`, a);
+      pickEntries(t.removed, fullOk, false, `область ${t.area}`, a);
+      reasons.push(`карта: область ${t.area}, tests ${signed(t.added, t.removed)} — ${tally(a)}`);
+    }
+    d.subareas.forEach(applySubareaDiff);
+    d.canary.forEach(applyCanaryDiff);
+    d.added.forEach((name) => reasons.push(`карта: область ${name} добавлена — ${tally(wholeArea(name))}`));
+    d.removed.forEach((name) => reasons.push(`карта: область ${name} удалена — ${tally(wholeArea(name))}`));
     if (d.harness) {
       res.harness = true;
       reasons.push('карта: изменён блок harness — обвязка стенда (RT_HARNESS=1)');
     }
-    const substantive =
-      d.format.length + d.shared.length + d.paths.length + d.tests.length + d.subareas.length + d.canary.length +
-        d.added.length + d.removed.length >
-        0 || d.harness;
-    if (!substantive) {
-      reasons.push(
-        `карта: изменены только названия или порядок — выбор не расширяется${d.cosmetic.length > 0 ? ` (${d.cosmetic.slice(0, 8).join('; ')}${d.cosmetic.length > 8 ? '; …' : ''})` : ''}`
-      );
-    } else if (d.cosmetic.length > 0) {
-      reasons.push(`карта: без влияния на выбор — ${d.cosmetic.slice(0, 8).join('; ')}${d.cosmetic.length > 8 ? '; …' : ''}`);
-    }
+    applyCosmeticSummary();
   };
 
   for (const file of changed) {
-    if (!SAFE_PATH.test(file)) {
+    if (!isSafePath(file)) {
       escalate(`небезопасное имя файла ${JSON.stringify(file)}`);
       continue;
     }
@@ -2217,6 +2416,9 @@ async function select(changed) {
     if (/^frontend\/tests\/router\/[\w.-]+\.spec\.ts$/.test(file)) {
       if (file.endsWith('/core-switch.spec.ts')) {
         reasons.push(`${file}: спек матрицы ядер, запускается в каждой ветви`);
+      } else if (file.endsWith('/zz-family-cleanup.spec.ts')) {
+        res.harness = true;
+        reasons.push(`${file}: служебный спек уборки семейств (pw-cleanup) — обвязка`);
       } else if (headText(file) !== null) {
         touchedSpecs.add(`tests/router/${path.posix.basename(file)}`);
         reasons.push(`${file}: изменён сам спек`);
@@ -2261,6 +2463,16 @@ async function select(changed) {
         // Найденная привязка (область или подобласть) — без отката на пакет и go list
         markProduct(file, hit, true);
         continue;
+      }
+      if (ctx.to !== null && !rtGo && !existsSync(path.join(ROOT, file))) {
+        const hist = historicalAreasOf(file, ctx, areaMap, histAreasCache);
+        if (hist && hist.hits.length > 0) {
+          reasons.push(
+            `${file}: историческая область из areas.json (${hist.ref}) для удалённого файла — ${hist.hits.join(', ')}`
+          );
+          markProduct(file, hist.hits, true);
+          continue;
+        }
       }
       if (rtGo) {
         // Разбор по объявлениям — после разделов областей и изменённых тестов (D-32)
@@ -2739,48 +2951,23 @@ async function select(changed) {
     if (pwAll) {
       specsAll.forEach((s) => res.specsDirect.add(s));
     } else if (affected.size > 0) {
-      for (const spec of specsAll) {
-        if (res.specsForced.has(spec)) continue;
-        if (star.has(spec)) {
-          res.specsDirect.add(spec);
-          reasons.push(`${spec}: обходит все страницы — сужается до затронутых`);
-          continue;
-        }
-        const specAbs = path.join(ROOT, 'frontend', spec);
-        const text = readFileSync(specAbs, 'utf8');
-        const routes = graph.mod.specRoutes(text, graph.routes);
-        if (routes === null) {
-          // Маршрут не известен: прямые ссылки спека на изменённые файлы называются, иначе
-          // включение консервативное
-          res.specsDirect.add(spec);
-          const hit = touchedAbs.filter((a) => graph.specSources(specAbs).has(a));
-          reasons.push(
-            hit.length > 0
-              ? `${spec}: маршруты не определены, ссылается напрямую на ${hit.map((a) => path.relative(ROOT, a)).join(', ')}`
-              : `${spec}: маршруты не определены (нет #/…, литералов маршрутов и e2e-pages) — включается консервативно`
-          );
-        } else if ([...routes].some((r) => affected.has(r))) {
-          res.specsDirect.add(spec);
-          reasons.push(`${spec}: открывает затронутые страницы (${[...routes].filter((r) => affected.has(r)).sort().join(', ')})`);
-        } else if (affected.has('dashboard') && graph.mod.rootEntryIgnored(text, routes)) {
-          // сужение принято (D-32): вход через корень не считается маршрутом dashboard, если у спека
-          // есть другие маршруты (в том числе случайный литерал); страховка — pages и канарейка
-          reasons.push(`${spec}: вход через корень не считается маршрутом dashboard (у спека есть другие маршруты) — не выбран`);
-        }
-      }
-      const all = new Set([...res.specsDirect, ...res.specsOther]);
-      const walkSelected = [...all].some((s) => star.has(s));
-      const walkForced = [...res.specsForced].some((s) => star.has(s));
-      if (walkSelected && !walkForced) {
-        // Обход pages называет страницы (`page:config`), не вкладки: вкладка сужает до страницы
-        const tops = new Set([...affected].map((r) => graph.mod.topRoute(r)));
-        const routes = [...tops].filter((r) => SAFE_ROUTE.test(r)).sort();
-        if (routes.length !== tops.size) {
-          reasons.push('маршрут с небезопасным именем — обход идёт целиком');
-        } else {
-          res.grepRoutes = routes;
-        }
-      }
+      const directSrcAbs = touchedSrc
+        .filter((rel) => !special.has(rel))
+        .map((rel) => path.join(ROOT, 'frontend', rel));
+      applyAffectedRoutes({
+        affected,
+        touchedAbs,
+        directSrcAbs,
+        graph,
+        specsAll,
+        star,
+        res,
+        reasons,
+        addForced,
+        addShellCanary,
+        isReadSpec,
+        isPwAll: () => pwAll
+      });
     }
   }
 
@@ -2797,7 +2984,7 @@ function goCoreOf(goPkgs, only) {
   const seen = new Set(rows.map((r) => `${r.pkg}\t${r.test}`));
   for (const file of changedFiles) {
     const pkg = path.posix.dirname(file);
-    if (!want.includes(pkg) || !/_test\.go$/.test(file) || !SAFE_PATH.test(file)) continue;
+    if (!want.includes(pkg) || !/_test\.go$/.test(file) || !isSafePath(file)) continue;
     const abs = path.join(ROOT, file);
     if (!existsSync(abs)) continue;
     const text = readFileSync(abs, 'utf8');
@@ -2974,7 +3161,7 @@ async function emit(res, routerPkgs, specsAll) {
       grep = `^(?!.*page:(?!(?:${res.grepRoutes.join('|')}) ))`;
     }
   }
-  const okList = (l) => l.every((x) => SAFE_PATH.test(x.replace(/^\.\//, '')));
+  const okList = (l) => l.every((x) => isSafePath(x.replace(/^\.\//, '')));
   const okGrep = (g) => /^[A-Za-z0-9_|()?!^*.: -]*$/.test(g);
   const okRun = (r) => /^[A-Za-z0-9_|^$()]*$/.test(r);
   const okSeq = (l) => l.every((x) => SEQ_ENTRY.test(x));

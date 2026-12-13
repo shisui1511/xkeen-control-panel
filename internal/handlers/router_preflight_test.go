@@ -70,7 +70,7 @@ func rtPfPreflight(t *testing.T, p *routertest.Panel) rtPfResult {
 // TestRouterPreflightNoController: профиль Mihomo без external-controller —
 // предупреждение no_external_controller, не ошибка.
 func TestRouterPreflightNoController(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "предполётная проверка config.yaml без контроллера не зависит от активного ядра", "TestRouterConfigApplyRestartsRunningKernel")
 	p := routertest.NewPanel(t)
 
 	cfg := filepath.Join(rtRtMihomoDir, "config.yaml")

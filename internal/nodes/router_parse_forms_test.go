@@ -58,7 +58,7 @@ func rtEmitAll(t *testing.T, nodes []Node, xrayNo, mihomoNo map[string]string) (
 }
 
 func TestRouterParseXrayForms(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
 	// Объект outbounds: служебные outbound не узлы; порт 1080 остаётся json.Number.
 	res, err := ParseXray(rtInput(t, "xray_outbounds.json"))
@@ -115,7 +115,7 @@ func TestRouterParseXrayForms(t *testing.T) {
 }
 
 func TestRouterParseXrayChainRemoved(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	res, err := ParseXray(rtInput(t, "xray_chain.json"))
 	if err != nil || len(res.Nodes) != 1 {
 		t.Fatalf("ParseXray: узлов %d, ошибка %v", len(res.Nodes), err)
@@ -157,7 +157,7 @@ func TestRouterParseXrayChainRemoved(t *testing.T) {
 // и интерфейс перебили бы маршрутизацию XKeen), прочие ключи и исходный текст
 // узла прежние, примечание о цепочке есть. Mihomo принимает итоговый прокси.
 func TestRouterParseClashChainRemoved(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	body := "proxies:\n" +
 		"  - name: Узел с цепочкой\n" +
 		"    type: vless\n" +
@@ -206,7 +206,7 @@ func TestRouterParseClashChainRemoved(t *testing.T) {
 }
 
 func TestRouterParseXrayForbiddenKey(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	res, err := ParseXray(rtInput(t, "xray_forbidden_transport.json"))
 	if err != nil {
 		t.Fatalf("ParseXray: %v", err)
@@ -227,7 +227,7 @@ func TestRouterParseXrayForbiddenKey(t *testing.T) {
 // Xray 26.x, не теряются: узел остаётся в Nodes с нетронутым Raw, IR заполнен из
 // Raw, Xray отказывает кодом причины, Mihomo получает результат эмиттера.
 func TestRouterParseXrayForbiddenFieldsKept(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	data := rtInput(t, "xray_forbidden_fields.json")
 	res, err := ParseXray(data)
 	if err != nil || len(res.Nodes) != 4 || len(res.Skipped) != 0 {
@@ -275,7 +275,7 @@ func TestRouterParseXrayForbiddenFieldsKept(t *testing.T) {
 }
 
 func TestRouterParseSingbox(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	res, err := ParseSingbox(rtInput(t, "singbox.json"))
 	if err != nil || len(res.Nodes) != 8 || len(res.Skipped) != 0 || res.Format != "singbox" {
 		t.Fatalf("ParseSingbox: узлов %d, пропусков %d, format %s, ошибка %v", len(res.Nodes), len(res.Skipped), res.Format, err)
@@ -330,7 +330,7 @@ func TestRouterParseSingbox(t *testing.T) {
 }
 
 func TestRouterParseWG(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	work := rtParseWork(t)
 
 	classic, err := ParseWG(string(rtInput(t, "wg_classic.conf")))
@@ -442,7 +442,7 @@ func TestRouterParseWG(t *testing.T) {
 }
 
 func TestRouterParseBody(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
 	for file, format := range map[string]string{
 		"xray_outbounds.json": "xray_json",
@@ -573,7 +573,7 @@ func TestRouterParseBody(t *testing.T) {
 // роутере), sockopt.interface и sendThrough убираются (интерфейса конфига телефона
 // на роутере нет), прочие ключи и исходный текст прежние. Xray принимает файл.
 func TestRouterParseXrayNativeRouterBindings(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	const key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 	body := `{"outbounds":[
   {"tag":"wg","protocol":"wireguard","settings":{"secretKey":"` + key + `","address":["10.0.0.2/32"],
@@ -633,7 +633,7 @@ func TestRouterParseXrayNativeRouterBindings(t *testing.T) {
 // нет userinfo, и «#» всегда начинает настоящий фрагмент. У схем с userinfo «#» в
 // пароле по-прежнему не даёт хвосту пароля попасть в имя.
 func TestRouterParseSkippedLinkNameKeepsAt(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 	body := "vmess://%%%bad-base64#Узел a@b\n" +
 		"trojan://pa#Tail1x@node9.invalid:443?sni=a#n2\n"
 	res, err := ParseBody([]byte(body))

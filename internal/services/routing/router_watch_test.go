@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing/lists"
 )
@@ -52,6 +53,7 @@ func rtwCopyDat(t *testing.T, src, dir, name string) {
 // xray run -test упал бы с «failed to check code»), то же видно в представлении;
 // пропавший файл dat ломает и правило на прежде существовавший тег.
 func TestRouterListNotFoundBlocksApply(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	datIx := lists.NewIndex("")
 	site, _ := rtmDatRefs(datIx)
 	if site == nil {
@@ -256,6 +258,7 @@ func rtwSameFiles(a, b map[string]string) bool {
 // пропал — уведомление routing_list_missing, файлы провайдеров не меняются;
 // список вернулся — уведомление снято.
 func TestRouterDatWatchRebuild(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	datIx := lists.NewIndex("")
 	pair, ok := rtwFindPair(datIx)
 	if !ok {

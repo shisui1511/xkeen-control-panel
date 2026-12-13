@@ -37,7 +37,7 @@ func rtBigTag(t *testing.T, ix *Index, files []FileInfo, min int) (FileInfo, Tag
 }
 
 func TestRouterListsInspect(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "работа со списками и каталогом geodata не зависит от активного ядра", "TestRouterGeodataEdit")
 	ix, files := rtDatIndex(t)
 
 	t.Run("entries", func(t *testing.T) {

@@ -57,6 +57,7 @@ const (
 
 func TestRouterDraftEditWithDirtyDisk(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "нагрузка на диск: грязные страницы носителя при правке черновика")
+	routertest.OneCore(t, "правка черновика конфигурации при нагрузке на носитель не зависит от активного ядра", "TestRouterConfigApplyRestartsRunningKernel")
 	e := rtNewSrc(t)
 	e.freshDraft()
 	// Включение слоя запускает фоновую сборку; её запись состояния держит замок

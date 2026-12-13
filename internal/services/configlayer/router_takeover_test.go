@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Взятие и возврат маршрутизации на устройстве: настоящий слой, хранилище,
@@ -417,6 +419,7 @@ func TestRouterTakeoverApplyAndRelease(t *testing.T) {
 }
 
 func TestRouterTakeoverValidationFailKeepsAll(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	e := rtNewTakeoverEnv(t)
 
 	// Невалидный для Xray файл routing: проверка ядром отвергает итоговую раскладку,
@@ -528,6 +531,7 @@ func rtSameStrings(a, b []string) bool {
 // взятия: что уйдёт в копии, что останется, предупреждения XKeen, прежний профиль.
 // Ядро стенда не трогается и не читается — метка ядра не нужна.
 func TestRouterTakeoverScan(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	dir := rtLiveDir(t)
 	roots, _, _ := rtWriteTakeoverLayout(t, dir, false)
 	for name, body := range map[string]string{

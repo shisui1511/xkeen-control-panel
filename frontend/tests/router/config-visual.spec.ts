@@ -4,7 +4,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
-import { FULL_TAG, TIER_FULL_ANNOTATION } from './lib/known';
+import { FULL_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, TIER_FULL_ANNOTATION } from './lib/known';
 
 // Визуальная проверка вкладок раздела «Конфигурация» (CFG-05, D-20) и страницы мастера
 // первого запуска #/config/setup (149 D-28, фаза 149.1).
@@ -234,10 +234,21 @@ async function layoutProblems(page: Page): Promise<string[]> {
 
 // ── Ярус gate: два среза (390 светлая и 1280 тёмная) ──
 for (const tab of TABS) {
-  test(`config-visual tab:${tab} slices:gate`, async ({ page }) => {
-    await checkTab(page, tab, 'light', 390);
-    await checkTab(page, tab, 'dark', 1280);
-  });
+  test(
+    `config-visual tab:${tab} slices:gate`,
+    {
+      tag: ONE_CORE_TAG,
+      annotation: {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'визуальный срез gate вкладок конфигурации не зависит от активного ядра; covered-by: editor-mobile sheet-close vp:390'
+      }
+    },
+    async ({ page }) => {
+      await checkTab(page, tab, 'light', 390);
+      await checkTab(page, tab, 'dark', 1280);
+    }
+  );
 }
 
 // ── Ярус full: полная матрица (390/768/1280 × две темы, кроме срезов gate, D-20) ──
@@ -245,11 +256,18 @@ for (const tab of TABS) {
   test(
     `config-visual tab:${tab} matrix:full`,
     {
-      tag: FULL_TAG,
-      annotation: {
-        type: TIER_FULL_ANNOTATION,
-        description: 'визуальная матрица: 390/768/1280 × две темы, кроме срезов gate (D-20)'
-      }
+      tag: [FULL_TAG, ONE_CORE_TAG],
+      annotation: [
+        {
+          type: TIER_FULL_ANNOTATION,
+          description: 'визуальная матрица: 390/768/1280 × две темы, кроме срезов gate (D-20)'
+        },
+        {
+          type: ONE_CORE_ANNOTATION,
+          description:
+            'полная визуальная матрица вкладок конфигурации не зависит от активного ядра; covered-by: editor-mobile sheet-close vp:390'
+        }
+      ]
     },
     async ({ page }) => {
       await checkTab(page, tab, 'dark', 390);
@@ -261,19 +279,37 @@ for (const tab of TABS) {
 }
 
 // ── Страница мастера #/config/setup (149 D-28): те же срезы gate и матрица full ──
-test('config-visual tab:setup slices:gate', async ({ page }) => {
-  await checkTab(page, SETUP, 'light', 390);
-  await checkTab(page, SETUP, 'dark', 1280);
-});
+test(
+  'config-visual tab:setup slices:gate',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'визуальный срез gate мастера настройки не зависит от активного ядра; covered-by: editor-mobile sheet-close vp:390'
+    }
+  },
+  async ({ page }) => {
+    await checkTab(page, SETUP, 'light', 390);
+    await checkTab(page, SETUP, 'dark', 1280);
+  }
+);
 
 test(
   'config-visual tab:setup matrix:full',
   {
-    tag: FULL_TAG,
-    annotation: {
-      type: TIER_FULL_ANNOTATION,
-      description: 'визуальная матрица: 390/768/1280 × две темы, кроме срезов gate (149.1 D-28)'
-    }
+    tag: [FULL_TAG, ONE_CORE_TAG],
+    annotation: [
+      {
+        type: TIER_FULL_ANNOTATION,
+        description: 'визуальная матрица: 390/768/1280 × две темы, кроме срезов gate (149.1 D-28)'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'полная визуальная матрица мастера настройки не зависит от активного ядра; covered-by: editor-mobile sheet-close vp:390'
+      }
+    ]
   },
   async ({ page }) => {
     await checkTab(page, SETUP, 'dark', 390);

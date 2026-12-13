@@ -617,11 +617,18 @@ test(
 test(
   'routing: перехват «Применить»',
   {
-    tag: CORE_TAG,
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: '«Применить» маршрутизации с перезапуском ядра'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: '«Применить» маршрутизации с перезапуском ядра'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'перехват кнопки «Применить» при чужой маршрутизации не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 10);
@@ -783,11 +790,18 @@ test(
 test(
   'routing: уведомления',
   {
-    tag: CORE_TAG,
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'серия «Применить» маршрутизации с перезапуском ядра'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'серия «Применить» маршрутизации с перезапуском ядра'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'уведомления маршрутизации после применения не зависят от активного ядра; covered-by: routing: взятие и отпускание'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 10);

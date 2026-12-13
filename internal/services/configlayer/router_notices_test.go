@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Проверка уведомлений сервиса источников, события sources и порогов версий
@@ -65,6 +67,7 @@ func rtHasNotice(views []NoticeView, id string) (NoticeView, bool) {
 }
 
 func TestRouterSourceNotices(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	layer := rtNewNoticeLayer(t)
 	events, cancel, err := layer.Subscribe()
 	if err != nil {
@@ -136,6 +139,7 @@ func TestRouterSourceNotices(t *testing.T) {
 }
 
 func TestRouterPublishSources(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	layer := rtNewNoticeLayer(t)
 	events, cancel, err := layer.Subscribe()
 	if err != nil {
@@ -157,6 +161,7 @@ func TestRouterPublishSources(t *testing.T) {
 }
 
 func TestRouterFeatureThresholdsNodes(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	cases := []struct {
 		kernel, version string
 		f               Feature

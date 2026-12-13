@@ -141,8 +141,7 @@ func rtPvSecrets(t *testing.T, links ...string) []string {
 }
 
 func TestRouterApplyPreview(t *testing.T) {
-	// Пункт про ядра сверяет активное ядро ветви матрицы.
-	tg := routertest.CoreSpecific(t)
+	tg := routertest.OneCore(t, "предпросмотр диффа черновика перед Apply — общая логика слоя; применение на обоих ядрах покрывает TestRouterConfigApplyRestartsRunningKernel", "TestRouterConfigApplyRestartsRunningKernel")
 	e := rtNewSrc(t)
 	e.freshDraft()
 	e.rtRstIdle()

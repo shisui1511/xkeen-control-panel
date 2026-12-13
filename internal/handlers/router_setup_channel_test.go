@@ -111,7 +111,7 @@ func rtSetupCopyFile(t *testing.T, src, dst string) {
 }
 
 func TestRouterSetupChannel(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "установщик setup.sh и выбор канала обновлений панели не зависят от активного ядра", "TestRouterUpdateChannels")
 
 	t.Run("help", func(t *testing.T) {
 		out, code := rtSetupRun(t, t.TempDir(), 30*time.Second, "--help")

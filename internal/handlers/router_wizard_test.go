@@ -349,8 +349,7 @@ func rtWizardXrayCounts(desired map[string]bool, view map[string]any) (inDraft, 
 // Статус мастера и шагов 1–6, защита маршрутов, узлы без скачанного набора,
 // монотонность признака и отметка «пройдено» сервером без запросов клиента.
 func TestRouterWizardAPI(t *testing.T) {
-	// Шаг «запуск» и отметка «пройдено» зависят от запущенного ядра стенда.
-	routertest.CoreSpecific(t)
+	routertest.OneCore(t, "CRUD статуса и шагов мастера настройки не зависит от активного ядра; перезапуск активного ядра покрывает TestRouterConfigApplyRestartsRunningKernel", "TestRouterConfigApplyRestartsRunningKernel")
 	e := rtNewSrc(t)
 	e.freshDraft()
 

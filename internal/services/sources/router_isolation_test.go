@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 )
 
@@ -96,6 +97,7 @@ func rtDiff(before, after map[string]string) (changed, removed, added []string) 
 }
 
 func TestRouterIsolationOnlyPanelFiles(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	rtNeedKernels(t, true, true)
 	e := rtNewEnv(t, true, true)
 	rtForeign(t, e.roots)
@@ -150,6 +152,7 @@ func TestRouterIsolationOnlyPanelFiles(t *testing.T) {
 }
 
 func TestRouterIsolationInactiveKernelDir(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	rtNeedKernels(t, true, true)
 
 	// Ядро не установлено: его каталог не меняется вовсе, а на Xray узлы идут.
@@ -184,6 +187,7 @@ func TestRouterIsolationInactiveKernelDir(t *testing.T) {
 }
 
 func TestRouterIsolationSwitchKernelKeepsBoth(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	rtNeedKernels(t, true, true)
 	e := rtNewEnv(t, true, true)
 	e.addLinks(t, rtLink(t, "vless_ws"))
@@ -209,6 +213,7 @@ func TestRouterIsolationSwitchKernelKeepsBoth(t *testing.T) {
 }
 
 func TestRouterIsolationGeneratorPathsTable(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	// Идентификаторы источников — «my» и 8 символов [0-9a-f]. В этом алфавите нет
 	// слов стоп-списка XKeen, поэтому проверяются значения «my», образец из

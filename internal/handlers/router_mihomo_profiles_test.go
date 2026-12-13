@@ -602,7 +602,7 @@ func rtNamesProfile(list map[string]any, name string) map[string]any {
 // Метка ядра: отпускание проверяется по процессу активного ядра.
 func TestRouterProfileNames(t *testing.T) {
 	routertest.Slow(t, "отпускание и возврат Mihomo с перезапуском ядра, проверки имён профилей")
-	tg := routertest.CoreSpecific(t)
+	tg := routertest.OneCore(t, "валидация имён, переименование и удаление профилей Mihomo не зависят от активного ядра; смену PID на обоих ядрах покрывает TestRouterProfileActivatePID", "TestRouterProfileActivatePID")
 	e := rtNewSrc(t)
 	e.freshDraft()
 	e.rtRstIdle()

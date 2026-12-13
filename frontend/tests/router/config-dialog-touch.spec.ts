@@ -154,7 +154,7 @@ test(
     annotation: {
       type: ONE_CORE_ANNOTATION,
       description:
-        'высота кнопок подвала диалогов на 390 px не зависит от активного ядра; covered-by: config-files applies vp:1280'
+        'высота кнопок подвала диалогов на 390 px не зависит от активного ядра; covered-by: editor-mobile sheet-close vp:390'
     }
   },
   async ({ page }) => {
@@ -175,7 +175,7 @@ test.describe('касание', () => {
       annotation: {
         type: ONE_CORE_ANNOTATION,
         description:
-          'высота кнопок подвала диалогов на касании 1024 px не зависит от активного ядра; covered-by: config-files applies vp:1280'
+          'высота кнопок подвала диалогов на касании 1024 px не зависит от активного ядра; covered-by: editor-mobile sheet-close vp:390'
       }
     },
     async ({ page }) => {

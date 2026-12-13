@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 )
 
@@ -38,6 +39,7 @@ func rtAsSourceError(err error) *nodes.SourceError {
 }
 
 func TestRouterMyNodesEditKeepsID(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	e.installed = rtBoth
 	ctx := context.Background()
@@ -90,6 +92,7 @@ func TestRouterMyNodesEditKeepsID(t *testing.T) {
 }
 
 func TestRouterMyNodesEditSingleNode(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	e.installed = rtBoth
 	linkA, linkB := rtLink(t, "vless_ws"), rtLink(t, "vless_reality")
@@ -133,6 +136,7 @@ func TestRouterMyNodesEditSingleNode(t *testing.T) {
 // проверку правки: без перевода строки и не длиннее 128 символов. Модаль
 // «Изменить» отправляет сохранённое имя обратно, и правка сохраняется.
 func TestRouterMyNodesAddSanitizesName(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	e.installed = rtBoth
 	base := func(name string) string {
@@ -163,6 +167,7 @@ func TestRouterMyNodesAddSanitizesName(t *testing.T) {
 }
 
 func TestRouterMyNodesDeleteAndRaw(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	e.installed = rtBoth
 	link := rtLink(t, "vless_reality")
@@ -204,6 +209,7 @@ func TestRouterMyNodesDeleteAndRaw(t *testing.T) {
 }
 
 func TestRouterPreviewDupExists(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	e.installed = rtBoth
 	ctx := context.Background()
@@ -247,6 +253,7 @@ func TestRouterPreviewDupExists(t *testing.T) {
 }
 
 func TestRouterPreviewNodeSingle(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	e.installed = rtBoth
 	link := rtLink(t, "vless_ws")
@@ -279,6 +286,7 @@ func TestRouterPreviewNodeSingle(t *testing.T) {
 // ключи строк в предпросмотре и в карточке «Мои узлы»: интерфейс использует ключ
 // как ключ keyed-блока. Повтор чужой записи при правке не сохраняется.
 func TestRouterMyNodesUniqueKeys(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	e.installed = rtBoth
 	linkA := rtLink(t, "vless_ws")

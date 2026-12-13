@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/sources"
 )
@@ -87,6 +88,7 @@ func (e *rtEnv) rtcSelection(t *testing.T) map[string]string {
 // правил и «Остального», убирает группу из состава ручных групп и чистит выбор
 // в Live; после «Применить» тега удалённой группы в файлах Xray нет.
 func TestRouterCascadeGroup(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	e := rtNewEnv(t, rtWithKernels(rtXrayOnly), rtWithSelection())
 	e.addMyLinks(t, "vless_ws", "trojan_grpc", "ss_plain")
 
@@ -307,6 +309,7 @@ func TestRouterCascadeGroup(t *testing.T) {
 // новый узел, проходящий фильтр, снимает блок; тега удалённого узла в файлах Xray
 // нет.
 func TestRouterCascadeSourceAndNode(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	e := rtNewEnv(t, rtWithKernels(rtXrayOnly))
 	e.addMyLinks(t, "vless_ws", "trojan_grpc", "ss_plain")
 
@@ -510,6 +513,7 @@ func rtcRuleView(t *testing.T, v RoutingView, id string) RuleView {
 // «всё подряд»; выключенное правило ничего не перекрывает; «Применить» эти
 // предупреждения не блокируют.
 func TestRouterRulesLint(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	e := rtNewEnv(t, rtWithKernels(rtXrayOnly))
 	e.addMyLinks(t, "vless_ws")
 	proxyG, ok := rtGroupByName(e.groups(t), "Прокси")
@@ -598,6 +602,7 @@ func TestRouterRulesLint(t *testing.T) {
 // group_empty, а у «Сервиса» после «Прокси» с узлом пустоты нет.
 // Ядро стенда не читается и не переключается; «Применить» не вызывается.
 func TestRouterCascadeServiceGroupEmpty(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	e := rtNewEnv(t, rtWithKernels(rtXrayOnly))
 	e.addMyLinks(t, "vless_ws")
 

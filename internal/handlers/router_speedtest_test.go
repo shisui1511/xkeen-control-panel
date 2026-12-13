@@ -140,7 +140,7 @@ func rtSpeedWaitTimeout(t *testing.T, e *rtSrc, id string, limit time.Duration) 
 }
 
 func TestRouterSpeedtestAPI(t *testing.T) {
-	core := routertest.CoreSpecific(t).Core
+	core := routertest.OneCore(t, "настройки, прямой замер, отмена и лимиты API speedtest не зависят от активного ядра; активный путь узлов обоих ядер покрывает TestRouterSpeedtestActiveCoreAPI", "TestRouterSpeedtestActiveCoreAPI").Core
 	routertest.Slow(t, "три независимых клиентских окна и реальные замеры direct на рабочем ядре")
 	t.Run("direct", func(t *testing.T) {
 		e := rtNewSrc(t)
@@ -829,7 +829,7 @@ func rtSpeedClientImpact(t *testing.T, core string) {
 }
 
 func TestRouterSpeedtestLifecycle(t *testing.T) {
-	core := routertest.CoreSpecific(t).Core
+	core := routertest.OneCore(t, "валидация параметров и отказ при невалидном запросе замера скорости одинаковы для обоих ядер; оба ядра покрывает TestRouterSpeedtestActiveCoreAPI", "TestRouterSpeedtestActiveCoreAPI").Core
 	e := rtNewSrc(t)
 	input := rtReadSpeedInput(t, core)
 	other := routertest.SecondPanel(t)
@@ -1229,53 +1229,376 @@ func rtSpeedFindCatalogNode(snap speedtest.Snapshot, ref string) (speedtest.Cata
 	return speedtest.CatalogNode{}, false
 }
 
-// rtSpeedEnsureActiveStand берёт управление маршрутизацией и засевает реальный
-// рабочий узел стенда + запасной узел в ручную группу с final-правилом, если на
-// стенде ещё нет управляемой ручной группы с нужными узлами. В cleanup возвращает
-// стенд в исходное состояние.
-func rtSpeedEnsureActiveStand(t *testing.T, e *rtSrc, core string, input rtSpeedInput, allowed bool) {
-	t.Helper()
-	realText, wantFP := rtSpeedStandNodeText(t, input)
-	viewState, groups := rtSpeedProxyGroups(t, e)
-	snap := rtSpeedSnapshot(t, e.p)
+func rtSpeedParseMainProxy(addr string) (proto string, port int, ok bool) {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return "", 0, false
+	}
+	if !strings.Contains(addr, "://") {
+		addr = "socks5://" + addr
+	}
+	u, err := url.Parse(addr)
+	if err != nil || u.Host == "" {
+		return "", 0, false
+	}
+	_, portStr, err := net.SplitHostPort(u.Host)
+	p, convErr := strconv.Atoi(portStr)
+	if err != nil || convErr != nil || p <= 0 || p > 65535 {
+		return "", 0, false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		return "http", p, true
+	case "socks5", "socks5h", "socks":
+		return "socks", p, true
+	default:
+		return "", 0, false
+	}
+}
 
-	hasReadyManual := false
-	if viewState == "panel" {
-		for _, g := range groups {
-			if g.Mode != "manual" {
+func rtSpeedXrayHasListener(rawVal any, proto string, port int) bool {
+	items, _ := rawVal.([]any)
+	for _, it := range items {
+		m, _ := it.(map[string]any)
+		if m == nil || rtCoresLiveInt(m["port"]) != port {
+			continue
+		}
+		p, _ := m["protocol"].(string)
+		if p != proto && p != "mixed" {
+			continue
+		}
+		listen, _ := m["listen"].(string)
+		if listen == "" || listen == "0.0.0.0" || listen == "127.0.0.1" {
+			return true
+		}
+	}
+	return false
+}
+
+func rtSpeedMihomoLoopbackListen(listen string) bool {
+	switch listen {
+	case "", "0.0.0.0", "127.0.0.1", "*":
+		return true
+	default:
+		return false
+	}
+}
+
+func rtSpeedMihomoMainHasPort(mainSec map[string]any, proto string, port int) bool {
+	if mainSec == nil {
+		return false
+	}
+	mv, _ := mainSec["value"].(map[string]any)
+	if mv == nil {
+		return false
+	}
+	return rtCoresLiveInt(mv["mixed-port"]) == port ||
+		(proto == "socks" && rtCoresLiveInt(mv["socks-port"]) == port) ||
+		(proto == "http" && rtCoresLiveInt(mv["port"]) == port)
+}
+
+func rtSpeedMihomoListenerMatches(it any, proto string, port int) bool {
+	m, _ := it.(map[string]any)
+	if m == nil || rtCoresLiveInt(m["port"]) != port {
+		return false
+	}
+	tp, _ := m["type"].(string)
+	if tp != proto && tp != "mixed" {
+		return false
+	}
+	listen, _ := m["listen"].(string)
+	return rtSpeedMihomoLoopbackListen(listen)
+}
+
+func rtSpeedMihomoHasPort(mainSec, inbSec map[string]any, proto string, port int) bool {
+	if rtSpeedMihomoMainHasPort(mainSec, proto, port) {
+		return true
+	}
+	if inbSec == nil {
+		return false
+	}
+	iv, _ := inbSec["value"].(map[string]any)
+	listeners, _ := iv["listeners"].([]any)
+	for _, it := range listeners {
+		if rtSpeedMihomoListenerMatches(it, proto, port) {
+			return true
+		}
+	}
+	return false
+}
+
+func rtSpeedXraySectionReady(t *testing.T, e *rtSrc, name string) map[string]any {
+	t.Helper()
+	sec := rtCoresSection(e.rtCoresView("xray"), name)
+	if sec == nil {
+		e.resetDraft()
+		t.Fatalf("в виде Xray нет секции %s", name)
+	}
+	if sec["owner"] == "drift" {
+		if rc := e.call(http.MethodPost, rtCoresBase+"/reclaim", map[string]any{"kernel": "xray", "section": name}); rc.Status != http.StatusOK {
+			e.resetDraft()
+			t.Fatalf("reclaim xray %s: %d %s", name, rc.Status, rc.Code)
+		}
+		sec = rtCoresSection(e.rtCoresView("xray"), name)
+	}
+	return sec
+}
+
+func rtSpeedXrayPolicyHasStats(polSec map[string]any) bool {
+	polVal, _ := polSec["value"].(map[string]any)
+	sys, _ := polVal["system"].(map[string]any)
+	up, _ := sys["statsOutboundUplink"].(bool)
+	down, _ := sys["statsOutboundDownlink"].(bool)
+	return up && down
+}
+
+func rtSpeedEnsureXrayPolicyDraft(t *testing.T, e *rtSrc) bool {
+	t.Helper()
+	polSec := rtSpeedXraySectionReady(t, e, "policy")
+	polOwner, _ := polSec["owner"].(string)
+	if polOwner == "panel" || polOwner == "pending" || rtSpeedXrayPolicyHasStats(polSec) {
+		return false
+	}
+	if r := e.rtCoresPost("/take", map[string]any{"kernel": "xray", "sections": []string{"policy"}, "ack_comments": true}); r.Status != http.StatusOK {
+		e.resetDraft()
+		t.Fatalf("взятие секции policy Xray для счётчиков active-core: %d %s", r.Status, r.Code)
+	}
+	return true
+}
+
+func rtSpeedXrayCtrlRows(oldRows []any, proto string, port int) []any {
+	newRows := make([]any, 0, len(oldRows)+1)
+	for _, rawRow := range oldRows {
+		if rm, _ := rawRow.(map[string]any); rm != nil && rm["tag"] == "rt-speed-ctrl" {
+			continue
+		}
+		newRows = append(newRows, rawRow)
+	}
+	return append(newRows, map[string]any{
+		"tag":      "rt-speed-ctrl",
+		"protocol": proto,
+		"listen":   "127.0.0.1",
+		"port":     port,
+	})
+}
+
+func rtSpeedRestoreXrayInbounds(c *rtSrc, tookInbounds bool, origForm any, origAdv string) {
+	if tookInbounds {
+		if rl := c.rtCoresPost("/release", map[string]any{"kernel": "xray", "section": "inbounds"}); rl.Status != http.StatusOK {
+			c.t.Errorf("очистка active-core: release xray inbounds: %d %s", rl.Status, rl.Code)
+		}
+		return
+	}
+	if sv := c.rtCoresPost("/save", map[string]any{
+		"kernel":   "xray",
+		"section":  "inbounds",
+		"form":     origForm,
+		"advanced": origAdv,
+	}); sv.Status != http.StatusOK {
+		c.t.Errorf("очистка active-core: возврат xray inbounds: %d %s", sv.Status, sv.Code)
+	}
+}
+
+func rtSpeedEnsureXrayInboundsDraft(t *testing.T, e *rtSrc, input rtSpeedInput) func(c *rtSrc) {
+	t.Helper()
+	proto, port, ok := rtSpeedParseMainProxy(input.MainProxy)
+	if !ok {
+		return func(*rtSrc) {}
+	}
+	inbSec := rtSpeedXraySectionReady(t, e, "inbounds")
+	inbOwner, _ := inbSec["owner"].(string)
+	if inbOwner != "releasing" && rtSpeedXrayHasListener(inbSec["value"], proto, port) {
+		return func(*rtSrc) {}
+	}
+	var tookInbounds bool
+	var origForm any
+	var origAdv string
+	if inbOwner != "panel" && inbOwner != "pending" {
+		if r := e.rtCoresPost("/take", map[string]any{"kernel": "xray", "sections": []string{"inbounds"}, "ack_comments": true}); r.Status != http.StatusOK {
+			e.resetDraft()
+			t.Fatalf("взятие секции inbounds Xray для контрольного прокси: %d %s", r.Status, r.Code)
+		}
+		tookInbounds = true
+		inbSec = rtCoresSection(e.rtCoresView("xray"), "inbounds")
+	} else {
+		origForm = inbSec["form"]
+		origAdv, _ = inbSec["advanced"].(string)
+	}
+	oldRows, _ := inbSec["form"].([]any)
+	advText, _ := inbSec["advanced"].(string)
+	if sv := e.rtCoresPost("/save", map[string]any{
+		"kernel":   "xray",
+		"section":  "inbounds",
+		"form":     rtSpeedXrayCtrlRows(oldRows, proto, port),
+		"advanced": advText,
+	}); sv.Status != http.StatusOK {
+		e.resetDraft()
+		t.Fatalf("сохранение контрольного слушателя xray: %d %s", sv.Status, sv.Code)
+	}
+	return func(c *rtSrc) { rtSpeedRestoreXrayInbounds(c, tookInbounds, origForm, origAdv) }
+}
+
+func rtSpeedEnsureXrayControlsDraft(t *testing.T, e *rtSrc, input rtSpeedInput) func(c *rtSrc) {
+	t.Helper()
+	tookPolicy := rtSpeedEnsureXrayPolicyDraft(t, e)
+	restoreInbounds := rtSpeedEnsureXrayInboundsDraft(t, e, input)
+	return func(c *rtSrc) {
+		if tookPolicy {
+			if rl := c.rtCoresPost("/release", map[string]any{"kernel": "xray", "section": "policy"}); rl.Status != http.StatusOK {
+				c.t.Errorf("очистка active-core: release xray policy: %d %s", rl.Status, rl.Code)
+			}
+		}
+		restoreInbounds(c)
+	}
+}
+
+func rtSpeedMihomoCtrlForm(origForm any, proto string, port int) map[string]any {
+	newForm := map[string]any{}
+	var listeners []any
+	if fm, ok := origForm.(map[string]any); ok {
+		if tun, ok := fm["tun"]; ok {
+			newForm["tun"] = tun
+		}
+		oldList, _ := fm["listeners"].([]any)
+		for _, it := range oldList {
+			if lm, _ := it.(map[string]any); lm != nil && lm["name"] == "rt-speed-ctrl" {
 				continue
 			}
-			nodeCount := 0
-			hasWant := wantFP == "" || !allowed
-			for _, m := range g.Members {
-				if m.Kind != "node" || m.Ref == "" {
-					continue
-				}
-				nodeCount++
-				if !hasWant {
-					if cn, ok := rtSpeedFindCatalogNode(snap, m.Ref); ok && cn.Fingerprint == wantFP {
-						hasWant = true
-					}
-				}
-			}
-			if nodeCount >= 2 && hasWant {
-				hasReadyManual = true
-				break
+			listeners = append(listeners, it)
+		}
+	}
+	newForm["listeners"] = append(listeners, map[string]any{
+		"name":   "rt-speed-ctrl",
+		"type":   proto,
+		"listen": "127.0.0.1",
+		"port":   port,
+	})
+	return newForm
+}
+
+func rtSpeedRestoreMihomoInbounds(c *rtSrc, tookRouting bool, origForm any, origAdv string) {
+	if tookRouting {
+		r := c.call(http.MethodPost, "/api/configlayer/draft", map[string]any{
+			"revision": c.rtRtRevision(),
+			"section":  "mihomo_inbounds",
+			"value":    nil,
+		})
+		if r.Status != http.StatusOK {
+			c.t.Errorf("очистка active-core: сброс mihomo_inbounds: %d %s", r.Status, r.Code)
+		}
+		return
+	}
+	if sv := c.rtCoresPost("/save", map[string]any{
+		"kernel":   "mihomo",
+		"section":  "inbounds",
+		"form":     origForm,
+		"advanced": origAdv,
+	}); sv.Status != http.StatusOK {
+		c.t.Errorf("очистка active-core: возврат mihomo inbounds: %d %s", sv.Status, sv.Code)
+	}
+}
+
+func rtSpeedEnsureMihomoControlsDraft(t *testing.T, e *rtSrc, input rtSpeedInput, tookRouting bool) func(c *rtSrc) {
+	t.Helper()
+	proto, port, ok := rtSpeedParseMainProxy(input.MainProxy)
+	if !ok {
+		return func(*rtSrc) {}
+	}
+	mView := e.rtCoresView("mihomo")
+	mainSec := rtCoresSection(mView, "main")
+	inbSec := rtCoresSection(mView, "inbounds")
+	if inbSec == nil || rtSpeedMihomoHasPort(mainSec, inbSec, proto, port) {
+		return func(*rtSrc) {}
+	}
+	origForm := inbSec["form"]
+	origAdv, _ := inbSec["advanced"].(string)
+	cs := e.rtCoresPost("/save", map[string]any{
+		"kernel":   "mihomo",
+		"section":  "inbounds",
+		"form":     rtSpeedMihomoCtrlForm(origForm, proto, port),
+		"advanced": origAdv,
+	})
+	if cs.Status != http.StatusOK {
+		e.resetDraft()
+		t.Fatalf("сохранение контрольного socks-слушателя mihomo: %d %s", cs.Status, cs.Code)
+	}
+	return func(c *rtSrc) { rtSpeedRestoreMihomoInbounds(c, tookRouting, origForm, origAdv) }
+}
+
+func rtSpeedEnsureCoreControlsDraft(t *testing.T, e *rtSrc, core string, input rtSpeedInput, tookRouting bool) func(c *rtSrc) {
+	t.Helper()
+	switch core {
+	case "xray":
+		return rtSpeedEnsureXrayControlsDraft(t, e, input)
+	case "mihomo":
+		return rtSpeedEnsureMihomoControlsDraft(t, e, input, tookRouting)
+	default:
+		return func(*rtSrc) {}
+	}
+}
+
+func rtSpeedManualGroupReady(g rtSpeedProxyGroup, snap speedtest.Snapshot, wantFP string, allowed bool) bool {
+	if g.Mode != "manual" {
+		return false
+	}
+	nodeCount := 0
+	hasWant := wantFP == "" || !allowed
+	for _, m := range g.Members {
+		if m.Kind != "node" || m.Ref == "" {
+			continue
+		}
+		nodeCount++
+		if !hasWant {
+			if cn, ok := rtSpeedFindCatalogNode(snap, m.Ref); ok && cn.Fingerprint == wantFP {
+				hasWant = true
 			}
 		}
 	}
-	if hasReadyManual {
-		return
-	}
-	if allowed && realText == "" {
-		t.Fatal("missing-evidence: не удалось загрузить реальный узел стенда для active-core замера")
-	}
+	return nodeCount >= 2 && hasWant
+}
 
+func rtSpeedHasReadyManualGroup(viewState string, groups []rtSpeedProxyGroup, snap speedtest.Snapshot, wantFP string, allowed bool) bool {
+	if viewState != "panel" {
+		return false
+	}
+	for _, g := range groups {
+		if rtSpeedManualGroupReady(g, snap, wantFP, allowed) {
+			return true
+		}
+	}
+	return false
+}
+
+func rtSpeedApplyReadyManualControls(t *testing.T, e *rtSrc, core string, input rtSpeedInput) {
+	t.Helper()
 	e.rtRstIdle()
 	e.resetDraft()
-	wasDesired, _ := e.rtRtOwnership(core)
-	beforeMy := rtSpeedMyEntryIDs(t, e)
+	// Страховка черновика на случай частичного сбоя до регистрации основного cleanup.
+	t.Cleanup(func() {
+		c := e.with(t)
+		c.rtRstIdle()
+		c.resetDraft()
+	})
+	restoreCores := rtSpeedEnsureCoreControlsDraft(t, e, core, input, false)
+	if e.rtRtDraftChanges() == 0 {
+		return
+	}
+	t.Cleanup(func() {
+		c := e.with(t)
+		c.rtRstIdle()
+		c.resetDraft()
+		restoreCores(c)
+		if c.rtRtDraftChanges() > 0 {
+			c.rtRtApplyOK("очистка active-core: возврат секций ядра")
+		}
+		c.rtRstIdle()
+	})
+	e.rtRtApplyOK("подготовка секций ядра active-core замера")
+	e.rtRstIdle()
+}
 
+func rtSpeedSeedStandNodes(t *testing.T, e *rtSrc, realText string) {
+	t.Helper()
 	// Добавляем реальный узел (если есть) и второй узел для проверки inactiveRef / смены выбора.
 	if realText != "" {
 		e.rtRstAddMyNode(realText)
@@ -1285,20 +1608,27 @@ func rtSpeedEnsureActiveStand(t *testing.T, e *rtSrc, core string, input rtSpeed
 	}
 	hole2 := rtRtBlackhole(t)
 	e.rtRstAddMyNode(rtRtLinkAt(t, "trojan_grpc", hole2))
+}
 
-	// Проверяем, есть ли уже ручная группа (например, созданная по умолчанию);
-	// не плодим вторую ручную группу, чтобы resolveSpeedXray не считал форму неоднозначной.
-	var targetGroupID, createdGroupID string
+func rtSpeedFindManualGroupID(e *rtSrc) string {
 	rGroups, _ := e.rtRtView()["groups"].([]any)
 	for _, rawG := range rGroups {
 		gm, _ := rawG.(map[string]any)
 		if gm["mode"] == "manual" {
 			if id, _ := gm["id"].(string); id != "" {
-				targetGroupID = id
-				break
+				return id
 			}
 		}
 	}
+	return ""
+}
+
+func rtSpeedEnsureManualGroupFinal(t *testing.T, e *rtSrc) string {
+	t.Helper()
+	// Проверяем, есть ли уже ручная группа (например, созданная по умолчанию);
+	// не плодим вторую ручную группу, чтобы resolveSpeedXray не считал форму неоднозначной.
+	targetGroupID := rtSpeedFindManualGroupID(e)
+	var createdGroupID string
 	if targetGroupID == "" {
 		saved := e.call(http.MethodPost, rtRoutingBase+"/groups/save", map[string]any{
 			"revision": e.rtRtRevision(),
@@ -1323,70 +1653,81 @@ func rtSpeedEnsureActiveStand(t *testing.T, e *rtSrc, core string, input rtSpeed
 			t.Fatalf("назначение final на группу замера: %d %s", fin.Status, fin.Code)
 		}
 	}
-	took := false
-	if !wasDesired {
-		tk := e.call(http.MethodPost, rtRoutingBase+"/take", map[string]int64{"revision": e.rtRtRevision()})
-		if tk.Status != http.StatusOK {
-			t.Fatalf("взятие маршрутизации для active-core: %d %s", tk.Status, tk.Code)
+	return createdGroupID
+}
+
+func rtSpeedCleanupActiveStand(t *testing.T, e *rtSrc, restoreCores func(*rtSrc), took, wasDesired bool, createdGroupID string, beforeMy map[string]bool) {
+	c := e.with(t)
+	c.rtRstIdle()
+	c.resetDraft()
+	restoreCores(c)
+	if took {
+		if rl := c.call(http.MethodPost, rtRoutingBase+"/release", map[string]int64{"revision": c.rtRtRevision()}); rl.Status != http.StatusOK {
+			c.t.Errorf("очистка active-core: release: %d %s", rl.Status, rl.Code)
+		} else {
+			c.rtRtApplyOK("очистка active-core: возврат маршрутизации")
 		}
-		took = true
 	}
-	if core == "mihomo" && took && input.MainProxy != "" {
-		if u, err := url.Parse(input.MainProxy); err == nil && u.Host != "" {
-			if _, portStr, err := net.SplitHostPort(u.Host); err == nil {
-				if port, err := strconv.Atoi(portStr); err == nil && port > 0 {
-					cs := e.call(http.MethodPost, rtCoresBase+"/save", map[string]any{
-						"revision": e.rtRtRevision(),
-						"kernel":   "mihomo",
-						"section":  "inbounds",
-						"form": map[string]any{
-							"listeners": []map[string]any{{
-								"name":   "rt-speed-ctrl",
-								"type":   "socks",
-								"listen": "127.0.0.1",
-								"port":   port,
-							}},
-						},
-						"advanced": "",
-					})
-					if cs.Status != http.StatusOK {
-						t.Fatalf("сохранение контрольного socks-слушателя mihomo: %d %s", cs.Status, cs.Code)
-					}
-				}
-			}
+	if len(beforeMy) == 0 && !wasDesired {
+		c.rtRtPurge()
+		return
+	}
+	if createdGroupID != "" {
+		_ = c.call(http.MethodPost, rtRoutingBase+"/groups/delete", map[string]any{
+			"revision": c.rtRtRevision(), "id": createdGroupID, "cascade": map[string]string{"mode": ""},
+		})
+	}
+	for id := range rtSpeedMyEntryIDs(t, c) {
+		if !beforeMy[id] {
+			c.rtRstDeleteMyNode(id)
 		}
+	}
+	if c.rtRtDraftChanges() > 0 {
+		c.rtRtApplyOK("очистка active-core: уборка узлов")
+	}
+	c.rtRstIdle()
+}
+
+// rtSpeedEnsureActiveStand берёт управление маршрутизацией и засевает реальный
+// рабочий узел стенда + запасной узел в ручную группу с final-правилом, если на
+// стенде ещё нет управляемой ручной группы с нужными узлами. В cleanup возвращает
+// стенд в исходное состояние.
+func rtSpeedEnsureActiveStand(t *testing.T, e *rtSrc, core string, input rtSpeedInput, allowed bool) {
+	t.Helper()
+	realText, wantFP := rtSpeedStandNodeText(t, input)
+	viewState, groups := rtSpeedProxyGroups(t, e)
+	snap := rtSpeedSnapshot(t, e.p)
+	if rtSpeedHasReadyManualGroup(viewState, groups, snap, wantFP, allowed) {
+		rtSpeedApplyReadyManualControls(t, e, core, input)
+		return
+	}
+	if allowed && realText == "" {
+		t.Fatal("missing-evidence: не удалось загрузить реальный узел стенда для active-core замера")
 	}
 
+	e.rtRstIdle()
+	e.resetDraft()
+	// Страховка черновика на случай частичного сбоя до регистрации основного cleanup.
 	t.Cleanup(func() {
 		c := e.with(t)
 		c.rtRstIdle()
 		c.resetDraft()
-		if took {
-			rl := c.call(http.MethodPost, rtRoutingBase+"/release", map[string]int64{"revision": c.rtRtRevision()})
-			if rl.Status != http.StatusOK {
-				t.Errorf("очистка active-core: release: %d %s", rl.Status, rl.Code)
-			} else {
-				c.rtRtApplyOK("очистка active-core: возврат маршрутизации")
-			}
+	})
+	wasDesired, _ := e.rtRtOwnership(core)
+	beforeMy := rtSpeedMyEntryIDs(t, e)
+
+	rtSpeedSeedStandNodes(t, e, realText)
+	createdGroupID := rtSpeedEnsureManualGroupFinal(t, e)
+	took := false
+	if !wasDesired {
+		if tk := e.call(http.MethodPost, rtRoutingBase+"/take", map[string]int64{"revision": e.rtRtRevision()}); tk.Status != http.StatusOK {
+			t.Fatalf("взятие маршрутизации для active-core: %d %s", tk.Status, tk.Code)
 		}
-		if len(beforeMy) == 0 && !wasDesired {
-			c.rtRtPurge()
-			return
-		}
-		if createdGroupID != "" {
-			_ = c.call(http.MethodPost, rtRoutingBase+"/groups/delete", map[string]any{
-				"revision": c.rtRtRevision(), "id": createdGroupID, "cascade": map[string]string{"mode": ""},
-			})
-		}
-		for id := range rtSpeedMyEntryIDs(t, c) {
-			if !beforeMy[id] {
-				c.rtRstDeleteMyNode(id)
-			}
-		}
-		if c.rtRtDraftChanges() > 0 {
-			c.rtRtApplyOK("очистка active-core: уборка узлов")
-		}
-		c.rtRstIdle()
+		took = true
+	}
+	restoreCores := rtSpeedEnsureCoreControlsDraft(t, e, core, input, took)
+	t.Cleanup(func() {
+		rtSpeedCleanupActiveStand(t, e, restoreCores, took, wasDesired, createdGroupID, beforeMy)
 	})
 
 	if e.rtRtDraftChanges() > 0 {
@@ -1745,16 +2086,29 @@ func rtSpeedFindResult(results []speedtest.Result, ref string) (speedtest.Result
 func TestRouterSpeedtestActiveCoreAPI(t *testing.T) {
 	core := routertest.CoreSpecific(t).Core
 	routertest.Slow(t, "продуктовый active-core замер скорости, контроль квот и восстановление")
-	t.Run("product_path", func(t *testing.T) { rtSpeedActiveProductPath(t, core) })
-	t.Run("failures_recovery", func(t *testing.T) { rtSpeedActiveFailuresRecovery(t, core) })
-}
-
-func rtSpeedActiveProductPath(t *testing.T, core string) {
-	t.Helper()
 	e := rtNewSrc(t)
 	input := rtReadSpeedInput(t, core)
 	before := rtSpeedSnapshot(t, e.p)
-	t.Cleanup(func() { rtSpeedRestoreSettings(t, e, before.Settings) })
+	t.Cleanup(func() { rtSpeedRestoreSettings(t, e.with(t), before.Settings) })
+	env := rtSpeedPrepareActivePath(t, e, core, input)
+	t.Run("product_path", func(t *testing.T) { rtSpeedActiveProductPath(t, core, e, input, env, before.Settings) })
+	t.Run("failures_recovery", func(t *testing.T) { rtSpeedActiveFailuresRecovery(t, core, e, input, env, before.Settings) })
+}
+
+func rtSpeedCleanupActiveSubtest(t *testing.T, e *rtSrc, beforeSettings speedtest.Settings) {
+	t.Helper()
+	if t.Failed() {
+		if snap := rtSpeedSnapshot(t, e.p); snap.Batch != nil && snap.Batch.State == "running" {
+			_ = e.call(http.MethodPost, rtSpeedPath+"/cancel", map[string]string{"batch_id": snap.Batch.ID})
+		}
+	}
+	rtSpeedRestoreSettings(t, e, beforeSettings)
+}
+
+func rtSpeedActiveProductPath(t *testing.T, core string, e *rtSrc, input rtSpeedInput, env rtSpeedActiveEnv, beforeSettings speedtest.Settings) {
+	t.Helper()
+	e = e.with(t)
+	t.Cleanup(func() { rtSpeedCleanupActiveSubtest(t, e, beforeSettings) })
 
 	// 1. Защита сессии, CSRF, запрет скрытого включения адаптера и безопасного URL.
 	for _, rt := range []struct{ method, path string }{
@@ -1779,7 +2133,6 @@ func rtSpeedActiveProductPath(t *testing.T, core string) {
 		}
 	}
 
-	env := rtSpeedPrepareActivePath(t, e, core, input)
 	version := rtSpeedKernelVersion(t, e, core)
 	pidsBefore, _ := rtRstKernelPIDs(core)
 	if len(pidsBefore) != 1 {
@@ -2023,15 +2376,12 @@ func rtSpeedActiveProductPath(t *testing.T, core string) {
 		measureTagDelta, groupTagDelta, groupQuotaDelta, allQuotaDelta, ordinaryQuotaOK, clientBefore, clientDuring, clientAfter)
 }
 
-func rtSpeedActiveFailuresRecovery(t *testing.T, core string) {
+func rtSpeedActiveFailuresRecovery(t *testing.T, core string, e *rtSrc, input rtSpeedInput, env rtSpeedActiveEnv, beforeSettings speedtest.Settings) {
 	t.Helper()
-	e := rtNewSrc(t)
+	e = e.with(t)
 	other := routertest.SecondPanel(t)
-	input := rtReadSpeedInput(t, core)
-	before := rtSpeedSnapshot(t, e.p)
-	t.Cleanup(func() { rtSpeedRestoreSettings(t, e, before.Settings) })
+	t.Cleanup(func() { rtSpeedCleanupActiveSubtest(t, e, beforeSettings) })
 
-	env := rtSpeedPrepareActivePath(t, e, core, input)
 	version := rtSpeedKernelVersion(t, e, core)
 	pidsBefore, _ := rtRstKernelPIDs(core)
 	if len(pidsBefore) != 1 {

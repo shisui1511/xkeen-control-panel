@@ -250,7 +250,7 @@ func (e *rtSrc) rtDNSWaitSettled(limit time.Duration) map[string]any {
 // DNS-секции и откат на обоих ядрах проверяет TestRouterDNSApplyWindow.
 func TestRouterDNSApplyReleaseWindow(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "внесение сбоя: закрытый порт 53 и две пробы мимо, откат по дедлайну окна")
-	tg := routertest.OneCore(t, "откат «Применить» по пробе при закрытом :53: окно применения DNS-секции и откат покрывает TestRouterDNSApplyWindow", "TestRouterDNSApplyWindow")
+	tg := routertest.OneCore(t, "откат «Применить» по пробе при закрытом :53: генерацию и пробу DNS-секции на обоих ядрах покрывает TestRouterDNSApplyProbe", "TestRouterDNSApplyProbe")
 	kernel := tg.Core
 	routertest.RealTime(t, rtenv.DNSGuardRearm)
 	e := rtNewSrcIn(t, "dns")
@@ -315,7 +315,7 @@ func TestRouterDNSApplyReleaseWindow(t *testing.T) {
 // и удаление слушателя на обоих ядрах проверяет TestRouterDNSWindowRollbackNow.
 func TestRouterDNSEnablePanelRestart(t *testing.T) {
 	routertest.Slow(t, "перезапуск панели init-скриптом посреди включения, откат при старте")
-	tg := routertest.OneCore(t, "откат прерванного включения при перезапуске панели: ядро влияет только на перезапуск и слушатель", "TestRouterDNSWindowRollbackNow")
+	tg := routertest.OneCore(t, "откат прерванного включения при перезапуске панели: ядро влияет только на перезапуск и слушатель", "TestRouterDNSEnableDisable")
 	kernel := tg.Core
 	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)

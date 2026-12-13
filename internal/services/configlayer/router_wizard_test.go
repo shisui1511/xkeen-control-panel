@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Проверка признака мастера первого запуска на устройстве (149.1, CFG-04):
@@ -85,6 +87,7 @@ func rtWizardMark(t *testing.T, layer *Layer, status WizardStatus, want bool) {
 }
 
 func TestRouterWizardState(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	t.Run("monotonic", func(t *testing.T) {
 		dir := rtLiveDir(t)
 		layer := rtNewWizardLayer(t, dir, false)

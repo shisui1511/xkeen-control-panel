@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Несколько фиксаторов живых данных, RunLive и хук после применения на
@@ -47,6 +49,7 @@ func rtWaitFor(t *testing.T, what string, cond func() bool) {
 }
 
 func TestRouterLiveCommittersAndAfterApply(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	checker := &rtCheckChecker{}
 	after := &rtAfterRec{}
 	var orderMu sync.Mutex

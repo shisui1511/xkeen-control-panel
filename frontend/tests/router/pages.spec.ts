@@ -5,7 +5,7 @@ import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
-import { CORE_TAG, coreTagsOf, knownFailure } from './lib/known';
+import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, coreTagsOf, knownFailure } from './lib/known';
 import { routes } from './lib/pages';
 
 // Обход всех страниц настоящей панели цели (RT-05): две темы, ширины 1440 и 390 px.
@@ -34,117 +34,143 @@ const VIEWPORTS = [
 // У каждой страницы есть общий заголовок страницы
 const HEADING = '.main-content .page-header h1';
 
-test('page:settings router-class actual device', async ({ page }) => {
-  const response = await page.request.get('/api/system/stats');
-  expect(response.ok()).toBe(true);
-  const { router_profile: profile, router_model: model, platform } = await response.json();
-  expect(profile?.class).toMatch(/^(strong|medium|weak|minimal)$/);
-
-  await page.goto('/#/settings?tab=about');
-  const row = page.getByTestId('router-class-row');
-  await expect(row.getByTestId('router-class-badge')).toHaveAttribute('data-class', profile.class);
-  const detail = row.getByTestId('router-class-detail');
-  await expect(detail).toContainText(profile.arch);
-  await expect(detail).toContainText(String(profile.cpus));
-  await expect(detail).toContainText(String(profile.mem_total_mb));
-  await expect(row.getByTestId('router-class-desc')).not.toBeEmpty();
-  await expect(page.getByTestId('router-class-model')).toHaveText(model);
-  await expect(page.getByTestId('router-class-platform')).toHaveText(platform);
-
-  await page.goto('/#/');
-  await expect(page.locator(HEADING)).toBeVisible();
-  await expect(page.getByTestId('router-class-row')).toHaveCount(0);
-});
-
-test('page:dashboard theme:light sw-clean-and-theme-init', async ({ page }) => {
-  let guard = attachConsoleGuard(page);
-  const themeInitStatuses: number[] = [];
-  const onResponse = (res: { url(): string; status(): number }) => {
-    try {
-      if (new URL(res.url()).pathname === '/theme-init.js') {
-        themeInitStatuses.push(res.status());
-      }
-    } catch {
-      // не-HTTP ответ не относится к /theme-init.js
+test(
+  'page:settings router-class actual device',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'отображение класса роутера в настройках не зависит от активного ядра; covered-by: editor-mobile sheet-close vp:390'
     }
-  };
-  page.on('response', onResponse);
+  },
+  async ({ page }) => {
+    const response = await page.request.get('/api/system/stats');
+    expect(response.ok()).toBe(true);
+    const { router_profile: profile, router_model: model, platform } = await response.json();
+    expect(profile?.class).toMatch(/^(strong|medium|weak|minimal)$/);
 
-  const assertLightTheme = async (stage: string) => {
-    const state = await page.evaluate(() => ({
-      stored: localStorage.getItem('theme'),
-      theme: document.documentElement.getAttribute('data-theme'),
-      scheme: document.documentElement.getAttribute('data-scheme'),
-      themeColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content') ?? ''
-    }));
-    expect(state.stored, `${stage}: localStorage.theme`).toBe('light');
-    expect(state.theme, `${stage}: data-theme`).toBe('light');
-    expect(state.scheme, `${stage}: data-scheme`).toBe('light');
-    expect(state.themeColor, `${stage}: meta[name="theme-color"]`).toBe('#22303d');
-  };
+    await page.goto('/#/settings?tab=about');
+    const row = page.getByTestId('router-class-row');
+    await expect(row.getByTestId('router-class-badge')).toHaveAttribute(
+      'data-class',
+      profile.class
+    );
+    const detail = row.getByTestId('router-class-detail');
+    await expect(detail).toContainText(profile.arch);
+    await expect(detail).toContainText(String(profile.cpus));
+    await expect(detail).toContainText(String(profile.mem_total_mb));
+    await expect(row.getByTestId('router-class-desc')).not.toBeEmpty();
+    await expect(page.getByTestId('router-class-model')).toHaveText(model);
+    await expect(page.getByTestId('router-class-platform')).toHaveText(platform);
 
-  try {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.addInitScript(() => {
-      if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return;
-      if (!sessionStorage.getItem('rt_theme_seeded')) {
-        localStorage.setItem('theme', 'light');
-        sessionStorage.setItem('rt_theme_seeded', '1');
-      }
-    });
-
-    await page.goto('/#/dashboard', { timeout: T.page });
-    await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
-    await page.evaluate(() => document.fonts.ready);
-    await assertLightTheme('до перезагрузки');
-    // Контракт ConsoleGuard: assertClean до навигации открепляет сборщики; about:blank
-    // закрывает открытый SSE /api/configlayer/events до подключения второго ConsoleGuard.
-    await guard.assertClean();
-    await page.goto('about:blank');
-
-    guard = attachConsoleGuard(page);
-    await page.goto('/#/dashboard', { timeout: T.page });
-    await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
-    await page.evaluate(() => document.fonts.ready);
-    await assertLightTheme('после перезагрузки');
-
-    expect(
-      themeInitStatuses.filter((status) => status === 200).length,
-      '/theme-init.js загружен с HTTP 200 при входе и после перезагрузки'
-    ).toBeGreaterThanOrEqual(2);
-    expect(
-      themeInitStatuses.filter((status) => status !== 200),
-      '/theme-init.js без ошибочных статусов'
-    ).toEqual([]);
-
-    await expect
-      .poll(
-        () =>
-          page.evaluate(async () =>
-            'serviceWorker' in navigator
-              ? (await navigator.serviceWorker.getRegistrations()).length
-              : 0
-          ),
-        { message: 'регистрации Service Worker отсутствуют (G8)', timeout: T.action }
-      )
-      .toBe(0);
-    await expect
-      .poll(
-        () =>
-          page.evaluate(async () =>
-            typeof caches !== 'undefined'
-              ? (await caches.keys()).filter((k) => k.startsWith('xcp-v'))
-              : []
-          ),
-        { message: 'устаревшие кэши xcp-v* отсутствуют (G8)', timeout: T.action }
-      )
-      .toEqual([]);
-    await guard.assertClean();
-  } finally {
-    guard.detach();
-    page.off('response', onResponse);
+    await page.goto('/#/');
+    await expect(page.locator(HEADING)).toBeVisible();
+    await expect(page.getByTestId('router-class-row')).toHaveCount(0);
   }
-});
+);
+
+test(
+  'page:dashboard theme:light sw-clean-and-theme-init',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'чистая инициализация темы и отсутствие service worker не зависят от активного ядра; covered-by: editor-mobile sheet-close vp:390'
+    }
+  },
+  async ({ page }) => {
+    let guard = attachConsoleGuard(page);
+    const themeInitStatuses: number[] = [];
+    const onResponse = (res: { url(): string; status(): number }) => {
+      try {
+        if (new URL(res.url()).pathname === '/theme-init.js') {
+          themeInitStatuses.push(res.status());
+        }
+      } catch {
+        // не-HTTP ответ не относится к /theme-init.js
+      }
+    };
+    page.on('response', onResponse);
+
+    const assertLightTheme = async (stage: string) => {
+      const state = await page.evaluate(() => ({
+        stored: localStorage.getItem('theme'),
+        theme: document.documentElement.getAttribute('data-theme'),
+        scheme: document.documentElement.getAttribute('data-scheme'),
+        themeColor:
+          document.querySelector('meta[name="theme-color"]')?.getAttribute('content') ?? ''
+      }));
+      expect(state.stored, `${stage}: localStorage.theme`).toBe('light');
+      expect(state.theme, `${stage}: data-theme`).toBe('light');
+      expect(state.scheme, `${stage}: data-scheme`).toBe('light');
+      expect(state.themeColor, `${stage}: meta[name="theme-color"]`).toBe('#22303d');
+    };
+
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.addInitScript(() => {
+        if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return;
+        if (!sessionStorage.getItem('rt_theme_seeded')) {
+          localStorage.setItem('theme', 'light');
+          sessionStorage.setItem('rt_theme_seeded', '1');
+        }
+      });
+
+      await page.goto('/#/dashboard', { timeout: T.page });
+      await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
+      await page.evaluate(() => document.fonts.ready);
+      await assertLightTheme('до перезагрузки');
+      // Контракт ConsoleGuard: assertClean до навигации открепляет сборщики; about:blank
+      // закрывает открытый SSE /api/configlayer/events до подключения второго ConsoleGuard.
+      await guard.assertClean();
+      await page.goto('about:blank');
+
+      guard = attachConsoleGuard(page);
+      await page.goto('/#/dashboard', { timeout: T.page });
+      await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
+      await page.evaluate(() => document.fonts.ready);
+      await assertLightTheme('после перезагрузки');
+
+      expect(
+        themeInitStatuses.filter((status) => status === 200).length,
+        '/theme-init.js загружен с HTTP 200 при входе и после перезагрузки'
+      ).toBeGreaterThanOrEqual(2);
+      expect(
+        themeInitStatuses.filter((status) => status !== 200),
+        '/theme-init.js без ошибочных статусов'
+      ).toEqual([]);
+
+      await expect
+        .poll(
+          () =>
+            page.evaluate(async () =>
+              'serviceWorker' in navigator
+                ? (await navigator.serviceWorker.getRegistrations()).length
+                : 0
+            ),
+          { message: 'регистрации Service Worker отсутствуют (G8)', timeout: T.action }
+        )
+        .toBe(0);
+      await expect
+        .poll(
+          () =>
+            page.evaluate(async () =>
+              typeof caches !== 'undefined'
+                ? (await caches.keys()).filter((k) => k.startsWith('xcp-v'))
+                : []
+            ),
+          { message: 'устаревшие кэши xcp-v* отсутствуют (G8)', timeout: T.action }
+        )
+        .toEqual([]);
+      await guard.assertClean();
+    } finally {
+      guard.detach();
+      page.off('response', onResponse);
+    }
+  }
+);
 
 // Вкладка раздела «Конфигурация» загружена: адрес цели, вкладка видна, скелетона нет
 function configTabReady(hash: string, testId: string): (page: Page) => Promise<void> {

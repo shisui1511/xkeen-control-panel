@@ -395,6 +395,7 @@ func rtlmWaitStream(t *testing.T, traffic *services.TrafficQuotaService, step st
 
 func TestRouterLimitsMihomo(t *testing.T) {
 	routertest.Slow(t, "сверка служебного хвоста — запуск конвейера Mihomo на каждую правку лимита block, перезапуск изолированного Mihomo и медленные ответы цели для снимков /connections")
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	rtNeedBins(t, rtXrayBin, rtMihomoBin)
 	ctx := context.Background()
 	target, _ := rtlmTarget(t)
@@ -665,6 +666,7 @@ func TestRouterLimitsMihomo(t *testing.T) {
 
 func TestRouterLimitsXray(t *testing.T) {
 	routertest.Slow(t, "опрос счётчиков Xray раз в 10 с (базовая линия и дельта на каждом шаге), сверка хвоста Mihomo на правки лимитов и запуск Mihomo для смены ядра")
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	rtNeedBins(t, rtXrayBin, rtMihomoBin)
 	ctx := context.Background()
 	target, targetHits := rtlmTarget(t)

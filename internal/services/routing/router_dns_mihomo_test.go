@@ -17,6 +17,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 	"gopkg.in/yaml.v3"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing/lists"
 )
@@ -235,6 +236,7 @@ func rtdmEqual(a, b []string) bool {
 }
 
 func TestRouterDNSMihomoPaths(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	svc := rtdsServiceDomain()
 	if !rtdsFirmwareAlive(svc, 10*time.Second) {
 		t.Fatal("резолвер прошивки не отвечает на 127.0.0.1:53 до теста")

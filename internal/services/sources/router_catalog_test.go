@@ -217,6 +217,7 @@ func rtKernelReason(out []byte) string {
 // источник и исключённые фильтром узлы в каталог ядра не попадают; подписка с
 // разными снимками по ядрам даёт разные списки.
 func TestRouterCatalogMatchesFiles(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	rtNeedKernels(t, true, true)
 	e := rtNewEnv(t, true, true)
 	link := rtLink(t, "vless_ws")
@@ -381,6 +382,7 @@ func rtDraftRaw(t *testing.T, e *rtEnv, name string) string {
 // ревизией черновика; секции источников в extra и недопустимые имена отвергаются
 // без правки; хук SetDraftExtras кладёт секции в ту же правку, что «Добавить».
 func TestRouterDeleteWithAndDraftExtras(t *testing.T) {
+	routertest.OneCore(t, "обновление, фильтрация и хранение источников узлов не зависят от активного ядра", "TestRouterRefreshOutcomeJSONKeys")
 	e := rtNewEnv(t, false, false)
 	const groups = "test_groups"
 

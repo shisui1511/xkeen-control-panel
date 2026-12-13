@@ -249,6 +249,7 @@ var rtGeoRoutes = []struct{ method, path string }{
 // поиск, защита маршрутов и настоящий запуск -ug с занятостью замка и выводом по смещениям.
 func TestRouterGeodataAPI(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальная загрузка: настоящий запуск xkeen -ug скачивает базы из интернета")
+	routertest.OneCore(t, "API вкладки геоданных и запуск xkeen -ug не зависят от активного ядра", "TestRouterGeodataScheduleWaitsApply")
 	e := rtNewSrc(t)
 
 	e.freshDraft()

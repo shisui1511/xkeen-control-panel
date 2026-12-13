@@ -84,7 +84,7 @@ func rtXrayTest(t *testing.T, bin, workDir, file, tag, kind string) (string, err
 }
 
 func TestRouterListsIndexAndExtract(t *testing.T) {
-	tg := routertest.Current(t)
+	tg := routertest.OneCore(t, "работа со списками и каталогом geodata не зависит от активного ядра", "TestRouterGeodataEdit")
 	ix, files := rtDatIndex(t)
 
 	seenReal := map[string]bool{}
@@ -248,7 +248,7 @@ func TestRouterListsIndexAndExtract(t *testing.T) {
 }
 
 func TestRouterListsCatalog(t *testing.T) {
-	routertest.Current(t)
+	routertest.OneCore(t, "работа со списками и каталогом geodata не зависит от активного ядра", "TestRouterGeodataEdit")
 	ix, _ := rtDatIndex(t)
 
 	view, err := Resolve(ix, nil)

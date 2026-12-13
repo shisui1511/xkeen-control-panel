@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Возврат маршрутизации обычным «Применить», взятие на старте слоя, дрейф
@@ -60,6 +62,7 @@ func (e *rtTakeoverEnv) restart(t *testing.T) *ResultView {
 // который пользователь вернул сам, не перезаписывается (release_conflict); после
 // уборки возврат проходит побайтно, а повторное взятие снова работает.
 func TestRouterRoutingReleaseLifecycle(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	e := rtNewTakeoverEnv(t)
 
 	// «Применить» при одном Xray: Mihomo не взят, config.yaml на прежнем профиле.
@@ -233,6 +236,7 @@ func equalStrings(a, b []string) bool {
 }
 
 func TestRouterRoutingDrift(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	e := rtNewTakeoverEnv(t)
 
 	// Предпросмотр до взятия: 05_routing.json уйдёт, смешанный 00_api.json останется.
@@ -370,6 +374,7 @@ func TestRouterRoutingDrift(t *testing.T) {
 }
 
 func TestRouterKernelInstalledAutoTake(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	e := rtNewTakeoverEnv(t)
 
 	// Установлен только Xray: взятие касается его одного.
@@ -463,6 +468,7 @@ func waitApplyDone(t *testing.T, events <-chan Event) ApplyView {
 // итог публикуется ещё под замком применения (дальше идёт хвост запуска —
 // уведомления и событие routing), и запуск, пришедший в этот хвост, ждёт замок.
 func TestRouterApplyRightAfterDone(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	e := rtNewTakeoverEnv(t)
 	events, cancel, err := e.layer.Subscribe()
 	if err != nil {

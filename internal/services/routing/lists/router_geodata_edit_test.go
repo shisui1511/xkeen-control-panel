@@ -74,7 +74,7 @@ func rtBackups(path string) int {
 }
 
 func TestRouterGeodataEdit(t *testing.T) {
-	tg := routertest.Current(t)
+	tg := routertest.CoreSpecific(t)
 
 	const twoEntries = "// комментарий сверху\n" +
 		"{\n" +

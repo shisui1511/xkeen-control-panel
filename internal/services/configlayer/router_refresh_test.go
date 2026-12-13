@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Проверка фонового обновления источника на устройстве: настоящие хранилище,
@@ -185,6 +187,7 @@ func rtDrainSteps(ch <-chan Event) []StepView {
 }
 
 func TestRouterSourceRefresh(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	e := rtNewRefreshEnv(t)
 	layer := e.layer
 	ctx := context.Background()

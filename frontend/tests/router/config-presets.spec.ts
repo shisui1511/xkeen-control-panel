@@ -5,7 +5,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
-import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
+import { ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 import {
   addToDraft,
   api,
@@ -513,11 +513,18 @@ async function prepareXKeen(page: Page): Promise<() => Promise<void>> {
 test(
   'presets: взятие с пресетом',
   {
-    tag: CORE_TAG,
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'взятие маршрутизации с пресетом: «Применить» с перезапуском ядра'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'взятие маршрутизации с пресетом: «Применить» с перезапуском ядра'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'взятие маршрутизации с применением пресета не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 10);

@@ -5,7 +5,14 @@ import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { attachConsoleGuard } from './lib/console';
 import { T } from './lib/env';
-import { FULL_TAG, TIER_FULL_ANNOTATION, knownFailure } from './lib/known';
+import {
+  CORE_TAG,
+  FULL_TAG,
+  ONE_CORE_ANNOTATION,
+  ONE_CORE_TAG,
+  TIER_FULL_ANNOTATION,
+  knownFailure
+} from './lib/known';
 import { api } from './lib/nodes-api';
 
 // Каналы и тип версии на карточке «Обновление» настоящей панели (D-28, D-29, D-32): страница
@@ -199,11 +206,18 @@ for (const channel of ['stable', 'beta'] as const) {
   test(
     `update auto-status: ${channel}`,
     {
-      tag: FULL_TAG,
-      annotation: {
-        type: TIER_FULL_ANNOTATION,
-        description: 'реальная загрузка: релизы GitHub, лимит запросов API стенда'
-      }
+      tag: [FULL_TAG, ONE_CORE_TAG],
+      annotation: [
+        {
+          type: TIER_FULL_ANNOTATION,
+          description: 'реальная загрузка: релизы GitHub, лимит запросов API стенда'
+        },
+        {
+          type: ONE_CORE_ANNOTATION,
+          description:
+            'состояние автообновлений панели не зависит от активного ядра; covered-by: update kinds: бейдж текущей версии'
+        }
+      ]
     },
     async ({ page }) => {
       test.setTimeout(T.page * 4 + T.action * 10);
@@ -303,11 +317,18 @@ for (const theme of ['light', 'dark'] as const) {
     test(
       `update axe: theme:${theme} vp:${vp.width}`,
       {
-        tag: FULL_TAG,
-        annotation: {
-          type: TIER_FULL_ANNOTATION,
-          description: 'реальная загрузка: релизы GitHub, лимит запросов API стенда'
-        }
+        tag: [FULL_TAG, ONE_CORE_TAG],
+        annotation: [
+          {
+            type: TIER_FULL_ANNOTATION,
+            description: 'реальная загрузка: релизы GitHub, лимит запросов API стенда'
+          },
+          {
+            type: ONE_CORE_ANNOTATION,
+            description:
+              'проверка доступности вкладки обновлений не зависит от активного ядра; covered-by: update kinds: бейдж текущей версии'
+          }
+        ]
       },
       async ({ page }) => {
         test.setTimeout(T.page * 3 + T.action * 4);
@@ -399,44 +420,55 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 for (const lang of ['ru', 'en'] as const) {
-  test(`update channels: подписи и выбор (${lang})`, async ({ page }) => {
-    test.setTimeout(T.page * 3 + T.action * 4);
-    const guard = attachConsoleGuard(page);
-    await openUpdates(page, lang);
+  test(
+    `update channels: подписи и выбор (${lang})`,
+    {
+      tag: ONE_CORE_TAG,
+      annotation: {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'переключение канала обновлений панели не зависит от активного ядра; covered-by: update kinds: бейдж текущей версии'
+      }
+    },
+    async ({ page }) => {
+      test.setTimeout(T.page * 3 + T.action * 4);
+      const guard = attachConsoleGuard(page);
+      await openUpdates(page, lang);
 
-    const row = page.locator('[data-testid="update-channel-row"]');
-    const main = row.getByRole('button', { name: text(lang, 'settings.channel_stable') });
-    const preview = row.getByRole('button', { name: text(lang, 'settings.channel_beta') });
-    await expect(main).toBeVisible({ timeout: T.action });
-    await expect(preview).toBeVisible({ timeout: T.action });
+      const row = page.locator('[data-testid="update-channel-row"]');
+      const main = row.getByRole('button', { name: text(lang, 'settings.channel_stable') });
+      const preview = row.getByRole('button', { name: text(lang, 'settings.channel_beta') });
+      await expect(main).toBeVisible({ timeout: T.action });
+      await expect(preview).toBeVisible({ timeout: T.action });
 
-    // выбираем сегмент, отличный от сохранённого, чтобы путь сохранения точно выполнялся
-    const target: Channel = (savedChannel ?? 'stable') === 'beta' ? 'stable' : 'beta';
-    const segment = target === 'beta' ? preview : main;
-    await segment.click();
+      // выбираем сегмент, отличный от сохранённого, чтобы путь сохранения точно выполнялся
+      const target: Channel = (savedChannel ?? 'stable') === 'beta' ? 'stable' : 'beta';
+      const segment = target === 'beta' ? preview : main;
+      await segment.click();
 
-    await expect
-      .poll(async () => readChannel(page), {
-        timeout: T.action,
-        message: 'GET /api/update/channel не вернул выбранный канал'
-      })
-      .toBe(target);
-    await expect(row.locator('.field-row-desc')).toHaveText(
-      text(lang, `settings.channel_${target}_desc`),
-      { timeout: T.action }
-    );
+      await expect
+        .poll(async () => readChannel(page), {
+          timeout: T.action,
+          message: 'GET /api/update/channel не вернул выбранный канал'
+        })
+        .toBe(target);
+      await expect(row.locator('.field-row-desc')).toHaveText(
+        text(lang, `settings.channel_${target}_desc`),
+        { timeout: T.action }
+      );
 
-    await page.reload();
-    await expect(row).toBeVisible({ timeout: T.page });
-    await expect(
-      row.getByRole('button', { name: text(lang, `settings.channel_${target}`) })
-    ).toHaveAttribute('aria-pressed', 'true', { timeout: T.action });
+      await page.reload();
+      await expect(row).toBeVisible({ timeout: T.page });
+      await expect(
+        row.getByRole('button', { name: text(lang, `settings.channel_${target}`) })
+      ).toHaveAttribute('aria-pressed', 'true', { timeout: T.action });
 
-    await guard.assertClean();
-  });
+      await guard.assertClean();
+    }
+  );
 }
 
-test('update kinds: бейдж текущей версии', async ({ page }) => {
+test('update kinds: бейдж текущей версии', { tag: CORE_TAG }, async ({ page }) => {
   test.setTimeout(T.page * 2 + T.action * 2);
   const guard = attachConsoleGuard(page);
   // номер сборки — из /api/version панели: состояние обновлений его может ещё не нести

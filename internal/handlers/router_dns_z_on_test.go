@@ -147,7 +147,7 @@ func (e *rtSrc) rtDNSRestoreSection(section string, orig json.RawMessage) {
 // Applied содержит сервер. Метка ядра: DNS-секция и перехват — у активного ядра.
 func TestRouterDNSApplyWindow(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальное время: окно «Применить» DNS без «Оставить» ждёт откат по таймеру")
-	tg := routertest.CoreSpecific(t)
+	tg := routertest.OneCore(t, "окно подтверждения при Apply с правками DNS — общий автомат окна; форматы секций DNS обоих ядер покрывает TestRouterDNSApplyProbe", "TestRouterDNSApplyProbe")
 	kernel := tg.Core
 	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepareOn(t, e, kernel, true)

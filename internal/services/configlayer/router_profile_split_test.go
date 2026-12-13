@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Разделение владения маршрутизацией по ядрам на устройстве (147.1, D-06, D-07):
@@ -97,6 +99,7 @@ func (e *rtTakeoverEnv) setRouting(t *testing.T, raw string) *ResultView {
 }
 
 func TestRouterProfileSplitOps(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	e := rtNewSplitEnv(t)
 
 	// Оба ядра у панели: секция без поля mihomo ведёт себя как раньше.
@@ -236,6 +239,7 @@ func hasRestartNote(notes []RestartNote, kernel, reason string) bool {
 // config.yaml на выбранный профиль, цель проверяет настоящий `mihomo -t`, отказ
 // и сбой записи оставляют всё как было.
 func TestRouterProfileTargetRelease(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	e := rtNewSplitEnv(t)
 	e.writeProfile(t, "other", rtTkUserProfile)
 	const toOther = `{"v":1,"managed":true,"mihomo":false,"mihomo_profile":"other"}`
@@ -341,6 +345,7 @@ func TestRouterProfileTargetRelease(t *testing.T) {
 // он становится profiles/config-xkeen[-N].yaml, содержимое то же побайтно; сбой
 // записи и прерванная запись возвращают всё.
 func TestRouterProfileTargetKeepsXKeen(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	e := rtNewSplitEnvKind(t, true)
 	e.writeProfile(t, "other", rtTkUserProfile)
 	const toOther = `{"v":1,"managed":true,"mihomo":false,"mihomo_profile":"other"}`

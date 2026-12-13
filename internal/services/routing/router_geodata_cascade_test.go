@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing/lists"
 )
@@ -204,6 +205,7 @@ func (d *rtgDat) requireNoProviders(t *testing.T, file, tag string) {
 }
 
 func TestRouterGeodataCascade(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	// «Убрать список из условий»: правило с одним условием-списком умирает (Impact
 	// называет его заранее), у правила с соседним условием остаётся порт; пометка и
 	// правила — одной ревизией; после «Применить» оба ядра без ссылок на файл.

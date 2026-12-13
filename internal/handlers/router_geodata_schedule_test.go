@@ -213,6 +213,7 @@ func rtGeoSkipNetwork(t *testing.T, snap map[string]any) {
 func (e *rtSrc) rtGeoNodeCleanup() {
 	e.t.Helper()
 	e.t.Cleanup(func() {
+		e.rtGeoWaitIdle(rtGeoRunLimit)
 		e.rtRstIdle()
 		id := e.rtRstMyEntry()
 		if id == "" {
@@ -238,6 +239,163 @@ func (e *rtSrc) rtGeoToggleNode(link string) {
 	e.rtRstAddMyNode(link)
 }
 
+type rtGeoMihomoApply struct {
+	wasDesired bool
+	taken      *rtCoresLiveMihomo
+	tg         routertest.Target
+}
+
+func rtGeoCleanupMihomoInboundsClear(t *testing.T, e *rtSrc) {
+	c := e.with(t)
+	c.rtGeoWaitIdle(rtGeoRunLimit)
+	c.rtRstIdle()
+	c.resetDraft()
+	r := c.call(http.MethodPost, "/api/configlayer/draft", map[string]any{
+		"revision": c.rtRtRevision(),
+		"section":  "mihomo_inbounds",
+		"value":    nil,
+	})
+	if r.Status != http.StatusOK {
+		t.Errorf("очистка mihomo_inbounds: %d %s", r.Status, r.Code)
+		return
+	}
+	if c.rtRtDraftChanges() > 0 {
+		c.rtRtApplyOK("очистка mihomo_inbounds после расписания geodata")
+		c.rtRstIdle()
+	}
+}
+
+func rtGeoCleanupMihomoInboundsRestore(t *testing.T, e *rtSrc, origForm any, origAdv string) {
+	c := e.with(t)
+	c.rtGeoWaitIdle(rtGeoRunLimit)
+	c.rtRstIdle()
+	c.resetDraft()
+	sv := c.rtCoresPost("/save", map[string]any{
+		"kernel":   "mihomo",
+		"section":  "inbounds",
+		"form":     origForm,
+		"advanced": origAdv,
+	})
+	if sv.Status != http.StatusOK {
+		t.Errorf("возврат mihomo_inbounds: %d %s", sv.Status, sv.Code)
+		return
+	}
+	if c.rtRtDraftChanges() > 0 {
+		c.rtRtApplyOK("возврат mihomo_inbounds после расписания geodata")
+		c.rtRstIdle()
+	}
+}
+
+func rtGeoPrepareMihomoApply(t *testing.T, e *rtSrc, tg routertest.Target) *rtGeoMihomoApply {
+	t.Helper()
+	wasDesired, _ := e.rtRtOwnership("mihomo")
+	if !wasDesired {
+		t.Cleanup(func() { rtGeoCleanupMihomoInboundsClear(t, e) })
+	} else if sec := rtCoresSection(e.rtCoresView("mihomo"), "inbounds"); sec != nil {
+		origForm := sec["form"]
+		origAdv, _ := sec["advanced"].(string)
+		t.Cleanup(func() { rtGeoCleanupMihomoInboundsRestore(t, e, origForm, origAdv) })
+	}
+	return &rtGeoMihomoApply{wasDesired: wasDesired, tg: tg}
+}
+
+func (m *rtGeoMihomoApply) prepareDraft(t *testing.T, e *rtSrc) {
+	t.Helper()
+	if !m.wasDesired && m.taken == nil {
+		m.taken = rtCoresLiveMihomoTakeDraft(t, e, m.tg)
+		// В LIFO выполняется до rtCoresLiveCleanup, чтобы выпуск маршрутизации не попал на 409 geodata_busy.
+		t.Cleanup(func() { e.with(t).rtGeoWaitIdle(rtGeoRunLimit) })
+	}
+	rtCoresLiveMihomoChangeTun(t, e)
+}
+
+func rtGeoCheckSlotClock(t *testing.T, now, reqStart, reqEnd time.Time) {
+	t.Helper()
+	if now.Before(reqStart.Add(-time.Second)) || now.After(reqEnd) {
+		t.Fatalf("schedule.now %s вне запроса снимка %s…%s: часы теста и панели расходятся",
+			now.Format(time.RFC3339), reqStart.Format(time.RFC3339), reqEnd.Format(time.RFC3339))
+	}
+}
+
+type rtGeoWaitObs struct {
+	sawWaiting       bool
+	sawRunning       bool
+	lastApplyRunning time.Time
+	applyEnd         time.Time
+	lastAt           time.Time
+	snap             map[string]any
+}
+
+func rtGeoStepApplyObs(obs *rtGeoWaitObs, applyRunning bool, now time.Time) {
+	if applyRunning {
+		obs.lastApplyRunning = now
+	} else if obs.applyEnd.IsZero() && !obs.lastApplyRunning.IsZero() {
+		obs.applyEnd = now
+	}
+}
+
+func rtGeoWaitSleep(applyEnd time.Time) {
+	// waiting_apply живёт, пока идёт применение (на Mihomo около секунды): пока оно не
+	// закончилось, опрос частый, иначе флаг не успевает попасть в выборку.
+	if applyEnd.IsZero() {
+		time.Sleep(50 * time.Millisecond)
+		return
+	}
+	time.Sleep(500 * time.Millisecond)
+}
+
+func rtGeoPollApplyAndRun(t *testing.T, e *rtSrc, attempt int, slotLocal, lastAt0 time.Time) rtGeoWaitObs {
+	t.Helper()
+	var obs rtGeoWaitObs
+	deadline := slotLocal.Add(rtGeoRunLimit)
+	for {
+		if time.Now().After(deadline) {
+			t.Fatalf("попытка %d: запуск по расписанию не закончился за %v после слота (waiting_apply=%v, running=%v)", attempt, rtGeoRunLimit, obs.sawWaiting, obs.sawRunning)
+		}
+		// состояние «Применить» снимается раньше снимка менеджера и сразу: его время —
+		// точка наблюдения; запрос снимка во время применения может занять секунды
+		applyRunning, _ := e.rtRstApplyView()["running"].(bool)
+		now := time.Now()
+		obs.snap = e.rtGeoSnapshot()
+		rtGeoStepApplyObs(&obs, applyRunning, now)
+		waiting := rtGeoRun(obs.snap, "waiting_apply")
+		running := rtGeoRun(obs.snap, "running")
+		obs.sawWaiting = obs.sawWaiting || waiting
+		obs.sawRunning = obs.sawRunning || running
+		obs.lastAt = rtGeoLastAt(t, obs.snap)
+		if obs.lastAt.After(lastAt0) && !running && !waiting {
+			return obs
+		}
+		rtGeoWaitSleep(obs.applyEnd)
+	}
+}
+
+func rtGeoNextLead(applyDur, current time.Duration) time.Duration {
+	if applyDur <= 0 {
+		return current
+	}
+	lead := applyDur / 2
+	const minLead = 150 * time.Millisecond
+	if lead < minLead && minLead < applyDur {
+		return minLead
+	}
+	return lead
+}
+
+func rtGeoVerifyWaitTiming(t *testing.T, slot, lastAt, lastApplyRunning time.Time) {
+	t.Helper()
+	// Запуск стартовал после слота и после конца применения: его время не раньше
+	// последнего наблюдения идущего применения. Время в запуске — с точностью до секунды,
+	// а состояние «Применить» гаснет чуть позже отпускания замка, поэтому допуск — секунда.
+	if lastAt.Before(slot.Truncate(time.Second)) {
+		t.Errorf("last_run.at %s раньше слота %s", lastAt.Format(time.RFC3339), slot.Format(time.RFC3339))
+	}
+	if !lastApplyRunning.IsZero() && lastAt.Add(time.Second).Before(lastApplyRunning.Truncate(time.Second)) {
+		t.Errorf("запуск -ug начался (%s) раньше, чем закончилось «Применить» (последнее наблюдение идущего применения %s)",
+			lastAt.Format(time.RFC3339), lastApplyRunning.Format(time.RFC3339))
+	}
+}
+
 // TestRouterGeodataScheduleWaitsApply: слот расписания наступает, пока идёт «Применить»
 // (D-29, D-11, D-14). Расписание ставится настоящим вызовом API на ближайшую целую
 // минуту через 90 с и больше по часам роутера; за 3 с до слота запускается
@@ -247,7 +405,7 @@ func (e *rtSrc) rtGeoToggleNode(link string) {
 // на следующий запуск, один повтор.
 func TestRouterGeodataScheduleWaitsApply(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальное время: слот расписания geodata наступает через 90 с и больше по часам роутера")
-	routertest.CoreSpecific(t)
+	tg := routertest.CoreSpecific(t)
 	rtGeoNeedXKeen(t)
 	e := rtNewSrc(t)
 	e.freshDraft()
@@ -255,10 +413,14 @@ func TestRouterGeodataScheduleWaitsApply(t *testing.T) {
 	e.rtGeoKeepState()
 	e.rtGeoNodeCleanup()
 	link := rtLinkText(t, "vless_ws")
+	var mh *rtGeoMihomoApply
+	if tg.Core == "mihomo" {
+		mh = rtGeoPrepareMihomoApply(t, e, tg)
+	}
 
-	// Опережение слота началом «Применить». На Mihomo применение (горячая подмена) длится
-	// около 2 с и при опережении 3 с кончается до слота; повтор берёт половину
-	// измеренной длительности, чтобы слот пришёлся на середину применения.
+	// Опережение слота началом «Применить». На Mihomo применение со сменой tun.stack
+	// идёт полным перезапуском (как xkeen -restart на Xray), а повтор при более быстром
+	// применении берёт половину измеренной длительности.
 	lead := 3 * time.Second
 	var applyDur time.Duration
 	for attempt := 1; attempt <= 2; attempt++ {
@@ -272,10 +434,7 @@ func TestRouterGeodataScheduleWaitsApply(t *testing.T) {
 		snap := e.rtGeoSnapshot()
 		reqEnd := time.Now()
 		sch := rtGeoSchedOf(t, snap)
-		if sch.now.Before(reqStart.Add(-time.Second)) || sch.now.After(reqEnd) {
-			t.Fatalf("schedule.now %s вне запроса снимка %s…%s: часы теста и панели расходятся",
-				sch.now.Format(time.RFC3339), reqStart.Format(time.RFC3339), reqEnd.Format(time.RFC3339))
-		}
+		rtGeoCheckSlotClock(t, sch.now, reqStart, reqEnd)
 		rtGeoSkipWindowAt(t, sch.now, 15*time.Minute)
 		lastAt0 := rtGeoLastAt(t, snap)
 
@@ -283,7 +442,11 @@ func TestRouterGeodataScheduleWaitsApply(t *testing.T) {
 		slotLocal := rtGeoCeilMinute(time.Now().Add(90 * time.Second))
 		slot := slotLocal.In(sch.now.Location())
 		e.rtGeoSetSchedule(true, -1, slot.Hour(), slot.Minute())
-		e.rtGeoToggleNode(link)
+		if mh != nil {
+			mh.prepareDraft(t, e)
+		} else {
+			e.rtGeoToggleNode(link)
+		}
 
 		// запись расписания и узла после «-ug» может занять десятки секунд: если запас
 		// слота ушёл, «Применить» всё равно пришло бы после слота
@@ -295,80 +458,27 @@ func TestRouterGeodataScheduleWaitsApply(t *testing.T) {
 		applyStart := time.Now()
 		e.rtRstStartApply()
 
-		var (
-			sawWaiting, sawRunning bool
-			lastApplyRunning       time.Time
-			applyEnd               time.Time
-			lastAt                 time.Time
-		)
-		deadline := slotLocal.Add(rtGeoRunLimit)
-		for {
-			if time.Now().After(deadline) {
-				t.Fatalf("попытка %d: запуск по расписанию не закончился за %v после слота (waiting_apply=%v, running=%v)", attempt, rtGeoRunLimit, sawWaiting, sawRunning)
-			}
-			// состояние «Применить» снимается раньше снимка менеджера и сразу: его время —
-			// точка наблюдения; запрос снимка во время применения может занять секунды
-			applyRunning, _ := e.rtRstApplyView()["running"].(bool)
-			now := time.Now()
-			snap = e.rtGeoSnapshot()
-			if applyRunning {
-				lastApplyRunning = now
-			} else if applyEnd.IsZero() && !lastApplyRunning.IsZero() {
-				applyEnd = now
-			}
-			if rtGeoRun(snap, "waiting_apply") {
-				sawWaiting = true
-			}
-			running := rtGeoRun(snap, "running")
-			if running {
-				sawRunning = true
-			}
-			lastAt = rtGeoLastAt(t, snap)
-			if lastAt.After(lastAt0) && !running && !rtGeoRun(snap, "waiting_apply") {
-				break
-			}
-			// waiting_apply живёт, пока идёт применение (на Mihomo около секунды): пока оно не
-			// закончилось, опрос частый, иначе флаг не успевает попасть в выборку
-			if applyEnd.IsZero() {
-				time.Sleep(50 * time.Millisecond)
-			} else {
-				time.Sleep(500 * time.Millisecond)
-			}
-		}
-		if !lastApplyRunning.IsZero() && !applyEnd.IsZero() {
-			applyDur = applyEnd.Sub(applyStart)
+		obs := rtGeoPollApplyAndRun(t, e, attempt, slotLocal, lastAt0)
+		if !obs.lastApplyRunning.IsZero() && !obs.applyEnd.IsZero() {
+			applyDur = obs.applyEnd.Sub(applyStart)
 		}
 		t.Logf("попытка %d: слот %02d:%02d, применение длилось около %.1f с, waiting_apply=%v, running=%v, last_run.at=%s",
-			attempt, slot.Hour(), slot.Minute(), applyDur.Seconds(), sawWaiting, sawRunning, lastAt.Format(time.RFC3339))
+			attempt, slot.Hour(), slot.Minute(), applyDur.Seconds(), obs.sawWaiting, obs.sawRunning, obs.lastAt.Format(time.RFC3339))
 		e.rtRstIdle()
 		if ok, code := rtRstResult(e.rtRstApplyView()); !ok {
 			t.Errorf("«Применить» во время слота закончилось не успешно: код %q", code)
 		}
 
-		if !sawWaiting {
+		if !obs.sawWaiting {
 			if attempt == 2 {
 				t.Fatalf("waiting_apply не наблюдался за две попытки: применение заканчивалось раньше слота (длительность последнего около %.1f с, запуск -ug по слоту ушёл без ожидания)", applyDur.Seconds())
 			}
-			if applyDur > 0 {
-				lead = applyDur / 2
-				if lead < 500*time.Millisecond {
-					lead = 500 * time.Millisecond
-				}
-			}
+			lead = rtGeoNextLead(applyDur, lead)
 			t.Logf("применение закончилось раньше слота: повтор со сдвигом слота, опережение %.1f с", lead.Seconds())
 			continue
 		}
-		// Запуск стартовал после слота и после конца применения: его время не раньше
-		// последнего наблюдения идущего применения. Время в запуске — с точностью до секунды,
-		// а состояние «Применить» гаснет чуть позже отпускания замка, поэтому допуск — секунда.
-		if lastAt.Before(slot.Truncate(time.Second)) {
-			t.Errorf("last_run.at %s раньше слота %s", lastAt.Format(time.RFC3339), slot.Format(time.RFC3339))
-		}
-		if !lastApplyRunning.IsZero() && lastAt.Add(time.Second).Before(lastApplyRunning.Truncate(time.Second)) {
-			t.Errorf("запуск -ug начался (%s) раньше, чем закончилось «Применить» (последнее наблюдение идущего применения %s)",
-				lastAt.Format(time.RFC3339), lastApplyRunning.Format(time.RFC3339))
-		}
-		rtGeoSkipNetwork(t, snap)
+		rtGeoVerifyWaitTiming(t, slot, obs.lastAt, obs.lastApplyRunning)
+		rtGeoSkipNetwork(t, obs.snap)
 		return
 	}
 }

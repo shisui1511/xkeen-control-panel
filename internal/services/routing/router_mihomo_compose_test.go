@@ -13,6 +13,8 @@ import (
 	"sort"
 	"testing"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Состав групп Mihomo совпадает с Resolve: фильтры группы считаются по именам для
@@ -62,6 +64,7 @@ func rtmGroupAll(t *testing.T, c *rtMihomoCore, group string) []string {
 // подстрока «dup 2» отбирают по Resolve одно, а по именам провайдера — другое;
 // группа в Mihomo обязана содержать ровно узлы Resolve.
 func TestRouterMihomoGroupComposition(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	core := rtNewMihomoCore(t)
 	e := rtNewEnv(t, rtWithMihomoCore(core), rtWithKernels(rtMihomoOnly))
 	e.writeUserProfile(t)

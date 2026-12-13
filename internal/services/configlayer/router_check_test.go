@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Проверка до записи на устройстве: настоящий слой, настоящее хранилище и
@@ -116,6 +118,7 @@ func rtNewCheckLayer(t *testing.T, register func(l *Layer)) (*Layer, string) {
 }
 
 func TestRouterCheckerBlocksApply(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	checker := &rtCheckChecker{}
 	layer, file := rtNewCheckLayer(t, func(l *Layer) {
 		if err := l.RegisterChecker(checker); err != nil {

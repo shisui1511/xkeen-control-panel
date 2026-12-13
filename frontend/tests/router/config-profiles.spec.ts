@@ -388,10 +388,18 @@ test(
 test(
   'profiles: черновик блокирует переход',
   {
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'отказы при открытом черновике и активация профиля Mihomo с перезапуском'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'отказы при открытом черновике и активация профиля Mihomo с перезапуском'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'блокировка смены профиля открытым черновиком не зависит от активного ядра; covered-by: profiles: активация и возврат'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 16);
@@ -436,10 +444,18 @@ test(
 test(
   'profiles: цель возврата',
   {
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'активация профиля Mihomo и возврат: полный перезапуск Mihomo на каждом шаге'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'активация профиля Mihomo и возврат: полный перезапуск Mihomo на каждом шаге'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'выбор цели возврата при переключении профилей Mihomo не зависит от активного ядра; covered-by: profiles: активация и возврат'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 16);
@@ -630,46 +646,65 @@ test(
   }
 );
 
-test('profiles: копия профиля панели', async ({ page }) => {
-  test.setTimeout(T.save * 8);
-  test.skip(initial === null, 'Mihomo не установлен');
-  test.skip(initial?.plain === true, 'config.yaml — обычный файл: переход его усыновит');
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  await resetDraft(page);
-  await ensurePanelOwns(page);
-  await openCores(page);
+test(
+  'profiles: копия профиля панели',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'создание копии профиля панели Mihomo не зависит от активного ядра; covered-by: profiles: активация и возврат'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 8);
+    test.skip(initial === null, 'Mihomo не установлен');
+    test.skip(initial?.plain === true, 'config.yaml — обычный файл: переход его усыновит');
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    await resetDraft(page);
+    await ensurePanelOwns(page);
+    await openCores(page);
 
-  // «Копировать» на строке панели: сегмент «Копия профиля», источник — профиль панели
-  await page.getByTestId('profile-panel-copy').click();
-  const dialog = page.getByTestId('new-profile-modal');
-  await expect(dialog).toBeVisible({ timeout: T.action });
-  await expect(page.getByTestId('new-profile-mode-copy')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId('new-profile-source')).toHaveValue('xcp-main');
-  await expect(page.getByTestId('new-profile-summary-loading')).toHaveCount(0, {
-    timeout: T.page
-  });
-  await expect(page.getByTestId('new-profile-summary')).toContainText(
-    startOf('cfg.prof.sum_copy_panel')
-  );
+    // «Копировать» на строке панели: сегмент «Копия профиля», источник — профиль панели
+    await page.getByTestId('profile-panel-copy').click();
+    const dialog = page.getByTestId('new-profile-modal');
+    await expect(dialog).toBeVisible({ timeout: T.action });
+    await expect(page.getByTestId('new-profile-mode-copy')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('new-profile-source')).toHaveValue('xcp-main');
+    await expect(page.getByTestId('new-profile-summary-loading')).toHaveCount(0, {
+      timeout: T.page
+    });
+    await expect(page.getByTestId('new-profile-summary')).toContainText(
+      startOf('cfg.prof.sum_copy_panel')
+    );
 
-  await page.getByTestId('new-profile-name').fill(`${PREFIX}copy`);
-  profilesCreated = true;
-  await page.getByTestId('new-profile-confirm').click();
-  await expect(dialog).toBeHidden({ timeout: T.save });
-  await expect(page.getByTestId(`profile-row-${PREFIX}copy`)).toBeVisible({ timeout: T.page });
+    await page.getByTestId('new-profile-name').fill(`${PREFIX}copy`);
+    profilesCreated = true;
+    await page.getByTestId('new-profile-confirm').click();
+    await expect(dialog).toBeHidden({ timeout: T.save });
+    await expect(page.getByTestId(`profile-row-${PREFIX}copy`)).toBeVisible({ timeout: T.page });
 
-  await guard.assertClean();
-});
+    await guard.assertClean();
+  }
+);
 
 test(
   'profiles: копия недоступна без файла',
   {
-    annotation: {
-      type: SLOW_ANNOTATION,
-      description: 'подготовка профилей Mihomo с перезапуском ядра'
-    }
+    tag: ONE_CORE_TAG,
+    annotation: [
+      {
+        type: SLOW_ANNOTATION,
+        description: 'подготовка профилей Mihomo с перезапуском ядра'
+      },
+      {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'запрет копирования профиля без файла на диске не зависит от активного ядра; covered-by: profiles: активация и возврат'
+      }
+    ]
   },
   async ({ page }) => {
     test.setTimeout(T.save * 16);
@@ -796,54 +831,67 @@ test(
   }
 );
 
-test('profiles: заполнить секции', async ({ page }) => {
-  test.setTimeout(T.save * 8);
-  test.skip(initial === null, 'Mihomo не установлен');
-  test.skip(initial?.plain === true, 'config.yaml — обычный файл: переход его усыновит');
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await startPage(page);
-  await resetDraft(page);
-  await ensurePanelOwns(page);
-  await openCores(page);
+test(
+  'profiles: заполнить секции',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'диалог заполнения секций профиля Mihomo не зависит от активного ядра; covered-by: profiles: активация и возврат'
+    }
+  },
+  async ({ page }) => {
+    test.setTimeout(T.save * 8);
+    test.skip(initial === null, 'Mihomo не установлен');
+    test.skip(initial?.plain === true, 'config.yaml — обычный файл: переход его усыновит');
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await startPage(page);
+    await resetDraft(page);
+    await ensurePanelOwns(page);
+    await openCores(page);
 
-  // «Заполнить из профиля» есть только у панели-владельца
-  await page.getByTestId('profile-panel-fill').click();
-  const dialog = page.getByTestId('fill-sections-modal');
-  await expect(dialog).toBeVisible({ timeout: T.action });
-  await expect(page.getByTestId('fill-sections-warning')).toBeVisible();
+    // «Заполнить из профиля» есть только у панели-владельца
+    await page.getByTestId('profile-panel-fill').click();
+    const dialog = page.getByTestId('fill-sections-modal');
+    await expect(dialog).toBeVisible({ timeout: T.action });
+    await expect(page.getByTestId('fill-sections-warning')).toBeVisible();
 
-  // других профилей нет: «Из профиля» недоступен, шаблоны остаются
-  if ((await userProfiles(page)).length === 0) {
-    await page.getByTestId('fill-sections-mode-profile').click();
-    await expect(page.getByTestId('fill-sections-select')).toBeDisabled();
-    await expect(page.getByTestId('fill-sections-no-profiles')).toBeVisible();
-    await expect(page.getByTestId('fill-sections-confirm')).toBeDisabled();
-    await page.getByTestId('fill-sections-mode-template').click();
-    await expect(page.getByTestId('fill-sections-select')).toBeEnabled();
+    // других профилей нет: «Из профиля» недоступен, шаблоны остаются
+    if ((await userProfiles(page)).length === 0) {
+      await page.getByTestId('fill-sections-mode-profile').click();
+      await expect(page.getByTestId('fill-sections-select')).toBeDisabled();
+      await expect(page.getByTestId('fill-sections-no-profiles')).toBeVisible();
+      await expect(page.getByTestId('fill-sections-confirm')).toBeDisabled();
+      await page.getByTestId('fill-sections-mode-template').click();
+      await expect(page.getByTestId('fill-sections-select')).toBeEnabled();
+    }
+
+    // шаблон zkeen: значения идут в черновик, диалог закрывается, тост называет «Применить»
+    await page.getByTestId('fill-sections-select').selectOption('zkeen');
+    await page.getByTestId('fill-sections-confirm').click();
+    await expect(dialog).toBeHidden({ timeout: T.save });
+    await expect(
+      page.locator('.toast').filter({ hasText: startOf('cfg.prof.filled_toast') })
+    ).toBeVisible({ timeout: T.action });
+
+    const st = await standState(page);
+    expect(st.changes, 'значения лежат в черновике, не в файле').toBeGreaterThan(0);
+    const view = await api(page, 'GET', '/api/configlayer/cores?kernel=mihomo');
+    expect(view.status, 'GET /api/configlayer/cores').toBe(200);
+    const sniffer = ((view.data?.sections ?? []) as { id: string }[]).find(
+      (x) => x.id === 'sniffer'
+    );
+    expect(sniffer, 'секция sniffer').toBeDefined();
+    expect(JSON.stringify(sniffer), 'ключ шаблона zkeen в секции sniffer').toContain(
+      'skip-dst-address'
+    );
+
+    // черновик сбрасывается в afterEach (restoreStand)
+    await guard.assertClean();
   }
-
-  // шаблон zkeen: значения идут в черновик, диалог закрывается, тост называет «Применить»
-  await page.getByTestId('fill-sections-select').selectOption('zkeen');
-  await page.getByTestId('fill-sections-confirm').click();
-  await expect(dialog).toBeHidden({ timeout: T.save });
-  await expect(
-    page.locator('.toast').filter({ hasText: startOf('cfg.prof.filled_toast') })
-  ).toBeVisible({ timeout: T.action });
-
-  const st = await standState(page);
-  expect(st.changes, 'значения лежат в черновике, не в файле').toBeGreaterThan(0);
-  const view = await api(page, 'GET', '/api/configlayer/cores?kernel=mihomo');
-  expect(view.status, 'GET /api/configlayer/cores').toBe(200);
-  const sniffer = ((view.data?.sections ?? []) as { id: string }[]).find((x) => x.id === 'sniffer');
-  expect(sniffer, 'секция sniffer').toBeDefined();
-  expect(JSON.stringify(sniffer), 'ключ шаблона zkeen в секции sniffer').toContain(
-    'skip-dst-address'
-  );
-
-  // черновик сбрасывается в afterEach (restoreStand)
-  await guard.assertClean();
-});
+);
 
 test(
   'profiles: 390 px диалог',

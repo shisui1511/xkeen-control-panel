@@ -28,6 +28,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 	"github.com/shisui1511/xkeen-control-panel/internal/services"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
@@ -145,6 +146,7 @@ func rtxaConnectProxy(t *testing.T, target string) (string, *atomic.Int64) {
 }
 
 func TestRouterXrayAPIBlock(t *testing.T) {
+	routertest.OneCore(t, "логика маршрутизации и изолированных ядер во временном окружении не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	rtNeedBins(t, rtXrayBin)
 	apiPort := rtFreePort(t)
 	newEnv := func(t *testing.T) *rtEnv {

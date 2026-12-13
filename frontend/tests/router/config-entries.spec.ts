@@ -77,7 +77,7 @@ test(
     annotation: {
       type: ONE_CORE_ANNOTATION,
       description:
-        'редирект старого маршрута редактора на вкладку файлов не зависит от активного ядра; covered-by: config-files applies vp:1280'
+        'редирект старого маршрута редактора на вкладку файлов не зависит от активного ядра; covered-by: editor-mobile sheet-close vp:390'
     }
   },
   async ({ page }) => {
@@ -168,7 +168,7 @@ test(
     annotation: {
       type: ONE_CORE_ANNOTATION,
       description:
-        'редиректы устаревших маршрутов конфигурации не зависят от активного ядра; covered-by: config-files applies vp:1280'
+        'редиректы устаревших маршрутов конфигурации не зависят от активного ядра; covered-by: editor-mobile sheet-close vp:390'
     }
   },
   async ({ page }) => {
@@ -386,7 +386,7 @@ test.describe('config-entries legacy-reset', () => {
         {
           type: ONE_CORE_ANNOTATION,
           description:
-            'окно чистого старта при переходе со старого слоя не зависит от активного ядра; covered-by: config-files applies vp:1280'
+            'окно чистого старта при переходе со старого слоя не зависит от активного ядра; covered-by: editor-mobile sheet-close vp:390'
         }
       ]
     },
@@ -547,7 +547,7 @@ test.describe('config-entries legacy-reset', () => {
         {
           type: ONE_CORE_ANNOTATION,
           description:
-            'уведомление об остатках старого слоя не зависит от активного ядра; covered-by: config-files applies vp:1280'
+            'уведомление об остатках старого слоя не зависит от активного ядра; covered-by: editor-mobile sheet-close vp:390'
         }
       ]
     },

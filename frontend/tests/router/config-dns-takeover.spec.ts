@@ -1295,11 +1295,18 @@ test.describe('dns-flow', () => {
   test(
     'dns-outcome: откат без пользователя — строка в карточке, уведомление и один тост',
     {
-      tag: [CORE_TAG, FULL_TAG],
-      annotation: {
-        type: TIER_FULL_ANNOTATION,
-        description: 'реальное время: окно перехвата DNS откатывается по таймеру без пользователя'
-      }
+      tag: [ONE_CORE_TAG, FULL_TAG],
+      annotation: [
+        {
+          type: TIER_FULL_ANNOTATION,
+          description: 'реальное время: окно перехвата DNS откатывается по таймеру без пользователя'
+        },
+        {
+          type: ONE_CORE_ANNOTATION,
+          description:
+            'откат окна перехвата DNS по таймеру без пользователя не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+        }
+      ]
     },
     async ({ page }) => {
       test.setTimeout(T.save * 4 + 120_000);
@@ -1360,7 +1367,14 @@ test.describe('dns-flow', () => {
 
   test(
     'dns-outcome: dns axe: строка исхода и уведомление, темы dark и light',
-    { tag: CORE_TAG },
+    {
+      tag: ONE_CORE_TAG,
+      annotation: {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'проверка axe строки исхода и уведомления перехвата DNS не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+      }
+    },
     async ({ page }) => {
       test.setTimeout(T.save * 4);
       test.skip(!flow.outcomeReady, 'исход без пользователя не воспроизведён');
@@ -1485,7 +1499,14 @@ test.describe('dns-flow', () => {
 
   test(
     'dns axe: шаги, сбой и результат проверки, темы dark и light',
-    { tag: CORE_TAG },
+    {
+      tag: ONE_CORE_TAG,
+      annotation: {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'проверка axe шагов, сбоя и результата проверки перехвата DNS не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+      }
+    },
     async ({ page }) => {
       test.skip(!flow.failureReady, 'сбой пробы не воспроизведён');
       const guard = attachConsoleGuard(page);
@@ -1522,7 +1543,12 @@ test.describe('dns-flow', () => {
   test(
     'dns-flow: 390 px — шаги, сбой и проверка без горизонтальной прокрутки',
     {
-      tag: CORE_TAG
+      tag: ONE_CORE_TAG,
+      annotation: {
+        type: ONE_CORE_ANNOTATION,
+        description:
+          'вёрстка шагов и проверки перехвата DNS на 390 px не зависит от активного ядра; covered-by: dns-flow: включение — шаги транзакции, окно, DNS у ядра'
+      }
     },
     async ({ page }) => {
       test.skip(!flow.failureReady, 'сбой пробы не воспроизведён');

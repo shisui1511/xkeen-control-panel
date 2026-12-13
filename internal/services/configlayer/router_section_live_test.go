@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
 
 // Запуск секции поверх применённого состояния (D-13) на устройстве: настоящий
@@ -170,6 +172,7 @@ func rtSecUnchanged(t *testing.T, e *rtSecEnv, before State, fileBefore string) 
 }
 
 func TestRouterSectionLive(t *testing.T) {
+	routertest.OneCore(t, "логика слоя конфигурации и черновика не зависит от активного ядра стенда", "TestRouterInertPlan")
 	t.Run("overlay_keeps_foreign_draft", func(t *testing.T) {
 		e := rtNewSecEnv(t)
 		logPath := filepath.Join(e.dir, "x.log")

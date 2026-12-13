@@ -5,7 +5,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
-import { CORE_TAG } from './lib/known';
+import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG } from './lib/known';
 
 // Страница «Правила» без API Mihomo (фаза 147.1, план 19, D-18…D-22): при остановленном
 // Mihomo первой открывается вкладка «Провайдеры» по файлам профиля, «Диагностика» и «Все
@@ -83,14 +83,25 @@ test('rules-offline: при Xray вкладка Провайдеры', { tag: CO
   await guard.assertClean();
 });
 
-test('rules-offline: ссылка tab=providers', async ({ page }) => {
-  const guard = attachConsoleGuard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await openRules(page, '#/rules?tab=providers');
-  await providersReady(page);
-  await expect(page.locator('.providers-tab')).toBeVisible();
-  await guard.assertClean();
-});
+test(
+  'rules-offline: ссылка tab=providers',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'переход по ссылке tab=providers в офлайн-режиме не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openRules(page, '#/rules?tab=providers');
+    await providersReady(page);
+    await expect(page.locator('.providers-tab')).toBeVisible();
+    await guard.assertClean();
+  }
+);
 
 test('rules-offline: карточка провайдера', { tag: CORE_TAG }, async ({ page }) => {
   test.skip(RT.core !== 'xray', 'страница без API проверяется при активном Xray');
