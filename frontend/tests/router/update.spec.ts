@@ -202,6 +202,41 @@ async function expectStateText(
   }
 }
 
+/** Блок «Доступна версия»: строка и «Срочное» только у версии и канала из состояния. */
+async function expectAvailableBlock(
+  page: Page,
+  st: UpdateStateApi,
+  channel: Channel,
+  code: string | null
+): Promise<void> {
+  const avail = page.locator('.update-available');
+  const availAuto = page.locator('[data-testid="update-available-auto"]');
+  const urgentBadge = page.locator('[data-testid="update-urgent-badge"]');
+  if ((await avail.count()) === 0 || !(await avail.isVisible())) {
+    await expect(availAuto).toHaveCount(0);
+    await expect(urgentBadge).toHaveCount(0);
+    return;
+  }
+  const title = (await avail.locator('.available-title').textContent()) ?? '';
+  const same = !!st.latest_version && title.includes(st.latest_version) && st.channel === channel;
+  if (same && code && code !== 'dev_build') {
+    await expect(availAuto).toBeVisible({ timeout: T.action });
+    await expect(availAuto).toHaveAttribute('data-state', code);
+    await expectStateText(availAuto, code, st);
+  } else {
+    await expect(availAuto).toHaveCount(0);
+  }
+  if (same && st.auto_state === 'urgent' && !otherVersion(st)) {
+    await expect(urgentBadge).toBeVisible({ timeout: T.action });
+  } else {
+    await expect(urgentBadge).toHaveCount(0);
+  }
+  // ручная установка доступна при любом состоянии
+  await expect(
+    avail.getByRole('button', { name: text('ru', 'settings.install_update') })
+  ).toBeEnabled();
+}
+
 for (const channel of ['stable', 'beta'] as const) {
   test(
     `update auto-status: ${channel}`,
@@ -269,34 +304,7 @@ for (const channel of ['stable', 'beta'] as const) {
         ).toHaveCount(0);
       }
 
-      // Блок «Доступна версия»: строка и «Срочное» только у версии и канала из состояния
-      const avail = page.locator('.update-available');
-      const availAuto = page.locator('[data-testid="update-available-auto"]');
-      const urgentBadge = page.locator('[data-testid="update-urgent-badge"]');
-      if ((await avail.count()) > 0 && (await avail.isVisible())) {
-        const title = (await avail.locator('.available-title').textContent()) ?? '';
-        const same =
-          !!st.latest_version && title.includes(st.latest_version) && st.channel === channel;
-        if (same && code && code !== 'dev_build') {
-          await expect(availAuto).toBeVisible({ timeout: T.action });
-          await expect(availAuto).toHaveAttribute('data-state', code);
-          await expectStateText(availAuto, code, st);
-        } else {
-          await expect(availAuto).toHaveCount(0);
-        }
-        if (same && st.auto_state === 'urgent' && !otherVersion(st)) {
-          await expect(urgentBadge).toBeVisible({ timeout: T.action });
-        } else {
-          await expect(urgentBadge).toHaveCount(0);
-        }
-        // ручная установка доступна при любом состоянии
-        await expect(
-          avail.getByRole('button', { name: text('ru', 'settings.install_update') })
-        ).toBeEnabled();
-      } else {
-        await expect(availAuto).toHaveCount(0);
-        await expect(urgentBadge).toHaveCount(0);
-      }
+      await expectAvailableBlock(page, st, channel, code);
 
       // Баннер на главной: код состояния или manual
       await page.goto('/#/dashboard');
