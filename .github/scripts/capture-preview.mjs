@@ -103,10 +103,11 @@ function parseArgs(argv) {
 }
 
 function readStandProgress() {
-  const progressScript = path.join(ROOT, "scripts/router/progress.mjs");
+  const mainRoot = (process.env.XCP_MAIN_ROOT || "").trim() || ROOT;
+  const progressScript = path.join(mainRoot, "scripts/router/progress.mjs");
   if (!fs.existsSync(progressScript)) return null;
   const raw = execFileSync("node", [progressScript, "--json"], {
-    cwd: ROOT,
+    cwd: mainRoot,
     encoding: "utf8",
   });
   return JSON.parse(raw);
@@ -218,6 +219,12 @@ async function sanitizePage(page) {
         .forEach((el) => {
           if (el instanceof HTMLElement) el.style.display = "none";
         });
+      document.querySelectorAll(".group-card").forEach((card) => {
+        const name = card.querySelector(".pc-name")?.textContent?.trim() || "";
+        if (/^RT\b/.test(name) && card instanceof HTMLElement) {
+          card.style.display = "none";
+        }
+      });
     };
 
     const maskHostRows = () => {
@@ -231,6 +238,45 @@ async function sanitizePage(page) {
         });
     };
 
+    const replaceLeafText = (el, nextText) => {
+      const txt = Array.from(el.childNodes).find(
+        (n) => n.nodeType === Node.TEXT_NODE && (n.nodeValue || "").trim(),
+      );
+      if (txt) txt.nodeValue = ` ${nextText}`;
+    };
+
+    const maskProxyNodes = () => {
+      const keepNames = new Set([
+        "Авто",
+        "Прокси",
+        "Auto",
+        "Proxy",
+        "DIRECT",
+        "REJECT",
+        "GLOBAL",
+        "Fallback",
+        "Fastest",
+      ]);
+      const nodeSel =
+        '.pc-now-node, .p-name, [data-testid^="proxy-node-"] .node-name, [data-testid^="node-row-"] .node-name, .proxy-item-name';
+      document.querySelectorAll(nodeSel).forEach((el, idx) => {
+        const current = (el.textContent || "").trim();
+        if (keepNames.has(current)) return;
+        el.textContent = demoNodes[idx % demoNodes.length];
+      });
+      document.querySelectorAll(".gc-provider-badge").forEach((el) => {
+        const current = (el.textContent || "").trim();
+        if (current && current !== "default") replaceLeafText(el, "Provider");
+      });
+      document
+        .querySelectorAll(".gc-now-pill:not(.gc-now-pill-link)")
+        .forEach((el, idx) => {
+          const current = (el.textContent || "").trim();
+          if (!current || keepNames.has(current)) return;
+          replaceLeafText(el, demoNodes[idx % demoNodes.length]);
+        });
+    };
+
     hideTestOverlays();
     maskHostRows();
 
@@ -240,11 +286,7 @@ async function sanitizePage(page) {
         el.textContent = "198.51.100.24";
       });
 
-    const nodeSel =
-      '[data-testid^="proxy-node-"] .node-name, [data-testid^="node-row-"] .node-name, .proxy-item-name';
-    document.querySelectorAll(nodeSel).forEach((el, idx) => {
-      el.textContent = demoNodes[idx % demoNodes.length];
-    });
+    maskProxyNodes();
 
     const walker = document.createTreeWalker(
       document.body,
@@ -261,31 +303,120 @@ async function sanitizePage(page) {
   }, DEMO_NODES);
 }
 
-async function switchTheme(page, theme) {
-  await page.evaluate((target) => {
-    const root = document.documentElement;
-    const labels = ["Светлая тема", "Тёмная тема", "Light theme", "Dark theme"];
-    const clickToggle = () => {
-      const btn = Array.from(
-        document.querySelectorAll(".sidebar-footer button.nav-item"),
-      ).find((b) => labels.includes(b.dataset.label || ""));
-      if (btn)
-        btn.dispatchEvent(
-          new MouseEvent("click", { bubbles: true, cancelable: true }),
-        );
-    };
-    const isTarget =
-      root.getAttribute("data-theme") === target &&
-      root.getAttribute("data-scheme") === target;
-    if (isTarget) return;
-    if (root.getAttribute("data-scheme") === target) {
-      localStorage.setItem("theme_prev", target === "dark" ? "light" : "dark");
-      clickToggle();
-    }
-    localStorage.setItem("theme_prev", target);
-    clickToggle();
-  }, theme);
+async function switchTheme(page, scheme) {
+  const expectedId = scheme === "dark" ? "charcoal" : "light";
+  await page.emulateMedia({ colorScheme: scheme });
+  await page.evaluate(
+    ({ targetScheme, targetId }) => {
+      const root = document.documentElement;
+      const labels = [
+        "Светлая тема",
+        "Тёмная тема",
+        "Light theme",
+        "Dark theme",
+      ];
+      const clickToggle = () => {
+        const btn = Array.from(
+          document.querySelectorAll(".sidebar-footer button.nav-item"),
+        ).find((b) => labels.includes(b.dataset.label || ""));
+        if (btn)
+          btn.dispatchEvent(
+            new MouseEvent("click", { bubbles: true, cancelable: true }),
+          );
+      };
+      if (root.getAttribute("data-theme") !== targetId) {
+        if (root.getAttribute("data-scheme") === targetScheme) {
+          localStorage.setItem(
+            "theme_prev",
+            targetScheme === "dark" ? "light" : "charcoal",
+          );
+          clickToggle();
+        }
+        localStorage.setItem("theme_prev", targetId);
+        clickToggle();
+      }
+      localStorage.removeItem("theme");
+      localStorage.removeItem("theme_prev");
+    },
+    { targetScheme: scheme, targetId: expectedId },
+  );
   await page.waitForTimeout(350);
+  const applied = await page.evaluate(() =>
+    document.documentElement.getAttribute("data-theme"),
+  );
+  if (applied !== expectedId) {
+    throw new Error(
+      `Ожидалась тема режима «Авто» "${expectedId}", получена "${applied}"`,
+    );
+  }
+}
+
+async function readKernelStatus(page) {
+  return page.evaluate(async () => {
+    const res = await fetch("/api/capabilities");
+    if (!res.ok) return { active: "", apiOk: false };
+    const payload = await res.json().catch(() => null);
+    const data = payload?.data || payload;
+    return {
+      active: typeof data?.active_kernel === "string" ? data.active_kernel : "",
+      apiOk: Boolean(data?.mihomo?.api_reachable),
+    };
+  });
+}
+
+async function postKernelSwitch(page, kernel) {
+  return page.evaluate(async (targetKernel) => {
+    const res = await fetch(
+      `/api/service/control?action=switch_kernel&kernel=${encodeURIComponent(targetKernel)}`,
+      {
+        method: "POST",
+        headers: { "X-CSRF-Token": localStorage.getItem("csrf_token") || "" },
+      },
+    );
+    const payload = await res.json().catch(() => null);
+    const data = payload?.data || payload;
+    return { ok: res.ok, status: res.status, data };
+  }, kernel);
+}
+
+async function waitForMihomoReady(page) {
+  for (let i = 0; i < 25; i++) {
+    const st = await readKernelStatus(page);
+    if (st.active === "mihomo" && st.apiOk) return;
+    await page.waitForTimeout(1000);
+  }
+  throw new Error("Ядро Mihomo не перешло в рабочее состояние за 25 с");
+}
+
+async function ensureMihomoActive(page) {
+  const initial = await readKernelStatus(page);
+  if (initial.active === "mihomo" && initial.apiOk) return initial.active;
+
+  const res = await postKernelSwitch(page, "mihomo");
+  const outcome = res.data?.outcome || "";
+  if (!res.ok || outcome !== "switched") {
+    const detail = res.data?.check || res.data?.output || `HTTP ${res.status}`;
+    throw new Error(
+      `Не удалось переключить ядро на mihomo (outcome="${outcome}"): ${detail}`,
+    );
+  }
+  await waitForMihomoReady(page);
+  await page.reload({ waitUntil: "domcontentloaded", timeout: 30_000 });
+  await page
+    .locator(".main-content")
+    .first()
+    .waitFor({ state: "visible", timeout: 30_000 });
+  await page.waitForTimeout(1000);
+  return initial.active;
+}
+
+async function restoreKernel(page, prevKernel) {
+  if (prevKernel !== "xray") return;
+  try {
+    await postKernelSwitch(page, "xray");
+  } catch {
+    // Игнорируем ошибку при возврате исходного ядра на стенде.
+  }
 }
 
 async function locateNavCenter(page, selector, fallback) {
@@ -370,10 +501,8 @@ function encodeWebpStill(srcPath, webpPath) {
   );
 }
 
-function encodeFromMasterMp4(mp4Path, tmpDir) {
+function encodeFromMasterMp4(mp4Path) {
   const webpOut = path.join(ASSETS_DIR, "preview.webp");
-  const gifOut = path.join(ASSETS_DIR, "preview.gif");
-  const palettePath = path.join(tmpDir, "palette.png");
 
   fs.mkdirSync(ASSETS_DIR, { recursive: true });
   execFileSync(
@@ -393,34 +522,6 @@ function encodeFromMasterMp4(mp4Path, tmpDir) {
       "-compression_level",
       "5",
       webpOut,
-    ],
-    { stdio: "ignore" },
-  );
-
-  execFileSync(
-    "ffmpeg",
-    [
-      "-y",
-      "-i",
-      mp4Path,
-      "-vf",
-      "fps=12,scale=1200:-1:flags=lanczos,palettegen=stats_mode=diff",
-      palettePath,
-    ],
-    { stdio: "ignore" },
-  );
-
-  execFileSync(
-    "ffmpeg",
-    [
-      "-y",
-      "-i",
-      mp4Path,
-      "-i",
-      palettePath,
-      "-lavfi",
-      "fps=12,scale=1200:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=sierra2_4a",
-      gifOut,
     ],
     { stdio: "ignore" },
   );
@@ -502,8 +603,7 @@ function renderOilShowcaseCards(shots, tmpDir, oilScript) {
   const specPath = path.join(tmpDir, "cards.spec.json");
   const outDir = path.join(tmpDir, "oil-out");
   const spec = {
-    theme: "wallpaper-stage",
-    stagePalette: "ocean",
+    theme: "dark-studio",
     displayStyle: "sans",
     brand: { name: "XKeen Control Panel", tag: "Keenetic · Netcraze" },
     cards: [
@@ -747,22 +847,25 @@ async function runCaptureSession(browser, creds, tmpDir) {
   const page = await ctx.newPage();
   const demoDir = path.join(tmpDir, "demo");
   const shots = {};
+  let prevKernel = "";
 
   try {
     await loginPanel(page, creds.password);
+    prevKernel = await ensureMihomoActive(page);
     shots.dark = await captureScreenshotsForTheme(page, tmpDir, "dark");
     shots.light = await captureScreenshotsForTheme(page, tmpDir, "light");
     await captureDeterministicTour(page, demoDir);
   } finally {
+    await restoreKernel(page, prevKernel);
     await logoutPanel(page);
     await ctx.close();
   }
 
   renderOilShowcaseCards(shots, tmpDir, plugins.oilScript);
   const masterMp4 = buildMasterMp4(demoDir, tmpDir, plugins);
-  encodeFromMasterMp4(masterMp4, tmpDir);
+  encodeFromMasterMp4(masterMp4);
   console.log(
-    "capture-preview: готовы скриншоты и витрины (.github/assets/screenshots/), preview.webp, preview.gif и build/preview.mp4",
+    "capture-preview: готовы скриншоты и витрины (.github/assets/screenshots/), preview.webp и build/preview.mp4",
   );
 }
 
