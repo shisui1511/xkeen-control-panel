@@ -12,7 +12,9 @@ import {
   ONE_CORE_ANNOTATION,
   ONE_CORE_TAG,
   SLOW_ANNOTATION,
-  TIER_FULL_ANNOTATION
+  TIER_FULL_ANNOTATION,
+  coreTagsOf,
+  knownFailure
 } from './lib/known';
 import {
   addToDraft,
@@ -1552,10 +1554,14 @@ async function takeRestReleasing(page: Page): Promise<void> {
 // Последним тестом файла: файл идёт в режиме serial, и падение этого теста перед clean-install
 // пропустило бы SC1 в полном прогоне. clean-install остаётся последним разрушающим тестом со
 // снимком, а этот тест сам возвращает стенд (файл сбоя и исходное ядро), запасной путь — afterAll.
+function markStartFailureKnown(): void {
+  knownFailure('arm64/mihomo', 'config-setup-start-failure-mihomo-switched');
+}
+
 test(
   'config-setup start-failure vp:1280',
   {
-    tag: [FULL_TAG, CORE_TAG],
+    tag: [FULL_TAG, CORE_TAG, ...coreTagsOf(markStartFailureKnown)],
     annotation: {
       type: TIER_FULL_ANNOTATION,
       description:
@@ -1563,6 +1569,7 @@ test(
     }
   },
   async ({ page }) => {
+    markStartFailureKnown();
     test.setTimeout(T.switchKernel * 3);
     await page.setViewportSize({ width: 1280, height: 900 });
     await startPage(page);

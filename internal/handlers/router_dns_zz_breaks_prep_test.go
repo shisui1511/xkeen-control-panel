@@ -41,9 +41,12 @@ func TestRouterDNSEnableRefused(t *testing.T) {
 	t.Run("kernel_stopped", func(t *testing.T) {
 		c := e.with(t)
 		c.rtDNSServiceControl("stop")
+		routertest.WaitCond(t, 30*time.Second, "остановка процесса ядра после stop", func() bool {
+			pids, _ := rtRstKernelPIDs(kernel)
+			return len(pids) == 0
+		})
 		t.Cleanup(func() {
-			c.rtDNSServiceControl("start")
-			rtCoresLiveWaitStatus(t)
+			rtDNSWaitCleanupKernelStart(t, c, kernel)
 		})
 		r := c.rtDNSPost(rtDNSEnable)
 		if r.Status != http.StatusConflict || r.Code != "kernel_stopped" {
@@ -132,4 +135,53 @@ func TestRouterDNSEnableRefused(t *testing.T) {
 			t.Error("после отказа routing_not_managed desired=true")
 		}
 	})
+}
+
+// rtDNSWaitCleanupKernelStart гарантированно возвращает ядро в рабочее состояние после
+// подтеста kernel_stopped: даже если включение перехвата всё же стартовало и заняло
+// kernel_op_in_progress, очистка дожидается окончания операции, выключает перехват и
+// повторяет service/control?action=start до успеха, чтобы не оставлять ядро мёртвым
+// для следующих тестов ветки.
+func rtDNSWaitCleanupKernelStart(t *testing.T, c *rtSrc, kernel string) {
+	t.Helper()
+	// 1. Если DNS-транзакция в состоянии applying/window/on/waiting — аккуратно гасим её.
+	deadline := time.Now().Add(45 * time.Second)
+	for time.Now().Before(deadline) {
+		st, _ := c.rtDNSView()["state"].(string)
+		switch st {
+		case "applying":
+			time.Sleep(500 * time.Millisecond)
+			continue
+		case "window":
+			c.rtDNSPost(rtDNSBase + "/rollback")
+			time.Sleep(500 * time.Millisecond)
+			continue
+		case "on", "waiting":
+			c.rtDNSPost(rtDNSDisable)
+			time.Sleep(500 * time.Millisecond)
+			continue
+		}
+		break
+	}
+	// 2. Если ядро уже запущено — только ждём готовности статуса.
+	if pids, _ := rtRstKernelPIDs(kernel); len(pids) > 0 {
+		rtCoresLiveWaitStatus(t)
+		return
+	}
+	// 3. Запускаем ядро с повторами при 409 kernel_op_in_progress.
+	startDeadline := time.Now().Add(45 * time.Second)
+	for {
+		r := c.callSlow(http.MethodPost, "/api/service/control?action=start", nil)
+		if r.Status == http.StatusOK {
+			break
+		}
+		if r.Status == http.StatusConflict && r.Code == "kernel_op_in_progress" && time.Now().Before(startDeadline) {
+			time.Sleep(1 * time.Second)
+			continue
+		}
+		rtDNSFamily.MarkDirty()
+		t.Errorf("service/control start: %d %s", r.Status, r.Code)
+		return
+	}
+	rtCoresLiveWaitStatus(t)
 }

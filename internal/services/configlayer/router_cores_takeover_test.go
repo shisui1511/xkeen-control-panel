@@ -147,6 +147,32 @@ func rtCoreSection(t *testing.T, cs CoreSection) json.RawMessage {
 	return raw
 }
 
+// rtWaitStartApply дожидается завершения фонового применения (например, после
+// дебаунса fsnotify в изолированном слое) и запускает пользовательское StartApply,
+// очистив устаревшие события канала перед успешным стартом.
+func rtWaitStartApply(t *testing.T, layer *Layer, events <-chan Event) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		for {
+			select {
+			case <-events:
+			default:
+				goto tryStart
+			}
+		}
+	tryStart:
+		err := layer.StartApply(true)
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, ErrApplyBusy) || time.Now().After(deadline) {
+			t.Fatalf("StartApply: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 // rtCoresApply запускает «Применить» и ждёт итог.
 func rtCoresApply(t *testing.T, layer *Layer) *ResultView {
 	t.Helper()
@@ -155,9 +181,7 @@ func rtCoresApply(t *testing.T, layer *Layer) *ResultView {
 		t.Fatal(err)
 	}
 	defer cancel()
-	if err := layer.StartApply(true); err != nil {
-		t.Fatalf("StartApply: %v", err)
-	}
+	rtWaitStartApply(t, layer, events)
 	deadline := time.After(120 * time.Second)
 	for {
 		select {

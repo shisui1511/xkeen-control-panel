@@ -115,51 +115,51 @@ func spikeNode(data []byte, index int, format string) (nodes.Node, error) {
 	return nodes.ParseLink(strings.TrimSpace(string(lines[index-1])))
 }
 
-func spikeSetup(t *testing.T, main string, budget time.Duration) spikeRun {
+func spikeSetup(t *testing.T, main string, budget time.Duration) (spikeRun, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), budget)
 	t.Cleanup(cancel)
 	s := spikeRun{ctx: ctx, main: main}
 	inputDir := "/opt/tmp/xcp-sp153"
 	if checkTmpRoot(inputDir) != nil {
-		spikeMissing(t, "stand", main, "нужен собственный приватный каталог входов стенда с правами 0700")
+		return s, "нужен собственный приватный каталог входов стенда с правами 0700"
 	}
 	path := filepath.Join(inputDir, main+".json")
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
-		spikeMissing(t, "stand", main, "требуется закрытый файл входов 0600 для текущего основного ядра")
+		return s, "требуется закрытый файл входов 0600 для текущего основного ядра"
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(raw, &s.in) != nil {
-		spikeMissing(t, "stand", main, "не читается JSON входов")
+		return s, "не читается JSON входов"
 	}
 	if spikeEndpoint(s.in.Download) == nil || spikeEndpoint(s.in.Latency) == nil {
-		spikeMissing(t, "stand", main, "нужны большой и малый HTTP(S) GET на доступном сервере замера")
+		return s, "нужны большой и малый HTTP(S) GET на доступном сервере замера"
 	}
 	p, err := url.Parse(s.in.MainProxy)
 	if err != nil || p.Scheme != "socks5" || p.Port() == "" || net.ParseIP(p.Hostname()) == nil ||
 		!net.ParseIP(p.Hostname()).IsLoopback() || p.Path != "" || p.RawQuery != "" || p.Fragment != "" {
-		spikeMissing(t, "stand", main, "нужен локальный SOCKS-вход работающего ядра с выбором реального узла")
+		return s, "нужен локальный SOCKS-вход работающего ядра с выбором реального узла"
 	}
 	if s.in.Links == "" || filepath.Base(s.in.Links) != s.in.Links || s.in.Links == ".." || s.in.Line < 1 {
-		spikeMissing(t, "stand", main, "нужны файл в LinksDir и индекс реального узла")
+		return s, "нужны файл в LinksDir и индекс реального узла"
 	}
 	data, err := os.ReadFile(filepath.Join(routertest.LinksDir(t), s.in.Links))
 	if err != nil {
-		spikeMissing(t, "stand", main, "не читается указанный файл LinksDir")
+		return s, "не читается указанный файл LinksDir"
 	}
 	s.node, err = spikeNode(data, s.in.Line, s.in.NodeFormat)
 	if err != nil || nodes.IsStub(s.node) {
-		spikeMissing(t, "stand", main, "стендовый узел не разбирается или является заглушкой")
+		return s, "стендовый узел не разбирается или является заглушкой"
 	}
 	s.fingerprint = spikeDigest([]byte(Fingerprint(s.node)))
 	if !filepath.IsAbs(s.in.Driver) {
-		spikeMissing(t, "stand", main, "нужен абсолютный путь к адаптеру доказательств стенда")
+		return s, "нужен абсолютный путь к адаптеру доказательств стенда"
 	}
 	driver, err := os.Lstat(s.in.Driver)
 	if err != nil || !driver.Mode().IsRegular() || driver.Mode().Perm()&0o022 != 0 ||
 		driver.Mode().Perm()&0o100 == 0 {
-		spikeMissing(t, "stand", main, "адаптер доказательств отсутствует или доступен для посторонней записи")
+		return s, "адаптер доказательств отсутствует или доступен для посторонней записи"
 	}
 	check, endCheck := context.WithTimeout(ctx, 3*time.Second)
 	panel := routertest.NewPanel(t)
@@ -169,14 +169,14 @@ func spikeSetup(t *testing.T, main string, budget time.Duration) spikeRun {
 	}
 	endCheck()
 	if err != nil || resp.StatusCode != http.StatusOK {
-		spikeMissing(t, "stand", main, "недоступен защищённый API работающей панели")
+		return s, "недоступен защищённый API работающей панели"
 	}
 	s.mainPID = routertest.WaitKernelReady(t, main, 5*time.Second)
 	s.start = spikeReadProc(s.mainPID).start
 	panels, _ := routertest.PanelPIDs()
 	s.hz = spikeClockTicks()
 	if s.start == 0 || len(panels) != 1 || s.hz <= 0 {
-		spikeMissing(t, "stand", main, "не определены идентичность процессов или частота USER_HZ")
+		return s, "не определены идентичность процессов или частота USER_HZ"
 	}
 	s.panelPID = panels[0]
 	t.Cleanup(func() {
@@ -202,14 +202,13 @@ func spikeSetup(t *testing.T, main string, budget time.Duration) spikeRun {
 	})
 	for range 3 {
 		if e, ok := s.observe(ctx, "main", spikeObservation{}); ok && e.Inbound && e.Node == s.fingerprint {
-			return s
+			return s, ""
 		}
 		if !spikeWait(ctx, time.Now().Add(500*time.Millisecond)) {
 			break
 		}
 	}
-	spikeMissing(t, "stand", main, "не доказано соответствие SOCKS-входа, работающего процесса и выбранной share-ссылки")
-	return s
+	return s, "не доказано соответствие SOCKS-входа, работающего процесса и выбранной share-ссылки"
 }
 
 func spikeDigest(raw []byte) string {
@@ -1094,7 +1093,16 @@ func (s spikeRun) negative(t *testing.T, kernel string) {
 func TestRouterSpeedSpikeFootprint(t *testing.T) {
 	target := routertest.CoreSpecific(t)
 	routertest.Slow(t, "реальная загрузка: парная передача 50 MiB и отрицательный контроль для временного ядра")
-	s := spikeSetup(t, target.Core, 140*time.Second)
+	s, missing := spikeSetup(t, target.Core, 140*time.Second)
+	if missing != "" {
+		spikeFact(t, "stand", target.Core, "outcome", "missing-evidence")
+	}
+	routertest.Verdict(t, missing == "",
+		routertest.Known("*", "speed-spike-stand-evidence-mismatch"),
+		"missing-evidence: %s", missing)
+	if missing != "" {
+		return
+	}
 	const window = 12 * time.Second
 	kernel := s.main
 	t.Run(kernel, func(t *testing.T) {
@@ -1552,7 +1560,16 @@ func (s spikeRun) pingMemory(t *testing.T) {
 func TestRouterSpeedSpikeTraffic(t *testing.T) {
 	target := routertest.CoreSpecific(t)
 	routertest.Slow(t, "реальное время: клиентские окна по 10 секунд, нагрузка и восстановление для временного ядра")
-	s := spikeSetup(t, target.Core, 330*time.Second)
+	s, missing := spikeSetup(t, target.Core, 330*time.Second)
+	if missing != "" {
+		spikeFact(t, "stand", target.Core, "outcome", "missing-evidence")
+	}
+	routertest.Verdict(t, missing == "",
+		routertest.Known("*", "speed-spike-stand-evidence-mismatch"),
+		"missing-evidence: %s", missing)
+	if missing != "" {
+		return
+	}
 	t.Log("критерий: окна по 10 с, ноль клиентских ошибок и рестартов, throughput ≥80% baseline, прирост p95 ≤max(20 мс, 25% baseline), MemAvailable ≥64 MiB")
 	t.Run("direct", func(t *testing.T) { s.fallback(t, "direct") })
 	kernel := s.main

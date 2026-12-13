@@ -257,9 +257,7 @@ func (e *rtTakeoverEnv) apply(t *testing.T) *ResultView {
 		t.Fatal(err)
 	}
 	defer cancel()
-	if err := e.layer.StartApply(true); err != nil {
-		t.Fatalf("StartApply: %v", err)
-	}
+	rtWaitStartApply(t, e.layer, events)
 	deadline := time.After(120 * time.Second)
 	for {
 		select {
