@@ -1229,6 +1229,268 @@ func rtSpeedFindCatalogNode(snap speedtest.Snapshot, ref string) (speedtest.Cata
 	return speedtest.CatalogNode{}, false
 }
 
+func rtSpeedParseMainProxy(addr string) (proto string, port int, ok bool) {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return "", 0, false
+	}
+	u, err := url.Parse(addr)
+	if err != nil || u.Host == "" {
+		u, err = url.Parse("socks5://" + addr)
+		if err != nil || u.Host == "" {
+			return "", 0, false
+		}
+	}
+	_, portStr, err := net.SplitHostPort(u.Host)
+	if err != nil {
+		return "", 0, false
+	}
+	p, err := strconv.Atoi(portStr)
+	if err != nil || p <= 0 || p > 65535 {
+		return "", 0, false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		return "http", p, true
+	case "socks5", "socks5h", "socks":
+		return "socks", p, true
+	default:
+		return "", 0, false
+	}
+}
+
+func rtSpeedXrayHasListener(rawVal any, proto string, port int) bool {
+	items, _ := rawVal.([]any)
+	for _, it := range items {
+		m, _ := it.(map[string]any)
+		if m == nil || rtCoresLiveInt(m["port"]) != port {
+			continue
+		}
+		p, _ := m["protocol"].(string)
+		if p != proto && p != "mixed" {
+			continue
+		}
+		listen, _ := m["listen"].(string)
+		if listen == "" || listen == "0.0.0.0" || listen == "127.0.0.1" {
+			return true
+		}
+	}
+	return false
+}
+
+func rtSpeedMihomoHasPort(mainSec, inbSec map[string]any, proto string, port int) bool {
+	if mainSec != nil {
+		if mv, _ := mainSec["value"].(map[string]any); mv != nil {
+			if rtCoresLiveInt(mv["mixed-port"]) == port ||
+				(proto == "socks" && rtCoresLiveInt(mv["socks-port"]) == port) ||
+				(proto == "http" && rtCoresLiveInt(mv["port"]) == port) {
+				return true
+			}
+		}
+	}
+	if inbSec != nil {
+		if iv, _ := inbSec["value"].(map[string]any); iv != nil {
+			listeners, _ := iv["listeners"].([]any)
+			for _, it := range listeners {
+				m, _ := it.(map[string]any)
+				if m == nil || rtCoresLiveInt(m["port"]) != port {
+					continue
+				}
+				tp, _ := m["type"].(string)
+				if tp == proto || tp == "mixed" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func rtSpeedEnsureXrayControlsDraft(t *testing.T, e *rtSrc, input rtSpeedInput) func(c *rtSrc) {
+	t.Helper()
+	var tookPolicy, tookInbounds, savedExistingInbounds bool
+	var origInbForm any
+	var origInbAdv string
+
+	polSec := rtCoresSection(e.rtCoresView("xray"), "policy")
+	if polSec == nil {
+		t.Fatal("в виде Xray нет секции policy")
+	}
+	if polSec["owner"] == "drift" {
+		if rc := e.call(http.MethodPost, rtCoresBase+"/reclaim", map[string]any{"kernel": "xray", "section": "policy"}); rc.Status != http.StatusOK {
+			t.Fatalf("reclaim xray policy: %d %s", rc.Status, rc.Code)
+		}
+		polSec = rtCoresSection(e.rtCoresView("xray"), "policy")
+	}
+	if polOwner, _ := polSec["owner"].(string); polOwner != "panel" && polOwner != "pending" {
+		polVal, _ := polSec["value"].(map[string]any)
+		sys, _ := polVal["system"].(map[string]any)
+		up, _ := sys["statsOutboundUplink"].(bool)
+		down, _ := sys["statsOutboundDownlink"].(bool)
+		if !up || !down {
+			r := e.rtCoresPost("/take", map[string]any{"kernel": "xray", "sections": []string{"policy"}, "ack_comments": true})
+			if r.Status != http.StatusOK {
+				t.Fatalf("взятие секции policy Xray для счётчиков active-core: %d %s", r.Status, r.Code)
+			}
+			tookPolicy = true
+		}
+	}
+
+	if proto, port, ok := rtSpeedParseMainProxy(input.MainProxy); ok {
+		inbSec := rtCoresSection(e.rtCoresView("xray"), "inbounds")
+		if inbSec == nil {
+			t.Fatal("в виде Xray нет секции inbounds")
+		}
+		if inbSec["owner"] == "drift" {
+			if rc := e.call(http.MethodPost, rtCoresBase+"/reclaim", map[string]any{"kernel": "xray", "section": "inbounds"}); rc.Status != http.StatusOK {
+				t.Fatalf("reclaim xray inbounds: %d %s", rc.Status, rc.Code)
+			}
+			inbSec = rtCoresSection(e.rtCoresView("xray"), "inbounds")
+		}
+		inbOwner, _ := inbSec["owner"].(string)
+		if inbOwner == "releasing" || !rtSpeedXrayHasListener(inbSec["value"], proto, port) {
+			if inbOwner != "panel" && inbOwner != "pending" {
+				r := e.rtCoresPost("/take", map[string]any{"kernel": "xray", "sections": []string{"inbounds"}, "ack_comments": true})
+				if r.Status != http.StatusOK {
+					t.Fatalf("взятие секции inbounds Xray для контрольного прокси: %d %s", r.Status, r.Code)
+				}
+				tookInbounds = true
+				inbSec = rtCoresSection(e.rtCoresView("xray"), "inbounds")
+			} else {
+				origInbForm = inbSec["form"]
+				origInbAdv, _ = inbSec["advanced"].(string)
+				savedExistingInbounds = true
+			}
+			oldRows, _ := inbSec["form"].([]any)
+			newRows := make([]any, 0, len(oldRows)+1)
+			for _, rawRow := range oldRows {
+				if rm, _ := rawRow.(map[string]any); rm != nil && rm["tag"] == "rt-speed-ctrl" {
+					continue
+				}
+				newRows = append(newRows, rawRow)
+			}
+			newRows = append(newRows, map[string]any{
+				"tag":      "rt-speed-ctrl",
+				"protocol": proto,
+				"listen":   "127.0.0.1",
+				"port":     port,
+			})
+			advText, _ := inbSec["advanced"].(string)
+			sv := e.rtCoresPost("/save", map[string]any{
+				"kernel":   "xray",
+				"section":  "inbounds",
+				"form":     newRows,
+				"advanced": advText,
+			})
+			if sv.Status != http.StatusOK {
+				t.Fatalf("сохранение контрольного слушателя xray: %d %s", sv.Status, sv.Code)
+			}
+		}
+	}
+
+	return func(c *rtSrc) {
+		if tookPolicy {
+			if rl := c.rtCoresPost("/release", map[string]any{"kernel": "xray", "section": "policy"}); rl.Status != http.StatusOK {
+				c.t.Errorf("очистка active-core: release xray policy: %d %s", rl.Status, rl.Code)
+			}
+		}
+		if tookInbounds {
+			if rl := c.rtCoresPost("/release", map[string]any{"kernel": "xray", "section": "inbounds"}); rl.Status != http.StatusOK {
+				c.t.Errorf("очистка active-core: release xray inbounds: %d %s", rl.Status, rl.Code)
+			}
+		} else if savedExistingInbounds {
+			if sv := c.rtCoresPost("/save", map[string]any{
+				"kernel":   "xray",
+				"section":  "inbounds",
+				"form":     origInbForm,
+				"advanced": origInbAdv,
+			}); sv.Status != http.StatusOK {
+				c.t.Errorf("очистка active-core: возврат xray inbounds: %d %s", sv.Status, sv.Code)
+			}
+		}
+	}
+}
+
+func rtSpeedEnsureMihomoControlsDraft(t *testing.T, e *rtSrc, input rtSpeedInput, tookRouting bool) func(c *rtSrc) {
+	t.Helper()
+	proto, port, ok := rtSpeedParseMainProxy(input.MainProxy)
+	if !ok {
+		return func(*rtSrc) {}
+	}
+	mView := e.rtCoresView("mihomo")
+	mainSec := rtCoresSection(mView, "main")
+	inbSec := rtCoresSection(mView, "inbounds")
+	if inbSec == nil || rtSpeedMihomoHasPort(mainSec, inbSec, proto, port) {
+		return func(*rtSrc) {}
+	}
+	origForm := inbSec["form"]
+	origAdv, _ := inbSec["advanced"].(string)
+	newForm := map[string]any{}
+	var listeners []any
+	if fm, ok := origForm.(map[string]any); ok {
+		if tun, ok := fm["tun"]; ok {
+			newForm["tun"] = tun
+		}
+		if oldList, _ := fm["listeners"].([]any); len(oldList) > 0 {
+			for _, it := range oldList {
+				if lm, _ := it.(map[string]any); lm != nil && lm["name"] == "rt-speed-ctrl" {
+					continue
+				}
+				listeners = append(listeners, it)
+			}
+		}
+	}
+	listeners = append(listeners, map[string]any{
+		"name":   "rt-speed-ctrl",
+		"type":   proto,
+		"listen": "127.0.0.1",
+		"port":   port,
+	})
+	newForm["listeners"] = listeners
+	cs := e.rtCoresPost("/save", map[string]any{
+		"kernel":   "mihomo",
+		"section":  "inbounds",
+		"form":     newForm,
+		"advanced": origAdv,
+	})
+	if cs.Status != http.StatusOK {
+		t.Fatalf("сохранение контрольного socks-слушателя mihomo: %d %s", cs.Status, cs.Code)
+	}
+	return func(c *rtSrc) {
+		if tookRouting {
+			r := c.call(http.MethodPost, "/api/configlayer/draft", map[string]any{
+				"revision": c.rtRtRevision(),
+				"section":  "mihomo_inbounds",
+				"value":    nil,
+			})
+			if r.Status != http.StatusOK {
+				c.t.Errorf("очистка active-core: сброс mihomo_inbounds: %d %s", r.Status, r.Code)
+			}
+			return
+		}
+		if sv := c.rtCoresPost("/save", map[string]any{
+			"kernel":   "mihomo",
+			"section":  "inbounds",
+			"form":     origForm,
+			"advanced": origAdv,
+		}); sv.Status != http.StatusOK {
+			c.t.Errorf("очистка active-core: возврат mihomo inbounds: %d %s", sv.Status, sv.Code)
+		}
+	}
+}
+
+func rtSpeedEnsureCoreControlsDraft(t *testing.T, e *rtSrc, core string, input rtSpeedInput, tookRouting bool) func(c *rtSrc) {
+	t.Helper()
+	switch core {
+	case "xray":
+		return rtSpeedEnsureXrayControlsDraft(t, e, input)
+	case "mihomo":
+		return rtSpeedEnsureMihomoControlsDraft(t, e, input, tookRouting)
+	default:
+		return func(*rtSrc) {}
+	}
+}
+
 // rtSpeedEnsureActiveStand берёт управление маршрутизацией и засевает реальный
 // рабочий узел стенда + запасной узел в ручную группу с final-правилом, если на
 // стенде ещё нет управляемой ручной группы с нужными узлами. В cleanup возвращает
@@ -1265,6 +1527,23 @@ func rtSpeedEnsureActiveStand(t *testing.T, e *rtSrc, core string, input rtSpeed
 		}
 	}
 	if hasReadyManual {
+		e.rtRstIdle()
+		e.resetDraft()
+		restoreCores := rtSpeedEnsureCoreControlsDraft(t, e, core, input, false)
+		if e.rtRtDraftChanges() > 0 {
+			t.Cleanup(func() {
+				c := e.with(t)
+				c.rtRstIdle()
+				c.resetDraft()
+				restoreCores(c)
+				if c.rtRtDraftChanges() > 0 {
+					c.rtRtApplyOK("очистка active-core: возврат секций ядра")
+				}
+				c.rtRstIdle()
+			})
+			e.rtRtApplyOK("подготовка секций ядра active-core замера")
+			e.rtRstIdle()
+		}
 		return
 	}
 	if allowed && realText == "" {
@@ -1331,36 +1610,13 @@ func rtSpeedEnsureActiveStand(t *testing.T, e *rtSrc, core string, input rtSpeed
 		}
 		took = true
 	}
-	if core == "mihomo" && took && input.MainProxy != "" {
-		if u, err := url.Parse(input.MainProxy); err == nil && u.Host != "" {
-			if _, portStr, err := net.SplitHostPort(u.Host); err == nil {
-				if port, err := strconv.Atoi(portStr); err == nil && port > 0 {
-					cs := e.call(http.MethodPost, rtCoresBase+"/save", map[string]any{
-						"revision": e.rtRtRevision(),
-						"kernel":   "mihomo",
-						"section":  "inbounds",
-						"form": map[string]any{
-							"listeners": []map[string]any{{
-								"name":   "rt-speed-ctrl",
-								"type":   "socks",
-								"listen": "127.0.0.1",
-								"port":   port,
-							}},
-						},
-						"advanced": "",
-					})
-					if cs.Status != http.StatusOK {
-						t.Fatalf("сохранение контрольного socks-слушателя mihomo: %d %s", cs.Status, cs.Code)
-					}
-				}
-			}
-		}
-	}
+	restoreCores := rtSpeedEnsureCoreControlsDraft(t, e, core, input, took)
 
 	t.Cleanup(func() {
 		c := e.with(t)
 		c.rtRstIdle()
 		c.resetDraft()
+		restoreCores(c)
 		if took {
 			rl := c.call(http.MethodPost, rtRoutingBase+"/release", map[string]int64{"revision": c.rtRtRevision()})
 			if rl.Status != http.StatusOK {
