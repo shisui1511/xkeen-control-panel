@@ -916,7 +916,10 @@ func main() {
 			// Как и сервис источников: стартует после слоя, останавливается раньше него.
 			routingSvc.Start()
 			api.SetRoutingService(routingSvc)
-			defer stops.run("routing", routingSvc.Stop)
+			// Удаление файлов секретов замера на носителе — со своим бюджетом
+			// (shutdownSteps.save), чтобы заморозка раздела не блокировала главный поток.
+			defer stops.save("routing-speed", routingSvc.CleanupSpeedState)
+			defer stops.run("routing", routingSvc.StopWorkers)
 			// Наблюдатель выбора (D-39): при каждом новом процессе Mihomo ставит
 			// выбор групп из State.Live. Создаётся только здесь; defer идёт после
 			// defer сервиса маршрутизации, поэтому наблюдатель останавливается первым.

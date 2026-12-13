@@ -247,19 +247,32 @@ func (s *Service) Start() {
 	})
 }
 
-// Stop останавливает фоновые задачи и ждёт их завершения. Идемпотентен.
-func (s *Service) Stop() {
+// StopWorkers останавливает фоновые задачи без дисковых операций и ждёт их
+// завершения. Идемпотентен.
+func (s *Service) StopWorkers() {
 	s.stopOnce.Do(func() {
-		// Секреты пути замера живут только вместе со службой. Объекты уже
-		// запущенного ядра здесь не снимаются: их убирает следующий штатный Apply.
-		s.deleteSpeedXrayState()
-		s.deleteSpeedMihomoState()
 		s.lmu.Lock()
 		s.stopped = true
 		s.lmu.Unlock()
 		s.cancel()
 	})
 	s.wg.Wait()
+}
+
+// CleanupSpeedState удаляет файлы секретов пути замера с диска и сбрасывает
+// их состояние в памяти.
+func (s *Service) CleanupSpeedState() {
+	// Секреты пути замера живут только вместе со службой. Объекты уже
+	// запущенного ядра здесь не снимаются: их убирает следующий штатный Apply.
+	s.deleteSpeedXrayState()
+	s.deleteSpeedMihomoState()
+}
+
+// Stop останавливает фоновые задачи, ждёт их завершения и удаляет файлы
+// секретов пути замера. Идемпотентен.
+func (s *Service) Stop() {
+	s.StopWorkers()
+	s.CleanupSpeedState()
 }
 
 // Context — контекст жизни сервиса: отменяется Stop.
