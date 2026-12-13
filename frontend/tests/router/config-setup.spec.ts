@@ -13,6 +13,7 @@ import {
   ONE_CORE_TAG,
   SLOW_ANNOTATION,
   TIER_FULL_ANNOTATION,
+  coreTagsOf,
   knownFailure
 } from './lib/known';
 import {
@@ -1554,13 +1555,13 @@ async function takeRestReleasing(page: Page): Promise<void> {
 // пропустило бы SC1 в полном прогоне. clean-install остаётся последним разрушающим тестом со
 // снимком, а этот тест сам возвращает стенд (файл сбоя и исходное ядро), запасной путь — afterAll.
 function markStartFailureKnown(): void {
-  knownFailure('*', 'config-setup-start-failure-mihomo-switched');
+  knownFailure('arm64/mihomo', 'config-setup-start-failure-mihomo-switched');
 }
 
 test(
   'config-setup start-failure vp:1280',
   {
-    tag: [FULL_TAG, CORE_TAG],
+    tag: [FULL_TAG, CORE_TAG, ...coreTagsOf(markStartFailureKnown)],
     annotation: {
       type: TIER_FULL_ANNOTATION,
       description:

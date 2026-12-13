@@ -194,7 +194,14 @@ async function accessOffViaApi(page: Page): Promise<void> {
 async function openDevices(page: Page): Promise<void> {
   await page.goto('/#/logs', { timeout: T.page, waitUntil: 'domcontentloaded' });
   const seg = page.locator('.seg-item[data-value="xray-devices"]');
-  await expect(seg).toBeVisible({ timeout: T.page });
+  const visible = await seg
+    .waitFor({ state: 'visible', timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!visible) {
+    await page.reload({ timeout: T.page, waitUntil: 'domcontentloaded' });
+    await expect(seg).toBeVisible({ timeout: T.page });
+  }
   await seg.click();
   await expect(page.getByTestId('xlog-control')).toBeVisible({ timeout: T.page });
 }

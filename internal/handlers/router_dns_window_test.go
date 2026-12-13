@@ -177,7 +177,7 @@ func (e *rtSrc) rtDNSExpectRolledBack(v map[string]any, kernel string, overrideB
 // TestRouterDNSWindowRollbackNow на обоих ядрах.
 func TestRouterDNSWindowTimeout(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальное время: окно подтверждения перехвата DNS ждёт дедлайн и откат по таймеру")
-	tg := routertest.OneCore(t, "откат окна по таймеру: ядро влияет только на подготовку, перезапуск и файлы слушателя", "TestRouterDNSEnableDisable")
+	tg := routertest.OneCore(t, "откат окна по таймеру: ядро влияет только на подготовку, перезапуск и файлы слушателя", "TestRouterDNSKernelStop")
 	kernel := tg.Core
 	// Сейчас строки окна в таблице RT_RTENV_VALUES (scripts/router/lib.sh) нет: вызов уходит
 	// в ветку «в блоке нет» без действий. Оставлен на случай, когда таблица получит
@@ -246,7 +246,7 @@ func TestRouterDNSWindowTimeout(t *testing.T) {
 // ядра: откат перезапускает активное ядро.
 func TestRouterDNSWindowRollbackNow(t *testing.T) {
 	routertest.Slow(t, "включение перехвата DNS и «Откатить сейчас»: два перезапуска ядра")
-	tg := routertest.OneCore(t, "немедленный ручной откат окна подтверждения — общий автомат окна; оба ядра покрывает TestRouterDNSEnableDisable", "TestRouterDNSEnableDisable")
+	tg := routertest.OneCore(t, "немедленный ручной откат окна подтверждения — общий автомат окна; оба ядра покрывает TestRouterDNSKernelStop", "TestRouterDNSKernelStop")
 	kernel := tg.Core
 	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
@@ -281,7 +281,7 @@ func TestRouterDNSWindowRollbackNow(t *testing.T) {
 // проверяет TestRouterDNSWindowRollbackNow на обоих ядрах.
 func TestRouterDNSWindowPanelRestart(t *testing.T) {
 	routertest.Slow(t, "перезапуск панели init-скриптом посреди окна, откат при старте")
-	tg := routertest.OneCore(t, "откат окна при перезапуске панели: та же процедура отката окна и удаления слушателя", "TestRouterDNSEnableDisable")
+	tg := routertest.OneCore(t, "откат окна при перезапуске панели: та же процедура отката окна и удаления слушателя", "TestRouterDNSKernelStop")
 	kernel := tg.Core
 	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
@@ -306,10 +306,10 @@ func TestRouterDNSWindowPanelRestart(t *testing.T) {
 // 409 window_active → «Оставить» → state on, действующий перехват → повторное
 // «Оставить» (вторая вкладка) → 200, state on. При успешном завершении передаёт
 // state on в цепочку Уровня 2 (router_dns_z_on_test.go, D-11). Одно ядро (D-01, D-02):
-// зависимость от ядра проверяет TestRouterDNSEnableDisable на обоих ядрах.
+// зависимость от ядра проверяет TestRouterDNSKernelStop на обоих ядрах.
 func TestRouterDNSWindowKeep(t *testing.T) {
 	routertest.Slow(t, "включение перехвата DNS с перезапуском ядра и окном подтверждения")
-	tg := routertest.OneCore(t, "окно «Оставить»: ядро влияет только на подготовку, перезапуск при включении и слушатель в файлах ядра", "TestRouterDNSEnableDisable")
+	tg := routertest.OneCore(t, "окно «Оставить»: ядро влияет только на подготовку, перезапуск при включении и слушатель в файлах ядра", "TestRouterDNSKernelStop")
 	kernel := tg.Core
 	e := rtNewSrcIn(t, "dns")
 	s := rtDNSPrepare(t, e, kernel)

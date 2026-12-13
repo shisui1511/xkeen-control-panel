@@ -533,7 +533,7 @@ func (c *rtMihomoCore) start(t *testing.T, e *rtEnv) {
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		t.Fatalf("профиль панели не YAML: %v", err)
 	}
-	for _, k := range []string{"redir-port", "tproxy-port", "routing-mark"} {
+	for _, k := range []string{"redir-port", "tproxy-port", "routing-mark", "listeners"} {
 		delete(doc, k)
 	}
 	sock := filepath.Join(c.dir, "c.sock")

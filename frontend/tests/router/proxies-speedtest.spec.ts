@@ -867,6 +867,49 @@ async function selectMemberSafe(page: Page, groupId: string, member: string) {
     .toBe('ok');
 }
 
+async function launchSpeedOnce(
+  page: Page,
+  trigger: () => Promise<void>,
+  profileClass?: string
+): Promise<string> {
+  const startResp = page.waitForResponse(
+    (res) => res.url().endsWith(SPEED + '/start') && res.request().method() === 'POST',
+    { timeout: T.page }
+  );
+  await trigger();
+  if (profileClass) await confirmIfWeak(page, profileClass);
+  const started = await startResp;
+  expect([200, 202]).toContain(started.status());
+  const body = (await started.json()) as { data?: { batch_id?: string } };
+  const startedId = String(body.data?.batch_id ?? '');
+  expect(startedId, 'batch_id запущенного замера').not.toBe('');
+  let finalState = '';
+  await expect
+    .poll(
+      async () => {
+        const s = await snapshot(page);
+        const st = s.batch?.id === startedId ? (s.batch?.state ?? '') : '';
+        if (st === 'completed' || st === 'failed') finalState = st;
+        return finalState;
+      },
+      { timeout: T.save * 2, intervals: [500] }
+    )
+    .not.toBe('');
+  return finalState;
+}
+
+async function launchSpeedBatch(page: Page, trigger: () => Promise<void>, profileClass?: string) {
+  let state = await launchSpeedOnce(page, trigger, profileClass);
+  // Единичный сетевой таймаут внешнего узла на стенде: один повтор перед падением.
+  if (profileClass && state === 'failed')
+    state = await launchSpeedOnce(page, trigger, profileClass);
+  expect(state, 'итоговое состояние батча замера').toBe('completed');
+  await expect(page.getByTestId('speed-status')).toHaveAttribute('data-state', 'completed', {
+    timeout: T.page
+  });
+  return snapshot(page);
+}
+
 test(
   'speed-active-core: продуктовый путь узла, отказ адаптера, очередь и выбор',
   { tag: CORE_TAG },
@@ -908,32 +951,8 @@ test(
     const approved = adapter?.state === 'approved';
 
     try {
-      const launchAndComplete = async (trigger: () => Promise<void>, profileClass?: string) => {
-        const startResp = page.waitForResponse(
-          (res) => res.url().endsWith(SPEED + '/start') && res.request().method() === 'POST',
-          { timeout: T.page }
-        );
-        await trigger();
-        if (profileClass) await confirmIfWeak(page, profileClass);
-        const started = await startResp;
-        expect([200, 202]).toContain(started.status());
-        const body = (await started.json()) as { data?: { batch_id?: string } };
-        const startedId = String(body.data?.batch_id ?? '');
-        expect(startedId, 'batch_id запущенного замера').not.toBe('');
-        await expect
-          .poll(
-            async () => {
-              const s = await snapshot(page);
-              return s.batch?.id === startedId ? (s.batch?.state ?? '') : '';
-            },
-            { timeout: T.save * 2, intervals: [500] }
-          )
-          .toBe('completed');
-        await expect(page.getByTestId('speed-status')).toHaveAttribute('data-state', 'completed', {
-          timeout: T.page
-        });
-        return snapshot(page);
-      };
+      const launchAndComplete = (trigger: () => Promise<void>, profileClass?: string) =>
+        launchSpeedBatch(page, trigger, profileClass);
 
       // 1. Обязательный direct замер выполняется независимо от состояния адаптеров.
       expect(

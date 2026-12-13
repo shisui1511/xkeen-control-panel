@@ -221,7 +221,6 @@ for (const channel of ['stable', 'beta'] as const) {
     },
     async ({ page }) => {
       test.setTimeout(T.page * 4 + T.action * 10);
-      const guard = attachConsoleGuard(page);
       await page.addInitScript(() => localStorage.removeItem('xcp.update.dismissed'));
       await page.addInitScript(() => localStorage.setItem('lang', 'ru'));
 
@@ -240,6 +239,12 @@ for (const channel of ['stable', 'beta'] as const) {
       });
       expect(set.status, 'POST /api/update/settings').toBe(200);
 
+      // Пробный запрос к /api/update/check до подключения стража консоли: при временной
+      // недоступности GitHub со стенда сценарий пропускается, как в Go-тесте обновлений.
+      const probe = await api(page, 'GET', `/api/update/check?channel=${channel}`);
+      test.skip(probe.status === 500, 'данные релизов GitHub временно недоступны со стенда');
+
+      const guard = attachConsoleGuard(page);
       // загрузка вкладки сама проверяет релизы и обновляет состояние планировщика
       await page.goto('/#/settings?tab=updates');
       await expect(page.locator('[data-testid="update-channel-row"]')).toBeVisible({
@@ -456,6 +461,7 @@ for (const lang of ['ru', 'en'] as const) {
         text(lang, `settings.channel_${target}_desc`),
         { timeout: T.action }
       );
+      await waitCheckDone(page);
 
       await page.reload();
       await expect(row).toBeVisible({ timeout: T.page });

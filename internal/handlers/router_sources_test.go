@@ -323,6 +323,7 @@ func TestRouterSourcesProtected(t *testing.T) {
 func TestRouterSourcesMyNodesFlow(t *testing.T) {
 	e := rtNewSrc(t)
 	e.freshDraft()
+	t.Cleanup(func() { e.with(t).resetDraft() })
 	contract := rtLoadContract(t)
 	link := rtLinkText(t, "vless_ws")
 	secret := "11111111-1111-4111-8111-111111111111"
@@ -492,6 +493,7 @@ func TestRouterSourcesSubscriptionFlow(t *testing.T) {
 	}
 	e := rtNewSrc(t)
 	e.freshDraft()
+	t.Cleanup(func() { e.with(t).resetDraft() })
 	contract := rtLoadContract(t)
 	link := rtLinkText(t, "vless_ws")
 	secrets := []string{subURL, url.QueryEscape(subURL)}
@@ -575,4 +577,5 @@ func TestRouterSourcesSubscriptionFlow(t *testing.T) {
 		t.Errorf("delete: %d %s", del.Status, del.Code)
 	}
 	rtNoSecrets(t, "delete", del.Raw, secrets...)
+	e.resetDraft()
 }
