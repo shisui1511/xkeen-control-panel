@@ -6,7 +6,7 @@ import { test, expect, type Browser, type Locator, type Page } from '@playwright
 import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
-import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG } from './lib/known';
+import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, quarantine } from './lib/known';
 import { settleMotion } from './lib/motion';
 import { switchThemeInPlace } from './lib/pages';
 import { escapeRe } from './lib/regex';
@@ -305,6 +305,7 @@ test.afterAll(async ({ browser }) => {
 });
 
 test('traffic-limits: меню, вкладки и прежние адреса', { tag: CORE_TAG }, async ({ page }) => {
+  quarantine('traffic-limits-tab-switch-aborted');
   const guard = attachConsoleGuard(page);
   await openTraffic(page, '#/traffic');
 

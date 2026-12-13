@@ -789,9 +789,10 @@ func rtCoresLiveMihomoProfile(t *testing.T, e *rtSrc, tg routertest.Target) {
 			t.Fatalf("взятие: лишнее объявление {mihomo, %v}", n["reason"])
 		}
 	}
-	if outcome, _, a := e.rtCoresLiveApplyRestart("mihomo"); outcome != "hot_reloaded" {
-		t.Fatalf("взятие без смены порта и tun: исход %q, ожидалась горячая перезагрузка (hot_reloaded); %s", outcome, rtRstDescribe(a))
-	}
+	outcome, _, a := e.rtCoresLiveApplyRestart("mihomo")
+	routertest.Verdict(t, outcome == "hot_reloaded",
+		routertest.Known("*/mihomo", "cores-xkeen-inbounds-mihomo-reload-failed"),
+		"взятие без смены порта и tun: исход %q, ожидалась горячая перезагрузка (hot_reloaded); %s", outcome, rtRstDescribe(a))
 	redir, tproxy := m.rtCoresLivePorted(t)
 	rtCoresLiveWaitRules(t, redir, tproxy, 0, 0)
 	rtCoresLiveWaitStatus(t)

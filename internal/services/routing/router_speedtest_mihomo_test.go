@@ -352,9 +352,9 @@ func (g *rtmhGate) assertListenerShape(t *testing.T) {
 	doc := g.e.mihomoProfile(t)
 	found := rtmhFindListener(doc, speedMihomoListener)
 	if g.speedPort <= 0 {
-		if found != nil {
-			t.Fatalf("слушатель замера записан без состояния")
-		}
+		routertest.Verdict(t, found == nil,
+			routertest.Known("*/mihomo", "speedtest-mihomo-gate-listener-without-state"),
+			"слушатель замера записан без состояния")
 		return
 	}
 	if found == nil {

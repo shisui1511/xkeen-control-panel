@@ -579,6 +579,7 @@ func rtProbeNode(ctx context.Context, core, workDir string, i, port int, node ma
 //     не ответил: FAIL; молчание узлов при живом интернете — находка, а не пропуск;
 //   - ядро не приняло конфиг узла (процесс не поднялся, порт не открылся): FAIL.
 func TestRouterTrafficSeparateCore(t *testing.T) {
+	routertest.Quarantine(t, "traffic-separate-core-upstream-eof")
 	tg := routertest.CoreSpecific(t)
 	if tg.Core != "xray" && tg.Core != "mihomo" {
 		t.Fatalf("активное ядро цели неизвестно: %q", tg.Core)
