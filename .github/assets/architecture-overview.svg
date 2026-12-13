@@ -2,65 +2,65 @@
   <defs>
     <linearGradient id="canvas-bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#07182a"/>
-      <stop offset="100%" stop-color="#0b2239"/>
+      <stop offset="100%" stop-color="#0c2237"/>
     </linearGradient>
     <linearGradient id="accent-grad" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#29c2f0"/>
       <stop offset="100%" stop-color="#127494"/>
     </linearGradient>
     <linearGradient id="card-grad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#0f2842"/>
+      <stop offset="0%" stop-color="#102a44"/>
       <stop offset="100%" stop-color="#0b1f35"/>
     </linearGradient>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="#29c2f0"/>
-    </marker>
+    <pattern id="arch-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#29c2f0" stroke-opacity="0.045" stroke-width="1"/>
+    </pattern>
     <style>
-      .sans { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
-      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-      .title { fill: #eef6fb; font-size: 15px; font-weight: 700; }
-      .sub { fill: #9ab4c9; font-size: 11.5px; font-weight: 500; }
-      .pill-text { fill: #d8f3fc; font-size: 11px; font-weight: 600; }
-      .label { fill: #29c2f0; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
-      .arrow-text { fill: #8fdcf5; font-size: 10.5px; font-weight: 600; }
+      .sans { font-family: Ubuntu, DejaVu Sans, system-ui, sans-serif; }
+      .mono { font-family: Ubuntu Mono, DejaVu Sans Mono, monospace; }
+      .title { fill: #f0f7fc; font-size: 17px; font-weight: 700; }
+      .sub { fill: #9eb8ce; font-size: 13px; font-weight: 500; }
+      .pill-text { fill: #d9e7f4; font-size: 13px; font-weight: 700; }
+      .label { fill: #29c2f0; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; }
+      .arrow-text { fill: #8fdcf5; font-size: 12px; font-weight: 700; }
     </style>
   </defs>
 
-  <!-- Фон -->
-  <rect x="0" y="0" width="960" height="280" rx="16" fill="url(#canvas-bg)"/>
-  <rect x="0.75" y="0.75" width="958.5" height="278.5" rx="15.25" fill="none" stroke="#1b3b5a" stroke-width="1.5"/>
-
-  <!-- Тонкое свечение -->
-  <circle cx="480" cy="40" r="220" fill="#29c2f0" opacity="0.06"/>
+  <rect width="960" height="280" rx="16" fill="url(#canvas-bg)"/>
+  <rect width="960" height="280" rx="16" fill="url(#arch-grid)"/>
+  <rect x="0.75" y="0.75" width="958.5" height="278.5" rx="15.25" fill="none" stroke="#1c3e5c" stroke-width="1.5"/>
 
   <!-- Уровень 1: Браузер / PWA -->
-  <g transform="translate(24, 34)">
-    <rect width="232" height="212" rx="12" fill="url(#card-grad)" stroke="#1e4266" stroke-width="1.2"/>
-    <text x="18" y="28" class="sans label">КЛИЕНТ</text>
-    <text x="18" y="52" class="sans title">Браузер / PWA</text>
-    <text x="18" y="72" class="sans sub">ПК, смартфон или планшет</text>
-    <text x="18" y="88" class="sans sub">в локальной сети роутера</text>
+  <g transform="translate(24, 30)">
+    <rect width="234" height="220" rx="12" fill="url(#card-grad)" stroke="#244c70" stroke-width="1.4"/>
+    <line x1="12" y1="1" x2="222" y2="1" stroke="#ffffff" stroke-opacity="0.18" stroke-width="1"/>
+    <text x="18" y="28" class="mono label">КЛИЕНТ</text>
+    <text x="18" y="54" class="sans title">Браузер / PWA</text>
+    <text x="18" y="76" class="sans sub">ПК или смартфон в LAN</text>
 
-    <rect x="18" y="108" width="196" height="26" rx="6" fill="#091a2c" stroke="#1b3b5a"/>
-    <text x="28" y="125" class="mono pill-text">HTTPS :8090 · 308 redirect</text>
+    <rect x="16" y="96" width="202" height="30" rx="7" fill="#07182a" stroke="#1c3e5c"/>
+    <text x="26" y="116" class="mono pill-text">HTTPS :8090 · 308</text>
 
-    <rect x="18" y="142" width="196" height="26" rx="6" fill="#091a2c" stroke="#1b3b5a"/>
-    <text x="28" y="159" class="sans pill-text">Светлая и тёмная темы</text>
+    <rect x="16" y="136" width="202" height="30" rx="7" fill="#07182a" stroke="#1c3e5c"/>
+    <text x="26" y="156" class="sans pill-text">Светлая / тёмная темы</text>
 
-    <rect x="18" y="176" width="196" height="24" rx="6" fill="#103452" stroke="#29c2f0" stroke-opacity="0.45"/>
-    <text x="28" y="192" class="mono pill-text">~63 KB gzip JS (lazy tabs)</text>
+    <rect x="16" y="176" width="202" height="28" rx="7" fill="#14334f" stroke="#29c2f0" stroke-opacity="0.45"/>
+    <text x="26" y="195" class="mono pill-text">~63 KB gzip JS</text>
   </g>
 
-  <!-- Стрелка 1 -> 2 -->
-  <line x1="262" y1="140" x2="306" y2="140" stroke="#29c2f0" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
-  <text x="284" y="126" text-anchor="middle" class="mono arrow-text">API</text>
-  <text x="284" y="157" text-anchor="middle" class="mono arrow-text">WS/SSE</text>
+  <!-- Соединитель 1 <-> 2 с видимыми портами -->
+  <line x1="258" y1="140" x2="312" y2="140" stroke="#29c2f0" stroke-width="2.2"/>
+  <circle cx="258" cy="140" r="4.5" fill="#29c2f0"/>
+  <circle cx="312" cy="140" r="4.5" fill="#29c2f0"/>
+  <text x="285" y="124" text-anchor="middle" class="mono arrow-text">API</text>
+  <text x="285" y="160" text-anchor="middle" class="mono arrow-text">WS/SSE</text>
 
   <!-- Уровень 2: XKeen Control Panel -->
-  <g transform="translate(314, 24)">
-    <rect width="332" height="232" rx="12" fill="url(#card-grad)" stroke="#29c2f0" stroke-width="1.6"/>
-    <rect x="16" y="18" width="26" height="26" rx="6" fill="url(#accent-grad)"/>
-    <g transform="translate(16, 18) scale(0.40625)">
+  <g transform="translate(312, 20)">
+    <rect width="336" height="240" rx="12" fill="url(#card-grad)" stroke="#29c2f0" stroke-width="1.8"/>
+    <line x1="12" y1="1" x2="324" y2="1" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1"/>
+    <rect x="16" y="16" width="28" height="28" rx="7" fill="url(#accent-grad)"/>
+    <g transform="translate(16, 16) scale(0.4375)">
       <path d="M18 18 46 46M46 18 18 46" stroke="#03182a" stroke-width="6" stroke-linecap="round"/>
       <circle cx="15" cy="15" r="5.5" fill="#03182a"/>
       <circle cx="49" cy="15" r="5.5" fill="#03182a"/>
@@ -69,51 +69,52 @@
       <circle cx="32" cy="32" r="8" fill="#03182a"/>
       <circle cx="32" cy="32" r="3" fill="#29c2f0"/>
     </g>
-    <text x="52" y="31" class="sans title">XKeen Control Panel (xcp)</text>
-    <text x="52" y="47" class="mono sub">Go + embedded Svelte 5 · ~30–50 MB RAM</text>
+    <text x="54" y="30" class="sans title">XKeen Control Panel</text>
+    <text x="54" y="48" class="mono sub">Go + Svelte 5 · ~30–50 МБ RAM</text>
 
-    <!-- Сетка модулей 2x2 -->
-    <rect x="16" y="64" width="146" height="68" rx="8" fill="#091a2c" stroke="#1b3b5a"/>
-    <text x="26" y="84" class="sans pill-text">Конфигурация</text>
-    <text x="26" y="100" class="sans sub">Узлы, группы, правила,</text>
-    <text x="26" y="115" class="sans sub">DNS, GeoIP и черновик</text>
+    <rect x="16" y="66" width="148" height="72" rx="8" fill="#07182a" stroke="#1c3e5c"/>
+    <text x="26" y="88" class="sans pill-text">Конфигурация</text>
+    <text x="26" y="108" class="sans sub">Узлы, группы,</text>
+    <text x="26" y="125" class="sans sub">правила и DNS</text>
 
-    <rect x="170" y="64" width="146" height="68" rx="8" fill="#091a2c" stroke="#1b3b5a"/>
-    <text x="180" y="84" class="sans pill-text">Smart Proxy и Квоты</text>
-    <text x="180" y="100" class="sans sub">Расписания дни × часы,</text>
-    <text x="180" y="115" class="sans sub">лимиты и тест скорости</text>
+    <rect x="172" y="66" width="148" height="72" rx="8" fill="#07182a" stroke="#1c3e5c"/>
+    <text x="182" y="88" class="sans pill-text">Smart Proxy</text>
+    <text x="182" y="108" class="sans sub">Расписания,</text>
+    <text x="182" y="125" class="sans sub">квоты и пинг</text>
 
-    <rect x="16" y="142" width="146" height="68" rx="8" fill="#091a2c" stroke="#1b3b5a"/>
-    <text x="26" y="162" class="sans pill-text">Мониторинг и Логи</text>
-    <text x="26" y="178" class="sans sub">Телеметрия, подключения,</text>
-    <text x="26" y="193" class="sans sub">потоковый лог и аудит</text>
+    <rect x="16" y="148" width="148" height="74" rx="8" fill="#07182a" stroke="#1c3e5c"/>
+    <text x="26" y="170" class="sans pill-text">Мониторинг</text>
+    <text x="26" y="190" class="sans sub">Телеметрия,</text>
+    <text x="26" y="207" class="sans sub">логи и WS</text>
 
-    <rect x="170" y="142" width="146" height="68" rx="8" fill="#091a2c" stroke="#1b3b5a"/>
-    <text x="180" y="162" class="sans pill-text">Редактор и Консоль</text>
-    <text x="180" y="178" class="sans sub">CodeMirror 6, бэкапы,</text>
-    <text x="180" y="193" class="sans sub">diff и PTY-терминал</text>
+    <rect x="172" y="148" width="148" height="74" rx="8" fill="#07182a" stroke="#1c3e5c"/>
+    <text x="182" y="170" class="sans pill-text">Редактор</text>
+    <text x="182" y="190" class="sans sub">CodeMirror 6,</text>
+    <text x="182" y="207" class="sans sub">diff и консоль</text>
   </g>
 
-  <!-- Стрелка 2 -> 3 -->
-  <line x1="652" y1="140" x2="696" y2="140" stroke="#29c2f0" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
-  <text x="674" y="126" text-anchor="middle" class="mono arrow-text">Entware</text>
-  <text x="674" y="157" text-anchor="middle" class="mono arrow-text">/opt</text>
+  <!-- Соединитель 2 <-> 3 с видимыми портами -->
+  <line x1="648" y1="140" x2="702" y2="140" stroke="#29c2f0" stroke-width="2.2"/>
+  <circle cx="648" cy="140" r="4.5" fill="#29c2f0"/>
+  <circle cx="702" cy="140" r="4.5" fill="#29c2f0"/>
+  <text x="675" y="124" text-anchor="middle" class="mono arrow-text">Entware</text>
+  <text x="675" y="160" text-anchor="middle" class="mono arrow-text">/opt</text>
 
   <!-- Уровень 3: Роутер -->
-  <g transform="translate(704, 34)">
-    <rect width="232" height="212" rx="12" fill="url(#card-grad)" stroke="#1e4266" stroke-width="1.2"/>
-    <text x="18" y="28" class="sans label">РОУТЕР</text>
-    <text x="18" y="52" class="sans title">Keenetic / Netcraze</text>
-    <text x="18" y="72" class="sans sub">Entware · один статический</text>
-    <text x="18" y="88" class="sans sub">бинарник без зависимостей</text>
+  <g transform="translate(702, 30)">
+    <rect width="234" height="220" rx="12" fill="url(#card-grad)" stroke="#244c70" stroke-width="1.4"/>
+    <line x1="12" y1="1" x2="222" y2="1" stroke="#ffffff" stroke-opacity="0.18" stroke-width="1"/>
+    <text x="18" y="28" class="mono label">РОУТЕР</text>
+    <text x="18" y="54" class="sans title">Keenetic / Netcraze</text>
+    <text x="18" y="76" class="sans sub">1 статический бинарник</text>
 
-    <rect x="18" y="108" width="196" height="26" rx="6" fill="#091a2c" stroke="#1b3b5a"/>
-    <text x="28" y="125" class="mono pill-text">XKeen · Xray / Mihomo</text>
+    <rect x="16" y="96" width="202" height="30" rx="7" fill="#07182a" stroke="#1c3e5c"/>
+    <text x="26" y="116" class="mono pill-text">XKeen · Xray / Mihomo</text>
 
-    <rect x="18" y="142" width="196" height="26" rx="6" fill="#091a2c" stroke="#1b3b5a"/>
-    <text x="28" y="159" class="mono pill-text">GeoIP · GeoSite · Профили</text>
+    <rect x="16" y="136" width="202" height="30" rx="7" fill="#07182a" stroke="#1c3e5c"/>
+    <text x="26" y="156" class="mono pill-text">GeoIP · GeoSite</text>
 
-    <rect x="18" y="176" width="196" height="24" rx="6" fill="#103452" stroke="#29c2f0" stroke-opacity="0.45"/>
-    <text x="28" y="192" class="mono pill-text">ARM64 · MIPSLE · MIPS</text>
+    <rect x="16" y="176" width="202" height="28" rx="7" fill="#14334f" stroke="#46d18a" stroke-opacity="0.45"/>
+    <text x="26" y="195" class="mono pill-text">ARM64 · MIPSLE · MIPS</text>
   </g>
 </svg>

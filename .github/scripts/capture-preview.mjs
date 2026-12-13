@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 /**
- * Автоматическая съёмка обезличенных скриншотов (dark/light) и 15-секундного
- * превью панели (WebP, GIF, MP4) с реального роутера стенда через Playwright + ffmpeg.
+ * Автоматическая съёмка обезличенных @2x скриншотов (dark/light), студийных
+ * витринных карточек (oil-showcase) и 60fps ScreenStudio-style демо-видео
+ * (demo-video compositor.py) с реального роутера стенда.
  *
  * Перед запуском скрипт проверяет scripts/router/progress.mjs: если на стенде идёт
  * прогон или удерживается чужая блокировка, съёмка не запускается.
  *
  * Использование:
  *   node .github/scripts/capture-preview.mjs --check          # проверка готовности без подключения
- *   node .github/scripts/capture-preview.mjs [--target arm64] # съёмка скриншотов и анимации
+ *   node .github/scripts/capture-preview.mjs [--target arm64] # съёмка скриншотов, витрин и анимации
  *   node .github/scripts/capture-preview.mjs --allow-hold     # разрешить съёмку под своим RT_HOLD_MINUTES
  */
 import { execFileSync } from 'node:child_process';
@@ -28,11 +29,21 @@ const PLAYWRIGHT_ENTRY = path.join(ROOT, 'frontend/node_modules/@playwright/test
 
 const DEMO_NODES = ['Node-DE-01', 'Node-NL-02', 'Node-FI-03', 'Node-SE-04', 'Node-SG-05', 'Node-JP-06'];
 const SCREENS = [
-  { name: 'dashboard', route: 'dashboard' },
-  { name: 'config', route: 'config' },
-  { name: 'proxies', route: 'proxies' },
-  { name: 'editor', route: 'editor' }
+  { name: 'dashboard', route: 'dashboard', label: 'Обзор роутера' },
+  { name: 'config', route: 'config', label: 'Конфигурация' },
+  { name: 'proxies', route: 'proxies', label: 'Прокси и расписания' },
+  { name: 'editor', route: 'editor', label: 'Редактор CodeMirror 6' }
 ];
+const VIEWPORT = { width: 1280, height: 800 };
+
+function resolvePluginPaths() {
+  const pluginsDir = path.join(os.homedir(), '.gemini', 'config', 'plugins');
+  return {
+    oilScript: path.join(pluginsDir, 'oil-showcase', 'skills', 'oil-showcase', 'scripts', 'render_cards.py'),
+    demoPython: path.join(pluginsDir, 'demo-video', '.venv', 'bin', 'python'),
+    demoCompositor: path.join(pluginsDir, 'demo-video', 'skills', 'demo-video', 'compositor.py')
+  };
+}
 
 function applyFlag(opts, argv, idx) {
   const arg = argv[idx];
@@ -69,10 +80,7 @@ function parseArgs(argv) {
 function readStandProgress() {
   const progressScript = path.join(ROOT, 'scripts/router/progress.mjs');
   if (!fs.existsSync(progressScript)) return null;
-  const raw = execFileSync('node', [progressScript, '--json'], {
-    cwd: ROOT,
-    encoding: 'utf8'
-  });
+  const raw = execFileSync('node', [progressScript, '--json'], { cwd: ROOT, encoding: 'utf8' });
   return JSON.parse(raw);
 }
 
@@ -82,9 +90,9 @@ function resolveTargetsFile() {
 }
 
 function stripQuotes(val) {
-  const quotedDouble = val.startsWith('"') && val.endsWith('"');
-  const quotedSingle = val.startsWith("'") && val.endsWith("'");
-  return quotedDouble || quotedSingle ? val.slice(1, -1) : val;
+  const isDouble = val.startsWith('"') && val.endsWith('"');
+  const isSingle = val.startsWith("'") && val.endsWith("'");
+  return isDouble || isSingle ? val.slice(1, -1) : val;
 }
 
 function parseEnvFile(filePath) {
@@ -94,9 +102,7 @@ function parseEnvFile(filePath) {
     const trimmed = line.trim();
     const eq = trimmed.indexOf('=');
     if (!trimmed || trimmed.startsWith('#') || eq <= 0) continue;
-    const key = trimmed.slice(0, eq).trim();
-    const val = stripQuotes(trimmed.slice(eq + 1).trim());
-    map.set(key, val);
+    map.set(trimmed.slice(0, eq).trim(), stripQuotes(trimmed.slice(eq + 1).trim()));
   }
   return map;
 }
@@ -120,9 +126,9 @@ function loadTargetCredentials(requestedTarget) {
   return { targetId, url, password };
 }
 
-function hasFfmpeg() {
+function hasBinary(cmd, args) {
   try {
-    execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' });
+    execFileSync(cmd, args, { stdio: 'ignore' });
     return true;
   } catch {
     return false;
@@ -138,7 +144,7 @@ function loadPlaywright() {
 }
 
 /**
- * Обезличивает чувствительные элементы в DOM перед снятием скриншота или кадра видео:
+ * Обезличивает чувствительные элементы в DOM перед снятием кадра:
  * внешний IP, локальный адрес стенда, MAC/HWID, URL подписок и имена узлов.
  */
 async function sanitizePage(page) {
@@ -164,9 +170,9 @@ async function sanitizePage(page) {
       el.textContent = '198.51.100.24';
     });
 
-    const nodeSelector =
+    const nodeSel =
       '[data-testid^="proxy-node-"] .node-name, [data-testid^="node-row-"] .node-name, .proxy-item-name';
-    document.querySelectorAll(nodeSelector).forEach((el, idx) => {
+    document.querySelectorAll(nodeSel).forEach((el, idx) => {
       el.textContent = demoNodes[idx % demoNodes.length];
     });
 
@@ -203,6 +209,18 @@ async function switchTheme(page, theme) {
     clickToggle();
   }, theme);
   await page.waitForTimeout(350);
+}
+
+async function locateNavCenter(page, selector, fallback) {
+  return page.evaluate(
+    ({ sel, fb }) => {
+      const el = document.querySelector(sel);
+      if (!(el instanceof HTMLElement)) return fb;
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    },
+    { sel: selector, fb: fallback }
+  );
 }
 
 async function navigateByHash(page, hashRoute) {
@@ -250,28 +268,25 @@ async function logoutPanel(page) {
   }
 }
 
-function encodeWebpStill(pngPath, webpPath) {
+function encodeWebpStill(srcPath, webpPath) {
   execFileSync(
     'ffmpeg',
-    ['-y', '-i', pngPath, '-c:v', 'libwebp', '-quality', '88', '-compression_level', '6', webpPath],
+    ['-y', '-i', srcPath, '-c:v', 'libwebp', '-quality', '88', '-compression_level', '6', webpPath],
     { stdio: 'ignore' }
   );
 }
 
-function encodePreviewFormats(videoPath, tmpDir) {
+function encodeFromMasterMp4(mp4Path, tmpDir) {
   const webpOut = path.join(ASSETS_DIR, 'preview.webp');
   const gifOut = path.join(ASSETS_DIR, 'preview.gif');
-  const mp4Out = path.join(BUILD_DIR, 'preview.mp4');
   const palettePath = path.join(tmpDir, 'palette.png');
 
   fs.mkdirSync(ASSETS_DIR, { recursive: true });
-  fs.mkdirSync(BUILD_DIR, { recursive: true });
-
   execFileSync(
     'ffmpeg',
     [
-      '-y', '-i', videoPath,
-      '-vf', 'fps=12,scale=1200:-1:flags=lanczos',
+      '-y', '-i', mp4Path,
+      '-vf', 'fps=15,scale=1200:-1:flags=lanczos',
       '-c:v', 'libwebp_anim', '-loop', '0', '-quality', '78', '-compression_level', '5',
       webpOut
     ],
@@ -281,7 +296,7 @@ function encodePreviewFormats(videoPath, tmpDir) {
   execFileSync(
     'ffmpeg',
     [
-      '-y', '-i', videoPath,
+      '-y', '-i', mp4Path,
       '-vf', 'fps=12,scale=1200:-1:flags=lanczos,palettegen=stats_mode=diff',
       palettePath
     ],
@@ -291,21 +306,9 @@ function encodePreviewFormats(videoPath, tmpDir) {
   execFileSync(
     'ffmpeg',
     [
-      '-y', '-i', videoPath, '-i', palettePath,
+      '-y', '-i', mp4Path, '-i', palettePath,
       '-lavfi', 'fps=12,scale=1200:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=sierra2_4a',
       gifOut
-    ],
-    { stdio: 'ignore' }
-  );
-
-  execFileSync(
-    'ffmpeg',
-    [
-      '-y', '-i', videoPath,
-      '-vf', 'scale=1280:-2:flags=lanczos',
-      '-c:v', 'libx264', '-preset', 'slow', '-crf', '23',
-      '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an',
-      mp4Out
     ],
     { stdio: 'ignore' }
   );
@@ -313,10 +316,13 @@ function encodePreviewFormats(videoPath, tmpDir) {
 
 function collectStandState(allowHold) {
   const progress = readStandProgress();
+  const plugins = resolvePluginPaths();
   return {
-    ffmpegReady: hasFfmpeg(),
+    ffmpegReady: hasBinary('ffmpeg', ['-version']),
     playwrightReady: fs.existsSync(PLAYWRIGHT_ENTRY),
     targetsReady: fs.existsSync(resolveTargetsFile()),
+    oilShowcaseReady: fs.existsSync(plugins.oilScript),
+    demoVideoReady: fs.existsSync(plugins.demoPython) && fs.existsSync(plugins.demoCompositor),
     progress,
     busyRunning: Boolean(progress && progress.state === 'running'),
     busyHold: Boolean(progress && Number(progress.holdLeftSec) > 0 && !allowHold)
@@ -327,6 +333,8 @@ function printCheckSummary(state) {
   console.log(`ffmpeg: ${state.ffmpegReady ? 'ok' : 'missing'}`);
   console.log(`playwright: ${state.playwrightReady ? 'ok' : 'missing'}`);
   console.log(`targets.local.env: ${state.targetsReady ? 'ok' : 'missing'}`);
+  console.log(`oil-showcase: ${state.oilShowcaseReady ? 'ok' : 'fallback'}`);
+  console.log(`demo-video: ${state.demoVideoReady ? 'ok' : 'fallback'}`);
   if (state.busyRunning) {
     console.log(`stand: busy (${state.progress.line || state.progress.suite})`);
     return;
@@ -356,6 +364,7 @@ function ensureCaptureAllowed(state) {
 }
 
 async function captureScreenshotsForTheme(page, tmpDir, theme) {
+  const out = {};
   await switchTheme(page, theme);
   for (const screen of SCREENS) {
     await navigateByHash(page, screen.route);
@@ -363,76 +372,197 @@ async function captureScreenshotsForTheme(page, tmpDir, theme) {
     const webpPath = path.join(SHOTS_DIR, `${screen.name}-${theme}.webp`);
     await page.screenshot({ path: pngPath, fullPage: false });
     encodeWebpStill(pngPath, webpPath);
+    out[screen.name] = pngPath;
   }
+  return out;
 }
 
-async function captureAllScreenshots(browser, creds, tmpDir) {
-  const ctx = await browser.newContext({
-    baseURL: creds.url,
-    ignoreHTTPSErrors: true,
-    viewport: { width: 1280, height: 800 },
-    deviceScaleFactor: 2
+function renderOilShowcaseCards(shots, tmpDir, oilScript) {
+  if (!fs.existsSync(oilScript)) return;
+  const specPath = path.join(tmpDir, 'cards.spec.json');
+  const outDir = path.join(tmpDir, 'oil-out');
+  const spec = {
+    theme: 'wallpaper-stage',
+    stagePalette: 'ocean',
+    displayStyle: 'sans',
+    brand: { name: 'XKeen Control Panel', tag: 'Keenetic · Netcraze' },
+    cards: [
+      {
+        id: 'showcase-split',
+        layout: 'split-compare',
+        ratio: '16:9',
+        accent: '#29c2f0',
+        title: 'Тёмная и светлая темы панели',
+        splitPercent: 50,
+        before: { image: shots.dark.dashboard, label: 'DARK', fit: 'cover', position: 'top left' },
+        after: { image: shots.light.dashboard, label: 'LIGHT', fit: 'cover', position: 'top left' }
+      },
+      {
+        id: 'showcase-bento',
+        layout: 'module-bento',
+        ratio: '16:9',
+        accent: '#29c2f0',
+        title: 'Основные разделы управления роутером',
+        columns: 2,
+        items: SCREENS.map((s, idx) => ({
+          index: `0${idx + 1}`,
+          label: s.label,
+          image: shots.dark[s.name],
+          fit: 'cover',
+          position: 'top left'
+        }))
+      }
+    ]
+  };
+  fs.writeFileSync(specPath, JSON.stringify(spec, null, 2));
+  execFileSync('python3', [oilScript, 'render', specPath, '--out-dir', outDir, '--scale', '2'], {
+    stdio: 'inherit'
   });
-  const page = await ctx.newPage();
-  try {
-    await loginPanel(page, creds.password);
-    for (const theme of ['dark', 'light']) {
-      await captureScreenshotsForTheme(page, tmpDir, theme);
+  for (const id of ['showcase-split', 'showcase-bento']) {
+    const rendered = path.join(outDir, 'png', `${id}.png`);
+    if (fs.existsSync(rendered)) {
+      encodeWebpStill(rendered, path.join(SHOTS_DIR, `${id}.webp`));
     }
-    await switchTheme(page, 'dark');
-  } finally {
-    await logoutPanel(page);
-    await ctx.close();
   }
 }
 
-async function recordPreviewTour(browser, creds, tmpDir) {
-  const videoDir = path.join(tmpDir, 'video');
-  fs.mkdirSync(videoDir, { recursive: true });
-  const ctx = await browser.newContext({
-    baseURL: creds.url,
-    ignoreHTTPSErrors: true,
-    viewport: { width: 1280, height: 800 },
-    recordVideo: { dir: videoDir, size: { width: 1280, height: 800 } }
-  });
-  const page = await ctx.newPage();
-  let recordedPath = '';
-  try {
-    await loginPanel(page, creds.password);
-    await switchTheme(page, 'dark');
-    await navigateByHash(page, 'dashboard');
-    await page.waitForTimeout(2600);
-    await navigateByHash(page, 'config');
-    await page.waitForTimeout(2800);
-    await navigateByHash(page, 'proxies');
-    await page.waitForTimeout(2800);
-    await navigateByHash(page, 'editor');
-    await page.waitForTimeout(2200);
-    await navigateByHash(page, 'dashboard');
-    await switchTheme(page, 'light');
-    await sanitizePage(page);
-    await page.waitForTimeout(2200);
-    await switchTheme(page, 'dark');
-    await sanitizePage(page);
-    await page.waitForTimeout(1200);
-  } finally {
-    await logoutPanel(page);
-    const vid = page.video();
-    await ctx.close();
-    if (vid) recordedPath = await vid.path();
+function createFrameRecorder(page, framesDir) {
+  const frames = [];
+  const clicks = [];
+  let cursor = { x: 640, y: 400 };
+  let cam = { cx: 640, cy: 400, z: 1.0 };
+
+  const writeShot = async (repeat) => {
+    const file = path.join(framesDir, `f${String(frames.length).padStart(5, '0')}.jpg`);
+    await page.screenshot({ path: file, type: 'jpeg', quality: 92 });
+    frames.push({ cx: cam.cx, cy: cam.cy, z: cam.z, mx: cursor.x, my: cursor.y, repeat });
+  };
+
+  const moveCursor = async (target, steps) => {
+    const start = { ...cursor };
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      cursor = {
+        x: Math.round(start.x + (target.x - start.x) * ease),
+        y: Math.round(start.y + (target.y - start.y) * ease)
+      };
+      await writeShot(1);
+    }
+  };
+
+  const recordClick = (pt) => {
+    const totalOut = frames.reduce((acc, f) => acc + (f.repeat || 1), 0);
+    clicks.push({ i: totalOut, x: pt.x, y: pt.y });
+  };
+
+  return {
+    setCam: (cx, cy, z) => {
+      cam = { cx, cy, z };
+    },
+    still: (n) => writeShot(n),
+    moveCursor,
+    recordClick,
+    exportMeta: () => ({ dsf: 2, fps: 30, clip: { x: 0, y: 0, ...VIEWPORT }, frames, clicks })
+  };
+}
+
+async function captureDeterministicTour(page, demoDir) {
+  const framesDir = path.join(demoDir, 'frames');
+  fs.mkdirSync(framesDir, { recursive: true });
+  const rec = createFrameRecorder(page, framesDir);
+
+  await switchTheme(page, 'dark');
+  await navigateByHash(page, 'dashboard');
+  rec.setCam(640, 400, 1.0);
+  await rec.still(36);
+
+  const beats = [
+    { route: 'config', sel: 'a[href="#/config"]', fb: { x: 110, y: 180 }, cam: [640, 340, 1.38] },
+    { route: 'proxies', sel: 'a[href="#/proxies"]', fb: { x: 110, y: 230 }, cam: [680, 380, 1.42] },
+    { route: 'editor', sel: 'a[href="#/editor"]', fb: { x: 110, y: 380 }, cam: [640, 360, 1.32] },
+    { route: 'dashboard', sel: 'a[href="#/dashboard"]', fb: { x: 110, y: 130 }, cam: [640, 400, 1.0] }
+  ];
+
+  for (const beat of beats) {
+    const pt = await locateNavCenter(page, beat.sel, beat.fb);
+    await rec.moveCursor(pt, 12);
+    rec.recordClick(pt);
+    await navigateByHash(page, beat.route);
+    rec.setCam(beat.cam[0], beat.cam[1], beat.cam[2]);
+    await rec.still(44);
   }
-  return recordedPath;
+
+  await switchTheme(page, 'light');
+  await sanitizePage(page);
+  await rec.still(36);
+  await switchTheme(page, 'dark');
+  await sanitizePage(page);
+  rec.setCam(640, 400, 1.0);
+  await rec.still(24);
+
+  fs.writeFileSync(path.join(demoDir, 'meta.json'), JSON.stringify(rec.exportMeta(), null, 2));
+}
+
+function buildMasterMp4(demoDir, tmpDir, plugins) {
+  const mp4Target = path.join(BUILD_DIR, 'preview.mp4');
+  fs.mkdirSync(BUILD_DIR, { recursive: true });
+
+  if (fs.existsSync(plugins.demoPython) && fs.existsSync(plugins.demoCompositor)) {
+    execFileSync(plugins.demoPython, [plugins.demoCompositor, demoDir], { stdio: 'inherit' });
+    fs.copyFileSync(path.join(demoDir, 'demo.mp4'), mp4Target);
+    return mp4Target;
+  }
+
+  // Fallback без плагина demo-video: склейка кадров через ffmpeg.
+  const concatList = path.join(tmpDir, 'frames.txt');
+  const meta = JSON.parse(fs.readFileSync(path.join(demoDir, 'meta.json'), 'utf8'));
+  const lines = meta.frames.map((f, idx) => {
+    const file = path.join(demoDir, 'frames', `f${String(idx).padStart(5, '0')}.jpg`);
+    const dur = ((f.repeat || 1) / meta.fps).toFixed(4);
+    return `file '${file}'\nduration ${dur}`;
+  });
+  fs.writeFileSync(concatList, `${lines.join('\n')}\n`);
+  execFileSync(
+    'ffmpeg',
+    [
+      '-y', '-f', 'concat', '-safe', '0', '-i', concatList,
+      '-vf', 'scale=1280:-2:flags=lanczos',
+      '-c:v', 'libx264', '-crf', '22', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an',
+      mp4Target
+    ],
+    { stdio: 'ignore' }
+  );
+  return mp4Target;
 }
 
 async function runCaptureSession(browser, creds, tmpDir) {
-  await captureAllScreenshots(browser, creds, tmpDir);
-  const recordedPath = await recordPreviewTour(browser, creds, tmpDir);
-  if (!recordedPath || !fs.existsSync(recordedPath)) {
-    throw new Error('Playwright не сохранил видеозапись обзорного прохода');
+  const plugins = resolvePluginPaths();
+  const ctx = await browser.newContext({
+    baseURL: creds.url,
+    ignoreHTTPSErrors: true,
+    viewport: VIEWPORT,
+    deviceScaleFactor: 2
+  });
+  const page = await ctx.newPage();
+  const demoDir = path.join(tmpDir, 'demo');
+  const shots = {};
+
+  try {
+    await loginPanel(page, creds.password);
+    shots.dark = await captureScreenshotsForTheme(page, tmpDir, 'dark');
+    shots.light = await captureScreenshotsForTheme(page, tmpDir, 'light');
+    await captureDeterministicTour(page, demoDir);
+  } finally {
+    await logoutPanel(page);
+    await ctx.close();
   }
-  encodePreviewFormats(recordedPath, tmpDir);
+
+  renderOilShowcaseCards(shots, tmpDir, plugins.oilScript);
+  const masterMp4 = buildMasterMp4(demoDir, tmpDir, plugins);
+  encodeFromMasterMp4(masterMp4, tmpDir);
   console.log(
-    'capture-preview: готовы скриншоты (.github/assets/screenshots/), preview.webp, preview.gif и build/preview.mp4'
+    'capture-preview: готовы скриншоты и витрины (.github/assets/screenshots/), preview.webp, preview.gif и build/preview.mp4'
   );
 }
 
