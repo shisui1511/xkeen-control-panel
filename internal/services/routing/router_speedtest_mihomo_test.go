@@ -77,6 +77,14 @@ func TestRouterSpeedtestMihomoGate(t *testing.T) {
 	if _, err := e.svc.Select(ctx, g.ID, memberA); err != nil {
 		t.Fatalf("исходный выбор: %v", err)
 	}
+	if st, err := e.svc.readSpeedMihomoState(); err != nil || st.Ref != nodeA.Ref || st.Port <= 0 {
+		if _, err := e.svc.d.Layer.RunLive(ctx, configlayer.LiveRun{
+			Trigger: configlayer.TriggerRebuild,
+			Kernel:  configlayer.KernelMihomo,
+		}); err != nil {
+			t.Fatalf("пересборка профиля Mihomo для исходного выбора: %v", err)
+		}
+	}
 
 	gate := &rtmhGate{
 		e: e, core: core, group: g.ID, groupName: g.Name, ref: nodeA.Ref, memberA: memberA, memberB: memberB,
@@ -96,6 +104,7 @@ func TestRouterSpeedtestMihomoGate(t *testing.T) {
 	}
 	gate.assertListenerShape(t)
 	core.start(t, e)
+	e.rtsReconcile(t, ctx)
 	gate.pid = core.pid()
 	gate.clientPort = core.port
 	if gate.speedPort > 0 {
@@ -352,9 +361,9 @@ func (g *rtmhGate) assertListenerShape(t *testing.T) {
 	doc := g.e.mihomoProfile(t)
 	found := rtmhFindListener(doc, speedMihomoListener)
 	if g.speedPort <= 0 {
-		routertest.Verdict(t, found == nil,
-			routertest.Known("*/mihomo", "speedtest-mihomo-gate-listener-without-state"),
-			"слушатель замера записан без состояния")
+		if found != nil {
+			t.Fatalf("слушатель замера записан без состояния")
+		}
 		return
 	}
 	if found == nil {
