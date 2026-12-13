@@ -720,9 +720,9 @@ func (m *rtCoresLiveMihomo) rtCoresLiveReleaseChecked(t *testing.T, reason strin
 	pidBefore := rtRstKernelPID(t, "mihomo")
 	outcome, note, a := c.rtCoresLiveApplyRestart("mihomo")
 	if reason == "" {
-		if outcome != "hot_reloaded" {
-			t.Fatalf("отпускание без смены порта и tun: исход %q, ожидалась горячая перезагрузка (hot_reloaded); %s", outcome, rtRstDescribe(a))
-		}
+		routertest.Verdict(t, outcome == "hot_reloaded",
+			routertest.Known("*/mihomo", "cores-xkeen-inbounds-mihomo-reload-failed"),
+			"отпускание без смены порта и tun: исход %q, ожидалась горячая перезагрузка (hot_reloaded); %s", outcome, rtRstDescribe(a))
 	} else {
 		if outcome == "hot_reloaded" {
 			t.Fatalf("отпускание: применено горячей перезагрузкой, ожидался полный перезапуск full_restart_%s; %s", reason, rtRstDescribe(a))

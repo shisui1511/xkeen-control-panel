@@ -301,9 +301,12 @@ func (s *Service) beginSelection(comp []string, kind string) (func(), error) {
 	}
 	return func() {
 		s.inflightMu.Lock()
-		defer s.inflightMu.Unlock()
 		for _, id := range comp {
 			delete(s.inflight, id)
+		}
+		s.inflightMu.Unlock()
+		if s.arb != nil && s.arb.retryOnRelease.Swap(false) {
+			s.arb.Kick()
 		}
 	}, nil
 }
@@ -559,23 +562,24 @@ func (s *Service) markReconcile() { s.reconcilePending.Store(true) }
 // ErrQuotaHeld без обращения к ядру, держит окно — перехват до конца окна (D-04,
 // D-05). Неудачный или возвращённый ядром выбор откатывает запись арбитра.
 func (s *Service) Select(ctx context.Context, groupID, member string) (SelectResult, error) {
+	return s.selectOpts(ctx, groupID, member, true, false, true)
+}
+
+// checkUserSelectArbiter проверяет и записывает удержание арбитра для клика
+// пользователя под коротким замком арбитра (только на время beforeUserSelect):
+// глобальный замок сразу отпускается, а группу от тика арбитра защищает
+// компонентная отметка s.inflight до завершения прохода и отката.
+func (s *Service) checkUserSelectArbiter(ctx context.Context, groupID, member string) (func(), error) {
 	if s.arb == nil {
-		return s.selectOpts(ctx, groupID, member, true, false)
+		return nil, nil
 	}
 	unlock, err := s.lockArbiter(ctx)
 	if err != nil {
-		return SelectResult{}, err
+		return nil, err
 	}
-	defer unlock()
 	undo, err := s.arb.beforeUserSelect(groupID, member)
-	if err != nil {
-		return SelectResult{}, err
-	}
-	res, err := s.selectOpts(ctx, groupID, member, true, false)
-	if err != nil || res.Reverted {
-		undo()
-	}
-	return res, err
+	unlock()
+	return undo, err
 }
 
 // selectSync — служебный вход выбора без раннего ответа (WR-01 ревью 2): повторный
@@ -584,7 +588,7 @@ func (s *Service) Select(ctx context.Context, groupID, member string) (SelectRes
 // постановку Mihomo по Live. Маркер повторного выбора группы проход не снимает:
 // его снимает repickOne только после поставленного выбора.
 func (s *Service) selectSync(ctx context.Context, groupID, member string) (SelectResult, error) {
-	return s.selectOpts(ctx, groupID, member, false, false)
+	return s.selectOpts(ctx, groupID, member, false, false, false)
 }
 
 // selectArbiter — вход выбора арбитра (окна расписания, удержание лимитом,
@@ -592,7 +596,7 @@ func (s *Service) selectSync(ctx context.Context, groupID, member string) (Selec
 // варианты DIRECT и REJECT допускаются вне состава группы (D-13). Клик
 // пользователя этим входом не идёт.
 func (s *Service) selectArbiter(ctx context.Context, gid, member string) (SelectResult, error) {
-	return s.selectOpts(ctx, gid, member, false, true)
+	return s.selectOpts(ctx, gid, member, false, true, false)
 }
 
 // selectOpts — тело выбора (Select, selectSync, selectArbiter). fast — разрешён
@@ -600,8 +604,10 @@ func (s *Service) selectArbiter(ctx context.Context, gid, member string) (Select
 // хвост); false — прежний синхронный порядок: проход файла Xray, затем Mihomo по
 // Live, и маркер повторного выбора группы остаётся за вызывающим (keepRepick).
 // arbiter — выбор арбитра: кроме вариантов группы допускаются служебные DIRECT и
-// REJECT (удержание лимитом, D-13).
-func (s *Service) selectOpts(ctx context.Context, groupID, member string, fast, arbiter bool) (SelectResult, error) {
+// REJECT (удержание лимитом, D-13). userClick — клик пользователя: проходит
+// короткую проверку арбитра beforeUserSelect под s.inflight без глобальной
+// сериализации параллельных выборов независимых групп.
+func (s *Service) selectOpts(ctx context.Context, groupID, member string, fast, arbiter, userClick bool) (retRes SelectResult, retErr error) {
 	start := time.Now()
 	st, err := s.d.Layer.ReadState()
 	if err != nil {
@@ -628,6 +634,15 @@ func (s *Service) selectOpts(ctx context.Context, groupID, member string, fast, 
 	if err != nil {
 		return SelectResult{}, err
 	}
+	var undoArbiter func()
+	if userClick {
+		undo, aerr := s.checkUserSelectArbiter(ctx, groupID, member)
+		if aerr != nil {
+			release()
+			return SelectResult{}, aerr
+		}
+		undoArbiter = undo
+	}
 	model := time.Since(start)
 	// Событие начала: другие вкладки перечитывают вид и видят переключение.
 	// Событие конца — после снятия отметки, иначе перечитывание увидит группу
@@ -641,6 +656,13 @@ func (s *Service) selectOpts(ctx context.Context, groupID, member string, fast, 
 		}
 		release()
 		s.d.Layer.PublishProxies(configlayer.ProxiesKindSelect)
+	}()
+	// Откат записи арбитра регистрируется после defer release(), чтобы выполниться
+	// раньше снятия s.inflight: тик арбитра не увидит промежуточную запись.
+	defer func() {
+		if !handoff && undoArbiter != nil && (retErr != nil || retRes.Reverted) {
+			undoArbiter()
+		}
 	}()
 	// Повторное чтение после захвата компоненты исключает устаревший маркер. Снимок
 	// модели остаётся для раннего PUT: при том же входе каталога цель считается по
@@ -697,7 +719,7 @@ func (s *Service) selectOpts(ctx context.Context, groupID, member string, fast, 
 				s.d.Layer.PublishProxies(configlayer.ProxiesKindSelect)
 				stages.answered = time.Now()
 				handoff = true
-				if s.Go(func() { s.selectMihomoFirstTail(in, stages, g.Name, release) }) {
+				if s.Go(func() { s.selectMihomoFirstTail(in, stages, g.Name, release, undoArbiter) }) {
 					res.Kernels[configlayer.KernelMihomo] = selApplied
 					res.Kernels[configlayer.KernelXray] = selPendingStopped
 					return res, nil
@@ -1065,7 +1087,7 @@ func (s *Service) selectMihomoEarly(ctx context.Context, gid, member string, am 
 // WR-03); успешный проход с Live, равным цели раннего PUT, повтор не делает
 // (earlyHolds, код reput в строке этапов). В конце, в любом
 // исходе, — снятие отметки компоненты, событие конца (D-14, D-17) и строка этапов.
-func (s *Service) selectMihomoFirstTail(in *xrayIntent, stages *xrayStages, name string, release func()) {
+func (s *Service) selectMihomoFirstTail(in *xrayIntent, stages *xrayStages, name string, release, undoArbiter func()) {
 	tailStart := time.Now()
 	defer func() {
 		release()
@@ -1124,6 +1146,24 @@ func (s *Service) selectMihomoFirstTail(in *xrayIntent, stages *xrayStages, name
 		liveKept = false
 	}
 
+	mihomoOK, stopping := s.finishMihomoTail(in, stages, passOK)
+	if !passOK && liveKept && undoArbiter != nil {
+		undoArbiter()
+	}
+
+	// Уведомление отказа — после постановки Mihomo по Live (порядок «Live → Mihomo →
+	// уведомление»): признак reverted говорит, вернулся ли выбор на самом деле (WR-03).
+	// Ложь — возврат Live не записан, исход неизвестен или Mihomo не принял выбор из
+	// Live (маркер Mihomo, D-16): текст «Прежний узел возвращён» тогда был бы ложью.
+	// При остановке уведомление reason=stopped не публикуется: исход доводит
+	// сверка после запуска, а не пользователь.
+	if (failErr != nil || failCode != "") && !stopping {
+		code, reason := selectFailClass(failErr, failCode)
+		s.noticeSelectFailed(in.gid, name, code, reason, liveKept && mihomoOK)
+	}
+}
+
+func (s *Service) finishMihomoTail(in *xrayIntent, stages *xrayStages, passOK bool) (mihomoOK, stopping bool) {
 	// Mihomo получает выбор из Live под selMu. earlyHolds — проход успешен и выбор
 	// группы в Live равен цели раннего PUT: значение уже подтверждено ядром (ранний
 	// PUT ответил успехом под selMu), его повтор под остановкой носителя только
@@ -1132,14 +1172,15 @@ func (s *Service) selectMihomoFirstTail(in *xrayIntent, stages *xrayStages, name
 	// сверка: пропустив группу с идущим выбором, она запрашивает повтор. Возврат,
 	// неизвестный исход и Live ≠ цели — Mihomo по Live, сбой — маркер Mihomo (D-16).
 	s.selMu.Lock()
+	defer s.selMu.Unlock()
 	earlyHolds := false
 	if passOK {
 		if st, err := s.d.Layer.ReadState(); err == nil {
 			earlyHolds = liveSelection(st.Live)[in.gid] == in.member
 		}
 	}
-	mihomoOK := true
-	stopping := s.ctx.Err() != nil
+	mihomoOK = true
+	stopping = s.ctx.Err() != nil
 	switch {
 	case earlyHolds:
 		stages.reput = reputSkip
@@ -1158,18 +1199,7 @@ func (s *Service) selectMihomoFirstTail(in *xrayIntent, stages *xrayStages, name
 			log.Printf("[routing] выбор группы %s: маркер Mihomo не записан: %v", utils.SanitizeLogInput(in.gid), utils.SanitizeLogInput(err.Error()))
 		}
 	}
-	s.selMu.Unlock()
-
-	// Уведомление отказа — после постановки Mihomo по Live (порядок «Live → Mihomo →
-	// уведомление»): признак reverted говорит, вернулся ли выбор на самом деле (WR-03).
-	// Ложь — возврат Live не записан, исход неизвестен или Mihomo не принял выбор из
-	// Live (маркер Mihomo, D-16): текст «Прежний узел возвращён» тогда был бы ложью.
-	// При остановке уведомление reason=stopped не публикуется: исход доводит
-	// сверка после запуска, а не пользователь.
-	if (failErr != nil || failCode != "") && !stopping {
-		code, reason := selectFailClass(failErr, failCode)
-		s.noticeSelectFailed(in.gid, name, code, reason, liveKept && mihomoOK)
-	}
+	return mihomoOK, stopping
 }
 
 // selectFailClass — код исхода и класс причины отказа фонового прохода для

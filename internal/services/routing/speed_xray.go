@@ -404,69 +404,40 @@ type pendingSpeedXray struct {
 // syncSpeedXray готовит или переиспользует путь под текущий вход генератора.
 // Несовместимый маршрут не меняет остальные файлы: возвращается пустой набор.
 // Вне разрешённых триггеров применения Xray (предпросмотр, сверка дрейфа, diff,
-// стартовая сверка, фоновые проходы Mihomo) и до фиксации в commitSpeedLive
-// speed-xray.json и s.speedRefusal не меняются: при !readOnly планируемое
-// состояние откладывается в памяти до успешного применения ядра.
+// стартовая сверка, Select, DNS-перехват, фоновые проходы Mihomo) и до фиксации
+// в commitSpeedLive speed-xray.json и s.speedRefusal не меняются: при !readOnly
+// планируемое состояние откладывается в памяти до успешного применения ядра.
+// При !canMint присутствие 03_inbounds.xcp-speed.json, правила xcp-spd-in и тега
+// xcp-spd-out строго повторяет наличие слушателя на диске, чтобы Select не
+// добавлял и не удалял файлы/теги и не срывал горячую замену Xray.
 func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, live map[string]string, in configlayer.Input) speedXrayEmit {
 	s.speedMu.Lock()
 	defer s.speedMu.Unlock()
 	canMint := speedXrayCanMint(in, s.speedXrayFixture.Load())
 	selectOnly := !in.Preview && in.Trigger == configlayer.TriggerSelect && (in.Kernel == "" || in.Kernel == configlayer.KernelXray)
-	readOnly := !canMint && !selectOnly
+	diskPort, diskUser, diskPass, onDisk := s.readSpeedXrayInboundLocked()
+
 	version := ""
 	if s.d.KernelVersion != nil {
 		version = strings.TrimSpace(s.d.KernelVersion(configlayer.KernelXray))
 	}
-	if !s.speedXrayFixture.Load() && !speedXrayPolicyCompatible(version, s.d.GOARCH) {
-		if !readOnly {
-			s.pendingSpeedXray = &pendingSpeedXray{drop: true, refusal: speedtest.ReasonAdapterUnverified}
-		}
-		return speedXrayEmit{}
+	var cand speedXrayCandidate
+	reason := speedtest.ReasonAdapterUnverified
+	if s.speedXrayFixture.Load() || speedXrayPolicyCompatible(version, s.d.GOARCH) {
+		cand, reason = resolveSpeedXray(groups, catalog, live)
 	}
-	cand, reason := resolveSpeedXray(groups, catalog, live)
+	if !canMint {
+		return s.syncSpeedXrayPreserved(selectOnly, onDisk, diskPort, diskUser, diskPass, cand, reason)
+	}
 	if reason != "" {
-		if !readOnly {
-			s.pendingSpeedXray = &pendingSpeedXray{drop: true, refusal: reason}
-		}
+		s.pendingSpeedXray = &pendingSpeedXray{drop: true, refusal: reason}
 		return speedXrayEmit{}
 	}
 	prev, prevErr := s.loadSpeedStateLocked()
 	owner := s.ownerLocked()
-	if readOnly {
-		port, user, pass := prev.Port, prev.User, prev.Pass
-		if prevErr != nil || port <= 0 || user == "" || pass == "" {
-			var ok bool
-			port, user, pass, ok = s.readSpeedXrayInboundLocked()
-			if !ok {
-				return speedXrayEmit{}
-			}
-		}
-		gen := hashParts("preserved", cand.GroupID, cand.Ref, cand.Fingerprint, cand.Selection, strconv.Itoa(port), user)
-		return speedXrayEmit{
-			Generation: gen, InboundTag: speedXrayInboundTag, OutboundTag: speedXrayOutboundTag,
-			Port: port, User: user, Pass: pass, Outbound: cand.Outbound,
-		}
-	}
-	// В пределах одного процесса панели сохраняем локальный слушатель (порт и
-	// пароль): смена выбора через Select меняет только 04_outbounds.xcp-groups.json
-	// (xcp-g-<id> и xcp-spd-out), 03_inbounds.xcp-speed.json остаётся неизменным
-	// и горячая замена Xray проходит без перезапуска рабочего ядра.
 	reuseListener := prevErr == nil && prev.Owner == owner && prev.Port > 0 && prev.User != "" && prev.Pass != "" &&
+		(!onDisk || (diskPort == prev.Port && diskUser == prev.User && diskPass == prev.Pass)) &&
 		speedXrayPortReusable(prev.Port)
-	if selectOnly && !reuseListener {
-		// Select после перезапуска панели (до штатного Apply) не выпускает новый
-		// speed-xray.json и не меняет прежний 03_inbounds.xcp-speed.json на диске.
-		s.pendingSpeedXray = nil
-		port, user, pass, ok := s.readSpeedXrayInboundLocked()
-		if !ok {
-			return speedXrayEmit{}
-		}
-		gen := hashParts("preserved", cand.GroupID, cand.Ref, cand.Fingerprint, cand.Selection, strconv.Itoa(port), user)
-		return speedXrayEmit{
-			Generation: gen, InboundTag: speedXrayInboundTag, OutboundTag: speedXrayOutboundTag,
-			Port: port, User: user, Pass: pass, Outbound: cand.Outbound,
-		}
-	}
 	port, user, pass := prev.Port, prev.User, prev.Pass
 	if !reuseListener {
 		if pend := s.pendingSpeedXray; pend != nil && !pend.drop && pend.state.Owner == owner &&
@@ -498,6 +469,73 @@ func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, l
 	return speedXrayEmit{
 		Generation: generation, InboundTag: st.InboundTag, OutboundTag: st.OutboundTag,
 		Port: port, User: user, Pass: pass, Outbound: cand.Outbound,
+	}
+}
+
+func (s *Service) syncSpeedXrayPreserved(
+	selectOnly, onDisk bool, diskPort int, diskUser, diskPass string, cand speedXrayCandidate, reason string,
+) speedXrayEmit {
+	if !onDisk {
+		if selectOnly {
+			refusal := reason
+			if refusal == "" {
+				refusal = speedtest.ReasonMeasurementPathMissing
+			}
+			s.pendingSpeedXray = &pendingSpeedXray{drop: true, refusal: refusal}
+		}
+		return speedXrayEmit{}
+	}
+	if reason != "" {
+		if selectOnly {
+			s.pendingSpeedXray = &pendingSpeedXray{drop: true, refusal: reason}
+		}
+		return speedXrayEmit{
+			Generation:  hashParts("idle", strconv.Itoa(diskPort), diskUser),
+			InboundTag:  speedXrayInboundTag,
+			OutboundTag: speedXrayOutboundTag,
+			Port:        diskPort,
+			User:        diskUser,
+			Pass:        diskPass,
+			Outbound:    map[string]any{"tag": speedXrayOutboundTag, "protocol": "blackhole"},
+		}
+	}
+	prev, prevErr := s.loadSpeedStateLocked()
+	owner := s.ownerLocked()
+	sameListener := prevErr == nil && prev.Owner == owner &&
+		prev.Port == diskPort && prev.User == diskUser && prev.Pass == diskPass &&
+		speedXrayPortReusable(diskPort)
+	preservedGen := hashParts("preserved", cand.GroupID, cand.Ref, cand.Fingerprint, cand.Selection, strconv.Itoa(diskPort), diskUser)
+	if !selectOnly {
+		gen := preservedGen
+		if sameListener && prev.GroupID == cand.GroupID && prev.Ref == cand.Ref &&
+			prev.Fingerprint == cand.Fingerprint && prev.Selection == cand.Selection {
+			gen = prev.Generation
+		}
+		return speedXrayEmit{
+			Generation: gen, InboundTag: speedXrayInboundTag, OutboundTag: speedXrayOutboundTag,
+			Port: diskPort, User: diskUser, Pass: diskPass, Outbound: cand.Outbound,
+		}
+	}
+	if !sameListener {
+		// Select после перезапуска панели (до штатного Apply) не выпускает новый
+		// speed-xray.json и не меняет прежний 03_inbounds.xcp-speed.json на диске.
+		s.pendingSpeedXray = nil
+		return speedXrayEmit{
+			Generation: preservedGen, InboundTag: speedXrayInboundTag, OutboundTag: speedXrayOutboundTag,
+			Port: diskPort, User: diskUser, Pass: diskPass, Outbound: cand.Outbound,
+		}
+	}
+	generation := hashParts(cand.GroupID, cand.Ref, cand.Fingerprint, cand.Selection, strconv.Itoa(diskPort), diskUser)
+	st := speedXrayState{
+		Owner: owner, Generation: generation, GroupID: cand.GroupID, Ref: cand.Ref,
+		Fingerprint: cand.Fingerprint, Selection: cand.Selection,
+		InboundTag: speedXrayInboundTag, OutboundTag: speedXrayOutboundTag,
+		Port: diskPort, User: diskUser, Pass: diskPass, Canonical: cand.Canonical,
+	}
+	s.pendingSpeedXray = &pendingSpeedXray{state: st}
+	return speedXrayEmit{
+		Generation: generation, InboundTag: st.InboundTag, OutboundTag: st.OutboundTag,
+		Port: diskPort, User: diskUser, Pass: diskPass, Outbound: cand.Outbound,
 	}
 }
 
