@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="XKeen Control Panel">
+  <defs>
+    <linearGradient id="xcp-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#29c2f0"/>
+      <stop offset="0.6" stop-color="#1aa6d4"/>
+      <stop offset="1" stop-color="#127494"/>
+    </linearGradient>
+    <mask id="xcp-hole" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <circle cx="32" cy="32" r="4.2" fill="#000000"/>
+    </mask>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#xcp-bg)"/>
+  <g transform="translate(32 32) scale(0.72) translate(-32 -32)" mask="url(#xcp-hole)" fill="#03182a">
+    <path d="M15 15 49 49M49 15 15 49" stroke="#03182a" stroke-width="6.4" stroke-linecap="round"/>
+    <circle cx="12" cy="12" r="6.4"/>
+    <circle cx="52" cy="12" r="6.4"/>
+    <circle cx="12" cy="52" r="6.4"/>
+    <circle cx="52" cy="52" r="6.4"/>
+    <circle cx="32" cy="32" r="10"/>
+  </g>
+</svg>
