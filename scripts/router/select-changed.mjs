@@ -203,6 +203,7 @@ const SPEC_DIR = 'frontend/tests/router';
 
 // Только безопасные имена путей: значения уходят в eval и в командную строку.
 const SAFE_PATH = /^[A-Za-z0-9_.][A-Za-z0-9_./-]*$/;
+const isSafePath = (file) => typeof file === 'string' && SAFE_PATH.test(file) && !file.split('/').includes('..');
 const SAFE_ROUTE = /^[a-z][a-z0-9_-]*$/;
 const SEQ_ENTRY = /^[A-Za-z0-9_./-]+:TestRouter[A-Za-z0-9_]+$/;
 
@@ -356,6 +357,7 @@ function gitShow(ref, file) {
 
 /** Текст файла на стороне head: в ref, если задан --head, иначе в рабочем дереве. */
 function headText(file) {
+  if (!isSafePath(file)) return null;
   if (ctx.to) return gitShow(ctx.to, file);
   const abs = path.join(ROOT, file);
   return existsSync(abs) ? readFileSync(abs, 'utf8') : null;
@@ -742,7 +744,7 @@ function loadAreasAt(ref, cache) {
 
 /** Последний SHA коммита, затрагивавшего file (для удалённых файлов, D-17b); null при сбое. */
 function lastCommitOf(file) {
-  if (!SAFE_PATH.test(file)) return null;
+  if (!isSafePath(file)) return null;
   try {
     const sha = git(['log', '-n', '1', '--format=%H', '--', file]).trim();
     return FULL_SHA.test(sha) ? sha : null;
@@ -1828,7 +1830,7 @@ function buildFacts(changed) {
   let rows = testFacts(ROOT);
   const isGoTest = (f) => /^(internal|cmd)\/.*_test\.go$/.test(f) && !f.startsWith('internal/routertest/');
   const isSpec = (f) => /^frontend\/tests\/router\/[\w.-]+\.spec\.ts$/.test(f);
-  const own = new Set(changed.filter((f) => SAFE_PATH.test(f) && (isGoTest(f) || isSpec(f))));
+  const own = new Set(changed.filter((f) => isSafePath(f) && (isGoTest(f) || isSpec(f))));
   // С --head изменённые тесты берутся из коммита слияния, а не из рабочей копии. Имена, которые
   // были только в рабочей копии, запоминаются: подобласть, назвавшая такой тест, при повторе
   // слитого PR не расширяет выбор до полного — в ревизии head этого теста ещё (или уже) нет
@@ -1911,7 +1913,7 @@ async function select(changed) {
   // признак shared. Строки «обязательный полный выбор: <основание>» читает повтор выбора (D-29).
   const required = [];
   for (const f of changed) {
-    if (SAFE_PATH.test(f) && SELECTOR_SELF.some((re) => re.test(f))) required.push(`механизм выбора (${f})`);
+    if (isSafePath(f) && SELECTOR_SELF.some((re) => re.test(f))) required.push(`механизм выбора (${f})`);
   }
   // Правка карты областей: две версии сравниваются по смыслу (D-21), выбор — ниже, в разделе
   // областей. Карты нельзя надёжно сравнить — остановка (D-24), если её не перекрывает
@@ -2332,7 +2334,7 @@ async function select(changed) {
   };
 
   for (const file of changed) {
-    if (!SAFE_PATH.test(file)) {
+    if (!isSafePath(file)) {
       escalate(`небезопасное имя файла ${JSON.stringify(file)}`);
       continue;
     }
@@ -2976,7 +2978,7 @@ function goCoreOf(goPkgs, only) {
   const seen = new Set(rows.map((r) => `${r.pkg}\t${r.test}`));
   for (const file of changedFiles) {
     const pkg = path.posix.dirname(file);
-    if (!want.includes(pkg) || !/_test\.go$/.test(file) || !SAFE_PATH.test(file)) continue;
+    if (!want.includes(pkg) || !/_test\.go$/.test(file) || !isSafePath(file)) continue;
     const abs = path.join(ROOT, file);
     if (!existsSync(abs)) continue;
     const text = readFileSync(abs, 'utf8');
@@ -3153,7 +3155,7 @@ async function emit(res, routerPkgs, specsAll) {
       grep = `^(?!.*page:(?!(?:${res.grepRoutes.join('|')}) ))`;
     }
   }
-  const okList = (l) => l.every((x) => SAFE_PATH.test(x.replace(/^\.\//, '')));
+  const okList = (l) => l.every((x) => isSafePath(x.replace(/^\.\//, '')));
   const okGrep = (g) => /^[A-Za-z0-9_|()?!^*.: -]*$/.test(g);
   const okRun = (r) => /^[A-Za-z0-9_|^$()]*$/.test(r);
   const okSeq = (l) => l.every((x) => SEQ_ENTRY.test(x));
