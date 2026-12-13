@@ -885,7 +885,7 @@ func (s *Service) generateMihomo(in configlayer.Input, installed configlayer.Ins
 	// не пишется. Отказ подготовки не валит «Применить».
 	var speedEmit speedMihomoEmit
 	if s.speedMihomoAllowed() {
-		speedEmit = s.syncSpeedMihomo(groups.Items, cat.Mihomo, liveSelection(in.Live), cores.MihomoListenerNames(in.Sections))
+		speedEmit = s.syncSpeedMihomo(groups.Items, cat.Mihomo, liveSelection(in.Live), cores.MihomoListenerNames(in.Sections), in)
 	}
 	b := newMihomoBuild(mihomoBuild{
 		groups: groups.Items, rules: rules, probe: probe, catalog: cat.Mihomo,

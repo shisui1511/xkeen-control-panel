@@ -183,26 +183,43 @@ func (a mihomoSpeedAdapter) Open(ctx context.Context, ref string) (speedtest.Rou
 	return nil, &speedtest.UnavailableError{Reason: publicSpeedReason(reason)}
 }
 
-func (s *Service) syncSpeedMihomo(groups []Group, catalog []sources.CatalogNode, live map[string]string, listenerNames []string) speedMihomoEmit {
+func (s *Service) syncSpeedMihomo(
+	groups []Group, catalog []sources.CatalogNode, live map[string]string, listenerNames []string, in configlayer.Input,
+) speedMihomoEmit {
 	s.speedMu.Lock()
 	defer s.speedMu.Unlock()
+	readOnly := in.Preview || (in.Kernel != "" && in.Kernel != configlayer.KernelMihomo)
 	version := ""
 	if s.d.KernelVersion != nil {
 		version = s.d.KernelVersion(configlayer.KernelMihomo)
 	}
 	if !speedMihomoVersionOK(version) {
-		s.dropSpeedMihomoLocked()
-		s.speedMihomoRefusal = reasonMihomoVersion
+		if !readOnly {
+			s.dropSpeedMihomoLocked()
+			s.speedMihomoRefusal = reasonMihomoVersion
+		}
 		return speedMihomoEmit{}
 	}
 	cand, reason := resolveSpeedMihomo(groups, catalog, live, listenerNames, s.mihomoGroupsAvailable())
 	if reason != "" {
-		s.dropSpeedMihomoLocked()
-		s.speedMihomoRefusal = reason
+		if !readOnly {
+			s.dropSpeedMihomoLocked()
+			s.speedMihomoRefusal = reason
+		}
 		return speedMihomoEmit{}
 	}
 	prev, _ := s.loadSpeedMihomoLocked()
 	owner := s.ownerLocked()
+	if readOnly {
+		if prev.Port <= 0 || prev.User == "" || prev.Pass == "" {
+			return speedMihomoEmit{}
+		}
+		gen := hashParts("preserved", cand.GroupID, cand.GroupName, cand.Ref, cand.NodeName, cand.Fingerprint, cand.Selection, strconv.Itoa(prev.Port), prev.User)
+		return speedMihomoEmit{
+			Generation: gen, Name: speedMihomoListener, GroupName: cand.GroupName, NodeName: cand.NodeName,
+			Port: prev.Port, User: prev.User, Pass: prev.Pass,
+		}
+	}
 	reuse := prev.Owner == owner && prev.GroupID == cand.GroupID && prev.GroupName == cand.GroupName &&
 		prev.Ref == cand.Ref && prev.NodeName == cand.NodeName && prev.Fingerprint == cand.Fingerprint &&
 		prev.Selection == cand.Selection && prev.Listener == speedMihomoListener &&

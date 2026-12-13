@@ -410,11 +410,12 @@ type Arbiter struct {
 	// tail — пауза повтора сверки служебного хвоста Mihomo (arbiter_tail.go).
 	tail tailRetry
 
-	ctx     context.Context
-	cancel  context.CancelFunc
-	started atomic.Bool
-	done    chan struct{}
-	kick    chan struct{}
+	ctx            context.Context
+	cancel         context.CancelFunc
+	started        atomic.Bool
+	retryOnRelease atomic.Bool
+	done           chan struct{}
+	kick           chan struct{}
 }
 
 // NewArbiter создаёт арбитр и подключает его к сервису (Kick после правки окон,
@@ -544,6 +545,7 @@ func (a *Arbiter) tick(ctx context.Context) {
 	}
 	now := s.d.Now()
 	sel, unconfirmed := liveSelection(st.Live), readUnconfirmed(st.Live)
+	busy := s.inflightKinds()
 	for _, g := range am.groups.Items {
 		if ctx.Err() != nil {
 			for gid := range a.noted {
@@ -560,6 +562,10 @@ func (a *Arbiter) tick(ctx context.Context) {
 		// Выбор с маркером неизвестного исхода не трогается до «Повторить» или
 		// сверки.
 		if unconfirmed[g.ID] != "" {
+			continue
+		}
+		if busy[g.ID] != "" {
+			a.retryOnRelease.Store(true)
 			continue
 		}
 		rec, hasRec := recs[g.ID]
