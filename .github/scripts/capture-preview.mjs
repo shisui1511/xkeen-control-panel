@@ -396,6 +396,7 @@ async function recordPreviewTour(browser, creds, tmpDir) {
     recordVideo: { dir: videoDir, size: { width: 1280, height: 800 } }
   });
   const page = await ctx.newPage();
+  let recordedPath = '';
   try {
     await loginPanel(page, creds.password);
     await switchTheme(page, 'dark');
@@ -418,9 +419,9 @@ async function recordPreviewTour(browser, creds, tmpDir) {
     await logoutPanel(page);
     const vid = page.video();
     await ctx.close();
-    if (vid) return vid.path();
+    if (vid) recordedPath = await vid.path();
   }
-  return '';
+  return recordedPath;
 }
 
 async function runCaptureSession(browser, creds, tmpDir) {
