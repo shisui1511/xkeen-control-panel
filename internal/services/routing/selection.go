@@ -1146,6 +1146,24 @@ func (s *Service) selectMihomoFirstTail(in *xrayIntent, stages *xrayStages, name
 		liveKept = false
 	}
 
+	mihomoOK, stopping := s.finishMihomoTail(in, stages, passOK)
+	if !passOK && liveKept && undoArbiter != nil {
+		undoArbiter()
+	}
+
+	// Уведомление отказа — после постановки Mihomo по Live (порядок «Live → Mihomo →
+	// уведомление»): признак reverted говорит, вернулся ли выбор на самом деле (WR-03).
+	// Ложь — возврат Live не записан, исход неизвестен или Mihomo не принял выбор из
+	// Live (маркер Mihomo, D-16): текст «Прежний узел возвращён» тогда был бы ложью.
+	// При остановке уведомление reason=stopped не публикуется: исход доводит
+	// сверка после запуска, а не пользователь.
+	if (failErr != nil || failCode != "") && !stopping {
+		code, reason := selectFailClass(failErr, failCode)
+		s.noticeSelectFailed(in.gid, name, code, reason, liveKept && mihomoOK)
+	}
+}
+
+func (s *Service) finishMihomoTail(in *xrayIntent, stages *xrayStages, passOK bool) (mihomoOK, stopping bool) {
 	// Mihomo получает выбор из Live под selMu. earlyHolds — проход успешен и выбор
 	// группы в Live равен цели раннего PUT: значение уже подтверждено ядром (ранний
 	// PUT ответил успехом под selMu), его повтор под остановкой носителя только
@@ -1154,14 +1172,15 @@ func (s *Service) selectMihomoFirstTail(in *xrayIntent, stages *xrayStages, name
 	// сверка: пропустив группу с идущим выбором, она запрашивает повтор. Возврат,
 	// неизвестный исход и Live ≠ цели — Mihomo по Live, сбой — маркер Mihomo (D-16).
 	s.selMu.Lock()
+	defer s.selMu.Unlock()
 	earlyHolds := false
 	if passOK {
 		if st, err := s.d.Layer.ReadState(); err == nil {
 			earlyHolds = liveSelection(st.Live)[in.gid] == in.member
 		}
 	}
-	mihomoOK := true
-	stopping := s.ctx.Err() != nil
+	mihomoOK = true
+	stopping = s.ctx.Err() != nil
 	switch {
 	case earlyHolds:
 		stages.reput = reputSkip
@@ -1180,22 +1199,7 @@ func (s *Service) selectMihomoFirstTail(in *xrayIntent, stages *xrayStages, name
 			log.Printf("[routing] выбор группы %s: маркер Mihomo не записан: %v", utils.SanitizeLogInput(in.gid), utils.SanitizeLogInput(err.Error()))
 		}
 	}
-	s.selMu.Unlock()
-
-	if !passOK && liveKept && undoArbiter != nil {
-		undoArbiter()
-	}
-
-	// Уведомление отказа — после постановки Mihomo по Live (порядок «Live → Mihomo →
-	// уведомление»): признак reverted говорит, вернулся ли выбор на самом деле (WR-03).
-	// Ложь — возврат Live не записан, исход неизвестен или Mihomo не принял выбор из
-	// Live (маркер Mihomo, D-16): текст «Прежний узел возвращён» тогда был бы ложью.
-	// При остановке уведомление reason=stopped не публикуется: исход доводит
-	// сверка после запуска, а не пользователь.
-	if (failErr != nil || failCode != "") && !stopping {
-		code, reason := selectFailClass(failErr, failCode)
-		s.noticeSelectFailed(in.gid, name, code, reason, liveKept && mihomoOK)
-	}
+	return mihomoOK, stopping
 }
 
 // selectFailClass — код исхода и класс причины отказа фонового прохода для

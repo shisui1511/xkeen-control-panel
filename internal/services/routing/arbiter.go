@@ -538,9 +538,7 @@ func (a *Arbiter) tick(ctx context.Context) {
 	am, err := s.appliedModelOf(st)
 	if err != nil {
 		// Без модели решать нечего: уведомления групп остаются как есть.
-		for gid := range a.noted {
-			seen[gid] = true
-		}
+		a.markNotedSeen(seen)
 		return
 	}
 	now := s.d.Now()
@@ -548,35 +546,48 @@ func (a *Arbiter) tick(ctx context.Context) {
 	busy := s.inflightKinds()
 	for _, g := range am.groups.Items {
 		if ctx.Err() != nil {
-			for gid := range a.noted {
-				seen[gid] = true
-			}
+			a.markNotedSeen(seen)
 			return
 		}
-		// Не ручная группа арбитру не принадлежит (D-10); её записи снимает
-		// CommitLive при «Применить».
-		if g.Mode != ModeManual {
-			continue
-		}
-		seen[g.ID] = true
-		// Выбор с маркером неизвестного исхода не трогается до «Повторить» или
-		// сверки.
-		if unconfirmed[g.ID] != "" {
-			continue
-		}
-		if busy[g.ID] != "" {
-			a.retryOnRelease.Store(true)
-			continue
-		}
-		rec, hasRec := recs[g.ID]
-		hold := holdFor(holds, g.ID)
-		if !hasRec && len(scheds[g.ID]) == 0 && hold == nil {
-			a.setNote(g, "", nil)
-			continue
-		}
-		in := arbiterInput(g, am, sel[g.ID], scheds[g.ID], rec, hasRec, hold, now)
-		a.settle(ctx, g, in, decide(in))
+		a.tickGroup(ctx, g, am, seen, sel, unconfirmed, busy, scheds, recs, holds, now)
 	}
+}
+
+func (a *Arbiter) markNotedSeen(seen map[string]bool) {
+	for gid := range a.noted {
+		seen[gid] = true
+	}
+}
+
+func (a *Arbiter) tickGroup(
+	ctx context.Context, g Group, am appliedModel, seen map[string]bool,
+	sel, unconfirmed, busy map[string]string,
+	scheds map[string][]ScheduleWindow, recs map[string]arbiterRecord,
+	holds services.LimitHolds, now time.Time,
+) {
+	// Не ручная группа арбитру не принадлежит (D-10); её записи снимает
+	// CommitLive при «Применить».
+	if g.Mode != ModeManual {
+		return
+	}
+	seen[g.ID] = true
+	// Выбор с маркером неизвестного исхода не трогается до «Повторить» или
+	// сверки.
+	if unconfirmed[g.ID] != "" {
+		return
+	}
+	if busy[g.ID] != "" {
+		a.retryOnRelease.Store(true)
+		return
+	}
+	rec, hasRec := recs[g.ID]
+	hold := holdFor(holds, g.ID)
+	if !hasRec && len(scheds[g.ID]) == 0 && hold == nil {
+		a.setNote(g, "", nil)
+		return
+	}
+	in := arbiterInput(g, am, sel[g.ID], scheds[g.ID], rec, hasRec, hold, now)
+	a.settle(ctx, g, in, decide(in))
 }
 
 // settle выполняет решение decide для группы g: запись удержания пишется до
