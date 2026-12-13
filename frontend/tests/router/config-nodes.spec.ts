@@ -394,8 +394,10 @@ test(
   },
   async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await openConfig(page, '#/config/files');
     const guard = attachConsoleGuard(page);
+    await openConfig(page, '#/config/files');
+    await expect(page.getByTestId('files-tab')).toBeVisible({ timeout: T.page });
+    await page.waitForLoadState('networkidle').catch(() => {});
     await page.reload({ timeout: T.page, waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('config-page')).toBeVisible({ timeout: T.page });
     await expect(page.getByTestId('config-tab-files')).toHaveAttribute('aria-selected', 'true');

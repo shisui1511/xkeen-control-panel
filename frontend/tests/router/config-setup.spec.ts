@@ -12,9 +12,7 @@ import {
   ONE_CORE_ANNOTATION,
   ONE_CORE_TAG,
   SLOW_ANNOTATION,
-  TIER_FULL_ANNOTATION,
-  coreTagsOf,
-  knownFailure
+  TIER_FULL_ANNOTATION
 } from './lib/known';
 import {
   addToDraft,
@@ -275,9 +273,19 @@ function ipReady(view: WizardView): boolean {
 /** Раскрывает шаг n (если свёрнут) и ждёт видимое тело. */
 async function expandStep(page: Page, n: number): Promise<void> {
   const toggle = page.getByTestId(`setup-step-${n}-toggle`);
+  const body = page.getByTestId(`setup-step-${n}-body`);
   await expect(toggle).toBeVisible({ timeout: T.action });
-  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-  await expect(page.getByTestId(`setup-step-${n}-body`)).toBeVisible({ timeout: T.action });
+  await expect
+    .poll(
+      async () => {
+        if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
+          await toggle.click();
+        }
+        return await body.isVisible();
+      },
+      { message: `раскрытие шага ${n}`, timeout: T.action, intervals: [250, 500, 1000] }
+    )
+    .toBe(true);
 }
 
 /** Число изменений черновика по снимку слоя. */
@@ -1311,6 +1319,7 @@ test(
     await waitApplyIdle(page, 'перед снимком');
     await resetDraft(page);
     const prev = (await wizard(page)).status;
+    const hadPanelMihomo = (await standSh('test -e /opt/etc/mihomo/profiles/xcp.yaml')) === 0;
 
     const snap = await api(page, 'POST', '/api/snapshots/create', { label: SNAP_LABEL });
     expect(snap.status, 'POST /api/snapshots/create').toBe(200);
@@ -1329,6 +1338,10 @@ test(
     let restoreError: unknown;
     try {
       await restoreSnapshot(page, id);
+      if (!hadPanelMihomo) {
+        await standSh('rm -f /opt/etc/mihomo/profiles/xcp.yaml');
+        await api(page, 'GET', '/api/configlayer/state');
+      }
       cleanSnap = null;
       cleanRestored = true;
       console.log('clean-snapshot: restored-in-test');
@@ -1554,14 +1567,10 @@ async function takeRestReleasing(page: Page): Promise<void> {
 // Последним тестом файла: файл идёт в режиме serial, и падение этого теста перед clean-install
 // пропустило бы SC1 в полном прогоне. clean-install остаётся последним разрушающим тестом со
 // снимком, а этот тест сам возвращает стенд (файл сбоя и исходное ядро), запасной путь — afterAll.
-function markStartFailureKnown(): void {
-  knownFailure('arm64/mihomo', 'config-setup-start-failure-mihomo-switched');
-}
-
 test(
   'config-setup start-failure vp:1280',
   {
-    tag: [FULL_TAG, CORE_TAG, ...coreTagsOf(markStartFailureKnown)],
+    tag: [FULL_TAG, CORE_TAG],
     annotation: {
       type: TIER_FULL_ANNOTATION,
       description:
@@ -1569,7 +1578,6 @@ test(
     }
   },
   async ({ page }) => {
-    markStartFailureKnown();
     test.setTimeout(T.switchKernel * 3);
     await page.setViewportSize({ width: 1280, height: 900 });
     await startPage(page);

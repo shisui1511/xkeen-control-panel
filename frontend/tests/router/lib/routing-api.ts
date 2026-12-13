@@ -73,16 +73,26 @@ export async function removeMyEntries(page: Page, keep: string[]): Promise<void>
 export async function applyAndWait(page: Page): Promise<void> {
   const start = await api(page, 'POST', '/api/configlayer/apply', {});
   expect(start.status, 'запуск применения').toBe(200);
+  let outcome = 'running';
   await expect
     .poll(
       async () => {
         const st = await api(page, 'GET', '/api/configlayer/state');
-        const apply = (st.data?.apply ?? {}) as { running?: boolean };
-        return apply.running === false && Number(st.data?.draft_changes ?? -1) === 0;
+        const apply = (st.data?.apply ?? {}) as ApplyView;
+        if (apply.running === false && apply.result?.ok === false) {
+          outcome = `failed:${apply.result.code ?? 'unknown'}`;
+          return outcome;
+        }
+        if (apply.running === false && Number(st.data?.draft_changes ?? -1) === 0) {
+          outcome = 'done';
+          return outcome;
+        }
+        return 'running';
       },
       { timeout: T.save * 3, intervals: [2000] }
     )
-    .toBe(true);
+    .not.toBe('running');
+  expect(outcome, 'результат применения').toBe('done');
 }
 
 interface ApplyView {

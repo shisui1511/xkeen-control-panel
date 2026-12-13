@@ -703,6 +703,7 @@ test(
     // проверка ловит регрессию лишь при случайном порядке и не доказывает исправление.
     let streamOpen = false;
     let viewLoaded = false;
+    let viewStartedBeforeOpen = false;
     let resultsAfterOpen = 0;
     let viewAfterOpen = 0;
     const isView = (u: string) => new URL(u).pathname === '/api/configlayer/proxies';
@@ -717,7 +718,13 @@ test(
         r.url().includes('/api/configlayer/proxies/results')
       )
         resultsAfterOpen++;
-      if (streamOpen && viewLoaded && r.method() === 'GET' && isView(r.url())) viewAfterOpen++;
+      if (r.method() === 'GET' && isView(r.url())) {
+        if (!streamOpen) {
+          viewStartedBeforeOpen = true;
+        } else if (!viewStartedBeforeOpen || viewLoaded) {
+          viewAfterOpen++;
+        }
+      }
     });
     await openProxies(page, `#/proxies?group=${proxyId}`);
     const card = await cardOf(page, proxyId, true);

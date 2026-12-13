@@ -168,6 +168,52 @@ func (e *rtSrc) rtDNSExpectRolledBack(v map[string]any, kernel string, overrideB
 	}
 }
 
+type rtAuthSessionItem struct {
+	ID      string `json:"id"`
+	Current bool   `json:"current"`
+}
+
+func rtPanelSessions(p *routertest.Panel) []rtAuthSessionItem {
+	var resp struct {
+		Data []rtAuthSessionItem `json:"data"`
+	}
+	status, err := p.GetJSON("/api/auth/sessions", &resp)
+	if err != nil || status != http.StatusOK {
+		return nil
+	}
+	return resp.Data
+}
+
+func rtCurrentSessionID(items []rtAuthSessionItem) string {
+	for _, it := range items {
+		if it.Current {
+			return it.ID
+		}
+	}
+	return ""
+}
+
+// rtTerminateExternalSessions завершает сторонние сессии (например, старые
+// вкладки браузера), не трогая обе предсозданные сессии прогона (e.p и
+// SecondPanel).
+func rtTerminateExternalSessions(t *testing.T, e *rtSrc) {
+	t.Helper()
+	sessions := rtPanelSessions(e.p)
+	keep := map[string]bool{}
+	if id := rtCurrentSessionID(sessions); id != "" {
+		keep[id] = true
+	}
+	if id := rtCurrentSessionID(rtPanelSessions(routertest.SecondPanel(t))); id != "" {
+		keep[id] = true
+	}
+	for _, s := range sessions {
+		if s.ID == "" || keep[s.ID] {
+			continue
+		}
+		_ = e.call(http.MethodPost, "/api/auth/sessions/terminate", map[string]string{"id": s.ID})
+	}
+}
+
 // Трасса: подготовка → снимок фактов (override, файлы ядра, Applied слоя) →
 // включение → state window → ожидание без «Оставить» → откат по таймеру не раньше
 // дедлайна: state off, :53 у прошивки, override как до включения, файлы ядра без
@@ -189,7 +235,7 @@ func TestRouterDNSWindowTimeout(t *testing.T) {
 	e.rtDNSRequireClosedDraft()
 	// Отключаем сторонние браузерные сессии на время проверки однократного toast_pending,
 	// чтобы неперезагруженная вкладка со старым клиентом не вызвала outcome-seen раньше теста.
-	_ = e.call(http.MethodPost, "/api/auth/sessions/terminate-others", nil)
+	rtTerminateExternalSessions(t, e)
 	overrideBefore := rtDNSOverrideOn(t)
 	files := rtDNSKernelFiles(t, kernel)
 	applied := rtDNSLayerApplied(t)

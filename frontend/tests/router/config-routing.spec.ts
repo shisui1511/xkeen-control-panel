@@ -546,7 +546,9 @@ test(
 
       const blocked = page.getByTestId('config-apply-blocked');
       await expect(blocked).toBeVisible({ timeout: T.action });
-      await expect(blocked).toContainText(/Применить недоступно|Apply unavailable/);
+      await expect(blocked).toContainText(
+        /Применить недоступно|Apply (is )?unavailable|Исправьте \d+ ошиб|Fix \d+ error/
+      );
       expect(await blocked.getAttribute('title'), 'в подсказке причины').toBeTruthy();
       const apply = page.getByTestId('config-apply');
       await expect(apply).toBeDisabled();

@@ -309,6 +309,7 @@ export async function exitDnsFamily(page: Page): Promise<void> {
   try {
     await waitApplyIdle(page, 'перед снятием подготовки DNS-семейства');
     await restoreDnsOff(page);
+    await api(page, 'POST', '/api/configlayer/dns/outcome-seen', {}).catch(() => {});
     await waitApplyIdle(page, 'перед сбросом черновика DNS-семейства');
     await resetDraft(page);
     await releaseDnsTarget(page, prep);

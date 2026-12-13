@@ -143,10 +143,10 @@ async function hasGroupEmpty(page: Page): Promise<boolean> {
  */
 async function keepFallbackNodeIfGroupEmpty(
   page: Page,
-  prep: DnsTargetPrep,
+  wasRoutingTaken: boolean,
   preferredName?: string
 ): Promise<void> {
-  if (prep.routingTaken || !(await hasGroupEmpty(page))) return;
+  if (wasRoutingTaken || !(await hasGroupEmpty(page))) return;
   const name = preferredName || `RtDnsNode${randomPort()}`;
   await addToDraft(page, nodeLink('vless_ws.txt', randomPort(), name));
   test.info().annotations.push({
@@ -309,6 +309,7 @@ export async function releaseDnsTarget(page: Page, prep: DnsTargetPrep): Promise
     await releaseDnsGroup(page, prep.groupId);
     prep.groupId = '';
   }
+  const wasRoutingTaken = prep.routingTaken;
   if (prep.routingTaken) {
     const rel = await api(page, 'POST', '/api/configlayer/routing/release', {
       revision: (await routingInfo(page)).revision
@@ -339,7 +340,7 @@ export async function releaseDnsTarget(page: Page, prep: DnsTargetPrep): Promise
   const keptNodeName = prep.nodeName;
   prep.nodeName = '';
   if (removedSource || removedNode) {
-    await keepFallbackNodeIfGroupEmpty(page, prep, keptNodeName || undefined);
+    await keepFallbackNodeIfGroupEmpty(page, wasRoutingTaken, keptNodeName || undefined);
   }
   const st = await api(page, 'GET', '/api/configlayer/state');
   if (Number(st.data?.draft_changes ?? 0) > 0) await applyAndWait(page);
