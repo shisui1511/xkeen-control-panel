@@ -87,6 +87,8 @@ export interface WizardView {
 export const wizardView = writable<WizardView | null>(null);
 /** Чтение вида не удалось (прежний вид при сбое перечитывания остаётся на экране). */
 export const wizardLoadError = writable(false);
+/** Идёт отложенное или активное перечитывание вида (автооткрытие ждёт свежего ответа). */
+export const wizardRefreshing = writable(false);
 
 // --- Запросы ---
 
@@ -120,18 +122,21 @@ function setView(raw: WizardView): WizardView {
   loadSeq++;
   wizardView.set(view);
   wizardLoadError.set(false);
+  if (timer === null) wizardRefreshing.set(false);
   return view;
 }
 
 /** Читает статус мастера. */
 export async function loadWizard(): Promise<void> {
   const mine = ++loadSeq;
+  wizardRefreshing.set(true);
   try {
     const raw = await apiFetchJSON<WizardView>(BASE);
     if (mine !== loadSeq) return;
     setView(raw);
   } catch {
     if (mine !== loadSeq) return;
+    if (timer === null) wizardRefreshing.set(false);
     // Прежний вид остаётся на экране; ошибка видна только без вида
     if (get(wizardView) === null) wizardLoadError.set(true);
   }
@@ -161,6 +166,7 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let unsubs: Array<() => void> = [];
 
 function loadSoon(): void {
+  wizardRefreshing.set(true);
   if (timer !== null) clearTimeout(timer);
   timer = setTimeout(() => {
     timer = null;
@@ -221,6 +227,7 @@ function resetState(): void {
   loadSeq++;
   wizardView.set(null);
   wizardLoadError.set(false);
+  wizardRefreshing.set(false);
 }
 
 /**

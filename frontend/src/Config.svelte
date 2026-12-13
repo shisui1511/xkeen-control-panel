@@ -19,8 +19,14 @@
   import RoutingOwnerNotice from './components/config/routing/RoutingOwnerNotice.svelte';
   import SetupWizard from './components/config/setup/SetupWizard.svelte';
   import { watchOwnerToasts } from './components/config/routing/routingOwner';
-  import { layerStatus, refetchLayerState } from './lib/configLayer';
-  import { startWizard, stopWizard, wizardLoadError, wizardView } from './lib/configWizard';
+  import { layerSnapshot, layerStatus, refetchLayerState } from './lib/configLayer';
+  import {
+    startWizard,
+    stopWizard,
+    wizardLoadError,
+    wizardRefreshing,
+    wizardView
+  } from './lib/configWizard';
   import { capabilities } from './stores';
   import {
     asConfigSubTab,
@@ -99,16 +105,20 @@
       return;
     }
     const view = get(wizardView);
-    if (get(layerStatus) !== 'ready' || view === null) return;
+    if (get(layerStatus) !== 'ready' || view === null || get(wizardRefreshing)) return;
     autoPending = false;
-    if (view.auto_open) window.location.replace('#/config/setup');
+    if (view.auto_open && (get(layerSnapshot)?.draft_changes ?? 0) === 0) {
+      window.location.replace('#/config/setup');
+    }
   }
 
   onMount(() => {
     startWizard();
     const offs = [
       layerStatus.subscribe(decideAutoOpen),
+      layerSnapshot.subscribe(decideAutoOpen),
       wizardView.subscribe(decideAutoOpen),
+      wizardRefreshing.subscribe(decideAutoOpen),
       wizardLoadError.subscribe(decideAutoOpen)
     ];
     return () => {
