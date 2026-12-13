@@ -18,10 +18,6 @@
 
 </div>
 
-<p align="center">
-  <img src=".github/assets/architecture-overview.svg" alt="Архитектура XKeen Control Panel" width="100%" />
-</p>
-
 <!--
   После запуска `node .github/scripts/capture-preview.mjs` на свободном стенде здесь подключаются
   живое превью `.github/assets/preview.webp` и адаптивная галерея `<picture>` из `.github/assets/screenshots/`.
