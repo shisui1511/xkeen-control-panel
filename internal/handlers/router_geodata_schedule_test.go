@@ -247,7 +247,7 @@ func (e *rtSrc) rtGeoToggleNode(link string) {
 // на следующий запуск, один повтор.
 func TestRouterGeodataScheduleWaitsApply(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "реальное время: слот расписания geodata наступает через 90 с и больше по часам роутера")
-	routertest.CoreSpecific(t)
+	tg := routertest.CoreSpecific(t)
 	rtGeoNeedXKeen(t)
 	e := rtNewSrc(t)
 	e.freshDraft()
@@ -256,9 +256,52 @@ func TestRouterGeodataScheduleWaitsApply(t *testing.T) {
 	e.rtGeoNodeCleanup()
 	link := rtLinkText(t, "vless_ws")
 
-	// Опережение слота началом «Применить». На Mihomo применение (горячая подмена) длится
-	// около 2 с и при опережении 3 с кончается до слота; повтор берёт половину
-	// измеренной длительности, чтобы слот пришёлся на середину применения.
+	var (
+		mihomoWasDesired bool
+		mihomoTaken      *rtCoresLiveMihomo
+		mihomoOrigForm   any
+		mihomoOrigAdv    string
+	)
+	if tg.Core == "mihomo" {
+		mihomoWasDesired, _ = e.rtRtOwnership("mihomo")
+		if !mihomoWasDesired {
+			e.rtRtPurge()
+			t.Cleanup(func() {
+				c := e.with(t)
+				c.rtRstIdle()
+				r := c.call(http.MethodPost, "/api/configlayer/draft", map[string]any{
+					"revision": c.rtRtRevision(),
+					"section":  "mihomo_inbounds",
+					"value":    nil,
+				})
+				if r.Status == http.StatusOK && c.rtRtDraftChanges() > 0 {
+					c.rtRtApplyOK("очистка mihomo_inbounds после расписания geodata")
+					c.rtRstIdle()
+				}
+			})
+		} else if sec := rtCoresSection(e.rtCoresView("mihomo"), "inbounds"); sec != nil {
+			mihomoOrigForm = sec["form"]
+			mihomoOrigAdv, _ = sec["advanced"].(string)
+			t.Cleanup(func() {
+				c := e.with(t)
+				c.rtRstIdle()
+				c.resetDraft()
+				if sv := c.rtCoresPost("/save", map[string]any{
+					"kernel":   "mihomo",
+					"section":  "inbounds",
+					"form":     mihomoOrigForm,
+					"advanced": mihomoOrigAdv,
+				}); sv.Status == http.StatusOK && c.rtRtDraftChanges() > 0 {
+					c.rtRtApplyOK("возврат mihomo_inbounds после расписания geodata")
+					c.rtRstIdle()
+				}
+			})
+		}
+	}
+
+	// Опережение слота началом «Применить». На Mihomo применение со сменой tun.stack
+	// идёт полным перезапуском (как xkeen -restart на Xray), а повтор при более быстром
+	// применении берёт половину измеренной длительности.
 	lead := 3 * time.Second
 	var applyDur time.Duration
 	for attempt := 1; attempt <= 2; attempt++ {
@@ -283,7 +326,14 @@ func TestRouterGeodataScheduleWaitsApply(t *testing.T) {
 		slotLocal := rtGeoCeilMinute(time.Now().Add(90 * time.Second))
 		slot := slotLocal.In(sch.now.Location())
 		e.rtGeoSetSchedule(true, -1, slot.Hour(), slot.Minute())
-		e.rtGeoToggleNode(link)
+		if tg.Core == "mihomo" {
+			if !mihomoWasDesired && mihomoTaken == nil {
+				mihomoTaken = rtCoresLiveMihomoTakeDraft(t, e, tg)
+			}
+			rtCoresLiveMihomoChangeTun(t, e)
+		} else {
+			e.rtGeoToggleNode(link)
+		}
 
 		// запись расписания и узла после «-ug» может занять десятки секунд: если запас
 		// слота ушёл, «Применить» всё равно пришло бы после слота
@@ -351,8 +401,9 @@ func TestRouterGeodataScheduleWaitsApply(t *testing.T) {
 			}
 			if applyDur > 0 {
 				lead = applyDur / 2
-				if lead < 500*time.Millisecond {
-					lead = 500 * time.Millisecond
+				const minLead = 150 * time.Millisecond
+				if lead < minLead && minLead < applyDur {
+					lead = minLead
 				}
 			}
 			t.Logf("применение закончилось раньше слота: повтор со сдвигом слота, опережение %.1f с", lead.Seconds())
