@@ -38,16 +38,26 @@ async function draftRevision(page: Page): Promise<number> {
 async function applyAndWait(page: Page): Promise<void> {
   const start = await api(page, 'POST', '/api/configlayer/apply', {});
   expect(start.status, `запуск применения: ${JSON.stringify(start.data)}`).toBe(200);
+  let lastResult = '';
   await expect
     .poll(
       async () => {
         const st = await api(page, 'GET', '/api/configlayer/state');
-        const apply = (st.data?.apply ?? {}) as { running?: boolean };
-        return apply.running === false && Number(st.data?.draft_changes ?? -1) === 0;
+        const apply = (st.data?.apply ?? {}) as {
+          running?: boolean;
+          result?: { ok?: boolean; code?: string; message?: string };
+        };
+        const changes = Number(st.data?.draft_changes ?? -1);
+        if (apply.running === false && changes === 0) return 'done';
+        if (apply.running === false && apply.result?.ok === false) {
+          lastResult = `${apply.result.code ?? 'failed'}: ${apply.result.message ?? ''}`.trim();
+          return `failed:${lastResult}`;
+        }
+        return 'running';
       },
       { timeout: T.save * 3, intervals: [2000] }
     )
-    .toBe(true);
+    .toBe('done');
 }
 
 /** Есть ли среди включённых источников подписка с хотя бы одним узлом. */
@@ -102,16 +112,19 @@ async function addStandSubscription(
  * если в черновик добавлен источник или узел.
  */
 async function ensureNodeForGroups(page: Page, prep: DnsTargetPrep): Promise<boolean> {
+  let changed = false;
   const subUrl = (process.env.XCP_RT_SUBSCRIPTION_URL ?? '').trim();
   if (/^https?:\/\//.test(subUrl) && !(await hasWorkingSubscription(page))) {
     await addStandSubscription(page, subUrl, prep);
-    return true;
+    changed = true;
   }
-  if (!(await hasGroupEmpty(page))) return false;
-  const name = `RtDnsNode${randomPort()}`;
-  await addToDraft(page, nodeLink('vless_ws.txt', randomPort(), name));
-  prep.nodeName = name;
-  return true;
+  if (await hasGroupEmpty(page)) {
+    const name = `RtDnsNode${randomPort()}`;
+    await addToDraft(page, nodeLink('vless_ws.txt', randomPort(), name));
+    prep.nodeName = name;
+    changed = true;
+  }
+  return changed;
 }
 
 /** Блокирует ли черновик «Применить» проблемой group_empty (пустые группы при взятой маршрутизации). */
@@ -250,6 +263,10 @@ export async function ensureDnsTarget(
   const needRouting = v.blocks.includes('routing') || v.blocks.includes('group') || mihomoSection;
   let changed = false;
 
+  // Сначала источник/узел (при первом источнике хук draftExtras сам создаёт «Авто» и «Прокси»
+  // с defaults_done=true), иначе ручное создание «Прокси» до sources/add приводит к дублю группы
+  // при валидации Mihomo («ProxyGroup Прокси: duplicate group name»).
+  const nodeAdded = await ensureNodeForGroups(page, prep);
   if (v.blocks.includes('section') && !mihomoSection) {
     await takeDnsSection(page, v.kernel, prep);
     changed = true;
@@ -257,8 +274,9 @@ export async function ensureDnsTarget(
   if (needRouting && (await ensureRoutingAndGroup(page, prep))) {
     changed = true;
   }
-  const nodeAdded = await ensureNodeForGroups(page, prep);
-  if (changed || nodeAdded) {
+  const extraNode =
+    !prep.nodeName && (await hasGroupEmpty(page)) ? await ensureNodeForGroups(page, prep) : false;
+  if (changed || nodeAdded || extraNode) {
     await applyAndWait(page);
   }
   return prep;
@@ -282,17 +300,21 @@ async function releaseDnsGroup(page: Page, groupId: string): Promise<void> {
     id: groupId,
     cascade: { mode: '' }
   });
-  expect(del.status, 'удаление группы-цели').toBe(200);
+  expect([200, 404], 'удаление группы-цели').toContain(del.status);
 }
 
 /** Возвращает стенд к состоянию до ensureDnsTarget: группа, маршрутизация, секция. */
 export async function releaseDnsTarget(page: Page, prep: DnsTargetPrep): Promise<void> {
-  if (prep.groupId) await releaseDnsGroup(page, prep.groupId);
+  if (prep.groupId) {
+    await releaseDnsGroup(page, prep.groupId);
+    prep.groupId = '';
+  }
   if (prep.routingTaken) {
     const rel = await api(page, 'POST', '/api/configlayer/routing/release', {
       revision: (await routingInfo(page)).revision
     });
     expect(rel.status, 'возврат маршрутизации').toBe(200);
+    prep.routingTaken = false;
   }
   if (prep.sectionKernel) {
     const rel = await api(page, 'POST', '/api/configlayer/cores/release', {
@@ -301,6 +323,7 @@ export async function releaseDnsTarget(page: Page, prep: DnsTargetPrep): Promise
       section: 'dns'
     });
     expect(rel.status, 'возврат секции DNS').toBe(200);
+    prep.sectionKernel = '';
   }
   let removedSource = false;
   if (prep.subscriptionId) {
@@ -310,10 +333,13 @@ export async function releaseDnsTarget(page: Page, prep: DnsTargetPrep): Promise
     });
     expect([200, 404], 'удаление подписки помощника').toContain(del.status);
     removedSource = del.status === 200;
+    prep.subscriptionId = '';
   }
   const removedNode = await releaseNode(page, prep);
+  const keptNodeName = prep.nodeName;
+  prep.nodeName = '';
   if (removedSource || removedNode) {
-    await keepFallbackNodeIfGroupEmpty(page, prep, prep.nodeName || undefined);
+    await keepFallbackNodeIfGroupEmpty(page, prep, keptNodeName || undefined);
   }
   const st = await api(page, 'GET', '/api/configlayer/state');
   if (Number(st.data?.draft_changes ?? 0) > 0) await applyAndWait(page);
