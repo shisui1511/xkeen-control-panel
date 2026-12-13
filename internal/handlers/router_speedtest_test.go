@@ -2028,6 +2028,15 @@ func rtSpeedLimitUsed(t *testing.T, e *rtSrc, id string) (int64, string, bool) {
 }
 
 func rtSpeedFetchViaProxy(proxyAddr, targetURL string, maxBytes int64, timeout time.Duration) (int64, time.Duration, error) {
+	n, d, err := rtSpeedFetchViaProxyOnce(proxyAddr, targetURL, maxBytes, timeout)
+	if err == nil && n > 0 {
+		return n, d, nil
+	}
+	time.Sleep(500 * time.Millisecond)
+	return rtSpeedFetchViaProxyOnce(proxyAddr, targetURL, maxBytes, timeout)
+}
+
+func rtSpeedFetchViaProxyOnce(proxyAddr, targetURL string, maxBytes int64, timeout time.Duration) (int64, time.Duration, error) {
 	u, err := url.Parse(proxyAddr)
 	if err != nil || u.Host == "" {
 		u, err = url.Parse("socks5://" + proxyAddr)

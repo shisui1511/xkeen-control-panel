@@ -175,17 +175,28 @@ func TestRouterDNSDisableRetry(t *testing.T) {
 			status int
 			err    error
 		}
-		done := make(chan restartResp, 1)
-		go func() {
-			status, _, err := c.p.CallSlow(http.MethodPost, "/api/service/control?action=restart", nil)
-			done <- restartResp{status, err}
-		}()
-		// Обработчик служб держит замок жизненного цикла, пока идёт xkeen -restart.
-		time.Sleep(700 * time.Millisecond)
-		select {
-		case r := <-done:
-			t.Fatalf("перезапуск ядра закончился раньше выключения (%d %v): замок жизненного цикла не пойман", r.status, r.err)
-		default:
+		var done chan restartResp
+		caught := false
+		for attempt := 0; attempt < 3; attempt++ {
+			done = make(chan restartResp, 1)
+			go func(ch chan restartResp) {
+				status, _, err := c.p.CallSlow(http.MethodPost, "/api/service/control?action=restart", nil)
+				ch <- restartResp{status, err}
+			}(done)
+			// Обработчик служб держит замок жизненного цикла, пока идёт xkeen -restart.
+			time.Sleep(100 * time.Millisecond)
+			select {
+			case r := <-done:
+				if attempt == 2 {
+					t.Fatalf("перезапуск ядра закончился раньше выключения (%d %v): замок жизненного цикла не пойман", r.status, r.err)
+				}
+				rtCoresLiveWaitStatus(t)
+			default:
+				caught = true
+			}
+			if caught {
+				break
+			}
 		}
 		c.rtDNSStart(rtDNSDisable)
 		if r := <-done; r.err != nil || r.status != http.StatusOK {

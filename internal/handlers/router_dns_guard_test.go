@@ -164,7 +164,8 @@ func TestRouterDNSGuard(t *testing.T) {
 		}
 		v = e.rtDNSView()
 		st, _ := v["state"].(string)
-		if fresh && st == "on" && dnstakeover.PortOwner().Kind == dnstakeover.OwnerKernel {
+		op, _ := v["op"].(string)
+		if fresh && st == "on" && op == "" && dnstakeover.PortOwner().Kind == dnstakeover.OwnerKernel {
 			break
 		}
 		if time.Now().After(deadline) {

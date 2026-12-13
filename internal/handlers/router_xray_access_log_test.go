@@ -693,6 +693,14 @@ func TestRouterAccessLogEmptyAccess(t *testing.T) {
 
 	t.Run("outside_root", func(t *testing.T) {
 		c := e.with(t)
+		t.Cleanup(func() {
+			// Сбрасываем LastAccess с запрещённого пути на штатный каталог журналов,
+			// иначе после Release() в state.json останется /opt/etc/xray/rt.log.
+			rc := e.with(t)
+			rc.rtAccSaveForm("возврат штатного пути каталога журналов", &pathA)
+			rc.rtRtApplyOK("возврат штатного пути каталога журналов")
+			_ = rc.rtAccPost(false, false)
+		})
 		c.rtAccSaveForm("путь вне каталога журналов", &denied)
 		c.rtRtApplyOK("путь вне каталога журналов")
 		st := c.rtAccStatus()

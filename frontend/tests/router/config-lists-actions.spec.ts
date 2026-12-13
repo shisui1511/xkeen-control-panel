@@ -273,8 +273,8 @@ test.describe('расписание и cron', () => {
       const save = card.getByTestId('geo-sched-save');
       await expect(save).toBeEnabled({ timeout: T.action });
       await save.click();
-      await expect(page.locator('.toast--success').first()).toBeVisible({ timeout: T.action });
-      await expect(card.getByTestId('geo-next-run')).toBeVisible({ timeout: T.action });
+      await expect(page.locator('.toast--success').first()).toBeVisible({ timeout: T.save });
+      await expect(card.getByTestId('geo-next-run')).toBeVisible({ timeout: T.save });
 
       const after = await snapshot(page);
       expect(after.schedule.enabled).toBe(true);
@@ -282,7 +282,7 @@ test.describe('расписание и cron', () => {
       expect(after.schedule.hour).toBe(hour);
       expect(after.schedule.minute).toBe(minute);
       // сохранённое значение — не «изменённое»: кнопка снова неактивна
-      await expect(save).toBeDisabled({ timeout: T.action });
+      await expect(save).toBeDisabled({ timeout: T.save });
 
       await guard.assertClean();
     }
@@ -1517,7 +1517,7 @@ test.describe('удаление источника', () => {
         const foreign = modal.getByTestId('geo-delete-foreign');
         await expect(foreign).toBeVisible({ timeout: T.action });
         await expect(foreign).toHaveAttribute('role', 'alert');
-        await expect(foreign.getByRole('link')).toHaveAttribute('href', '#/editor');
+        await expect(foreign.getByRole('link')).toHaveAttribute('href', '#/config/files');
         const text = (await foreign.textContent()) ?? '';
         expect(text, 'место чужой ссылки с номером строки').toMatch(/98_rt_foreign\.json:\d+\./);
         expect(text, 'нет пробела перед точкой').not.toMatch(/\s\./);

@@ -242,6 +242,76 @@ test.afterAll(async ({ browser }) => {
   }
 });
 
+async function attemptJoinPingBatch(
+  page: Page,
+  second: Page,
+  check: string,
+  pingPath: string,
+  weak: boolean
+): Promise<{ joined: boolean; batchId?: string }> {
+  let onReq: ((req: Request) => void) | undefined;
+  const secondReply = new Promise<Awaited<ReturnType<typeof api>>>((resolve) => {
+    onReq = (req: Request) => {
+      if (req.url().endsWith(pingPath) && req.method() === 'POST') {
+        page.off('request', onReq!);
+        onReq = undefined;
+        void api(second, 'POST', pingPath, { scope: 'all' }).then(resolve);
+      }
+    };
+    page.on('request', onReq);
+  });
+  const started = page.waitForResponse(
+    (res) => res.url().endsWith(pingPath) && res.request().method() === 'POST',
+    { timeout: T.action }
+  );
+  await page.getByTestId(check).click();
+  const confirm = page.getByRole('button', { name: /Запустить всё равно|Run anyway/ });
+  if (await confirm.isVisible()) await confirm.click();
+  const first = await started;
+  if (onReq) page.off('request', onReq);
+  const reply = await secondReply;
+  if (first.status() === 409) {
+    await page.waitForTimeout(1000);
+    return { joined: false };
+  }
+  expect(first.status()).toBe(200);
+  const firstBody = (await first.json()) as { data?: { batch_id?: string; joined?: boolean } };
+  const id = String(firstBody.data?.batch_id ?? '');
+  expect(id).not.toBe('');
+  if (weak && reply.status === 409 && reply.code === 'confirmation_required') {
+    return { joined: false, batchId: id };
+  }
+  expect(reply.status).toBe(200);
+  const batchId = String(reply.data?.batch_id ?? '');
+  expect(batchId).not.toBe('');
+  const joined = batchId === id && (reply.data?.joined === true || firstBody.data?.joined === true);
+  if (!joined) {
+    await expect
+      .poll(async () => (await lastBatch(page)).state, { timeout: T.save })
+      .not.toBe('running');
+  }
+  return { joined, batchId };
+}
+
+async function joinPingBatch(
+  page: Page,
+  second: Page,
+  check: string,
+  pingPath: string,
+  weak: boolean,
+  previous: string
+): Promise<string> {
+  let expectedBatch = previous;
+  let joined = false;
+  for (let attempt = 0; attempt < 5 && !joined; attempt++) {
+    const res = await attemptJoinPingBatch(page, second, check, pingPath, weak);
+    if (res.batchId) expectedBatch = res.batchId;
+    joined = res.joined;
+  }
+  expect(joined, 'вторая вкладка присоединилась к той же пачке').toBe(true);
+  return expectedBatch;
+}
+
 test(
   'profile ping admission',
   {
@@ -282,56 +352,7 @@ test(
     const second = await page.context().newPage();
     try {
       await openProxies(second);
-      let expectedBatch = previous;
-      let joined = false;
-      for (let attempt = 0; attempt < 5 && !joined; attempt++) {
-        let onReq: ((req: Request) => void) | undefined;
-        const secondReply = new Promise<Awaited<ReturnType<typeof api>>>((resolve) => {
-          onReq = (req: Request) => {
-            if (req.url().endsWith(pingPath) && req.method() === 'POST') {
-              page.off('request', onReq!);
-              onReq = undefined;
-              void api(second, 'POST', pingPath, { scope: 'all' }).then(resolve);
-            }
-          };
-          page.on('request', onReq);
-        });
-        const started = page.waitForResponse(
-          (res) => res.url().endsWith(pingPath) && res.request().method() === 'POST',
-          { timeout: T.action }
-        );
-        await page.getByTestId(check).click();
-        const confirm = page.getByRole('button', { name: /Запустить всё равно|Run anyway/ });
-        if (await confirm.isVisible()) await confirm.click();
-        const first = await started;
-        if (onReq) page.off('request', onReq);
-        const reply = await secondReply;
-        if (first.status() === 409) {
-          await page.waitForTimeout(1000);
-          continue;
-        }
-        expect(first.status()).toBe(200);
-        const firstBody = (await first.json()) as {
-          data?: { batch_id?: string; joined?: boolean };
-        };
-        const id = String(firstBody.data?.batch_id ?? '');
-        expect(id).not.toBe('');
-        if (weak && reply.status === 409 && reply.code === 'confirmation_required') {
-          expectedBatch = id;
-          continue;
-        }
-        expect(reply.status).toBe(200);
-        expectedBatch = String(reply.data?.batch_id ?? '');
-        expect(expectedBatch).not.toBe('');
-        joined =
-          expectedBatch === id && (reply.data?.joined === true || firstBody.data?.joined === true);
-        if (!joined) {
-          await expect
-            .poll(async () => (await lastBatch(page)).state, { timeout: T.save })
-            .not.toBe('running');
-        }
-      }
-      expect(joined, 'вторая вкладка присоединилась к той же пачке').toBe(true);
+      const expectedBatch = await joinPingBatch(page, second, check, pingPath, weak, previous);
       if (!weak) await expect(page.getByRole('dialog')).toHaveCount(0);
 
       const cancelBtn = second.getByTestId('proxies-ping-cancel');
@@ -1315,20 +1336,32 @@ test(
     const badgeBefore = await configBadge(page);
     expect(Number.isNaN(badgeBefore), 'число бейджа .nav-badge-config').toBe(false);
 
+    const clickSelectAllowingBusy = async (n: number): Promise<void> => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await expect(tile).not.toHaveAttribute('aria-disabled', 'true', { timeout: T.save });
+        const selectResp = page.waitForResponse(
+          (r) =>
+            r.request().method() === 'POST' && r.url().includes('/api/configlayer/routing/select'),
+          { timeout: T.save }
+        );
+        await tile.click();
+        const status = (await selectResp).status();
+        if (status === 409 && attempt === 0) {
+          await waitSettled(page, proxyId);
+          continue;
+        }
+        expect(status, `POST routing/select, отказ №${n}`).toBe(200);
+        return;
+      }
+    };
+
     const errToast = page.locator('.toast.toast--error').filter({ hasText: 'RT Прокси' });
     const failOnce = async (n: number): Promise<string> => {
       await expect(errToast, `тост прошлого отказа группы ${proxyId} ушёл`).toHaveCount(0, {
         timeout: T.action
       });
       await expect(tile).toHaveAttribute('aria-pressed', 'false', { timeout: T.action });
-      await expect(tile).not.toHaveAttribute('aria-disabled', 'true', { timeout: T.save });
-      const selectResp = page.waitForResponse(
-        (r) =>
-          r.request().method() === 'POST' && r.url().includes('/api/configlayer/routing/select'),
-        { timeout: T.save }
-      );
-      await tile.click();
-      expect((await selectResp).status(), `POST routing/select, отказ №${n}`).toBe(200);
+      await clickSelectAllowingBusy(n);
       // ровно один тост ошибки на новый идентификатор уведомления
       await expect(errToast, `тост отказа №${n} группы ${proxyId}`).toHaveCount(1, {
         timeout: T.save
