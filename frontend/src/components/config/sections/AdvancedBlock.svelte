@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { t } from '../../../i18n';
   import {
     FORM_KEYS,
@@ -42,12 +42,13 @@
   const always = $derived(id === 'other');
   const label = $derived($t(kernel === 'xray' ? 'cfg.sec.advanced_json' : 'cfg.sec.advanced_yaml'));
 
-  // Текст в поле: производный от текста секции, ввод его переопределяет, новый текст секции
-  // сбрасывает к нему. Перечитывание вида с тем же текстом набранное не трогает: производная
-  // `base` остаётся прежней строкой, пока текст секции не изменился, и `draft` на неё
-  // не реагирует. Без этого шага поздний ответ перечитывания, пришедший посреди ввода,
-  // подменял набранное прежним текстом секции.
-  const base = $derived(text);
+  // Текст в поле: производный от текста секции, ввод его переопределяет. Пока пользователь
+  // печатает в сфокусированном поле (focused && editing), запоздалое перечитывание с сервера
+  // не сбрасывает набранное: производная удерживает последний ввод до фиксации или потери фокуса.
+  let focused = false;
+  let editing = false;
+  let lastDraft = untrack(() => text);
+  const base = $derived(readonly || !(focused && editing) ? text : lastDraft);
   let draft = $derived(base);
 
   // Последний ответ разбора и текст, к которому он относится
@@ -77,6 +78,8 @@
 
   function onInput(): void {
     if (readonly) return;
+    editing = true;
+    lastDraft = draft;
     clearTimeout(timer);
     seq++;
     parsedText = null;
@@ -94,7 +97,10 @@
     }
     const clean =
       failure === '' && result !== null && !result.error && result.rejected.length === 0;
-    if (clean && value !== text) oncommit?.(value);
+    if (clean) {
+      editing = false;
+      if (value !== text) oncommit?.(value);
+    }
   }
 
   onDestroy(() => {
@@ -168,8 +174,7 @@
   <label class="ab-sr" for="{uid}-text">{label}</label>
   <textarea
     id="{uid}-text"
-    class="input ab-text"
-    class:input-error={hasError}
+    class={['input ab-text', { 'input-error': hasError }]}
     rows="8"
     spellcheck="false"
     autocomplete="off"
@@ -180,6 +185,8 @@
     aria-describedby={hasError ? `${uid}-error` : undefined}
     data-testid="section-advanced-{kernel}-{id}"
     bind:value={draft}
+    onfocus={() => (focused = true)}
+    onblur={() => (focused = false)}
     oninput={onInput}
     onchange={onChange}></textarea>
   {#if hasError}

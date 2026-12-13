@@ -89,6 +89,7 @@
   // секции (после записи в черновик) сбрасывает к нему
   let rows = $derived<Row[]>(rowsOf(section.form));
   let local = $derived<Obj>(isObj(section.form) ? section.form : {});
+  let advanced = $derived(section.advanced);
   let issues = $state<KeyIssue[]>([]);
   let seq = 0;
 
@@ -218,7 +219,7 @@
 
   /** Текст «Дополнительно» после правки строк: переименования и удаления повторяются в нём. */
   function advancedFor(next: Row[]): string {
-    let out = section.advanced;
+    let out = advanced;
     const present = new Map(
       next.filter((r) => r.origName !== null).map((r) => [r.origName as string, r.name.trim()])
     );
@@ -230,9 +231,9 @@
     return out;
   }
 
-  async function save(form: Obj | null, advanced: string): Promise<void> {
+  async function save(form: Obj | null, adv: string): Promise<void> {
     if (form === null) return;
-    issues = await commitSection(kernel, ID, form, advanced);
+    issues = await commitSection(kernel, ID, form, adv);
   }
 
   /** Правка строк: в черновик уходит, только когда все строки верны. */
@@ -275,10 +276,11 @@
 
   function setTun(path: string, value: unknown): void {
     local = setPath(local, `tun.${path}`, value);
-    void save(formOf(rows, tunOf(local)), section.advanced);
+    void save(formOf(rows, tunOf(local)), advanced);
   }
 
   async function saveAdvanced(value: string): Promise<void> {
+    advanced = value;
     await save(formOf(rows, tunOf(local)), value);
   }
 

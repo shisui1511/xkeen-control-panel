@@ -43,6 +43,7 @@
       ? (section.form as Record<string, unknown>)
       : {}
   );
+  let advanced = $derived(section.advanced);
   let issues = $state<KeyIssue[]>([]);
 
   function hintOf(path: string): string {
@@ -58,10 +59,11 @@
   function setField(path: string, value: boolean): void {
     const next = setPath(local, path, value);
     local = next;
-    void save(next, section.advanced);
+    void save(next, advanced);
   }
 
   async function saveAdvanced(text: string): Promise<void> {
+    advanced = text;
     await save(local, text);
   }
 </script>

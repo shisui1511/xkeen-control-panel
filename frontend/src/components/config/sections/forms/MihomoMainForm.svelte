@@ -61,6 +61,7 @@
   );
   // Неверный ввод порта: текст остаётся в поле, в черновик не уходит
   let bad = $state<Record<string, string>>({});
+  let advanced = $derived(section.advanced);
   let issues = $state<KeyIssue[]>([]);
 
   function str(path: string): string {
@@ -81,7 +82,7 @@
   function setField(path: string, value: unknown): void {
     const next = setPath(local, path, value);
     local = next;
-    void save(next, section.advanced);
+    void save(next, advanced);
   }
 
   function errorOf(path: string): string {
@@ -112,6 +113,7 @@
   }
 
   async function saveAdvanced(text: string): Promise<void> {
+    advanced = text;
     await save(local, text);
   }
 </script>
