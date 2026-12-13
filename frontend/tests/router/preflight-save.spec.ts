@@ -529,6 +529,23 @@ test.afterAll(async ({ browser }) => {
   });
 });
 
+/** Закрывает видимые баннеры уведомлений раздела «Конфигурация», чтобы на 390 px редактор не уезжал вниз. */
+async function dismissConfigNotices(page: Page): Promise<void> {
+  const btns = page.locator('[data-testid="config-notices"] .alert-close-btn');
+  for (let i = 0; i < 6; i++) {
+    const before = await btns.count();
+    if (before === 0) break;
+    await btns
+      .first()
+      .click({ timeout: T.action })
+      .catch(() => {});
+    await expect
+      .poll(() => btns.count(), { timeout: 2000 })
+      .toBeLessThan(before)
+      .catch(() => {});
+  }
+}
+
 for (const theme of THEMES) {
   test(
     `files-save theme:${theme} vp:390 core:${RT.core || 'unknown'}`,
@@ -551,6 +568,7 @@ for (const theme of THEMES) {
       expect(await page.evaluate(() => document.documentElement.getAttribute('data-theme'))).toBe(
         theme
       );
+      await dismissConfigNotices(page);
 
       await writeAndRestore(page, core, cfg.dir, fixtureName, cfg.edit, cfg.what);
 

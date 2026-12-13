@@ -1537,6 +1537,23 @@ async function expectTapZone(loc: Locator, what: string): Promise<void> {
   expect(b.height, `${what}: высота ${b.height}`).toBeGreaterThanOrEqual(43.5);
 }
 
+/** Закрывает видимые баннеры уведомлений раздела «Конфигурация», чтобы на 390 px редактор не уезжал вниз. */
+async function dismissConfigNotices(page: Page): Promise<void> {
+  const btns = page.locator('[data-testid="config-notices"] .alert-close-btn');
+  for (let i = 0; i < 6; i++) {
+    const before = await btns.count();
+    if (before === 0) break;
+    await btns
+      .first()
+      .click({ timeout: T.action })
+      .catch(() => {});
+    await expect
+      .poll(() => btns.count(), { timeout: 2000 })
+      .toBeLessThan(before)
+      .catch(() => {});
+  }
+}
+
 for (const theme of THEMES) {
   test(
     `editor-mobile backups theme:${theme} vp:390`,
@@ -1552,6 +1569,7 @@ for (const theme of THEMES) {
       test.setTimeout(150_000 * RT.slow);
       const guard = attachConsoleGuard(page);
       await gotoEditor(page, VP_PHONE, theme);
+      await dismissConfigNotices(page);
       await openFixtureFile(page);
 
       const listRes = await rawRequest(
@@ -1582,6 +1600,7 @@ for (const theme of THEMES) {
       // лист открывается на всю карточку Редактора
       const toggle = page.locator('.backups-toggle-btn');
       const drawer = page.locator('.editor-bottom-drawer');
+      await toggle.scrollIntoViewIfNeeded();
       await toggle.click({ timeout: T.page });
       await expect(drawer).toBeVisible({ timeout: T.action });
       await waitAnimationsDone(drawer, 'лист Backups');

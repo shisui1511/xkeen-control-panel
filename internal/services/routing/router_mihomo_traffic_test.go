@@ -408,6 +408,12 @@ func rtmtReserveCase(t *testing.T, mainAlive bool) {
 		return
 	}
 
+	mainNode := rtsNode(t, e.catalog(t).Mihomo, "rt-main")
+	rtWaitCond(t, 20*time.Second, "группа Резерв выбрала живой основной узел", func() bool {
+		now, err := core.svc.ProxyNow(context.Background(), "Резерв")
+		return err == nil && now == mainNode.MihomoName
+	})
+
 	const domain = "primary.example.test"
 	_, _ = rtmtProbe(core.port, "http://"+domain+"/", 25*time.Second, 3*time.Second)
 	sawMain := rtWaitNodeSaw(mainLog, domain, 5*time.Second)
