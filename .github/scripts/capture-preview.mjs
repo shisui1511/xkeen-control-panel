@@ -27,19 +27,38 @@ const BUILD_DIR = path.join(ROOT, 'build');
 const PLAYWRIGHT_ENTRY = path.join(ROOT, 'frontend/node_modules/@playwright/test');
 
 const DEMO_NODES = ['Node-DE-01', 'Node-NL-02', 'Node-FI-03', 'Node-SE-04', 'Node-SG-05', 'Node-JP-06'];
+const SCREENS = [
+  { name: 'dashboard', route: 'dashboard' },
+  { name: 'config', route: 'config' },
+  { name: 'proxies', route: 'proxies' },
+  { name: 'editor', route: 'editor' }
+];
+
+function applyFlag(opts, argv, idx) {
+  const arg = argv[idx];
+  if (arg === '--check') {
+    opts.check = true;
+    return idx;
+  }
+  if (arg === '--allow-hold') {
+    opts.allowHold = true;
+    return idx;
+  }
+  if (arg === '-h' || arg === '--help') {
+    opts.help = true;
+    return idx;
+  }
+  if (arg === '--target' && idx + 1 < argv.length) {
+    opts.target = argv[idx + 1].trim();
+    return idx + 1;
+  }
+  throw new Error(`Неизвестный аргумент: ${arg}`);
+}
 
 function parseArgs(argv) {
   const opts = { check: false, allowHold: false, help: false, target: '' };
   for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === '--check') opts.check = true;
-    else if (arg === '--allow-hold') opts.allowHold = true;
-    else if (arg === '-h' || arg === '--help') opts.help = true;
-    else if (arg === '--target' && i + 1 < argv.length) {
-      opts.target = argv[++i].trim();
-    } else {
-      throw new Error(`Неизвестный аргумент: ${arg}`);
-    }
+    i = applyFlag(opts, argv, i);
   }
   if (opts.target && !/^[a-z0-9]+$/.test(opts.target)) {
     throw new Error('Идентификатор цели (--target) должен содержать только [a-z0-9]');
@@ -59,8 +78,13 @@ function readStandProgress() {
 
 function resolveTargetsFile() {
   const envFile = (process.env.XCP_TARGETS_FILE || '').trim();
-  if (envFile) return path.resolve(ROOT, envFile);
-  return path.join(ROOT, 'scripts/router/targets.local.env');
+  return envFile ? path.resolve(ROOT, envFile) : path.join(ROOT, 'scripts/router/targets.local.env');
+}
+
+function stripQuotes(val) {
+  const quotedDouble = val.startsWith('"') && val.endsWith('"');
+  const quotedSingle = val.startsWith("'") && val.endsWith("'");
+  return quotedDouble || quotedSingle ? val.slice(1, -1) : val;
 }
 
 function parseEnvFile(filePath) {
@@ -68,17 +92,10 @@ function parseEnvFile(filePath) {
   const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
   for (const line of lines) {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
     const eq = trimmed.indexOf('=');
-    if (eq <= 0) continue;
+    if (!trimmed || trimmed.startsWith('#') || eq <= 0) continue;
     const key = trimmed.slice(0, eq).trim();
-    let val = trimmed.slice(eq + 1).trim();
-    if (
-      (val.startsWith('"') && val.endsWith('"')) ||
-      (val.startsWith("'") && val.endsWith("'"))
-    ) {
-      val = val.slice(1, -1);
-    }
+    const val = stripQuotes(trimmed.slice(eq + 1).trim());
     map.set(key, val);
   }
   return map;
@@ -90,12 +107,9 @@ function loadTargetCredentials(requestedTarget) {
     throw new Error('Не найден локальный файл целей scripts/router/targets.local.env');
   }
   const env = parseEnvFile(filePath);
-  const targets = (env.get('XCP_TARGETS') || '')
-    .split(/\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const targets = (env.get('XCP_TARGETS') || '').split(/\s+/).filter(Boolean);
   const targetId = requestedTarget || targets[0] || '';
-  if (!targetId || !/^[a-z0-9]+$/.test(targetId)) {
+  if (!/^[a-z0-9]+$/.test(targetId)) {
     throw new Error('Не удалось определить корректную цель в targets.local.env');
   }
   const url = env.get(`XCP_T_${targetId}_URL`) || '';
@@ -132,49 +146,38 @@ async function sanitizePage(page) {
     const ipv4Re = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g;
     const macRe = /\b[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}\b/g;
     const urlRe = /https?:\/\/[^\s"'<>]+/g;
+    const safeIps = new Set(['198.51.100.24', '127.0.0.1', '0.0.0.0']);
+
+    const maskIpAddress = (ip) => {
+      if (safeIps.has(ip)) return ip;
+      const isPrivate = ip.startsWith('192.168.') || ip.startsWith('10.') || ip.startsWith('172.');
+      return isPrivate ? '192.168.1.1' : '198.51.100.24';
+    };
+
+    const cleanTextValue = (text) =>
+      text
+        .replace(urlRe, 'https://sub.example.net/profile')
+        .replace(macRe, '00:53:00:10:20:30')
+        .replace(ipv4Re, maskIpAddress);
 
     document.querySelectorAll('.exit-ip-badge, [data-testid*="exit-ip"]').forEach((el) => {
       el.textContent = '198.51.100.24';
     });
 
-    let nodeIdx = 0;
-    document
-      .querySelectorAll(
-        '[data-testid^="proxy-node-"] .node-name, [data-testid^="node-row-"] .node-name, .proxy-item-name'
-      )
-      .forEach((el) => {
-        el.textContent = demoNodes[nodeIdx % demoNodes.length];
-        nodeIdx++;
-      });
+    const nodeSelector =
+      '[data-testid^="proxy-node-"] .node-name, [data-testid^="node-row-"] .node-name, .proxy-item-name';
+    document.querySelectorAll(nodeSelector).forEach((el, idx) => {
+      el.textContent = demoNodes[idx % demoNodes.length];
+    });
 
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    let current;
-    while ((current = walker.nextNode())) {
-      const parentTag = current.parentElement?.tagName;
-      if (parentTag === 'SCRIPT' || parentTag === 'STYLE') continue;
-      let text = current.nodeValue || '';
-      if (!text.trim()) continue;
-      let changed = false;
-
-      if (urlRe.test(text)) {
-        text = text.replace(urlRe, 'https://sub.example.net/profile');
-        changed = true;
-      }
-      if (macRe.test(text)) {
-        text = text.replace(macRe, '00:53:00:10:20:30');
-        changed = true;
-      }
-      if (ipv4Re.test(text)) {
-        text = text.replace(ipv4Re, (ip) => {
-          if (ip === '198.51.100.24' || ip === '127.0.0.1' || ip === '0.0.0.0') return ip;
-          if (ip.startsWith('192.168.') || ip.startsWith('10.') || ip.startsWith('172.')) {
-            return '192.168.1.1';
-          }
-          return '198.51.100.24';
-        });
-        changed = true;
-      }
-      if (changed) current.nodeValue = text;
+    let node;
+    while ((node = walker.nextNode())) {
+      const tag = node.parentElement?.tagName;
+      if (tag === 'SCRIPT' || tag === 'STYLE') continue;
+      const raw = node.nodeValue || '';
+      const next = raw.trim() ? cleanTextValue(raw) : raw;
+      if (next !== raw) node.nodeValue = next;
     }
   }, DEMO_NODES);
 }
@@ -184,15 +187,14 @@ async function switchTheme(page, theme) {
     const root = document.documentElement;
     const labels = ['Светлая тема', 'Тёмная тема', 'Light theme', 'Dark theme'];
     const clickToggle = () => {
-      const btn = Array.from(
-        document.querySelectorAll('.sidebar-footer button.nav-item')
-      ).find((b) => labels.includes(b.dataset.label || ''));
-      if (!btn) return;
-      btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      const btn = Array.from(document.querySelectorAll('.sidebar-footer button.nav-item')).find(
+        (b) => labels.includes(b.dataset.label || '')
+      );
+      if (btn) btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     };
-    if (root.getAttribute('data-theme') === target && root.getAttribute('data-scheme') === target) {
-      return;
-    }
+    const isTarget =
+      root.getAttribute('data-theme') === target && root.getAttribute('data-scheme') === target;
+    if (isTarget) return;
     if (root.getAttribute('data-scheme') === target) {
       localStorage.setItem('theme_prev', target === 'dark' ? 'light' : 'dark');
       clickToggle();
@@ -206,11 +208,8 @@ async function switchTheme(page, theme) {
 async function navigateByHash(page, hashRoute) {
   await page.evaluate((route) => {
     const link = document.querySelector(`a[href="#/${route}"]`);
-    if (link instanceof HTMLElement) {
-      link.click();
-    } else {
-      window.location.hash = `#/${route}`;
-    }
+    if (link instanceof HTMLElement) link.click();
+    else window.location.hash = `#/${route}`;
   }, hashRoute);
   await page.waitForTimeout(900);
   await sanitizePage(page);
@@ -271,19 +270,9 @@ function encodePreviewFormats(videoPath, tmpDir) {
   execFileSync(
     'ffmpeg',
     [
-      '-y',
-      '-i',
-      videoPath,
-      '-vf',
-      'fps=12,scale=1200:-1:flags=lanczos',
-      '-c:v',
-      'libwebp_anim',
-      '-loop',
-      '0',
-      '-quality',
-      '78',
-      '-compression_level',
-      '5',
+      '-y', '-i', videoPath,
+      '-vf', 'fps=12,scale=1200:-1:flags=lanczos',
+      '-c:v', 'libwebp_anim', '-loop', '0', '-quality', '78', '-compression_level', '5',
       webpOut
     ],
     { stdio: 'ignore' }
@@ -292,11 +281,8 @@ function encodePreviewFormats(videoPath, tmpDir) {
   execFileSync(
     'ffmpeg',
     [
-      '-y',
-      '-i',
-      videoPath,
-      '-vf',
-      'fps=12,scale=1200:-1:flags=lanczos,palettegen=stats_mode=diff',
+      '-y', '-i', videoPath,
+      '-vf', 'fps=12,scale=1200:-1:flags=lanczos,palettegen=stats_mode=diff',
       palettePath
     ],
     { stdio: 'ignore' }
@@ -305,13 +291,8 @@ function encodePreviewFormats(videoPath, tmpDir) {
   execFileSync(
     'ffmpeg',
     [
-      '-y',
-      '-i',
-      videoPath,
-      '-i',
-      palettePath,
-      '-lavfi',
-      'fps=12,scale=1200:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=sierra2_4a',
+      '-y', '-i', videoPath, '-i', palettePath,
+      '-lavfi', 'fps=12,scale=1200:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=sierra2_4a',
       gifOut
     ],
     { stdio: 'ignore' }
@@ -320,25 +301,137 @@ function encodePreviewFormats(videoPath, tmpDir) {
   execFileSync(
     'ffmpeg',
     [
-      '-y',
-      '-i',
-      videoPath,
-      '-vf',
-      'scale=1280:-2:flags=lanczos',
-      '-c:v',
-      'libx264',
-      '-preset',
-      'slow',
-      '-crf',
-      '23',
-      '-pix_fmt',
-      'yuv420p',
-      '-movflags',
-      '+faststart',
-      '-an',
+      '-y', '-i', videoPath,
+      '-vf', 'scale=1280:-2:flags=lanczos',
+      '-c:v', 'libx264', '-preset', 'slow', '-crf', '23',
+      '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an',
       mp4Out
     ],
     { stdio: 'ignore' }
+  );
+}
+
+function collectStandState(allowHold) {
+  const progress = readStandProgress();
+  return {
+    ffmpegReady: hasFfmpeg(),
+    playwrightReady: fs.existsSync(PLAYWRIGHT_ENTRY),
+    targetsReady: fs.existsSync(resolveTargetsFile()),
+    progress,
+    busyRunning: Boolean(progress && progress.state === 'running'),
+    busyHold: Boolean(progress && Number(progress.holdLeftSec) > 0 && !allowHold)
+  };
+}
+
+function printCheckSummary(state) {
+  console.log(`ffmpeg: ${state.ffmpegReady ? 'ok' : 'missing'}`);
+  console.log(`playwright: ${state.playwrightReady ? 'ok' : 'missing'}`);
+  console.log(`targets.local.env: ${state.targetsReady ? 'ok' : 'missing'}`);
+  if (state.busyRunning) {
+    console.log(`stand: busy (${state.progress.line || state.progress.suite})`);
+    return;
+  }
+  if (state.busyHold) {
+    console.log(
+      `stand: hold (${state.progress.holdLeftSec}s left; передайте --allow-hold для своей блокировки)`
+    );
+    return;
+  }
+  console.log('stand: free');
+}
+
+function ensureCaptureAllowed(state) {
+  if (state.busyRunning) {
+    const info = state.progress.line || state.progress.suite;
+    console.error(`Стенд занят прогоном (${info}) — дождитесь завершения перед съёмкой превью.`);
+    process.exit(2);
+  }
+  if (state.busyHold) {
+    console.error('На стенде активна блокировка RT_HOLD_MINUTES — передайте --allow-hold, если она принадлежит вам.');
+    process.exit(2);
+  }
+  if (!state.ffmpegReady) {
+    throw new Error('Не найден ffmpeg в PATH');
+  }
+}
+
+async function captureScreenshotsForTheme(page, tmpDir, theme) {
+  await switchTheme(page, theme);
+  for (const screen of SCREENS) {
+    await navigateByHash(page, screen.route);
+    const pngPath = path.join(tmpDir, `${screen.name}-${theme}.png`);
+    const webpPath = path.join(SHOTS_DIR, `${screen.name}-${theme}.webp`);
+    await page.screenshot({ path: pngPath, fullPage: false });
+    encodeWebpStill(pngPath, webpPath);
+  }
+}
+
+async function captureAllScreenshots(browser, creds, tmpDir) {
+  const ctx = await browser.newContext({
+    baseURL: creds.url,
+    ignoreHTTPSErrors: true,
+    viewport: { width: 1280, height: 800 },
+    deviceScaleFactor: 2
+  });
+  const page = await ctx.newPage();
+  try {
+    await loginPanel(page, creds.password);
+    for (const theme of ['dark', 'light']) {
+      await captureScreenshotsForTheme(page, tmpDir, theme);
+    }
+    await switchTheme(page, 'dark');
+  } finally {
+    await logoutPanel(page);
+    await ctx.close();
+  }
+}
+
+async function recordPreviewTour(browser, creds, tmpDir) {
+  const videoDir = path.join(tmpDir, 'video');
+  fs.mkdirSync(videoDir, { recursive: true });
+  const ctx = await browser.newContext({
+    baseURL: creds.url,
+    ignoreHTTPSErrors: true,
+    viewport: { width: 1280, height: 800 },
+    recordVideo: { dir: videoDir, size: { width: 1280, height: 800 } }
+  });
+  const page = await ctx.newPage();
+  try {
+    await loginPanel(page, creds.password);
+    await switchTheme(page, 'dark');
+    await navigateByHash(page, 'dashboard');
+    await page.waitForTimeout(2600);
+    await navigateByHash(page, 'config');
+    await page.waitForTimeout(2800);
+    await navigateByHash(page, 'proxies');
+    await page.waitForTimeout(2800);
+    await navigateByHash(page, 'editor');
+    await page.waitForTimeout(2200);
+    await navigateByHash(page, 'dashboard');
+    await switchTheme(page, 'light');
+    await sanitizePage(page);
+    await page.waitForTimeout(2200);
+    await switchTheme(page, 'dark');
+    await sanitizePage(page);
+    await page.waitForTimeout(1200);
+  } finally {
+    await logoutPanel(page);
+    const vid = page.video();
+    await ctx.close();
+    if (vid) return vid.path();
+  }
+  return '';
+}
+
+async function runCaptureSession(browser, creds, tmpDir) {
+  await captureAllScreenshots(browser, creds, tmpDir);
+  const recordedPath = await recordPreviewTour(browser, creds, tmpDir);
+  if (!recordedPath || !fs.existsSync(recordedPath)) {
+    throw new Error('Playwright не сохранил видеозапись обзорного прохода');
+  }
+  encodePreviewFormats(recordedPath, tmpDir);
+  console.log(
+    'capture-preview: готовы скриншоты (.github/assets/screenshots/), preview.webp, preview.gif и build/preview.mp4'
   );
 }
 
@@ -351,123 +444,24 @@ async function main() {
     return;
   }
 
-  const ffmpegReady = hasFfmpeg();
-  const playwrightReady = fs.existsSync(PLAYWRIGHT_ENTRY);
-  const progress = readStandProgress();
-  const busyRunning = progress && progress.state === 'running';
-  const busyHold = progress && Number(progress.holdLeftSec) > 0 && !opts.allowHold;
-
+  const state = collectStandState(opts.allowHold);
   if (opts.check) {
-    console.log(`ffmpeg: ${ffmpegReady ? 'ok' : 'missing'}`);
-    console.log(`playwright: ${playwrightReady ? 'ok' : 'missing'}`);
-    console.log(`targets.local.env: ${fs.existsSync(resolveTargetsFile()) ? 'ok' : 'missing'}`);
-    if (busyRunning) {
-      console.log(`stand: busy (${progress.line || progress.suite})`);
-    } else if (busyHold) {
-      console.log(`stand: hold (${progress.holdLeftSec}s left; передайте --allow-hold для своей блокировки)`);
-    } else {
-      console.log('stand: free');
-    }
+    printCheckSummary(state);
     return;
   }
-
-  if (busyRunning) {
-    console.error(`Стенд занят прогоном (${progress.line || progress.suite}) — дождитесь завершения перед съёмкой превью.`);
-    process.exit(2);
-  }
-  if (busyHold) {
-    console.error('На стенде активна блокировка RT_HOLD_MINUTES — передайте --allow-hold, если она принадлежит вам.');
-    process.exit(2);
-  }
-  if (!ffmpegReady) {
-    throw new Error('Не найден ffmpeg в PATH');
-  }
+  ensureCaptureAllowed(state);
 
   const { chromium } = loadPlaywright();
-  const { targetId, url, password } = loadTargetCredentials(opts.target);
-  console.log(`capture-preview: старт съёмки (цель: ${targetId})`);
+  const creds = loadTargetCredentials(opts.target);
+  console.log(`capture-preview: старт съёмки (цель: ${creds.targetId})`);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xcp-preview-'));
   fs.mkdirSync(SHOTS_DIR, { recursive: true });
-
-  const browser = await chromium.launch(
-    process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}
-  );
+  const launchOpts = process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {};
+  const browser = await chromium.launch(launchOpts);
 
   try {
-    // 1. Парные скриншоты высокого разрешения (dark / light)
-    const shotCtx = await browser.newContext({
-      baseURL: url,
-      ignoreHTTPSErrors: true,
-      viewport: { width: 1280, height: 800 },
-      deviceScaleFactor: 2
-    });
-    const shotPage = await shotCtx.newPage();
-    try {
-      await loginPanel(shotPage, password);
-      const screens = [
-        { name: 'dashboard', route: 'dashboard' },
-        { name: 'config', route: 'config' },
-        { name: 'proxies', route: 'proxies' },
-        { name: 'editor', route: 'editor' }
-      ];
-      for (const theme of ['dark', 'light']) {
-        await switchTheme(shotPage, theme);
-        for (const s of screens) {
-          await navigateByHash(shotPage, s.route);
-          const pngPath = path.join(tmpDir, `${s.name}-${theme}.png`);
-          const webpPath = path.join(SHOTS_DIR, `${s.name}-${theme}.webp`);
-          await shotPage.screenshot({ path: pngPath, fullPage: false });
-          encodeWebpStill(pngPath, webpPath);
-        }
-      }
-      await switchTheme(shotPage, 'dark');
-    } finally {
-      await logoutPanel(shotPage);
-      await shotCtx.close();
-    }
-
-    // 2. Обзорный 15-секундный ролик (WebP / GIF / MP4)
-    const videoDir = path.join(tmpDir, 'video');
-    fs.mkdirSync(videoDir, { recursive: true });
-    const recCtx = await browser.newContext({
-      baseURL: url,
-      ignoreHTTPSErrors: true,
-      viewport: { width: 1280, height: 800 },
-      recordVideo: { dir: videoDir, size: { width: 1280, height: 800 } }
-    });
-    const recPage = await recCtx.newPage();
-    let recordedPath = '';
-    try {
-      await loginPanel(recPage, password);
-      await switchTheme(recPage, 'dark');
-      await navigateByHash(recPage, 'dashboard');
-      await recPage.waitForTimeout(2600);
-      await navigateByHash(recPage, 'config');
-      await recPage.waitForTimeout(2800);
-      await navigateByHash(recPage, 'proxies');
-      await recPage.waitForTimeout(2800);
-      await navigateByHash(recPage, 'editor');
-      await recPage.waitForTimeout(2200);
-      await navigateByHash(recPage, 'dashboard');
-      await switchTheme(recPage, 'light');
-      await sanitizePage(recPage);
-      await recPage.waitForTimeout(2200);
-      await switchTheme(recPage, 'dark');
-      await sanitizePage(recPage);
-      await recPage.waitForTimeout(1200);
-    } finally {
-      await logoutPanel(recPage);
-      const vid = recPage.video();
-      await recCtx.close();
-      if (vid) recordedPath = await vid.path();
-    }
-
-    if (!recordedPath || !fs.existsSync(recordedPath)) {
-      throw new Error('Playwright не сохранил видеозапись обзорного прохода');
-    }
-    encodePreviewFormats(recordedPath, tmpDir);
-    console.log('capture-preview: готовы скриншоты (.github/assets/screenshots/), preview.webp, preview.gif и build/preview.mp4');
+    await runCaptureSession(browser, creds, tmpDir);
   } finally {
     await browser.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
