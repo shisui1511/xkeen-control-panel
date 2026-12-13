@@ -41,12 +41,16 @@ const slowRequestThreshold = 3 * time.Second
 // shouldLogRequest keeps the access log useful on router flash: the UI polls
 // status endpoints every few seconds, so successful reads are skipped while
 // state changes, errors and slow requests are always recorded.
-func shouldLogRequest(method string, status int, elapsed time.Duration) bool {
+func shouldLogRequest(method, path string, status int, elapsed time.Duration) bool {
 	if status == http.StatusSwitchingProtocols {
 		return false
 	}
 	if method != http.MethodGet && method != http.MethodHead {
 		return true
+	}
+	if method == http.MethodGet && path == "/api/configlayer/proxies/now" &&
+		status == http.StatusConflict && elapsed < slowRequestThreshold {
+		return false
 	}
 	return status >= http.StatusBadRequest || elapsed >= slowRequestThreshold
 }
@@ -62,7 +66,7 @@ func Logging(next http.Handler) http.Handler {
 		wrapped := &responseWriter{ResponseWriter: w, statusCode: http.StatusOK}
 		next.ServeHTTP(wrapped, r)
 		elapsed := time.Since(start)
-		if shouldLogRequest(r.Method, wrapped.statusCode, elapsed) {
+		if shouldLogRequest(r.Method, path, wrapped.statusCode, elapsed) {
 			log.Printf("%s %s %d %s", utils.SanitizeLogInput(r.Method), utils.SanitizeLogInput(path), wrapped.statusCode, elapsed)
 		}
 	})
