@@ -9,6 +9,11 @@ const (
 	switchConfirmDeadline = 15 * time.Second
 	// switchConfirmInterval — шаг опроса /proc во время ожидания.
 	switchConfirmInterval = 500 * time.Millisecond
+	// switchStableWindow — сколько новое ядро должно непрерывно держаться в
+	// /proc без старого, прежде чем переключение считается подтверждённым:
+	// процесс ядра при битом конфиге успевает появиться в /proc и выйти за
+	// 200–400 мс после старта.
+	switchStableWindow = 1500 * time.Millisecond
 )
 
 // SwitchOutcome — исход переключения ядра, определённый по процессам, а не по
@@ -54,6 +59,23 @@ func NewKernelSwitcher(kernels *KernelService) *KernelSwitcher {
 	return &KernelSwitcher{kernels: kernels}
 }
 
+func (k *KernelSwitcher) processFlags(old, target string, trackOld bool) (newRunning, oldRunning bool) {
+	for _, st := range k.kernels.ProcessStates() {
+		if st.Status != "running" {
+			continue
+		}
+		switch st.Name {
+		case target:
+			newRunning = true
+		case old:
+			if trackOld {
+				oldRunning = true
+			}
+		}
+	}
+	return newRunning, oldRunning
+}
+
 // Await опрашивает процессы до подтверждения переключения old -> target или до
 // дедлайна. Старое ядро отслеживается, только если это xray/mihomo и оно не равно
 // target (переключение «из ничего» и «на себя» подтверждается одним новым
@@ -64,28 +86,23 @@ func (k *KernelSwitcher) Await(old, target string) SwitchResult {
 	res := SwitchResult{Old: old, New: target}
 
 	start := time.Now()
+	var stableSince time.Time
 	for {
-		newRunning, oldRunning := false, false
-		for _, st := range k.kernels.ProcessStates() {
-			if st.Status != "running" {
-				continue
-			}
-			switch st.Name {
-			case target:
-				newRunning = true
-			case old:
-				if trackOld {
-					oldRunning = true
-				}
-			}
-		}
+		newRunning, oldRunning := k.processFlags(old, target, trackOld)
 		res.NewRunning, res.OldRunning = newRunning, oldRunning
 
 		if newRunning && !oldRunning {
-			res.Outcome = SwitchSwitched
-			return res
+			if stableSince.IsZero() {
+				stableSince = time.Now()
+			}
+			if time.Since(stableSince) >= switchStableWindow {
+				res.Outcome = SwitchSwitched
+				return res
+			}
+		} else {
+			stableSince = time.Time{}
 		}
-		if time.Since(start) >= switchConfirmDeadline {
+		if stableSince.IsZero() && time.Since(start) >= switchConfirmDeadline {
 			break
 		}
 		time.Sleep(switchConfirmInterval)
