@@ -232,11 +232,13 @@
     }
   }
 
-  // Один и тот же исход не показывается дважды, пока outcome-seen не дошёл до сервера
+  // Один и тот же исход не показывается дважды, пока outcome-seen не дошёл до сервера.
+  // Скрытая вкладка не сглатывает однократный тост: ждёт возврата видимости (visibilitychange).
+  let docHidden = $state(typeof document !== 'undefined' ? document.hidden : false);
   let shownOutcomeAt = 0;
   $effect(() => {
     const o = view?.outcome;
-    if (!o || !o.toast_pending || o.at_ms === shownOutcomeAt) return;
+    if (docHidden || !o || !o.toast_pending || o.at_ms === shownOutcomeAt) return;
     shownOutcomeAt = o.at_ms;
     untrack(() => {
       const text = outcomeToastText(o);
@@ -253,6 +255,8 @@
     outcomeSeenDns().catch(() => {});
   });
 </script>
+
+<svelte:document onvisibilitychange={() => (docHidden = document.hidden)} />
 
 {#if win}
   <div
