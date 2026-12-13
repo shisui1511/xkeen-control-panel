@@ -486,21 +486,7 @@ func (s *SnapshotService) Restore(id string) (skipped []string, err error) {
 			}
 
 			// Write file
-			in, err := os.Open(path)
-			if err != nil {
-				return err
-			}
-			out, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, fi.Mode().Perm())
-			if err != nil {
-				in.Close()
-				return err
-			}
-			_, err = io.Copy(out, in)
-			in.Close()
-			if closeErr := out.Close(); closeErr != nil && err == nil {
-				err = closeErr
-			}
-			return err
+			return writeRestoredFile(path, targetPath, fi.Mode().Perm())
 		})
 		if err != nil {
 			return nil, fmt.Errorf("restore directory %s: %w", name, err)
@@ -509,6 +495,34 @@ func (s *SnapshotService) Restore(id string) (skipped []string, err error) {
 
 	sort.Strings(skipped)
 	return skipped, nil
+}
+
+// writeRestoredFile копирует файл из архива снимка в targetPath. Если на месте
+// цели сейчас симлинк (например, config.yaml -> profiles/xcp.yaml), он
+// снимается перед открытием, чтобы не перезаписать целевой файл и не оставить
+// симлинк вместо обычного файла.
+func writeRestoredFile(srcPath, targetPath string, perm fs.FileMode) error {
+	if lfi, lerr := os.Lstat(targetPath); lerr == nil && lfi.Mode()&fs.ModeSymlink != 0 {
+		if err := os.Remove(targetPath); err != nil {
+			return err
+		}
+	}
+	in, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	out, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	return closeErr
 }
 
 // SaveUploaded receives a reader for a tar.gz upload, limits it to 15 MB,
