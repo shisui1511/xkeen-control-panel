@@ -1,0 +1,28 @@
+name: Предложить улучшение
+description: Идея новой функции или улучшения интерфейса панели
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Опишите сценарий использования — это поможет оценить, как улучшение впишется в ресурсы роутера и архитектуру панели.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу это решает?
+      description: Опишите текущее неудобство или сценарий, которого не хватает.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Предлагаемое решение
+      description: Как, по вашему мнению, функция должна работать в интерфейсе или конфигурации.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Дополнительный контекст
+      description: Модель роутера, используемое ядро (Xray / Mihomo) и любые полезные детали (без личных IP и URL подписок).

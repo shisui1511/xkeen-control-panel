@@ -1,0 +1,86 @@
+name: Сообщить об ошибке
+description: Нашли баг в стабильной или предварительной версии панели
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Перед отправкой убедитесь, что в логах и описании **нет личных IP-адресов, паролей, доменов провайдеров и URL подписок**.
+        Вопросы по настройке лучше задавать в [Discussions](https://github.com/shisui1511/xkeen-control-panel/discussions).
+  - type: input
+    id: version
+    attributes:
+      label: Версия панели
+      description: Вывод команды `xcp -v` по SSH или значение из «Настройки → О системе».
+      placeholder: например, вывод xcp -v
+    validations:
+      required: true
+  - type: dropdown
+    id: channel
+    attributes:
+      label: Канал обновлений
+      options:
+        - Основной (stable)
+        - Предварительный (beta)
+        - Ручная сборка
+    validations:
+      required: true
+  - type: input
+    id: router
+    attributes:
+      label: Модель роутера (Keenetic / Netcraze)
+      placeholder: например, Keenetic Ultra (KN-1811) или Netcraze Hopper (NC-3811)
+    validations:
+      required: true
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Архитектура
+      options:
+        - ARM64 (aarch64)
+        - MIPSLE (mipsel)
+        - MIPS (mips)
+        - Не знаю
+    validations:
+      required: true
+  - type: dropdown
+    id: kernel
+    attributes:
+      label: Активное ядро
+      options:
+        - Xray
+        - Mihomo
+        - Оба (конфликт ядер)
+        - Не запущено
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      description: Пошагово опишите действия, которые приводят к проблеме.
+      placeholder: |
+        1. Открыть раздел «...»
+        2. Нажать «...»
+        3. Увидеть ошибку «...»
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемое поведение
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Фактическое поведение
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Фрагмент журнала и дополнительные детали
+      description: Обезличенный фрагмент `/opt/var/log/xcp.log` или ошибки из консоли браузера.
+      render: text

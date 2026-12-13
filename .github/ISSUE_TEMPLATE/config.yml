@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Вопросы по установке и настройке (Discussions)
+    url: https://github.com/shisui1511/xkeen-control-panel/discussions
+    about: Задайте вопрос сообществу или обсудите идеи настройки панели и маршрутизации
+  - name: Документация и FAQ (Wiki)
+    url: https://github.com/shisui1511/xkeen-control-panel/wiki
+    about: Пошаговые руководства, таблица совместимых роутеров и решение частых проблем
+  - name: Сообщить об уязвимости безопасности
+    url: https://github.com/shisui1511/xkeen-control-panel/security/advisories/new
+    about: Отправьте приватный отчёт об уязвимости вместо создания публичного issue
