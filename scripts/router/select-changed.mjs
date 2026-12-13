@@ -674,7 +674,7 @@ function areaMarksAt(ref) {
     });
   } catch (e) {
     if (e.status === 1) return marks; // совпадений нет
-    throw new Error(`метки router-area ревизии ${ref} не прочитаны (${firstLine(e)})`);
+    throw new Error(`метки router-area ревизии ${ref} не прочитаны (${firstLine(e)})`, { cause: e });
   }
   const seen = new Map();
   for (const line of text.split('\n')) {
@@ -1677,7 +1677,7 @@ function localeKeyChanges(file) {
       if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new Error('не объект');
       return flattenLocale(v);
     } catch (e) {
-      throw new Error(`${side}: JSON не разобран (${String(e.message ?? e).split('\n', 1)[0]})`);
+      throw new Error(`${side}: JSON не разобран (${String(e.message ?? e).split('\n', 1)[0]})`, { cause: e });
     }
   };
   const a = parse(gitShow(ctx.from, file), 'база');
@@ -2231,26 +2231,11 @@ async function select(changed) {
     };
     const signed = (added, removed) => [...added.map((x) => `+${x}`), ...removed.map((x) => `−${x}`)].join(' ');
 
-    for (const m of d.paths) {
-      const names = [...new Set([...m.from, ...m.to])].sort();
-      const a = merged(names.map(wholeArea));
-      const what =
-        m.from.length > 0 && m.to.length > 0
-          ? `перенесён: ${m.from.join(', ')} → ${m.to.join(', ')}`
-          : m.to.length > 0
-            ? `добавлен: ${m.to.join(', ')}`
-            : `удалён: ${m.from.join(', ')}`;
-      reasons.push(`карта: шаблон ${m.pattern} ${what} — ${tally(a)}`);
-    }
-    for (const t of d.tests) {
-      const a = acc();
-      const fullOk = !sharedOf(t.area);
-      touch(t.area);
-      pickEntries(t.added, fullOk, true, `область ${t.area}`, a);
-      pickEntries(t.removed, fullOk, false, `область ${t.area}`, a);
-      reasons.push(`карта: область ${t.area}, tests ${signed(t.added, t.removed)} — ${tally(a)}`);
-    }
-    for (const s of d.subareas) {
+    const formatPathChange = (m) => {
+      if (m.from.length > 0 && m.to.length > 0) return `перенесён: ${m.from.join(', ')} → ${m.to.join(', ')}`;
+      return m.to.length > 0 ? `добавлен: ${m.to.join(', ')}` : `удалён: ${m.from.join(', ')}`;
+    };
+    const applySubareaDiff = (s) => {
       const a = acc();
       const key = `${s.area}/${s.sub}`;
       touch(s.area);
@@ -2276,61 +2261,82 @@ async function select(changed) {
         what = parts.join(', ');
       }
       reasons.push(`карта: подобласть ${key} ${what} — ${tally(a)}`);
-    }
+    };
+    const pickCanaryGo = (ch, a) => {
+      for (const name of [ch.to, ch.from]) {
+        if (!name) continue;
+        const hit = goRows.filter((r) => r.test === name);
+        if (hit.length === 0) {
+          // новая канарейка не найдена — расширение, как в addCanaries
+          if (name === ch.to) escalate(`канарейка ${name} области ${ch.area} не найдена`);
+          a.missing.push(`go:${name}`);
+          continue;
+        }
+        for (const r of hit) {
+          addGo(r.pkg, r.test, false);
+          a.go.add(`${r.pkg}:${r.test}`);
+        }
+      }
+    };
+    const pickCanarySpec = (ch, a) => {
+      for (const s of [ch.to, ch.from]) {
+        if (!s) continue;
+        if (!specSelectable(s)) {
+          a.missing.push(s.endsWith('/core-switch.spec.ts') ? `${s} — спек матрицы ядер, идёт в каждой ветви` : s);
+          continue;
+        }
+        res.specsForced.add(s);
+        if (!res.specsDirect.has(s)) res.specsOther.add(s);
+        a.specs.add(s);
+      }
+    };
     // Канарейки (D-22): добавленная — новая, замена — прежняя (если тест есть) и новая,
     // удалённая (null с reason) — прежняя, если тест есть. Удаление без reason карта head не
     // проходит validateAreas — до сюда не доходит (остановка). Канарейка — не прямое
     // затрагивание: ярус full ей не положен, область в RT_AREAS не отмечается.
-    for (const ch of d.canary) {
+    const applyCanaryDiff = (ch) => {
       const a = acc();
-      if (ch.kind === 'go') {
-        for (const name of [ch.to, ch.from]) {
-          if (!name) continue;
-          const hit = goRows.filter((r) => r.test === name);
-          if (hit.length === 0) {
-            // новая канарейка не найдена — расширение, как в addCanaries
-            if (name === ch.to) escalate(`канарейка ${name} области ${ch.area} не найдена`);
-            a.missing.push(`go:${name}`);
-            continue;
-          }
-          for (const r of hit) {
-            addGo(r.pkg, r.test, false);
-            a.go.add(`${r.pkg}:${r.test}`);
-          }
-        }
-      } else {
-        for (const s of [ch.to, ch.from]) {
-          if (!s) continue;
-          if (!specSelectable(s)) {
-            a.missing.push(s.endsWith('/core-switch.spec.ts') ? `${s} — спек матрицы ядер, идёт в каждой ветви` : s);
-            continue;
-          }
-          res.specsForced.add(s);
-          if (!res.specsDirect.has(s)) res.specsOther.add(s);
-          a.specs.add(s);
-        }
-      }
+      if (ch.kind === 'go') pickCanaryGo(ch, a);
+      else pickCanarySpec(ch, a);
       reasons.push(
         `карта: канарейка ${ch.kind === 'go' ? 'Go' : 'спек'} области ${ch.area}: ${ch.from ?? 'нет'} → ${ch.to ?? 'нет'} — ${tally(a)}`
       );
+    };
+    const applyCosmeticSummary = () => {
+      const substantive =
+        d.format.length + d.shared.length + d.paths.length + d.tests.length + d.subareas.length + d.canary.length +
+          d.added.length + d.removed.length >
+          0 || d.harness;
+      const tail = d.cosmetic.length > 0 ? `${d.cosmetic.slice(0, 8).join('; ')}${d.cosmetic.length > 8 ? '; …' : ''}` : '';
+      if (!substantive) {
+        reasons.push(`карта: изменены только названия или порядок — выбор не расширяется${tail ? ` (${tail})` : ''}`);
+      } else if (tail) {
+        reasons.push(`карта: без влияния на выбор — ${tail}`);
+      }
+    };
+
+    for (const m of d.paths) {
+      const names = [...new Set([...m.from, ...m.to])].sort();
+      const a = merged(names.map(wholeArea));
+      reasons.push(`карта: шаблон ${m.pattern} ${formatPathChange(m)} — ${tally(a)}`);
     }
-    for (const name of d.added) reasons.push(`карта: область ${name} добавлена — ${tally(wholeArea(name))}`);
-    for (const name of d.removed) reasons.push(`карта: область ${name} удалена — ${tally(wholeArea(name))}`);
+    for (const t of d.tests) {
+      const a = acc();
+      const fullOk = !sharedOf(t.area);
+      touch(t.area);
+      pickEntries(t.added, fullOk, true, `область ${t.area}`, a);
+      pickEntries(t.removed, fullOk, false, `область ${t.area}`, a);
+      reasons.push(`карта: область ${t.area}, tests ${signed(t.added, t.removed)} — ${tally(a)}`);
+    }
+    d.subareas.forEach(applySubareaDiff);
+    d.canary.forEach(applyCanaryDiff);
+    d.added.forEach((name) => reasons.push(`карта: область ${name} добавлена — ${tally(wholeArea(name))}`));
+    d.removed.forEach((name) => reasons.push(`карта: область ${name} удалена — ${tally(wholeArea(name))}`));
     if (d.harness) {
       res.harness = true;
       reasons.push('карта: изменён блок harness — обвязка стенда (RT_HARNESS=1)');
     }
-    const substantive =
-      d.format.length + d.shared.length + d.paths.length + d.tests.length + d.subareas.length + d.canary.length +
-        d.added.length + d.removed.length >
-        0 || d.harness;
-    if (!substantive) {
-      reasons.push(
-        `карта: изменены только названия или порядок — выбор не расширяется${d.cosmetic.length > 0 ? ` (${d.cosmetic.slice(0, 8).join('; ')}${d.cosmetic.length > 8 ? '; …' : ''})` : ''}`
-      );
-    } else if (d.cosmetic.length > 0) {
-      reasons.push(`карта: без влияния на выбор — ${d.cosmetic.slice(0, 8).join('; ')}${d.cosmetic.length > 8 ? '; …' : ''}`);
-    }
+    applyCosmeticSummary();
   };
 
   for (const file of changed) {
