@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Автоматическая съёмка обезличенных @2x скриншотов (dark/light), студийных
- * витринных карточек (oil-showcase) и 60fps ScreenStudio-style демо-видео
- * (demo-video compositor.py) с реального роутера стенда.
+ * витринных карточек (oil-showcase) и 60fps lossless (VP8L) превью
+ * (.github/assets/preview.webp) с реального роутера стенда.
  *
  * Перед запуском скрипт проверяет scripts/router/progress.mjs: если на стенде идёт
  * прогон или удерживается чужая блокировка, съёмка не запускается.
@@ -24,7 +24,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, "../..");
 const ASSETS_DIR = path.join(ROOT, ".github/assets");
 const SHOTS_DIR = path.join(ASSETS_DIR, "screenshots");
-const BUILD_DIR = path.join(ROOT, "build");
+const LOSSLESS_PREVIEW_SCRIPT = path.join(__dirname, "render-preview-webp.py");
 const PLAYWRIGHT_ENTRY = path.join(
   ROOT,
   "frontend/node_modules/@playwright/test",
@@ -57,14 +57,7 @@ function resolvePluginPaths() {
       "scripts",
       "render_cards.py",
     ),
-    demoPython: path.join(pluginsDir, "demo-video", ".venv", "bin", "python"),
-    demoCompositor: path.join(
-      pluginsDir,
-      "demo-video",
-      "skills",
-      "demo-video",
-      "compositor.py",
-    ),
+    pillowPython: path.join(pluginsDir, "demo-video", ".venv", "bin", "python"),
   };
 }
 
@@ -419,21 +412,6 @@ async function restoreKernel(page, prevKernel) {
   }
 }
 
-async function locateNavCenter(page, selector, fallback) {
-  return page.evaluate(
-    ({ sel, fb }) => {
-      const el = document.querySelector(sel);
-      if (!(el instanceof HTMLElement)) return fb;
-      const r = el.getBoundingClientRect();
-      return {
-        x: Math.round(r.left + r.width / 2),
-        y: Math.round(r.top + r.height / 2),
-      };
-    },
-    { sel: selector, fb: fallback },
-  );
-}
-
 async function navigateByHash(page, hashRoute) {
   await page.evaluate((route) => {
     const link = document.querySelector(`a[href="#/${route}"]`);
@@ -501,43 +479,32 @@ function encodeWebpStill(srcPath, webpPath) {
   );
 }
 
-function encodeFromMasterMp4(mp4Path) {
-  const webpOut = path.join(ASSETS_DIR, "preview.webp");
+function resolvePillowPython(preferredPython) {
+  if (preferredPython && fs.existsSync(preferredPython)) return preferredPython;
+  return "python3";
+}
 
+function renderLosslessPreviewWebp(shotsSourceDir, preferredPython) {
+  const py = resolvePillowPython(preferredPython);
+  const webpOut = path.join(ASSETS_DIR, "preview.webp");
   fs.mkdirSync(ASSETS_DIR, { recursive: true });
-  execFileSync(
-    "ffmpeg",
-    [
-      "-y",
-      "-i",
-      mp4Path,
-      "-vf",
-      "fps=15,scale=1200:-1:flags=lanczos",
-      "-c:v",
-      "libwebp_anim",
-      "-loop",
-      "0",
-      "-quality",
-      "78",
-      "-compression_level",
-      "5",
-      webpOut,
-    ],
-    { stdio: "ignore" },
-  );
+  execFileSync(py, [LOSSLESS_PREVIEW_SCRIPT, shotsSourceDir, webpOut], {
+    stdio: "inherit",
+  });
 }
 
 function collectStandState(allowHold) {
   const progress = readStandProgress();
   const plugins = resolvePluginPaths();
+  const py = resolvePillowPython(plugins.pillowPython);
   return {
     ffmpegReady: hasBinary("ffmpeg", ["-version"]),
     playwrightReady: fs.existsSync(PLAYWRIGHT_ENTRY),
     targetsReady: fs.existsSync(resolveTargetsFile()),
     oilShowcaseReady: fs.existsSync(plugins.oilScript),
-    demoVideoReady:
-      fs.existsSync(plugins.demoPython) &&
-      fs.existsSync(plugins.demoCompositor),
+    pillowWebpReady:
+      fs.existsSync(LOSSLESS_PREVIEW_SCRIPT) &&
+      hasBinary(py, ["-c", "import PIL"]),
     progress,
     busyRunning: Boolean(progress && progress.state === "running"),
     busyHold: Boolean(
@@ -551,7 +518,9 @@ function printCheckSummary(state) {
   console.log(`playwright: ${state.playwrightReady ? "ok" : "missing"}`);
   console.log(`targets.local.env: ${state.targetsReady ? "ok" : "missing"}`);
   console.log(`oil-showcase: ${state.oilShowcaseReady ? "ok" : "fallback"}`);
-  console.log(`demo-video: ${state.demoVideoReady ? "ok" : "fallback"}`);
+  console.log(
+    `lossless-webp-60fps: ${state.pillowWebpReady ? "ok" : "missing"}`,
+  );
   if (state.busyRunning) {
     console.log(`stand: busy (${state.progress.line || state.progress.suite})`);
     return;
@@ -660,181 +629,6 @@ function renderOilShowcaseCards(shots, tmpDir, oilScript) {
   }
 }
 
-function createFrameRecorder(page, framesDir) {
-  const frames = [];
-  const clicks = [];
-  let cursor = { x: 640, y: 400 };
-  let cam = { cx: 640, cy: 400, z: 1.0 };
-
-  const writeShot = async (repeat) => {
-    const file = path.join(
-      framesDir,
-      `f${String(frames.length).padStart(5, "0")}.jpg`,
-    );
-    await page.screenshot({ path: file, type: "jpeg", quality: 92 });
-    frames.push({
-      cx: cam.cx,
-      cy: cam.cy,
-      z: cam.z,
-      mx: cursor.x,
-      my: cursor.y,
-      repeat,
-    });
-  };
-
-  const moveCursor = async (target, steps) => {
-    const start = { ...cursor };
-    for (let s = 1; s <= steps; s++) {
-      const t = s / steps;
-      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-      cursor = {
-        x: Math.round(start.x + (target.x - start.x) * ease),
-        y: Math.round(start.y + (target.y - start.y) * ease),
-      };
-      await writeShot(1);
-    }
-  };
-
-  const recordClick = (pt) => {
-    const totalOut = frames.reduce((acc, f) => acc + (f.repeat || 1), 0);
-    clicks.push({ i: totalOut, x: pt.x, y: pt.y });
-  };
-
-  return {
-    setCam: (cx, cy, z) => {
-      cam = { cx, cy, z };
-    },
-    still: (n) => writeShot(n),
-    moveCursor,
-    recordClick,
-    exportMeta: () => ({
-      dsf: 2,
-      fps: 30,
-      clip: { x: 0, y: 0, ...VIEWPORT },
-      frames,
-      clicks,
-    }),
-  };
-}
-
-async function captureDeterministicTour(page, demoDir) {
-  const framesDir = path.join(demoDir, "frames");
-  fs.mkdirSync(framesDir, { recursive: true });
-  const rec = createFrameRecorder(page, framesDir);
-
-  await switchTheme(page, "dark");
-  await navigateByHash(page, "dashboard");
-  rec.setCam(640, 400, 1.0);
-  await rec.still(36);
-
-  const beats = [
-    {
-      route: "config",
-      sel: 'a[href="#/config"]',
-      fb: { x: 110, y: 180 },
-      cam: [640, 340, 1.38],
-    },
-    {
-      route: "proxies",
-      sel: 'a[href="#/proxies"]',
-      fb: { x: 110, y: 230 },
-      cam: [680, 380, 1.42],
-    },
-    {
-      route: "services",
-      sel: 'a[href="#/services"]',
-      fb: { x: 110, y: 490 },
-      cam: [640, 360, 1.32],
-    },
-    {
-      route: "dashboard",
-      sel: 'a[href="#/dashboard"]',
-      fb: { x: 110, y: 130 },
-      cam: [640, 400, 1.0],
-    },
-  ];
-
-  for (const beat of beats) {
-    const pt = await locateNavCenter(page, beat.sel, beat.fb);
-    await rec.moveCursor(pt, 12);
-    rec.recordClick(pt);
-    await navigateByHash(page, beat.route);
-    rec.setCam(beat.cam[0], beat.cam[1], beat.cam[2]);
-    await rec.still(44);
-  }
-
-  await switchTheme(page, "light");
-  await sanitizePage(page);
-  await rec.still(36);
-  await switchTheme(page, "dark");
-  await sanitizePage(page);
-  rec.setCam(640, 400, 1.0);
-  await rec.still(24);
-
-  fs.writeFileSync(
-    path.join(demoDir, "meta.json"),
-    JSON.stringify(rec.exportMeta(), null, 2),
-  );
-}
-
-function buildMasterMp4(demoDir, tmpDir, plugins) {
-  const mp4Target = path.join(BUILD_DIR, "preview.mp4");
-  fs.mkdirSync(BUILD_DIR, { recursive: true });
-
-  if (
-    fs.existsSync(plugins.demoPython) &&
-    fs.existsSync(plugins.demoCompositor)
-  ) {
-    execFileSync(plugins.demoPython, [plugins.demoCompositor, demoDir], {
-      stdio: "inherit",
-    });
-    fs.copyFileSync(path.join(demoDir, "demo.mp4"), mp4Target);
-    return mp4Target;
-  }
-
-  // Fallback без плагина demo-video: склейка кадров через ffmpeg.
-  const concatList = path.join(tmpDir, "frames.txt");
-  const meta = JSON.parse(
-    fs.readFileSync(path.join(demoDir, "meta.json"), "utf8"),
-  );
-  const lines = meta.frames.map((f, idx) => {
-    const file = path.join(
-      demoDir,
-      "frames",
-      `f${String(idx).padStart(5, "0")}.jpg`,
-    );
-    const dur = ((f.repeat || 1) / meta.fps).toFixed(4);
-    return `file '${file}'\nduration ${dur}`;
-  });
-  fs.writeFileSync(concatList, `${lines.join("\n")}\n`);
-  execFileSync(
-    "ffmpeg",
-    [
-      "-y",
-      "-f",
-      "concat",
-      "-safe",
-      "0",
-      "-i",
-      concatList,
-      "-vf",
-      "scale=1280:-2:flags=lanczos",
-      "-c:v",
-      "libx264",
-      "-crf",
-      "22",
-      "-pix_fmt",
-      "yuv420p",
-      "-movflags",
-      "+faststart",
-      "-an",
-      mp4Target,
-    ],
-    { stdio: "ignore" },
-  );
-  return mp4Target;
-}
-
 async function runCaptureSession(browser, creds, tmpDir) {
   const plugins = resolvePluginPaths();
   const ctx = await browser.newContext({
@@ -845,7 +639,6 @@ async function runCaptureSession(browser, creds, tmpDir) {
     deviceScaleFactor: 2,
   });
   const page = await ctx.newPage();
-  const demoDir = path.join(tmpDir, "demo");
   const shots = {};
   let prevKernel = "";
 
@@ -854,7 +647,6 @@ async function runCaptureSession(browser, creds, tmpDir) {
     prevKernel = await ensureMihomoActive(page);
     shots.dark = await captureScreenshotsForTheme(page, tmpDir, "dark");
     shots.light = await captureScreenshotsForTheme(page, tmpDir, "light");
-    await captureDeterministicTour(page, demoDir);
   } finally {
     await restoreKernel(page, prevKernel);
     await logoutPanel(page);
@@ -862,10 +654,9 @@ async function runCaptureSession(browser, creds, tmpDir) {
   }
 
   renderOilShowcaseCards(shots, tmpDir, plugins.oilScript);
-  const masterMp4 = buildMasterMp4(demoDir, tmpDir, plugins);
-  encodeFromMasterMp4(masterMp4);
+  renderLosslessPreviewWebp(tmpDir, plugins.pillowPython);
   console.log(
-    "capture-preview: готовы скриншоты и витрины (.github/assets/screenshots/), preview.webp и build/preview.mp4",
+    "capture-preview: готовы скриншоты и витрины (.github/assets/screenshots/) и 60fps lossless preview.webp",
   );
 }
 
