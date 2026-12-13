@@ -163,7 +163,7 @@ func rtdmStart(t *testing.T, dir string) (*rtProc, string) {
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		t.Fatalf("профиль не YAML: %v", err)
 	}
-	for _, k := range []string{"redir-port", "tproxy-port", "routing-mark", "external-controller-unix", "external-controller"} {
+	for _, k := range []string{"redir-port", "tproxy-port", "routing-mark", "listeners", "external-controller-unix", "external-controller"} {
 		delete(doc, k)
 	}
 	ready, dnsPort := rtFreePort(t), rtFreePort(t)

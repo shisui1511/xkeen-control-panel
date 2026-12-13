@@ -132,10 +132,10 @@ func (e *rtSrc) rtDNSExpectOff(v map[string]any, kernel string, overrideBefore b
 // нет. kernel_busy: перехват включён → перезапуск ядра из API служб держит замок
 // жизненного цикла → «Выключить» во время перезапуска → запись без слушателя ждёт
 // замок → state off без сбоя, слушателя в файлах ядра нет. Одно ядро (D-01, D-02):
-// выключение и удаление слушателя на обоих ядрах проверяет TestRouterDNSEnableDisable.
+// выключение и удаление слушателя на обоих ядрах проверяет TestRouterDNSKernelStop.
 func TestRouterDNSDisableRetry(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "внесение сбоя: закрытый порт 53 обрывает выключение перехвата DNS, затем повтор")
-	tg := routertest.OneCore(t, "повтор выключения и ожидание замка при перезапуске: выключение и удаление слушателя покрывает TestRouterDNSEnableDisable", "TestRouterDNSEnableDisable")
+	tg := routertest.OneCore(t, "повтор выключения и ожидание замка при перезапуске: выключение и удаление слушателя покрывает TestRouterDNSKernelStop", "TestRouterDNSKernelStop")
 	kernel := tg.Core
 	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)
@@ -315,7 +315,7 @@ func TestRouterDNSApplyReleaseWindow(t *testing.T) {
 // и удаление слушателя на обоих ядрах проверяет TestRouterDNSWindowRollbackNow.
 func TestRouterDNSEnablePanelRestart(t *testing.T) {
 	routertest.Slow(t, "перезапуск панели init-скриптом посреди включения, откат при старте")
-	tg := routertest.OneCore(t, "откат прерванного включения при перезапуске панели: ядро влияет только на перезапуск и слушатель", "TestRouterDNSEnableDisable")
+	tg := routertest.OneCore(t, "откат прерванного включения при перезапуске панели: ядро влияет только на перезапуск и слушатель", "TestRouterDNSKernelStop")
 	kernel := tg.Core
 	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)

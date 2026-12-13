@@ -1382,6 +1382,7 @@ func (e *rtSrc) rtDNSExpectDefaults(kernel, run string) {
 // группам, слушатель в файлах ядра → выключение: :53 у прошивки, слушателя нет,
 // desired=false. Метка ядра: перехват ведёт активное ядро.
 func TestRouterDNSEnableDisable(t *testing.T) {
+	routertest.Quarantine(t, "dns-enable-disable-probe-external-refused")
 	routertest.Slow(t, "включение и выключение перехвата DNS с перезапуском ядра на каждом шаге")
 	tg := routertest.CoreSpecific(t)
 	kernel := tg.Core
@@ -1824,7 +1825,7 @@ func (e *rtSrc) rtDNSDeadGroup(t *testing.T) {
 // вызывается на процессах активного ядра.
 func TestRouterDNSTxnRollback(t *testing.T) {
 	routertest.Tier(t, routertest.Full, "внесение сбоя: гашение процессов и мёртвый узел обрывают включение перехвата DNS")
-	tg := routertest.OneCore(t, "откат сбойной транзакции DNS и инъекция отказа — общий автомат; оба ядра покрывает TestRouterDNSEnableDisable", "TestRouterDNSEnableDisable")
+	tg := routertest.OneCore(t, "откат сбойной транзакции DNS и инъекция отказа — общий автомат; оба ядра покрывает TestRouterDNSKernelStop", "TestRouterDNSKernelStop")
 	kernel := tg.Core
 	e := rtNewSrcIn(t, "dns")
 	rtDNSPrepare(t, e, kernel)

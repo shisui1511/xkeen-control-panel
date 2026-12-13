@@ -84,6 +84,7 @@
     'proxy-server-nameserver': stringsOf(formObject(), 'proxy-server-nameserver'),
     'fake-ip-filter': stringsOf(formObject(), 'fake-ip-filter')
   });
+  let advanced = $derived(section.advanced);
   let issues = $state<KeyIssue[]>([]);
   // Неверный ввод текстового поля: текст остаётся в поле, в черновик не уходит
   let bad = $state<Record<string, string>>({});
@@ -156,12 +157,12 @@
 
   function setField(path: string, value: unknown): void {
     local = setPath(local, path, value);
-    void save(build(local, lists), section.advanced);
+    void save(build(local, lists), advanced);
   }
 
   function setRows(path: ListPath, rows: string[], commit: boolean): void {
     lists = { ...lists, [path]: rows };
-    if (commit) void save(build(local, lists), section.advanced);
+    if (commit) void save(build(local, lists), advanced);
   }
 
   async function addRow(path: ListPath): Promise<void> {
@@ -241,6 +242,7 @@
   }
 
   async function saveAdvanced(text: string): Promise<void> {
+    advanced = text;
     await save(build(local, lists), text);
   }
 </script>

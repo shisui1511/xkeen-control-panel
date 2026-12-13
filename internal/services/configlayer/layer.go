@@ -328,12 +328,25 @@ func (l *Layer) Start() {
 		// проверка ядром и перезапуск не задерживают старт HTTP-сервера.
 		l.spawn(func() {
 			l.legacyStartup()
-			if loaded {
+			if loaded && hasStartupState(l.store.Snapshot(), l.devMode()) {
 				l.runStartup(req)
 			}
 			l.loop()
 		})
 	})
+}
+
+// hasStartupState сообщает, есть ли в загруженном состоянии применённые данные
+// или владение, для которых на старте нужна сборка файлов (CUT-01). На пустом
+// состоянии до первого «Применить» фоновый запуск конвейера не нужен.
+func hasStartupState(st State, devMode bool) bool {
+	return devMode ||
+		len(st.Applied) > 0 ||
+		len(st.Manifest) > 0 ||
+		len(st.Live) > 0 ||
+		st.Routing.Xray != nil ||
+		st.Routing.Mihomo != nil ||
+		!st.Cores.isEmpty()
 }
 
 // legacyStartup — восстановление прерванной очистки и однократное решение

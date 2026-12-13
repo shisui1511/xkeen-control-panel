@@ -327,8 +327,12 @@ func TestRouterConfigApplyRestartsRunningKernel(t *testing.T) {
 			return
 		}
 		root.rtRstIdle()
-		if id := root.rtRstMyEntry(); id != "" {
+		deleted := false
+		for id := root.rtRstMyEntry(); id != ""; id = root.rtRstMyEntry() {
 			root.rtRstDeleteMyNode(id)
+			deleted = true
+		}
+		if deleted {
 			before := root.rtRstStartApply()
 			root.rtRstWaitApply(before)
 			root.rtRstIdle()
@@ -340,8 +344,12 @@ func TestRouterConfigApplyRestartsRunningKernel(t *testing.T) {
 		e.rtRstIdle()
 		e.resetDraft()
 		// Узел прошлых прогонов не должен превращать «Применить» в «нечего применять».
-		if id := e.rtRstMyEntry(); id != "" {
+		deleted := false
+		for id := e.rtRstMyEntry(); id != ""; id = e.rtRstMyEntry() {
 			e.rtRstDeleteMyNode(id)
+			deleted = true
+		}
+		if deleted {
 			before := e.rtRstStartApply()
 			e.rtRstWaitApply(before)
 			e.rtRstIdle()

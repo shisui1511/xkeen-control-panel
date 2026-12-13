@@ -389,9 +389,9 @@ test(
     }
   },
   async ({ page }) => {
-    const guard = attachConsoleGuard(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await openConfig(page, '#/config/files');
+    const guard = attachConsoleGuard(page);
     await page.reload({ timeout: T.page, waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('config-page')).toBeVisible({ timeout: T.page });
     await expect(page.getByTestId('config-tab-files')).toHaveAttribute('aria-selected', 'true');
@@ -400,6 +400,81 @@ test(
     await guard.assertClean();
   }
 );
+
+/** Сбой обновления окна предпросмотра (G149-01, D-08) и его снятие повтором. */
+async function verifyPreviewFaultWindow(
+  page: Page,
+  confirmBtn: ReturnType<Page['getByTestId']>
+): Promise<void> {
+  const orphan = `xcp-e2e-preview-${randomInt(100_000_000, 1_000_000_000)}.json`;
+  await expectOrphanFree(page, orphan);
+  const fault = openFaultWindow(page);
+  let primary: unknown;
+  let cleanupError: unknown;
+  try {
+    await createSelfLink(orphan);
+    // Вторая правка черновика настоящим API: событие draft перечитывает открытое окно
+    const failedPreview = page
+      .waitForResponse((r) => isPreviewGet(r.request()) && r.status() === 500, {
+        timeout: T.action
+      })
+      .catch(() => null);
+    await addDraftNode(page);
+    const res500 = await failedPreview;
+    if (res500 === null) {
+      throw new Error(
+        'G149-01 подготовка: окно не получило HTTP 500 предпросмотра — сбой не внесён'
+      );
+    }
+    expect(
+      isOrphanEloop(await res500.json().catch(() => null), orphan),
+      'G149-01 подготовка: HTTP 500 internal от ELOOP сироты теста'
+    ).toBe(true);
+    await expect(page.getByTestId('apply-preview-error')).toBeVisible({ timeout: T.action });
+    await expect(confirmBtn, 'G149-01 preview failure blocks confirmation').toBeDisabled();
+    expect(fault.applyPosts, 'G149-01: применение не отправлялось').toBe(0);
+
+    // Сирота убрана до штатного повтора: успешное чтение новой ревизии снимает блокировку
+    await removeSelfLink(orphan);
+    const rev = Number(
+      (await api(page, 'GET', '/api/configlayer/sources')).data?.draft_revision ?? 0
+    );
+    const okPreview = page
+      .waitForResponse((r) => isPreviewGet(r.request()) && r.status() === 200, {
+        timeout: T.action
+      })
+      .catch(() => null);
+    await page.getByTestId('apply-preview-retry').click();
+    const res200 = await okPreview;
+    if (res200 === null) throw new Error('G149-01: повтор не получил HTTP 200 предпросмотра');
+    const okBody = (await res200.json().catch(() => null)) as {
+      data?: { draft_revision?: unknown };
+    } | null;
+    expect(Number(okBody?.data?.draft_revision), 'повтор читает новую ревизию').toBe(rev);
+    await expect(page.getByTestId('apply-preview-error')).toHaveCount(0);
+    await expect(confirmBtn, 'G149-01: успешный повтор снимает блокировку').toBeEnabled();
+  } catch (err) {
+    primary = err;
+  } finally {
+    if (ownedOrphan !== null) {
+      try {
+        await removeSelfLink(ownedOrphan);
+      } catch (err) {
+        cleanupError = err;
+      }
+    }
+    fault.detach();
+  }
+  const problems = await faultProblems(fault, orphan);
+  if (primary !== undefined) {
+    if (problems.length > 0 && primary instanceof Error) {
+      primary.message += `\n\nнарушения окна сбоя:\n- ${problems.join('\n- ')}`;
+    }
+    throw primary;
+  }
+  if (cleanupError !== undefined) throw cleanupError;
+  expect(problems, 'G149-01: в окне сбоя нет посторонних ошибок').toEqual([]);
+}
 
 test(
   'config-tabs: полоса черновика общая, смена вкладки её не пересоздаёт, бейдж меню считает',
@@ -477,74 +552,7 @@ test(
     // подтвердить его нельзя, пока повтор не прочитает предпросмотр заново. Чистый начальный
     // участок проверен и отключён; на окно сбоя — свой строгий сборщик.
     await guard.assertClean();
-    const orphan = `xcp-e2e-preview-${randomInt(100_000_000, 1_000_000_000)}.json`;
-    await expectOrphanFree(page, orphan);
-    const fault = openFaultWindow(page);
-    let primary: unknown;
-    let cleanupError: unknown;
-    try {
-      await createSelfLink(orphan);
-      // Вторая правка черновика настоящим API: событие draft перечитывает открытое окно
-      const failedPreview = page
-        .waitForResponse((r) => isPreviewGet(r.request()) && r.status() === 500, {
-          timeout: T.action
-        })
-        .catch(() => null);
-      await addDraftNode(page);
-      const res500 = await failedPreview;
-      if (res500 === null) {
-        throw new Error(
-          'G149-01 подготовка: окно не получило HTTP 500 предпросмотра — сбой не внесён'
-        );
-      }
-      expect(
-        isOrphanEloop(await res500.json().catch(() => null), orphan),
-        'G149-01 подготовка: HTTP 500 internal от ELOOP сироты теста'
-      ).toBe(true);
-      await expect(page.getByTestId('apply-preview-error')).toBeVisible({ timeout: T.action });
-      await expect(confirmBtn, 'G149-01 preview failure blocks confirmation').toBeDisabled();
-      expect(fault.applyPosts, 'G149-01: применение не отправлялось').toBe(0);
-
-      // Сирота убрана до штатного повтора: успешное чтение новой ревизии снимает блокировку
-      await removeSelfLink(orphan);
-      const rev = Number(
-        (await api(page, 'GET', '/api/configlayer/sources')).data?.draft_revision ?? 0
-      );
-      const okPreview = page
-        .waitForResponse((r) => isPreviewGet(r.request()) && r.status() === 200, {
-          timeout: T.action
-        })
-        .catch(() => null);
-      await page.getByTestId('apply-preview-retry').click();
-      const res200 = await okPreview;
-      if (res200 === null) throw new Error('G149-01: повтор не получил HTTP 200 предпросмотра');
-      const okBody = (await res200.json().catch(() => null)) as {
-        data?: { draft_revision?: unknown };
-      } | null;
-      expect(Number(okBody?.data?.draft_revision), 'повтор читает новую ревизию').toBe(rev);
-      await expect(page.getByTestId('apply-preview-error')).toHaveCount(0);
-      await expect(confirmBtn, 'G149-01: успешный повтор снимает блокировку').toBeEnabled();
-    } catch (err) {
-      primary = err;
-    } finally {
-      if (ownedOrphan !== null) {
-        try {
-          await removeSelfLink(ownedOrphan);
-        } catch (err) {
-          cleanupError = err;
-        }
-      }
-      fault.detach();
-    }
-    const problems = await faultProblems(fault, orphan);
-    if (primary !== undefined) {
-      if (problems.length > 0 && primary instanceof Error) {
-        primary.message += `\n\nнарушения окна сбоя:\n- ${problems.join('\n- ')}`;
-      }
-      throw primary;
-    }
-    if (cleanupError !== undefined) throw cleanupError;
-    expect(problems, 'G149-01: в окне сбоя нет посторонних ошибок').toEqual([]);
+    await verifyPreviewFaultWindow(page, confirmBtn);
 
     // Остаток сценария — под новым сборщиком консоли
     const rest = attachConsoleGuard(page);

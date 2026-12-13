@@ -619,6 +619,53 @@ test(
   }
 );
 
+type SpeedSnap = Awaited<ReturnType<typeof snapshot>>;
+
+async function verifySpeedTabQuotaAndAdapters(page: Page, snap: SpeedSnap): Promise<void> {
+  const direct = (snap.results ?? []).find((row) => row.ref === 'direct');
+  const quotaUnknown = say('speed.direct.quota_unknown');
+  if (direct?.quota_accounting === 'excluded') {
+    await expect(page.getByTestId('speed-rank-direct')).not.toContainText(quotaUnknown);
+  } else {
+    await expect(page.getByTestId('speed-rank-direct')).toContainText(quotaUnknown);
+  }
+  if (direct?.bypass === 'verified' && direct.quota_accounting !== 'excluded') {
+    await expect(page.getByTestId('speed-rank-direct')).toContainText(quotaUnknown);
+  }
+  const adapters = Object.values(snap.adapters ?? {});
+  if (await expectUnverifiedBanner(page, snap)) {
+    await expect(page.getByTestId('speed-nodes-unverified')).toBeVisible();
+  } else {
+    await expect(page.getByTestId('speed-nodes-unverified')).toHaveCount(0);
+  }
+  await expect(page.getByTestId('speed-direct')).toBeVisible();
+  if (adapters.length === 0 || adapters.some((adapter) => adapter.state !== 'verified')) {
+    test.info().annotations.push({
+      type: 'limitation',
+      description:
+        'положительный узловой замер не доказан: имя speed-active-core остаётся отдельному плану'
+    });
+  }
+}
+
+async function verifySpeedTabEstimates(page: Page, snap: SpeedSnap): Promise<void> {
+  if (snap.heavy?.kind === 'ping') {
+    await expect(page.getByTestId('speed-status')).toContainText(say('speed.busy_ping'));
+  } else {
+    await expect(page.getByTestId('speed-start-error')).toHaveCount(0);
+  }
+  const scopeEstimate = page.getByTestId('speed-scope-estimate');
+  if ((await scopeEstimate.count()) > 0) await expect(scopeEstimate.first()).not.toHaveText('');
+  if (snap.settings.direct_url) {
+    await expect(page.getByTestId('speed-direct-estimate')).toBeVisible();
+  } else {
+    test.info().annotations.push({
+      type: 'limitation',
+      description: 'ожидаемый объём прямого замера скрыт: адрес файла на стенде пуст'
+    });
+  }
+}
+
 test(
   'speed-limits-note: честный расход на вкладке и в лимитах',
   {
@@ -637,45 +684,8 @@ test(
     await expect(page.getByTestId('proxies-tab-speedtest')).toBeVisible();
     await expect(page.getByTestId('speed-direct')).toBeVisible();
     await expect(page.getByTestId('speed-limits-note')).toContainText(say('speed.limits_note'));
-    const direct = (snap.results ?? []).find((row) => row.ref === 'direct');
-    const quotaUnknown = say('speed.direct.quota_unknown');
-    if (direct?.quota_accounting === 'excluded') {
-      await expect(page.getByTestId('speed-rank-direct')).not.toContainText(quotaUnknown);
-    } else {
-      await expect(page.getByTestId('speed-rank-direct')).toContainText(quotaUnknown);
-    }
-    if (direct?.bypass === 'verified' && direct.quota_accounting !== 'excluded') {
-      await expect(page.getByTestId('speed-rank-direct')).toContainText(quotaUnknown);
-    }
-    const adapters = Object.values(snap.adapters ?? {});
-    if (await expectUnverifiedBanner(page, snap)) {
-      await expect(page.getByTestId('speed-nodes-unverified')).toBeVisible();
-    } else {
-      await expect(page.getByTestId('speed-nodes-unverified')).toHaveCount(0);
-    }
-    await expect(page.getByTestId('speed-direct')).toBeVisible();
-    if (adapters.length === 0 || adapters.some((adapter) => adapter.state !== 'verified')) {
-      test.info().annotations.push({
-        type: 'limitation',
-        description:
-          'положительный узловой замер не доказан: имя speed-active-core остаётся отдельному плану'
-      });
-    }
-    if (snap.heavy?.kind === 'ping') {
-      await expect(page.getByTestId('speed-status')).toContainText(say('speed.busy_ping'));
-    } else {
-      await expect(page.getByTestId('speed-start-error')).toHaveCount(0);
-    }
-    const scopeEstimate = page.getByTestId('speed-scope-estimate');
-    if ((await scopeEstimate.count()) > 0) await expect(scopeEstimate.first()).not.toHaveText('');
-    if (snap.settings.direct_url) {
-      await expect(page.getByTestId('speed-direct-estimate')).toBeVisible();
-    } else {
-      test.info().annotations.push({
-        type: 'limitation',
-        description: 'ожидаемый объём прямого замера скрыт: адрес файла на стенде пуст'
-      });
-    }
+    await verifySpeedTabQuotaAndAdapters(page, snap);
+    await verifySpeedTabEstimates(page, snap);
     const view = await api(page, 'GET', '/api/configlayer/proxies');
     expect(view.status, 'вид прокси').toBe(200);
     const state = String(view.data?.state ?? '');
@@ -867,6 +877,394 @@ async function selectMemberSafe(page: Page, groupId: string, member: string) {
     .toBe('ok');
 }
 
+async function launchSpeedOnce(
+  page: Page,
+  trigger: () => Promise<void>,
+  profileClass?: string
+): Promise<string> {
+  const startResp = page.waitForResponse(
+    (res) => res.url().endsWith(SPEED + '/start') && res.request().method() === 'POST',
+    { timeout: T.page }
+  );
+  await trigger();
+  if (profileClass) await confirmIfWeak(page, profileClass);
+  const started = await startResp;
+  expect([200, 202]).toContain(started.status());
+  const body = (await started.json()) as { data?: { batch_id?: string } };
+  const startedId = String(body.data?.batch_id ?? '');
+  expect(startedId, 'batch_id запущенного замера').not.toBe('');
+  let finalState = '';
+  await expect
+    .poll(
+      async () => {
+        const s = await snapshot(page);
+        const st = s.batch?.id === startedId ? (s.batch?.state ?? '') : '';
+        if (st === 'completed' || st === 'failed') finalState = st;
+        return finalState;
+      },
+      { timeout: T.save * 2, intervals: [500] }
+    )
+    .not.toBe('');
+  return finalState;
+}
+
+async function launchSpeedBatch(page: Page, trigger: () => Promise<void>, profileClass?: string) {
+  let state = await launchSpeedOnce(page, trigger, profileClass);
+  // Единичный сетевой таймаут внешнего узла на стенде: один повтор перед падением.
+  if (profileClass && state === 'failed')
+    state = await launchSpeedOnce(page, trigger, profileClass);
+  expect(state, 'итоговое состояние батча замера').toBe('completed');
+  await expect(page.getByTestId('speed-status')).toHaveAttribute('data-state', 'completed', {
+    timeout: T.page
+  });
+  return snapshot(page);
+}
+
+function pickManualGroup(groups: SpeedGroup[], initial: SpeedSnap): SpeedGroup {
+  const availNodes = (initial.catalog?.nodes ?? []).filter(
+    (node) => node.availability?.available === true
+  );
+  const withTwo = (group: SpeedGroup) =>
+    group.mode === 'manual' &&
+    group.members.filter((member) => member.kind === 'node' && member.ref).length >= 2;
+  const manual =
+    groups.find(
+      (group) => withTwo(group) && availNodes.some((node) => (node.groups ?? []).includes(group.id))
+    ) ?? groups.find(withTwo);
+  if (!manual) throw new Error('На стенде нет ручной группы с двумя узлами.');
+  return manual;
+}
+
+async function verifyDirectMeasure(page: Page, directUrl: string) {
+  expect((await api(page, 'PUT', SPEED + '/settings', { direct_url: directUrl })).status).toBe(200);
+  await openSpeed(page);
+  const afterDirect = await launchSpeedBatch(page, () => startDirect(page));
+  const directRow = page.getByTestId('speed-rank-direct');
+  await expect(directRow).toBeVisible();
+  await expect(directRow).not.toHaveAttribute('data-rank');
+  await expect(directRow).toContainText(say('speed.direct.maybe_proxied'));
+  await expect(directRow).toContainText(say('speed.direct.quota_unknown'));
+  await expect(page.getByTestId('speed-direct-cpu')).not.toHaveText('');
+  const directRes = (afterDirect.results ?? []).find((row) => row.ref === 'direct');
+  expect(directRes?.status).toBe('ok');
+  expect(directRes?.bytes ?? 0).toBeGreaterThan(0);
+  expect(directRes?.bypass).toBe('unverified');
+  expect(directRes?.quota_accounting).toBe('unverified');
+  return directRow;
+}
+
+async function verifyUnverifiedAdapterBranch(
+  page: Page,
+  manualId: string,
+  core: string,
+  reason: string | undefined,
+  directRow: ReturnType<Page['getByTestId']>
+): Promise<void> {
+  await page.getByTestId('speed-source').selectOption(manualId);
+  await expect(page.getByTestId('speed-nodes-unverified')).toBeVisible();
+  await expect(page.getByTestId('speed-none-eligible')).toBeVisible();
+  await expect(page.getByTestId('speed-scope-run')).toHaveCount(0);
+  const rows = page.locator('[data-testid="speed-row"]');
+  const rowCount = await rows.count();
+  expect(rowCount).toBeGreaterThan(0);
+  for (let i = 0; i < rowCount; i += 1) {
+    await expect(rows.nth(i)).toHaveAttribute('data-unavailable', 'true');
+    await expect(rows.nth(i).locator('.speed-reason')).not.toHaveText('');
+  }
+  const resultsBeforeDenied = (await snapshot(page)).results?.length ?? 0;
+  const startRespPromise = page.waitForResponse(
+    (res) => res.url().endsWith(SPEED + '/start') && res.request().method() === 'POST',
+    { timeout: T.page }
+  );
+  await rows.first().locator('[data-speed-measure]').click();
+  expect((await startRespPromise).status()).toBe(409);
+  await expect(page.getByTestId('speed-start-error')).toBeVisible({ timeout: T.page });
+  const afterDenied = await snapshot(page);
+  expect(afterDenied.results?.length ?? 0).toBe(resultsBeforeDenied);
+  expect(afterDenied.batch?.scope).not.toBe('node');
+  await expect(page.locator('[data-rank]')).toHaveCount(0);
+  await expect(directRow).toBeVisible();
+
+  const qStart = await api(page, 'POST', SPEED + '/start', {
+    scope: 'group',
+    group: manualId,
+    confirmed: true
+  });
+  expect([200, 202]).toContain(qStart.status);
+  await expect
+    .poll(async () => (await snapshot(page)).batch?.state ?? '', { timeout: T.save })
+    .not.toBe('running');
+  const qSnap = await snapshot(page);
+  expect(qSnap.batch?.scope).toBe('group');
+  const qRows = qSnap.batch?.rows ?? [];
+  const qDirect = qRows.find((row) => row.ref === 'direct');
+  const qNodes = qRows.filter((row) => row.ref && row.ref !== 'direct');
+  expect(qDirect?.status).toBe('ok');
+  expect(qDirect?.quota_accounting).toBe('unverified');
+  expect(qNodes.length).toBeGreaterThan(0);
+  expect(
+    qNodes.every(
+      (row) =>
+        row.status === 'skipped' &&
+        row.reason === reason &&
+        (row.bytes ?? 0) === 0 &&
+        row.quota_accounting !== 'excluded'
+    )
+  ).toBe(true);
+  await expect(page.getByTestId('speed-skipped')).toBeVisible({ timeout: T.page });
+  test.info().annotations.push({
+    type: 'limitation',
+    description: `adapter-unavailable (${core}/${reason ?? 'unknown'}): положительный узловой замер не поддержан и не зачтён`
+  });
+}
+
+async function prepareActiveCoreNode(
+  page: Page,
+  manual: SpeedGroup
+): Promise<{ activeRef: string; readySnap: SpeedSnap; changedSelection: boolean }> {
+  let readySnap = await snapshot(page);
+  let changedSelection = false;
+  const isStubNode = (ref?: string) => {
+    if (!ref) return false;
+    const cat = (readySnap.catalog?.nodes ?? []).find((n) => n.ref === ref);
+    return (cat?.display ?? '').startsWith(PREFIX);
+  };
+  let activeNode = (readySnap.catalog?.nodes ?? []).find(
+    (node) =>
+      node.availability?.available === true &&
+      (node.groups ?? []).includes(manual.id) &&
+      !(node.display ?? '').startsWith(PREFIX)
+  );
+  if (!activeNode) {
+    const manualNodes = manual.members.filter((member) => member.kind === 'node' && member.ref);
+    const realNodes = manualNodes.filter((member) => !isStubNode(member.ref));
+    const pool = realNodes.length > 0 ? realNodes : manualNodes;
+    const target = pool.find((member) => member.member === manual.current) ?? pool[0];
+    if (!target?.ref) throw new Error('В ручной группе нет узла для подготовки active-core.');
+    if (manual.current !== target.member) {
+      await selectMemberSafe(page, manual.id, target.member);
+      changedSelection = true;
+    }
+    await waitApplyIdle(page, 'перед штатной подготовкой active-core пути');
+    await applyAndWait(page);
+    await expect
+      .poll(
+        async () => {
+          readySnap = await snapshot(page);
+          return (readySnap.catalog?.nodes ?? []).some(
+            (node) =>
+              node.ref === target.ref &&
+              node.availability?.available === true &&
+              (node.groups ?? []).includes(manual.id)
+          );
+        },
+        { timeout: T.save * 2, intervals: [1000] }
+      )
+      .toBe(true);
+    activeNode = (readySnap.catalog?.nodes ?? []).find((node) => node.ref === target.ref);
+  }
+  if (!activeNode?.ref) throw new Error('Подтверждённый узел active-core не найден в каталоге.');
+  return { activeRef: activeNode.ref, readySnap, changedSelection };
+}
+
+async function verifyInactiveNodeDenied(
+  page: Page,
+  readySnap: SpeedSnap,
+  manualId: string,
+  activeRef: string
+): Promise<void> {
+  const inactiveNode = (readySnap.catalog?.nodes ?? []).find(
+    (node) =>
+      node.ref &&
+      node.ref !== activeRef &&
+      (node.groups ?? []).includes(manualId) &&
+      node.availability?.available !== true
+  );
+  if (!inactiveNode?.ref) return;
+  const inactiveRow = page.locator(`[data-speed-row="${inactiveNode.ref}"]`);
+  await expect(inactiveRow).toHaveAttribute('data-unavailable', 'true');
+  await expect(inactiveRow.locator('.speed-reason')).not.toHaveText('');
+  const deniedPromise = page.waitForResponse(
+    (res) => res.url().endsWith(SPEED + '/start') && res.request().method() === 'POST',
+    { timeout: T.page }
+  );
+  await inactiveRow.locator('[data-speed-measure]').click();
+  expect((await deniedPromise).status()).toBe(409);
+  await expect(page.getByTestId('speed-start-error')).toBeVisible({ timeout: T.page });
+  const afterInactive = await snapshot(page);
+  expect(afterInactive.batch?.scope).not.toBe('node');
+}
+
+async function verifyActiveCoreNodeAndQueue(
+  page: Page,
+  core: string,
+  activeRef: string,
+  profileClass: string,
+  activeRow: ReturnType<Page['locator']>,
+  directRow: ReturnType<Page['getByTestId']>
+): Promise<void> {
+  const measuredSnap = await launchSpeedBatch(
+    page,
+    () => activeRow.locator('[data-speed-measure]').click(),
+    profileClass
+  );
+  expect(measuredSnap.batch?.scope).toBe('node');
+  expect(measuredSnap.batch?.actual_bytes ?? 0).toBeGreaterThan(0);
+  const measuredNode = (measuredSnap.results ?? []).find((row) => row.ref === activeRef);
+  expect(measuredNode?.status).toBe('ok');
+  expect(measuredNode?.kernel).toBe(core);
+  expect((measuredNode?.kernel_version ?? '').trim()).not.toBe('');
+  expect(measuredNode?.bytes ?? 0).toBeGreaterThan(0);
+  expect(measuredNode?.mbps ?? 0).toBeGreaterThan(0);
+  expect(measuredNode?.latency_ms ?? 0).toBeGreaterThan(0);
+  expect(measuredNode?.cpu_peak_pct).not.toBeNull();
+  expect(measuredNode?.quota_accounting).toBe('excluded');
+  await expect(activeRow).toHaveAttribute('data-rank', '1');
+  await expect(activeRow).toHaveAttribute('data-kernel', core);
+  await expect(activeRow.locator('.speed-version')).not.toHaveText('');
+  await expect(activeRow.locator('.speed-mbps')).not.toHaveText('—');
+  await expect(activeRow.locator('.speed-ms')).not.toHaveText('—');
+  await expect(activeRow.locator('.speed-cpu')).not.toHaveText('—');
+  await expect(directRow).not.toHaveAttribute('data-rank');
+
+  await expect(page.getByTestId('speed-scope-run')).toBeVisible();
+  const groupSnap = await launchSpeedBatch(
+    page,
+    () => page.getByTestId('speed-scope-run').click(),
+    profileClass
+  );
+  expect(groupSnap.batch?.scope).toBe('group');
+  const gRows = groupSnap.batch?.rows ?? [];
+  expect(gRows.find((row) => row.ref === 'direct')?.status).toBe('ok');
+  const gActive = gRows.find((row) => row.ref === activeRef);
+  expect(gActive?.status).toBe('ok');
+  expect(gActive?.quota_accounting).toBe('excluded');
+  const gOthers = gRows.filter((row) => row.ref && row.ref !== 'direct' && row.ref !== activeRef);
+  expect(gOthers.length).toBeGreaterThan(0);
+  expect(
+    gOthers.every(
+      (row) =>
+        row.status === 'skipped' &&
+        (row.bytes ?? 0) === 0 &&
+        (row.reason ?? '') !== '' &&
+        row.quota_accounting !== 'excluded'
+    )
+  ).toBe(true);
+  await expect(page.getByTestId('speed-skipped')).toBeVisible({ timeout: T.page });
+}
+
+async function verifyCancelAndReopen(
+  page: Page,
+  manualId: string,
+  cancelUrl: string,
+  downloadUrl: string,
+  profileClass: string,
+  activeRow: ReturnType<Page['locator']>
+): Promise<void> {
+  expect((await api(page, 'PUT', SPEED + '/settings', { node_url: cancelUrl })).status).toBe(200);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('speed-direct')).toBeVisible({ timeout: T.page });
+  await page.getByTestId('speed-source').selectOption(manualId);
+  const cancelStartResp = page.waitForResponse(
+    (res) => res.url().endsWith(SPEED + '/start') && res.request().method() === 'POST',
+    { timeout: T.page }
+  );
+  await activeRow.locator('[data-speed-measure]').click();
+  await confirmIfWeak(page, profileClass);
+  const cancelStarted = await cancelStartResp;
+  expect([200, 202]).toContain(cancelStarted.status());
+  const cancelId = String(
+    ((await cancelStarted.json()) as { data?: { batch_id?: string } }).data?.batch_id ?? ''
+  );
+  expect(cancelId, 'batch_id отменяемого замера').not.toBe('');
+  const cancelBtn = page.getByTestId('speed-cancel');
+  if (await cancelBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
+    await cancelBtn.click();
+  }
+  await expect
+    .poll(
+      async () => {
+        const s = await snapshot(page);
+        return s.batch?.id === cancelId ? (s.batch?.state ?? '') : 'running';
+      },
+      { timeout: T.save * 2, intervals: [500] }
+    )
+    .not.toBe('running');
+  const afterCancelState = (await snapshot(page)).batch?.state ?? '';
+  expect(['cancelled', 'completed']).toContain(afterCancelState);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('speed-status')).toHaveAttribute('data-state', afterCancelState, {
+    timeout: T.page
+  });
+  await expect(page.getByTestId('speed-direct-result')).toBeVisible();
+
+  expect((await api(page, 'PUT', SPEED + '/settings', { node_url: downloadUrl })).status).toBe(200);
+  await page.getByTestId('speed-source').selectOption(manualId);
+  await launchSpeedBatch(
+    page,
+    () => activeRow.locator('[data-speed-measure]').click(),
+    profileClass
+  );
+  await expect(activeRow).toHaveAttribute('data-rank', '1');
+}
+
+async function verifyManualActivateStale(
+  page: Page,
+  manualId: string,
+  activeRef: string,
+  activeRow: ReturnType<Page['locator']>
+): Promise<boolean> {
+  const liveManual = (await proxyGroups(page)).find((group) => group.id === manualId);
+  const otherMember = liveManual?.members.find(
+    (member) => member.kind === 'node' && member.ref && member.ref !== activeRef
+  );
+  if (!liveManual || !otherMember?.ref) return false;
+  const beforePid = await servicePid(page);
+  const beforeBatchId = (await snapshot(page)).batch?.id ?? '';
+  const activateBtn = page.locator(`[data-speed-activate][data-node="${otherMember.ref}"]`);
+  await expect(activateBtn).toBeVisible({ timeout: T.page });
+  const holdKind = liveManual.hold?.kind ?? '';
+  const held = holdKind === 'quota';
+  const scheduled = holdKind === 'schedule' || holdKind === 'override';
+  if (held) await expect(activateBtn).toHaveAttribute('aria-disabled', 'true');
+  const selectWait = scheduled
+    ? page
+        .waitForResponse(
+          (res) =>
+            res.url().includes('/api/configlayer/routing/select') &&
+            res.request().method() === 'POST',
+          { timeout: T.save }
+        )
+        .catch(() => null)
+    : null;
+  await activateBtn.click();
+  let moved = false;
+  if (scheduled) {
+    const posted = await selectWait;
+    if (posted) expect([200, 409]).toContain(posted.status());
+    const nextCurrent =
+      (await proxyGroups(page)).find((group) => group.id === manualId)?.current ?? '';
+    moved = nextCurrent === otherMember.member;
+  } else if (!held) {
+    await expect
+      .poll(async () => (await proxyGroups(page)).find((group) => group.id === manualId)?.current, {
+        timeout: T.save
+      })
+      .toBe(otherMember.member);
+    moved = true;
+  }
+  expect(await servicePid(page), 'PID ядра после ручного выбора').toBe(beforePid);
+  const afterSelect = await snapshot(page);
+  expect(afterSelect.batch?.id ?? '', 'ручной выбор не запускает второй замер').toBe(beforeBatchId);
+  expect(afterSelect.batch?.state).not.toBe('running');
+  if (moved) {
+    const staleNode = (afterSelect.results ?? []).find((row) => row.ref === activeRef);
+    expect(staleNode?.stale).toBe(true);
+    await expect(activeRow).toContainText(say('speed.stale'));
+  }
+  return moved;
+}
+
 test(
   'speed-active-core: продуктовый путь узла, отказ адаптера, очередь и выбор',
   { tag: CORE_TAG },
@@ -879,23 +1277,7 @@ test(
     const initial = await snapshot(page);
     const previousDirect = initial.settings.direct_url;
     const previousNode = initial.settings.node_url ?? '';
-    const groups = await proxyGroups(page);
-    const availNodes = (initial.catalog?.nodes ?? []).filter(
-      (node) => node.availability?.available === true
-    );
-    const manual =
-      groups.find(
-        (group) =>
-          group.mode === 'manual' &&
-          group.members.filter((member) => member.kind === 'node' && member.ref).length >= 2 &&
-          availNodes.some((node) => (node.groups ?? []).includes(group.id))
-      ) ??
-      groups.find(
-        (group) =>
-          group.mode === 'manual' &&
-          group.members.filter((member) => member.kind === 'node' && member.ref).length >= 2
-      );
-    if (!manual) throw new Error('На стенде нет ручной группы с двумя узлами.');
+    const manual = pickManualGroup(await proxyGroups(page), initial);
     const origCurrent = manual.current;
     let changedSelection = false;
 
@@ -905,357 +1287,44 @@ test(
       expect(adapter?.state, 'mihomo должен быть unavailable').toBe('unavailable');
       expect(adapter?.reason, 'причина закрытия mihomo').toBe('adapter_unverified');
     }
-    const approved = adapter?.state === 'approved';
 
     try {
-      const launchAndComplete = async (trigger: () => Promise<void>, profileClass?: string) => {
-        const startResp = page.waitForResponse(
-          (res) => res.url().endsWith(SPEED + '/start') && res.request().method() === 'POST',
-          { timeout: T.page }
-        );
-        await trigger();
-        if (profileClass) await confirmIfWeak(page, profileClass);
-        const started = await startResp;
-        expect([200, 202]).toContain(started.status());
-        const body = (await started.json()) as { data?: { batch_id?: string } };
-        const startedId = String(body.data?.batch_id ?? '');
-        expect(startedId, 'batch_id запущенного замера').not.toBe('');
-        await expect
-          .poll(
-            async () => {
-              const s = await snapshot(page);
-              return s.batch?.id === startedId ? (s.batch?.state ?? '') : '';
-            },
-            { timeout: T.save * 2, intervals: [500] }
-          )
-          .toBe('completed');
-        await expect(page.getByTestId('speed-status')).toHaveAttribute('data-state', 'completed', {
-          timeout: T.page
-        });
-        return snapshot(page);
-      };
-
-      // 1. Обязательный direct замер выполняется независимо от состояния адаптеров.
-      expect(
-        (await api(page, 'PUT', SPEED + '/settings', { direct_url: urls.direct })).status
-      ).toBe(200);
-      await openSpeed(page);
-      const afterDirect = await launchAndComplete(() => startDirect(page));
-      const directRow = page.getByTestId('speed-rank-direct');
-      await expect(directRow).toBeVisible();
-      await expect(directRow).not.toHaveAttribute('data-rank');
-      await expect(directRow).toContainText(say('speed.direct.maybe_proxied'));
-      await expect(directRow).toContainText(say('speed.direct.quota_unknown'));
-      await expect(page.getByTestId('speed-direct-cpu')).not.toHaveText('');
-      const directRes = (afterDirect.results ?? []).find((row) => row.ref === 'direct');
-      expect(directRes?.status).toBe('ok');
-      expect(directRes?.bytes ?? 0).toBeGreaterThan(0);
-      expect(directRes?.bypass).toBe('unverified');
-      expect(directRes?.quota_accounting).toBe('unverified');
-
-      // 2. Ветка запрещённого/закрытого адаптера (например, Mihomo).
-      if (!approved) {
-        await page.getByTestId('speed-source').selectOption(manual.id);
-        await expect(page.getByTestId('speed-nodes-unverified')).toBeVisible();
-        await expect(page.getByTestId('speed-none-eligible')).toBeVisible();
-        await expect(page.getByTestId('speed-scope-run')).toHaveCount(0);
-        const rows = page.locator('[data-testid="speed-row"]');
-        const rowCount = await rows.count();
-        expect(rowCount).toBeGreaterThan(0);
-        for (let i = 0; i < rowCount; i += 1) {
-          await expect(rows.nth(i)).toHaveAttribute('data-unavailable', 'true');
-          await expect(rows.nth(i).locator('.speed-reason')).not.toHaveText('');
-        }
-        // Клик по замеру узла в UI обязан получить 409 без скачивания узла и без подмены на direct.
-        const resultsBeforeDenied = (await snapshot(page)).results?.length ?? 0;
-        const startRespPromise = page.waitForResponse(
-          (res) => res.url().endsWith(SPEED + '/start') && res.request().method() === 'POST',
-          { timeout: T.page }
-        );
-        await rows.first().locator('[data-speed-measure]').click();
-        const startResp = await startRespPromise;
-        expect(startResp.status()).toBe(409);
-        await expect(page.getByTestId('speed-start-error')).toBeVisible({ timeout: T.page });
-        const afterDenied = await snapshot(page);
-        expect(afterDenied.results?.length ?? 0).toBe(resultsBeforeDenied);
-        expect(afterDenied.batch?.scope).not.toBe('node');
-        await expect(page.locator('[data-rank]')).toHaveCount(0);
-        await expect(directRow).toBeVisible();
-        // Очередь группы при закрытом адаптере: direct проходит, все узлы skipped с причиной.
-        const qStart = await api(page, 'POST', SPEED + '/start', {
-          scope: 'group',
-          group: manual.id,
-          confirmed: true
-        });
-        expect([200, 202]).toContain(qStart.status);
-        await expect
-          .poll(async () => (await snapshot(page)).batch?.state ?? '', { timeout: T.save })
-          .not.toBe('running');
-        const qSnap = await snapshot(page);
-        expect(qSnap.batch?.scope).toBe('group');
-        const qRows = qSnap.batch?.rows ?? [];
-        const qDirect = qRows.find((row) => row.ref === 'direct');
-        const qNodes = qRows.filter((row) => row.ref && row.ref !== 'direct');
-        expect(qDirect?.status).toBe('ok');
-        expect(qDirect?.quota_accounting).toBe('unverified');
-        expect(qNodes.length).toBeGreaterThan(0);
-        expect(
-          qNodes.every(
-            (row) =>
-              row.status === 'skipped' &&
-              row.reason === adapter?.reason &&
-              (row.bytes ?? 0) === 0 &&
-              row.quota_accounting !== 'excluded'
-          )
-        ).toBe(true);
-        await expect(page.getByTestId('speed-skipped')).toBeVisible({ timeout: T.page });
-        test.info().annotations.push({
-          type: 'limitation',
-          description: `adapter-unavailable (${core}/${adapter?.reason ?? 'unknown'}): положительный узловой замер не поддержан и не зачтён`
-        });
+      const directRow = await verifyDirectMeasure(page, urls.direct);
+      if (adapter?.state !== 'approved') {
+        await verifyUnverifiedAdapterBranch(page, manual.id, core, adapter?.reason, directRow);
         await guard.assertClean();
         return;
       }
-
-      // 3. Ветка подтверждённого адаптера (Xray 26.11.9 arm64, manual_node).
-      // После рестарта панели в предыдущем проходе готовим путь штатным Select + Apply.
-      let readySnap = await snapshot(page);
-      const isStubNode = (ref?: string) => {
-        if (!ref) return false;
-        const cat = (readySnap.catalog?.nodes ?? []).find((n) => n.ref === ref);
-        return (cat?.display ?? '').startsWith(PREFIX);
-      };
-      let activeNode = (readySnap.catalog?.nodes ?? []).find(
-        (node) =>
-          node.availability?.available === true &&
-          (node.groups ?? []).includes(manual.id) &&
-          !(node.display ?? '').startsWith(PREFIX)
-      );
-      if (!activeNode) {
-        const manualNodes = manual.members.filter((member) => member.kind === 'node' && member.ref);
-        const realNodes = manualNodes.filter((member) => !isStubNode(member.ref));
-        const pool = realNodes.length > 0 ? realNodes : manualNodes;
-        const curNode = pool.find((member) => member.member === manual.current);
-        const target = curNode ?? pool[0];
-        if (!target?.ref) throw new Error('В ручной группе нет узла для подготовки active-core.');
-        if (manual.current !== target.member) {
-          await selectMemberSafe(page, manual.id, target.member);
-          changedSelection = true;
-        }
-        await waitApplyIdle(page, 'перед штатной подготовкой active-core пути');
-        await applyAndWait(page);
-        await expect
-          .poll(
-            async () => {
-              readySnap = await snapshot(page);
-              return (readySnap.catalog?.nodes ?? []).some(
-                (node) =>
-                  node.ref === target.ref &&
-                  node.availability?.available === true &&
-                  (node.groups ?? []).includes(manual.id)
-              );
-            },
-            { timeout: T.save * 2, intervals: [1000] }
-          )
-          .toBe(true);
-        activeNode = (readySnap.catalog?.nodes ?? []).find((node) => node.ref === target.ref);
-      }
-      if (!activeNode?.ref)
-        throw new Error('Подтверждённый узел active-core не найден в каталоге.');
-      const activeRef = activeNode.ref;
-
+      const prepared = await prepareActiveCoreNode(page, manual);
+      changedSelection = changedSelection || prepared.changedSelection;
       expect(
         (await api(page, 'PUT', SPEED + '/settings', { node_url: urls.download })).status
       ).toBe(200);
       await openSpeed(page);
       await page.getByTestId('speed-source').selectOption(manual.id);
-      const activeRow = page.locator(`[data-speed-row="${activeRef}"]`);
+      const activeRow = page.locator(`[data-speed-row="${prepared.activeRef}"]`);
       await expect(activeRow).toBeVisible({ timeout: T.page });
       await expect(activeRow).not.toHaveAttribute('data-unavailable', 'true');
-
-      // Неактивный узел вне живого маршрута обязан отказывать 409 и не превращаться в direct.
-      const inactiveNode = (readySnap.catalog?.nodes ?? []).find(
-        (node) =>
-          node.ref &&
-          node.ref !== activeRef &&
-          (node.groups ?? []).includes(manual.id) &&
-          node.availability?.available !== true
-      );
-      if (inactiveNode?.ref) {
-        const inactiveRow = page.locator(`[data-speed-row="${inactiveNode.ref}"]`);
-        await expect(inactiveRow).toHaveAttribute('data-unavailable', 'true');
-        await expect(inactiveRow.locator('.speed-reason')).not.toHaveText('');
-        const deniedPromise = page.waitForResponse(
-          (res) => res.url().endsWith(SPEED + '/start') && res.request().method() === 'POST',
-          { timeout: T.page }
-        );
-        await inactiveRow.locator('[data-speed-measure]').click();
-        expect((await deniedPromise).status()).toBe(409);
-        await expect(page.getByTestId('speed-start-error')).toBeVisible({ timeout: T.page });
-        const afterInactive = await snapshot(page);
-        expect(afterInactive.batch?.scope).not.toBe('node');
-      }
-
-      // Штатный UI-запуск текущего подтверждённого узла.
+      await verifyInactiveNodeDenied(page, prepared.readySnap, manual.id, prepared.activeRef);
       const profileClass = (await snapshot(page)).profile.class;
-      const measuredSnap = await launchAndComplete(
-        () => activeRow.locator('[data-speed-measure]').click(),
-        profileClass
+      await verifyActiveCoreNodeAndQueue(
+        page,
+        core,
+        prepared.activeRef,
+        profileClass,
+        activeRow,
+        directRow
       );
-      expect(measuredSnap.batch?.scope).toBe('node');
-      expect(measuredSnap.batch?.actual_bytes ?? 0).toBeGreaterThan(0);
-      const measuredNode = (measuredSnap.results ?? []).find((row) => row.ref === activeRef);
-      expect(measuredNode?.status).toBe('ok');
-      expect(measuredNode?.kernel).toBe(core);
-      expect((measuredNode?.kernel_version ?? '').trim()).not.toBe('');
-      expect(measuredNode?.bytes ?? 0).toBeGreaterThan(0);
-      expect(measuredNode?.mbps ?? 0).toBeGreaterThan(0);
-      expect(measuredNode?.latency_ms ?? 0).toBeGreaterThan(0);
-      expect(measuredNode?.cpu_peak_pct).not.toBeNull();
-      expect(measuredNode?.quota_accounting).toBe('excluded');
-      await expect(activeRow).toHaveAttribute('data-rank', '1');
-      await expect(activeRow).toHaveAttribute('data-kernel', core);
-      await expect(activeRow.locator('.speed-version')).not.toHaveText('');
-      await expect(activeRow.locator('.speed-mbps')).not.toHaveText('—');
-      await expect(activeRow.locator('.speed-ms')).not.toHaveText('—');
-      await expect(activeRow.locator('.speed-cpu')).not.toHaveText('—');
-      await expect(directRow).not.toHaveAttribute('data-rank');
-
-      // Единственная последовательная очередь группы через UI: active ok, остальные skipped.
-      await expect(page.getByTestId('speed-scope-run')).toBeVisible();
-      const groupSnap = await launchAndComplete(
-        () => page.getByTestId('speed-scope-run').click(),
-        profileClass
+      await verifyCancelAndReopen(
+        page,
+        manual.id,
+        urls.cancel,
+        urls.download,
+        profileClass,
+        activeRow
       );
-      expect(groupSnap.batch?.scope).toBe('group');
-      const gRows = groupSnap.batch?.rows ?? [];
-      expect(gRows.find((row) => row.ref === 'direct')?.status).toBe('ok');
-      const gActive = gRows.find((row) => row.ref === activeRef);
-      expect(gActive?.status).toBe('ok');
-      expect(gActive?.quota_accounting).toBe('excluded');
-      const gOthers = gRows.filter(
-        (row) => row.ref && row.ref !== 'direct' && row.ref !== activeRef
-      );
-      expect(gOthers.length).toBeGreaterThan(0);
-      expect(
-        gOthers.every(
-          (row) =>
-            row.status === 'skipped' &&
-            (row.bytes ?? 0) === 0 &&
-            (row.reason ?? '') !== '' &&
-            row.quota_accounting !== 'excluded'
-        )
-      ).toBe(true);
-      await expect(page.getByTestId('speed-skipped')).toBeVisible({ timeout: T.page });
-
-      // Cancel + reopen + фактические байты.
-      expect((await api(page, 'PUT', SPEED + '/settings', { node_url: urls.cancel })).status).toBe(
-        200
-      );
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await expect(page.getByTestId('speed-direct')).toBeVisible({ timeout: T.page });
-      await page.getByTestId('speed-source').selectOption(manual.id);
-      const cancelStartResp = page.waitForResponse(
-        (res) => res.url().endsWith(SPEED + '/start') && res.request().method() === 'POST',
-        { timeout: T.page }
-      );
-      await activeRow.locator('[data-speed-measure]').click();
-      await confirmIfWeak(page, profileClass);
-      const cancelStarted = await cancelStartResp;
-      expect([200, 202]).toContain(cancelStarted.status());
-      const cancelId = String(
-        ((await cancelStarted.json()) as { data?: { batch_id?: string } }).data?.batch_id ?? ''
-      );
-      expect(cancelId, 'batch_id отменяемого замера').not.toBe('');
-      const cancelBtn = page.getByTestId('speed-cancel');
-      if (await cancelBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
-        await cancelBtn.click();
-      }
-      await expect
-        .poll(
-          async () => {
-            const s = await snapshot(page);
-            return s.batch?.id === cancelId ? (s.batch?.state ?? '') : 'running';
-          },
-          { timeout: T.save * 2, intervals: [500] }
-        )
-        .not.toBe('running');
-      const afterCancelState = (await snapshot(page)).batch?.state ?? '';
-      expect(['cancelled', 'completed']).toContain(afterCancelState);
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await expect(page.getByTestId('speed-status')).toHaveAttribute(
-        'data-state',
-        afterCancelState,
-        { timeout: T.page }
-      );
-      await expect(page.getByTestId('speed-direct-result')).toBeVisible();
-
-      // Возвращаем быстрый node_url и фиксируем свежий результат перед ручным onSelect.
-      expect(
-        (await api(page, 'PUT', SPEED + '/settings', { node_url: urls.download })).status
-      ).toBe(200);
-      await page.getByTestId('speed-source').selectOption(manual.id);
-      await launchAndComplete(
-        () => activeRow.locator('[data-speed-measure]').click(),
-        profileClass
-      );
-      await expect(activeRow).toHaveAttribute('data-rank', '1');
-
-      // Ручной onSelect со штатным учётом квот/расписания: не запускает второй замер,
-      // не перезапускает ядро и при смене узла помечает прошлый результат stale.
-      const liveManual = (await proxyGroups(page)).find((group) => group.id === manual.id);
-      const otherMember = liveManual?.members.find(
-        (member) => member.kind === 'node' && member.ref && member.ref !== activeRef
-      );
-      if (liveManual && otherMember?.ref) {
-        const beforePid = await servicePid(page);
-        const beforeBatchId = (await snapshot(page)).batch?.id ?? '';
-        const activateBtn = page.locator(`[data-speed-activate][data-node="${otherMember.ref}"]`);
-        await expect(activateBtn).toBeVisible({ timeout: T.page });
-        const holdKind = liveManual.hold?.kind ?? '';
-        const held = holdKind === 'quota';
-        const scheduled = holdKind === 'schedule' || holdKind === 'override';
-        if (held) await expect(activateBtn).toHaveAttribute('aria-disabled', 'true');
-        const selectWait = scheduled
-          ? page
-              .waitForResponse(
-                (res) =>
-                  res.url().includes('/api/configlayer/routing/select') &&
-                  res.request().method() === 'POST',
-                { timeout: T.save }
-              )
-              .catch(() => null)
-          : null;
-        await activateBtn.click();
-        let moved = false;
-        if (scheduled) {
-          const posted = await selectWait;
-          if (posted) expect([200, 409]).toContain(posted.status());
-          const nextCurrent =
-            (await proxyGroups(page)).find((group) => group.id === manual.id)?.current ?? '';
-          moved = nextCurrent === otherMember.member;
-        } else if (!held) {
-          await expect
-            .poll(
-              async () =>
-                (await proxyGroups(page)).find((group) => group.id === manual.id)?.current,
-              { timeout: T.save }
-            )
-            .toBe(otherMember.member);
-          moved = true;
-        }
-        if (moved) changedSelection = true;
-        expect(await servicePid(page), 'PID ядра после ручного выбора').toBe(beforePid);
-        const afterSelect = await snapshot(page);
-        expect(afterSelect.batch?.id ?? '', 'ручной выбор не запускает второй замер').toBe(
-          beforeBatchId
-        );
-        expect(afterSelect.batch?.state).not.toBe('running');
-        if (moved) {
-          const staleNode = (afterSelect.results ?? []).find((row) => row.ref === activeRef);
-          expect(staleNode?.stale).toBe(true);
-          await expect(activeRow).toContainText(say('speed.stale'));
-        }
+      if (await verifyManualActivateStale(page, manual.id, prepared.activeRef, activeRow)) {
+        changedSelection = true;
       }
       await guard.assertClean();
     } finally {
@@ -1276,6 +1345,140 @@ test(
     }
   }
 );
+
+async function verifyGaugeTransition(
+  page: Page,
+  manual: SpeedGroup,
+  target: SpeedMember & { index: number; ref: string },
+  beforePid: number,
+  beforeBatch: Awaited<ReturnType<typeof speedBatch>>
+): Promise<void> {
+  await page.goto(`/#/proxies?group=${encodeURIComponent(manual.id)}`, {
+    waitUntil: 'domcontentloaded'
+  });
+  const gauge = page.getByTestId(`proxy-node-speed-${manual.id}-${target.index}`);
+  await expect(gauge).toBeVisible({ timeout: T.page });
+  await gauge.click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
+        return {
+          tab: params.get('tab') ?? '',
+          node: params.get('node') ?? '',
+          group: params.get('group') ?? ''
+        };
+      })
+    )
+    .toEqual({ tab: 'speedtest', node: target.ref, group: manual.id });
+  await expect(page.getByTestId('speed-source')).toHaveValue(manual.id);
+  await expect
+    .poll(() =>
+      page.locator('[data-testid="speed-row"]').evaluateAll((els, node) => {
+        return (els as HTMLElement[]).some(
+          (el) =>
+            el.getAttribute('data-node') === node &&
+            (el === document.activeElement || el.contains(document.activeElement))
+        );
+      }, target.ref)
+    )
+    .toBe(true);
+  expect(await servicePid(page), 'PID после перехода').toBe(beforePid);
+  const same = (await proxyGroups(page)).find((group) => group.id === manual.id);
+  expect(same?.current, 'выбор после перехода').toBe(manual.current);
+  const batch = await speedBatch(page);
+  if (beforeBatch?.state === 'running') expect(batch?.id).toBe(beforeBatch.id);
+  else expect(batch?.state).not.toBe('running');
+  await expect(page.getByTestId('speed-rank-direct')).toBeVisible();
+  await expect(page.getByTestId('speed-rank-direct')).not.toHaveAttribute('data-rank');
+  await expect(page.getByTestId('speed-rank-direct')).toContainText(
+    /Обход прокси не подтверждён|Proxy bypass is unverified/
+  );
+}
+
+async function verifySelectionActivate(
+  page: Page,
+  manual: SpeedGroup,
+  other: SpeedMember & { ref: string }
+): Promise<boolean> {
+  await page.goto(
+    `/#/proxies?tab=speedtest&node=${encodeURIComponent(other.ref)}&group=${encodeURIComponent(manual.id)}`,
+    { waitUntil: 'domcontentloaded' }
+  );
+  const activate = page.locator('[data-speed-activate]');
+  let buttonIndex = -1;
+  const count = await activate.count();
+  for (let i = 0; i < count; i += 1) {
+    if ((await activate.nth(i).getAttribute('data-node')) === other.ref) buttonIndex = i;
+  }
+  if (buttonIndex < 0) throw new Error('Кнопка выбора узла не найдена.');
+  const button = activate.nth(buttonIndex);
+  const holdKind = manual.hold?.kind ?? '';
+  const held = holdKind === 'quota';
+  const scheduled = holdKind === 'schedule' || holdKind === 'override';
+  if (held) await expect(button).toHaveAttribute('aria-disabled', 'true');
+  const selectWait = scheduled
+    ? page
+        .waitForResponse(
+          (res) =>
+            res.url().includes('/api/configlayer/routing/select') &&
+            res.request().method() === 'POST',
+          { timeout: T.save }
+        )
+        .catch(() => null)
+    : null;
+  await button.click();
+  if (scheduled) {
+    const posted = await selectWait;
+    if (posted) expect([200, 409]).toContain(posted.status());
+    const next = (await proxyGroups(page)).find((group) => group.id === manual.id)?.current ?? '';
+    const changed = next !== manual.current;
+    test.info().annotations.push({
+      type: 'limitation',
+      description: changed
+        ? 'расписание не удержало ручной выбор: прежний узел будет возвращён'
+        : 'расписание удержало ручной выбор на сервере'
+    });
+    return changed;
+  }
+  await expect
+    .poll(async () => (await proxyGroups(page)).find((group) => group.id === manual.id)?.current, {
+      timeout: T.save
+    })
+    .toBe(held ? manual.current : other.member);
+  return !held;
+}
+
+async function verifySelectionProvenOrUnavailable(page: Page): Promise<void> {
+  const snap = await api(page, 'GET', SPEED);
+  const catalog = (snap.data?.catalog ?? {}) as {
+    nodes?: { availability?: { available?: boolean } }[];
+  };
+  const measured = (snap.data?.results ?? []) as {
+    ref?: string;
+    status?: string;
+    mbps?: number | null;
+    stale?: boolean;
+  }[];
+  const proven =
+    (catalog.nodes ?? []).some((node) => node.availability?.available) &&
+    measured.some(
+      (result) =>
+        result.ref !== 'direct' && result.status === 'ok' && result.mbps != null && !result.stale
+    );
+  if (proven) {
+    await expect(page.locator('[data-rank="1"]')).toBeVisible();
+    return;
+  }
+  const unavailable = page.locator('[data-unavailable="true"]');
+  if ((await unavailable.count()) > 0) await expect(unavailable.first()).toBeVisible();
+  else await expect(page.getByTestId('speed-nodes-unverified')).toBeVisible();
+  test.info().annotations.push({
+    type: 'limitation',
+    description:
+      'adapter-unavailable: положительный результат узла не подтверждён, строка остаётся с причиной'
+  });
+}
 
 test(
   'speed-selection: переход из плитки не выбирает узел и не запускает замер',
@@ -1307,48 +1510,7 @@ test(
     const beforeBatch = await speedBatch(page);
     let changed = false;
     try {
-      await page.goto(`/#/proxies?group=${encodeURIComponent(manual.id)}`, {
-        waitUntil: 'domcontentloaded'
-      });
-      const gauge = page.getByTestId(`proxy-node-speed-${manual.id}-${target.index}`);
-      await expect(gauge).toBeVisible({ timeout: T.page });
-      await gauge.click();
-      await expect
-        .poll(() =>
-          page.evaluate(() => {
-            const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
-            return {
-              tab: params.get('tab') ?? '',
-              node: params.get('node') ?? '',
-              group: params.get('group') ?? ''
-            };
-          })
-        )
-        .toEqual({ tab: 'speedtest', node: target.ref, group: manual.id });
-      await expect(page.getByTestId('speed-source')).toHaveValue(manual.id);
-      await expect
-        .poll(() =>
-          page.locator('[data-testid="speed-row"]').evaluateAll((els, node) => {
-            return (els as HTMLElement[]).some(
-              (el) =>
-                el.getAttribute('data-node') === node &&
-                (el === document.activeElement || el.contains(document.activeElement))
-            );
-          }, target.ref)
-        )
-        .toBe(true);
-      expect(await servicePid(page), 'PID после перехода').toBe(beforePid);
-      const same = (await proxyGroups(page)).find((group) => group.id === manual.id);
-      expect(same?.current, 'выбор после перехода').toBe(manual.current);
-      const batch = await speedBatch(page);
-      if (beforeBatch?.state === 'running') expect(batch?.id).toBe(beforeBatch.id);
-      else expect(batch?.state).not.toBe('running');
-      await expect(page.getByTestId('speed-rank-direct')).toBeVisible();
-      await expect(page.getByTestId('speed-rank-direct')).not.toHaveAttribute('data-rank');
-      await expect(page.getByTestId('speed-rank-direct')).toContainText(
-        /Обход прокси не подтверждён|Proxy bypass is unverified/
-      );
-
+      await verifyGaugeTransition(page, manual, target, beforePid, beforeBatch);
       await page.goto(
         `/#/proxies?tab=speedtest&node=${encodeURIComponent('speed-missing')}&group=${encodeURIComponent(manual.id)}`,
         { waitUntil: 'domcontentloaded' }
@@ -1356,115 +1518,13 @@ test(
       await expect(page.getByTestId('speed-direct')).toBeVisible({ timeout: T.page });
       await expect(page.getByTestId('speed-focus-missing')).toBeVisible();
       await expect(page.getByTestId('speed-rank')).toBeVisible();
-
-      await page.goto(
-        `/#/proxies?tab=speedtest&node=${encodeURIComponent(other.ref)}&group=${encodeURIComponent(manual.id)}`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      const activate = page.locator('[data-speed-activate]');
-      let buttonIndex = -1;
-      const count = await activate.count();
-      for (let i = 0; i < count; i += 1) {
-        if ((await activate.nth(i).getAttribute('data-node')) === other.ref) buttonIndex = i;
-      }
-      if (buttonIndex < 0) throw new Error('Кнопка выбора узла не найдена.');
-      const button = activate.nth(buttonIndex);
-      const holdKind = manual.hold?.kind ?? '';
-      const held = holdKind === 'quota';
-      const scheduled = holdKind === 'schedule' || holdKind === 'override';
-      if (held) await expect(button).toHaveAttribute('aria-disabled', 'true');
-      const selectWait = scheduled
-        ? page
-            .waitForResponse(
-              (res) =>
-                res.url().includes('/api/configlayer/routing/select') &&
-                res.request().method() === 'POST',
-              { timeout: T.save }
-            )
-            .catch(() => null)
-        : null;
-      await button.click();
-      if (scheduled) {
-        const posted = await selectWait;
-        if (posted) expect([200, 409]).toContain(posted.status());
-        const next =
-          (await proxyGroups(page)).find((group) => group.id === manual.id)?.current ?? '';
-        changed = next !== manual.current;
-        test.info().annotations.push({
-          type: 'limitation',
-          description: changed
-            ? 'расписание не удержало ручной выбор: прежний узел будет возвращён'
-            : 'расписание удержало ручной выбор на сервере'
-        });
-      } else {
-        await expect
-          .poll(
-            async () => (await proxyGroups(page)).find((group) => group.id === manual.id)?.current,
-            { timeout: T.save }
-          )
-          .toBe(held ? manual.current : other.member);
-        changed = !held;
-      }
-
-      const snap = await api(page, 'GET', SPEED);
-      const catalog = (snap.data?.catalog ?? {}) as {
-        nodes?: { availability?: { available?: boolean } }[];
-      };
-      const measured = (snap.data?.results ?? []) as {
-        ref?: string;
-        status?: string;
-        mbps?: number | null;
-        stale?: boolean;
-      }[];
-      const proven =
-        (catalog.nodes ?? []).some((node) => node.availability?.available) &&
-        measured.some(
-          (result) =>
-            result.ref !== 'direct' &&
-            result.status === 'ok' &&
-            result.mbps != null &&
-            !result.stale
-        );
-      if (proven) {
-        await expect(page.locator('[data-rank="1"]')).toBeVisible();
-      } else {
-        const unavailable = page.locator('[data-unavailable="true"]');
-        if ((await unavailable.count()) > 0) await expect(unavailable.first()).toBeVisible();
-        else await expect(page.getByTestId('speed-nodes-unverified')).toBeVisible();
-        test.info().annotations.push({
-          type: 'limitation',
-          description:
-            'adapter-unavailable: положительный результат узла не подтверждён, строка остаётся с причиной'
-        });
-      }
+      changed = await verifySelectionActivate(page, manual, other);
+      await verifySelectionProvenOrUnavailable(page);
       await queueSkips(page, manual.id);
       await keepGroupFilter(page, manual.id);
     } finally {
       if (changed && manual.current) {
-        await expect
-          .poll(
-            async () => {
-              const res = await api(page, 'POST', '/api/configlayer/routing/select', {
-                group: manual.id,
-                member: manual.current
-              });
-              if (res.status === 200) return 'ok';
-              if (
-                res.status === 409 &&
-                [
-                  'select_busy',
-                  'apply_busy',
-                  'kernel_restarting',
-                  'kernel_op_in_progress'
-                ].includes(String(res.code ?? ''))
-              ) {
-                return 'busy';
-              }
-              return `${res.status}:${res.code ?? ''}`;
-            },
-            { message: 'возврат прежнего узла', timeout: T.save, intervals: [1000] }
-          )
-          .toBe('ok');
+        await selectMemberSafe(page, manual.id, manual.current);
       }
     }
   }

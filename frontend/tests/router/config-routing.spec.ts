@@ -86,8 +86,9 @@ test(
     await page.setViewportSize({ width: 1440, height: 900 });
     await startPage(page);
 
-    await openConfig(page, '#/config');
+    await openConfig(page, '#/config/nodes');
     await expect(page.getByTestId('config-tab-nodes')).toHaveAttribute('aria-selected', 'true');
+    await tabReady(page, 'nodes-tab');
     const bar = page.getByTestId('config-draftbar');
     await expect(bar).toBeVisible({ timeout: T.action });
     // метка на элементе полосы: если вкладки пересоздали бы её, метка пропала бы

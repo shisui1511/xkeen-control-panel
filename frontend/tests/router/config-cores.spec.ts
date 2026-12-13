@@ -82,7 +82,7 @@ test(
       mihomo: await installedOf(page, 'mihomo')
     };
 
-    await openConfig(page, '#/config');
+    await openConfig(page, '#/config/nodes');
     await page.getByTestId('config-tab-cores').click();
     await expect(page).toHaveURL(/#\/config\/cores$/);
     await expect(page.getByTestId('config-tab-cores')).toHaveAttribute('aria-selected', 'true');

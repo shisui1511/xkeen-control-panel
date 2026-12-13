@@ -473,6 +473,9 @@ func (s *Service) dropSpeedMihomoLocked() {
 	if err != nil {
 		return
 	}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return
+	}
 	_ = os.Remove(path)
 }
 

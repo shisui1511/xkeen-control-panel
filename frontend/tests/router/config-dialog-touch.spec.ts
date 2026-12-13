@@ -180,11 +180,9 @@ test.describe('касание', () => {
     },
     async ({ page }) => {
       const guard = attachConsoleGuard(page);
-      await page.setViewportSize({ width: 1024, height: 768 });
-      await startPage(page);
+      const problems = await footerProblems(page, 1024, 768);
       const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
       expect(coarse, 'эмуляция касания включает (pointer: coarse)').toBe(true);
-      const problems = await footerProblems(page, 1024, 768);
       expect(problems, problems.join('\n')).toEqual([]);
       await guard.assertClean();
     }

@@ -44,6 +44,7 @@
     '.protocol',
     '.settings.followRedirect',
     '.settings.network',
+    '.settings.allowedNetwork',
     '.streamSettings.sockopt.tproxy'
   ];
 
@@ -181,25 +182,31 @@
     }
   });
 
-  // Транспорт входящего (tcp, udp), как его читает сервер: settings.network через запятую, без
-  // значения — tcp. У закреплённых строк значение приходит в закреплённых, у остальных — из
-  // остатка, у добавленных в этой сессии — tcp.
+  function parseNetworks(raw: unknown): string[] {
+    const items = Array.isArray(raw) ? raw.map((n) => str(n)) : str(raw).split(',');
+    return items.map((n) => n.trim().toLowerCase()).filter((n) => n !== '');
+  }
+
+  // Транспорт входящего (tcp, udp), как его читает сервер (xray_check.go): приоритет у
+  // settings.network, иначе для tunnel/dokodemo-door — settings.allowedNetwork (строка или
+  // массив), без значения — tcp.
   function networksOf(row: Row): string[] {
     let raw: unknown;
     if (row.orig !== null) {
       const tag = str(row.orig.tag);
+      const entry = advancedObj[tag !== '' ? tag : `#${row.index}`];
+      const settings = entry !== null && typeof entry === 'object' ? (entry as Obj).settings : null;
+      const settingsObj =
+        settings !== null && typeof settings === 'object' ? (settings as Obj) : null;
       raw = section.pinned.find((p) => p.key === `${tag}.settings.network`)?.value;
-      if (raw === undefined) {
-        const entry = advancedObj[tag !== '' ? tag : `#${row.index}`];
-        const settings =
-          entry !== null && typeof entry === 'object' ? (entry as Obj).settings : null;
-        if (settings !== null && typeof settings === 'object') raw = (settings as Obj).network;
+      if (raw === undefined && settingsObj !== null) raw = settingsObj.network;
+      const proto = row.protocol.trim().toLowerCase();
+      if (raw === undefined && (proto === 'tunnel' || proto === 'dokodemo-door')) {
+        raw = section.pinned.find((p) => p.key === `${tag}.settings.allowedNetwork`)?.value;
+        if (raw === undefined && settingsObj !== null) raw = settingsObj.allowedNetwork;
       }
     }
-    const list = str(raw)
-      .split(',')
-      .map((n) => n.trim().toLowerCase())
-      .filter((n) => n !== '');
+    const list = parseNetworks(raw);
     return list.length > 0 ? list : ['tcp'];
   }
 

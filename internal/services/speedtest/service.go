@@ -180,6 +180,8 @@ type Service struct {
 	persistMu     sync.Mutex
 	persistCh     chan struct{}
 	persistDone   chan struct{}
+	dirtySeq      uint64
+	savedSeq      uint64
 	recoveryError bool
 }
 
@@ -212,9 +214,9 @@ func (s *Service) Stop() {
 		<-done
 	}
 	s.mu.Lock()
-	hasState := s.last != nil || len(s.results) != 0 || s.settings.DirectURL != "" || s.settings.NodeURL != ""
+	dirty := s.dirtySeq > s.savedSeq
 	s.mu.Unlock()
-	if hasState {
+	if dirty {
 		s.persist()
 	}
 }
@@ -232,6 +234,9 @@ func (s *Service) persistLoop() {
 }
 
 func (s *Service) schedulePersist() {
+	s.mu.Lock()
+	s.dirtySeq++
+	s.mu.Unlock()
 	if s.persistCh == nil {
 		return
 	}

@@ -1916,6 +1916,7 @@ func rtSpeedPrepareActivePath(t *testing.T, e *rtSrc, core string, input rtSpeed
 		snap = rtSpeedSnapshot(t, e.p)
 		if curNode, ok := rtSpeedFindCatalogNode(snap, targetRef); !ok || !curNode.Availability.Available {
 			e.rtRstIdle()
+			e.resetDraft()
 			e.rtRtApplyOK("подготовка active-core пути замера")
 			e.rtRstIdle()
 		}
@@ -2546,8 +2547,20 @@ func rtSpeedActiveFailuresRecovery(t *testing.T, core string, e *rtSrc, input rt
 				return ok && n.Availability.Available
 			})
 			rtSpeedSetNodeURL(t, e, rtSpeedNodeURL(input))
-			recStart := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeNode, Node: env.activeRef, Confirmed: true})
-			recDone := rtSpeedWaitTimeout(t, e, recStart.BatchID, 60*time.Second)
+			var recDone speedtest.Snapshot
+			for attempt := 1; attempt <= 2; attempt++ {
+				recStart := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeNode, Node: env.activeRef, Confirmed: true})
+				recDone = rtSpeedWaitTimeout(t, e, recStart.BatchID, 60*time.Second)
+				if recDone.Batch != nil && recDone.Batch.State == "completed" {
+					break
+				}
+				if attempt == 1 && recDone.Batch != nil && recDone.Batch.State == "failed" &&
+					len(recDone.Batch.Rows) == 1 && recDone.Batch.Rows[0].Reason == "timeout" {
+					t.Logf("повтор узлового замера после одиночного таймаута внешнего узла")
+					continue
+				}
+				break
+			}
 			if recDone.Batch == nil || recDone.Batch.State != "completed" {
 				t.Fatalf("замер после восстановления состояния не прошёл: %+v", recDone.Batch)
 			}

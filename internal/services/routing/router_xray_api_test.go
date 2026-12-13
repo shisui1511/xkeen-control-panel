@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -232,7 +233,9 @@ func TestRouterXrayAPIBlock(t *testing.T) {
 		}
 		files := []configlayer.HotFile{{RelPath: xrayGroupsFile, Action: configlayer.ActionWrite, Old: old, OldExisted: true, New: next}}
 		changed, _, _, err := hotTags(old, next)
-		if err != nil || len(changed) != 2 {
+		wantGroups := slices.Contains(changed, GroupTag(inner.ID)) && slices.Contains(changed, GroupTag(outer.ID))
+		okCount := len(changed) == 2 || (len(changed) == 3 && slices.Contains(changed, speedXrayOutboundTag))
+		if err != nil || !wantGroups || !okCount {
 			t.Fatalf("изменённые теги: число=%d ошибка=%t", len(changed), err != nil)
 		}
 		started := time.Now()

@@ -1464,7 +1464,7 @@ test.describe('удаление источника', () => {
       await expect(chip, 'чип называет удаляемый файл').toContainText(src.file);
       await expect(chip, 'чип называет тег списка').toContainText(tagName);
       await expect(chip).not.toContainText(/Не удалось проверить черновик|could not be checked/);
-      await expect(chip).toHaveClass(/chip-danger/);
+      await expect(chip).toHaveClass(/badge-danger/);
 
       await guard.assertClean();
     }

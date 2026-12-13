@@ -250,7 +250,7 @@ func rtDNSRestoreOverride(t *testing.T, before bool) {
 // Метка ядра: подтест reboot перезапускает активное ядро и ждёт его подъёма.
 func TestRouterDNSStartReconcile(t *testing.T) {
 	routertest.Slow(t, "перезапуск панели и ядра в подтестах, сверка перехвата DNS при старте")
-	tg := routertest.OneCore(t, "сверка состояния перехвата DNS при старте панели одинакова для обоих ядер; оба ядра покрывает TestRouterDNSEnableDisable", "TestRouterDNSEnableDisable")
+	tg := routertest.OneCore(t, "сверка состояния перехвата DNS при старте панели одинакова для обоих ядер; оба ядра покрывает TestRouterDNSKernelStop", "TestRouterDNSKernelStop")
 	kernel := tg.Core
 
 	// Трасса: подготовка → включение и «Оставить» → остановка панели

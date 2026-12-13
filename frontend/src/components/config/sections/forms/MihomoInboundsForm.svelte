@@ -89,6 +89,7 @@
   // секции (после записи в черновик) сбрасывает к нему
   let rows = $derived<Row[]>(rowsOf(section.form));
   let local = $derived<Obj>(isObj(section.form) ? section.form : {});
+  let advanced = $derived(section.advanced);
   let issues = $state<KeyIssue[]>([]);
   let seq = 0;
 
@@ -171,6 +172,46 @@
     return { name, end: m[0].length };
   }
 
+  const indentOf = (l: string): number => l.length - l.trimStart().length;
+  const isBlankLine = (l: string): boolean => l.trim() === '';
+
+  function findListenerLine(
+    lines: string[],
+    start: number,
+    end: number,
+    base: number,
+    oldName: string
+  ): number {
+    for (let i = start + 1; i < end; i++) {
+      if (
+        !isBlankLine(lines[i]) &&
+        indentOf(lines[i]) === base &&
+        parseKey(lines[i])?.name === oldName
+      ) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  function removeListenerBlock(
+    lines: string[],
+    start: number,
+    end: number,
+    at: number,
+    base: number
+  ): string {
+    let stop = at + 1;
+    while (stop < end && (isBlankLine(lines[stop]) || indentOf(lines[stop]) > base)) stop++;
+    lines.splice(at, stop - at);
+    const blockEnd = end - (stop - at);
+    // Записей не осталось: убирается и сам ключ listeners
+    if (!lines.slice(start + 1, blockEnd).some((l) => !isBlankLine(l))) {
+      lines.splice(start, blockEnd - start);
+    }
+    return lines.join('\n');
+  }
+
   /**
    * Переименовывает (newName) или убирает (null) запись listener в «Дополнительно»:
    * записи без строки формы сервер считает новыми listeners, поэтому ключ остаётся в
@@ -181,44 +222,23 @@
     const lines = src.split('\n');
     const start = lines.findIndex((l) => /^listeners:\s*$/.test(l));
     if (start < 0) return src;
-    const indentOf = (l: string): number => l.length - l.trimStart().length;
-    const blank = (l: string): boolean => l.trim() === '';
     let end = start + 1;
-    while (end < lines.length && (blank(lines[end]) || /^\s/.test(lines[end]))) end++;
-    const first = lines.slice(start + 1, end).find((l) => !blank(l));
+    while (end < lines.length && (isBlankLine(lines[end]) || /^\s/.test(lines[end]))) end++;
+    const first = lines.slice(start + 1, end).find((l) => !isBlankLine(l));
     if (first === undefined) return src;
     const base = indentOf(first);
-    let at = -1;
-    for (let i = start + 1; i < end; i++) {
-      if (blank(lines[i]) || indentOf(lines[i]) !== base) continue;
-      if (parseKey(lines[i])?.name === oldName) {
-        at = i;
-        break;
-      }
-    }
+    const at = findListenerLine(lines, start, end, base, oldName);
     if (at < 0) return src;
-
-    if (newName !== null) {
-      const key = parseKey(lines[at]);
-      if (key === null) return src;
-      lines[at] = `${' '.repeat(base)}${keyText(newName)}:${lines[at].slice(key.end)}`;
-      return lines.join('\n');
-    }
-
-    let stop = at + 1;
-    while (stop < end && (blank(lines[stop]) || indentOf(lines[stop]) > base)) stop++;
-    lines.splice(at, stop - at);
-    const blockEnd = end - (stop - at);
-    // Записей не осталось: убирается и сам ключ listeners
-    if (!lines.slice(start + 1, blockEnd).some((l) => !blank(l))) {
-      lines.splice(start, blockEnd - start);
-    }
+    if (newName === null) return removeListenerBlock(lines, start, end, at, base);
+    const key = parseKey(lines[at]);
+    if (key === null) return src;
+    lines[at] = `${' '.repeat(base)}${keyText(newName)}:${lines[at].slice(key.end)}`;
     return lines.join('\n');
   }
 
   /** Текст «Дополнительно» после правки строк: переименования и удаления повторяются в нём. */
   function advancedFor(next: Row[]): string {
-    let out = section.advanced;
+    let out = advanced;
     const present = new Map(
       next.filter((r) => r.origName !== null).map((r) => [r.origName as string, r.name.trim()])
     );
@@ -230,9 +250,9 @@
     return out;
   }
 
-  async function save(form: Obj | null, advanced: string): Promise<void> {
+  async function save(form: Obj | null, adv: string): Promise<void> {
     if (form === null) return;
-    issues = await commitSection(kernel, ID, form, advanced);
+    issues = await commitSection(kernel, ID, form, adv);
   }
 
   /** Правка строк: в черновик уходит, только когда все строки верны. */
@@ -275,10 +295,11 @@
 
   function setTun(path: string, value: unknown): void {
     local = setPath(local, `tun.${path}`, value);
-    void save(formOf(rows, tunOf(local)), section.advanced);
+    void save(formOf(rows, tunOf(local)), advanced);
   }
 
   async function saveAdvanced(value: string): Promise<void> {
+    advanced = value;
     await save(formOf(rows, tunOf(local)), value);
   }
 
