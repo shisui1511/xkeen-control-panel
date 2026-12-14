@@ -12,7 +12,6 @@
     "Traffic.svelte": 4,
     "components/AuthLayout.svelte": 4,
     "components/BottomDock.svelte": 1,
-    "components/Card.svelte": 2,
     "components/DraftRestoreBanner.svelte": 1,
     "components/Modal.svelte": 2,
     "components/Sidebar.svelte": 1,
@@ -48,8 +47,7 @@
     "components/rules/RuleProvidersTab.svelte": 1,
     "components/settings/UpdatesPanel.svelte": 7,
     "components/status/SystemQuickMenu.svelte": 1,
-    "components/status/SystemStatusCapsule.svelte": 3,
-    "styles/global.css": 27
+    "components/status/SystemStatusCapsule.svelte": 3
   },
   "radius": {
     "Logs.svelte": 1,
@@ -61,8 +59,7 @@
     "components/PasswordStrengthMeter.svelte": 1,
     "components/ResponsiveSidebarPanel.svelte": 1,
     "components/proxies/ProxyGroupCard.svelte": 1,
-    "components/proxies/QuickSelectPopover.svelte": 1,
-    "styles/global.css": 6
+    "components/proxies/QuickSelectPopover.svelte": 1
   },
   "z-index": {
     "components/PingTargetQuickMenu.svelte": 1,
@@ -72,8 +69,7 @@
     "components/editor/BackupSidebar.svelte": 1,
     "components/editor/CodeMirrorEditor.svelte": 2,
     "components/editor/EditorHeaderActions.svelte": 1,
-    "components/proxies/QuickSelectPopover.svelte": 1,
-    "styles/global.css": 2
+    "components/proxies/QuickSelectPopover.svelte": 1
   },
   "shadow": {
     "Connections.svelte": 1,
@@ -87,7 +83,6 @@
     "components/Toast.svelte": 5,
     "components/network/ClientExitIpBadge.svelte": 2,
     "components/proxies/ProxyGroupCard.svelte": 1,
-    "components/status/SystemStatusCapsule.svelte": 1,
-    "styles/global.css": 10
+    "components/status/SystemStatusCapsule.svelte": 1
   }
 }
