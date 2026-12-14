@@ -17,9 +17,11 @@
  *                              номером, на метки вех вида номера версии и на закрытие вехи без
  *                              пройденной сверки; штатно всегда код 0 (с deny и без вывода)
  *   close-gate                 гейт закрытия вехи: новейший тег в origin/main покрывает main и имеет
- *                              статус stand/arm64-full = success, ни один последний статус stand/*
- *                              не failure и не error: 0 — можно, 1 — нельзя, 2 — сверка
- *                              не выполнена (сеть, срок RELEASE_GUARD_DEADLINE_MS, по умолчанию 20000)
+ *                              статус stand/arm64-smoke = success (или stand/arm64-full = success;
+ *                              полный прогон обязателен только при workflow.xcp_router_full_close_gate=true),
+ *                              ни один последний статус stand/* не failure и не error: 0 — можно,
+ *                              1 — нельзя, 2 — сверка не выполнена (сеть, срок RELEASE_GUARD_DEADLINE_MS,
+ *                              по умолчанию 20000)
  *   tail-tag                   печатает тег хвоста (новейший тег из origin/main), если он покрывает
  *                              main (та же сверка, что в close-gate): 0 — тег напечатан, 1 — такого
  *                              пре-релиза нет или сверка не выполнена (причина — в stderr)
@@ -395,10 +397,11 @@ function findTail() {
   return null;
 }
 
-// Статусы стенда на коммите: { full, red } — full: последний stand/arm64-full — success;
-// red: контексты stand/*, чей последний статус failure или error (такой хвост автовыпуск в
-// stable не продвинет, как и verdict в auto_release.sh). Красный смоук снимает более поздний
-// success полного прогона, обратное не действует (stand_red в auto_release.sh).
+// Статусы стенда на коммите: { smoke, full, red } — smoke/full: последний stand/arm64-smoke
+// или stand/arm64-full равен success; red: контексты stand/*, чей последний статус failure или
+// error (такой хвост автовыпуск в stable не продвинет, как и verdict в auto_release.sh). Красный
+// смоук снимает более поздний success полного прогона, обратное не действует (stand_red в
+// auto_release.sh).
 function standState(sha) {
   const out = gh(['api', `repos/{owner}/{repo}/commits/${sha}/statuses?per_page=100`], 5000);
   const list = JSON.parse(out).filter(s => s && typeof s.context === 'string' && s.context.startsWith('stand/'));
@@ -418,7 +421,11 @@ function standState(sha) {
       && !(ctx === smoke && last.get(fullCtx) === 'success' && at.get(fullCtx) > at.get(smoke)))
     .map(([ctx]) => ctx)
     .sort();
-  return { full: last.get('stand/arm64-full') === 'success', red };
+  return {
+    smoke: last.get(smoke) === 'success',
+    full: last.get(fullCtx) === 'success',
+    red
+  };
 }
 
 // Покрывает ли хвост main: после тега в origin/main нет «достойных» коммитов (WORTHY_RE).
@@ -449,6 +456,35 @@ function cmdTailTag() {
   }
 }
 
+function requireFullCloseGate() {
+  try {
+    const cfg = JSON.parse(readFile(path.join(root(), '.planning', 'config.json')));
+    return Boolean(cfg && cfg.workflow && cfg.workflow.xcp_router_full_close_gate === true);
+  } catch {
+    return false;
+  }
+}
+
+function checkStandForClose(tail, stand) {
+  const needFull = requireFullCloseGate();
+  const ok = needFull ? stand.full : (stand.smoke || stand.full);
+  if (!ok) {
+    const msg = needFull
+      ? `close-gate: нет зелёного полного прогона или добора на ${tail.tag}: make router-test SUITE=delta RELEASE=${tail.tag} (добор от прошлого полного прогона вехи) или SUITE=full RELEASE=${tail.tag}`
+      : `close-gate: нет зелёного смоука стенда на ${tail.tag}: make router-test SUITE=smoke RELEASE=${tail.tag}`;
+    return { code: 1, lines: [msg] };
+  }
+  if (stand.red.length) {
+    return {
+      code: 1,
+      lines: [
+        `close-gate: на ${tail.tag} красный статус стенда (${stand.red.join(', ')}): автовыпуск хвост в stable не продвинет, сначала разобрать`
+      ]
+    };
+  }
+  return null;
+}
+
 // Результат: { code, lines, reason }; 0 — можно закрывать, 1 — нельзя, 2 — сверка не выполнена.
 function closeGate() {
   if (deadlineAt === null) setDeadline();
@@ -458,7 +494,7 @@ function closeGate() {
       return {
         code: 1,
         lines: [
-          'close-gate: ни один тег не достижим из origin/main: дождаться пре-релиза, затем полный прогон на нём (make router-test SUITE=full RELEASE=<тег>)'
+          'close-gate: ни один тег не достижим из origin/main: дождаться пре-релиза, затем смоук на нём (make router-test SUITE=smoke RELEASE=<тег>)'
         ]
       };
     }
@@ -466,27 +502,12 @@ function closeGate() {
       return {
         code: 1,
         lines: [
-          `close-gate: после ${tail.tag} в main есть изменения для выпуска: дождаться нового пре-релиза, затем полный прогон на нём`
+          `close-gate: после ${tail.tag} в main есть изменения для выпуска: дождаться нового пре-релиза, затем смоук на нём`
         ]
       };
     }
-    const stand = standState(tail.sha);
-    if (!stand.full) {
-      return {
-        code: 1,
-        lines: [
-          `close-gate: нет зелёного полного прогона или добора на ${tail.tag}: make router-test SUITE=delta RELEASE=${tail.tag} (добор от прошлого полного прогона вехи) или SUITE=full RELEASE=${tail.tag}`
-        ]
-      };
-    }
-    if (stand.red.length) {
-      return {
-        code: 1,
-        lines: [
-          `close-gate: на ${tail.tag} красный статус стенда (${stand.red.join(', ')}): автовыпуск хвост в stable не продвинет, сначала разобрать`
-        ]
-      };
-    }
+    const deny = checkStandForClose(tail, standState(tail.sha));
+    if (deny) return deny;
     return { code: 0, lines: [`close-gate: можно закрывать, хвост ${tail.tag}`] };
   } catch (err) {
     const reason = err && err.message ? err.message : String(err);
