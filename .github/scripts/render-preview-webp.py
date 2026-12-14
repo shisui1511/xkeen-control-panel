@@ -212,7 +212,29 @@ def render_timeline(stages, nav_y):
     return tb.frames, tb.durations
 
 
+def resize_png_under_limit(src_png, dst_png, width, height, max_bytes=1024 * 1024):
+    os.makedirs(os.path.dirname(os.path.abspath(dst_png)), exist_ok=True)
+    img = Image.open(src_png).convert("RGB")
+    resized = img.resize((width, height), Image.Resampling.LANCZOS)
+    resized.save(dst_png, format="PNG", optimize=True, compress_level=9)
+    size = os.path.getsize(dst_png)
+    if size >= max_bytes:
+        quantized = resized.quantize(colors=256, method=Image.Quantize.FASTOCTREE)
+        quantized.save(dst_png, format="PNG", optimize=True, compress_level=9)
+        size = os.path.getsize(dst_png)
+    print(f"render-preview-webp: resized PNG {width}x{height} -> {dst_png} ({size / 1024:.1f} KB)")
+
+
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "--resize-png":
+        if len(sys.argv) != 6:
+            sys.exit(
+                "Usage: render-preview-webp.py --resize-png <src-png> <dst-png> <width> <height>"
+            )
+        resize_png_under_limit(
+            sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
+        )
+        return
     if len(sys.argv) < 3:
         sys.exit("Usage: render-preview-webp.py <shots-dir> <out-webp>")
     shots_dir, out_webp = sys.argv[1], sys.argv[2]

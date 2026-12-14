@@ -1,16 +1,19 @@
 #!/usr/bin/env node
 /**
  * Автоматическая съёмка обезличенных @2x скриншотов (dark/light), студийных
- * витринных карточек (oil-showcase) и 60fps lossless (VP8L) превью
- * (.github/assets/preview.webp) с реального роутера стенда.
+ * витринных карточек (oil-showcase), 60fps lossless (VP8L) превью
+ * (.github/assets/preview.webp) и обложки (.github/assets/social-preview.png)
+ * с реального роутера стенда.
  *
  * Перед запуском скрипт проверяет scripts/router/progress.mjs: если на стенде идёт
- * прогон или удерживается чужая блокировка, съёмка не запускается.
+ * прогон или удерживается чужая блокировка, съёмка не запускается (если не передан
+ * --under-lock / RT_LOCK_HELD=1 родительским процессом).
  *
  * Использование:
- *   node .github/scripts/capture-preview.mjs --check          # проверка готовности без подключения
- *   node .github/scripts/capture-preview.mjs [--target arm64] # съёмка скриншотов, витрин и анимации
- *   node .github/scripts/capture-preview.mjs --allow-hold     # разрешить съёмку под своим RT_HOLD_MINUTES
+ *   node .github/scripts/capture-preview.mjs --check                      # проверка готовности
+ *   node .github/scripts/capture-preview.mjs [--target arm64]             # съёмка в текущую копию
+ *   node .github/scripts/capture-preview.mjs --assets-dir <dir>           # запись в указанный каталог
+ *   node .github/scripts/capture-preview.mjs --allow-hold | --under-lock  # работа под своей блокировкой
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -18,15 +21,20 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import {
+  renderSocialPreview,
+  resolveMainRoot,
+} from "./render-social-preview.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, "../..");
-const ASSETS_DIR = path.join(ROOT, ".github/assets");
-const SHOTS_DIR = path.join(ASSETS_DIR, "screenshots");
+const MAIN_ROOT = resolveMainRoot(ROOT);
+const DEFAULT_ASSETS_DIR = path.join(ROOT, ".github/assets");
 const LOSSLESS_PREVIEW_SCRIPT = path.join(__dirname, "render-preview-webp.py");
+const SOCIAL_PREVIEW_SCRIPT = path.join(__dirname, "render-social-preview.mjs");
 const PLAYWRIGHT_ENTRY = path.join(
-  ROOT,
+  MAIN_ROOT,
   "frontend/node_modules/@playwright/test",
 );
 
@@ -71,6 +79,10 @@ function applyFlag(opts, argv, idx) {
     opts.allowHold = true;
     return idx;
   }
+  if (arg === "--under-lock") {
+    opts.underLock = true;
+    return idx;
+  }
   if (arg === "-h" || arg === "--help") {
     opts.help = true;
     return idx;
@@ -79,11 +91,22 @@ function applyFlag(opts, argv, idx) {
     opts.target = argv[idx + 1].trim();
     return idx + 1;
   }
+  if (arg === "--assets-dir" && idx + 1 < argv.length) {
+    opts.assetsDir = path.resolve(argv[idx + 1].trim());
+    return idx + 1;
+  }
   throw new Error(`Неизвестный аргумент: ${arg}`);
 }
 
 function parseArgs(argv) {
-  const opts = { check: false, allowHold: false, help: false, target: "" };
+  const opts = {
+    check: false,
+    allowHold: false,
+    underLock: false,
+    help: false,
+    target: "",
+    assetsDir: DEFAULT_ASSETS_DIR,
+  };
   for (let i = 0; i < argv.length; i++) {
     i = applyFlag(opts, argv, i);
   }
@@ -96,11 +119,10 @@ function parseArgs(argv) {
 }
 
 function readStandProgress() {
-  const mainRoot = (process.env.XCP_MAIN_ROOT || "").trim() || ROOT;
-  const progressScript = path.join(mainRoot, "scripts/router/progress.mjs");
+  const progressScript = path.join(MAIN_ROOT, "scripts/router/progress.mjs");
   if (!fs.existsSync(progressScript)) return null;
   const raw = execFileSync("node", [progressScript, "--json"], {
-    cwd: mainRoot,
+    cwd: MAIN_ROOT,
     encoding: "utf8",
   });
   return JSON.parse(raw);
@@ -109,8 +131,8 @@ function readStandProgress() {
 function resolveTargetsFile() {
   const envFile = (process.env.XCP_TARGETS_FILE || "").trim();
   return envFile
-    ? path.resolve(ROOT, envFile)
-    : path.join(ROOT, "scripts/router/targets.local.env");
+    ? path.resolve(MAIN_ROOT, envFile)
+    : path.join(MAIN_ROOT, "scripts/router/targets.local.env");
 }
 
 function stripQuotes(val) {
@@ -207,7 +229,7 @@ async function sanitizePage(page) {
     const hideTestOverlays = () => {
       document
         .querySelectorAll(
-          '[data-testid="setup-checklist-card"], .toast-container',
+          '[data-testid="setup-checklist-card"], .toast-container, .update-banner',
         )
         .forEach((el) => {
           if (el instanceof HTMLElement) el.style.display = "none";
@@ -484,19 +506,22 @@ function resolvePillowPython(preferredPython) {
   return "python3";
 }
 
-function renderLosslessPreviewWebp(shotsSourceDir, preferredPython) {
+function renderLosslessPreviewWebp(shotsSourceDir, assetsDir, preferredPython) {
   const py = resolvePillowPython(preferredPython);
-  const webpOut = path.join(ASSETS_DIR, "preview.webp");
-  fs.mkdirSync(ASSETS_DIR, { recursive: true });
+  const webpOut = path.join(assetsDir, "preview.webp");
+  fs.mkdirSync(assetsDir, { recursive: true });
   execFileSync(py, [LOSSLESS_PREVIEW_SCRIPT, shotsSourceDir, webpOut], {
     stdio: "inherit",
   });
 }
 
-function collectStandState(allowHold) {
+function collectStandState(allowHold, assetsDir) {
   const progress = readStandProgress();
   const plugins = resolvePluginPaths();
   const py = resolvePillowPython(plugins.pillowPython);
+  const logoReady =
+    fs.existsSync(path.join(assetsDir, "logo.svg")) ||
+    fs.existsSync(path.join(MAIN_ROOT, ".github/assets/logo.svg"));
   return {
     ffmpegReady: hasBinary("ffmpeg", ["-version"]),
     playwrightReady: fs.existsSync(PLAYWRIGHT_ENTRY),
@@ -505,6 +530,7 @@ function collectStandState(allowHold) {
     pillowWebpReady:
       fs.existsSync(LOSSLESS_PREVIEW_SCRIPT) &&
       hasBinary(py, ["-c", "import PIL"]),
+    socialPreviewReady: fs.existsSync(SOCIAL_PREVIEW_SCRIPT) && logoReady,
     progress,
     busyRunning: Boolean(progress && progress.state === "running"),
     busyHold: Boolean(
@@ -521,6 +547,7 @@ function printCheckSummary(state) {
   console.log(
     `lossless-webp-60fps: ${state.pillowWebpReady ? "ok" : "missing"}`,
   );
+  console.log(`social-preview: ${state.socialPreviewReady ? "ok" : "missing"}`);
   if (state.busyRunning) {
     console.log(`stand: busy (${state.progress.line || state.progress.suite})`);
     return;
@@ -534,15 +561,15 @@ function printCheckSummary(state) {
   console.log("stand: free");
 }
 
-function ensureCaptureAllowed(state) {
-  if (state.busyRunning) {
+function ensureCaptureAllowed(state, underLock) {
+  if (!underLock && state.busyRunning) {
     const info = state.progress.line || state.progress.suite;
     console.error(
       `Стенд занят прогоном (${info}) — дождитесь завершения перед съёмкой превью.`,
     );
     process.exit(2);
   }
-  if (state.busyHold) {
+  if (!underLock && state.busyHold) {
     console.error(
       "На стенде активна блокировка RT_HOLD_MINUTES — передайте --allow-hold, если она принадлежит вам.",
     );
@@ -553,13 +580,13 @@ function ensureCaptureAllowed(state) {
   }
 }
 
-async function captureScreenshotsForTheme(page, tmpDir, theme) {
+async function captureScreenshotsForTheme(page, tmpDir, shotsDir, theme) {
   const out = {};
   await switchTheme(page, theme);
   for (const screen of SCREENS) {
     await navigateByHash(page, screen.route);
     const pngPath = path.join(tmpDir, `${screen.name}-${theme}.png`);
-    const webpPath = path.join(SHOTS_DIR, `${screen.name}-${theme}.webp`);
+    const webpPath = path.join(shotsDir, `${screen.name}-${theme}.webp`);
     await page.screenshot({ path: pngPath, fullPage: false });
     encodeWebpStill(pngPath, webpPath);
     out[screen.name] = pngPath;
@@ -567,7 +594,7 @@ async function captureScreenshotsForTheme(page, tmpDir, theme) {
   return out;
 }
 
-function renderOilShowcaseCards(shots, tmpDir, oilScript) {
+function renderOilShowcaseCards(shots, tmpDir, shotsDir, oilScript) {
   if (!fs.existsSync(oilScript)) return;
   const specPath = path.join(tmpDir, "cards.spec.json");
   const outDir = path.join(tmpDir, "oil-out");
@@ -624,13 +651,14 @@ function renderOilShowcaseCards(shots, tmpDir, oilScript) {
   for (const id of ["showcase-split", "showcase-bento"]) {
     const rendered = path.join(outDir, "png", `${id}.png`);
     if (fs.existsSync(rendered)) {
-      encodeWebpStill(rendered, path.join(SHOTS_DIR, `${id}.webp`));
+      encodeWebpStill(rendered, path.join(shotsDir, `${id}.webp`));
     }
   }
 }
 
-async function runCaptureSession(browser, creds, tmpDir) {
+async function runCaptureSession(browser, creds, tmpDir, assetsDir) {
   const plugins = resolvePluginPaths();
+  const shotsDir = path.join(assetsDir, "screenshots");
   const ctx = await browser.newContext({
     baseURL: creds.url,
     locale: "ru-RU",
@@ -645,57 +673,85 @@ async function runCaptureSession(browser, creds, tmpDir) {
   try {
     await loginPanel(page, creds.password);
     prevKernel = await ensureMihomoActive(page);
-    shots.dark = await captureScreenshotsForTheme(page, tmpDir, "dark");
-    shots.light = await captureScreenshotsForTheme(page, tmpDir, "light");
+    shots.dark = await captureScreenshotsForTheme(
+      page,
+      tmpDir,
+      shotsDir,
+      "dark",
+    );
+    shots.light = await captureScreenshotsForTheme(
+      page,
+      tmpDir,
+      shotsDir,
+      "light",
+    );
   } finally {
     await restoreKernel(page, prevKernel);
     await logoutPanel(page);
     await ctx.close();
   }
 
-  renderOilShowcaseCards(shots, tmpDir, plugins.oilScript);
-  renderLosslessPreviewWebp(tmpDir, plugins.pillowPython);
+  renderOilShowcaseCards(shots, tmpDir, shotsDir, plugins.oilScript);
+  renderLosslessPreviewWebp(tmpDir, assetsDir, plugins.pillowPython);
+  await renderSocialPreview({
+    browser,
+    mainRoot: MAIN_ROOT,
+    assetsDir,
+    dashShotPath: shots.dark.dashboard,
+    outPath: path.join(assetsDir, "social-preview.png"),
+    pillowPython: plugins.pillowPython,
+  });
   console.log(
-    "capture-preview: готовы скриншоты и витрины (.github/assets/screenshots/) и 60fps lossless preview.webp",
+    "capture-preview: готовы скриншоты, витрины, 60fps lossless preview.webp и social-preview.png",
   );
+}
+
+function resolveLeakCheckRoot(assetsDir) {
+  const candidate = path.resolve(assetsDir, "../..");
+  if (fs.existsSync(path.join(candidate, "scripts/router/check-leaks.sh"))) {
+    return candidate;
+  }
+  return ROOT;
 }
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
     console.log(
-      "Использование: node .github/scripts/capture-preview.mjs [--check] [--target <id>] [--allow-hold]",
+      "Использование: node .github/scripts/capture-preview.mjs [--check] [--target <id>] [--assets-dir <dir>] [--allow-hold] [--under-lock]",
     );
     return;
   }
 
-  const state = collectStandState(opts.allowHold);
+  const underLock = opts.underLock || process.env.RT_LOCK_HELD === "1";
+  const state = collectStandState(opts.allowHold, opts.assetsDir);
   if (opts.check) {
     printCheckSummary(state);
     return;
   }
-  ensureCaptureAllowed(state);
+  ensureCaptureAllowed(state, underLock);
 
   const { chromium } = loadPlaywright();
   const creds = loadTargetCredentials(opts.target);
   console.log(`capture-preview: старт съёмки (цель: ${creds.targetId})`);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xcp-preview-"));
-  fs.mkdirSync(SHOTS_DIR, { recursive: true });
+  fs.mkdirSync(path.join(opts.assetsDir, "screenshots"), { recursive: true });
   const launchOpts = process.env.CHROMIUM_PATH
     ? { executablePath: process.env.CHROMIUM_PATH }
     : {};
   const browser = await chromium.launch(launchOpts);
 
   try {
-    await runCaptureSession(browser, creds, tmpDir);
+    await runCaptureSession(browser, creds, tmpDir, opts.assetsDir);
   } finally {
     await browser.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  execFileSync("sh", [path.join(ROOT, "scripts/router/check-leaks.sh")], {
-    cwd: ROOT,
+  const leakRoot = resolveLeakCheckRoot(opts.assetsDir);
+  execFileSync("sh", [path.join(leakRoot, "scripts/router/check-leaks.sh")], {
+    cwd: leakRoot,
     stdio: "inherit",
   });
 }

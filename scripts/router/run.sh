@@ -163,7 +163,10 @@
 #                        предок HEAD. Итог — строка «Статус на GitHub» в summary.md; код выхода
 #                        прогона от публикации не зависит. Сбой посреди прогона даёт красный
 #                        статус; повторный прогон перекрывает его (побеждает последний статус
-#                        контекста). У full и delta с RELEASE состав не сужается: заданные
+#                        контекста). Для стабильного тега (vX.Y.Z) после зелёного SUITE=smoke с
+#                        опубликованным stand/arm64-smoke автоматически переснимаются скриншоты и
+#                        превью в PR docs(readme) (RT_SKIP_PREVIEW=1 отключает). У full и delta с
+#                        RELEASE состав не сужается: заданные
 #                        RT_CORES, RT_SEL_DIR, RT_GO_*, RT_SPECS*, RT_PW_GREP*, RT_PW_INVERT,
 #                        RT_RESULTS_NAME или RT_ART_SUB — отказ с кодом 2 до блокировки
 #   SPEC=<файл>          спека набора session (путь от корня рабочей копии или абсолютный)
@@ -3006,6 +3009,7 @@ cat "$RT_REPORT/summary.md"
 # тега не предок HEAD. Прерванный прогон досюда не доходит (выход по RT_INTR раньше). Код выхода
 # прогона не меняется.
 publish_release_status() {
+  RT_PREVIEW_TARGET=""
   [ -n "${RELEASE:-}" ] || return 0
   case "$SUITE_NAME" in
     smoke | full | delta) ;;
@@ -3094,6 +3098,11 @@ publish_release_status() {
         sh "$SCRIPT_DIR/release-status.sh" "$RELEASE" "$_pctx" "$_pstate" "$_pdesc" || _prc=$?
         if [ "$_prc" -eq 0 ]; then
           _pline="- Статус на GitHub: $_pctx $_pstate"
+          if [ "$SUITE_NAME" = smoke ] && [ "$_pstate" = success ] && [ "$_parch" = arm64 ] && [ -z "$RT_PREVIEW_TARGET" ]; then
+            if printf '%s\n' "$RELEASE" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+              RT_PREVIEW_TARGET=$_pt
+            fi
+          fi
         else
           _pline="- Статус на GitHub: не отправлен (ошибка отправки)"
         fi
@@ -3229,9 +3238,36 @@ auto_bisect() {
   done
 }
 
+# Автоматическое обновление скриншотов и превью README после зелёного смоука стабильного релиза.
+# Выполняется под уже удерживаемой блокировкой стенда (RT_LOCK_HELD=1); сбой не меняет код выхода прогона.
+auto_update_preview() {
+  [ -n "${RT_PREVIEW_TARGET:-}" ] || return 0
+  [ "$RT_INTR" != 1 ] || return 0
+  if [ "${RT_SKIP_PREVIEW:-0}" = 1 ]; then
+    echo "- Превью README: пропущено (RT_SKIP_PREVIEW=1)" >>"$RT_REPORT/summary.md"
+    return 0
+  fi
+  echo "router-test: обновление скриншотов и превью для стабильного релиза $RELEASE..."
+  _pv_out=""
+  _pv_rc=0
+  _pv_out=$(sh "$ROOT/.github/scripts/preview-release.sh" --release "$RELEASE" --target "$RT_PREVIEW_TARGET" --already-deployed 2>&1) || _pv_rc=$?
+  printf '%s\n' "$_pv_out"
+  _pv_pr=$(printf '%s\n' "$_pv_out" | awk '/^preview-pr: / {print $2}' | tail -n 1)
+  if [ "$_pv_rc" -eq 0 ] && [ -n "$_pv_pr" ] && [ "$_pv_pr" != "unchanged" ]; then
+    _pv_line="- Превью README: $_pv_pr"
+  elif [ "$_pv_rc" -eq 0 ]; then
+    _pv_line="- Превью README: без изменений"
+  else
+    _pv_line="- Превью README: не обновлено (повторить: make preview RELEASE=$RELEASE)"
+  fi
+  echo "$_pv_line" >>"$RT_REPORT/summary.md"
+  echo "router-test: ${_pv_line#- }"
+}
+
 # Статус релиза от поиска не зависит и ставится до него: поиск меняет стенд (сборки старых коммитов),
 # и обрыв связи после многочасового поиска не должен отменять статус честного прогона.
 publish_release_status
+auto_update_preview
 
 if [ "$SUITE" = bisect ]; then
   bisect_suite

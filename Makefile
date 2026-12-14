@@ -1,4 +1,4 @@
-.PHONY: build clean lint fmt deps hooks router-arm64 router-arm64-cover router-mipsle router-mips router-test router-test-unattended router-watch proto tidy
+.PHONY: build clean lint fmt deps hooks router-arm64 router-arm64-cover router-mipsle router-mips router-test router-test-unattended router-watch preview proto tidy
 
 BINARY_NAME=xcp
 # Single source of truth for the version: scripts/version.sh (git tags +
@@ -107,6 +107,14 @@ clean:
 tidy_on = $(and $(filter command line,$(origin $(1))),$(filter 1,$(words $($(1)))),$(filter 1,$($(1))))
 tidy:
 	sh scripts/tidy.sh $(if $(call tidy_on,APPLY),--apply) $(if $(call tidy_on,REMOTE),--remote)
+
+# Пересъёмка скриншотов, витрин, 60 FPS lossless preview.webp и social-preview.png со стенда.
+#   make preview [RELEASE=<тег|latest>] [ROUTERS=arm64] [LOCAL=1]
+# По умолчанию собирает ассеты в отдельном worktree от origin/main и открывает PR docs(readme);
+# LOCAL=1 — записывает файлы в текущую рабочую копию. На стабильных релизах (vX.Y.Z) вызывается
+# автоматически в конце зелёного SUITE=smoke RELEASE=<тег> (RT_SKIP_PREVIEW=1 отключает).
+preview:
+	sh .github/scripts/preview-release.sh $(if $(RELEASE),--release "$(RELEASE)") $(if $(filter 1,$(LOCAL)),--local)
 
 # Необязательная генерация protobuf/gRPC кода (локально, не в CI)
 proto:
