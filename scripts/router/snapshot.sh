@@ -852,6 +852,52 @@ cmd_cleanup() {
   say "снимок удалён"
 }
 
+# Быстрое лечение ключевых инвариантов между ветвями ядер и перед confirm без перезапуска ядра:
+# возвращает пропавший xcp.yaml, поднимает упавший xcp, убирает «припаркованные» тестовые профили
+# Mihomo (если панель не владеет Mihomo, но config.yaml пропал или остался симлинком на тестовый файл).
+cmd_heal() {
+  [ -f "$BASE/complete" ] || return 0
+  healed=0
+  if [ ! -f /opt/etc/xcp/xcp.yaml ] && grep -qxF '/opt/etc/xcp/xcp.yaml' "$BASE/files.txt" 2>/dev/null; then
+    if "$TAR" -C / --no-recursion -xpzf "$BASE/baseline.tar.gz" opt/etc/xcp/xcp.yaml 2>/dev/null; then
+      say "heal: восстановлен /opt/etc/xcp/xcp.yaml"
+      stop_xcp >/dev/null 2>&1 || true
+      start_xcp >/dev/null 2>&1 || true
+      healed=$((healed + 1))
+    fi
+  elif grep -q '^xcp=yes' "$BASE/kernel.txt" 2>/dev/null && ! pidof xcp >/dev/null 2>&1; then
+    say "heal: повторный запуск xcp"
+    start_xcp >/dev/null 2>&1 || true
+    healed=$((healed + 1))
+  fi
+  cur_m=$(readlink /opt/etc/mihomo/config.yaml 2>/dev/null || true)
+  case "$cur_m" in
+    *profiles/xcp-main.yaml) ;;
+    *)
+      base_m=$(awk -F'\t' '$1 == "/opt/etc/mihomo/config.yaml" {print $2; exit}' "$BASE/md5.txt" 2>/dev/null || true)
+      if [ -n "$base_m" ]; then
+        now_m=$(hash_of /opt/etc/mihomo/config.yaml 2>/dev/null || true)
+        if [ ! -e /opt/etc/mihomo/config.yaml ] || { [ -L /opt/etc/mihomo/config.yaml ] && [ "$now_m" != "$base_m" ]; }; then
+          rm -f /opt/etc/mihomo/config.yaml
+          if "$TAR" -C / --no-recursion -xpzf "$BASE/baseline.tar.gz" opt/etc/mihomo/config.yaml 2>/dev/null; then
+            say "heal: восстановлен /opt/etc/mihomo/config.yaml"
+            healed=$((healed + 1))
+          fi
+        fi
+      fi
+      for pf in /opt/etc/mihomo/profiles/rt*.yaml; do
+        [ -e "$pf" ] || continue
+        if ! grep -qxF "$pf" "$BASE/files.txt" 2>/dev/null; then
+          rm -f "$pf"
+          healed=$((healed + 1))
+        fi
+      done
+      ;;
+  esac
+  say "heal: исправлений $healed"
+  return 0
+}
+
 cmd_status() {
   versions_now
   say "core=$(active_core)"
@@ -872,11 +918,12 @@ case "$cmd" in
   snapshot) cmd_snapshot ;;
   restore) cmd_restore ;;
   verify) cmd_verify ;;
+  heal) cmd_heal ;;
   classify) cmd_classify ;;
   cleanup) cmd_cleanup ;;
   status) cmd_status ;;
   *)
-    say "usage: snapshot.sh preflight|snapshot|restore|verify|classify|cleanup|status"
+    say "usage: snapshot.sh preflight|snapshot|restore|verify|heal|classify|cleanup|status"
     exit 2
     ;;
 esac

@@ -1755,6 +1755,8 @@ EOF
     done
     _cf_sd="$RT_REPORT/$_t/confirm.sel.d"
     rm -rf "$_cf_sd"
+    # Лечение ключевых инвариантов перед подтверждающим перепрогоном (RETRY_ISOLATED)
+    rt_stage "$_t" "confirm-heal" rt_snap_remote "$_t" heal >/dev/null 2>&1 || true
     # строки результатов и артефакты перепрогона — отдельно от основного прохода (в том числе
     # stand-ready после Go-тестов перепрогона)
     RT_RESULTS_NAME=confirm.tsv
@@ -2010,11 +2012,12 @@ EOF
       _g_run=""
     fi
 
-    # Перед второй и последующими ветвями идемпотентно сверяем и при необходимости
-    # восстанавливаем полный блок xcp-rt строго до захвата границы xcp.log (_from/_ino/_fp),
-    # чтобы паника go test -timeout посреди RealTime-теста в прошлой ветви не оставила
-    # эту ветвь с неполным xcp.env. При совпавшем блоке rt_rtenv_write возвращает unchanged
-    # без перезапуска панели.
+    # Перед второй и последующими ветвями быстро лечим ключевые инварианты (xcp.yaml, xcp,
+    # припаркованные профили Mihomo) и идемпотентно сверяем блок xcp-rt строго до захвата
+    # границы xcp.log (_from/_ino/_fp).
+    if [ "$_first" = 0 ]; then
+      rt_stage "$_t" "heal-$_c" rt_snap_remote "$_t" heal >/dev/null 2>&1 || true
+    fi
     if [ "$_first" = 0 ] && [ "${RT_RTENV:-0}" = 1 ]; then
       _rw2=0
       rt_stage "$_t" "rt-env-write-$_c" rt_rtenv_write "$_t" >>"$RT_REPORT/$_t/rtenv.log" 2>&1 || _rw2=$?

@@ -311,7 +311,7 @@ trap 'exit 130' INT TERM HUP
 if [ "$OBSERVE_ONLY" != 1 ]; then
   # --- kernel-running ----------------------------------------------------------
   rc=0
-  out=$(rt_stage "$ID" smoke-kernel rt_ssh "$ID" 'rm -rf /opt/tmp/xcp-rt; /opt/sbin/xkeen -status 2>&1; echo "xray_pid=$(pidof xray | cut -d" " -f1)"; echo "mihomo_pid=$(pidof mihomo | cut -d" " -f1)"') || rc=$?
+  out=$(rt_stage "$ID" smoke-kernel rt_ssh "$ID" 'rm -rf /tmp/xcp-rt /opt/tmp/xcp-rt /opt/tmp/xcp-rt-bin; /opt/sbin/xkeen -status 2>&1; echo "xray_pid=$(pidof xray | cut -d" " -f1)"; echo "mihomo_pid=$(pidof mihomo | cut -d" " -f1)"') || rc=$?
   [ "$rc" != 3 ] || lost
   clean=$(printf '%s\n' "$out" | sed "s/${ESC}\[[0-9;]*[A-Za-z]//g")
   xpid=$(printf '%s\n' "$clean" | sed -n 's/^xray_pid=//p')
