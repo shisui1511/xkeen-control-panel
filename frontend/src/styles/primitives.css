@@ -52,7 +52,7 @@ body {
 /* ------------ Typography ------------- */
 h1 {
   font-size: var(--font-size-2xl);
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.01em;
   margin-bottom: var(--spacing-1);
   color: var(--fg-primary);
@@ -67,7 +67,7 @@ h2 {
 
 h3 {
   font-size: var(--font-size-base);
-  font-weight: 700;
+  font-weight: 600;
   margin-bottom: var(--spacing-2);
   color: var(--fg-primary);
   letter-spacing: 0.01em;
@@ -87,6 +87,15 @@ p {
   box-shadow: var(--shadow);
 }
 
+.card-flat {
+  box-shadow: none;
+}
+
+.card-flush {
+  padding: 0;
+  overflow: hidden;
+}
+
 /* Card title — Netcraze‑style: uppercase muted, small letter‑spacing,
    no heavy bottom border. Drag‑handle / settings sit on the right via
    the optional .ct-actions span (just put one inside .card-title). */
@@ -95,14 +104,20 @@ h2.card-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: calc(-1 * var(--card-pad)) calc(-1 * var(--card-pad)) 18px;
-  padding: var(--spacing-4) 22px var(--spacing-3);
+  margin: calc(-1 * var(--card-pad)) calc(-1 * var(--card-pad)) var(--spacing-4);
+  padding: var(--spacing-4) var(--spacing-5) var(--spacing-3);
   font-size: var(--font-size-xs);
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--fg-secondary);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   border-bottom: 0;
+}
+
+.card-actions {
+  display: flex;
+  gap: var(--spacing-2);
+  align-items: center;
 }
 
 [data-density='compact'] .card .card-title,
@@ -115,7 +130,7 @@ h2.card-title {
   display: inline-flex;
   gap: var(--spacing-0-5);
   align-items: center;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   text-transform: none;
   letter-spacing: 0;
   font-weight: 500;
@@ -189,7 +204,7 @@ h2.card-title {
 }
 
 .card.card-rows .card-empty {
-  padding: 28px var(--card-pad);
+  padding: var(--spacing-6) var(--card-pad);
   text-align: center;
   font-size: var(--font-size-sm);
   color: var(--fg-secondary);
@@ -266,7 +281,7 @@ h2.card-title {
   background: var(--accent);
   color: var(--btn-primary-text);
   border-color: var(--accent);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-sm);
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -282,7 +297,7 @@ h2.card-title {
 
 .btn-secondary:hover:not(:disabled) {
   border-color: var(--accent-line);
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--hover);
 }
 
@@ -324,6 +339,24 @@ h2.card-title {
   gap: var(--spacing-1-5);
   padding: 0 var(--spacing-2-5);
   font-size: var(--font-size-xs);
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .btn-xs {
+    position: relative;
+  }
+
+  .btn-xs::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    min-width: 44px;
+    min-height: 44px;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
 }
 
 /* Кнопка-иконка без подписи: квадрат по высоте кнопки; aria-label обязателен */
@@ -527,7 +560,7 @@ input[type='number'] {
 
 .form-label {
   display: block;
-  margin-bottom: 0.4rem;
+  margin-bottom: var(--spacing-1-5);
   font-weight: 600;
   font-size: var(--font-size-xs);
   letter-spacing: 0;
@@ -556,6 +589,12 @@ input[type='number'] {
   height: 1lh;
 }
 
+.alert-info {
+  background: color-mix(in srgb, var(--accent-text) 8%, transparent);
+  border-color: color-mix(in srgb, var(--accent-text) 35%, transparent);
+  color: var(--accent-text);
+}
+
 .alert-success {
   background: color-mix(in srgb, var(--success) 8%, transparent);
   border-color: color-mix(in srgb, var(--success) 35%, transparent);
@@ -580,6 +619,10 @@ input[type='number'] {
 
 .alert strong {
   color: var(--warning);
+}
+
+.alert-info strong {
+  color: var(--accent-text);
 }
 
 .alert-success strong {
@@ -622,55 +665,7 @@ input[type='number'] {
   background-color: var(--surface-tint);
 }
 
-/* ------------ Confirm modal ------------- */
-.confirm-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.65);
-  -webkit-backdrop-filter: blur(2px);
-  backdrop-filter: blur(2px);
-  z-index: 300;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--spacing-4);
-  animation: overlayFadeIn var(--duration-fast) var(--ease-out);
-}
-
-.confirm-modal {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: var(--spacing-6);
-  max-width: 420px;
-  width: 100%;
-  box-shadow: 0 30px 60px -16px rgba(0, 0, 0, 0.6);
-  animation: dialogRise var(--duration-move) var(--ease-out);
-}
-
-@keyframes overlayFadeIn {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes dialogRise {
-  from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.98);
-  }
-}
-
-.confirm-modal h3 {
-  margin-bottom: var(--spacing-3);
-  color: var(--danger);
-}
-
-.confirm-modal p {
-  margin-bottom: var(--spacing-5);
-  color: var(--fg-secondary);
-}
-
+/* ------------ Modal actions ------------- */
 .confirm-modal-actions {
   display: flex;
   gap: var(--spacing-3);
@@ -684,7 +679,7 @@ input[type='number'] {
   height: 8px;
   border-radius: 50%;
   margin-right: var(--spacing-2);
-  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bg-deep) 35%, transparent);
   position: relative;
 }
 
@@ -760,7 +755,7 @@ input[type='number'] {
 select.input {
   min-height: var(--input-h);
   height: var(--input-h);
-  padding: 0 11px;
+  padding: 0 var(--spacing-3);
   box-sizing: border-box;
   background: var(--bg-elevated);
   border: 1px solid var(--border-control);
@@ -791,7 +786,7 @@ select.input:focus {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-1-5);
-  padding: 5px var(--spacing-2-5);
+  padding: var(--spacing-1) var(--spacing-2-5);
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -827,7 +822,7 @@ table.data-table {
 table.data-table thead th {
   background: var(--surface-tint);
   text-align: left;
-  padding: 11px var(--spacing-3-5);
+  padding: var(--spacing-2-5) var(--spacing-3-5);
   font-size: var(--font-size-xs);
   letter-spacing: 0;
   font-weight: 700;
@@ -857,7 +852,7 @@ table.data-table tbody tr:hover {
 
 .empty-cell {
   text-align: center;
-  padding: 30px !important;
+  padding: var(--spacing-8) !important;
   color: var(--fg-dim);
   font-style: italic;
 }
@@ -1087,7 +1082,7 @@ a.badge:hover {
   height: 7px;
   border-radius: 50%;
   background: var(--danger);
-  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bg-deep) 40%, transparent);
 }
 
 .status-indicator.connected {
@@ -1100,40 +1095,6 @@ a.badge:hover {
   background: var(--success);
   box-shadow: 0 0 8px var(--success);
   animation: ledPulse 2.4s infinite;
-}
-
-/* ----- Tabs ----- */
-.tabs {
-  display: flex;
-  gap: 0;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: var(--spacing-4);
-}
-
-.tab {
-  background: transparent;
-  border: 0;
-  padding: 11px var(--spacing-4);
-  font-family: inherit;
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-  color: var(--fg-secondary);
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-  transition:
-    color var(--transition-fast),
-    border-color var(--transition-fast);
-  margin-bottom: -1px;
-}
-
-.tab:hover {
-  color: var(--fg-primary);
-}
-
-.tab.active {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
-  box-shadow: 0 4px 12px -8px var(--accent) inset;
 }
 
 /* ----- Toggle (switch) ----- */
@@ -1256,7 +1217,7 @@ pre.code-output {
   font-family: var(--font-family-mono);
   font-size: var(--font-size-sm);
   line-height: 1.55;
-  padding: var(--spacing-4) 18px;
+  padding: var(--spacing-4) var(--spacing-5);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   overflow: auto;
@@ -1265,34 +1226,34 @@ pre.code-output {
 }
 
 .code-block .ln {
-  color: var(--fg-faint);
+  color: var(--fg-terminal-dim);
   user-select: none;
   margin-right: var(--spacing-3-5);
 }
 
 .code-block .log-info {
-  color: var(--accent);
+  color: var(--fg-terminal-info);
 }
 
 .code-block .log-warn {
-  color: var(--warning);
+  color: var(--fg-terminal-warn);
 }
 
 .code-block .log-error {
-  color: var(--danger);
+  color: var(--fg-terminal-error);
 }
 
 .code-block .log-success {
-  color: var(--success);
+  color: var(--fg-terminal-success);
 }
 
 .code-block .log-source {
-  color: var(--fg-dim);
+  color: var(--fg-terminal-dim);
 }
 
 /* ----- Forms / settings groups ----- */
 .field-group {
-  padding: 18px 22px;
+  padding: var(--spacing-4) var(--spacing-5);
   border-bottom: 1px solid var(--border);
 }
 
@@ -1339,11 +1300,18 @@ pre.code-output {
   gap: var(--spacing-2-5);
 }
 
+@media (max-width: 768px) {
+  .field-row {
+    grid-template-columns: 1fr;
+    gap: var(--spacing-2);
+  }
+}
+
 /* ----- Empty state (component-scoped overrides handled in EmptyState.svelte) ----- */
 
 /* ----- Loading row ----- */
 .loading {
-  padding: 30px;
+  padding: var(--spacing-8);
   text-align: center;
   color: var(--fg-dim);
   font-style: italic;
@@ -1451,7 +1419,7 @@ pre.code-output {
   font-size: 1.15em;
   line-height: 1;
   vertical-align: -0.1em;
-  margin-right: 0.35rem;
+  margin-right: var(--spacing-1-5);
   flex-shrink: 0;
   user-select: none;
 }

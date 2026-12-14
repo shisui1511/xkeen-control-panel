@@ -1841,11 +1841,6 @@
     min-height: 44px;
   }
 
-  :global(.page-header-actions .tabs) {
-    margin-bottom: 0;
-    border-bottom: none;
-  }
-
   .editor-workspace {
     display: flex;
     flex-direction: row;
