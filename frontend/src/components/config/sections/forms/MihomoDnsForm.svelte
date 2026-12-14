@@ -75,14 +75,30 @@
     return Array.isArray(v) ? v.map((x) => String(x)) : [];
   }
 
+  // Несохранённые пустые строки, добавленные кнопкой «Добавить»: фоновое обновление
+  // пропа section после сохранения предыдущей строки не должно удалять только что
+  // открытое пустое поле.
+  let pendingEmpty = $state<Record<ListPath, number>>({
+    nameserver: 0,
+    'default-nameserver': 0,
+    'proxy-server-nameserver': 0,
+    'fake-ip-filter': 0
+  });
+
+  function listWithPending(path: ListPath): string[] {
+    const base = stringsOf(formObject(), path);
+    const extra = pendingEmpty[path];
+    return extra > 0 ? [...base, ...Array<string>(extra).fill('')] : base;
+  }
+
   // Значения формы: производные от вида секции, правка их переопределяет, новый вид
   // секции (после записи в черновик) сбрасывает к нему
   let local = $derived<Record<string, unknown>>(formObject());
   let lists = $derived<Record<ListPath, string[]>>({
-    nameserver: stringsOf(formObject(), 'nameserver'),
-    'default-nameserver': stringsOf(formObject(), 'default-nameserver'),
-    'proxy-server-nameserver': stringsOf(formObject(), 'proxy-server-nameserver'),
-    'fake-ip-filter': stringsOf(formObject(), 'fake-ip-filter')
+    nameserver: listWithPending('nameserver'),
+    'default-nameserver': listWithPending('default-nameserver'),
+    'proxy-server-nameserver': listWithPending('proxy-server-nameserver'),
+    'fake-ip-filter': listWithPending('fake-ip-filter')
   });
   let advanced = $derived(section.advanced);
   let issues = $state<KeyIssue[]>([]);
@@ -161,6 +177,8 @@
   }
 
   function setRows(path: ListPath, rows: string[], commit: boolean): void {
+    const emptyCount = rows.filter((r) => r.trim() === '').length;
+    pendingEmpty = { ...pendingEmpty, [path]: emptyCount };
     lists = { ...lists, [path]: rows };
     if (commit) void save(build(local, lists), advanced);
   }

@@ -1773,6 +1773,13 @@
 
   .xray-stats-section {
     grid-column: 1 / -1;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .xray-stats-tabs {
+    min-width: 0;
+    max-width: 100%;
   }
 
   .traffic-tabs {
@@ -1786,12 +1793,14 @@
 
   @media (max-width: 1024px) {
     .traffic-analytics-grid {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 
   .xray-stats-card {
     padding: var(--card-pad);
+    min-width: 0;
+    max-width: 100%;
   }
 
   /* Peak Cards */
