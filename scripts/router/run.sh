@@ -1927,9 +1927,10 @@ EOF
       _sel_f="$_sel_dir/$_c.sel"
       _sel_seq=$(rt_sel_val "$_sel_f" GO_SEQ)
       _sel_specs=$(rt_sel_val "$_sel_f" SPECS)
+      _sel_first=$(rt_sel_val "$_sel_f" SPECS_FIRST)
       _sel_grep=$(rt_sel_val "$_sel_f" GREP)
       _sel_cnt=$(rt_sel_val "$_sel_f" COUNT)
-      if ! rt_sel_ok GO_SEQ "$_sel_seq" || ! rt_sel_ok SPECS "$_sel_specs" || ! rt_sel_ok COUNT "$_sel_cnt"; then
+      if ! rt_sel_ok GO_SEQ "$_sel_seq" || ! rt_sel_ok SPECS "$_sel_specs" || ! rt_sel_ok SPECS "$_sel_first" || ! rt_sel_ok COUNT "$_sel_cnt"; then
         rt_result "$_t" FAIL rerun:sel "файл состава $_c.sel не прошёл проверку, ветвь пропущена"
         continue
       fi
@@ -1937,7 +1938,7 @@ EOF
       _g_run=""
       _g_seq=$_sel_seq
       _p_specs=$_sel_specs
-      _p_first=""
+      _p_first=$_sel_first
       _p_core=""
       # CORE_ONLY=1 (набор delta, вторая ветвь): из спеков идут только тесты с меткой ядра
       [ "$(rt_sel_val "$_sel_f" CORE_ONLY)" != 1 ] || _p_core=1
