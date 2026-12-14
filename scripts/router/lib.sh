@@ -250,7 +250,7 @@ rt_report_use() {
   # каталог прогонов без присмотра, история исходов тестов и её индекс)
   _rn=${RT_REPORT#"$_root"/build/router/}
   case "${_rn%%/*}" in
-    bin | release | last | session-last | unattended | history.tsv | history.idx)
+    bin | release | last | session-last | unattended | history.tsv | history.idx | hil-kaizen.tsv)
       echo "RT_REPORT указывает на служебное имя build/router: $RT_REPORT" >&2
       return 2
       ;;

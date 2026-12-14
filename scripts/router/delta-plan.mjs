@@ -145,7 +145,7 @@ function resolveReport(arg) {
       if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) continue;
       const parts = rel.split(path.sep);
       if (parts.some((p) => p === "." || p === ".." || p === "")) continue;
-      if (["bin", "release", "unattended", "last", "session-last", "history.tsv", "history.idx"].includes(parts[0])) continue;
+      if (["bin", "release", "unattended", "last", "session-last", "history.tsv", "history.idx", "hil-kaizen.tsv"].includes(parts[0])) continue;
       if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) return abs;
     }
   }

@@ -1797,7 +1797,7 @@ EOF
         printf '%s\n' "$_cf_k" >"$RT_REPORT/$_t/core"
       fi
       if [ -n "$_cf_seq" ]; then
-        rt_stage "$_t" "confirm-go-$_cf_k" _bg env "RT_GO_PKGS=" "RT_GO_RUN=" "RT_GO_RUN_SEQ=$_cf_seq" "RT_GO_SKIP=" sh "$SCRIPT_DIR/go-suite.sh" "$_t" "$_cf_k" || true
+        rt_stage "$_t" "confirm-go-$_cf_k" _bg env "RT_FAIL_FAST=0" "RT_GO_PKGS=" "RT_GO_RUN=" "RT_GO_RUN_SEQ=$_cf_seq" "RT_GO_SKIP=" sh "$SCRIPT_DIR/go-suite.sh" "$_t" "$_cf_k" || true
         if _version_stop_check "confirm-go-$_cf_k" "$_brc" "подтверждающий перепрогон: спеки ядра $_cf_k и следующие ядра не выполнены" confirm; then
           break
         fi
@@ -1842,7 +1842,8 @@ EOF
   fi
   # Быстрая остановка цели при RT_FAIL_FAST=1: проверяет, появились ли в results.tsv XPASS или
   # FAIL без признаков потери связи. При срабатывании фиксирует fail-fast-stop и невыполненные
-  # этапы/ветви в notrun.txt, ставит _stop=1 (пропуск _confirm_run и немедленный возврат снимка).
+  # этапы/ветви в notrun.txt, ставит _stop=1 и _ff_tripped=1 (после выхода из цикла ветвей
+  # выполняется _confirm_run для пойманных падений и восстановление стенда по снимку).
   _fail_fast_check() {
     [ "${RT_FAIL_FAST:-0}" = 1 ] || return 1
     [ -f "$RT_REPORT/$_t/results.tsv" ] || return 1
@@ -1855,9 +1856,9 @@ EOF
       fi
       _notrun "ветвь $_ff_k: не выполнена (RT_FAIL_FAST=1)"
     done
-    [ "$SUITE" = rerun ] || _notrun "подтверждающий перепрогон: не выполнен (RT_FAIL_FAST=1)"
+    _ff_tripped=1
     _stop=1
-    echo "router-test: цель $_t: остановка по RT_FAIL_FAST=1 после этапа $1 — стенд восстанавливается по снимку" >&2
+    echo "router-test: цель $_t: остановка по RT_FAIL_FAST=1 после этапа $1 — выполняю confirm и восстанавливаю стенд" >&2
     return 0
   }
   # Сокращённые сроки (D-22): блок xcp-rt пишется только после снимка — восстановление возвращает
@@ -1865,6 +1866,7 @@ EOF
   # удалась — ветви цели не запускаются (прогон без XCP_RT_* был бы заведомо красным).
   _rtenv_ok=0
   _stop=0
+  _ff_tripped=0
   _cov_need_restart=0
   [ "$_cov_flag" != 1 ] || _cov_need_restart=1
   if [ "${RT_RTENV:-0}" = 1 ]; then
@@ -2279,8 +2281,9 @@ EOF
       rt_result "$_t" FAIL cov-pull "сбой выгрузки покрытия (rc=$_cp_rc)"
     fi
   fi
-  # подтверждающий перепрогон новых падений (D-19): до восстановления стенда, кроме набора rerun
-  if [ "$SUITE" != rerun ] && [ "$_stop" = 0 ]; then
+  # подтверждающий перепрогон новых падений (D-19): до восстановления стенда, кроме набора rerun;
+  # при остановке по RT_FAIL_FAST=1 тоже выполняется, чтобы сразу классифицировать пойманные падения (new vs flaky).
+  if [ "$SUITE" != rerun ] && { [ "$_stop" = 0 ] || { [ "$_ff_tripped" = 1 ] && [ "${_vstop:-0}" = 0 ] && [ "${_sg_state:-}" != gone ]; }; }; then
     _confirm_run
   fi
   exit 0
@@ -2829,12 +2832,20 @@ if (bad.length) {
   rt_result "$_hs_rt" PASS harness-session-fail-fast "сессия остановилась на первом несовпадении (код 1), второй проход не выполнялся, стенд вернулся; отчёт $_hs_rel"
 }
 
+_ff_any=0
+for _ff_t in $RT_TARGETS; do
+  [ ! -f "$RT_REPORT/$_ff_t/fail-fast-stop" ] || _ff_any=1
+done
+
 # Самопроверка сессии — по плану состава (RT_SELFCHECK: набор harness, changed и delta при правке
 # обвязки); наборы без плана состава её не запускают.
 if [ "$RT_INTR" != 1 ] && [ "$RT_SELFCHECK" = 1 ]; then
   if [ -n "$RT_VSTOP" ]; then
     # смена версии стенда остановила прогон (D-13): самопроверка — тоже невыполненный этап
     printf 'notrun\t-\t%s\n' "самопроверка сессии: не выполнена" >>"$RT_REPORT/${RT_VSTOP%% *}/version-stop.tsv"
+  elif [ "$_ff_any" = 1 ]; then
+    RT_H_SELF="пропущена"
+    RT_H_SELF_WHY="остановка по RT_FAIL_FAST=1"
   else
     harness_selfcheck
   fi
@@ -2982,10 +2993,6 @@ done
   [ -z "${RELEASE:-}" ] || echo "- Релиз: $RELEASE"
   echo "- Проверены цели: $(printf '%s' "$RT_TARGETS" | tr ' ' ',')"
   [ "$RT_INTR" != 1 ] || echo "- Прерван: да (сигнал); оборваны этапы: ${INTR_STAGES:--}"
-  _ff_any=0
-  for _ff_t in $RT_TARGETS; do
-    [ ! -f "$RT_REPORT/$_ff_t/fail-fast-stop" ] || _ff_any=1
-  done
   [ "$_ff_any" != 1 ] || echo "- Остановлен рано (RT_FAIL_FAST=1): да"
   echo
   for t in $RT_TARGETS; do
@@ -3064,6 +3071,9 @@ delta_report() {
 if [ "$SUITE" = delta ]; then
   delta_report
 fi
+
+# Piggyback HIL-телеметрия: сбор метрик и точек ускорения без доп. обращений к роутеру.
+node "$SCRIPT_DIR/hil-kaizen.mjs" report "$RT_REPORT" --write >/dev/null 2>&1 || true
 
 echo
 cat "$RT_REPORT/summary.md"
@@ -3208,6 +3218,9 @@ if [ "$SUITE" = coverage ]; then
 elif [ -n "$RT_VSTOP" ]; then
   echo "- История: не записано — смена версии стенда, прогон неполный" >>"$RT_REPORT/summary.md"
   echo "router-test: история: не записано — смена версии стенда, прогон неполный" >&2
+elif [ "$_ff_any" = 1 ]; then
+  echo "- История: не записано — остановка по RT_FAIL_FAST=1, прогон неполный" >>"$RT_REPORT/summary.md"
+  echo "router-test: история: не записано — остановка по RT_FAIL_FAST=1, прогон неполный" >&2
 else
   rt_history_append
 fi

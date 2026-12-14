@@ -70,7 +70,7 @@ const SPEC_RE = /^tests\/router\/[A-Za-z0-9_.-]+\.spec\.ts$/;
 const TAG_RE = /^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?$/;
 const STABLE_RE = /^v[0-9]+\.[0-9]+\.[0-9]+$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
-const SERVICE = new Set(['bin', 'release', 'last', 'session-last', 'unattended', 'history.tsv', 'history.idx']);
+const SERVICE = new Set(['bin', 'release', 'last', 'session-last', 'unattended', 'history.tsv', 'history.idx', 'hil-kaizen.tsv']);
 
 function usage(msg) {
   if (msg) console.error(`bisect: ${msg}`);

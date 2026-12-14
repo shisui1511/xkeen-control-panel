@@ -220,16 +220,26 @@ mkdir -p "$BIN_DIR"
 BAD=0
 LOST=0
 VSTOP=0
+_FF_PID=""
 
 URL=$(rt_get "$ID" URL)
 JAR="$RT_REPORT/$ID/.go-cookies"
 SESSION_LOCAL="$RT_REPORT/$ID/.go-session.env"
 CSRF=""
 
-# При любом исходе: сессия панели закрывается выходом с ПК (лимит 20 сессий),
+# При любом исходе: наблюдатель fail-fast гасится, сессия панели закрывается выходом с ПК (лимит 20 сессий),
 # файлы сессии на ПК удаляются, рабочий каталог на устройстве (в нём и session.env)
 # убирается целиком.
+_ff_stop_watch() {
+  if [ -n "${_FF_PID:-}" ]; then
+    pkill -TERM -P "$_FF_PID" 2>/dev/null || true
+    kill "$_FF_PID" 2>/dev/null || true
+    wait "$_FF_PID" 2>/dev/null || true
+    _FF_PID=""
+  fi
+}
 cleanup() {
+  _ff_stop_watch
   if [ -n "$CSRF" ] && [ -f "$JAR" ]; then
     curl -sk --connect-timeout 10 --max-time 20 -b "$JAR" -X POST -H "X-CSRF-Token: $CSRF" -o /dev/null "$URL/api/auth/logout" || true
   fi
@@ -647,8 +657,43 @@ EOF
       _pg_n=$((_pg_n + 1))
     fi
     rt_progress go "$ID" "$CORE" "$tag" "${_pg_n:-0}" "$raw"
+    # Внутрипакетный RT_FAIL_FAST=1: локальный наблюдатель на ПК следит за $raw и при первом
+    # немаскированном падении верхнеуровневого TestRouter* или XPASS ставит на стенде $RWD/stop
+    # (stand-stop.sh) — оставшиеся тесты группы мягко пропускаются, TestRouterZZFamilyCleanup работает.
+    _FF_PID=""
+    if [ "${RT_FAIL_FAST:-0}" = 1 ]; then
+      : >"$raw"
+      (
+        while true; do
+          if awk '
+            {
+              sub(/^\026/, "")
+              if ($0 ~ /^=== RUN[[:space:]]+TestRouter[A-Za-z0-9_]+$/) {
+                cur = $3; masked = 0; next
+              }
+              if ($0 ~ /XPASS slug=/) { hit = 1; exit }
+              if (cur != "" && ($0 ~ /QUARANTINE slug=/ || $0 ~ /KNOWN-FAILURE slug=/)) {
+                masked = 1; next
+              }
+              if ($0 ~ /^--- FAIL: TestRouter[A-Za-z0-9_]+ /) {
+                t = $3
+                if (t != cur || !masked) { hit = 1; exit }
+                cur = ""; masked = 0
+              }
+            }
+            END { exit !hit }
+          ' "$raw" 2>/dev/null; then
+            sh "$SCRIPT_DIR/stand-stop.sh" "$ID" >/dev/null 2>&1 || true
+            exit 0
+          fi
+          sleep 2
+        done
+      ) &
+      _FF_PID=$!
+    fi
     rc=0
     rt_stage "$ID" "go-run-$tag" rt_ssh "$ID" "sh $RWD/run-$tag.sh" >"$raw" 2>"$errlog" || rc=$?
+    _ff_stop_watch
     if [ "$rc" = 3 ]; then
       LOST=1
       rt_result "$ID" FAIL "go:$name" "связь потеряна во время запуска тестов$where"
@@ -743,10 +788,12 @@ EOF
     # Мягкая остановка сессии (D-14): если во время группы на устройстве появился флаг stop,
     # оставшиеся группы RT_GO_RUN_SEQ не стартуют (уборщик этой группы уже отработал).
     _rest_groups=$(printf '%s' "$GROUPS" | sed -n "$((_gi + 1)),\$p")
-    if [ "${RT_FAIL_FAST:-0}" = 1 ] && [ "$PKG_BAD" -gt 0 ] && [ -n "$_rest_groups" ]; then
-      printf '%s\t%s\n' "${CORE:--}" "$vbound" >>"$RT_REPORT/$ID/fail-fast-stop"
-      printf '%s: остановлено по RT_FAIL_FAST=1 после падения в %s\n' "${CORE:--}" "$vbound" >>"$RT_REPORT/$ID/notrun.txt"
-      break
+    if [ "${RT_FAIL_FAST:-0}" = 1 ] && [ "$PKG_BAD" -gt 0 ]; then
+      if [ -n "$_rest_groups" ] || grep -q 'сессия остановлена' "$parsed" 2>/dev/null; then
+        printf '%s\t%s\n' "${CORE:--}" "$vbound" >>"$RT_REPORT/$ID/fail-fast-stop"
+        printf '%s: остановлено по RT_FAIL_FAST=1 после падения в %s\n' "${CORE:--}" "$vbound" >>"$RT_REPORT/$ID/notrun.txt"
+        break
+      fi
     fi
     if [ "$SEQ" = 1 ] && [ -n "$_rest_groups" ]; then
       if rt_ssh "$ID" "[ -f $RWD/stop ]" 2>/dev/null; then
