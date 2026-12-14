@@ -655,7 +655,10 @@ tidy_plan_releases() {
   [ -d "$_tlv_d" ] || return 0
   _tlv_keep=${XCP_TIDY_RELEASES:-3}
   _tl_num XCP_TIDY_RELEASES "$_tlv_keep" 1 || return 2
-  ls -1 "$_tlv_d" 2>/dev/null | grep -E '^v[0-9]' | sed 's/-/~/' | sort -V | sed 's/~/-/' |
+  for _tlv_p in "$_tlv_d"/v[0-9]*; do
+    [ -e "$_tlv_p" ] || continue
+    printf '%s\n' "${_tlv_p##*/}"
+  done | sed 's/-/~/' | sort -V | sed 's/~/-/' |
     awk -v k="$_tlv_keep" -v d="$_tlv_d" '{ a[NR] = $0 } END { for (i = 1; i <= NR - k; i++) print d "/" a[i] }' |
     grep -vxF -- "$_tlv_d/$_tlv_prot" |
     _tl_emit_paths rm "кэш релизов" "старше $_tlv_keep новейших тегов"

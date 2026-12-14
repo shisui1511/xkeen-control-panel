@@ -118,14 +118,14 @@ PATCH=$(echo "$BASE" | cut -d. -f3)
 
 LOG=$(git log --format='%s%n%b' "$RANGE" 2>/dev/null || true)
 if echo "$LOG" | grep -qE '^[a-z]+(\([^)]*\))?!:|^BREAKING[ -]CHANGE'; then
-  BUMP=major
+  BUMP="major"
 elif echo "$LOG" | grep -qE '^feat(\([^)]*\))?:'; then
-  BUMP=minor
+  BUMP="minor"
 else
-  BUMP=patch
+  BUMP="patch"
 fi
-if [ "$BUMP" = major ] && [ "$MAJOR" = 0 ]; then
-  BUMP=minor
+if [ "$BUMP" = "major" ] && [ "$MAJOR" = 0 ]; then
+  BUMP="minor"
 fi
 
 case "$BUMP" in

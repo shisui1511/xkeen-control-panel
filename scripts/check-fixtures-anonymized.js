@@ -33,13 +33,21 @@ function ipAllowed([a, b, c]) {
   return (a === 192 && b === 0 && c === 2) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113);
 }
 
+function hasControlOrReplacement(text) {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x08 || (code >= 0x0e && code <= 0x1f) || code === 0xfffd) return true;
+  }
+  return false;
+}
+
 function decodeBase64(s) {
   for (const enc of ['base64', 'base64url']) {
     const buf = Buffer.from(s, enc);
     if (buf.length < 8) continue;
     const text = buf.toString('utf8');
     // Только осмысленный текст: без управляющих символов и символов замены.
-    if (!/[\u0000-\u0008\u000e-\u001f�]/.test(text)) return text;
+    if (!hasControlOrReplacement(text)) return text;
   }
   return null;
 }
