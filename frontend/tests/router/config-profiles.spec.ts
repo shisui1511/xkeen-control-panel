@@ -157,6 +157,9 @@ async function activateViaApi(page: Page, name: string, restoring = false): Prom
   const busy = (r: typeof res) =>
     r.status === 409 && transient.includes(String(r.data?.code ?? ''));
   for (let i = 0; i < 30 && busy(res); i++) {
+    if (restoring && res.status === 409 && String(res.data?.code ?? '') === 'draft_open') {
+      await resetDraft(page);
+    }
     await page.waitForTimeout(2000);
     res = await api(page, 'POST', '/api/mihomo/profiles/activate', { name });
   }

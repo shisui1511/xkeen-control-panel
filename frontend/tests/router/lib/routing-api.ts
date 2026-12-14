@@ -161,30 +161,56 @@ export async function takeAndApply(page: Page): Promise<void> {
 export interface RoutingStand {
   /** Группы сценария в порядке удаления: внешние раньше вложенных. */
   groupIds: string[];
+  /** Идентификаторы групп, которые уже были до сценария (если известны). */
+  groupsBefore?: string[];
   /** Записи «Моих узлов», которые были до сценария. */
   myBefore: string[];
   /** Маршрутизация была взята до сценария. */
   wasManaged: boolean;
 }
 
+const REDIRECT_DIRECT = { mode: 'redirect', to: { kind: 'direct' } } as const;
+
+async function deleteGroupCascade(page: Page, id: string): Promise<void> {
+  if (!id) return;
+  const rev = (await routingInfo(page)).revision;
+  await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
+    revision: rev,
+    id,
+    cascade: REDIRECT_DIRECT
+  });
+}
+
 /**
  * Возврат стенда: свои группы удаляются, записи «Моих узлов» сценария убираются,
- * маршрутизация отпускается, если не была взята; изменения применяются, черновик сбрасывается.
+ * маршрутизация отпускается, если не была взята; если маршрутизация остаётся взятой,
+ * но источников больше нет — убираются автосозданные группы, чтобы apply не блокировался
+ * group_empty; изменения применяются, черновик сбрасывается при любом исходе.
  */
 export async function restoreRouting(page: Page, stand: RoutingStand): Promise<void> {
-  const rev = async () => (await routingInfo(page)).revision;
-  for (const id of stand.groupIds) {
-    if (!id) continue;
-    await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
-      revision: await rev(),
-      id,
-      cascade: { mode: '' }
-    });
+  try {
+    for (const id of stand.groupIds) {
+      await deleteGroupCascade(page, id);
+    }
+    await removeMyEntries(page, stand.myBefore);
+    if (!stand.wasManaged) {
+      const rev = (await routingInfo(page)).revision;
+      await api(page, 'POST', '/api/configlayer/routing/release', { revision: rev });
+    } else {
+      const info = await routingInfo(page);
+      if (!info.hasSources && info.groups.length > 0) {
+        const keep = stand.groupsBefore;
+        const stale =
+          keep !== undefined
+            ? info.groups.filter((g) => !keep.includes(g.id))
+            : info.groups.filter((g) => g.mode !== 'manual');
+        for (const g of stale) {
+          await deleteGroupCascade(page, g.id);
+        }
+      }
+    }
+    if ((await draftChanges(page)) > 0) await applyAndWait(page);
+  } finally {
+    await resetDraft(page);
   }
-  await removeMyEntries(page, stand.myBefore);
-  if (!stand.wasManaged) {
-    await api(page, 'POST', '/api/configlayer/routing/release', { revision: await rev() });
-  }
-  if ((await draftChanges(page)) > 0) await applyAndWait(page);
-  await resetDraft(page);
 }

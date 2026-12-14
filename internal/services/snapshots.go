@@ -120,60 +120,11 @@ func (s *SnapshotService) Create(label string) (SnapshotMeta, error) {
 			continue
 		}
 		base := filepath.Base(dir)
-		err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
+		err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
 				return nil // skip unreadable entries
 			}
-			if d.Type()&fs.ModeSymlink != 0 {
-				return nil // skip symlinks
-			}
-			if utils.IsLegacyArchivePath(s.dataDir, path) {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if d.IsDir() {
-				if path == filepath.Join(s.dataDir, "snapshots") || path == filepath.Join(s.dataDir, "tmp") || path == filepath.Join(s.dataDir, "cache") {
-					return filepath.SkipDir
-				}
-			}
-			if !d.IsDir() && strings.HasSuffix(strings.ToLower(d.Name()), ".dat") {
-				return nil // skip heavy geoip/geosite files
-			}
-			rel, err := filepath.Rel(dir, path)
-			if err != nil {
-				return nil
-			}
-			arcName := filepath.ToSlash(filepath.Join(base, rel))
-
-			fi, err := d.Info()
-			if err != nil {
-				return nil
-			}
-			if !d.IsDir() && fi.Size() > maxSnapshotFileSize {
-				log.Printf("snapshots: файл %s пропущен: %d байт больше предела %d", arcName, fi.Size(), int64(maxSnapshotFileSize))
-				return nil
-			}
-
-			hdr, err := tar.FileInfoHeader(fi, "")
-			if err != nil {
-				return nil
-			}
-			hdr.Name = arcName
-			if err := tw.WriteHeader(hdr); err != nil {
-				return err
-			}
-			if !d.IsDir() {
-				sf, err := os.Open(path)
-				if err != nil {
-					return nil
-				}
-				defer sf.Close()
-				_, err = io.Copy(tw, sf)
-				return err
-			}
-			return nil
+			return s.writeSnapshotEntry(tw, dir, base, path, d)
 		})
 		if err != nil {
 			tw.Close()
@@ -337,6 +288,7 @@ func (s *SnapshotService) Restore(id string) (skipped []string, err error) {
 	}
 
 	// 3. Extract to tmpRestoreDir with Zip Slip check
+	cleanTmp := filepath.Clean(tmpRestoreDir)
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -345,57 +297,8 @@ func (s *SnapshotService) Restore(id string) (skipped []string, err error) {
 		if err != nil {
 			return nil, fmt.Errorf("read tar: %w", err)
 		}
-
-		// Only allow regular files and directories
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeDir {
-			continue // skip symlinks, hardlinks, devices, etc.
-		}
-
-		if strings.Contains(hdr.Name, "..") {
-			return nil, fmt.Errorf("invalid path in archive (Zip Slip prevention)")
-		}
-
-		destPath := filepath.Join(tmpRestoreDir, filepath.FromSlash(hdr.Name))
-		cleanDest := filepath.Clean(destPath)
-		cleanTmp := filepath.Clean(tmpRestoreDir)
-		if !strings.HasPrefix(cleanDest, cleanTmp+string(filepath.Separator)) && cleanDest != cleanTmp {
-			return nil, fmt.Errorf("invalid path in archive (Zip Slip prevention)")
-		}
-		rel, err := filepath.Rel(cleanTmp, cleanDest)
-		if err != nil {
+		if err := s.extractSnapshotEntry(tr, hdr, cleanTmp, dirMap); err != nil {
 			return nil, err
-		}
-		base, rest, _ := strings.Cut(rel, string(filepath.Separator))
-		if target, ok := dirMap[base]; ok && utils.IsLegacyArchivePath(s.dataDir, filepath.Join(target, rest)) {
-			continue
-		}
-
-		if hdr.Typeflag == tar.TypeDir {
-			if err := os.MkdirAll(destPath, 0750); err != nil {
-				return nil, fmt.Errorf("create temp dir %s: %w", destPath, err)
-			}
-			continue
-		}
-
-		if err := os.MkdirAll(filepath.Dir(destPath), 0750); err != nil {
-			return nil, fmt.Errorf("create temp subdir: %w", err)
-		}
-
-		if hdr.Size > maxSnapshotFileSize {
-			return nil, fmt.Errorf("file %s exceeds maximum allowed size of 10 MB", hdr.Name)
-		}
-
-		out, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, hdr.FileInfo().Mode().Perm())
-		if err != nil {
-			return nil, fmt.Errorf("create temp file: %w", err)
-		}
-		// Write with size limit: 10 MB per file
-		if _, err := io.Copy(out, io.LimitReader(tr, maxSnapshotFileSize)); err != nil {
-			_ = out.Close()
-			return nil, fmt.Errorf("write temp file: %w", err)
-		}
-		if err := out.Close(); err != nil {
-			return nil, fmt.Errorf("close temp file: %w", err)
 		}
 	}
 
@@ -435,66 +338,344 @@ func (s *SnapshotService) Restore(id string) (skipped []string, err error) {
 		if !info.IsDir() {
 			continue
 		}
-
-		// Copy recursively
-		err = filepath.WalkDir(srcSubDir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			rel, err := filepath.Rel(srcSubDir, path)
-			if err != nil {
-				return err
-			}
-			targetPath := filepath.Join(targetDir, rel)
-			if utils.IsLegacyArchivePath(s.dataDir, targetPath) {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-
-			// Safety: when writing to xcp/ (which is s.dataDir), do not overwrite or delete the snapshots/, tmp/, cache/ folders!
-			if name == filepath.Base(s.dataDir) {
-				if rel == "snapshots" || strings.HasPrefix(rel, "snapshots"+string(filepath.Separator)) {
-					return nil // do not touch target snapshots directory
-				}
-				if rel == "tmp" || strings.HasPrefix(rel, "tmp"+string(filepath.Separator)) {
-					return nil // do not touch target tmp directory
-				}
-				if rel == "cache" || strings.HasPrefix(rel, "cache"+string(filepath.Separator)) {
-					return nil // do not touch target cache directory
-				}
-			}
-
-			if d.IsDir() {
-				return os.MkdirAll(targetPath, 0750)
-			}
-
-			// Стоп-списочное имя в корне каталога Xray: файл не создаётся, иначе
-			// XKeen откажется запускать Xray. Уже лежащие на диске файлы не трогаем.
-			if xrayRoot != "" && canonicalDir(filepath.Dir(targetPath)) == xrayRoot {
-				if guardXrayRootName(targetPath) != nil {
-					skipped = append(skipped, filepath.Base(targetPath))
-					return nil
-				}
-			}
-
-			// Read file info to preserve permissions if possible
-			fi, err := d.Info()
-			if err != nil {
-				return err
-			}
-
-			// Write file
-			return writeRestoredFile(path, targetPath, fi.Mode().Perm())
-		})
-		if err != nil {
+		if err := s.applySnapshotDir(name, srcSubDir, targetDir, xrayRoot, &skipped); err != nil {
 			return nil, fmt.Errorf("restore directory %s: %w", name, err)
 		}
 	}
 
 	sort.Strings(skipped)
 	return skipped, nil
+}
+
+func (s *SnapshotService) isExcludedDataSubdir(path string) bool {
+	return path == filepath.Join(s.dataDir, "snapshots") ||
+		path == filepath.Join(s.dataDir, "tmp") ||
+		path == filepath.Join(s.dataDir, "cache")
+}
+
+func isProtectedDataRel(rel string) bool {
+	for _, dir := range []string{"snapshots", "tmp", "cache"} {
+		if rel == dir || strings.HasPrefix(rel, dir+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// internalSymlinkRel проверяет, что цель симлинка path лежит строго внутри dir
+// (с учётом как исходного, так и канонического корня), и возвращает переносимый
+// относительный путь ссылки от каталога path.
+func internalSymlinkRel(dir, path string) (string, bool) {
+	link, err := os.Readlink(path)
+	if err != nil {
+		return "", false
+	}
+	target := link
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(path), target)
+	}
+	target = filepath.Clean(target)
+
+	cleanDir := filepath.Clean(dir)
+	roots := []string{cleanDir}
+	if canon := canonicalDir(dir); canon != cleanDir {
+		roots = append(roots, canon)
+	}
+	for _, root := range roots {
+		relToRoot, err := filepath.Rel(root, target)
+		if err != nil || relToRoot == "." || relToRoot == ".." || strings.HasPrefix(relToRoot, ".."+string(filepath.Separator)) {
+			continue
+		}
+		pathDirRel, perr := filepath.Rel(cleanDir, filepath.Dir(path))
+		if perr != nil {
+			pathDirRel, perr = filepath.Rel(root, filepath.Dir(path))
+		}
+		if perr != nil {
+			continue
+		}
+		parentInRoot := filepath.Join(root, pathDirRel)
+		relLink, rerr := filepath.Rel(parentInRoot, target)
+		if rerr == nil && relLink != "" {
+			return filepath.ToSlash(relLink), true
+		}
+	}
+	return "", false
+}
+
+func (s *SnapshotService) writeSnapshotEntry(tw *tar.Writer, dir, base, path string, d fs.DirEntry) error {
+	if utils.IsLegacyArchivePath(s.dataDir, path) {
+		if d.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+	if d.IsDir() && s.isExcludedDataSubdir(path) {
+		return filepath.SkipDir
+	}
+	if !d.IsDir() && strings.HasSuffix(strings.ToLower(d.Name()), ".dat") {
+		return nil // skip heavy geoip/geosite files
+	}
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return nil
+	}
+	arcName := filepath.ToSlash(filepath.Join(base, rel))
+	fi, err := d.Info()
+	if err != nil {
+		return nil
+	}
+	if d.Type()&fs.ModeSymlink != 0 {
+		return s.writeSnapshotSymlink(tw, dir, path, arcName, fi)
+	}
+	if !d.IsDir() && fi.Size() > maxSnapshotFileSize {
+		log.Printf("snapshots: файл %s пропущен: %d байт больше предела %d", arcName, fi.Size(), int64(maxSnapshotFileSize))
+		return nil
+	}
+	hdr, err := tar.FileInfoHeader(fi, "")
+	if err != nil {
+		return nil
+	}
+	hdr.Name = arcName
+	if err := tw.WriteHeader(hdr); err != nil {
+		return err
+	}
+	if d.IsDir() {
+		return nil
+	}
+	sf, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer sf.Close()
+	_, err = io.Copy(tw, sf)
+	return err
+}
+
+func (s *SnapshotService) writeSnapshotSymlink(tw *tar.Writer, dir, path, arcName string, fi fs.FileInfo) error {
+	relLink, ok := internalSymlinkRel(dir, path)
+	if !ok {
+		return nil
+	}
+	resolvedTarget := filepath.Clean(filepath.Join(filepath.Dir(path), filepath.FromSlash(relLink)))
+	if utils.IsLegacyArchivePath(s.dataDir, resolvedTarget) {
+		return nil
+	}
+	hdr, err := tar.FileInfoHeader(fi, relLink)
+	if err != nil {
+		return nil
+	}
+	hdr.Name = arcName
+	return tw.WriteHeader(hdr)
+}
+
+func (s *SnapshotService) extractSnapshotEntry(tr *tar.Reader, hdr *tar.Header, cleanTmp string, dirMap map[string]string) error {
+	if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeDir && hdr.Typeflag != tar.TypeSymlink {
+		return nil
+	}
+	if strings.Contains(hdr.Name, "..") {
+		return fmt.Errorf("invalid path in archive (Zip Slip prevention)")
+	}
+	destPath := filepath.Join(cleanTmp, filepath.FromSlash(hdr.Name))
+	cleanDest := filepath.Clean(destPath)
+	if !strings.HasPrefix(cleanDest, cleanTmp+string(filepath.Separator)) && cleanDest != cleanTmp {
+		return fmt.Errorf("invalid path in archive (Zip Slip prevention)")
+	}
+	rel, err := filepath.Rel(cleanTmp, cleanDest)
+	if err != nil {
+		return err
+	}
+	base, rest, _ := strings.Cut(rel, string(filepath.Separator))
+	if target, ok := dirMap[base]; ok && utils.IsLegacyArchivePath(s.dataDir, filepath.Join(target, rest)) {
+		return nil
+	}
+	switch hdr.Typeflag {
+	case tar.TypeDir:
+		if err := os.MkdirAll(destPath, 0750); err != nil {
+			return fmt.Errorf("create temp dir %s: %w", destPath, err)
+		}
+		return nil
+	case tar.TypeSymlink:
+		return s.extractSnapshotSymlink(hdr, cleanTmp, destPath, base, dirMap)
+	default:
+		return extractSnapshotRegFile(tr, hdr, destPath)
+	}
+}
+
+func (s *SnapshotService) extractSnapshotSymlink(hdr *tar.Header, cleanTmp, destPath, base string, dirMap map[string]string) error {
+	if hdr.Linkname == "" || filepath.IsAbs(hdr.Linkname) || base == "" {
+		return fmt.Errorf("invalid symlink in archive (Zip Slip prevention)")
+	}
+	subRoot := filepath.Join(cleanTmp, base)
+	linkDest := filepath.Clean(filepath.Join(filepath.Dir(destPath), filepath.FromSlash(hdr.Linkname)))
+	if !strings.HasPrefix(linkDest, subRoot+string(filepath.Separator)) {
+		return fmt.Errorf("invalid symlink in archive (Zip Slip prevention)")
+	}
+	if target, ok := dirMap[base]; ok {
+		if relTarget, err := filepath.Rel(subRoot, linkDest); err == nil {
+			if utils.IsLegacyArchivePath(s.dataDir, filepath.Join(target, relTarget)) {
+				return nil
+			}
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(destPath), 0750); err != nil {
+		return fmt.Errorf("create temp subdir: %w", err)
+	}
+	_ = os.Remove(destPath)
+	if err := os.Symlink(filepath.FromSlash(hdr.Linkname), destPath); err != nil {
+		return fmt.Errorf("create temp symlink: %w", err)
+	}
+	return nil
+}
+
+func extractSnapshotRegFile(tr *tar.Reader, hdr *tar.Header, destPath string) error {
+	if err := os.MkdirAll(filepath.Dir(destPath), 0750); err != nil {
+		return fmt.Errorf("create temp subdir: %w", err)
+	}
+	if hdr.Size > maxSnapshotFileSize {
+		return fmt.Errorf("file %s exceeds maximum allowed size of 10 MB", hdr.Name)
+	}
+	if lfi, lerr := os.Lstat(destPath); lerr == nil && lfi.Mode()&fs.ModeSymlink != 0 {
+		_ = os.Remove(destPath)
+	}
+	out, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, hdr.FileInfo().Mode().Perm())
+	if err != nil {
+		return fmt.Errorf("create temp file: %w", err)
+	}
+	if _, err := io.Copy(out, io.LimitReader(tr, maxSnapshotFileSize)); err != nil {
+		_ = out.Close()
+		return fmt.Errorf("write temp file: %w", err)
+	}
+	if err := out.Close(); err != nil {
+		return fmt.Errorf("close temp file: %w", err)
+	}
+	return nil
+}
+
+func (s *SnapshotService) shouldKeepExtraTargetFile(targetDir, targetPath, xrayRoot string, d fs.DirEntry) bool {
+	lower := strings.ToLower(d.Name())
+	if strings.HasSuffix(lower, ".dat") || strings.HasSuffix(lower, ".mmdb") || strings.HasSuffix(lower, ".metadb") {
+		return true
+	}
+	if xrayRoot != "" && canonicalDir(filepath.Dir(targetPath)) == xrayRoot && guardXrayRootName(targetPath) != nil {
+		return true
+	}
+	if d.Type()&fs.ModeSymlink != 0 {
+		_, ok := internalSymlinkRel(targetDir, targetPath)
+		return !ok
+	}
+	if fi, err := d.Info(); err == nil && fi.Size() > maxSnapshotFileSize {
+		return true
+	}
+	return false
+}
+
+// pruneExtraTargetFiles удаляет из каталога конфигурации ядра обычные файлы и
+// внутренние симлинки, которых не было в снимке (например, 05_routing.json или
+// profiles/xcp-main.yaml, появившиеся после создания снимка). Защищённые базы
+// данных, внешние симлинки, крупные файлы и стоп-список Xray не трогаются.
+func (s *SnapshotService) pruneExtraTargetFiles(srcSubDir, targetDir, xrayRoot string) error {
+	if _, err := os.Stat(targetDir); os.IsNotExist(err) {
+		return nil
+	}
+	return filepath.WalkDir(targetDir, func(targetPath string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if utils.IsLegacyArchivePath(s.dataDir, targetPath) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if s.shouldKeepExtraTargetFile(targetDir, targetPath, xrayRoot, d) {
+			return nil
+		}
+		rel, err := filepath.Rel(targetDir, targetPath)
+		if err != nil {
+			return nil
+		}
+		if _, lerr := os.Lstat(filepath.Join(srcSubDir, rel)); os.IsNotExist(lerr) {
+			if rmErr := os.Remove(targetPath); rmErr != nil && !os.IsNotExist(rmErr) {
+				return rmErr
+			}
+		}
+		return nil
+	})
+}
+
+func (s *SnapshotService) applySnapshotDir(name, srcSubDir, targetDir, xrayRoot string, skipped *[]string) error {
+	if filepath.Clean(targetDir) != filepath.Clean(s.dataDir) {
+		if err := s.pruneExtraTargetFiles(srcSubDir, targetDir, xrayRoot); err != nil {
+			return err
+		}
+	}
+	isDataDir := name == filepath.Base(s.dataDir)
+	return filepath.WalkDir(srcSubDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return s.applySnapshotEntry(srcSubDir, targetDir, xrayRoot, isDataDir, path, d, skipped)
+	})
+}
+
+func (s *SnapshotService) applySnapshotEntry(srcSubDir, targetDir, xrayRoot string, isDataDir bool, path string, d fs.DirEntry, skipped *[]string) error {
+	rel, err := filepath.Rel(srcSubDir, path)
+	if err != nil {
+		return err
+	}
+	targetPath := filepath.Join(targetDir, rel)
+	if utils.IsLegacyArchivePath(s.dataDir, targetPath) {
+		if d.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+	if isDataDir && isProtectedDataRel(rel) {
+		return nil
+	}
+	if d.IsDir() {
+		return ensureRestoredDir(targetPath)
+	}
+	if xrayRoot != "" && canonicalDir(filepath.Dir(targetPath)) == xrayRoot && guardXrayRootName(targetPath) != nil {
+		*skipped = append(*skipped, filepath.Base(targetPath))
+		return nil
+	}
+	if d.Type()&fs.ModeSymlink != 0 {
+		return writeRestoredSymlink(path, targetPath)
+	}
+	fi, err := d.Info()
+	if err != nil {
+		return err
+	}
+	return writeRestoredFile(path, targetPath, fi.Mode().Perm())
+}
+
+func ensureRestoredDir(targetPath string) error {
+	if lfi, lerr := os.Lstat(targetPath); lerr == nil && !lfi.IsDir() {
+		if err := os.Remove(targetPath); err != nil {
+			return err
+		}
+	}
+	return os.MkdirAll(targetPath, 0750)
+}
+
+func writeRestoredSymlink(srcPath, targetPath string) error {
+	linkTarget, err := os.Readlink(srcPath)
+	if err != nil {
+		return err
+	}
+	if lfi, lerr := os.Lstat(targetPath); lerr == nil {
+		if lfi.IsDir() {
+			return fmt.Errorf("target %s is a directory", targetPath)
+		}
+		if err := os.Remove(targetPath); err != nil {
+			return err
+		}
+	}
+	return os.Symlink(linkTarget, targetPath)
 }
 
 // writeRestoredFile копирует файл из архива снимка в targetPath. Если на месте

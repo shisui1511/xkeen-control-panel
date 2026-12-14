@@ -279,6 +279,40 @@
       reconnectDelay = 1000;
     };
 
+    const applyLiveTrafficFrame = (
+      data: {
+        connections?: number;
+        tcp_connections?: number;
+        udp_connections?: number;
+        peaks?: typeof peaks;
+        top_clients?: typeof topClients;
+        total_clients_bytes?: number;
+      },
+      upSpeed: number,
+      downSpeed: number,
+      elapsedSec: number,
+      now: number
+    ) => {
+      totalUp = upSpeed;
+      totalDown = downSpeed;
+      if (elapsedSec > 0) {
+        sessionUp += upSpeed * elapsedSec;
+        sessionDown += downSpeed * elapsedSec;
+      }
+      activeConnectionsCount = data.connections || 0;
+      tcpConnectionsCount = data.tcp_connections || 0;
+      udpConnectionsCount = data.udp_connections || 0;
+
+      connHistory.push({ ts: now, count: activeConnectionsCount });
+      if (connHistory.length > CONN_HISTORY_MAX) connHistory.shift();
+
+      if (data.peaks) peaks = data.peaks;
+      if (data.top_clients) topClients = data.top_clients;
+      if (typeof data.total_clients_bytes === 'number') {
+        totalClientsBytes = data.total_clients_bytes;
+      }
+    };
+
     ws.onmessage = (event) => {
       if (typeof document !== 'undefined' && document.hidden) return;
       try {
@@ -310,30 +344,7 @@
         // skip every other state update so KPI cards, sparklines, top
         // clients and peaks stop changing while the badge reads "Paused".
         if (!isPaused) {
-          totalUp = upSpeed;
-          totalDown = downSpeed;
-
-          if (elapsedSec > 0) {
-            sessionUp += upSpeed * elapsedSec;
-            sessionDown += downSpeed * elapsedSec;
-          }
-
-          activeConnectionsCount = data.connections || 0;
-          tcpConnectionsCount = data.tcp_connections || 0;
-          udpConnectionsCount = data.udp_connections || 0;
-
-          connHistory.push({ ts: now, count: activeConnectionsCount });
-          if (connHistory.length > CONN_HISTORY_MAX) connHistory.shift();
-
-          if (data.peaks) {
-            peaks = data.peaks;
-          }
-          if (data.top_clients) {
-            topClients = data.top_clients;
-          }
-          if (typeof data.total_clients_bytes === 'number') {
-            totalClientsBytes = data.total_clients_bytes;
-          }
+          applyLiveTrafficFrame(data, upSpeed, downSpeed, elapsedSec, now);
         }
       } catch (e) {
         console.error('traffic ws frame parse failed', e);
@@ -470,6 +481,18 @@
     return list.sort((a, b) => b.total - a.total || a.tag.localeCompare(b.tag));
   }
 
+  function applyXrayStatsPayload(raw: Record<string, any>) {
+    if ('outbounds' in raw || 'inbounds' in raw || 'users' in raw) {
+      xrayOutbounds = parseTrafficMap(raw.outbounds || {});
+      xrayInbounds = parseTrafficMap(raw.inbounds || {});
+      xrayUsers = parseTrafficMap(raw.users || {});
+      return;
+    }
+    xrayOutbounds = parseTrafficMap(raw);
+    xrayInbounds = [];
+    xrayUsers = [];
+  }
+
   async function fetchXrayStats() {
     if (typeof document !== 'undefined' && document.hidden) return;
     if (!$isXray || !$capabilities?.xray?.grpc_ready) return;
@@ -479,15 +502,7 @@
       xrayStatsError = null;
       const raw = res?.data || res;
       if (raw && typeof raw === 'object') {
-        if ('outbounds' in raw || 'inbounds' in raw || 'users' in raw) {
-          xrayOutbounds = parseTrafficMap(raw.outbounds || {});
-          xrayInbounds = parseTrafficMap(raw.inbounds || {});
-          xrayUsers = parseTrafficMap(raw.users || {});
-        } else {
-          xrayOutbounds = parseTrafficMap(raw);
-          xrayInbounds = [];
-          xrayUsers = [];
-        }
+        applyXrayStatsPayload(raw);
       }
     } catch (e: any) {
       if (e?.status === 401) return;
@@ -1773,6 +1788,13 @@
 
   .xray-stats-section {
     grid-column: 1 / -1;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .xray-stats-tabs {
+    min-width: 0;
+    max-width: 100%;
   }
 
   .traffic-tabs {
@@ -1786,12 +1808,14 @@
 
   @media (max-width: 1024px) {
     .traffic-analytics-grid {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 
   .xray-stats-card {
     padding: var(--card-pad);
+    min-width: 0;
+    max-width: 100%;
   }
 
   /* Peak Cards */
