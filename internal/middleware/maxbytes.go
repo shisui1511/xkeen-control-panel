@@ -95,11 +95,8 @@ func MaxBytes(next http.Handler) http.Handler {
 		limit := int64(2 * 1024 * 1024) // 2 MB by default
 
 		// Exception with 10 MB limit for the backup restore upload
-		if r.Method == http.MethodPost {
-			switch r.URL.Path {
-			case "/api/snapshots/upload":
-				limit = 10 * 1024 * 1024 // 10 MB
-			}
+		if r.Method == http.MethodPost && r.URL.Path == "/api/snapshots/upload" {
+			limit = 10 * 1024 * 1024 // 10 MB
 		}
 
 		wrappedWriter := &maxBytesResponseWriter{ResponseWriter: w}

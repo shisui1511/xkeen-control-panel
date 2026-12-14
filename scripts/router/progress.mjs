@@ -65,7 +65,7 @@ async function standLocked(commonDir) {
 /** Прогоны, ждущие блокировку стенда: [{ suite, sinceSec }]. */
 function queueOf(dir, now, prune) {
   const out = [];
-  let names = [];
+  let names;
   try {
     names = fs.readdirSync(dir);
   } catch {
@@ -158,7 +158,7 @@ function mtimeS(file) {
 /** Файлы с именем name в отчёте и вложенных отчётах (до глубины 3). */
 function findFiles(dir, name, depth = 3) {
   const out = [];
-  let entries = [];
+  let entries;
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
   } catch {
@@ -233,7 +233,7 @@ function goRaw(file) {
   const res = [];
   let current = '';
   for (const line of txt.split('\n')) {
-    const l = line.replace(/^\x16/, '');
+    const l = line.startsWith('\x16') ? line.slice(1) : line;
     let m = /^=== RUN\s+(TestRouter[^\s/]+)\s*$/.exec(l);
     if (m) {
       current = m[1];
@@ -295,9 +295,9 @@ function fmtDur(sec) {
   return `${s} с`;
 }
 
-async function collect(report, commonDir, { agent = false, pruneQueue = !agent } = {}) {
-  const now = Math.floor(Date.now() / 1000);
-  const state = {
+function initCollectState(report, commonDir, now, pruneQueue) {
+  const root = path.dirname(commonDir);
+  return {
     report,
     name: path.basename(report),
     suite: '',
@@ -318,48 +318,52 @@ async function collect(report, commonDir, { agent = false, pruneQueue = !agent }
     holdUntil: 0,
     holdLeftSec: 0,
     overSec: 0,
-    queue: [],
-    unattended: null,
+    queue: queueOf(commonDir, now, pruneQueue),
+    unattended: unattendedWaiting(root),
     line: ''
   };
-  const root = path.dirname(commonDir);
-  state.queue = queueOf(commonDir, now, pruneQueue);
-  state.unattended = unattendedWaiting(root);
-  if (!report || !fs.existsSync(report)) {
-    state.line = oneLine(state);
-    return state;
-  }
+}
+
+function loadRunEvents(report) {
   const rootLog = path.join(report, 'progress.tsv');
-  const logs = findFiles(report, 'progress.tsv');
-  let events = logs.flatMap(readEvents);
+  let events = findFiles(report, 'progress.tsv').flatMap(readEvents);
   // старт прогона — последнее событие run корневого журнала (rerun дописывает тот же отчёт)
   const runs = events.filter((e) => e.kind === 'run' && e.file === rootLog);
   const run = runs[runs.length - 1];
-  const meta = readText(path.join(report, 'meta'));
-  const metaStart = /started=(\S+)/.exec(meta);
-  state.started = run ? run.t : metaStart ? Math.floor(Date.parse(metaStart[1]) / 1000) : 0;
   if (run) events = events.filter((e) => e.t >= run.t);
   events.sort((a, b) => a.t - b.t);
-  state.suite =
-    (run && run.f[0]) ||
-    /^- Набор: (\S+)/m.exec(readText(path.join(report, 'report.md')))?.[1] ||
-    (fs.existsSync(path.join(report, 'session.log')) ? 'session' : '');
+  return { rootLog, events, run };
+}
+
+function resolveRunSuite(report, run) {
+  if (run && run.f[0]) return run.f[0];
+  const fromReport = /^- Набор: (\S+)/m.exec(readText(path.join(report, 'report.md')))?.[1];
+  if (fromReport) return fromReport;
+  return fs.existsSync(path.join(report, 'session.log')) ? 'session' : '';
+}
+
+async function resolveRunTimingAndVerdict(state, report, commonDir, rootLog, events, run, now, agent) {
+  const root = path.dirname(commonDir);
+  const metaStart = /started=(\S+)/.exec(readText(path.join(report, 'meta')));
+  state.started = run ? run.t : metaStart ? Math.floor(Date.parse(metaStart[1]) / 1000) : 0;
+  state.suite = resolveRunSuite(report, run);
+
   const pid = run ? Number(run.f[1]) : 0;
   const summaryFile = path.join(report, 'summary.md');
-  const summary = readText(summaryFile);
-  const verdicts = [...summary.matchAll(/^- Итог: (.+)$/gm)].map((m) => m[1].trim());
+  const verdicts = [...readText(summaryFile).matchAll(/^- Итог: (.+)$/gm)].map((m) => m[1].trim());
   const hold = events.filter((e) => e.kind === 'hold' && e.file === rootLog).pop();
   // В песочнице PID запущенного снаружи прогона может быть невидим. Блокировка
   // подтверждает только последний отчёт и только пока нет свежего итога.
-  const running =
-    aliveRun(pid) ||
-    (agent &&
-      run &&
-      report === resolveReport(root, '') &&
-      (!verdicts.length || mtimeS(summaryFile) < run.t || Number(hold?.f[0]) > now) &&
-      (await standLocked(commonDir)));
+  const canProbeLock =
+    agent &&
+    run &&
+    report === resolveReport(root, '') &&
+    (!verdicts.length || mtimeS(summaryFile) < run.t || Number(hold?.f[0]) > now);
+  const running = aliveRun(pid) || (Boolean(canProbeLock) && (await standLocked(commonDir)));
+
   state.state = running ? 'running' : verdicts.length ? 'done' : run ? 'stopped' : 'done';
   state.verdict = verdicts.join('; ');
+
   // удержание (RT_HOLD_MINUTES): прогон закончен, стенд держится для ручной сессии; этапы
   // go-suite.sh и pw-suite.sh, запущенные вручную, идут в тот же отчёт
   const holding = running && hold !== undefined;
@@ -369,42 +373,38 @@ async function collect(report, commonDir, { agent = false, pruneQueue = !agent }
     state.holdLeftSec = Math.max(0, state.holdUntil - now);
   }
   const lastT = events.length ? events[events.length - 1].t : state.started;
-  const endT = holding
-    ? hold.t
-    : running
-      ? now
-      : Math.max(lastT, mtimeS(summaryFile));
+  const endT = holding ? hold.t : running ? now : Math.max(lastT, mtimeS(summaryFile));
   state.elapsedSec = state.started ? endT - state.started : 0;
 
+  return { running, holding, hold, lastT };
+}
+
+function applyEstimateToState(state, events, rootLog, running, holding) {
   // оценка — только корневого журнала: вложенный прогон сессии пишет свою в свой журнал
   const est = events.filter((e) => e.kind === 'est' && e.file === rootLog).pop();
-  if (est) {
-    state.estSec = Number(est.f[0]) || null;
-    if (state.estSec) {
-      const going = running && !holding;
-      state.percent = Math.min(going ? 99 : 100, Math.floor((state.elapsedSec / state.estSec) * 100));
-      state.etaSec = going ? Math.max(0, state.estSec - state.elapsedSec) : 0;
-      state.overSec = going ? Math.max(0, state.elapsedSec - state.estSec) : 0;
-    }
-  }
+  if (!est) return;
+  state.estSec = Number(est.f[0]) || null;
+  if (!state.estSec) return;
+  const going = running && !holding;
+  state.percent = Math.min(going ? 99 : 100, Math.floor((state.elapsedSec / state.estSec) * 100));
+  state.etaSec = going ? Math.max(0, state.estSec - state.elapsedSec) : 0;
+  state.overSec = going ? Math.max(0, state.elapsedSec - state.estSec) : 0;
+}
 
-  // открытые этапы: stage+ без парного stage-
+function collectOpenStages(events) {
   const open = new Map();
   for (const e of events) {
     const key = `${e.file}\t${e.f[0]}\t${e.f[1]}\t${e.f[2]}`;
     if (e.kind === 'stage+') open.set(key, e);
     else if (e.kind === 'stage-') open.delete(key);
   }
-  if (running) {
-    state.stages = [...open.values()]
-      .sort((a, b) => a.t - b.t)
-      .map((e) => ({ target: e.f[0], core: e.f[1], name: e.f[2], sinceSec: now - e.t }));
-  }
+  return open;
+}
 
+function collectRecordedOutcomes(state, report, events, holding, hold) {
   // записанные итоги: события res журнала (последний исход каждой проверки; при удержании —
   // только ручной сессии); отчёты без них — по файлам результатов
   const recorded = new Set();
-  const resEvents = events.filter((e) => e.kind === 'res' && (!holding || e.t >= hold.t));
   const addRecorded = (st, target, core, check, detail) => {
     if (st in state.counts) state.counts[st]++;
     else if (st === 'XPASS') state.counts.FAIL++;
@@ -414,13 +414,17 @@ async function collect(report, commonDir, { agent = false, pruneQueue = !agent }
       state.fails.push({ target, core, name: check, detail, live: false });
     }
   };
-  const hasRes = events.some((e) => e.kind === 'res');
-  if (hasRes) {
+  if (events.some((e) => e.kind === 'res')) {
     const latest = new Map();
-    for (const e of resEvents) latest.set(`${e.f[0]}\t${e.f[1]}\t${e.f[3]}`, e);
+    for (const e of events) {
+      if (e.kind === 'res' && (!holding || e.t >= hold.t)) {
+        latest.set(`${e.f[0]}\t${e.f[1]}\t${e.f[3]}`, e);
+      }
+    }
     for (const e of latest.values()) addRecorded(e.f[2], e.f[0], e.f[1], e.f[3], '');
+    return recorded;
   }
-  for (const file of hasRes ? [] : resultFiles(report, state.suite)) {
+  for (const file of resultFiles(report, state.suite)) {
     for (const line of readText(file).split('\n')) {
       if (!line) continue;
       const [st, core, check, detail = ''] = line.split('\t');
@@ -428,153 +432,190 @@ async function collect(report, commonDir, { agent = false, pruneQueue = !agent }
       addRecorded(st, path.basename(path.dirname(file)), core, check, detail.slice(0, 200));
     }
   }
+  return recorded;
+}
 
-  // Запуск Playwright закончился: репортёр записал pw- (цель и ядро запуска), либо закрылся этап цели,
-  // открытый к началу запуска, под которым он шёл (pw-suite.sh вызывается под pw-*, catchup-pw-*, confirm-pw-*, switch-*;
-  // оборванный запуск конца не пишет, но его этап закрывается), либо закончились все его тесты.
-  const sameRun = (e, pw) => e.file === pw.file && e.f[0] === pw.f[0] && e.f[1] === pw.f[1];
-  const pwOpen = (pw) => {
-    const mine = (e) => sameRun(e, pw);
-    const ends = events.filter((e) => mine(e) && e.t >= pw.t && e.kind === 'pwt').length;
-    if (ends >= (Number(pw.f[2]) || 0)) return false;
-    if (events.some((e) => mine(e) && e.t >= pw.t && e.kind === 'pw-')) return false;
-    // этапы той же цели и ядра, открытые на момент начала запуска: их закрытие — конец запуска
-    const wrap = new Map();
-    for (const e of events) {
-      if (e.t > pw.t || e.file !== pw.file || e.f[0] !== pw.f[0]) continue;
-      if (e.kind === 'stage+') wrap.set(e.f[2], e);
-      else if (e.kind === 'stage-') wrap.delete(e.f[2]);
+function samePwRun(e, pw) {
+  return e.file === pw.file && e.f[0] === pw.f[0] && e.f[1] === pw.f[1];
+}
+
+// Запуск Playwright закончился: репортёр записал pw-, либо закрылся этап цели,
+// открытый к началу запуска, либо закончились все его тесты.
+function isPwRunOpen(events, pw) {
+  const ends = events.filter((e) => samePwRun(e, pw) && e.t >= pw.t && e.kind === 'pwt').length;
+  if (ends >= (Number(pw.f[2]) || 0)) return false;
+  if (events.some((e) => samePwRun(e, pw) && e.t >= pw.t && e.kind === 'pw-')) return false;
+  const wrap = new Map();
+  for (const e of events) {
+    if (e.t > pw.t || e.file !== pw.file || e.f[0] !== pw.f[0]) continue;
+    if (e.kind === 'stage+') wrap.set(e.f[2], e);
+    else if (e.kind === 'stage-') wrap.delete(e.f[2]);
+  }
+  return ![...wrap.keys()].some((name) =>
+    events.some(
+      (e) =>
+        e.kind === 'stage-' &&
+        e.file === pw.file &&
+        e.f[0] === pw.f[0] &&
+        e.f[2] === name &&
+        e.t >= pw.t
+    )
+  );
+}
+
+function buildGoLiveBlock(state, target, lastGo, recorded, now, lastT) {
+  const raw = goRaw(lastGo.f[4]);
+  const counts = { PASS: 0, FAIL: 0, SKIP: 0 };
+  const total = Math.max(Number(lastGo.f[3]) || 0, raw.res.length);
+  for (const r of raw.res) {
+    counts[r.status]++;
+    if (r.status === 'FAIL' && !recorded.has(`${target}\t${lastGo.f[1]}\tgo:${r.name}`)) {
+      state.fails.push({
+        target,
+        core: lastGo.f[1],
+        name: `go:${r.name}`,
+        detail: '',
+        live: true
+      });
     }
-    return ![...wrap.keys()].some((name) =>
-      events.some(
-        (e) =>
-          e.kind === 'stage-' &&
-          e.file === pw.file &&
-          e.f[0] === pw.f[0] &&
-          e.f[2] === name &&
-          e.t >= pw.t
-      )
-    );
+  }
+  return {
+    block: {
+      kind: 'go',
+      target,
+      core: lastGo.f[1],
+      name: `go ${lastGo.f[2]}`,
+      done: raw.res.length,
+      total,
+      counts,
+      current: raw.current,
+      etaSec: blockEta(now - lastGo.t, raw.res.length, total)
+    },
+    idle: now - Math.max(raw.mtime, lastT)
   };
+}
 
-  // идущие запуски: по одному на цель — последний go или pw цели, если его этап открыт
+function buildPwLiveBlock(state, target, lastPw, events, recorded, now, lastT) {
+  const after = events.filter(
+    (e) => samePwRun(e, lastPw) && e.t >= lastPw.t && (e.kind === 'pwt' || e.kind === 'pwt+')
+  );
+  const ended = new Set();
+  const counts = { PASS: 0, FAIL: 0, KNOWN: 0, SKIP: 0 };
+  const total = Number(lastPw.f[2]) || 0;
+  for (const e of after) {
+    if (e.kind !== 'pwt') continue;
+    ended.add(e.f[3]);
+    if (e.f[2] in counts) counts[e.f[2]]++;
+    if (e.f[2] === 'FAIL' && !recorded.has(`${target}\t${e.f[1]}\tpw:${e.f[3]}`)) {
+      state.fails.push({ target, core: e.f[1], name: `pw:${e.f[3]}`, detail: '', live: true });
+    }
+  }
+  const started = after.filter((e) => e.kind === 'pwt+' && !ended.has(e.f[2]));
+  const lastStarted = started[started.length - 1];
+  return {
+    block: {
+      kind: 'pw',
+      target,
+      core: lastPw.f[1],
+      name: 'Playwright',
+      done: ended.size,
+      total,
+      counts,
+      current: lastStarted ? lastStarted.f[2] : '',
+      currentSec: lastStarted ? now - lastStarted.t : null,
+      etaSec: blockEta(now - lastPw.t, ended.size, total)
+    },
+    idle: now - lastT
+  };
+}
+
+function collectLiveBlocks(state, events, open, recorded, now, lastT) {
+  const targets = [
+    ...new Set(events.filter((e) => e.kind === 'go' || e.kind === 'pw').map((e) => e.f[0]))
+  ];
+  const idles = [];
+  for (const target of targets) {
+    const lastGo = events.filter((e) => e.kind === 'go' && e.f[0] === target).pop();
+    const lastPw = events.filter((e) => e.kind === 'pw' && e.f[0] === target).pop();
+    const goOpen = Boolean(lastGo && isOpenGoStage(open, lastGo));
+    if (goOpen && (!lastPw || lastGo.t >= lastPw.t || !isPwRunOpen(events, lastPw))) {
+      const live = buildGoLiveBlock(state, target, lastGo, recorded, now, lastT);
+      state.blocks.push(live.block);
+      idles.push(live.idle);
+    } else if (lastPw && isPwRunOpen(events, lastPw)) {
+      const live = buildPwLiveBlock(state, target, lastPw, events, recorded, now, lastT);
+      state.blocks.push(live.block);
+      idles.push(live.idle);
+    }
+  }
+  // без идущих запусков и пока хоть один идёт — давность последнего события
+  state.idleSec = idles.length ? Math.min(...idles) : now - lastT;
+}
+
+function applyLiveSessionForecast(state, events, rootLog) {
+  const items = new Map();
+  for (const e of events) {
+    if (e.kind === 'estt' && e.file === rootLog && Number(e.f[2]) >= 0) {
+      items.set(`${e.f[0]}\t${e.f[1]}`, Number(e.f[2]));
+    }
+  }
+  if (!items.size) return;
+  const finished = new Set();
+  const actual = new Map();
+  const startedAt = new Map();
+  for (const e of events) {
+    if (e.kind === 'res') finished.add(`${e.f[1]}\t${e.f[3]}`);
+    else if (e.kind === 'pwt+') startedAt.set(`${e.f[1]}\tpw:${e.f[2]}`, e.t);
+    else if (e.kind === 'pwt') {
+      const key = `${e.f[1]}\tpw:${e.f[3]}`;
+      finished.add(key);
+      if (startedAt.has(key)) actual.set(key, e.t - startedAt.get(key));
+    }
+  }
+  const currents = new Map();
+  for (const b of state.blocks) {
+    if (!b.current) continue;
+    const key = `${b.core}\t${b.kind === 'go' ? 'go:' : 'pw:'}${b.current}`;
+    if (!finished.has(key)) currents.set(key, b.currentSec ?? null);
+  }
+  const f = liveForecast(state.estSec, items, finished, actual, currents, state.elapsedSec);
+  state.etaSec = f.etaSec;
+  state.forecastSec = f.forecastSec;
+  state.overSec = 0;
+  state.percent = Math.min(99, Math.floor((state.elapsedSec / f.forecastSec) * 100));
+}
+
+async function collect(report, commonDir, { agent = false, pruneQueue = !agent } = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const state = initCollectState(report, commonDir, now, pruneQueue);
+  if (!report || !fs.existsSync(report)) {
+    state.line = oneLine(state);
+    return state;
+  }
+
+  const { rootLog, events, run } = loadRunEvents(report);
+  const { running, holding, hold, lastT } = await resolveRunTimingAndVerdict(
+    state,
+    report,
+    commonDir,
+    rootLog,
+    events,
+    run,
+    now,
+    agent
+  );
+  applyEstimateToState(state, events, rootLog, running, holding);
+
+  const open = collectOpenStages(events);
   if (running) {
-    const targets = [
-      ...new Set(events.filter((e) => e.kind === 'go' || e.kind === 'pw').map((e) => e.f[0]))
-    ];
-    const idles = [];
-    for (const target of targets) {
-      const lastGo = events.filter((e) => e.kind === 'go' && e.f[0] === target).pop();
-      const lastPw = events.filter((e) => e.kind === 'pw' && e.f[0] === target).pop();
-      const goOpen =
-        lastGo &&
-        [...open.values()].some(
-          (s) =>
-            s.file === lastGo.file &&
-            s.f[0] === lastGo.f[0] &&
-            s.f[1] === lastGo.f[1] &&
-            s.f[2] === `go-run-${lastGo.f[2]}`
-        );
-      let block = null;
-      if (goOpen && (!lastPw || lastGo.t >= lastPw.t || !pwOpen(lastPw))) {
-        const raw = goRaw(lastGo.f[4]);
-        const counts = { PASS: 0, FAIL: 0, SKIP: 0 };
-        const total = Math.max(Number(lastGo.f[3]) || 0, raw.res.length);
-        for (const r of raw.res) {
-          counts[r.status]++;
-          if (r.status === 'FAIL' && !recorded.has(`${target}\t${lastGo.f[1]}\tgo:${r.name}`)) {
-            state.fails.push({
-              target,
-              core: lastGo.f[1],
-              name: `go:${r.name}`,
-              detail: '',
-              live: true
-            });
-          }
-        }
-        block = {
-          kind: 'go',
-          target,
-          core: lastGo.f[1],
-          name: `go ${lastGo.f[2]}`,
-          done: raw.res.length,
-          total,
-          counts,
-          current: raw.current,
-          etaSec: blockEta(now - lastGo.t, raw.res.length, total)
-        };
-        idles.push(now - Math.max(raw.mtime, lastT));
-      } else if (lastPw && pwOpen(lastPw)) {
-        // тесты этого запуска: той же цели и ядра, после его начала
-        const after = events.filter(
-          (e) => sameRun(e, lastPw) && e.t >= lastPw.t && (e.kind === 'pwt' || e.kind === 'pwt+')
-        );
-        const ended = new Set();
-        const counts = { PASS: 0, FAIL: 0, KNOWN: 0, SKIP: 0 };
-        const total = Number(lastPw.f[2]) || 0;
-        for (const e of after) {
-          if (e.kind !== 'pwt') continue;
-          ended.add(e.f[3]);
-          if (e.f[2] in counts) counts[e.f[2]]++;
-          if (e.f[2] === 'FAIL' && !recorded.has(`${target}\t${e.f[1]}\tpw:${e.f[3]}`)) {
-            state.fails.push({ target, core: e.f[1], name: `pw:${e.f[3]}`, detail: '', live: true });
-          }
-        }
-        const started = after.filter((e) => e.kind === 'pwt+' && !ended.has(e.f[2]));
-        block = {
-          kind: 'pw',
-          target,
-          core: lastPw.f[1],
-          name: 'Playwright',
-          done: ended.size,
-          total,
-          counts,
-          current: started.length ? started[started.length - 1].f[2] : '',
-          currentSec: started.length ? now - started[started.length - 1].t : null,
-          etaSec: blockEta(now - lastPw.t, ended.size, total)
-        };
-        idles.push(now - lastT);
-      }
-      if (block) state.blocks.push(block);
-    }
-    // без идущих запусков и пока хоть один идёт — давность последнего события
-    state.idleSec = idles.length ? Math.min(...idles) : now - lastT;
+    state.stages = [...open.values()]
+      .sort((a, b) => a.t - b.t)
+      .map((e) => ({ target: e.f[0], core: e.f[1], name: e.f[2], sinceSec: now - e.t }));
   }
 
-  // живой прогноз: сессия пишет оценки тестов (estt) — остаток считается по ним, а не по часам
-  if (state.estSec && running && !holding) {
-    const items = new Map();
-    for (const e of events) {
-      if (e.kind === 'estt' && e.file === rootLog && Number(e.f[2]) >= 0) {
-        items.set(`${e.f[0]}\t${e.f[1]}`, Number(e.f[2]));
-      }
-    }
-    if (items.size) {
-      const finished = new Set();
-      const actual = new Map();
-      const startedAt = new Map();
-      for (const e of events) {
-        if (e.kind === 'res') finished.add(`${e.f[1]}\t${e.f[3]}`);
-        else if (e.kind === 'pwt+') startedAt.set(`${e.f[1]}\tpw:${e.f[2]}`, e.t);
-        else if (e.kind === 'pwt') {
-          const key = `${e.f[1]}\tpw:${e.f[3]}`;
-          finished.add(key);
-          if (startedAt.has(key)) actual.set(key, e.t - startedAt.get(key));
-        }
-      }
-      const currents = new Map();
-      for (const b of state.blocks) {
-        if (!b.current) continue;
-        const key = `${b.core}\t${b.kind === 'go' ? 'go:' : 'pw:'}${b.current}`;
-        if (!finished.has(key)) currents.set(key, b.currentSec ?? null);
-      }
-      const f = liveForecast(state.estSec, items, finished, actual, currents, state.elapsedSec);
-      state.etaSec = f.etaSec;
-      state.forecastSec = f.forecastSec;
-      state.overSec = 0;
-      state.percent = Math.min(99, Math.floor((state.elapsedSec / f.forecastSec) * 100));
-    }
-  }
+  const recorded = collectRecordedOutcomes(state, report, events, holding, hold);
+  if (running) collectLiveBlocks(state, events, open, recorded, now, lastT);
+  if (state.estSec && running && !holding) applyLiveSessionForecast(state, events, rootLog);
 
   // сессия: последняя строка журнала сессии
   const slog = readText(path.join(report, 'session.log')).split('\n');
@@ -685,6 +726,12 @@ function blocksLine(s) {
     .join(' · ');
 }
 
+function oneLineTiming(s) {
+  if (s.overSec > 0) return `дольше оценки на ${fmtDur(s.overSec)}`;
+  if (s.etaSec != null) return `осталось ~${fmtDur(s.etaSec)}`;
+  return fmtDur(s.elapsedSec);
+}
+
 function oneLineRun(s) {
   if (s.state === 'none') return 'стенд: прогонов нет';
   const suite = s.suite || 'прогон';
@@ -700,15 +747,10 @@ function oneLineRun(s) {
   }
   const parts = [`стенд: ${suite}`];
   const st = s.stages[s.stages.length - 1];
-  if (s.blocks.length) {
-    parts.push(blocksLine(s));
-  } else if (st) {
-    parts.push(`${st.core !== '-' ? `${st.core} ` : ''}${st.name}`);
-  }
+  if (s.blocks.length) parts.push(blocksLine(s));
+  else if (st) parts.push(`${st.core !== '-' ? `${st.core} ` : ''}${st.name}`);
   if (s.counts.FAIL || s.fails.some((f) => f.live)) parts.push(`✗${s.fails.length}`);
-  if (s.overSec > 0) parts.push(`дольше оценки на ${fmtDur(s.overSec)}`);
-  else if (s.etaSec != null) parts.push(`осталось ~${fmtDur(s.etaSec)}`);
-  else parts.push(fmtDur(s.elapsedSec));
+  parts.push(oneLineTiming(s));
   return parts.join(' · ');
 }
 
@@ -758,10 +800,7 @@ function bar(frac, width) {
   return `[${'█'.repeat(n)}${'░'.repeat(width - n)}]`;
 }
 
-function render(s, color) {
-  const c = (code, t) => (color ? `\x1b[${code}m${t}\x1b[0m` : t);
-  const width = Math.max(20, Math.min(50, (process.stdout.columns || 80) - 30));
-  const out = [];
+function renderPreLines(s, c) {
   const pre = [];
   for (const q of s.queue) {
     pre.push(c('33', `В очереди на стенд: ${q.suite} — ждёт ${fmtDur(q.sinceSec)}`));
@@ -769,10 +808,11 @@ function render(s, color) {
   if (s.unattended) {
     pre.push(c('36', `Ночной прогон ждёт старта${s.unattended.at ? ` в ${s.unattended.at}` : ''}`));
   }
-  if (s.state === 'none') {
-    return [...pre, 'Прогонов на стенде нет (build/router/last не найден).'].join('\n') + '\n';
-  }
-  out.push(...pre);
+  return pre;
+}
+
+function renderRunHeaderAndTimes(s, c, width) {
+  const out = [];
   const stateRu = {
     running: c('36', 'идёт'),
     hold: 'закончен',
@@ -792,65 +832,146 @@ function render(s, color) {
   if (s.state === 'running' && s.overSec > 0) times.push(c('33', `дольше оценки на ${fmtDur(s.overSec)}`));
   else if (s.state === 'running' && s.etaSec != null) times.push(`осталось ~${fmtDur(s.etaSec)}`);
   out.push(times.join(' · '));
-  if (s.percent != null) out.push(`${bar(s.percent / 100, width)} ${s.percent}%  ${c('2', s.forecastSec ? '(по прогнозу)' : '(по оценке времени)')}`);
+  if (s.percent != null) {
+    out.push(`${bar(s.percent / 100, width)} ${s.percent}%  ${c('2', s.forecastSec ? '(по прогнозу)' : '(по оценке времени)')}`);
+  }
   if (s.session) out.push(`Сессия: ${s.session}`);
   if (s.state === 'hold') {
     out.push(
       c('36', `Стенд удержан для ручной сессии до ${clock(s.holdUntil)} (ещё ${fmtDur(s.holdLeftSec)})`)
     );
   }
-  if (s.state === 'running' || s.state === 'hold') {
-    for (const st of s.stages) {
-      out.push(`Этап: ${st.target}${st.core !== '-' ? ` · ${st.core}` : ''} · ${st.name} ${c('2', `(${fmtDur(st.sinceSec)})`)}`);
-    }
-    for (const b of s.blocks) {
-      const frac = b.total ? b.done / b.total : 0;
-      const cnt = Object.entries(b.counts)
-        .filter(([, v]) => v)
-        .map(([k, v]) => (k === 'FAIL' ? c('31', `${k} ${v}`) : `${k} ${v}`))
-        .join(', ');
-      const beta = b.etaSec != null ? c('2', `  ~${fmtDur(b.etaSec)}`) : '';
-      const who = s.blocks.length > 1 ? `${b.target} · ${b.core}` : b.core;
-      out.push(`${who} ${b.name}: ${bar(frac, width)} ${b.done}/${b.total}${beta}${cnt ? `  ${cnt}` : ''}`);
-      if (b.current) {
-        out.push(`  сейчас: ${b.current}${b.currentSec != null ? c('2', ` (${fmtDur(b.currentSec)})`) : ''}`);
-      }
-    }
-    if (s.state === 'running' && s.idleSec > IDLE_WARN_S) out.push(c('33', `Нет новых событий ${fmtDur(s.idleSec)} — тест долгий или прогон завис`));
+  return out;
+}
+
+function renderActiveStagesAndBlocks(s, c, width) {
+  const out = [];
+  for (const st of s.stages) {
+    out.push(`Этап: ${st.target}${st.core !== '-' ? ` · ${st.core}` : ''} · ${st.name} ${c('2', `(${fmtDur(st.sinceSec)})`)}`);
   }
+  for (const b of s.blocks) {
+    const frac = b.total ? b.done / b.total : 0;
+    const cnt = Object.entries(b.counts)
+      .filter(([, v]) => v)
+      .map(([k, v]) => (k === 'FAIL' ? c('31', `${k} ${v}`) : `${k} ${v}`))
+      .join(', ');
+    const beta = b.etaSec != null ? c('2', `  ~${fmtDur(b.etaSec)}`) : '';
+    const who = s.blocks.length > 1 ? `${b.target} · ${b.core}` : b.core;
+    out.push(`${who} ${b.name}: ${bar(frac, width)} ${b.done}/${b.total}${beta}${cnt ? `  ${cnt}` : ''}`);
+    if (b.current) {
+      out.push(`  сейчас: ${b.current}${b.currentSec != null ? c('2', ` (${fmtDur(b.currentSec)})`) : ''}`);
+    }
+  }
+  if (s.state === 'running' && s.idleSec > IDLE_WARN_S) {
+    out.push(c('33', `Нет новых событий ${fmtDur(s.idleSec)} — тест долгий или прогон завис`));
+  }
+  return out;
+}
+
+function renderCountsAndFails(s, c) {
   const k = s.counts;
-  out.push(
+  const out = [
     `${s.state === 'hold' ? 'Ручная сессия' : 'Записано'}: PASS ${k.PASS} · ${k.FAIL ? c('31', `FAIL ${k.FAIL}`) : 'FAIL 0'} · KNOWN ${k.KNOWN} · SKIP ${k.SKIP}`
-  );
+  ];
   if (s.fails.length) {
     out.push(c('31', `Упало (${s.fails.length}):`));
     for (const f of s.fails.slice(-FAILS_SHOWN)) {
       const who = f.target ? `${f.target}/${f.core}` : f.core;
       out.push(`  ✗ ${f.core !== '-' ? `[${who}] ` : ''}${f.name}${f.live ? c('2', ' (сейчас)') : ''}`);
     }
-    if (s.fails.length > FAILS_SHOWN) out.push(c('2', `  … и ещё ${s.fails.length - FAILS_SHOWN} — ${s.name}/*/results.tsv`));
+    if (s.fails.length > FAILS_SHOWN) {
+      out.push(c('2', `  … и ещё ${s.fails.length - FAILS_SHOWN} — ${s.name}/*/results.tsv`));
+    }
   }
+  return out;
+}
+
+function render(s, color) {
+  const c = (code, t) => (color ? `\x1b[${code}m${t}\x1b[0m` : t);
+  const width = Math.max(20, Math.min(50, (process.stdout.columns || 80) - 30));
+  const pre = renderPreLines(s, c);
+  if (s.state === 'none') {
+    return [...pre, 'Прогонов на стенде нет (build/router/last не найден).'].join('\n') + '\n';
+  }
+  const out = [...pre, ...renderRunHeaderAndTimes(s, c, width)];
+  if (s.state === 'running' || s.state === 'hold') {
+    out.push(...renderActiveStagesAndBlocks(s, c, width));
+  }
+  out.push(...renderCountsAndFails(s, c));
   // в терминале строка не длиннее его ширины: перенос сбивал бы перерисовку --watch
   const cols = process.stdout.isTTY ? process.stdout.columns || 0 : 0;
   return out.map((l) => (cols ? fit(l, cols) : l)).join('\n') + '\n';
 }
 
+/** Длина ANSI SGR-последовательности (ESC '[' [0-9;]* 'm') начиная с индекса start, иначе 0. */
+function ansiSgrLen(line, start) {
+  if (line.charCodeAt(start) !== 0x1b || line[start + 1] !== '[') return 0;
+  let j = start + 2;
+  while (j < line.length) {
+    const ch = line.charCodeAt(j);
+    if ((ch >= 0x30 && ch <= 0x39) || ch === 0x3b) {
+      j++;
+      continue;
+    }
+    return ch === 0x6d ? j - start + 1 : 0;
+  }
+  return 0;
+}
+
+function stripAnsiSgr(line) {
+  let out = '';
+  for (let i = 0; i < line.length; ) {
+    const len = ansiSgrLen(line, i);
+    if (len > 0) {
+      i += len;
+      continue;
+    }
+    out += line[i++];
+  }
+  return out;
+}
+
 /** Обрезает строку до cols видимых символов, не разрывая escape-последовательности цвета. */
 function fit(line, cols) {
-  if (line.replace(/\x1b\[[0-9;]*m/g, '').length <= cols) return line;
+  if (stripAnsiSgr(line).length <= cols) return line;
   let shown = 0;
   let res = '';
   for (let i = 0; i < line.length && shown < cols - 1; i++) {
-    const m = /^\x1b\[[0-9;]*m/.exec(line.slice(i));
-    if (m) {
-      res += m[0];
-      i += m[0].length - 1;
+    const len = ansiSgrLen(line, i);
+    if (len > 0) {
+      res += line.slice(i, i + len);
+      i += len - 1;
       continue;
     }
     res += line[i];
     shown++;
   }
   return `${res}…\x1b[0m`;
+}
+
+async function watchLoop(args, root, report, commonDir, color) {
+  // Терминал без явного отчёта подхватывает новые прогоны, агент следит за
+  // выбранным при старте отчётом до итога.
+  const agent = args.mode === 'agent';
+  let previous = '';
+  for (;;) {
+    const rep = args.report || agent ? report : resolveReport(root, '');
+    const s = await collect(rep, commonDir, { agent });
+    if (agent) {
+      const line = agentLine(s);
+      if (line !== previous) {
+        const eta =
+          s.state === 'running' && s.etaSec != null ? ` · осталось ~${fmtDur(s.etaSec)}` : '';
+        process.stdout.write(`${line}${eta}\n`);
+        previous = line;
+      }
+      if (s.state !== 'running' && s.state !== 'hold') return;
+    } else {
+      process.stdout.write(`${color ? '\x1b[H\x1b[2J' : ''}${render(s, color)}${color ? '\x1b[2m(Ctrl+C — выход)\x1b[0m\n' : ''}`);
+      if (args.report && s.state !== 'running') return;
+    }
+    await delay(WATCH_MS);
+  }
 }
 
 async function main() {
@@ -876,28 +997,7 @@ async function main() {
     process.stdout.write(render(await collect(report, commonDir), color));
     return;
   }
-  // Терминал без явного отчёта подхватывает новые прогоны, агент следит за
-  // выбранным при старте отчётом до итога.
-  const agent = args.mode === 'agent';
-  let previous = '';
-  for (;;) {
-    const rep = args.report || agent ? report : resolveReport(root, '');
-    const s = await collect(rep, commonDir, { agent });
-    if (agent) {
-      const line = agentLine(s);
-      if (line !== previous) {
-        const eta =
-          s.state === 'running' && s.etaSec != null ? ` · осталось ~${fmtDur(s.etaSec)}` : '';
-        process.stdout.write(`${line}${eta}\n`);
-        previous = line;
-      }
-      if (s.state !== 'running' && s.state !== 'hold') return;
-    } else {
-      process.stdout.write(`${color ? '\x1b[H\x1b[2J' : ''}${render(s, color)}${color ? '\x1b[2m(Ctrl+C — выход)\x1b[0m\n' : ''}`);
-      if (args.report && s.state !== 'running') return;
-    }
-    await delay(WATCH_MS);
-  }
+  await watchLoop(args, root, report, commonDir, color);
 }
 
 await main();

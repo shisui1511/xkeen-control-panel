@@ -281,6 +281,9 @@
 
   --accent: #1b6a8e;
   --accent-hover: #155a79;
+  /* The dark-theme --accent-2 is a lighter tint; under white button text in the
+     light theme it drops below 3:1, so the gradient ends on the hover shade. */
+  --accent-2: var(--accent-hover);
   --accent-rgb: 27, 106, 142;
 
   --hover: rgba(var(--accent-rgb), 0.07);
@@ -525,13 +528,10 @@
 }
 
 /* ------------ Accent color variants (Theme-agnostic: applies orthogonally to dark and light themes) ------------- */
-[data-accent='indigo'] {
-  --accent-2: #4f46e5;
-}
-
 [data-accent='indigo']:not([data-scheme='light']) {
   --accent: #818cf8;
   --accent-hover: #a5b4fc;
+  --accent-2: #4f46e5;
   --accent-rgb: 129, 140, 248;
 }
 
@@ -541,13 +541,10 @@
   --accent-rgb: 79, 70, 229;
 }
 
-[data-accent='steel'] {
-  --accent-2: #5c7691;
-}
-
 [data-accent='steel']:not([data-scheme='light']) {
   --accent: #7d95ad;
   --accent-hover: #93a8bd;
+  --accent-2: #5c7691;
   --accent-rgb: 125, 149, 173;
 }
 
@@ -557,13 +554,10 @@
   --accent-rgb: 70, 100, 124;
 }
 
-[data-accent='graphite'] {
-  --accent-2: #8b96a3;
-}
-
 [data-accent='graphite']:not([data-scheme='light']) {
   --accent: #aab4bf;
   --accent-hover: #c0c8d1;
+  --accent-2: #8b96a3;
   --accent-rgb: 170, 180, 191;
 }
 
@@ -571,12 +565,6 @@
   --accent: #33393f;
   --accent-hover: #262b30;
   --accent-rgb: 51, 57, 63;
-}
-
-/* The dark-theme --accent-2 is a lighter tint; under white button text in the
-   light theme it drops below 3:1, so the gradient ends on the hover shade. */
-[data-scheme='light'] {
-  --accent-2: var(--accent-hover);
 }
 
 /* Движение выключено системой (prefers-reduced-motion) или переключателем «Анимации»
@@ -1534,11 +1522,6 @@ input[type='number'] {
 
   .sidebar.rail .sidebar-logo .brand-text {
     display: none;
-  }
-
-  .sidebar.rail .nav-group summary {
-    justify-content: center;
-    padding: var(--spacing-3-5) 0 var(--spacing-2);
   }
 
   .sidebar.rail .nav-group summary > .group-ttl {

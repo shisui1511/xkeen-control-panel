@@ -71,8 +71,8 @@ export function usePoller(
     try {
       await pollFn(signal);
       backoffMs = activeIntervalMs; // Reset backoff on success
-    } catch (err: any) {
-      if (err?.name === 'AbortError') return;
+    } catch (err: unknown) {
+      if (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError') return;
       // Session-expiry / auth errors are handled centrally by apiFetch
       // (logout+toast+redirect fires there before this catch runs) — no
       // special-casing needed here beyond falling through to the generic

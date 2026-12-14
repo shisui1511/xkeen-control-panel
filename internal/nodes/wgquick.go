@@ -556,6 +556,155 @@ type parsedWgPeer struct {
 	comment      string
 }
 
+func stripWgInlineComment(val string) string {
+	for _, sep := range []string{" #", " ;", "\t#", "\t;"} {
+		if idx := strings.Index(val, sep); idx != -1 {
+			return strings.TrimSpace(val[:idx])
+		}
+	}
+	return val
+}
+
+func appendWgCSV(dst []string, val string) []string {
+	for _, part := range strings.Split(val, ",") {
+		if clean := strings.TrimSpace(part); clean != "" {
+			dst = append(dst, clean)
+		}
+	}
+	return dst
+}
+
+func applyWgInterfaceField(iface *parsedWgInterface, key, lowerKey, val string) {
+	switch lowerKey {
+	case "privatekey", "secretkey":
+		iface.privateKey = val
+	case "address":
+		iface.addresses = appendWgCSV(iface.addresses, val)
+	case "dns":
+		iface.dns = appendWgCSV(iface.dns, val)
+	case "mtu":
+		if n, err := strconv.Atoi(val); err == nil && n > 0 {
+			iface.mtu = n
+		}
+	default:
+		if !iface.awg.Set(key, val) {
+			// Неизвестная/пользовательская опция сохраняется в RawOptions (AWGIN-03)
+			iface.awg.RawOptions[key] = val
+		}
+	}
+}
+
+func applyWgPeerField(peer *parsedWgPeer, key, lowerKey, val string) {
+	switch lowerKey {
+	case "publickey":
+		peer.publicKey = val
+	case "presharedkey":
+		peer.presharedKey = val
+	case "endpoint":
+		peer.endpoint = val
+	case "allowedips":
+		peer.allowedIPs = appendWgCSV(peer.allowedIPs, val)
+	case "persistentkeepalive", "keepalive":
+		if n, err := strconv.Atoi(val); err == nil && n > 0 {
+			peer.keepAlive = n
+		}
+	default:
+		if !peer.awg.Set(key, val) {
+			peer.awg.RawOptions[key] = val
+		}
+	}
+}
+
+func pickAWGPtr[T any](base, over *T) *T {
+	if over != nil {
+		return over
+	}
+	return base
+}
+
+func pickAWGStr(base, over string) string {
+	if over != "" {
+		return over
+	}
+	return base
+}
+
+func mergePeerAWGOptions(ifaceAWG, peerAWG *AWGOptions) *AWGOptions {
+	var nodeAWG *AWGOptions
+	if ifaceAWG != nil && !ifaceAWG.IsEmpty() {
+		nodeAWG = ifaceAWG.Clone()
+	}
+	if peerAWG != nil && !peerAWG.IsEmpty() {
+		if nodeAWG == nil {
+			nodeAWG = peerAWG.Clone()
+		} else {
+			pc := peerAWG.Clone()
+			nodeAWG.Jc = pickAWGPtr(nodeAWG.Jc, pc.Jc)
+			nodeAWG.Jmin = pickAWGPtr(nodeAWG.Jmin, pc.Jmin)
+			nodeAWG.Jmax = pickAWGPtr(nodeAWG.Jmax, pc.Jmax)
+			nodeAWG.S1 = pickAWGPtr(nodeAWG.S1, pc.S1)
+			nodeAWG.S2 = pickAWGPtr(nodeAWG.S2, pc.S2)
+			nodeAWG.S3 = pickAWGPtr(nodeAWG.S3, pc.S3)
+			nodeAWG.S4 = pickAWGPtr(nodeAWG.S4, pc.S4)
+			nodeAWG.H1 = pickAWGStr(nodeAWG.H1, pc.H1)
+			nodeAWG.H2 = pickAWGStr(nodeAWG.H2, pc.H2)
+			nodeAWG.H3 = pickAWGStr(nodeAWG.H3, pc.H3)
+			nodeAWG.H4 = pickAWGStr(nodeAWG.H4, pc.H4)
+			nodeAWG.I1 = pickAWGStr(nodeAWG.I1, pc.I1)
+			nodeAWG.I2 = pickAWGStr(nodeAWG.I2, pc.I2)
+			nodeAWG.I3 = pickAWGStr(nodeAWG.I3, pc.I3)
+			nodeAWG.I4 = pickAWGStr(nodeAWG.I4, pc.I4)
+			nodeAWG.I5 = pickAWGStr(nodeAWG.I5, pc.I5)
+			nodeAWG.HeaderProtectionKey = pickAWGStr(nodeAWG.HeaderProtectionKey, pc.HeaderProtectionKey)
+			nodeAWG.Version = pickAWGStr(nodeAWG.Version, pc.Version)
+			nodeAWG.ContentPaddingAddition = pickAWGPtr(nodeAWG.ContentPaddingAddition, pc.ContentPaddingAddition)
+			nodeAWG.RandomTrailers = pickAWGPtr(nodeAWG.RandomTrailers, pc.RandomTrailers)
+			nodeAWG.DisableCookies = pickAWGPtr(nodeAWG.DisableCookies, pc.DisableCookies)
+			nodeAWG.RekeyAfterTime = pickAWGPtr(nodeAWG.RekeyAfterTime, pc.RekeyAfterTime)
+			nodeAWG.J1 = pickAWGPtr(nodeAWG.J1, pc.J1)
+			nodeAWG.J2 = pickAWGPtr(nodeAWG.J2, pc.J2)
+			nodeAWG.J3 = pickAWGPtr(nodeAWG.J3, pc.J3)
+			nodeAWG.Itime = pickAWGPtr(nodeAWG.Itime, pc.Itime)
+			nodeAWG.RekeyTimeout = pickAWGPtr(nodeAWG.RekeyTimeout, pc.RekeyTimeout)
+			nodeAWG.RejectAfterTime = pickAWGPtr(nodeAWG.RejectAfterTime, pc.RejectAfterTime)
+			nodeAWG.KeepaliveTimeout = pickAWGPtr(nodeAWG.KeepaliveTimeout, pc.KeepaliveTimeout)
+			nodeAWG.MaxHandshakeAttempts = pickAWGPtr(nodeAWG.MaxHandshakeAttempts, pc.MaxHandshakeAttempts)
+			for rk, rv := range pc.RawOptions {
+				nodeAWG.RawOptions[rk] = rv
+			}
+		}
+	}
+	if nodeAWG != nil && nodeAWG.IsEmpty() {
+		return nil
+	}
+	return nodeAWG
+}
+
+func buildWgQuickPeer(idx int, peer parsedWgPeer, iface parsedWgInterface, normAddresses []string) (WgQuickPeer, error) {
+	if peer.endpoint == "" {
+		return WgQuickPeer{}, fmt.Errorf("wg-quick conf: peer #%d is missing Endpoint", idx+1)
+	}
+	if peer.publicKey == "" {
+		return WgQuickPeer{}, fmt.Errorf("wg-quick conf: peer #%d is missing PublicKey", idx+1)
+	}
+	if !validWgQuickKey(peer.publicKey) {
+		return WgQuickPeer{}, fmt.Errorf("wg-quick conf: peer #%d has invalid PublicKey", idx+1)
+	}
+	return WgQuickPeer{
+		Name:         peer.comment,
+		Endpoint:     peer.endpoint,
+		PrivateKey:   iface.privateKey,
+		PublicKey:    peer.publicKey,
+		PreSharedKey: peer.presharedKey,
+		Address:      normAddresses,
+		DNS:          iface.dns,
+		MTU:          iface.mtu,
+		AllowedIPs:   peer.allowedIPs,
+		KeepAlive:    peer.keepAlive,
+		AWG:          mergePeerAWGOptions(iface.awg, peer.awg),
+	}, nil
+}
+
 // parseWgQuickPeers разбирает пиры wg-quick; ключи интерфейса из wgQuickOnly
 // к туннелю клиента не относятся и пропускаются.
 func parseWgQuickPeers(content string) ([]WgQuickPeer, error) {
@@ -570,8 +719,7 @@ func parseWgQuickPeers(content string) ([]WgQuickPeer, error) {
 	lastComment := ""
 
 	for scanner.Scan() {
-		rawLine := scanner.Text()
-		line := strings.TrimSpace(rawLine)
+		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
 		}
@@ -591,11 +739,7 @@ func parseWgQuickPeers(content string) ([]WgQuickPeer, error) {
 		// Заголовок секции [Interface] / [Peer]
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
 			secName := strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
-			if secName == "interface" {
-				currentSection = "interface"
-				lastComment = ""
-			} else if secName == "peer" {
-				currentSection = "peer"
+			if secName == "peer" {
 				if currentPeer != nil {
 					peers = append(peers, *currentPeer)
 				}
@@ -603,11 +747,9 @@ func parseWgQuickPeers(content string) ([]WgQuickPeer, error) {
 					comment: lastComment,
 					awg:     &AWGOptions{RawOptions: make(map[string]interface{})},
 				}
-				lastComment = ""
-			} else {
-				currentSection = secName
-				lastComment = ""
 			}
+			currentSection = secName
+			lastComment = ""
 			continue
 		}
 
@@ -617,106 +759,44 @@ func parseWgQuickPeers(content string) ([]WgQuickPeer, error) {
 			continue
 		}
 		key := strings.TrimSpace(parts[0])
-		val := strings.TrimSpace(parts[1])
 		lowerKey := strings.ToLower(key)
-
 		if currentSection == "interface" {
 			if wgQuickOnly[lowerKey] {
 				continue
 			}
 			lastComment = ""
 		}
-
-		// Очистка строчных инлайн-комментариев (только если предваряются пробелом или табом)
-		if idx := strings.Index(val, " #"); idx != -1 {
-			val = strings.TrimSpace(val[:idx])
-		} else if idx := strings.Index(val, " ;"); idx != -1 {
-			val = strings.TrimSpace(val[:idx])
-		} else if idx := strings.Index(val, "\t#"); idx != -1 {
-			val = strings.TrimSpace(val[:idx])
-		} else if idx := strings.Index(val, "\t;"); idx != -1 {
-			val = strings.TrimSpace(val[:idx])
-		}
+		val := stripWgInlineComment(strings.TrimSpace(parts[1]))
 
 		switch currentSection {
 		case "interface":
-			switch lowerKey {
-			case "privatekey", "secretkey":
-				iface.privateKey = val
-			case "address":
-				for _, a := range strings.Split(val, ",") {
-					if clean := strings.TrimSpace(a); clean != "" {
-						iface.addresses = append(iface.addresses, clean)
-					}
-				}
-			case "dns":
-				for _, d := range strings.Split(val, ",") {
-					if clean := strings.TrimSpace(d); clean != "" {
-						iface.dns = append(iface.dns, clean)
-					}
-				}
-			case "mtu":
-				if n, err := strconv.Atoi(val); err == nil && n > 0 {
-					iface.mtu = n
-				}
-			default:
-				if !iface.awg.Set(key, val) {
-					// Неизвестная/пользовательская опция сохраняется в RawOptions (AWGIN-03)
-					iface.awg.RawOptions[key] = val
-				}
-			}
-
+			applyWgInterfaceField(&iface, key, lowerKey, val)
 		case "peer":
 			if currentPeer == nil {
 				currentPeer = &parsedWgPeer{
 					awg: &AWGOptions{RawOptions: make(map[string]interface{})},
 				}
 			}
-			switch lowerKey {
-			case "publickey":
-				currentPeer.publicKey = val
-			case "presharedkey":
-				currentPeer.presharedKey = val
-			case "endpoint":
-				currentPeer.endpoint = val
-			case "allowedips":
-				for _, ip := range strings.Split(val, ",") {
-					if clean := strings.TrimSpace(ip); clean != "" {
-						currentPeer.allowedIPs = append(currentPeer.allowedIPs, clean)
-					}
-				}
-			case "persistentkeepalive", "keepalive":
-				if n, err := strconv.Atoi(val); err == nil && n > 0 {
-					currentPeer.keepAlive = n
-				}
-			default:
-				if !currentPeer.awg.Set(key, val) {
-					currentPeer.awg.RawOptions[key] = val
-				}
-			}
+			applyWgPeerField(currentPeer, key, lowerKey, val)
 		}
 	}
 
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("wg-quick conf: read error: %w", err)
 	}
-
 	if currentPeer != nil {
 		peers = append(peers, *currentPeer)
 	}
-
 	if iface.privateKey == "" {
 		return nil, fmt.Errorf("wg-quick conf: missing PrivateKey in [Interface]")
 	}
 	if !validWgQuickKey(iface.privateKey) {
 		return nil, fmt.Errorf("wg-quick conf: invalid PrivateKey: expected 32-byte base64")
 	}
-
 	if len(peers) == 0 {
 		return nil, fmt.Errorf("wg-quick conf: no [Peer] section found")
 	}
 
-	// Нормализация локальных адресов
 	var normAddresses []string
 	for _, a := range iface.addresses {
 		if norm := normalizeWgQuickAddress(a); norm != "" {
@@ -726,140 +806,11 @@ func parseWgQuickPeers(content string) ([]WgQuickPeer, error) {
 
 	out := make([]WgQuickPeer, 0, len(peers))
 	for i, peer := range peers {
-		if peer.endpoint == "" {
-			return nil, fmt.Errorf("wg-quick conf: peer #%d is missing Endpoint", i+1)
+		built, err := buildWgQuickPeer(i, peer, iface, normAddresses)
+		if err != nil {
+			return nil, err
 		}
-		if peer.publicKey == "" {
-			return nil, fmt.Errorf("wg-quick conf: peer #%d is missing PublicKey", i+1)
-		}
-		if !validWgQuickKey(peer.publicKey) {
-			return nil, fmt.Errorf("wg-quick conf: peer #%d has invalid PublicKey", i+1)
-		}
-
-		// Слияние AWG настроек интерфейса и пира
-		var nodeAWG *AWGOptions
-		if iface.awg != nil && !iface.awg.IsEmpty() {
-			nodeAWG = iface.awg.Clone()
-		}
-		if peer.awg != nil && !peer.awg.IsEmpty() {
-			if nodeAWG == nil {
-				nodeAWG = peer.awg.Clone()
-			} else {
-				// Применение переопределений пира
-				peerClone := peer.awg.Clone()
-				if peerClone.Jc != nil {
-					nodeAWG.Jc = peerClone.Jc
-				}
-				if peerClone.Jmin != nil {
-					nodeAWG.Jmin = peerClone.Jmin
-				}
-				if peerClone.Jmax != nil {
-					nodeAWG.Jmax = peerClone.Jmax
-				}
-				if peerClone.S1 != nil {
-					nodeAWG.S1 = peerClone.S1
-				}
-				if peerClone.S2 != nil {
-					nodeAWG.S2 = peerClone.S2
-				}
-				if peerClone.S3 != nil {
-					nodeAWG.S3 = peerClone.S3
-				}
-				if peerClone.S4 != nil {
-					nodeAWG.S4 = peerClone.S4
-				}
-				if peerClone.H1 != "" {
-					nodeAWG.H1 = peerClone.H1
-				}
-				if peerClone.H2 != "" {
-					nodeAWG.H2 = peerClone.H2
-				}
-				if peerClone.H3 != "" {
-					nodeAWG.H3 = peerClone.H3
-				}
-				if peerClone.H4 != "" {
-					nodeAWG.H4 = peerClone.H4
-				}
-				if peerClone.I1 != "" {
-					nodeAWG.I1 = peerClone.I1
-				}
-				if peerClone.I2 != "" {
-					nodeAWG.I2 = peerClone.I2
-				}
-				if peerClone.I3 != "" {
-					nodeAWG.I3 = peerClone.I3
-				}
-				if peerClone.I4 != "" {
-					nodeAWG.I4 = peerClone.I4
-				}
-				if peerClone.I5 != "" {
-					nodeAWG.I5 = peerClone.I5
-				}
-				if peerClone.HeaderProtectionKey != "" {
-					nodeAWG.HeaderProtectionKey = peerClone.HeaderProtectionKey
-				}
-				if peerClone.Version != "" {
-					nodeAWG.Version = peerClone.Version
-				}
-				if peerClone.ContentPaddingAddition != nil {
-					nodeAWG.ContentPaddingAddition = peerClone.ContentPaddingAddition
-				}
-				if peerClone.RandomTrailers != nil {
-					nodeAWG.RandomTrailers = peerClone.RandomTrailers
-				}
-				if peerClone.DisableCookies != nil {
-					nodeAWG.DisableCookies = peerClone.DisableCookies
-				}
-				if peerClone.RekeyAfterTime != nil {
-					nodeAWG.RekeyAfterTime = peerClone.RekeyAfterTime
-				}
-				if peerClone.J1 != nil {
-					nodeAWG.J1 = peerClone.J1
-				}
-				if peerClone.J2 != nil {
-					nodeAWG.J2 = peerClone.J2
-				}
-				if peerClone.J3 != nil {
-					nodeAWG.J3 = peerClone.J3
-				}
-				if peerClone.Itime != nil {
-					nodeAWG.Itime = peerClone.Itime
-				}
-				if peerClone.RekeyTimeout != nil {
-					nodeAWG.RekeyTimeout = peerClone.RekeyTimeout
-				}
-				if peerClone.RejectAfterTime != nil {
-					nodeAWG.RejectAfterTime = peerClone.RejectAfterTime
-				}
-				if peerClone.KeepaliveTimeout != nil {
-					nodeAWG.KeepaliveTimeout = peerClone.KeepaliveTimeout
-				}
-				if peerClone.MaxHandshakeAttempts != nil {
-					nodeAWG.MaxHandshakeAttempts = peerClone.MaxHandshakeAttempts
-				}
-				for rk, rv := range peerClone.RawOptions {
-					nodeAWG.RawOptions[rk] = rv
-				}
-			}
-		}
-
-		if nodeAWG != nil && nodeAWG.IsEmpty() {
-			nodeAWG = nil
-		}
-
-		out = append(out, WgQuickPeer{
-			Name:         peer.comment,
-			Endpoint:     peer.endpoint,
-			PrivateKey:   iface.privateKey,
-			PublicKey:    peer.publicKey,
-			PreSharedKey: peer.presharedKey,
-			Address:      normAddresses,
-			DNS:          iface.dns,
-			MTU:          iface.mtu,
-			AllowedIPs:   peer.allowedIPs,
-			KeepAlive:    peer.keepAlive,
-			AWG:          nodeAWG,
-		})
+		out = append(out, built)
 	}
 	return out, nil
 }

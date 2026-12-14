@@ -69,7 +69,7 @@ case "${1:-}" in
       echo "$USAGE" >&2
       exit 2
     fi
-    MODE=slug
+    MODE="slug"
     ONLY_SLUG=$2
     ;;
   --set-until)
@@ -81,7 +81,7 @@ case "${1:-}" in
       echo "check-known: дата --set-until не по шаблону ГГГГ-ММ-ДД: $2" >&2
       exit 2
     fi
-    MODE=set
+    MODE="set"
     SET_DATE=$2
     [ $# -eq 3 ] && SET_ALL=1
     ;;

@@ -676,6 +676,201 @@ func parseHField(val interface{}) (hFieldInfo, bool) {
 	return hFieldInfo{raw: s, min: 0, max: 0}, false
 }
 
+var flatAwgKeys = []string{
+	"version",
+	"jc", "jmin", "jmax", "s1", "s2", "s3", "s4",
+	"j1", "j2", "j3", "itime",
+	"h1", "h2", "h3", "h4",
+	"header-protection-key", "i1", "i2", "i3", "i4", "i5",
+	"content-padding-addition", "random-trailers", "disable-cookies",
+	"rekey-after-time", "rekey-timeout", "reject-after-time", "keepalive-timeout", "max-handshake-attempts",
+}
+
+var awg31Keys = []string{
+	"version",
+	"header-protection-key",
+	"content-padding-addition",
+	"random-trailers",
+	"disable-cookies",
+	"rekey-after-time",
+	"i1", "i2", "i3", "i4", "i5",
+}
+
+func hasFlatAwgFields(pMap map[string]interface{}) bool {
+	for _, fk := range flatAwgKeys {
+		if _, exists := pMap[fk]; exists {
+			return true
+		}
+	}
+	return false
+}
+
+func parseAwgIntField(awgMap map[string]interface{}, key string) (int, bool) {
+	v, exists := awgMap[key]
+	if !exists || v == nil {
+		return 0, false
+	}
+	s := strings.TrimSpace(fmt.Sprintf("%v", v))
+	if s == "" || s == "<nil>" {
+		return 0, false
+	}
+	n, err := strconv.Atoi(s)
+	return n, err == nil
+}
+
+func parseProxyMTU(pMap map[string]interface{}, fallback int) int {
+	rawMtu, exists := pMap["mtu"]
+	if !exists || rawMtu == nil {
+		return fallback
+	}
+	if parsedMtu, err := strconv.Atoi(fmt.Sprintf("%v", rawMtu)); err == nil && parsedMtu > 0 {
+		return parsedMtu
+	}
+	return fallback
+}
+
+func hasNonEmptyAwgValue(awgMap map[string]interface{}, key string) bool {
+	val, exists := awgMap[key]
+	if !exists || val == nil {
+		return false
+	}
+	s := strings.TrimSpace(fmt.Sprintf("%v", val))
+	return s != "" && s != "<nil>"
+}
+
+func validateAwgNumericBounds(pName string, pMap, awgMap map[string]interface{}, res *PreflightResult) {
+	jmin, hasJmin := parseAwgIntField(awgMap, "jmin")
+	jmax, hasJmax := parseAwgIntField(awgMap, "jmax")
+	s1, hasS1 := parseAwgIntField(awgMap, "s1")
+	s2, hasS2 := parseAwgIntField(awgMap, "s2")
+
+	// 1. Jmin < Jmax
+	if hasJmin && hasJmax && jmin >= jmax {
+		res.Warnings = append(res.Warnings, PreflightIssue{
+			Code:    "preflight.awg_jmin_jmax",
+			Message: fmt.Sprintf("Proxy %q: AmneziaWG jmin (%d) must be strictly less than jmax (%d)", pName, jmin, jmax),
+		})
+	}
+
+	// 2. S1 + 56 != S2
+	if hasS1 && hasS2 && (s1+56) == s2 {
+		res.Warnings = append(res.Warnings, PreflightIssue{
+			Code:    "preflight.awg_s1_s2",
+			Message: fmt.Sprintf("Proxy %q: AmneziaWG constraint s1 + 56 != s2 violated (s1=%d, s2=%d)", pName, s1, s2),
+		})
+	}
+
+	// 3. Jmax + 80 > MTU
+	mtu := parseProxyMTU(pMap, 1280)
+	if hasJmax && (jmax+80) > mtu {
+		res.Warnings = append(res.Warnings, PreflightIssue{
+			Code:    "preflight.awg_junk_mtu",
+			Message: fmt.Sprintf("Proxy %q: AmneziaWG jmax + 80 (%d) exceeds interface MTU (%d), risk of packet fragmentation", pName, jmax+80, mtu),
+		})
+	}
+
+	// 4. Header-protection-key requires S1..S4 >= 12
+	if hasNonEmptyAwgValue(awgMap, "header-protection-key") {
+		var smallS []string
+		for _, sk := range []string{"s1", "s2", "s3", "s4"} {
+			if val, ok := parseAwgIntField(awgMap, sk); ok && val < 12 {
+				smallS = append(smallS, fmt.Sprintf("%s=%d", sk, val))
+			}
+		}
+		if len(smallS) > 0 {
+			res.Warnings = append(res.Warnings, PreflightIssue{
+				Code:    "preflight.awg_s_header_protection",
+				Message: fmt.Sprintf("Proxy %q: AmneziaWG header-protection-key requires S parameters >= 12 (violated: %s)", pName, strings.Join(smallS, ", ")),
+			})
+		}
+	}
+}
+
+func hasOverlappingHFields(parsedH []hFieldInfo) bool {
+	for i := 0; i < len(parsedH); i++ {
+		for j := i + 1; j < len(parsedH); j++ {
+			if parsedH[i].min <= parsedH[j].max && parsedH[j].min <= parsedH[i].max {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func validateAwgHeaders(pName string, awgMap map[string]interface{}, res *PreflightResult) {
+	// 5. H1-H4 > 4 and uniqueness (supporting both numbers and ranges min-max)
+	var parsedH []hFieldInfo
+	hasHMinViol := false
+	for _, hk := range []string{"h1", "h2", "h3", "h4"} {
+		v, exists := awgMap[hk]
+		if !exists {
+			continue
+		}
+		hInfo, ok := parseHField(v)
+		if !ok {
+			continue
+		}
+		if hInfo.min <= 4 || hInfo.max <= 4 {
+			hasHMinViol = true
+		}
+		parsedH = append(parsedH, hInfo)
+	}
+	if hasHMinViol {
+		res.Warnings = append(res.Warnings, PreflightIssue{
+			Code:    "preflight.awg_h_min",
+			Message: fmt.Sprintf("Proxy %q: AmneziaWG parameters h1, h2, h3, h4 must all be > 4", pName),
+		})
+	}
+	// H uniqueness check — flag exact duplicates AND overlapping intervals [min,max]
+	if hasOverlappingHFields(parsedH) {
+		res.Warnings = append(res.Warnings, PreflightIssue{
+			Code:    "preflight.awg_h_unique",
+			Message: fmt.Sprintf("Proxy %q: AmneziaWG parameters h1, h2, h3, h4 must all be unique", pName),
+		})
+	}
+}
+
+func validateAwgTokensAndV31(pName string, awgMap map[string]interface{}, installedVersion string, res *PreflightResult) {
+	// 6. CPS <c> token check in I1..I5
+	for _, ik := range []string{"i1", "i2", "i3", "i4", "i5"} {
+		if iv, exists := awgMap[ik]; exists && iv != nil {
+			if strings.Contains(strings.ToLower(fmt.Sprintf("%v", iv)), "<c>") {
+				res.Warnings = append(res.Warnings, PreflightIssue{
+					Code:    "preflight.awg_i_token",
+					Message: fmt.Sprintf("Proxy %q: CPS token <c> in I1-I5 is not supported by client", pName),
+				})
+				break
+			}
+		}
+	}
+
+	// 6.5. AWG 3.1 kernel version compatibility check
+	hasAwg31Knobs := false
+	for _, k := range awg31Keys {
+		if hasNonEmptyAwgValue(awgMap, k) {
+			hasAwg31Knobs = true
+			break
+		}
+	}
+	if hasAwg31Knobs && installedVersion != "" && !isMihomoAwg31Supported(installedVersion) {
+		res.Warnings = append(res.Warnings, PreflightIssue{
+			Code:    "preflight.awg_version_incompatible",
+			Message: fmt.Sprintf("Proxy %q: AmneziaWG 3.1 options require Mihomo >= 1.19.30 (current: %s)", pName, installedVersion),
+		})
+	}
+
+	// 7. Random trailers informational warning
+	if rtVal, exists := awgMap["random-trailers"]; exists && rtVal != nil {
+		rtStr := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", rtVal)))
+		if rtStr == "true" || rtStr == "yes" || rtStr == "1" {
+			res.Warnings = append(res.Warnings, PreflightIssue{
+				Code:    "preflight.awg_random_trailers",
+				Message: fmt.Sprintf("Proxy %q: AmneziaWG random-trailers enabled; server must support this mode", pName),
+			})
+		}
+	}
+}
+
 func validateAmneziaWgOptions(data map[string]interface{}, res *PreflightResult, installedVersion string) {
 	rawProxies, ok := data["proxies"]
 	if !ok || rawProxies == nil {
@@ -686,36 +881,18 @@ func validateAmneziaWgOptions(data map[string]interface{}, res *PreflightResult,
 		return
 	}
 
-	flatAwgKeys := []string{
-		"version",
-		"jc", "jmin", "jmax", "s1", "s2", "s3", "s4",
-		"j1", "j2", "j3", "itime",
-		"h1", "h2", "h3", "h4",
-		"header-protection-key", "i1", "i2", "i3", "i4", "i5",
-		"content-padding-addition", "random-trailers", "disable-cookies",
-		"rekey-after-time", "rekey-timeout", "reject-after-time", "keepalive-timeout", "max-handshake-attempts",
-	}
-
 	for _, p := range proxiesList {
 		pMap, ok := p.(map[string]interface{})
 		if !ok {
 			continue
 		}
-		pType := fmt.Sprintf("%v", pMap["type"])
-		if !strings.EqualFold(pType, "wireguard") {
+		if !strings.EqualFold(fmt.Sprintf("%v", pMap["type"]), "wireguard") {
 			continue
 		}
 		pName := fmt.Sprintf("%v", pMap["name"])
 
 		// 1. Check for flat fields on root proxy level
-		hasFlat := false
-		for _, fk := range flatAwgKeys {
-			if _, exists := pMap[fk]; exists {
-				hasFlat = true
-				break
-			}
-		}
-		if hasFlat {
+		if hasFlatAwgFields(pMap) {
 			res.Warnings = append(res.Warnings, PreflightIssue{
 				Code:    "preflight.awg_flat_fields",
 				Message: fmt.Sprintf("Proxy %q has AmneziaWG parameters at root level instead of nested amnezia-wg-option block", pName),
@@ -724,190 +901,16 @@ func validateAmneziaWgOptions(data map[string]interface{}, res *PreflightResult,
 		}
 
 		// 2. If amnezia-wg-option is present, check constraints
-		if rawAwg, ok := pMap["amnezia-wg-option"]; ok && rawAwg != nil {
-			awgMap, ok := rawAwg.(map[string]interface{})
-			if !ok {
-				continue
-			}
-
-			getInt := func(k string) (int, bool) {
-				v, exists := awgMap[k]
-				if !exists || v == nil {
-					return 0, false
-				}
-				s := strings.TrimSpace(fmt.Sprintf("%v", v))
-				if s == "" || s == "<nil>" {
-					return 0, false
-				}
-				n, err := strconv.Atoi(s)
-				return n, err == nil
-			}
-
-			jmin, hasJmin := getInt("jmin")
-			jmax, hasJmax := getInt("jmax")
-			s1, hasS1 := getInt("s1")
-			s2, hasS2 := getInt("s2")
-			s3, hasS3 := getInt("s3")
-			s4, hasS4 := getInt("s4")
-
-			// Check constraints
-			// 1. Jmin < Jmax
-			if hasJmin && hasJmax && jmin >= jmax {
-				res.Warnings = append(res.Warnings, PreflightIssue{
-					Code:    "preflight.awg_jmin_jmax",
-					Message: fmt.Sprintf("Proxy %q: AmneziaWG jmin (%d) must be strictly less than jmax (%d)", pName, jmin, jmax),
-				})
-			}
-
-			// 2. S1 + 56 != S2
-			if hasS1 && hasS2 && (s1+56) == s2 {
-				res.Warnings = append(res.Warnings, PreflightIssue{
-					Code:    "preflight.awg_s1_s2",
-					Message: fmt.Sprintf("Proxy %q: AmneziaWG constraint s1 + 56 != s2 violated (s1=%d, s2=%d)", pName, s1, s2),
-				})
-			}
-
-			// 3. Jmax + 80 > MTU
-			mtu := 1280
-			if rawMtu, exists := pMap["mtu"]; exists && rawMtu != nil {
-				if parsedMtu, err := strconv.Atoi(fmt.Sprintf("%v", rawMtu)); err == nil && parsedMtu > 0 {
-					mtu = parsedMtu
-				}
-			}
-			if hasJmax && (jmax+80) > mtu {
-				res.Warnings = append(res.Warnings, PreflightIssue{
-					Code:    "preflight.awg_junk_mtu",
-					Message: fmt.Sprintf("Proxy %q: AmneziaWG jmax + 80 (%d) exceeds interface MTU (%d), risk of packet fragmentation", pName, jmax+80, mtu),
-				})
-			}
-
-			// 4. Header-protection-key requires S1..S4 >= 12
-			rawHpk := awgMap["header-protection-key"]
-			hpkStr := strings.TrimSpace(fmt.Sprintf("%v", rawHpk))
-			if rawHpk != nil && hpkStr != "" && hpkStr != "<nil>" {
-				var smallS []string
-				if hasS1 && s1 < 12 {
-					smallS = append(smallS, fmt.Sprintf("s1=%d", s1))
-				}
-				if hasS2 && s2 < 12 {
-					smallS = append(smallS, fmt.Sprintf("s2=%d", s2))
-				}
-				if hasS3 && s3 < 12 {
-					smallS = append(smallS, fmt.Sprintf("s3=%d", s3))
-				}
-				if hasS4 && s4 < 12 {
-					smallS = append(smallS, fmt.Sprintf("s4=%d", s4))
-				}
-				if len(smallS) > 0 {
-					res.Warnings = append(res.Warnings, PreflightIssue{
-						Code:    "preflight.awg_s_header_protection",
-						Message: fmt.Sprintf("Proxy %q: AmneziaWG header-protection-key requires S parameters >= 12 (violated: %s)", pName, strings.Join(smallS, ", ")),
-					})
-				}
-			}
-
-			// 5. H1-H4 > 4 and uniqueness (supporting both numbers and ranges min-max)
-			hKeys := []string{"h1", "h2", "h3", "h4"}
-			var parsedH []hFieldInfo
-			hasHMinViol := false
-
-			for _, hk := range hKeys {
-				if v, exists := awgMap[hk]; exists {
-					hInfo, ok := parseHField(v)
-					if ok {
-						if hInfo.min <= 4 || hInfo.max <= 4 {
-							hasHMinViol = true
-						}
-						parsedH = append(parsedH, hInfo)
-					}
-				}
-			}
-
-			if hasHMinViol {
-				res.Warnings = append(res.Warnings, PreflightIssue{
-					Code:    "preflight.awg_h_min",
-					Message: fmt.Sprintf("Proxy %q: AmneziaWG parameters h1, h2, h3, h4 must all be > 4", pName),
-				})
-			}
-
-			// H uniqueness check — flag exact duplicates AND overlapping
-			// intervals [min,max] (an overlap makes packet classification
-			// ambiguous).
-			hasHUniqueViol := false
-			for i := 0; i < len(parsedH); i++ {
-				for j := i + 1; j < len(parsedH); j++ {
-					if parsedH[i].min <= parsedH[j].max && parsedH[j].min <= parsedH[i].max {
-						hasHUniqueViol = true
-						break
-					}
-				}
-				if hasHUniqueViol {
-					break
-				}
-			}
-			if hasHUniqueViol {
-				res.Warnings = append(res.Warnings, PreflightIssue{
-					Code:    "preflight.awg_h_unique",
-					Message: fmt.Sprintf("Proxy %q: AmneziaWG parameters h1, h2, h3, h4 must all be unique", pName),
-				})
-			}
-
-			// 6. CPS <c> token check in I1..I5
-			iKeys := []string{"i1", "i2", "i3", "i4", "i5"}
-			hasCToken := false
-			for _, ik := range iKeys {
-				if iv, exists := awgMap[ik]; exists && iv != nil {
-					iStr := strings.ToLower(fmt.Sprintf("%v", iv))
-					if strings.Contains(iStr, "<c>") {
-						hasCToken = true
-						break
-					}
-				}
-			}
-			if hasCToken {
-				res.Warnings = append(res.Warnings, PreflightIssue{
-					Code:    "preflight.awg_i_token",
-					Message: fmt.Sprintf("Proxy %q: CPS token <c> in I1-I5 is not supported by client", pName),
-				})
-			}
-
-			// 6.5. AWG 3.1 kernel version compatibility check
-			hasAwg31Knobs := false
-			awg31Keys := []string{
-				"version",
-				"header-protection-key",
-				"content-padding-addition",
-				"random-trailers",
-				"disable-cookies",
-				"rekey-after-time",
-				"i1", "i2", "i3", "i4", "i5",
-			}
-			for _, k := range awg31Keys {
-				if val, exists := awgMap[k]; exists && val != nil {
-					s := strings.TrimSpace(fmt.Sprintf("%v", val))
-					if s != "" && s != "<nil>" {
-						hasAwg31Knobs = true
-						break
-					}
-				}
-			}
-			if hasAwg31Knobs && installedVersion != "" && !isMihomoAwg31Supported(installedVersion) {
-				res.Warnings = append(res.Warnings, PreflightIssue{
-					Code:    "preflight.awg_version_incompatible",
-					Message: fmt.Sprintf("Proxy %q: AmneziaWG 3.1 options require Mihomo >= 1.19.30 (current: %s)", pName, installedVersion),
-				})
-			}
-
-			// 7. Random trailers informational warning
-			if rtVal, exists := awgMap["random-trailers"]; exists && rtVal != nil {
-				rtStr := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", rtVal)))
-				if rtStr == "true" || rtStr == "yes" || rtStr == "1" {
-					res.Warnings = append(res.Warnings, PreflightIssue{
-						Code:    "preflight.awg_random_trailers",
-						Message: fmt.Sprintf("Proxy %q: AmneziaWG random-trailers enabled; server must support this mode", pName),
-					})
-				}
-			}
+		rawAwg, ok := pMap["amnezia-wg-option"]
+		if !ok || rawAwg == nil {
+			continue
 		}
+		awgMap, ok := rawAwg.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		validateAwgNumericBounds(pName, pMap, awgMap, res)
+		validateAwgHeaders(pName, awgMap, res)
+		validateAwgTokensAndV31(pName, awgMap, installedVersion, res)
 	}
 }

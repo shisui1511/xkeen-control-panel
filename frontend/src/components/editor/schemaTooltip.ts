@@ -1,7 +1,9 @@
 import MarkdownIt from 'markdown-it';
 import type { Lang } from '../../i18n';
-import type { EditorView } from '@codemirror/view';
+import type { EditorView, Tooltip } from '@codemirror/view';
 import type { HoverOptions, FoundCursorData } from 'codemirror-json-schema';
+
+type HoverTexts = ReturnType<NonNullable<HoverOptions['getHoverTexts']>>;
 
 const md = new MarkdownIt({
   html: false,
@@ -14,6 +16,22 @@ export interface ParsedPointer {
   propertyName: string;
   parentPath: string;
   fullPath: string;
+}
+
+export interface SchemaNode {
+  type?: string | readonly string[];
+  oneOf?: readonly (SchemaNode | boolean)[];
+  anyOf?: readonly (SchemaNode | boolean)[];
+  allOf?: unknown;
+  default?: unknown;
+  title?: string;
+  description?: string;
+  enum?: readonly unknown[];
+  minimum?: number;
+  maximum?: number;
+  format?: string;
+  pattern?: string;
+  [key: string]: unknown;
 }
 
 export function unescapeJsonPointer(token: string): string {
@@ -65,8 +83,8 @@ export function parseJsonPointer(pointer: string): ParsedPointer {
 /**
  * Extracts a clean type representation from a JSON Schema node.
  */
-export function formatSchemaType(schema: any): string {
-  if (!schema) return '';
+export function formatSchemaType(schema?: SchemaNode | boolean | null): string {
+  if (!schema || typeof schema !== 'object') return '';
 
   if (schema.type) {
     if (Array.isArray(schema.type)) {
@@ -76,13 +94,13 @@ export function formatSchemaType(schema: any): string {
   }
 
   if (Array.isArray(schema.oneOf)) {
-    const types = schema.oneOf.map((item: any) => formatSchemaType(item)).filter(Boolean);
+    const types = schema.oneOf.map((item) => formatSchemaType(item)).filter(Boolean);
     const unique = Array.from(new Set(types));
     return unique.length > 0 ? unique.join(' | ') : 'oneOf';
   }
 
   if (Array.isArray(schema.anyOf)) {
-    const types = schema.anyOf.map((item: any) => formatSchemaType(item)).filter(Boolean);
+    const types = schema.anyOf.map((item) => formatSchemaType(item)).filter(Boolean);
     const unique = Array.from(new Set(types));
     return unique.length > 0 ? unique.join(' | ') : 'anyOf';
   }
@@ -112,25 +130,22 @@ export interface SchemaTooltipData {
   message?: string;
   typeInfo?: string;
   pointer: string;
-  schema: any;
+  schema?: SchemaNode | null;
   lang: Lang;
   isRequired?: boolean;
 }
 
-/**
- * Generates semantic HTML string for the schema hover tooltip.
- */
-export function buildSchemaTooltipHtml(data: SchemaTooltipData): string {
-  const { schema = {}, pointer = '', lang = 'ru', isRequired = false } = data;
-  const isRu = lang === 'ru';
+function renderTooltipHeaderHtml(
+  schema: SchemaNode,
+  pointer: string,
+  isRu: boolean,
+  isRequired: boolean
+): string {
   const { propertyName, parentPath } = parseJsonPointer(pointer);
   const typeStr = formatSchemaType(schema);
   const hasDefault = schema.default !== undefined;
   const defaultStr = hasDefault ? formatDefaultValue(schema.default) : '';
 
-  let html = '';
-
-  // 1. Header
   const pathPart = parentPath
     ? `<span class="cm-schema-tooltip-path">${escapeHtml(parentPath)} › </span>`
     : '';
@@ -148,7 +163,7 @@ export function buildSchemaTooltipHtml(data: SchemaTooltipData): string {
     badgesPart += `<span class="cm-schema-badge-default" title="${defTitle}"><span class="cm-schema-badge-label">def:</span><code>${escapeHtml(defaultStr)}</code></span>`;
   }
 
-  html += `
+  return `
   <div class="cm-schema-tooltip-header">
     <div class="cm-schema-tooltip-title-row">
       <div class="cm-schema-tooltip-name-group">
@@ -159,30 +174,22 @@ export function buildSchemaTooltipHtml(data: SchemaTooltipData): string {
       </div>
     </div>
   </div>`;
+}
 
-  // 2. Body (Description in Markdown)
-  if (schema.description) {
-    html += `
-  <div class="cm-schema-tooltip-body">
-    <div class="cm-schema-tooltip-description">
-      ${md.render(schema.description)}
-    </div>
-  </div>`;
-  }
+function renderTooltipEnumsHtml(schema: SchemaNode, isRu: boolean): string {
+  if (!Array.isArray(schema.enum) || schema.enum.length === 0) return '';
+  const hasDefault = schema.default !== undefined;
+  const enumPills = schema.enum
+    .map((val: unknown) => {
+      const isValDefault = hasDefault && schema.default === val;
+      const defaultTag = isValDefault
+        ? '<span class="cm-schema-enum-default-tag">default</span>'
+        : '';
+      return `<span class="cm-schema-enum-pill${isValDefault ? ' is-default' : ''}"><code>${escapeHtml(String(val))}</code>${defaultTag}</span>`;
+    })
+    .join('');
 
-  // 3. Enum values
-  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
-    const enumPills = schema.enum
-      .map((val: any) => {
-        const isValDefault = hasDefault && schema.default === val;
-        const defaultTag = isValDefault
-          ? '<span class="cm-schema-enum-default-tag">default</span>'
-          : '';
-        return `<span class="cm-schema-enum-pill${isValDefault ? ' is-default' : ''}"><code>${escapeHtml(String(val))}</code>${defaultTag}</span>`;
-      })
-      .join('');
-
-    html += `
+  return `
   <div class="cm-schema-tooltip-enums">
     <div class="cm-schema-tooltip-enums-header">
       <svg class="cm-schema-enums-icon" viewBox="0 0 16 16" width="12" height="12" fill="currentColor">
@@ -194,43 +201,65 @@ export function buildSchemaTooltipHtml(data: SchemaTooltipData): string {
       ${enumPills}
     </div>
   </div>`;
-  }
+}
 
-  // 4. Footer constraints
+function renderTooltipConstraintsHtml(schema: SchemaNode, isRu: boolean): string {
   const hasMinMax = schema.minimum !== undefined || schema.maximum !== undefined;
   const hasFormat = Boolean(schema.format);
   const hasPattern = Boolean(schema.pattern);
+  if (!hasMinMax && !hasFormat && !hasPattern) return '';
 
-  if (hasMinMax || hasFormat || hasPattern) {
-    let constraintsHtml = '';
-    if (hasMinMax) {
-      constraintsHtml += `
+  let constraintsHtml = '';
+  if (hasMinMax) {
+    constraintsHtml += `
       <span class="cm-schema-constraint">
         <span class="cm-constraint-label">${isRu ? 'Диапазон:' : 'Range:'}</span>
         <code>${escapeHtml(String(schema.minimum ?? '...'))} — ${escapeHtml(String(schema.maximum ?? '...'))}</code>
       </span>`;
-    }
-    if (hasFormat) {
-      constraintsHtml += `
+  }
+  if (hasFormat) {
+    constraintsHtml += `
       <span class="cm-schema-constraint">
         <span class="cm-constraint-label">${isRu ? 'Формат:' : 'Format:'}</span>
         <code>${escapeHtml(String(schema.format))}</code>
       </span>`;
-    }
-    if (hasPattern) {
-      constraintsHtml += `
+  }
+  if (hasPattern) {
+    constraintsHtml += `
       <span class="cm-schema-constraint">
         <span class="cm-constraint-label">${isRu ? 'Паттерн:' : 'Pattern:'}</span>
         <code>${escapeHtml(String(schema.pattern))}</code>
       </span>`;
-    }
+  }
 
-    html += `
+  return `
   <div class="cm-schema-tooltip-footer">
     ${constraintsHtml}
   </div>`;
+}
+
+/**
+ * Generates semantic HTML string for the schema hover tooltip.
+ */
+export function buildSchemaTooltipHtml(data: SchemaTooltipData): string {
+  const schema = data.schema ?? {};
+  const pointer = data.pointer ?? '';
+  const isRu = (data.lang ?? 'ru') === 'ru';
+  const isRequired = data.isRequired ?? false;
+
+  let html = renderTooltipHeaderHtml(schema, pointer, isRu, isRequired);
+
+  if (schema.description) {
+    html += `
+  <div class="cm-schema-tooltip-body">
+    <div class="cm-schema-tooltip-description">
+      ${md.render(schema.description)}
+    </div>
+  </div>`;
   }
 
+  html += renderTooltipEnumsHtml(schema, isRu);
+  html += renderTooltipConstraintsHtml(schema, isRu);
   return html;
 }
 
@@ -244,15 +273,19 @@ export function renderSchemaTooltip(data: SchemaTooltipData): HTMLElement {
   return root;
 }
 
+type SchemaHoverTexts = HoverTexts & SchemaTooltipData;
+
 /**
  * Creates options for codemirror-json-schema's jsonSchemaHover / yamlSchemaHover.
  */
 export function createSchemaHoverOptions(lang: Lang = 'ru'): HoverOptions {
   return {
-    getHoverTexts(data: FoundCursorData): any {
-      const { schema = {}, pointer = '' } = data;
+    getHoverTexts(data: FoundCursorData): HoverTexts {
+      const schema: SchemaNode =
+        data.schema && typeof data.schema === 'object' ? (data.schema as SchemaNode) : {};
+      const pointer = data.pointer ?? '';
 
-      const tooltipData: SchemaTooltipData = {
+      const tooltipData: SchemaHoverTexts = {
         message: schema.description || '',
         typeInfo: formatSchemaType(schema),
         pointer,
@@ -262,8 +295,16 @@ export function createSchemaHoverOptions(lang: Lang = 'ru'): HoverOptions {
 
       return tooltipData;
     },
-    formatHover(data: any): HTMLElement {
-      return renderSchemaTooltip(data);
+    formatHover(data: HoverTexts): HTMLElement {
+      const ext = data as HoverTexts & Partial<SchemaTooltipData>;
+      return renderSchemaTooltip({
+        message: ext.message,
+        typeInfo: ext.typeInfo,
+        pointer: ext.pointer ?? '',
+        schema: ext.schema ?? {},
+        lang: ext.lang ?? lang,
+        isRequired: ext.isRequired
+      });
     }
   };
 }
@@ -272,7 +313,11 @@ export function createSchemaHoverOptions(lang: Lang = 'ru'): HoverOptions {
  * Enhances a CodeMirror Tooltip with smart vertical positioning
  * so tooltips near the top of the editor open downward instead of clipping offscreen.
  */
-export function createEnhancedTooltip(tooltip: any, view: EditorView, pos: number) {
+export function createEnhancedTooltip(
+  tooltip: Tooltip | null,
+  view: EditorView,
+  pos: number
+): Tooltip | null {
   if (!tooltip) return null;
 
   try {

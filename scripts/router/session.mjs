@@ -500,29 +500,22 @@ function suiteTitle(p, release) {
 // Проход-прогон набора: разбор и проверка полей. earlier — имена прогонов набора выше по спеке,
 // ctx — { root, specFile, nested } внешней спеки (nested: спека сама вложенная).
 // Поля прохода bisect (набор поиска виновного коммита): те же правила, что у run.sh до блокировки.
-function loadBisect(p, where, root) {
-  const t = p.test;
-  if (typeof t !== 'string' || /[\n\r]/.test(t)) {
-    die(`${where}.test: go:TestRouter<Имя>, go:<пакет>:TestRouter<Имя> или pw:<название>`);
+function trimTest2JsonPrefix(line) {
+  let i = 0;
+  while (i < line.length && (line.charCodeAt(i) === 0x16 || /\s/.test(line[i]))) i++;
+  return i > 0 ? line.slice(i) : line;
+}
+
+function verifyBisectCommitRef(ref, where, key) {
+  if (typeof ref !== 'string' || !SAFE_REF.test(ref)) die(`${where}.${key}: недопустимая ссылка`);
+  try {
+    git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  } catch {
+    die(`${where}.${key}: коммит ${ref} не найден`);
   }
-  const isPw = t.startsWith('pw:');
-  if (isPw ? t.length <= 3 : !/^go:(?:[A-Za-z0-9_./-]+:)?TestRouter[A-Za-z0-9_]+$/.test(t)) {
-    die(`${where}.test: go:TestRouter<Имя>, go:<пакет>:TestRouter<Имя> или pw:<название>`);
-  }
-  if (!CORES.includes(p.core)) die(`${where}.core: ${CORES.join(' или ')}`);
-  const commitOk = (ref, key) => {
-    if (typeof ref !== 'string' || !SAFE_REF.test(ref)) die(`${where}.${key}: недопустимая ссылка`);
-    try {
-      git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
-    } catch {
-      die(`${where}.${key}: коммит ${ref} не найден`);
-    }
-  };
-  commitOk(p.from, 'from');
-  const to = p.to ?? 'HEAD';
-  commitOk(to, 'to');
-  const mode = p.mode ?? 'regress';
-  if (mode !== 'regress' && mode !== 'fix') die(`${where}.mode: regress или fix`);
+}
+
+function loadBisectPwOptions(p, where, root, isPw) {
   let spec = '';
   if (isPw) {
     if (typeof p.spec !== 'string') die(`${where}.spec: у pw: обязателен — tests/router/<имя>.spec.ts`);
@@ -542,6 +535,25 @@ function loadBisect(p, where, root) {
     }
     grep = p.grep;
   }
+  return { spec, grep };
+}
+
+function loadBisect(p, where, root) {
+  const t = p.test;
+  const badTest =
+    typeof t !== 'string' ||
+    /[\n\r]/.test(t) ||
+    (t.startsWith('pw:') ? t.length <= 3 : !/^go:(?:[A-Za-z0-9_./-]+:)?TestRouter[A-Za-z0-9_]+$/.test(t));
+  if (badTest) {
+    die(`${where}.test: go:TestRouter<Имя>, go:<пакет>:TestRouter<Имя> или pw:<название>`);
+  }
+  if (!CORES.includes(p.core)) die(`${where}.core: ${CORES.join(' или ')}`);
+  verifyBisectCommitRef(p.from, where, 'from');
+  const to = p.to ?? 'HEAD';
+  verifyBisectCommitRef(to, where, 'to');
+  const mode = p.mode ?? 'regress';
+  if (mode !== 'regress' && mode !== 'fix') die(`${where}.mode: regress или fix`);
+  const { spec, grep } = loadBisectPwOptions(p, where, root, t.startsWith('pw:'));
   return { test: t, core: p.core, from: p.from, to, mode, spec, grep };
 }
 
@@ -605,11 +617,7 @@ function coverageSuiteEnv(p) {
   };
 }
 
-function loadSuitePass(p, where, earlier, ctx) {
-  if (!SUITE_KINDS.includes(p.suite)) {
-    die(`${where}.suite: full, coverage, changed, smoke, session, harness, rerun, delta или bisect`);
-  }
-  const allowCov = p.suite === 'coverage';
+function validateSuitePassForbiddenFields(p, where, allowCov) {
   if (
     (!allowCov && (p.go || p.specs !== undefined)) ||
     (p.grep !== undefined && p.suite !== 'bisect' && !allowCov) ||
@@ -619,7 +627,6 @@ function loadSuitePass(p, where, earlier, ctx) {
   }
   if (p.version !== undefined) die(`${where}.version: только у прохода go/specs`);
   if (p.tree !== undefined) die(`${where}.tree: только у прохода go/specs`);
-  // поля наборов механики (148.1-16)
   for (const k of ['test', 'core', 'to', 'mode']) {
     if (p[k] !== undefined && p.suite !== 'bisect') die(`${where}.${k}: только у bisect`);
   }
@@ -630,75 +637,61 @@ function loadSuitePass(p, where, earlier, ctx) {
   if (['rerun', 'bisect'].includes(p.suite) && p.interrupt !== undefined) {
     die(`${where}.interrupt: у ${p.suite} не поддерживается`);
   }
-  let foreign = null;
-  if (p.foreign_version !== undefined) {
-    if (p.suite !== 'changed') die(`${where}.foreign_version: только у changed`);
-    if (p.interrupt !== undefined) die(`${where}.foreign_version: не сочетается с interrupt`);
-    foreign = loadForeign(p.foreign_version, where);
+}
+
+function loadNestedSessionSpec(p, where, ctx) {
+  if (p.suite !== 'session') {
+    if (p.spec !== undefined && p.suite !== 'bisect') die(`${where}.spec: только у session и bisect`);
+    return null;
   }
-  let from = null;
-  let dryRun = false;
-  let bisect = null;
-  if (p.suite === 'rerun') {
-    if (typeof p.from !== 'string' || !ctx.runs.includes(p.from)) {
-      die(`${where}.from: нужно имя более раннего прохода-прогона (его отчёт перегоняется)`);
-    }
-    from = p.from;
+  if (ctx.nested) die(`${where}: вложенная сессия не может содержать сессию`);
+  if (p.interrupt !== undefined) die(`${where}.interrupt: у session не поддерживается`);
+  if (typeof p.spec !== 'string' || !SAFE_PATH.test(p.spec) || p.spec.includes('..')) {
+    die(`${where}.spec: путь спеки от корня рабочей копии без «..»`);
   }
-  if (p.suite === 'delta' && p.dry_run !== undefined) {
-    if (typeof p.dry_run !== 'boolean') die(`${where}.dry_run: true или false`);
-    dryRun = p.dry_run;
+  const file = path.join(ctx.root, p.spec);
+  if (!existsSync(file)) die(`${where}.spec: нет файла ${p.spec}`);
+  if (realpathSync(file) === realpathSync(ctx.specFile)) {
+    die(`${where}.spec: вложенная спека совпадает с внешней`);
   }
-  if (p.suite === 'bisect') bisect = loadBisect(p, where, ctx.root);
-  let nested = null;
-  if (p.suite === 'session') {
-    if (ctx.nested) die(`${where}: вложенная сессия не может содержать сессию`);
-    if (p.interrupt !== undefined) die(`${where}.interrupt: у session не поддерживается`);
-    if (typeof p.spec !== 'string' || !SAFE_PATH.test(p.spec) || p.spec.includes('..')) {
-      die(`${where}.spec: путь спеки от корня рабочей копии без «..»`);
-    }
-    const file = path.join(ctx.root, p.spec);
-    if (!existsSync(file)) die(`${where}.spec: нет файла ${p.spec}`);
-    if (realpathSync(file) === realpathSync(ctx.specFile)) {
-      die(`${where}.spec: вложенная спека совпадает с внешней`);
-    }
-    dieCtx = `${where}.spec ${p.spec}: `;
-    const inner = loadSpec(file, ctx.root, true);
-    dieCtx = '';
-    nested = { path: p.spec, passes: inner.passes.length, target: inner.target };
-    if (inner.target !== ctx.target) {
-      die(`${where}.spec: цель вложенной спеки ${inner.target}, у внешней ${ctx.target}`);
-    }
-  } else if (p.spec !== undefined && p.suite !== 'bisect') {
-    die(`${where}.spec: только у session и bisect`);
+  dieCtx = `${where}.spec ${p.spec}: `;
+  const inner = loadSpec(file, ctx.root, true);
+  dieCtx = '';
+  if (inner.target !== ctx.target) {
+    die(`${where}.spec: цель вложенной спеки ${inner.target}, у внешней ${ctx.target}`);
   }
-  let release = null;
+  return { path: p.spec, passes: inner.passes.length, target: inner.target };
+}
+
+function loadSuiteReleaseField(p, where) {
   if (p.suite === 'smoke' || p.suite === 'delta') {
     if (typeof p.release !== 'string' || (p.release !== 'latest' && !RELEASE_TAG.test(p.release))) {
       die(`${where}.release: у ${p.suite} обязателен — latest или тег vX.Y.Z[-<суффикс>.N]`);
     }
-    release = p.release;
     if (p.interrupt !== undefined) die(`${where}.interrupt: у ${p.suite} не поддерживается`);
-  } else if (p.release !== undefined) {
-    die(`${where}.release: только у smoke и delta`);
+    return p.release;
   }
-  let files = [];
-  if (p.files !== undefined) {
-    if (p.suite !== 'changed') die(`${where}.files: только у changed`);
-    if (!Array.isArray(p.files) || !p.files.length) die(`${where}.files: непустой список путей`);
-    for (const f of p.files) {
-      if (typeof f !== 'string' || !SAFE_PATH.test(f) || f.includes('..')) {
-        die(`${where}.files: недопустимый путь ${f}`);
-      }
+  if (p.release !== undefined) die(`${where}.release: только у smoke и delta`);
+  return null;
+}
+
+function loadSuiteChangedFiles(p, where) {
+  if (p.files === undefined) return [];
+  if (p.suite !== 'changed') die(`${where}.files: только у changed`);
+  if (!Array.isArray(p.files) || !p.files.length) die(`${where}.files: непустой список путей`);
+  for (const f of p.files) {
+    if (typeof f !== 'string' || !SAFE_PATH.test(f) || f.includes('..')) {
+      die(`${where}.files: недопустимый путь ${f}`);
     }
-    files = [...new Set(p.files)];
   }
+  return [...new Set(p.files)];
+}
+
+function loadSuiteExpectations(p, where, earlier) {
   const e = p.expect ?? {};
   for (const k of Object.keys(e)) {
     if (!['exit', 'summary', 'same_failures_as', 'max_minutes'].includes(k)) {
-      die(
-        `${where}.expect.${k}: у прохода-прогона только exit, summary, same_failures_as, max_minutes`
-      );
+      die(`${where}.expect.${k}: у прохода-прогона только exit, summary, same_failures_as, max_minutes`);
     }
   }
   if (e.exit !== undefined && (!Number.isInteger(e.exit) || e.exit < 0)) {
@@ -724,6 +717,43 @@ function loadSuitePass(p, where, earlier, ctx) {
     }
     same = e.same_failures_as;
   }
+  return { exit: e.exit ?? 0, summary, same, maxMinutes: e.max_minutes ?? null };
+}
+
+function loadSuiteModeSpecificFields(p, where, ctx) {
+  let foreign = null;
+  if (p.foreign_version !== undefined) {
+    if (p.suite !== 'changed') die(`${where}.foreign_version: только у changed`);
+    if (p.interrupt !== undefined) die(`${where}.foreign_version: не сочетается с interrupt`);
+    foreign = loadForeign(p.foreign_version, where);
+  }
+  let from = null;
+  if (p.suite === 'rerun') {
+    if (typeof p.from !== 'string' || !ctx.runs.includes(p.from)) {
+      die(`${where}.from: нужно имя более раннего прохода-прогона (его отчёт перегоняется)`);
+    }
+    from = p.from;
+  }
+  let dryRun = false;
+  if (p.suite === 'delta' && p.dry_run !== undefined) {
+    if (typeof p.dry_run !== 'boolean') die(`${where}.dry_run: true или false`);
+    dryRun = p.dry_run;
+  }
+  const bisect = p.suite === 'bisect' ? loadBisect(p, where, ctx.root) : null;
+  return { foreign, from, dryRun, bisect };
+}
+
+function loadSuitePass(p, where, earlier, ctx) {
+  if (!SUITE_KINDS.includes(p.suite)) {
+    die(`${where}.suite: full, coverage, changed, smoke, session, harness, rerun, delta или bisect`);
+  }
+  const allowCov = p.suite === 'coverage';
+  validateSuitePassForbiddenFields(p, where, allowCov);
+  const { foreign, from, dryRun, bisect } = loadSuiteModeSpecificFields(p, where, ctx);
+  const nested = loadNestedSessionSpec(p, where, ctx);
+  const release = loadSuiteReleaseField(p, where);
+  const files = loadSuiteChangedFiles(p, where);
+  const expect = loadSuiteExpectations(p, where, earlier);
   const cov = allowCov
     ? parseCoverageNarrow(p, where, ctx.root)
     : { cores: null, go: null, specs: [], grep: '', narrow: false };
@@ -745,7 +775,7 @@ function loadSuitePass(p, where, earlier, ctx) {
     specs: cov.specs,
     grep: cov.grep,
     narrow: cov.narrow,
-    expect: { exit: e.exit ?? 0, summary, same, maxMinutes: e.max_minutes ?? null }
+    expect
   };
 }
 
@@ -1367,135 +1397,100 @@ function productKey(p) {
 // План сессии без стенда и оценка её длительности. Исходное ядро неизвестно до смоука: план
 // считает его первым в cores, на стенде с другим активным ядром порядок ядер зеркальный.
 // Итог — { lines, minutes, over }.
-function planSession(spec, specFile, root) {
-  const c0 = spec.cores[0];
-  const h = loadMedians();
-  let seconds = 0;
-  const lines = [
-    `Сессия по ${specFile}: цель ${spec.target}, ядра ${spec.cores.join(', ')} (исходное считается ${c0})`,
-    spec.keepGoing
-      ? 'keep_going: все проходы до конца, полный список падений'
-      : 'остановка на первом несовпадении (keep_going: false): Go — по ходу вывода, остальное — после этапа',
-    'ядра как в гейте: на первом ядре прохода — все тесты, на остальных — только с меткой ядра; поле cores прохода — все тесты на своих ядрах',
-    'дешёвые тесты первыми: неизвестные истории («?») в начале, затем по возрастанию медианы'
-  ];
-  if (spec.passes.some((p) => !p.suite && (p.go || p.specs?.length))) {
-    lines.push(
-      'сокращённые сроки: блок xcp-rt перед этапами go и pw сессии (D-22), снимается при возврате стенда'
+function describeCompositionCmd(p, comp) {
+  const goPart = !comp.go
+    ? ''
+    : comp.full || comp.go.legacy
+      ? `go ${p.go.pkgs}${p.go.run ? ` -run ${p.go.run}` : ''}`
+      : `go ${[...new Set(comp.go.tests.map((t) => `./${t.pkg}`))].join(' ')}`;
+  const grep = comp.coreOnly ? (p.grep ? `(?=.*@core)${p.grep}` : '@core') : p.grep;
+  const pwPart = comp.specs.length
+    ? `pw ${comp.specs.map((s) => s.spec).join(' ')}${grep ? ` --grep '${grep}'` : ''}`
+    : '';
+  return [goPart, pwPart].filter(Boolean).join(' + ');
+}
+
+function planSuitePassStep(p, state, step) {
+  if (HEAVY_SUITES.has(p.suite)) state.heavyKinds.push(`${p.name}: ${p.suite}`);
+  else if (p.suite === 'coverage' && !p.narrow) {
+    state.heavyKinds.push(`${p.name}: coverage (без сужения)`);
+  }
+  state.seconds += (p.expect.maxMinutes ?? EST.suiteMinutes) * 60;
+  const irq = p.interrupt
+    ? `; прерывание SIG${p.interrupt.signal} через ${p.interrupt.after} с после старта go, выход до ${p.interrupt.deadline} с`
+    : '';
+  if (p.suite === 'session') {
+    step(
+      `вложенная сессия по ${p.nested.path}, проходов: ${p.nested.passes}; отчёт build/router/<сессия>-NN-${p.name}`
+    );
+  } else if (p.suite === 'rerun') {
+    step(
+      `прогон набора ${suiteTitle(p, p.release)}: вложенный run.sh, перепрогон дописывается в отчёт прохода ${p.from}`
+    );
+  } else {
+    step(
+      `прогон набора ${suiteTitle(p, p.release)}: вложенный run.sh, отчёт build/router/<сессия>-NN-${p.name}${irq}`
     );
   }
-  const heavyKinds = [];
-  let n = 0;
-  const step = (s, sec = 0) => {
-    seconds += sec;
-    lines.push(`${++n}. ${s}`);
-  };
-  const items = [];
-  let deployed = null;
-  let cur = c0;
-  for (const p of spec.passes) {
-    if (p.suite) {
-      // прогон набора и вложенная сессия — max_minutes прохода или 15 мин
-      if (HEAVY_SUITES.has(p.suite)) heavyKinds.push(`${p.name}: ${p.suite}`);
-      else if (p.suite === 'coverage' && !p.narrow) {
-        heavyKinds.push(`${p.name}: coverage (без сужения)`);
-      }
-      seconds += (p.expect.maxMinutes ?? EST.suiteMinutes) * 60;
-      // вложенный прогон ставит сборку HEAD сам и оставляет активным ядро, найденное в начале
-      const irq = p.interrupt
-        ? `; прерывание SIG${p.interrupt.signal} через ${p.interrupt.after} с после старта go, выход до ${p.interrupt.deadline} с`
-        : '';
-      if (p.suite === 'session') {
-        step(
-          `вложенная сессия по ${p.nested.path}, проходов: ${p.nested.passes}; отчёт build/router/<сессия>-NN-${p.name}`
-        );
-      } else if (p.suite === 'rerun') {
-        step(
-          `прогон набора ${suiteTitle(p, p.release)}: вложенный run.sh, перепрогон дописывается в отчёт прохода ${p.from}`
-        );
-      } else {
-        step(
-          `прогон набора ${suiteTitle(p, p.release)}: вложенный run.sh, отчёт build/router/<сессия>-NN-${p.name}${irq}`
-        );
-      }
-      if (p.expect.maxMinutes !== null) {
-        lines.push(
-          `   max_minutes: прогон прохода ${p.name} — не дольше ${p.expect.maxMinutes} мин`
-        );
-      }
-      // смоук релиза, добор и coverage оставляют на стенде не обычную сборку HEAD (релиз или -cover)
-      deployed =
-        p.suite === 'smoke' || p.suite === 'delta' || p.suite === 'coverage' ? null : 'HEAD';
-      if (p.foreign) {
-        // деплой подмены посреди прогона и деплой HEAD после прохода
-        seconds += EST.foreign;
-        lines.push(
-          `   подмена версии: ${p.foreign.version} через ${p.foreign.after} с после начала ${foreignStageTitle(p.foreign.stage)}; после прохода стенд не на HEAD`
-        );
-        deployed = null;
-      }
+  if (p.expect.maxMinutes !== null) {
+    state.lines.push(
+      `   max_minutes: прогон прохода ${p.name} — не дольше ${p.expect.maxMinutes} мин`
+    );
+  }
+  state.deployed =
+    p.suite === 'smoke' || p.suite === 'delta' || p.suite === 'coverage' ? null : 'HEAD';
+  if (p.foreign) {
+    state.seconds += EST.foreign;
+    state.lines.push(
+      `   подмена версии: ${p.foreign.version} через ${p.foreign.after} с после начала ${foreignStageTitle(p.foreign.stage)}; после прохода стенд не на HEAD`
+    );
+    state.deployed = null;
+  }
+}
+
+function describeDeployTarget(p) {
+  if (p.tree) return `дерево ${p.tree}`;
+  if (p.version) return `HEAD под номером ${p.version}`;
+  if (p.product) return `${p.product.files.join(' ')} из ${p.product.ref}`;
+  return 'HEAD';
+}
+
+function planProductPassCores(spec, p, root, h, state, step) {
+  const key = productKey(p);
+  if (key !== state.deployed) {
+    step(`деплой и смоук: ${describeDeployTarget(p)}`, EST.deploy);
+    state.deployed = key;
+  }
+  const mark = (x) => (x.median === null ? '?' : `${Math.round(x.median)} с`);
+  const order = coreOrder(passCores(spec, p), state.cur);
+  for (let j = 0; j < order.length; j++) {
+    const c = order[j];
+    const comp = composition(p, Boolean(p.cores) || j === 0, root, c, h);
+    if (comp.empty) {
+      state.lines.push(`   проход ${p.name} на ${c}: пропуск — тестов с меткой ядра нет (ядро не важно)`);
       continue;
     }
-    const key = productKey(p);
-    if (key !== deployed) {
-      const target = p.tree
-        ? `дерево ${p.tree}`
-        : p.version
-          ? `HEAD под номером ${p.version}`
-          : p.product
-            ? `${p.product.files.join(' ')} из ${p.product.ref}`
-            : 'HEAD';
-      step(`деплой и смоук: ${target}`, EST.deploy);
-      deployed = key;
-    }
-    const what = (comp) => {
-      const goPart = !comp.go
-        ? ''
-        : comp.full || comp.go.legacy
-          ? `go ${p.go.pkgs}${p.go.run ? ` -run ${p.go.run}` : ''}`
-          : `go ${[...new Set(comp.go.tests.map((t) => `./${t.pkg}`))].join(' ')}`;
-      const grep = comp.coreOnly ? (p.grep ? `(?=.*@core)${p.grep}` : '@core') : p.grep;
-      const pwPart = comp.specs.length
-        ? `pw ${comp.specs.map((s) => s.spec).join(' ')}${grep ? ` --grep '${grep}'` : ''}`
-        : '';
-      return [goPart, pwPart].filter(Boolean).join(' + ');
-    };
-    const order = coreOrder(passCores(spec, p), cur);
-    for (let j = 0; j < order.length; j++) {
-      const c = order[j];
-      const comp = composition(p, Boolean(p.cores) || j === 0, root, c, h);
-      if (comp.empty) {
-        lines.push(`   проход ${p.name} на ${c}: пропуск — тестов с меткой ядра нет (ядро не важно)`);
-        continue;
-      }
-      if (c !== cur) step(`переключение на ${c}`, EST.switch);
-      cur = c;
-      for (const it of passItems(comp, c, h)) items.push({ core: c, ...it });
-      step(
-        `проход ${p.name} на ${c}: ${compositionTitle(comp)} — ${what(comp)}`,
-        passSeconds(comp, c, h, root)
+    if (c !== state.cur) step(`переключение на ${c}`, EST.switch);
+    state.cur = c;
+    for (const it of passItems(comp, c, h)) state.items.push({ core: c, ...it });
+    step(
+      `проход ${p.name} на ${c}: ${compositionTitle(comp)} — ${describeCompositionCmd(p, comp)}`,
+      passSeconds(comp, c, h, root)
+    );
+    if (comp.go && !comp.go.legacy) {
+      state.lines.push(
+        `   порядок Go (RT_GO_RUN_SEQ): ${headList(comp.go.tests.map((t) => `${t.test} ${mark(t)}`))}`
       );
-      const mark = (x) => (x.median === null ? '?' : `${Math.round(x.median)} с`);
-      if (comp.go && !comp.go.legacy) {
-        lines.push(
-          `   порядок Go (RT_GO_RUN_SEQ): ${headList(comp.go.tests.map((t) => `${t.test} ${mark(t)}`))}`
-        );
-      }
-      if (comp.specs.length) {
-        lines.push(
-          `   порядок спеков (по запуску pw-suite на спек): ${headList(comp.specs.map((s) => `${path.basename(s.spec)} ${mark(s)}`))}`
-        );
-      }
+    }
+    if (comp.specs.length) {
+      state.lines.push(
+        `   порядок спеков (по запуску pw-suite на спек): ${headList(comp.specs.map((s) => `${path.basename(s.spec)} ${mark(s)}`))}`
+      );
     }
   }
-  if (deployed !== 'HEAD') step('деплой и смоук: HEAD (возврат продукта)', EST.deploy);
-  if (cur !== c0) step(`переключение на ${c0} (исходное)`, EST.switch);
-  step(
-    'проверка стенда: дерево чистое, сборка HEAD, исходное ядро, xcp запущен, снимка незавершённого прогона нет, блок xcp-rt снят'
-  );
-  const minutes = Math.ceil(seconds / 60);
-  const over = minutes > BUDGET_MIN;
-  const heavy = minutes > HARD_MIN || heavyKinds.length > 0;
+}
+
+function appendPlanSummaryFooter(lines, spec, minutes, over, heavy, heavyKinds) {
   lines.push(`Оценка: ${minutes} мин (бюджет ${BUDGET_MIN} мин, предел ${HARD_MIN} мин)`);
   if (heavyKinds.length > 0) {
     lines.push(
@@ -1510,7 +1505,52 @@ function planSession(spec, specFile, root) {
         : 'сверх бюджета: нет budget_reason'
     );
   }
-  return { lines, minutes, seconds, over, heavy, heavyKinds, items };
+}
+
+function planSession(spec, specFile, root) {
+  const c0 = spec.cores[0];
+  const h = loadMedians();
+  const lines = [
+    `Сессия по ${specFile}: цель ${spec.target}, ядра ${spec.cores.join(', ')} (исходное считается ${c0})`,
+    spec.keepGoing
+      ? 'keep_going: все проходы до конца, полный список падений'
+      : 'остановка на первом несовпадении (keep_going: false): Go — по ходу вывода, остальное — после этапа',
+    'ядра как в гейте: на первом ядре прохода — все тесты, на остальных — только с меткой ядра; поле cores прохода — все тесты на своих ядрах',
+    'дешёвые тесты первыми: неизвестные истории («?») в начале, затем по возрастанию медианы'
+  ];
+  if (spec.passes.some((p) => !p.suite && (p.go || p.specs?.length))) {
+    lines.push(
+      'сокращённые сроки: блок xcp-rt перед этапами go и pw сессии (D-22), снимается при возврате стенда'
+    );
+  }
+  const state = { seconds: 0, lines, heavyKinds: [], items: [], deployed: null, cur: c0 };
+  let n = 0;
+  const step = (s, sec = 0) => {
+    state.seconds += sec;
+    state.lines.push(`${++n}. ${s}`);
+  };
+  for (const p of spec.passes) {
+    if (p.suite) planSuitePassStep(p, state, step);
+    else planProductPassCores(spec, p, root, h, state, step);
+  }
+  if (state.deployed !== 'HEAD') step('деплой и смоук: HEAD (возврат продукта)', EST.deploy);
+  if (state.cur !== c0) step(`переключение на ${c0} (исходное)`, EST.switch);
+  step(
+    'проверка стенда: дерево чистое, сборка HEAD, исходное ядро, xcp запущен, снимка незавершённого прогона нет, блок xcp-rt снят'
+  );
+  const minutes = Math.ceil(state.seconds / 60);
+  const over = minutes > BUDGET_MIN;
+  const heavy = minutes > HARD_MIN || state.heavyKinds.length > 0;
+  appendPlanSummaryFooter(state.lines, spec, minutes, over, heavy, state.heavyKinds);
+  return {
+    lines: state.lines,
+    minutes,
+    seconds: state.seconds,
+    over,
+    heavy,
+    heavyKinds: state.heavyKinds,
+    items: state.items
+  };
 }
 
 // План сессии без стенда: печать плана и оценки. Итог — { minutes, over, heavy, heavyKinds }.
@@ -2417,143 +2457,136 @@ class Session {
   // первыми: Go-тесты одним этапом через RT_GO_RUN_SEQ, спеки — по запуску pw-suite.sh на спек,
   // каждый в свой каталог этапа (<проход>-<ядро>-pw<k>); несовпадение после спека останавливает
   // проход до следующего спека.
+  settleStandAfterGo(dir, core) {
+    const s = spawnSync(
+      'sh',
+      [
+        '-c',
+        '. "$1/lib.sh"; rt_load_targets >/dev/null && RT_SSH_STDIN=1 rt_ssh "$2" "sh -s" <"$1/settle.sh"',
+        'sh',
+        SCRIPT_DIR,
+        this.t
+      ],
+      {
+        cwd: this.root,
+        env: { ...process.env, ROUTERS: this.t },
+        encoding: 'utf8'
+      }
+    );
+    const st = s.status === 0 ? 'PASS' : 'FAIL';
+    appendFileSync(
+      path.join(dir, this.t, 'results.tsv'),
+      `${st}\t${core}\tstand-ready\tпосле Go-тестов стенд ${st === 'PASS' ? 'в рабочем состоянии' : 'не пришёл в рабочее состояние'}\n`
+    );
+  }
+
+  pushSpecsTodo(p, core, specs) {
+    if (specs.length) {
+      this.stopped.todo.push(
+        `проход ${p.name} на ${core}: спеки ${specs.map((s) => path.basename(s.spec)).join(', ')}`
+      );
+    }
+  }
+
+  async runPassGoStage(p, core, comp, tag, dirs) {
+    const dir = this.stepDir(tag);
+    dirs.push(dir);
+    this.say(`проход ${p.name} на ${core}, Go → ${path.relative(this.root, dir)}`);
+    const env = { RT_REPORT: dir };
+    if (comp.go.legacy) {
+      env.RT_GO_PKGS = p.go.pkgs;
+      if (p.go.run) env.RT_GO_RUN = p.go.run;
+    } else {
+      env.RT_GO_RUN_SEQ = comp.go.tests.map((t) => `${t.pkg}:${t.test}`).join(' ');
+    }
+    const w = await this.ensureRtEnv(p.name, core, dir);
+    if (w === 3) return { done: true, rc: 3 };
+    if (w !== 0) return { done: true, rc: this.rtEnvHalt(p, core, comp, [], comp.specs, 'перед этапом go') };
+    const watch = this.spec.keepGoing ? {} : this.goWatch(p, core, dir);
+    this.writeExpect(dir);
+    const g = await this.run(
+      'sh',
+      [path.join(SCRIPT_DIR, 'go-suite.sh'), this.t, core],
+      env,
+      watch
+    );
+    this.record({ kind: 'go', pass: p.name, core, dir, rc: g, version: p.resolved ?? null });
+    this.adoptExpect(dir);
+    let seen = null;
+    if (this.stopped?.live && this.stopped.reason === 'mismatch') {
+      const ch = this.standVersionChanged();
+      if (ch) seen = { boundary: `go: этап остановлен сессией на ${this.stopped.test}`, ...ch };
+    }
+    if (this.versionStop('go', p.name, core, dir, g, seen)) {
+      this.pushSpecsTodo(p, core, comp.specs);
+      this.judge(p, core, [], comp);
+      return { done: true, rc: 0 };
+    }
+    if (g === 3 && !this.stopped?.live) return { done: true, rc: 3 };
+    if (!this.stopped && comp.specs.length && !this.spec.keepGoing && !this.aborted) {
+      const m = this.firstMismatch(p, dir);
+      if (m) this.setStopped({ pass: p.name, core, ...m, how: 'после этапа go', live: false });
+    }
+    if (this.stopped) {
+      if (this.stopped.live && !this.stopped.soft) this.killRemoteTests();
+      this.pushSpecsTodo(p, core, comp.specs);
+      this.judge(p, core, dirs, comp);
+      return { done: true, rc: 0 };
+    }
+    if (comp.specs.length) this.settleStandAfterGo(dir, core);
+    return { done: false, rc: 0 };
+  }
+
+  async runPassSpecStage(p, core, comp, tag, k, dirs) {
+    const sp = comp.specs[k];
+    const dir = this.stepDir(`${tag}-pw${k + 1}`);
+    dirs.push(dir);
+    this.say(`проход ${p.name} на ${core}, спек ${sp.spec} → ${path.relative(this.root, dir)}`);
+    const env = { RT_REPORT: dir, RT_SPECS: sp.spec };
+    if (p.grep) env.RT_PW_GREP = p.grep;
+    if (comp.coreOnly) env.RT_PW_CORE_ONLY = '1';
+    const w = await this.ensureRtEnv(p.name, core, dir);
+    if (w === 3) return { action: 'return', rc: 3 };
+    if (w !== 0) {
+      return {
+        action: 'return',
+        rc: this.rtEnvHalt(p, core, comp, dirs.slice(0, -1), comp.specs.slice(k), 'перед спеком')
+      };
+    }
+    this.writeExpect(dir);
+    const rc = await this.run('sh', [path.join(SCRIPT_DIR, 'pw-suite.sh'), this.t, core], env);
+    this.record({ kind: 'pw', pass: p.name, core, dir, rc, version: p.resolved ?? null });
+    const rest = comp.specs.slice(k + 1);
+    if (this.versionStop('pw', p.name, core, dir, rc)) {
+      this.pushSpecsTodo(p, core, rest);
+      this.judge(p, core, dirs.slice(0, -1), comp);
+      return { action: 'return', rc: 0 };
+    }
+    if (rc === 3) return { action: 'return', rc: 3 };
+    if (rest.length && !this.spec.keepGoing && !this.aborted) {
+      const m = this.firstMismatch(p, dir);
+      if (m) {
+        this.setStopped({ pass: p.name, core, ...m, how: 'после спека', live: false });
+        this.pushSpecsTodo(p, core, rest);
+        return { action: 'break', rc: 0 };
+      }
+    }
+    return { action: 'next', rc: 0 };
+  }
+
   async runPass(p, core, comp) {
     const tag = `${p.name}-${core}`;
     const dirs = [];
     this.say(`проход ${p.name} на ${core}: ${compositionTitle(comp)}`);
     if (comp.go) {
-      const dir = this.stepDir(tag);
-      dirs.push(dir);
-      this.say(`проход ${p.name} на ${core}, Go → ${path.relative(this.root, dir)}`);
-      const env = { RT_REPORT: dir };
-      if (comp.go.legacy) {
-        env.RT_GO_PKGS = p.go.pkgs;
-        if (p.go.run) env.RT_GO_RUN = p.go.run;
-      } else {
-        // имена из исходников по шаблону TestRouter[A-Za-z0-9_]+ (T-148.1-21), история задаёт
-        // только порядок; go-suite.sh проверяет каждую запись по шаблону
-        env.RT_GO_RUN_SEQ = comp.go.tests.map((t) => `${t.pkg}:${t.test}`).join(' ');
-      }
-      // сокращённые сроки (D-22): блок xcp-rt до этапа
-      const w = await this.ensureRtEnv(p.name, core, dir);
-      if (w === 3) return 3;
-      if (w !== 0) return this.rtEnvHalt(p, core, comp, [], comp.specs, 'перед этапом go');
-      const watch = this.spec.keepGoing ? {} : this.goWatch(p, core, dir);
-      this.writeExpect(dir);
-      const g = await this.run(
-        'sh',
-        [path.join(SCRIPT_DIR, 'go-suite.sh'), this.t, core],
-        env,
-        watch
-      );
-      this.record({ kind: 'go', pass: p.name, core, dir, rc: g, version: p.resolved ?? null });
-      this.adoptExpect(dir);
-      // сторож Go оборвал этап на несовпадении раньше границы пакета: падение могло быть
-      // следствием смены версии — сверить версию стенда самой сессией
-      let seen = null;
-      if (this.stopped?.live && this.stopped.reason === 'mismatch') {
-        const ch = this.standVersionChanged();
-        if (ch) {
-          seen = { boundary: `go: этап остановлен сессией на ${this.stopped.test}`, ...ch };
-        }
-      }
-      if (this.versionStop('go', p.name, core, dir, g, seen)) {
-        if (comp.specs.length) {
-          this.stopped.todo.push(
-            `проход ${p.name} на ${core}: спеки ${comp.specs.map((s) => path.basename(s.spec)).join(', ')}`
-          );
-        }
-        // тесты этапа шли на чужой версии: с ожиданиями не сверяются
-        this.judge(p, core, [], comp);
-        return 0;
-      }
-      if (g === 3 && !this.stopped?.live) return 3;
-      if (!this.stopped && comp.specs.length && !this.spec.keepGoing && !this.aborted) {
-        // несовпадение в Go-части, которое видно только после этапа (например, PASS вместо
-        // ожидаемого FAIL), не пускает этап Playwright
-        const m = this.firstMismatch(p, dir);
-        if (m) this.setStopped({ pass: p.name, core, ...m, how: 'после этапа go', live: false });
-      }
-      if (this.stopped) {
-        // при мягкой остановке бинарник на цели завершил себя сам после TestRouterZZFamilyCleanup;
-        // если сработала страховка TERM (soft === false) — добить оставшиеся тестовые процессы
-        if (this.stopped.live && !this.stopped.soft) this.killRemoteTests();
-        if (comp.specs.length) {
-          this.stopped.todo.push(
-            `проход ${p.name} на ${core}: спеки ${comp.specs.map((s) => path.basename(s.spec)).join(', ')}`
-          );
-        }
-        this.judge(p, core, dirs, comp);
-        return 0;
-      }
-      if (comp.specs.length) {
-        // после разрушающих Go-тестов спеки начинают с рабочего стенда (как в run.sh)
-        const s = spawnSync(
-          'sh',
-          [
-            '-c',
-            '. "$1/lib.sh"; rt_load_targets >/dev/null && RT_SSH_STDIN=1 rt_ssh "$2" "sh -s" <"$1/settle.sh"',
-            'sh',
-            SCRIPT_DIR,
-            this.t
-          ],
-          {
-            cwd: this.root,
-            env: { ...process.env, ROUTERS: this.t },
-            encoding: 'utf8'
-          }
-        );
-        const st = s.status === 0 ? 'PASS' : 'FAIL';
-        appendFileSync(
-          path.join(dir, this.t, 'results.tsv'),
-          `${st}\t${core}\tstand-ready\tпосле Go-тестов стенд ${st === 'PASS' ? 'в рабочем состоянии' : 'не пришёл в рабочее состояние'}\n`
-        );
-      }
+      const goRes = await this.runPassGoStage(p, core, comp, tag, dirs);
+      if (goRes.done) return goRes.rc;
     }
     for (let k = 0; k < comp.specs.length; k++) {
       if (this.aborted) break;
-      const sp = comp.specs[k];
-      const dir = this.stepDir(`${tag}-pw${k + 1}`);
-      dirs.push(dir);
-      this.say(
-        `проход ${p.name} на ${core}, спек ${sp.spec} → ${path.relative(this.root, dir)}`
-      );
-      const env = { RT_REPORT: dir, RT_SPECS: sp.spec };
-      if (p.grep) env.RT_PW_GREP = p.grep;
-      // только тесты с тегом @core, как во второй ветви changed
-      if (comp.coreOnly) env.RT_PW_CORE_ONLY = '1';
-      // сокращённые сроки (D-22): блок xcp-rt до этапа (после Go-тестов и settle — уже стоит)
-      const w = await this.ensureRtEnv(p.name, core, dir);
-      if (w === 3) return 3;
-      if (w !== 0) {
-        return this.rtEnvHalt(p, core, comp, dirs.slice(0, -1), comp.specs.slice(k), 'перед спеком');
-      }
-      this.writeExpect(dir);
-      const rc = await this.run('sh', [path.join(SCRIPT_DIR, 'pw-suite.sh'), this.t, core], env);
-      this.record({ kind: 'pw', pass: p.name, core, dir, rc, version: p.resolved ?? null });
-      const rest = comp.specs.slice(k + 1);
-      if (this.versionStop('pw', p.name, core, dir, rc)) {
-        if (rest.length) {
-          this.stopped.todo.push(
-            `проход ${p.name} на ${core}: спеки ${rest.map((s) => path.basename(s.spec)).join(', ')}`
-          );
-        }
-        // спек остановленного этапа шёл на чужой версии: сверяются только этапы до него
-        this.judge(p, core, dirs.slice(0, -1), comp);
-        return 0;
-      }
-      if (rc === 3) return 3;
-      if (rest.length && !this.spec.keepGoing && !this.aborted) {
-        // остановка между спеками: следующие спеки прохода не запускаются
-        const m = this.firstMismatch(p, dir);
-        if (m) {
-          this.setStopped({ pass: p.name, core, ...m, how: 'после спека', live: false });
-          this.stopped.todo.push(
-            `проход ${p.name} на ${core}: спеки ${rest.map((s) => path.basename(s.spec)).join(', ')}`
-          );
-          break;
-        }
-      }
+      const spRes = await this.runPassSpecStage(p, core, comp, tag, k, dirs);
+      if (spRes.action === 'return') return spRes.rc;
+      if (spRes.action === 'break') break;
     }
     this.judge(p, core, dirs, comp);
     return 0;
@@ -2712,7 +2745,7 @@ class Session {
     };
     const rawLine = (st, line) => {
       // вывод -test.v=test2json: служебные строки начинаются с \x16, у подтестов — с отступом
-      const l = line.replace(/^[\s\x16]+/, '');
+      const l = trimTest2JsonPrefix(line);
       let m = l.match(/^=== (RUN|CONT|NAME)\s+(\S+)/);
       if (m) {
         st.cur = m[2];
@@ -2979,72 +3012,62 @@ class Session {
     return { opts, state };
   }
 
-  // Проход-прогон набора: вложенный run.sh под блокировкой сессии, отчёт в build/router.
-  // Вложенный прогон сам ставит сборку HEAD, снимает снимок и восстанавливает стенд.
-  async runSuite(p) {
+  resolveSuiteDir(p) {
     const base = `${path.basename(this.dir)}-${String(++this.n).padStart(2, '0')}-${p.name}`;
-    let dir = path.join(this.root, 'build', 'router', base);
-    // rerun дописывает перепрогон в отчёт более раннего прохода-прогона (from), своего каталога нет
-    if (p.suite === 'rerun') {
-      dir = this.suiteDirs.get(p.from) ?? '';
-      if (!dir || !existsSync(dir)) {
-        const err = `отчёт прохода ${p.from} не найден: перегонять нечего`;
-        this.say(`прогон набора rerun не начат: ${err}`);
-        this.verdicts.push({
-          pass: p.name,
-          core: '-',
-          test: 'rerun: отчёт from',
-          expected: [p.from],
-          actual: 'не найден',
-          detail: err,
-          ok: false,
-          report: '-'
-        });
-        return 0;
+    if (p.suite !== 'rerun') return path.join(this.root, 'build', 'router', base);
+    const dir = this.suiteDirs.get(p.from) ?? '';
+    if (dir && existsSync(dir)) return dir;
+    const err = `отчёт прохода ${p.from} не найден: перегонять нечего`;
+    this.say(`прогон набора rerun не начат: ${err}`);
+    this.verdicts.push({
+      pass: p.name,
+      core: '-',
+      test: 'rerun: отчёт from',
+      expected: [p.from],
+      actual: 'не найден',
+      detail: err,
+      ok: false,
+      report: '-'
+    });
+    return null;
+  }
+
+  resolveSuiteReleaseTag(p) {
+    if (p.suite !== 'smoke' && p.suite !== 'delta') return { ok: true, tag: null };
+    let tag = p.release;
+    let err = '';
+    if (tag === 'latest') {
+      try {
+        tag = latestReleaseTag();
+      } catch (e) {
+        err = `gh release list не отработал: ${e.message.split('\n')[0]}`;
       }
     }
-    const rel = path.relative(this.root, dir);
-    this.suiteDirs.set(p.name, dir);
-    const rerunBefore = p.suite === 'rerun' ? rerunNumber(dir) : 0;
-    // смоук релиза и добор: тег — из спеки или новейший опубликованный (не draft) релиз
-    let tag = null;
-    if (p.suite === 'smoke' || p.suite === 'delta') {
-      tag = p.release;
-      let err = '';
-      if (tag === 'latest') {
-        try {
-          tag = latestReleaseTag();
-        } catch (e) {
-          err = `gh release list не отработал: ${e.message.split('\n')[0]}`;
-        }
-      }
-      if (!err && !RELEASE_TAG.test(tag)) {
-        err = `новейший релиз не определён или тег «${tag}» не похож на vX.Y.Z`;
-      }
-      if (err) {
-        this.say(`прогон набора ${p.suite} не начат: ${err}`);
-        this.verdicts.push({
-          pass: p.name,
-          core: '-',
-          test: 'release: тег',
-          expected: [p.release],
-          actual: 'не определён',
-          detail: err,
-          ok: false,
-          report: '-'
-        });
-        return 0;
-      }
+    if (!err && !RELEASE_TAG.test(tag)) {
+      err = `новейший релиз не определён или тег «${tag}» не похож на vX.Y.Z`;
     }
-    this.say(`прогон набора ${suiteTitle(p, tag)} → ${rel}`);
+    if (!err) return { ok: true, tag };
+    this.say(`прогон набора ${p.suite} не начат: ${err}`);
+    this.verdicts.push({
+      pass: p.name,
+      core: '-',
+      test: 'release: тег',
+      expected: [p.release],
+      actual: 'не определён',
+      detail: err,
+      ok: false,
+      report: '-'
+    });
+    return { ok: false, tag: null };
+  }
+
+  buildNestedSuiteEnv(p, dir, tag) {
     const bs = p.bisect;
-    const env = {
-      // rerun пишет в отчёт from (FROM), свой каталог у него не создаётся
+    return {
       RT_REPORT_DIR: p.suite === 'rerun' ? undefined : dir,
       RT_HOLD_MINUTES: undefined,
       RT_CORES: undefined,
       RT_BASE: undefined,
-      // настройки окна смоука и выбора набора вложенный прогон выставляет сам
       RT_SMOKE_WINDOW: undefined,
       RT_SMOKE_IPT_WAIT: undefined,
       RT_PW_CORE_ONLY: undefined,
@@ -3053,8 +3076,6 @@ class Session {
       RT_SPECS_CORE: undefined,
       RT_KERNEL_TOUCHED: undefined,
       RT_SELECT_ALL: undefined,
-      // сужение состава оператора (отладка точечного прогона) во вложенный прогон не переходит:
-      // full и delta с ним публиковали бы stand/<arch>-full по части набора
       RT_SEL_DIR: undefined,
       RT_GO_PKGS: undefined,
       RT_GO_RUN: undefined,
@@ -3068,13 +3089,9 @@ class Session {
       RT_RESULTS_NAME: undefined,
       RT_ART_SUB: undefined,
       RT_FILES: p.files.length ? p.files.join(',') : undefined,
-      // вложенная сессия: её спека; у bisect — спек теста pw:; у остальных наборов SPEC не наследуется
       SPEC: p.suite === 'session' ? p.nested.path : bs?.spec || undefined,
       SUITE: undefined,
-      // установка артефакта релиза и публикация статуса — только у smoke и delta с release
       RELEASE: tag ?? undefined,
-      // поля наборов rerun, delta и bisect (148.1-16): у остальных проходов снимаются, чтобы
-      // вложенный прогон не унаследовал их от оператора
       FROM: p.suite === 'rerun' ? dir : bs?.from,
       TO: bs?.to,
       TEST: bs?.test,
@@ -3085,87 +3102,44 @@ class Session {
       BASE_REPORT: undefined,
       ...coverageSuiteEnv(p)
     };
-    const args = [path.join(SCRIPT_DIR, 'run.sh')];
-    if (p.suite !== 'full') args.push(p.suite);
-    const irq = p.interrupt ? this.interruptWatch(p.interrupt, dir) : null;
-    const fw = p.foreign ? this.foreignWatch(p.foreign, dir, p) : null;
-    const t0 = Date.now();
-    const rc = await this.run(
-      'sh',
-      args,
-      env,
-      irq ? irq.opts : fw ? fw.opts : { leaderOnly: p.suite === 'session' }
-    );
-    const took = Math.round((Date.now() - t0) / 1000);
-    if (irq) irq.state.closedAt = Date.now();
-    // деплой подмены мог пережить вложенный прогон: следующий этап не идёт одновременно с ним
-    if (fw && fw.state.done) await fw.state.done;
-    if (fw && fw.state.dir) {
-      this.record({
-        kind: 'foreign-deploy',
-        pass: p.name,
-        dir: fw.state.dir,
-        rc: fw.state.rc ?? 130,
-        version: p.foreign.version
-      });
-    }
-    this.record({
-      kind: 'suite',
-      suite: p.suite,
-      pass: p.name,
-      label: tag ? `${p.suite} ${tag}` : p.suite,
-      dir,
-      rc
-    });
-    if (this.aborted && !existsSync(dir)) return 0;
+  }
 
-    // перепрогон пишет строки в rerun-N.tsv отчёта from (N — следующий свободный); упавших тестов
-    // нет — стенд не тронут и новой записи нет
-    const rerunAfter = p.suite === 'rerun' ? rerunNumber(dir) : 0;
-    const rerunTouched = rerunAfter > rerunBefore;
-    let res = path.join(dir, this.t, 'results.tsv');
-    if (p.suite === 'rerun') {
-      res = rerunTouched ? path.join(dir, this.t, `rerun-${rerunAfter}.tsv`) : '';
-    }
+  readSuiteResultRows(p, dir, rerunAfter, rerunTouched) {
+    const res =
+      p.suite === 'rerun'
+        ? rerunTouched
+          ? path.join(dir, this.t, `rerun-${rerunAfter}.tsv`)
+          : ''
+        : path.join(dir, this.t, 'results.tsv');
     const rows = [];
-    if (res && existsSync(res)) {
-      for (const line of readFileSync(res, 'utf8').split('\n')) {
-        if (!line) continue;
-        const [status, core = '-', check = '', detail = ''] = line.split('\t');
-        rows.push({ status, core, check, detail });
-      }
+    if (!res || !existsSync(res)) return rows;
+    for (const line of readFileSync(res, 'utf8').split('\n')) {
+      if (!line) continue;
+      const [status, core = '-', check = '', detail = ''] = line.split('\t');
+      rows.push({ status, core, check, detail });
     }
-    // вложенный прогон поставил сборку HEAD и вернул ядро снимка. Признак — только код деплоя 0
-    // из deploy.rc: прогон мог не дойти до деплоя (check-known, нет целей, неверный отчёт), и тогда
-    // results.tsv нет, а на стенде остаётся сборка прохода product.ref. Нет признака — сборку HEAD
-    // вернёт cleanup
+    return rows;
+  }
+
+  updateStandAfterNestedSuite(p, dir, rc, fw, rows, rerunTouched) {
     const deployRc = path.join(dir, this.t, 'deploy.rc');
     const deployOk = existsSync(deployRc) && readFileSync(deployRc, 'utf8').trim() === '0';
     if (p.suite === 'rerun') {
-      // перепрогон без упавших тестов стенд не трогает: признак сборки остаётся прежним; иначе
-      // deploy.rc отчёта from перезаписан деплоем перепрогона (сборка HEAD)
       if (rerunTouched) this.deployed = deployOk ? 'HEAD' : null;
     } else {
-      // (после смоука релиза, добора и coverage на стенде не обычная сборка HEAD — признак сбрасывается)
       this.deployed =
         p.suite !== 'smoke' && p.suite !== 'delta' && p.suite !== 'coverage' && deployOk
           ? 'HEAD'
           : null;
     }
-    // ожидаемая версия следующих этапов — то, что поставил вложенный прогон (файл version его
-    // отчёта); прогон без деплоя оставляет прежнюю, неудачный деплой — неизвестную
     if (p.suite !== 'rerun' || rerunTouched) {
       this.expectVersion = deployOk ? readVersionFile(dir) : null;
     }
-    // вложенный прогон остановлен сменой версии или проход ставил чужую версию (foreign_version):
-    // на стенде может остаться чужая сборка — следующий проход и конец сессии ставят HEAD
     if (hasVersionStop(dir, this.t) || (fw && fw.state.deployAt)) {
       this.deployed = null;
       this.expectVersion = null;
     }
     if (p.suite === 'session') this.nestedEnd(p, dir, rc);
-    // сбой связи — только проверка reachable и потеря связи при восстановлении; по подстроке
-    // «нет связи» в любой строке нельзя: так пишет и смоук, когда не отвечает сама панель
     if (
       rows.some(
         (r) =>
@@ -3176,73 +3150,121 @@ class Session {
     ) {
       this.network = true;
     }
-    if (!this.c0) {
-      const snap = path.join(dir, this.t, 'snapshot.log');
-      const coreFile = path.join(dir, this.t, 'core');
-      let core = '';
-      if (existsSync(snap)) {
-        const m = readFileSync(snap, 'utf8').match(/^core=(.*)$/m);
-        if (m) core = m[1].trim();
-      }
-      if (!CORES.includes(core) && existsSync(coreFile))
-        core = readFileSync(coreFile, 'utf8').trim();
-      if (!CORES.includes(core) && !existsSync(snap) && !this.network && !this.aborted) {
-        // вложенный прогон вышел до снимка (отказ проверок до блокировки, код 2) и стенд не
-        // трогал: исходное ядро — то, что активно на цели сейчас
-        const r = this.remote(
-          'x=$(pidof xray); m=$(pidof mihomo); [ -n "$x" ] && [ -z "$m" ] && echo xray; [ -n "$m" ] && [ -z "$x" ] && echo mihomo; true'
-        );
-        if (r.rc === 3) this.network = true;
-        else if (r.rc === 0) core = r.out.trim();
-      }
-      if (CORES.includes(core)) {
-        // восстановление вложенного прогона вернуло ядро снимка; позже снимок берёт активное
-        // ядро как есть, поэтому this.cur после первого прогона не трогаем
-        this.c0 = core;
-        this.cur = core;
-        this.say(`исходное ядро стенда: ${core}`);
-      } else if (!this.network && !this.aborted) {
-        this.notes.push(
-          `после прогона набора ${p.name} не найдено исходное ядро: сессия остановлена`
-        );
-        this.broken = true;
-      }
+  }
+
+  detectInitialCoreFromNestedSuite(p, dir) {
+    if (this.c0) return;
+    const snap = path.join(dir, this.t, 'snapshot.log');
+    const coreFile = path.join(dir, this.t, 'core');
+    let core = '';
+    if (existsSync(snap)) {
+      const m = readFileSync(snap, 'utf8').match(/^core=(.*)$/m);
+      if (m) core = m[1].trim();
     }
+    if (!CORES.includes(core) && existsSync(coreFile)) {
+      core = readFileSync(coreFile, 'utf8').trim();
+    }
+    if (!CORES.includes(core) && !existsSync(snap) && !this.network && !this.aborted) {
+      const r = this.remote(
+        'x=$(pidof xray); m=$(pidof mihomo); [ -n "$x" ] && [ -z "$m" ] && echo xray; [ -n "$m" ] && [ -z "$x" ] && echo mihomo; true'
+      );
+      if (r.rc === 3) this.network = true;
+      else if (r.rc === 0) core = r.out.trim();
+    }
+    if (CORES.includes(core)) {
+      this.c0 = core;
+      this.cur = core;
+      this.say(`исходное ядро стенда: ${core}`);
+    } else if (!this.network && !this.aborted) {
+      this.notes.push(
+        `после прогона набора ${p.name} не найдено исходное ядро: сессия остановлена`
+      );
+      this.broken = true;
+    }
+  }
 
-    let md = '';
-    const mdFile = path.join(dir, 'summary.md');
-    if (existsSync(mdFile)) md = readFileSync(mdFile, 'utf8');
-    const num = (re) => {
-      const m = md.match(re);
-      return m ? Number(m[1]) : null;
-    };
-    this.suites.push({
-      pass: p.name,
-      suite: tag ? `${p.suite} ${tag}` : p.suite,
-      files: p.files,
-      exit: rc,
-      // у вложенной сессии строки «Итого» нет — время по замеру прохода; у перепрогона summary.md
-      // принадлежит отчёту from, его «Итого» и «Оболочка» — не этого прохода
-      total:
-        p.suite === 'rerun'
-          ? took
-          : (num(/^- Итого: (\d+) с/m) ?? (p.suite === 'session' ? took : null)),
-      shell: p.suite === 'rerun' ? null : num(/^- Оболочка: (\d+) с/m),
-      report: rel
-    });
+  pushSuiteInterruptVerdicts(p, irq, rows, push) {
+    const st = irq.state;
+    const sent = st.sentAt > 0;
+    push(
+      'interrupt: сигнал',
+      ['отправлен'],
+      sent ? 'отправлен' : 'не отправлен',
+      sent
+        ? `SIG${p.interrupt.signal} через ${Math.round((st.sentAt - st.goAt) / 1000)} с после старта go-${st.pkg}`
+        : 'этап go не начался до выхода run.sh',
+      sent
+    );
+    const secs = sent ? Math.round((st.closedAt - st.sentAt) / 1000) : 0;
+    push(
+      'interrupt: выход run.sh',
+      [`до ${p.interrupt.deadline} с`],
+      !sent ? 'не вышел' : st.killed ? 'не вышел' : `${secs} с`,
+      !sent
+        ? 'сигнал не отправлен'
+        : st.killed
+          ? `SIGKILL группе через ${p.interrupt.deadline} с`
+          : '',
+      sent && !st.killed
+    );
+    this.judgeInterrupt(st, rows, push);
+  }
 
-    // вердикты прохода
+  pushSuiteForeignVerdicts(p, fw, push) {
+    const st = fw.state;
+    const where = foreignStageTitle(p.foreign.stage);
+    push(
+      'подмена версии: этап начался',
+      ['да'],
+      st.startedAt ? 'да' : 'нет',
+      st.startedAt ? `${where}: ${st.at}` : `этап ${where} не начался до выхода run.sh`,
+      st.startedAt > 0
+    );
+    const got = st.dir ? readVersionFile(st.dir) : null;
+    const ok = st.rc === 0 && got === p.foreign.version;
+    let detail;
+    if (!st.startedAt) {
+      detail = 'этап не начался — деплоя не было';
+    } else if (!st.dir) {
+      detail = `run.sh вышел раньше, чем через ${p.foreign.after} с после начала этапа`;
+    } else {
+      const secs = Math.round((st.deployAt - st.startedAt) / 1000);
+      detail = `деплой через ${secs} с после начала ${where}: код ${st.rc ?? '-'}, version ${got ?? 'нет'} (${path.relative(this.root, st.dir)})`;
+    }
+    push(`подмена версии: установлена ${p.foreign.version}`, ['PASS'], ok ? 'PASS' : 'FAIL', detail, ok);
+    if (st.rc === 3) this.network = true;
+  }
+
+  pushSameFailuresVerdict(p, fails, push) {
+    const other = this.suiteFails.get(p.expect.same);
+    const test = `same_failures_as ${p.expect.same}`;
+    if (!other) {
+      push(test, ['совпадает'], 'нет', `прогон ${p.expect.same} не выполнялся`, false);
+      return;
+    }
+    const fmt = (a, b) =>
+      [...a]
+        .filter((x) => !b.has(x))
+        .slice(0, 10)
+        .map((x) => x.replace(/\t/g, ' '))
+        .join(', ') || '-';
+    const onlyHere = fmt(fails, other);
+    const onlyThere = fmt(other, fails);
+    const same = onlyHere === '-' && onlyThere === '-';
+    push(
+      test,
+      ['совпадает'],
+      same ? 'совпадает' : 'расходится',
+      same
+        ? `${fails.size} строк`
+        : `только в ${p.name}: ${onlyHere}; только в ${p.expect.same}: ${onlyThere}`,
+      same
+    );
+  }
+
+  async evaluateNestedSuiteVerdicts(p, rel, rc, took, irq, fw, rows, md) {
     const push = (test, expected, actual, detail, ok) =>
-      this.verdicts.push({
-        pass: p.name,
-        core: '-',
-        test,
-        expected,
-        actual,
-        detail,
-        ok,
-        report: rel
-      });
+      this.verdicts.push({ pass: p.name, core: '-', test, expected, actual, detail, ok, report: rel });
     push('exit', [String(p.expect.exit)], String(rc), '', rc === p.expect.exit);
     if (p.expect.maxMinutes !== null) {
       const min = Math.round(took / 6) / 10;
@@ -3254,65 +3276,9 @@ class Session {
         took <= p.expect.maxMinutes * 60
       );
     }
-    if (irq) {
-      const st = irq.state;
-      const sent = st.sentAt > 0;
-      push(
-        'interrupt: сигнал',
-        ['отправлен'],
-        sent ? 'отправлен' : 'не отправлен',
-        sent
-          ? `SIG${p.interrupt.signal} через ${Math.round((st.sentAt - st.goAt) / 1000)} с после старта go-${st.pkg}`
-          : 'этап go не начался до выхода run.sh',
-        sent
-      );
-      const secs = sent ? Math.round((st.closedAt - st.sentAt) / 1000) : 0;
-      push(
-        'interrupt: выход run.sh',
-        [`до ${p.interrupt.deadline} с`],
-        !sent ? 'не вышел' : st.killed ? 'не вышел' : `${secs} с`,
-        !sent
-          ? 'сигнал не отправлен'
-          : st.killed
-            ? `SIGKILL группе через ${p.interrupt.deadline} с`
-            : '',
-        sent && !st.killed
-      );
-    }
-    if (irq) this.judgeInterrupt(irq.state, rows, push);
-    if (fw) {
-      const st = fw.state;
-      const where = foreignStageTitle(p.foreign.stage);
-      push(
-        'подмена версии: этап начался',
-        ['да'],
-        st.startedAt ? 'да' : 'нет',
-        st.startedAt ? `${where}: ${st.at}` : `этап ${where} не начался до выхода run.sh`,
-        st.startedAt > 0
-      );
-      const got = st.dir ? readVersionFile(st.dir) : null;
-      const ok = st.rc === 0 && got === p.foreign.version;
-      let detail;
-      if (!st.startedAt) {
-        detail = 'этап не начался — деплоя не было';
-      } else if (!st.dir) {
-        detail = `run.sh вышел раньше, чем через ${p.foreign.after} с после начала этапа`;
-      } else {
-        const secs = Math.round((st.deployAt - st.startedAt) / 1000);
-        detail = `деплой через ${secs} с после начала ${where}: код ${st.rc ?? '-'}, version ${got ?? 'нет'} (${path.relative(this.root, st.dir)})`;
-      }
-      push(
-        `подмена версии: установлена ${p.foreign.version}`,
-        ['PASS'],
-        ok ? 'PASS' : 'FAIL',
-        detail,
-        ok
-      );
-      if (st.rc === 3) this.network = true;
-    }
+    if (irq) this.pushSuiteInterruptVerdicts(p, irq, rows, push);
+    if (fw) this.pushSuiteForeignVerdicts(p, fw, push);
     if (irq && irq.state.killed && !this.network) {
-      // run.sh убит до конца восстановления: стенд возвращает сессия, иначе следующие проходы
-      // откажут на preflight. Не вернулся — сессия останавливается
       const lr = await this.restoreLeftover(p.name);
       push(
         'interrupt: возврат стенда сессией',
@@ -3333,32 +3299,81 @@ class Session {
         .map((r) => `${r.status}\t${r.core}\t${r.check}`)
     );
     this.suiteFails.set(p.name, fails);
-    if (p.expect.same) {
-      const other = this.suiteFails.get(p.expect.same);
-      const test = `same_failures_as ${p.expect.same}`;
-      if (!other) {
-        push(test, ['совпадает'], 'нет', `прогон ${p.expect.same} не выполнялся`, false);
-      } else {
-        const fmt = (a, b) =>
-          [...a]
-            .filter((x) => !b.has(x))
-            .slice(0, 10)
-            .map((x) => x.replace(/\t/g, ' '))
-            .join(', ') || '-';
-        const onlyHere = fmt(fails, other);
-        const onlyThere = fmt(other, fails);
-        const same = onlyHere === '-' && onlyThere === '-';
-        push(
-          test,
-          ['совпадает'],
-          same ? 'совпадает' : 'расходится',
-          same
-            ? `${fails.size} строк`
-            : `только в ${p.name}: ${onlyHere}; только в ${p.expect.same}: ${onlyThere}`,
-          same
-        );
-      }
+    if (p.expect.same) this.pushSameFailuresVerdict(p, fails, push);
+  }
+
+  // Проход-прогон набора: вложенный run.sh под блокировкой сессии, отчёт в build/router.
+  async runSuite(p) {
+    const dir = this.resolveSuiteDir(p);
+    if (!dir) return 0;
+    const rel = path.relative(this.root, dir);
+    this.suiteDirs.set(p.name, dir);
+    const rerunBefore = p.suite === 'rerun' ? rerunNumber(dir) : 0;
+    const tagRes = this.resolveSuiteReleaseTag(p);
+    if (!tagRes.ok) return 0;
+    const tag = tagRes.tag;
+
+    this.say(`прогон набора ${suiteTitle(p, tag)} → ${rel}`);
+    const env = this.buildNestedSuiteEnv(p, dir, tag);
+    const args = [path.join(SCRIPT_DIR, 'run.sh')];
+    if (p.suite !== 'full') args.push(p.suite);
+    const irq = p.interrupt ? this.interruptWatch(p.interrupt, dir) : null;
+    const fw = p.foreign ? this.foreignWatch(p.foreign, dir, p) : null;
+    const t0 = Date.now();
+    const rc = await this.run(
+      'sh',
+      args,
+      env,
+      irq ? irq.opts : fw ? fw.opts : { leaderOnly: p.suite === 'session' }
+    );
+    const took = Math.round((Date.now() - t0) / 1000);
+    if (irq) irq.state.closedAt = Date.now();
+    if (fw && fw.state.done) await fw.state.done;
+    if (fw && fw.state.dir) {
+      this.record({
+        kind: 'foreign-deploy',
+        pass: p.name,
+        dir: fw.state.dir,
+        rc: fw.state.rc ?? 130,
+        version: p.foreign.version
+      });
     }
+    this.record({
+      kind: 'suite',
+      suite: p.suite,
+      pass: p.name,
+      label: tag ? `${p.suite} ${tag}` : p.suite,
+      dir,
+      rc
+    });
+    if (this.aborted && !existsSync(dir)) return 0;
+
+    const rerunAfter = p.suite === 'rerun' ? rerunNumber(dir) : 0;
+    const rerunTouched = rerunAfter > rerunBefore;
+    const rows = this.readSuiteResultRows(p, dir, rerunAfter, rerunTouched);
+    this.updateStandAfterNestedSuite(p, dir, rc, fw, rows, rerunTouched);
+    this.detectInitialCoreFromNestedSuite(p, dir);
+
+    const mdFile = path.join(dir, 'summary.md');
+    const md = existsSync(mdFile) ? readFileSync(mdFile, 'utf8') : '';
+    const num = (re) => {
+      const m = md.match(re);
+      return m ? Number(m[1]) : null;
+    };
+    this.suites.push({
+      pass: p.name,
+      suite: tag ? `${p.suite} ${tag}` : p.suite,
+      files: p.files,
+      exit: rc,
+      total:
+        p.suite === 'rerun'
+          ? took
+          : (num(/^- Итого: (\d+) с/m) ?? (p.suite === 'session' ? took : null)),
+      shell: p.suite === 'rerun' ? null : num(/^- Оболочка: (\d+) с/m),
+      report: rel
+    });
+
+    await this.evaluateNestedSuiteVerdicts(p, rel, rc, took, irq, fw, rows, md);
     return 0;
   }
 
@@ -3399,74 +3414,58 @@ class Session {
   // Вердикты после прерванного вложенного прогона: этап погас, блокировка свободна, стенд
   // восстановлен, лишних падений нет. В отчёт идут только числа: командные строки процессов
   // (рабочий каталог, регэксп -test.run) не выводятся.
-  judgeInterrupt(st, rows, push) {
-    // процессы на ПК: группа вложенного прогона и этапы обвязки (держали бы дескриптор блокировки).
-    // Проверка повторяется до трёх раз с паузой 1 с: процессы только что вышли, и зомби-сироты
-    // ещё не подобраны init. Живой член группы — не зомби (ps -o stat); этап обвязки — процесс,
-    // чья командная строка НАЧИНАЕТСЯ с `sh <путь>/scripts/router/<этап>.sh`, поэтому редактор,
-    // tail или shellcheck с тем же путём в аргументах не считаются.
+  isGroupAlive(pgid) {
+    if (pgid <= 1) return false;
+    const ps = spawnSync('ps', ['-eo', 'pgid=,stat='], { encoding: 'utf8' });
+    if (!ps.error && ps.status === 0) {
+      return ps.stdout.split('\n').some((l) => {
+        const [g, stat = ''] = l.trim().split(/\s+/);
+        return Number(g) === pgid && !stat.startsWith('Z');
+      });
+    }
+    try {
+      process.kill(-pgid, 0);
+      return true;
+    } catch (e) {
+      return e.code !== 'ESRCH';
+    }
+  }
+
+  pollLocalInterruptProcs(pgid) {
     let groupAlive = false;
     let stages = -1;
     for (let attempt = 0; attempt < 3; attempt++) {
-      groupAlive = false;
-      if (st.pgid > 1) {
-        const ps = spawnSync('ps', ['-eo', 'pgid=,stat='], {
-          encoding: 'utf8'
-        });
-        if (!ps.error && ps.status === 0) {
-          groupAlive = ps.stdout.split('\n').some((l) => {
-            const [g, stat = ''] = l.trim().split(/\s+/);
-            return Number(g) === st.pgid && !stat.startsWith('Z');
-          });
-        } else {
-          try {
-            process.kill(-st.pgid, 0);
-            groupAlive = true;
-          } catch (e) {
-            groupAlive = e.code !== 'ESRCH';
-          }
-        }
-      }
+      groupAlive = this.isGroupAlive(pgid);
       const pg = spawnSync(
         'pgrep',
         ['-f', '^(/[^ ]*/)?(ba|da)?sh +[^ ]*scripts/router/(go-suite|pw-suite|smoke)[.]sh'],
         { encoding: 'utf8' }
       );
-      stages = -1;
-      if (!pg.error && pg.status === 1) stages = 0;
-      else if (!pg.error && pg.status === 0) stages = pg.stdout.split('\n').filter(Boolean).length;
+      stages = !pg.error && pg.status === 1
+        ? 0
+        : !pg.error && pg.status === 0
+          ? pg.stdout.split('\n').filter(Boolean).length
+          : -1;
       if (!groupAlive && stages === 0) break;
       if (attempt < 2) spawnSync('sleep', ['1']);
     }
-    const pcOk = !groupAlive && stages === 0;
-    push(
-      'interrupt: процессы на ПК',
-      ['нет'],
-      pcOk ? 'нет' : 'есть',
-      `группа: ${groupAlive ? 'жива' : 'пуста'}; этапов обвязки: ${stages < 0 ? 'не проверено' : stages}`,
-      pcOk
-    );
+    return { groupAlive, stages };
+  }
 
-    // тестовые процессы на цели: ./<пакет>.test -test.v=test2json; шаблон со скобками не находит
-    // сам себя в командной строке проверки
+  judgeRemoteInterruptProcs(push) {
     const r = this.remote(
       'n=0; for f in /proc/[0-9]*/cmdline; do tr "\\000" " " <"$f" 2>/dev/null | grep -q "[.]test -test[.]" && n=$((n+1)); done; echo "n=$n"'
     );
     const m = r.out.match(/^n=(\d+)$/m);
     if (r.rc !== 0 || !m) {
       push('interrupt: тестовые процессы на цели', ['нет'], 'нет связи', `код ${r.rc}`, false);
-    } else {
-      const n = Number(m[1]);
-      push(
-        'interrupt: тестовые процессы на цели',
-        ['нет'],
-        n === 0 ? 'нет' : `есть: ${n}`,
-        '',
-        n === 0
-      );
+      return;
     }
+    const n = Number(m[1]);
+    push('interrupt: тестовые процессы на цели', ['нет'], n === 0 ? 'нет' : `есть: ${n}`, '', n === 0);
+  }
 
-    // восстановление стенда вложенным прогоном
+  judgeInterruptRestoreRows(rows, push) {
     const restore = ['restore-verify', 'xcp-after-restore', 'core-restored'];
     for (const check of restore) {
       const own = rows.filter((x) => x.check === check);
@@ -3479,13 +3478,25 @@ class Session {
         !!row && row.status === 'PASS'
       );
     }
-
-    // остальные падения: при коде 130 код выхода о них не сообщает
     for (const row of rows) {
       if (restore.includes(row.check)) continue;
       if (row.status !== 'FAIL' && row.status !== 'XPASS') continue;
       push(row.check, ['PASS'], row.status, `${row.core}: ${row.detail}`, false);
     }
+  }
+
+  judgeInterrupt(st, rows, push) {
+    const { groupAlive, stages } = this.pollLocalInterruptProcs(st.pgid);
+    const pcOk = !groupAlive && stages === 0;
+    push(
+      'interrupt: процессы на ПК',
+      ['нет'],
+      pcOk ? 'нет' : 'есть',
+      `группа: ${groupAlive ? 'жива' : 'пуста'}; этапов обвязки: ${stages < 0 ? 'не проверено' : stages}`,
+      pcOk
+    );
+    this.judgeRemoteInterruptProcs(push);
+    this.judgeInterruptRestoreRows(rows, push);
   }
 
   // Тест из ожиданий не шёл на ядре по правилу «ядра как в гейте»: ядро без полного состава, и
@@ -3622,20 +3633,53 @@ class Session {
     return end;
   }
 
+  appendStoppedReportLines(L, st, esc) {
+    if (!st) return;
+    if (st.reason === 'version') {
+      L.push('## Остановлено: смена версии стенда', '');
+      L.push(`- Проход: ${st.pass}, ядро: ${st.core}, граница: ${esc(st.boundary)}`);
+      L.push(`- Ожидалась: ${esc(st.expected)}; на стенде: ${esc(st.observed)}`);
+      L.push(`- Этап: ${st.stage}; падений на сменённой версии (класс stand): ${st.suspect}`);
+      L.push(`- Не выполнено:${st.todo.length ? '' : ' —'}`);
+      for (const t of st.todo) L.push(`  - ${esc(t)}`);
+      L.push('');
+      return;
+    }
+    L.push('## Остановлено на первом несовпадении', '');
+    L.push(
+      `- проход ${st.pass}, ядро ${st.core}: ${esc(st.test)} — ожидалось ${st.expected.join('|')}, получено ${st.actual} (${st.how})`
+    );
+    L.push(`- Не выполнено:${st.todo.length ? '' : ' —'}`);
+    for (const t of st.todo) L.push(`  - ${t}`);
+    L.push('');
+  }
+
+  appendStandEndReportLines(L, end) {
+    L.push('', '## Стенд в конце', '');
+    if (!end) {
+      L.push('- не проверялся');
+      return;
+    }
+    L.push(`- рабочее дерево чистое: ${end.tree_clean ? 'да' : '**нет**'}`);
+    L.push(`- на цели сборка HEAD: ${end.product_head ? 'да' : '**нет**'}`);
+    L.push(
+      `- активное ядро: ${end.core} (исходное ${end.core_initial}) — ${end.core_ok ? 'да' : '**нет**'}`
+    );
+    L.push(`- xcp запущен: ${end.xcp_up ? 'да' : '**нет**'}`);
+    L.push(`- снимка незавершённого прогона нет: ${end.no_snapshot ? 'да' : '**нет**'}`);
+    L.push(`- блок xcp-rt снят: ${end.no_rtenv ? 'да' : '**нет**'}`);
+  }
+
   report(result, end) {
-    // ячейка таблицы Markdown: сначала обратный слеш, иначе «\|» из детали закроет ячейку
     const esc = (s) =>
       String(s).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\s+/g, ' ').slice(0, 220);
-    const L = [];
-    L.push('# Сессия на стенде', '');
-    L.push(`- Итог: ${result}`);
-    L.push(`- HEAD: ${this.head}`);
-    L.push(
-      `- Цель: ${this.t}; исходное ядро: ${this.c0 ?? '-'}; ядра проходов: ${this.spec.cores.join(', ')}`
-    );
-    L.push(`- Отчёт: ${path.relative(this.root, this.dir)}`);
-    // сокращённые сроки этапов go и pw сессии (D-22): значения таблицы lib.sh
-    L.push(
+    const L = [
+      '# Сессия на стенде',
+      '',
+      `- Итог: ${result}`,
+      `- HEAD: ${this.head}`,
+      `- Цель: ${this.t}; исходное ядро: ${this.c0 ?? '-'}; ядра проходов: ${this.spec.cores.join(', ')}`,
+      `- Отчёт: ${path.relative(this.root, this.dir)}`,
       `- Сокращённые сроки: ${
         this.rtEnvValues
           ? this.rtEnvValues
@@ -3644,25 +3688,8 @@ class Session {
             : 'не ставились (своих этапов go и pw не было)'
       }`,
       ''
-    );
-    const st = this.stopped;
-    if (st?.reason === 'version') {
-      L.push('## Остановлено: смена версии стенда', '');
-      L.push(`- Проход: ${st.pass}, ядро: ${st.core}, граница: ${esc(st.boundary)}`);
-      L.push(`- Ожидалась: ${esc(st.expected)}; на стенде: ${esc(st.observed)}`);
-      L.push(`- Этап: ${st.stage}; падений на сменённой версии (класс stand): ${st.suspect}`);
-      L.push(`- Не выполнено:${st.todo.length ? '' : ' —'}`);
-      for (const t of st.todo) L.push(`  - ${esc(t)}`);
-      L.push('');
-    } else if (st) {
-      L.push('## Остановлено на первом несовпадении', '');
-      L.push(
-        `- проход ${st.pass}, ядро ${st.core}: ${esc(st.test)} — ожидалось ${st.expected.join('|')}, получено ${st.actual} (${st.how})`
-      );
-      L.push(`- Не выполнено:${st.todo.length ? '' : ' —'}`);
-      for (const t of st.todo) L.push(`  - ${t}`);
-      L.push('');
-    }
+    ];
+    this.appendStoppedReportLines(L, this.stopped, esc);
     L.push('## Ожидания', '');
     L.push('| Проход | Ядро | Тест | Ожидалось | Получено | Совпало | Деталь | Отчёт |');
     L.push('|---|---|---|---|---|---|---|---|');
@@ -3677,9 +3704,7 @@ class Session {
       L.push('|---|---|---|---|---|---|');
       for (const r of this.suites) {
         const set = r.files.length ? `${r.suite} (${esc(r.files.join(', '))})` : r.suite;
-        L.push(
-          `| ${r.pass} | ${set} | ${r.exit} | ${r.total ?? '-'} | ${r.shell ?? '-'} | ${r.report} |`
-        );
+        L.push(`| ${r.pass} | ${set} | ${r.exit} | ${r.total ?? '-'} | ${r.shell ?? '-'} | ${r.report} |`);
       }
     }
     L.push('', '## Этапы', '');
@@ -3688,19 +3713,7 @@ class Session {
         `- ${s.kind}${s.pass ? ` ${s.pass}` : ''}${s.core ? ` ${s.core}` : ''}${s.label ? ` ${s.label}` : ''}${s.version ? ` под номером ${s.version}` : ''}: код ${s.rc} (${path.relative(this.root, s.dir)})`
       );
     }
-    L.push('', '## Стенд в конце', '');
-    if (end) {
-      L.push(`- рабочее дерево чистое: ${end.tree_clean ? 'да' : '**нет**'}`);
-      L.push(`- на цели сборка HEAD: ${end.product_head ? 'да' : '**нет**'}`);
-      L.push(
-        `- активное ядро: ${end.core} (исходное ${end.core_initial}) — ${end.core_ok ? 'да' : '**нет**'}`
-      );
-      L.push(`- xcp запущен: ${end.xcp_up ? 'да' : '**нет**'}`);
-      L.push(`- снимка незавершённого прогона нет: ${end.no_snapshot ? 'да' : '**нет**'}`);
-      L.push(`- блок xcp-rt снят: ${end.no_rtenv ? 'да' : '**нет**'}`);
-    } else {
-      L.push('- не проверялся');
-    }
+    this.appendStandEndReportLines(L, end);
     for (const n of this.notes) L.push(`- ${n}`);
     const md = L.join('\n') + '\n';
     writeFileSync(path.join(this.dir, 'summary.md'), md);
@@ -3713,15 +3726,11 @@ class Session {
           target: this.t,
           core_initial: this.c0,
           verdicts: this.verdicts,
-          // номер сборки каждого прохода go/specs: разрешённый тег вышедшего релиза или null
           passes: this.spec.passes
             .filter((p) => !p.suite)
             .map((p) => ({ name: p.name, version: p.resolved ?? null, tree: p.tree ?? null })),
           suites: this.suites,
-          steps: this.steps.map((s) => ({
-            ...s,
-            dir: path.relative(this.root, s.dir)
-          })),
+          steps: this.steps.map((s) => ({ ...s, dir: path.relative(this.root, s.dir) })),
           stand_end: end,
           stopped: this.stopped,
           notes: this.notes
@@ -3755,43 +3764,23 @@ function heavyWhy(plan) {
     : `оценка ${plan.minutes} мин сверх предела ${HARD_MIN} мин`;
 }
 
-async function main() {
-  const argv = process.argv.slice(2);
-  const args = parseArgs(argv);
-  const specFile = path.resolve(args.spec);
-  const root = git('rev-parse', '--show-toplevel');
-  process.chdir(root);
-  const spec = loadSpec(specFile, root);
-  if (args.mode === 'dry-run') {
-    const plan = dryRun(spec, path.relative(root, specFile), root);
-    if (args.budget && plan.heavy) {
-      process.stderr.write(
-        `session: ${heavyWhy(plan)} — тяжёлый прогон идёт при закрытии вехи, спеку разделить\n`
-      );
-      process.exit(4);
-    }
-    if (args.budget && plan.over && !spec.budgetReason) {
-      // проверка плана (D-23): спека сверх бюджета без причины не проходит
-      process.stderr.write(
-        `session: оценка ${plan.minutes} мин сверх бюджета ${BUDGET_MIN} мин, budget_reason в спеке нет\n`
-      );
-      process.exit(4);
-    }
-    return;
+function handleSessionDryRun(spec, specFile, root, args) {
+  const plan = dryRun(spec, path.relative(root, specFile), root);
+  if (args.budget && plan.heavy) {
+    process.stderr.write(
+      `session: ${heavyWhy(plan)} — тяжёлый прогон идёт при закрытии вехи, спеку разделить\n`
+    );
+    process.exit(4);
   }
-  if (args.mode === 'target') {
-    process.stdout.write(spec.target + '\n');
-    return;
+  if (args.budget && plan.over && !spec.budgetReason) {
+    process.stderr.write(
+      `session: оценка ${plan.minutes} мин сверх бюджета ${BUDGET_MIN} мин, budget_reason в спеке нет\n`
+    );
+    process.exit(4);
   }
-  if (process.env.RT_LOCK_HELD !== '1' || !process.env.RT_REPORT) {
-    die('сессия запускается через make router-test SUITE=session SPEC=<спека>');
-  }
-  if (git('status', '--porcelain', '--untracked-files=no') !== '') {
-    die('рабочее дерево не чистое: проходы меняют файлы продукта');
-  }
+}
 
-  // предел тяжёлого прогона: проверка до деплоя и снимка, стенд не тронут
-  // Без оценки предел не проверен: отказ (код 4), а не пропуск; обход — тот же XCP_RT_HEAVY=1.
+function verifySessionHeavyLimit(spec, specFile, root) {
   let plan0 = null;
   let planErr = null;
   try {
@@ -3809,18 +3798,16 @@ async function main() {
       `${heavyWhy(plan0)} — тяжёлые прогоны идут при закрытии вехи; разделить спеку или XCP_RT_HEAVY=1 по просьбе владельца`
     );
   }
+  return { plan0, planErr };
+}
 
-  const s = new Session(spec, specFile, root);
-  s.say(`отчёт ${path.relative(root, s.dir)}`);
-  // оценка и бюджет (D-23): сверх бюджета в пределе — только предупреждение, сессия идёт
+function writeSessionPlanProgress(s, spec, plan0, planErr) {
   try {
     if (!plan0) throw planErr;
     const plan = plan0;
     s.say(`оценка: ${plan.minutes} мин (бюджет ${BUDGET_MIN} мин, предел ${HARD_MIN} мин)`);
-    // оценка для хода прогона (progress.mjs): строка est журнала отчёта сессии (формат rt_progress)
     try {
       const at = Math.floor(Date.now() / 1000);
-      // est — оценка в целых минутах (бюджет и предел), estt — оценки тестов для прогноза хода
       const estt = plan.items
         .map(
           (it) =>
@@ -3842,19 +3829,72 @@ async function main() {
   } catch (e) {
     s.notes.push(`оценка длительности не посчитана: ${e.message}`);
   }
-  let interrupts = 0;
-  const onSignal = () => {
-    if (++interrupts > 1) {
-      s.signalChild('SIGTERM');
-      process.exit(130);
-    }
-    s.say('прерывание — возвращаю стенд (повторный сигнал — выход без возврата)');
-    s.aborted = true;
-    s.signalChild('SIGTERM');
-  };
-  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, onSignal);
+}
 
-  // Невыполненное при остановке: оставшиеся ядра текущего прохода и следующие проходы.
+function passDeployLabel(p) {
+  if (p.tree) return `${p.name}-tree-${p.treeSha.slice(0, 8)}`;
+  if (p.version) return `${p.name}-${p.resolved}`;
+  if (p.product) return `${p.name}-${p.product.ref.slice(0, 8)}`;
+  return 'head';
+}
+
+async function deployPassProduct(s, spec, p, i, stopAt) {
+  const key = productKey(p);
+  if (s.deployed === key) return true;
+  const rc = await s.deployAndSmoke(key, passDeployLabel(p), p.resolved ?? null);
+  if (rc === 3 || s.broken) return false;
+  if (!s.c0) {
+    if (!s.cur) {
+      s.notes.push('после деплоя смоук не нашёл активное ядро: сессия остановлена');
+      s.broken = true;
+      return false;
+    }
+    s.c0 = s.cur;
+    s.say(`исходное ядро стенда: ${s.c0}`);
+  }
+  if (s.checkStop()) {
+    stopAt(i, coreOrder(passCores(spec, p), s.cur));
+    return false;
+  }
+  return true;
+}
+
+async function executeProductPass(s, spec, p, root, i, stopAt) {
+  if (p.version && !s.resolveVersion(p)) return false;
+  if (p.tree) {
+    if (!s.enterTree(p)) return false;
+  } else {
+    s.leaveTree();
+  }
+  s.applyProduct(p);
+  if (!(await deployPassProduct(s, spec, p, i, stopAt))) return false;
+  const order = coreOrder(passCores(spec, p), s.cur);
+  for (let j = 0; j < order.length; j++) {
+    const core = order[j];
+    if (s.aborted || s.network || s.broken) break;
+    const comp = composition(p, Boolean(p.cores) || j === 0, p.tree ? s.treeWt : root, core, s.h);
+    if (comp.empty) {
+      s.say(`проход ${p.name} на ${core}: тестов с меткой ядра нет — ядро не важно, пропуск`);
+      continue;
+    }
+    if (s.cur !== core) {
+      const rc = await s.switchTo(core, p.name);
+      if (rc !== 0) {
+        if (s.stopped) stopAt(i, order.slice(j));
+        break;
+      }
+    }
+    const rc = await s.runPass(p, core, comp);
+    if (s.checkStop()) {
+      stopAt(i, order.slice(j + 1));
+      break;
+    }
+    if (rc === 3) break;
+  }
+  return true;
+}
+
+async function executeAllSessionPasses(s, spec, root) {
   const passTitle = (q) =>
     q.suite
       ? `проход ${q.name} (прогон набора ${q.suite})`
@@ -3865,109 +3905,33 @@ async function main() {
     }
     for (const q of spec.passes.slice(i + 1)) s.stopped.todo.push(passTitle(q));
   };
-
-  try {
-    for (let i = 0; i < spec.passes.length; i++) {
-      const p = spec.passes[i];
-      if (s.aborted || s.network || s.broken || s.stopped) break;
-      if (p.suite) {
-        // вложенный прогон деплоит рабочее дерево: файлы продукта прежнего прохода — к HEAD
-        s.leaveTree();
-        s.restoreProduct();
-        await s.runSuite(p);
-        if (s.checkStop()) stopAt(i);
-        continue;
-      }
-      if (p.version && !s.resolveVersion(p)) break;
-      // проход tree: продукт и тесты из worktree дерева коммита, остальные проходы — из корня копии
-      if (p.tree) {
-        if (!s.enterTree(p)) break;
-      } else {
-        s.leaveTree();
-      }
-      s.applyProduct(p);
-      const key = productKey(p);
-      if (s.deployed !== key) {
-        const label = p.tree
-          ? `${p.name}-tree-${p.treeSha.slice(0, 8)}`
-          : p.version
-            ? `${p.name}-${p.resolved}`
-            : p.product
-              ? `${p.name}-${p.product.ref.slice(0, 8)}`
-              : 'head';
-        const rc = await s.deployAndSmoke(key, label, p.resolved ?? null);
-        if (rc === 3 || s.broken) break;
-        if (!s.c0) {
-          if (!s.cur) {
-            s.notes.push('после деплоя смоук не нашёл активное ядро: сессия остановлена');
-            s.broken = true;
-            break;
-          }
-          s.c0 = s.cur;
-          s.say(`исходное ядро стенда: ${s.c0}`);
-        }
-        // красный смоук — несовпадение: проход не начинается
-        if (s.checkStop()) {
-          stopAt(i, coreOrder(passCores(spec, p), s.cur));
-          break;
-        }
-      }
-      // ядра как в гейте: первое ядро прохода — все тесты, остальные — только с меткой ядра
-      const order = coreOrder(passCores(spec, p), s.cur);
-      for (let j = 0; j < order.length; j++) {
-        const core = order[j];
-        if (s.aborted || s.network || s.broken) break;
-        // метки ядра и имена тестов — из дерева, которое идёт на стенд
-        const comp = composition(p, Boolean(p.cores) || j === 0, p.tree ? s.treeWt : root, core, s.h);
-        if (comp.empty) {
-          s.say(`проход ${p.name} на ${core}: тестов с меткой ядра нет — ядро не важно, пропуск`);
-          continue;
-        }
-        if (s.cur !== core) {
-          const rc = await s.switchTo(core, p.name);
-          if (rc !== 0) {
-            // смена версии на переключении ядра: это ядро и дальше — не выполнены
-            if (s.stopped) stopAt(i, order.slice(j));
-            break;
-          }
-        }
-        const rc = await s.runPass(p, core, comp);
-        if (s.checkStop()) {
-          stopAt(i, order.slice(j + 1));
-          break;
-        }
-        if (rc === 3) break;
-      }
+  for (let i = 0; i < spec.passes.length; i++) {
+    const p = spec.passes[i];
+    if (s.aborted || s.network || s.broken || s.stopped) break;
+    if (p.suite) {
+      s.leaveTree();
+      s.restoreProduct();
+      await s.runSuite(p);
+      if (s.checkStop()) stopAt(i);
+      continue;
     }
-    // несовпадение в последнем этапе без остановки посреди вывода — не остановка: невыполненного
-    // нет; смена версии стенда — остановка всегда (причина нужна в summary.md)
-    if (s.stopped && s.stopped.reason !== 'version' && !s.stopped.live && !s.stopped.todo.length) {
-      s.stopped = null;
-    }
-  } catch (e) {
-    s.notes.push(`сессия упала: ${e.message}`);
-    s.broken = true;
+    if (!(await executeProductPass(s, spec, p, root, i, stopAt))) break;
   }
+  if (s.stopped && s.stopped.reason !== 'version' && !s.stopped.live && !s.stopped.todo.length) {
+    s.stopped = null;
+  }
+}
 
-  try {
-    await s.cleanup();
-  } catch (e) {
-    s.notes.push(`возврат стенда упал: ${e.message}`);
-  }
-  // оценки следующих сессий опираются на эти отчёты
-  s.appendHistory();
-  const end = s.network ? null : s.standEnd();
+function formatSessionFinalResult(s, end) {
   const mismatches = s.verdicts.filter((v) => !v.ok).length;
-  let code = 0;
-  let result;
-  if (s.aborted) {
-    code = 130;
-    result = 'прервана';
-  } else if (s.network) {
-    code = 3;
-    result = 'сбой связи ПК↔стенд — не красный прогон, нужен todo с разбором (AGENTS.md)';
-  } else if (s.broken || s.stopped || mismatches || !end?.ok) {
-    code = 1;
+  if (s.aborted) return { code: 130, result: 'прервана' };
+  if (s.network) {
+    return {
+      code: 3,
+      result: 'сбой связи ПК↔стенд — не красный прогон, нужен todo с разбором (AGENTS.md)'
+    };
+  }
+  if (s.broken || s.stopped || mismatches || !end?.ok) {
     const why = [];
     if (s.stopped?.reason === 'version') {
       why.push(
@@ -3981,20 +3945,75 @@ async function main() {
     if (s.broken) why.push('этап сломался');
     if (mismatches) why.push(`расхождений с ожиданиями: ${mismatches}`);
     if (!end?.ok) why.push('стенд не вернулся в исходное состояние');
-    result = `красный (${why.join('; ')})`;
-  } else {
-    result = `зелёный (ожиданий: ${s.verdicts.length})`;
+    return { code: 1, result: `красный (${why.join('; ')})` };
   }
-  s.report(result, end);
+  return { code: 0, result: `зелёный (ожиданий: ${s.verdicts.length})` };
+}
+
+function reportSessionHilKaizen(dir) {
   try {
-    execFileSync(process.execPath, [path.join(SCRIPT_DIR, 'hil-kaizen.mjs'), 'report', s.dir, '--write'], {
+    execFileSync(process.execPath, [path.join(SCRIPT_DIR, 'hil-kaizen.mjs'), 'report', dir, '--write'], {
       stdio: 'ignore',
       timeout: 15000
     });
   } catch {
     // ошибка телеметрии не влияет на исход сессии
   }
+}
 
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const specFile = path.resolve(args.spec);
+  const root = git('rev-parse', '--show-toplevel');
+  process.chdir(root);
+  const spec = loadSpec(specFile, root);
+  if (args.mode === 'dry-run') {
+    handleSessionDryRun(spec, specFile, root, args);
+    return;
+  }
+  if (args.mode === 'target') {
+    process.stdout.write(spec.target + '\n');
+    return;
+  }
+  if (process.env.RT_LOCK_HELD !== '1' || !process.env.RT_REPORT) {
+    die('сессия запускается через make router-test SUITE=session SPEC=<спека>');
+  }
+  if (git('status', '--porcelain', '--untracked-files=no') !== '') {
+    die('рабочее дерево не чистое: проходы меняют файлы продукта');
+  }
+  const { plan0, planErr } = verifySessionHeavyLimit(spec, specFile, root);
+  const s = new Session(spec, specFile, root);
+  s.say(`отчёт ${path.relative(root, s.dir)}`);
+  writeSessionPlanProgress(s, spec, plan0, planErr);
+
+  let interrupts = 0;
+  const onSignal = () => {
+    if (++interrupts > 1) {
+      s.signalChild('SIGTERM');
+      process.exit(130);
+    }
+    s.say('прерывание — возвращаю стенд (повторный сигнал — выход без возврата)');
+    s.aborted = true;
+    s.signalChild('SIGTERM');
+  };
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, onSignal);
+
+  try {
+    await executeAllSessionPasses(s, spec, root);
+  } catch (e) {
+    s.notes.push(`сессия упала: ${e.message}`);
+    s.broken = true;
+  }
+  try {
+    await s.cleanup();
+  } catch (e) {
+    s.notes.push(`возврат стенда упал: ${e.message}`);
+  }
+  s.appendHistory();
+  const end = s.network ? null : s.standEnd();
+  const { code, result } = formatSessionFinalResult(s, end);
+  s.report(result, end);
+  reportSessionHilKaizen(s.dir);
   process.exit(code);
 }
 

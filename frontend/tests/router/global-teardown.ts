@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { request, type FullConfig } from '@playwright/test';
+import { request } from '@playwright/test';
 import { T } from './lib/env';
 
 // Выход из сессии панели, открытой global-setup: без него сессии копятся до лимита панели (20)
@@ -7,7 +7,7 @@ import { T } from './lib/env';
 // Выход идёт тем же storageState, что у тестов: cookie сессии и токен CSRF из localStorage.
 // Сбой выхода прогон не роняет и ничего, кроме фиксированной строки, не печатает: в тексте
 // исключения может оказаться адрес панели.
-export default async function globalTeardown(_config: FullConfig) {
+export default async function globalTeardown() {
   const url = process.env.XCP_URL;
   const statePath = process.env.XCP_PW_STATE;
   // запуск `--list` и этап без входа: сессии нет, выходить не из чего

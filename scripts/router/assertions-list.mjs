@@ -241,7 +241,7 @@ function goCalls(masked) {
 }
 
 /** Утверждения в одном теле: [{kind, offset, text}] (offset — от начала исходника). */
-function goAssertions(decl, fileText) {
+function goAssertions(decl) {
   const rows = [];
   for (const c of goCalls(decl.masked)) {
     let kind = null;
@@ -308,7 +308,7 @@ function goSide(src, test) {
       });
     }
   };
-  push(own, goAssertions(own.decl, own.text), null);
+  push(own, goAssertions(own.decl), null);
   const seen = new Set();
   const imports = goImports(own.text);
   for (const c of goCalls(own.decl.masked)) {
@@ -318,7 +318,7 @@ function goSide(src, test) {
       const key = p.file + ':' + p.decl.start;
       if (seen.has(key)) continue;
       seen.add(key);
-      push(p, goAssertions(p.decl, p.text), p.decl.name);
+      push(p, goAssertions(p.decl), p.decl.name);
     }
   }
   return { found: true, file, rows };

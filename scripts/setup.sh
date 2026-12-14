@@ -308,9 +308,19 @@ get_asset_digest() {
   ver="$1"
   name="$2"
   json=$(curl -fsL --connect-timeout 10 --max-time 20 "https://api.github.com/repos/${REPO}/releases/tags/${ver}" 2>/dev/null) || return 1
-  echo "$json" | tr ',{}' '\n\n\n' | awk -v n="\"$name\"" '
-    /"name"[[:space:]]*:/ { v=$0; sub(/^[^:]*:[[:space:]]*/, "", v); hit=(v==n); next }
-    hit && /"digest"[[:space:]]*:/ { v=$0; sub(/^[^:]*:[[:space:]]*"sha256:/, "", v); sub(/".*/, "", v); print v; exit }'
+  printf '%s\n' "$json" | awk -v n="\"$name\"" '
+    {
+      m = split($0, parts, /[,{}]/)
+      for (i = 1; i <= m; i++) {
+        line = parts[i]
+        if (line ~ /"name"[[:space:]]*:/) {
+          v = line; sub(/^[^:]*:[[:space:]]*/, "", v); hit = (v == n); continue
+        }
+        if (hit && line ~ /"digest"[[:space:]]*:/) {
+          v = line; sub(/^[^:]*:[[:space:]]*"sha256:/, "", v); sub(/".*/, "", v); print v; exit
+        }
+      }
+    }'
 }
 
 # Есть ли рабочий управляющий терминал. [ -r /dev/tty ] истинно и без

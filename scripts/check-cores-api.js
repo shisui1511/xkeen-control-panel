@@ -40,6 +40,10 @@
  */
 const fs = require("fs");
 const path = require("path");
+const {
+  parseGoStructs,
+  verifyContractAgainstStructs,
+} = require("./lib/go-contract");
 
 const argv = process.argv.slice(2);
 const rootIdx = argv.indexOf("--root");
@@ -114,105 +118,15 @@ function checkContract() {
   const contract = parseJSON(CONTRACT);
   if (contract === null) return;
 
-  // Go-структуры: имя → { fields: [{ name, type, tag, omit }], embedded: [имя] }.
-  const structs = new Map();
-  for (const file of GO_FILES) {
-    if (!exists(file)) continue;
-    const src = read(file);
-    for (const m of src.matchAll(/^type (\w+) struct \{\n([\s\S]*?)\n\}/gm)) {
-      const fields = [];
-      const embedded = [];
-      for (const line of m[2].split("\n")) {
-        const f = line.match(
-          /^\s*(\w+)\s+(\S+)\s+`[^`]*json:"([^",]+)(,[^"]*)?"[^`]*`/,
-        );
-        if (f) {
-          if (f[3] !== "-")
-            fields.push({
-              name: f[1],
-              type: f[2],
-              tag: f[3],
-              omit: (f[4] || "").includes("omitempty"),
-            });
-          continue;
-        }
-        const e = line.match(/^\s*\*?(\w+)\s*(\/\/.*)?$/);
-        if (e) embedded.push(e[1]);
-      }
-      structs.set(m[1], { fields, embedded });
-    }
-  }
-
-  // allFields разворачивает встроенные структуры (поля встроенного идут первыми).
-  function allFields(name, seen = new Set()) {
-    const s = structs.get(name);
-    if (!s || seen.has(name)) return null;
-    seen.add(name);
-    const out = [];
-    for (const e of s.embedded) {
-      const inner = allFields(e, seen);
-      if (inner) out.push(...inner);
-    }
-    out.push(...s.fields);
-    return out;
-  }
-
-  // Тип поля → «Тип», «Тип[]», «Тип{}» (карта по ключам) или null для скаляров.
-  function childType(goType, known) {
-    let t = goType;
-    let suffix = "";
-    if (t.startsWith("[]")) {
-      suffix = "[]";
-      t = t.slice(2);
-    } else if (/^map\[string\]/.test(t)) {
-      suffix = "{}";
-      t = t.replace(/^map\[string\]/, "");
-    }
-    t = t.replace(/^\*/, "").replace(/^\w+\./, "");
-    return known.has(t) ? t + suffix : null;
-  }
-
-  const known = new Set(Object.keys(contract));
-  for (const [name, spec] of Object.entries(contract)) {
-    const fields = allFields(name);
-    if (!fields) {
-      errors.push(
-        `${CONTRACT}: тип ${name} не найден в Go (${GO_FILES.join(", ")})`,
-      );
-      continue;
-    }
-    const required = fields.filter((f) => !f.omit).map((f) => f.tag);
-    const optional = fields.filter((f) => f.omit).map((f) => f.tag);
-    if (!same(required, spec.required || [])) {
-      errors.push(
-        `${CONTRACT}: ${name}.required = [${spec.required}], в Go [${required}]`,
-      );
-    }
-    if (!same(optional, spec.optional || [])) {
-      errors.push(
-        `${CONTRACT}: ${name}.optional = [${spec.optional}], в Go [${optional}]`,
-      );
-    }
-    const children = {};
-    for (const f of fields) {
-      const c = childType(f.type, known);
-      if (c) children[f.tag] = c;
-    }
-    const declared = spec.children || {};
-    if (!same(Object.keys(children), Object.keys(declared))) {
-      errors.push(
-        `${CONTRACT}: ${name}.children — ключи [${Object.keys(declared)}], в Go [${Object.keys(children)}]`,
-      );
-    } else {
-      for (const [k, v] of Object.entries(children)) {
-        if (declared[k] !== v)
-          errors.push(
-            `${CONTRACT}: ${name}.children.${k} = ${declared[k]}, в Go ${v}`,
-          );
-      }
-    }
-  }
-  stats.contract = `типов контракта ${known.size}`;
+  const structs = parseGoStructs(GO_FILES, { read, exists });
+  const count = verifyContractAgainstStructs({
+    contractPath: CONTRACT,
+    contract,
+    goFiles: GO_FILES,
+    structs,
+    errors,
+  });
+  stats.contract = `типов контракта ${count}`;
 }
 
 // --- 5. Наличие форм ---------------------------------------------------------

@@ -372,7 +372,7 @@ const firstLine = (e) => String(e?.message ?? e).split('\n', 1)[0];
  * данных, без исполнения (T-148.1.1-25).
  */
 function parseJsonc(text) {
-  const src = text.replace(/^﻿/, '');
+  const src = text.replace(/^\uFEFF/, '');
   // строка JSON с позиции i: индекс после закрывающей кавычки
   const strEnd = (s, i) => {
     let j = i + 1;
@@ -451,6 +451,70 @@ function frontendPath(dir, p) {
  * файл относительно конфигурации (без расширения — с .json); иное — пакет, внешняя вершина: его
  * изменения приходят через правила зависимостей. issues — неразрешимые связи: { file, why }.
  */
+function parseTsConfigNode(f, read) {
+  const text = read(f);
+  const n = { exists: text !== null, ext: [], error: null };
+  if (text === null) return n;
+  let cfg;
+  try {
+    cfg = parseJsonc(text);
+  } catch (e) {
+    n.error = `не разбирается: ${firstLine(e)}`;
+    return n;
+  }
+  const raw = cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg.extends : undefined;
+  const list = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
+  for (const v of list) {
+    if (typeof v !== 'string') {
+      n.error = 'не разбирается: extends — не строка и не массив строк';
+      break;
+    }
+    if (!v.startsWith('.') && !v.startsWith('/') && !/^[A-Za-z]:/.test(v)) continue; // пакет
+    let p = frontendPath(path.posix.dirname(f), v);
+    if (p === null) {
+      n.error = `extends вне frontend/: ${v}`;
+      break;
+    }
+    if (!p.endsWith('.json')) p += '.json';
+    n.ext.push(p);
+  }
+  return n;
+}
+
+function collectPlaywrightTsRoots(files, has, read, addRoot) {
+  for (const f of files.filter((x) => PW_CONFIG.test(x)).sort()) {
+    const text = stripComments(read(f) ?? '');
+    const m = /\btsconfig\s*:\s*(['"`])([^'"`]+)\1/.exec(text);
+    if (m) {
+      addRoot('tests', frontendPath('frontend', m[2]), f);
+      continue;
+    }
+    // Без поля tsconfig Playwright берёт ближайший к файлам тестов tsconfig.json
+    const td = /\btestDir\s*:\s*(['"`])([^'"`]+)\1/.exec(text);
+    let dir = frontendPath('frontend', td ? td[2] : '.') ?? 'frontend';
+    while (dir.startsWith('frontend/') && !has.has(`${dir}/tsconfig.json`)) dir = path.posix.dirname(dir);
+    if (has.has(`${dir}/tsconfig.json`)) addRoot('tests', `${dir}/tsconfig.json`, `${f} (без поля tsconfig)`);
+  }
+}
+
+function collectPackageTsRoots(has, read, addRoot, issue) {
+  const pkgText = has.has('frontend/package.json') ? read('frontend/package.json') : null;
+  if (pkgText === null) return;
+  let scripts = {};
+  try {
+    scripts = JSON.parse(pkgText).scripts || {};
+  } catch (e) {
+    issue('frontend/package.json', `не разбирается: ${firstLine(e)}`);
+  }
+  for (const name of BUILD_SCRIPTS) {
+    const cmd = scripts[name];
+    if (typeof cmd !== 'string') continue;
+    for (const m of cmd.matchAll(/--tsconfig(?:=|\s+)(['"]?)([^\s'"]+)\1/g)) {
+      addRoot('build', frontendPath('frontend', m[2]), `frontend/package.json (скрипт ${name})`);
+    }
+  }
+}
+
 function tsConfigGraph(ref) {
   const read = (f) => {
     if (ref) return gitShow(ref, f);
@@ -465,35 +529,8 @@ function tsConfigGraph(ref) {
     if (!issues.some((x) => x.file === file && x.why === why)) issues.push({ file, why });
   };
   const node = (f) => {
-    if (nodes.has(f)) return nodes.get(f);
-    const text = read(f);
-    const n = { exists: text !== null, ext: [], error: null };
-    nodes.set(f, n);
-    if (text === null) return n;
-    let cfg;
-    try {
-      cfg = parseJsonc(text);
-    } catch (e) {
-      n.error = `не разбирается: ${firstLine(e)}`;
-      return n;
-    }
-    const raw = cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg.extends : undefined;
-    const list = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
-    for (const v of list) {
-      if (typeof v !== 'string') {
-        n.error = 'не разбирается: extends — не строка и не массив строк';
-        break;
-      }
-      if (!v.startsWith('.') && !v.startsWith('/') && !/^[A-Za-z]:/.test(v)) continue; // пакет
-      let p = frontendPath(path.posix.dirname(f), v);
-      if (p === null) {
-        n.error = `extends вне frontend/: ${v}`;
-        break;
-      }
-      if (!p.endsWith('.json')) p += '.json';
-      n.ext.push(p);
-    }
-    return n;
+    if (!nodes.has(f)) nodes.set(f, parseTsConfigNode(f, read));
+    return nodes.get(f);
   };
   // Обход цепочки от start: все вершины; неразрешимое — в issues
   const chain = (start) => {
@@ -531,37 +568,9 @@ function tsConfigGraph(ref) {
     }
     roots.push({ kind, file, source, reach: chain(file) });
   };
-  for (const f of files.filter((x) => PW_CONFIG.test(x)).sort()) {
-    const text = stripComments(read(f) ?? '');
-    const m = /\btsconfig\s*:\s*(['"`])([^'"`]+)\1/.exec(text);
-    if (m) {
-      const p = frontendPath('frontend', m[2]);
-      addRoot('tests', p, f);
-      continue;
-    }
-    // Без поля tsconfig Playwright берёт ближайший к файлам тестов tsconfig.json
-    const td = /\btestDir\s*:\s*(['"`])([^'"`]+)\1/.exec(text);
-    let dir = frontendPath('frontend', td ? td[2] : '.') ?? 'frontend';
-    while (dir.startsWith('frontend/') && !has.has(`${dir}/tsconfig.json`)) dir = path.posix.dirname(dir);
-    if (has.has(`${dir}/tsconfig.json`)) addRoot('tests', `${dir}/tsconfig.json`, `${f} (без поля tsconfig)`);
-  }
+  collectPlaywrightTsRoots(files, has, read, addRoot);
   if (has.has(BUILD_TS_ROOT)) addRoot('build', BUILD_TS_ROOT, 'frontend/src');
-  const pkgText = has.has('frontend/package.json') ? read('frontend/package.json') : null;
-  if (pkgText !== null) {
-    let scripts = {};
-    try {
-      scripts = JSON.parse(pkgText).scripts || {};
-    } catch (e) {
-      issue('frontend/package.json', `не разбирается: ${firstLine(e)}`);
-    }
-    for (const name of BUILD_SCRIPTS) {
-      const cmd = scripts[name];
-      if (typeof cmd !== 'string') continue;
-      for (const m of cmd.matchAll(/--tsconfig(?:=|\s+)(['"]?)([^\s'"]+)\1/g)) {
-        addRoot('build', frontendPath('frontend', m[2]), `frontend/package.json (скрипт ${name})`);
-      }
-    }
-  }
+  collectPackageTsRoots(has, read, addRoot, issue);
   // Все конфигурации ревизии: неразрешимое в цепочке любой из них тоже видно (D-28)
   for (const f of files.filter((x) => TS_CONFIG.test(x))) chain(f);
   return { roots, nodes, issues };
@@ -1084,19 +1093,7 @@ function goDeclIndex(text) {
   return goDeclCache.get(text);
 }
 
-function goDeclIndexOf(text) {
-  const out ={ ok: true, why: null, build: null, pkg: null, blankDot: [], imports: [], decls: [] };
-  const fail = (why) => {
-    if (out.ok) {
-      out.ok = false;
-      out.why = why;
-    }
-  };
-  const { code, masked } = lex(text);
-  // Раскладка gofmt: на нулевой глубине скобок строка начинается с колонки 0 — иначе деление на
-  // объявления по колонке 0 (declarations) ненадёжно. Сырые строки в бэктиках не считаются;
-  // продолжение выражения (предыдущая строка кончается бинарным оператором, запятой или точкой:
-  // по правилу точки с запятой Go оператор там не кончается) gofmt сдвигает — это допустимо.
+function checkGofmtTopLevelLayout(masked, out, fail) {
   let depth = 0;
   let raw = false;
   let cont = false;
@@ -1114,6 +1111,59 @@ function goDeclIndexOf(text) {
     }
     if (depth < 0) fail(`скобки не сходятся (строка ${li + 1})`);
   }
+}
+
+function extractGroupedDeclNames(masked) {
+  const names = [];
+  let dd = 0;
+  for (const line of masked.split('\n')) {
+    if (dd === 1) {
+      const m = GO_IDENT_LIST.exec(line);
+      if (m) names.push(...m[1].split(',').map((s) => s.trim()));
+    }
+    for (const c of line) {
+      if (c === '{' || c === '(' || c === '[') dd++;
+      else if (c === '}' || c === ')' || c === ']') dd--;
+    }
+  }
+  return names;
+}
+
+function extractDeclNames(d, kind, kw, head, fail) {
+  if (kind === 'func') {
+    if (d.kind !== 'func' || !d.name) {
+      fail(`не разобрано объявление func: ${head.slice(0, 60)}`);
+      return [];
+    }
+    return [d.name];
+  }
+  if (kw && kw[2].startsWith('(')) return extractGroupedDeclNames(d.masked);
+  if (!kw) return [];
+  const m = GO_IDENT_LIST.exec(kw[2]);
+  if (m) return m[1].split(',').map((s) => s.trim());
+  fail(`не разобраны имена объявления ${kind}: ${head.slice(0, 60)}`);
+  return [];
+}
+
+function extractVarCalls(masked) {
+  const calls = [];
+  for (const m of masked.matchAll(/(?<![\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)[ \t]*\(/g)) {
+    if (m[1] !== 'func' && m[1] !== 'var') calls.push(m[1]);
+  }
+  if (/[)\]}][ \t]*\(/.test(masked)) calls.push('(…)(…)');
+  return calls;
+}
+
+function goDeclIndexOf(text) {
+  const out = { ok: true, why: null, build: null, pkg: null, blankDot: [], imports: [], decls: [] };
+  const fail = (why) => {
+    if (out.ok) {
+      out.ok = false;
+      out.why = why;
+    }
+  };
+  const { code, masked } = lex(text);
+  checkGofmtTopLevelLayout(masked, out, fail);
   const decls = declarations(text);
   const firstStart = code.length - decls.reduce((s, d) => s + d.code.length, 0);
   const preText = text.slice(0, firstStart);
@@ -1131,38 +1181,8 @@ function goDeclIndexOf(text) {
     const head = d.masked.split('\n', 1)[0];
     const kw = /^(func|var|const|type)\b[ \t]*(.*)$/.exec(head);
     const kind = kw ? kw[1] : 'other';
-    let names = [];
-    if (kind === 'func') {
-      if (d.kind !== 'func' || !d.name) fail(`не разобрано объявление func: ${head.slice(0, 60)}`);
-      else names = [d.name];
-    } else if (kw && kw[2].startsWith('(')) {
-      // блок var ( … ), const ( … ), type ( … ): имена — в начале строк на глубине 1
-      let dd = 0;
-      for (const line of d.masked.split('\n')) {
-        if (dd === 1) {
-          const m = GO_IDENT_LIST.exec(line);
-          if (m) names.push(...m[1].split(',').map((s) => s.trim()));
-        }
-        for (const c of line) {
-          if (c === '{' || c === '(' || c === '[') dd++;
-          else if (c === '}' || c === ')' || c === ']') dd--;
-        }
-      }
-    } else if (kw) {
-      const m = GO_IDENT_LIST.exec(kw[2]);
-      if (m) names = m[1].split(',').map((s) => s.trim());
-      else fail(`не разобраны имена объявления ${kind}: ${head.slice(0, 60)}`);
-    }
-    const calls = [];
-    if (kind === 'var') {
-      for (const m of d.masked.matchAll(/(?<![\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)[ \t]*\(/g)) {
-        if (m[1] !== 'func' && m[1] !== 'var') calls.push(m[1]);
-      }
-      // немедленный вызов литерала функции или выражения: }() , )( , ](
-      if (/[)\]}][ \t]*\(/.test(d.masked)) calls.push('(…)(…)');
-    }
-    // тип получателя метода: правка метода — правка его типа (метод вызывает не код тестов, а
-    // стандартная библиотека или другой пакет через интерфейс: Write, RoundTrip, Read, ServeHTTP)
+    const names = extractDeclNames(d, kind, kw, head, fail);
+    const calls = kind === 'var' ? extractVarCalls(d.masked) : [];
     const rm = kind === 'func' && d.receiver ? /^func[ \t]*\([ \t]*(?:[A-Za-z_]\w*[ \t]+)?\*?[ \t]*([A-Za-z_]\w*)/.exec(head) : null;
     out.decls.push({
       kind,
@@ -1180,17 +1200,71 @@ function goDeclIndexOf(text) {
   return out;
 }
 
+function compareGoHeaderAndImports(b, h, setWide) {
+  if (b && h) {
+    if (b.build !== h.build) setWide('изменена строка //go:build');
+    if (b.pkg !== h.pkg) setWide('изменена строка package');
+    if (b.blankDot.join('\n') !== h.blankDot.join('\n')) setWide('изменён пустой или точечный импорт');
+    const impBy = (ix) => {
+      const m = new Map();
+      for (const i of ix.imports) m.set(i.name || i.path.replace(/\/v\d+$/, '').split('/').pop(), i.path);
+      return m;
+    };
+    const bi = impBy(b);
+    for (const [id, p] of impBy(h)) if (bi.has(id) && bi.get(id) !== p) setWide(`изменён путь импорта ${id}`);
+    return;
+  }
+  const side = b || h;
+  if (side && side.blankDot.length > 0) setWide(`пустой или точечный импорт (${side.blankDot.join(', ')})`);
+}
+
+function multiDeclCodes(ix) {
+  const m = new Map();
+  for (const d of ix ? ix.decls : []) {
+    for (const n of d.names) {
+      if (!m.has(n)) m.set(n, []);
+      m.get(n).push(d.code);
+    }
+  }
+  for (const v of m.values()) v.sort();
+  return m;
+}
+
+function propagateReceiverTypeChanges(b, h, all, changed) {
+  const basePairs = new Set((b ? b.decls : []).filter((d) => d.receiverType).flatMap((d) => d.names.map((n) => `${d.receiverType}.${n}`)));
+  const headSet = new Set(h ? h.decls : []);
+  const added = [];
+  for (const d of all) {
+    if (!d.receiverType || !d.names.some((n) => changed.has(n))) continue;
+    const isNewNonStd =
+      headSet.has(d) &&
+      d.names.every((n) => !basePairs.has(`${d.receiverType}.${n}`)) &&
+      !d.names.some((n) => STD_IFACE_METHODS.has(n));
+    if (isNewNonStd) {
+      for (const n of d.names) added.push({ type: d.receiverType, label: `${d.receiverType}.${n}` });
+      continue;
+    }
+    changed.add(d.receiverType);
+  }
+  return [...new Set(added.filter((a) => !changed.has(a.type)).map((a) => a.label))];
+}
+
+function checkWideChangedDecls(all, changed, setWide) {
+  for (const n of changed) {
+    for (const d of all) {
+      if (!d.names.includes(n)) continue;
+      if (d.kind === 'func' && !d.receiver && (n === 'init' || n === 'TestMain')) setWide(`изменена func ${n}`);
+      if (d.kind !== 'var') continue;
+      if (n === '_') setWide('изменена переменная _');
+      const impure = d.calls.find((c) => !PURE_INIT_CALLS.some((re) => re.test(c)));
+      if (impure) setWide(`переменная ${n}: вызов ${impure} вне PURE_INIT_CALLS`);
+    }
+  }
+}
+
 /**
  * Сравнение базы и head одного Go-файла по объявлениям: { changed: Set имён, wide: причина | null,
- * addedMethods: [`<Тип>.<имя>`] }. null на стороне — файла нет (добавлен: пустая база; удалён:
- * пустой head): все объявления существующей стороны изменены, строки build и package не
- * сравниваются. По имени сравнивается мультимножество нормализованных кодов всех одноимённых
- * объявлений файла, а не «имя → один код»: declarations() отдаёт получатель только как признак, и
- * правка второго одноимённого метода иначе потерялась бы. Порядок changed — объявления head, затем
- * удалённые. Правка или удаление существующего метода добавляет к changed тип получателя (WR-09);
- * добавленный метод (в базе файла нет метода того же типа с тем же именем) — только своё имя, кроме
- * имён из STD_IFACE_METHODS (D-33). addedMethods — такие добавленные методы в порядке объявлений
- * head, чей тип в changed так и не попал (для строки причины).
+ * addedMethods: [`<Тип>.<имя>`] }.
  */
 function goDeclDiff(baseText, headText) {
   const b = baseText == null ? null : goDeclIndex(baseText);
@@ -1203,84 +1277,18 @@ function goDeclDiff(baseText, headText) {
   if (b && !b.ok) setWide(`база: ${b.why}`);
   if (h && !h.ok) setWide(`head: ${h.why}`);
   if (wide) return { changed, wide, addedMethods: [] };
-  if (b && h) {
-    if (b.build !== h.build) setWide('изменена строка //go:build');
-    if (b.pkg !== h.pkg) setWide('изменена строка package');
-    if (b.blankDot.join('\n') !== h.blankDot.join('\n')) setWide('изменён пустой или точечный импорт');
-    // тот же идентификатор пакета указывает на другой путь (x/v1 → x/v2, подмена пакета): код
-    // объявлений не меняется, а поведение — да
-    const impBy = (ix) => {
-      const m = new Map();
-      for (const i of ix.imports) m.set(i.name || i.path.replace(/\/v\d+$/, '').split('/').pop(), i.path);
-      return m;
-    };
-    const bi = impBy(b);
-    for (const [id, p] of impBy(h)) if (bi.has(id) && bi.get(id) !== p) setWide(`изменён путь импорта ${id}`);
-  } else {
-    const side = b || h;
-    if (side && side.blankDot.length > 0) setWide(`пустой или точечный импорт (${side.blankDot.join(', ')})`);
-  }
-  const multi = (ix) => {
-    const m = new Map();
-    for (const d of ix ? ix.decls : []) {
-      for (const n of d.names) {
-        if (!m.has(n)) m.set(n, []);
-        m.get(n).push(d.code);
-      }
-    }
-    for (const v of m.values()) v.sort();
-    return m;
-  };
-  const bm = multi(b);
-  const hm = multi(h);
+  compareGoHeaderAndImports(b, h, setWide);
+  const bm = multiDeclCodes(b);
+  const hm = multiDeclCodes(h);
   for (const [n, codes] of hm) if (JSON.stringify(codes) !== JSON.stringify(bm.get(n) || [])) changed.add(n);
   for (const n of bm.keys()) if (!hm.has(n)) changed.add(n);
-  // импорты изменились, а объявления нет (gopkg.in/yaml.v2 → v3, пакет на одноимённый с другим
-  // последним сегментом пути): ключ по последнему сегменту этого не различает, сравниваются пары
-  // «имя, путь» целиком
   if (b && h && changed.size === 0) {
-    const impSet = (ix) =>
-      ix.imports
-        .map((i) => `${i.name || ''} ${i.path}`)
-        .sort()
-        .join('\n');
+    const impSet = (ix) => ix.imports.map((i) => `${i.name || ''} ${i.path}`).sort().join('\n');
     if (impSet(b) !== impSet(h)) setWide('изменены импорты при неизменных объявлениях');
   }
   const all = [...(h ? h.decls : []), ...(b ? b.decls : [])];
-  // Изменённый или удалённый существующий метод изменяет тип получателя (WR-09): его неявные вызовы
-  // (через интерфейс) по имени метода не находятся, а тип встречается в потребителях (литерал, поле,
-  // конструктор). Добавленный метод — объявление head без метода того же типа с тем же именем в базе
-  // файла (у добавленного файла база пустая) — тип не помечает (D-33): прежде его никто не вызывал
-  // ни явно, ни через интерфейс, потребители ищутся по имени метода. Исключение — имя из
-  // STD_IFACE_METHODS: такой метод вызывает библиотека через интерфейс, и тип помечается, как
-  // раньше. Сравнения кодов по паре «тип, имя» нет: неизменённый T1.Foo при добавленном T2.Foo
-  // помечает T1; метод с неразобранным типом получателя (receiverType null) тип не помечает.
-  const basePairs = new Set((b ? b.decls : []).filter((d) => d.receiverType).flatMap((d) => d.names.map((n) => `${d.receiverType}.${n}`)));
-  const headSet = new Set(h ? h.decls : []);
-  const added = [];
-  for (const d of all) {
-    if (!d.receiverType || !d.names.some((n) => changed.has(n))) continue;
-    if (headSet.has(d) && d.names.every((n) => !basePairs.has(`${d.receiverType}.${n}`))) {
-      if (!d.names.some((n) => STD_IFACE_METHODS.has(n))) {
-        for (const n of d.names) added.push({ type: d.receiverType, label: `${d.receiverType}.${n}` });
-        continue;
-      }
-    }
-    changed.add(d.receiverType);
-  }
-  // тип мог попасть в changed иначе (изменённый существующий метод того же типа, правка самого
-  // типа): строка причины не утверждает, что он не помечен
-  const addedMethods = [...new Set(added.filter((a) => !changed.has(a.type)).map((a) => a.label))];
-  for (const n of changed) {
-    for (const d of all) {
-      if (!d.names.includes(n)) continue;
-      if (d.kind === 'func' && !d.receiver && (n === 'init' || n === 'TestMain')) setWide(`изменена func ${n}`);
-      if (d.kind !== 'var') continue;
-      if (n === '_') setWide('изменена переменная _');
-      const impure = d.calls.find((c) => !PURE_INIT_CALLS.some((re) => re.test(c)));
-      if (impure) setWide(`переменная ${n}: вызов ${impure} вне PURE_INIT_CALLS`);
-    }
-  }
+  const addedMethods = propagateReceiverTypeChanges(b, h, all, changed);
+  checkWideChangedDecls(all, changed, setWide);
   return { changed, wide, addedMethods };
 }
 
@@ -1461,6 +1469,49 @@ function majorOf(spec) {
  * пакетов) мажором не считаются: changed — их список для объяснения. Нет базы или текста —
  * мажор (расширение).
  */
+function comparePackageJsonDeps(a, b, changed) {
+  const flat = (o) => ({
+    ...(o.optionalDependencies || {}),
+    ...(o.peerDependencies || {}),
+    ...(o.devDependencies || {}),
+    ...(o.dependencies || {})
+  });
+  const da = flat(a);
+  const db = flat(b);
+  for (const name of [...new Set([...Object.keys(da), ...Object.keys(db)])].sort()) {
+    if (da[name] === db[name]) continue;
+    if (da[name] === undefined || db[name] === undefined) {
+      changed.push(`${name} ${da[name] === undefined ? 'добавлен' : 'удалён'}`);
+      continue;
+    }
+    if (majorOf(da[name]) !== majorOf(db[name])) return `${name}: ${da[name]} → ${db[name]}`;
+    changed.push(`${name} ${da[name]} → ${db[name]}`);
+  }
+  return null;
+}
+
+function compareWatchedLockDeps(baseLock, headLock, changed) {
+  if (baseLock === null || headLock === null) return 'package-lock.json не прочитан — считается мажором';
+  let la;
+  let lb;
+  try {
+    la = JSON.parse(baseLock).packages || {};
+    lb = JSON.parse(headLock).packages || {};
+  } catch {
+    return 'package-lock.json не разобран — считается мажором';
+  }
+  for (const name of WATCHED_NPM) {
+    const va = (la[`node_modules/${name}`] || {}).version;
+    const vb = (lb[`node_modules/${name}`] || {}).version;
+    if (va === vb) continue;
+    if (va === undefined || vb === undefined || majorOf(va) !== majorOf(vb)) {
+      return `${name} (lock): ${va ?? '-'} → ${vb ?? '-'}`;
+    }
+    changed.push(`${name} (lock) ${va} → ${vb}`);
+  }
+  return null;
+}
+
 function npmMajorReason(files) {
   const changed = [];
   const major = (why) => ({ major: why, changed });
@@ -1476,43 +1527,15 @@ function npmMajorReason(files) {
   } catch {
     return major('package.json не разобран — считается мажором');
   }
-  const flat = (o) => ({
-    ...(o.optionalDependencies || {}),
-    ...(o.peerDependencies || {}),
-    ...(o.devDependencies || {}),
-    ...(o.dependencies || {})
-  });
-  const da = flat(a);
-  const db = flat(b);
-  for (const name of [...new Set([...Object.keys(da), ...Object.keys(db)])].sort()) {
-    if (da[name] === db[name]) continue;
-    if (da[name] === undefined || db[name] === undefined) {
-      changed.push(`${name} ${da[name] === undefined ? 'добавлен' : 'удалён'}`);
-      continue;
-    }
-    if (majorOf(da[name]) !== majorOf(db[name])) return major(`${name}: ${da[name]} → ${db[name]}`);
-    changed.push(`${name} ${da[name]} → ${db[name]}`);
-  }
+  const pkgMajor = comparePackageJsonDeps(a, b, changed);
+  if (pkgMajor) return major(pkgMajor);
   if (files.has('frontend/package-lock.json')) {
-    const baseLock = gitShow(ctx.from, 'frontend/package-lock.json');
-    const headLock = headText('frontend/package-lock.json');
-    if (baseLock === null || headLock === null) return major('package-lock.json не прочитан — считается мажором');
-    try {
-      const la = JSON.parse(baseLock).packages || {};
-      const lb = JSON.parse(headLock).packages || {};
-      for (const name of WATCHED_NPM) {
-        const va = (la[`node_modules/${name}`] || {}).version;
-        const vb = (lb[`node_modules/${name}`] || {}).version;
-        if (va === vb) continue;
-        // пакет появился, пропал или сменил мажор в lock — широкий выбор
-        if (va === undefined || vb === undefined || majorOf(va) !== majorOf(vb)) {
-          return major(`${name} (lock): ${va ?? '-'} → ${vb ?? '-'}`);
-        }
-        changed.push(`${name} (lock) ${va} → ${vb}`);
-      }
-    } catch {
-      return major('package-lock.json не разобран — считается мажором');
-    }
+    const lockMajor = compareWatchedLockDeps(
+      gitShow(ctx.from, 'frontend/package-lock.json'),
+      headText('frontend/package-lock.json'),
+      changed
+    );
+    if (lockMajor) return major(lockMajor);
   }
   return { major: null, changed };
 }
@@ -1572,6 +1595,22 @@ function makefileOwners(text) {
   return owners;
 }
 
+function isStandMakefileLine(owner, text) {
+  if (owner === 'comment' || owner === 'blank') return false;
+  if (STAND_TARGET.test(owner)) return true;
+  return owner === 'top' && /\b(VERSION|BINARY_NAME)\b/.test(text);
+}
+
+function findStandLineInRange(start, len, owners, lines) {
+  for (let i = 0; i < len; i++) {
+    const idx = start - 1 + i;
+    if (isStandMakefileLine(owners[idx] ?? 'top', lines[idx] ?? '')) {
+      return `строка ${start + i} (цель ${owners[idx]})`;
+    }
+  }
+  return null;
+}
+
 /** Правка Makefile затрагивает цели стенда или VERSION: { stand, why }. Нет базы — стенд (расширение). */
 function makefileStand() {
   if (!ctx.from) return { stand: true, why: 'нет базы сравнения — считается правкой обвязки' };
@@ -1581,30 +1620,17 @@ function makefileStand() {
   } catch {
     return { stand: true, why: 'diff Makefile не получен — считается правкой обвязки' };
   }
-  const baseTxt = gitShow(ctx.from, 'Makefile');
-  const headTxt = headText('Makefile');
-  const baseLines = (baseTxt ?? '').split('\n');
-  const headLines = (headTxt ?? '').split('\n');
-  const baseOwn = makefileOwners(baseTxt ?? '');
-  const headOwn = makefileOwners(headTxt ?? '');
-  const standLine = (owner, text) => {
-    if (owner === 'comment' || owner === 'blank') return false;
-    if (STAND_TARGET.test(owner)) return true;
-    return owner === 'top' && /\b(VERSION|BINARY_NAME)\b/.test(text);
-  };
+  const baseTxt = gitShow(ctx.from, 'Makefile') ?? '';
+  const headTxt = headText('Makefile') ?? '';
+  const baseLines = baseTxt.split('\n');
+  const headLines = headTxt.split('\n');
+  const baseOwn = makefileOwners(baseTxt);
+  const headOwn = makefileOwners(headTxt);
   for (const m of diff.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)) {
-    const oldStart = Number(m[1]);
-    const oldLen = m[2] === undefined ? 1 : Number(m[2]);
-    const newStart = Number(m[3]);
-    const newLen = m[4] === undefined ? 1 : Number(m[4]);
-    for (let i = 0; i < oldLen; i++) {
-      const idx = oldStart - 1 + i;
-      if (standLine(baseOwn[idx] ?? 'top', baseLines[idx] ?? '')) return { stand: true, why: `строка ${oldStart + i} (цель ${baseOwn[idx]})` };
-    }
-    for (let i = 0; i < newLen; i++) {
-      const idx = newStart - 1 + i;
-      if (standLine(headOwn[idx] ?? 'top', headLines[idx] ?? '')) return { stand: true, why: `строка ${newStart + i} (цель ${headOwn[idx]})` };
-    }
+    const oldWhy = findStandLineInRange(Number(m[1]), m[2] === undefined ? 1 : Number(m[2]), baseOwn, baseLines);
+    if (oldWhy) return { stand: true, why: oldWhy };
+    const newWhy = findStandLineInRange(Number(m[3]), m[4] === undefined ? 1 : Number(m[4]), headOwn, headLines);
+    if (newWhy) return { stand: true, why: newWhy };
   }
   return { stand: false, why: '' };
 }
@@ -1742,8 +1768,7 @@ function keyUsages(text) {
  * напрямую. Ключ без потребителей выбор не расширяет: его ловит статика i18n, идёт базовый смоук.
  * Ошибка сравнения ключей — все спеки. Возвращает { reasons, all, routes, specs, shell }.
  */
-function localeSelect(graph, localeFiles, specsAll) {
-  const out = { reasons: [], all: false, routes: new Set(), specs: new Set(), shell: false };
+function collectChangedLocaleKeys(localeFiles, out) {
   const keys = new Map(); // ключ → { statuses: Set, files: Set }
   for (const rel of localeFiles) {
     const file = `frontend/${rel}`;
@@ -1762,9 +1787,11 @@ function localeSelect(graph, localeFiles, specsAll) {
       keys.get(c.key).files.add(path.posix.basename(rel));
     }
   }
-  if (keys.size === 0) return out;
-  // Индекс использований по ревизиям: файлы графа (без стилей), литералы и шаблоны
-  const index = graph.models.map((m) => {
+  return keys;
+}
+
+function buildLocaleUsageIndex(graph) {
+  return graph.models.map((m) => {
     const rows = [];
     for (const f of m.model.graph.keys()) {
       if (/\.css$/.test(f)) continue;
@@ -1773,6 +1800,60 @@ function localeSelect(graph, localeFiles, specsAll) {
     }
     return { side: m.side, model: m.model, rows };
   });
+}
+
+function collectLocaleKeyLocations(key, index, graph) {
+  const where = new Map();
+  for (const ix of index) {
+    for (const row of ix.rows) {
+      if (!row.literals.has(key) && !row.patterns.some((p) => p.re.test(key))) continue;
+      const rel = path.relative(path.join(ROOT, 'frontend'), row.file);
+      if (!where.has(rel)) where.set(rel, { sides: new Set(), routes: new Set(), shell: false });
+      const w = where.get(rel);
+      w.sides.add(ix.side);
+      if (graph.hubOf(row.file, [ix])) w.shell = true;
+      for (const r of ix.model.routesOf(row.file)) w.routes.add(r);
+    }
+  }
+  return where;
+}
+
+function describeLocaleKeyConsumers(key, info, index, readers, readerUsages, graph, out) {
+  const where = collectLocaleKeyLocations(key, index, graph);
+  const specHits = readers.filter((s) => {
+    const u = readerUsages.get(s);
+    return u.literals.has(key) || u.patterns.some((p) => p.re.test(key));
+  });
+  const head = `${[...info.files].sort().join(', ')}: ключ ${key} (${[...info.statuses].join(', ')})`;
+  if (where.size === 0 && specHits.length === 0) {
+    out.reasons.push(`${head}: потребителей нет ни в одной ревизии — выбор не расширяет (статика i18n, базовый смоук)`);
+    return;
+  }
+  const parts = [];
+  for (const [rel, w] of [...where].sort((x, y) => (x[0] < y[0] ? -1 : 1))) {
+    const sides = [...w.sides].join(', ');
+    if (w.shell) {
+      out.shell = true;
+      parts.push(`${rel} (${sides}) — оболочка или хаб`);
+    } else if (w.routes.size > 0) {
+      for (const r of w.routes) out.routes.add(r);
+      parts.push(`${rel} (${sides}) → страницы ${[...w.routes].join(', ')}`);
+    } else {
+      parts.push(`${rel} (${sides}) — не импортируется приложением`);
+    }
+  }
+  for (const s of specHits) {
+    out.specs.add(s);
+    parts.push(`${s} читает ключ из файла локали`);
+  }
+  out.reasons.push(`${head}: ${parts.join('; ')}`);
+}
+
+function localeSelect(graph, localeFiles, specsAll) {
+  const out = { reasons: [], all: false, routes: new Set(), specs: new Set(), shell: false };
+  const keys = collectChangedLocaleKeys(localeFiles, out);
+  if (keys.size === 0) return out;
+  const index = buildLocaleUsageIndex(graph);
   const localeAbs = new Set(localeFiles.map((rel) => path.join(ROOT, 'frontend', rel)));
   const readers = specsAll.filter((s) => {
     const src = graph.specSources(path.join(ROOT, 'frontend', s));
@@ -1780,45 +1861,7 @@ function localeSelect(graph, localeFiles, specsAll) {
   });
   const readerUsages = new Map(readers.map((s) => [s, keyUsages(readFileSync(path.join(ROOT, 'frontend', s), 'utf8'))]));
   for (const [key, info] of [...keys].sort((x, y) => (x[0] < y[0] ? -1 : 1))) {
-    const where = new Map(); // файл → { sides: Set, routes: Set, shell: bool }
-    for (const ix of index) {
-      for (const row of ix.rows) {
-        if (!row.literals.has(key) && !row.patterns.some((p) => p.re.test(key))) continue;
-        const rel = path.relative(path.join(ROOT, 'frontend'), row.file);
-        if (!where.has(rel)) where.set(rel, { sides: new Set(), routes: new Set(), shell: false });
-        const w = where.get(rel);
-        w.sides.add(ix.side);
-        if (graph.hubOf(row.file, [ix])) w.shell = true;
-        for (const r of ix.model.routesOf(row.file)) w.routes.add(r);
-      }
-    }
-    const specHits = readers.filter((s) => {
-      const u = readerUsages.get(s);
-      return u.literals.has(key) || u.patterns.some((p) => p.re.test(key));
-    });
-    const head = `${[...info.files].sort().join(', ')}: ключ ${key} (${[...info.statuses].join(', ')})`;
-    if (where.size === 0 && specHits.length === 0) {
-      out.reasons.push(`${head}: потребителей нет ни в одной ревизии — выбор не расширяет (статика i18n, базовый смоук)`);
-      continue;
-    }
-    const parts = [];
-    for (const [rel, w] of [...where].sort((x, y) => (x[0] < y[0] ? -1 : 1))) {
-      const sides = [...w.sides].join(', ');
-      if (w.shell) {
-        out.shell = true;
-        parts.push(`${rel} (${sides}) — оболочка или хаб`);
-      } else if (w.routes.size > 0) {
-        for (const r of w.routes) out.routes.add(r);
-        parts.push(`${rel} (${sides}) → страницы ${[...w.routes].join(', ')}`);
-      } else {
-        parts.push(`${rel} (${sides}) — не импортируется приложением`);
-      }
-    }
-    for (const s of specHits) {
-      out.specs.add(s);
-      parts.push(`${s} читает ключ из файла локали`);
-    }
-    out.reasons.push(`${head}: ${parts.join('; ')}`);
+    describeLocaleKeyConsumers(key, info, index, readers, readerUsages, graph, out);
   }
   return out;
 }
@@ -1877,12 +1920,8 @@ async function goFailScores(reasons) {
   }
 }
 
-/** Решение по списку изменённых файлов. */
-async function select(changed) {
-  const reasons = [];
-  const routerPkgs = routerPackages();
-  const specsAll = listRouterSpecs();
-  const res = {
+function createSelectResult(reasons) {
+  return {
     all: false,
     goSel: new Map(), // 'пакет:Тест' → true (затронутая область) | false (канарейка, зависимости)
     goFullOk: new Set(), // 'пакет:Тест', которым ярус full не мешает: область напрямую, свой файл, откат на пакет
@@ -1902,22 +1941,15 @@ async function select(changed) {
     stop: [], // причины остановки выбора (D-24): непусто — код 3, stdout пуст
     reasons
   };
-  const escalate = (why) => {
-    res.all = true;
-    reasons.push(`всё: ${why}`);
-  };
-  const warnUnknown = (file) =>
-    reasons.push(`предупреждение: неизвестный файл ${file} — только смоук; добавьте путь в areas.json или в список не влияющих`);
+}
 
+function evaluateMapAndRequiredFull(changed, res, reasons, escalate) {
   // Обязательный полный выбор (D-23) — только три основания: механизм выбора, формат карты,
   // признак shared. Строки «обязательный полный выбор: <основание>» читает повтор выбора (D-29).
   const required = [];
   for (const f of changed) {
     if (isSafePath(f) && SELECTOR_SELF.some((re) => re.test(f))) required.push(`механизм выбора (${f})`);
   }
-  // Правка карты областей: две версии сравниваются по смыслу (D-21), выбор — ниже, в разделе
-  // областей. Карты нельзя надёжно сравнить — остановка (D-24), если её не перекрывает
-  // обязательный полный выбор того же диффа.
   const cmp = changed.includes(AREAS_FILE) ? compareMaps() : null;
   const mapRequired = [];
   if (cmp) {
@@ -1933,7 +1965,6 @@ async function select(changed) {
   }
   for (const r of required) reasons.push(`обязательный полный выбор: ${r}`);
   for (const r of mapRequired) escalate(`${AREAS_FILE}: ${r}`);
-  /** Остановка выбора (D-24): без обязательного полного выбора — код 3, иначе — только пометка. */
   const stopOr = (why) => {
     if (required.length > 0) {
       reasons.push(`карта: не сравнить (${why}) — перекрыто обязательным полным выбором`);
@@ -1943,37 +1974,808 @@ async function select(changed) {
     reasons.push(`стоп: ${AREAS_FILE}: ${why}`);
     return true;
   };
+  let stopped = false;
   if (cmp) {
-    let stopped = false;
     for (const p of cmp.problems) stopped = stopOr(p) || stopped;
-    if (stopped) return { res, routerPkgs, specsAll };
   }
+  return { required, cmp, stopOr, stopped };
+}
 
-  // Карта областей и факты тестов: без них имена не выбрать — расширение до полного выбора
-  let areaMap;
-  let facts;
-  try {
-    areaMap = loadAreas(ROOT).areas;
-    facts = buildFacts(changed);
-  } catch (e) {
-    escalate(`карта областей или факты тестов не получены (${String(e.message ?? e).split('\n', 1)[0]})`);
-    return { res, routerPkgs, specsAll };
+function createMapDiffHelpers(c, env) {
+  const { res, goRows, facts, reasons, escalate, addGo, specSelectable } = env;
+  const base = c.base.areas;
+  const head = c.head.areas;
+  let baseMarks = null;
+  const marksAtBase = () => (baseMarks ??= areaMarksAt(c.baseRef));
+  const acc = () => ({ go: new Set(), specs: new Set(), missing: [] });
+  const merged = (list) => {
+    const a = acc();
+    for (const x of list) {
+      x.go.forEach((k) => a.go.add(k));
+      x.specs.forEach((s) => a.specs.add(s));
+      a.missing.push(...x.missing.filter((m) => !a.missing.includes(m)));
+    }
+    return a;
+  };
+  const tally = (a) =>
+    `Go ${a.go.size}, спеков ${a.specs.size}` + (a.missing.length > 0 ? ` (не выбраны: ${a.missing.join(', ')})` : '');
+  const pickGo = (r, fullOk, a) => {
+    addGo(r.pkg, r.test, true, fullOk);
+    a.go.add(`${r.pkg}:${r.test}`);
+  };
+  const pickSpec = (s, fullOk, a) => {
+    if (!specSelectable(s)) return false;
+    res.specsDirect.add(s);
+    res.specsForced.add(s);
+    if (fullOk) res.specsFullOk.add(s);
+    a.specs.add(s);
+    return true;
+  };
+  const pickEntries = (list, fullOk, strict, where, a) => {
+    for (const t of list) {
+      if (!t.startsWith('go:')) {
+        if (!pickSpec(t, fullOk, a)) a.missing.push(t);
+        continue;
+      }
+      const hit = goRows.filter((r) => r.test === t.slice(3));
+      if (hit.length === 0) {
+        if (strict && !replacedTests.has(t.slice(3))) escalate(`${where}: тест ${t} из карты не найден`);
+        a.missing.push(t);
+        continue;
+      }
+      for (const r of hit) pickGo(r, fullOk, a);
+    }
+  };
+  const sharedOf = (name) => Boolean(head[name]?.shared || base[name]?.shared);
+  const touch = (name) => {
+    res.areas.add(name);
+    if (sharedOf(name)) env.sharedHit = true;
+  };
+  const whole = new Map();
+  const wholeArea = (name) => {
+    if (whole.has(name)) return whole.get(name);
+    const a = acc();
+    const fullOk = !sharedOf(name);
+    touch(name);
+    const marked = new Set();
+    for (const [file, area] of marksAtBase()) if (area === name) marked.add(file);
+    for (const r of facts) {
+      if (r.area !== name && !marked.has(r.file)) continue;
+      if (r.kind === 'go') pickGo(r, fullOk, a);
+      else if (r.spec) pickSpec(r.spec, fullOk, a);
+    }
+    const headTests = head[name]?.tests || [];
+    pickEntries(headTests, fullOk, true, `область ${name}`, a);
+    pickEntries(
+      (base[name]?.tests || []).filter((t) => !headTests.includes(t)),
+      fullOk,
+      false,
+      `область ${name}`,
+      a
+    );
+    whole.set(name, a);
+    return a;
+  };
+  return { acc, merged, tally, pickEntries, sharedOf, touch, wholeArea, reasons, res, goRows, addGo, specSelectable, escalate };
+}
+
+function applyMapSubareaDiff(s, h, signed) {
+  const a = h.acc();
+  const key = `${s.area}/${s.sub}`;
+  h.touch(s.area);
+  let what;
+  if (s.kind === 'added') {
+    h.pickEntries(s.headTests, true, true, `подобласть ${key}`, a);
+    what = 'добавлена';
+  } else if (s.kind === 'removed') {
+    h.pickEntries(s.baseTests, true, false, `подобласть ${key}`, a);
+    what = 'удалена';
+  } else {
+    const parts = [];
+    if (s.paths.added.length + s.paths.removed.length > 0) {
+      h.pickEntries(s.headTests, true, true, `подобласть ${key}`, a);
+      h.pickEntries(s.baseTests.filter((t) => !s.headTests.includes(t)), true, false, `подобласть ${key}`, a);
+      parts.push(`paths ${signed(s.paths.added, s.paths.removed)}`);
+    } else {
+      h.pickEntries(s.tests.added, true, true, `подобласть ${key}`, a);
+      h.pickEntries(s.tests.removed, true, false, `подобласть ${key}`, a);
+    }
+    if (s.tests.added.length + s.tests.removed.length > 0) parts.push(`tests ${signed(s.tests.added, s.tests.removed)}`);
+    what = parts.join(', ');
   }
-  // Метки существующих тестов ссылаются на область, которой нет в head (D-24): карту и разметку
-  // исправляют вместе. В гейте факты и карта head — одно дерево, проверяются все метки; при
-  // повторе слитого PR (--head) факты из рабочей копии — только метки областей, удалённых диффом.
-  if (cmp?.diff) {
-    const gone = (area) => area && !(area in cmp.head.areas) && (!ctx.to || cmp.diff.removed.includes(area));
-    const stale = [...new Set(facts.filter((r) => gone(r.area)).map((r) => `${r.file}: ${r.area}`))].sort();
-    if (stale.length > 0 && stopOr(`метки router-area ссылаются на области, которых нет в карте: ${stale.join(', ')}`)) {
-      return { res, routerPkgs, specsAll };
+  h.reasons.push(`карта: подобласть ${key} ${what} — ${h.tally(a)}`);
+}
+
+function applyMapCanaryDiff(ch, h) {
+  const a = h.acc();
+  if (ch.kind === 'go') {
+    for (const name of [ch.to, ch.from]) {
+      if (!name) continue;
+      const hit = h.goRows.filter((r) => r.test === name);
+      if (hit.length === 0) {
+        if (name === ch.to) h.escalate(`канарейка ${name} области ${ch.area} не найдена`);
+        a.missing.push(`go:${name}`);
+        continue;
+      }
+      for (const r of hit) {
+        h.addGo(r.pkg, r.test, false);
+        a.go.add(`${r.pkg}:${r.test}`);
+      }
+    }
+  } else {
+    for (const s of [ch.to, ch.from]) {
+      if (!s) continue;
+      if (!h.specSelectable(s)) {
+        a.missing.push(s.endsWith('/core-switch.spec.ts') ? `${s} — спек матрицы ядер, идёт в каждой ветви` : s);
+        continue;
+      }
+      h.res.specsForced.add(s);
+      if (!h.res.specsDirect.has(s)) h.res.specsOther.add(s);
+      a.specs.add(s);
     }
   }
-  const areasOf = (file) => Object.keys(areaMap).filter((n) => areaMap[n].paths.some((g) => matchGlob(g, file)));
+  h.reasons.push(
+    `карта: канарейка ${ch.kind === 'go' ? 'Go' : 'спек'} области ${ch.area}: ${ch.from ?? 'нет'} → ${ch.to ?? 'нет'} — ${h.tally(a)}`
+  );
+}
+
+/** Выбор по смысловому сравнению карт (D-21, D-23, D-25). */
+function applyMapDiff(c, env) {
+  const d = c.diff;
+  const h = createMapDiffHelpers(c, env);
+  const signed = (added, removed) => [...added.map((x) => `+${x}`), ...removed.map((x) => `−${x}`)].join(' ');
+  const formatPathChange = (m) => {
+    if (m.from.length > 0 && m.to.length > 0) return `перенесён: ${m.from.join(', ')} → ${m.to.join(', ')}`;
+    return m.to.length > 0 ? `добавлен: ${m.to.join(', ')}` : `удалён: ${m.from.join(', ')}`;
+  };
+  for (const m of d.paths) {
+    const names = [...new Set([...m.from, ...m.to])].sort();
+    const a = h.merged(names.map(h.wholeArea));
+    h.reasons.push(`карта: шаблон ${m.pattern} ${formatPathChange(m)} — ${h.tally(a)}`);
+  }
+  for (const t of d.tests) {
+    const a = h.acc();
+    const fullOk = !h.sharedOf(t.area);
+    h.touch(t.area);
+    h.pickEntries(t.added, fullOk, true, `область ${t.area}`, a);
+    h.pickEntries(t.removed, fullOk, false, `область ${t.area}`, a);
+    h.reasons.push(`карта: область ${t.area}, tests ${signed(t.added, t.removed)} — ${h.tally(a)}`);
+  }
+  d.subareas.forEach((s) => applyMapSubareaDiff(s, h, signed));
+  d.canary.forEach((ch) => applyMapCanaryDiff(ch, h));
+  d.added.forEach((name) => h.reasons.push(`карта: область ${name} добавлена — ${h.tally(h.wholeArea(name))}`));
+  d.removed.forEach((name) => h.reasons.push(`карта: область ${name} удалена — ${h.tally(h.wholeArea(name))}`));
+  if (d.harness) {
+    h.res.harness = true;
+    h.reasons.push('карта: изменён блок harness — обвязка стенда (RT_HARNESS=1)');
+  }
+  const substantive =
+    d.format.length + d.shared.length + d.paths.length + d.tests.length + d.subareas.length + d.canary.length +
+      d.added.length + d.removed.length >
+      0 || d.harness;
+  const tail = d.cosmetic.length > 0 ? `${d.cosmetic.slice(0, 8).join('; ')}${d.cosmetic.length > 8 ? '; …' : ''}` : '';
+  if (!substantive) {
+    h.reasons.push(`карта: изменены только названия или порядок — выбор не расширяется${tail ? ` (${tail})` : ''}`);
+  } else if (tail) {
+    h.reasons.push(`карта: без влияния на выбор — ${tail}`);
+  }
+}
+
+function classifyTsConfigFile(file, env) {
+  const c = tsConfigConsumers(file);
+  const kinds = ['build', 'tests'].filter((k) => c.kinds.has(k));
+  const who = kinds.map((k) => TS_CONSUMER_LABEL[k]).join(', ');
+  if (c.issues.length > 0 || kinds.length === 0) {
+    const list = c.issues.length > 0 ? c.issues : [{ file, why: 'потребитель не определён' }];
+    for (const x of list) {
+      if (!env.cfgStops.some((y) => y.file === x.file && y.why === x.why)) env.cfgStops.push(x);
+    }
+    return;
+  }
+  env.res.harness = true;
+  if (c.kinds.has('build')) {
+    env.pwAll = true;
+    env.reasons.push(`конфигурация: ${file} — потребители: ${who} — обвязка и все браузерные спеки`);
+  } else {
+    env.reasons.push(`конфигурация: ${file} — потребители: ${who} — обвязка`);
+  }
+}
+
+function classifyRouterSpecFile(file, env) {
+  if (file.endsWith('/core-switch.spec.ts')) {
+    env.reasons.push(`${file}: спек матрицы ядер, запускается в каждой ветви`);
+  } else if (file.endsWith('/zz-family-cleanup.spec.ts')) {
+    env.res.harness = true;
+    env.reasons.push(`${file}: служебный спек уборки семейств (pw-cleanup) — обвязка`);
+  } else if (headText(file) !== null) {
+    env.touchedSpecs.add(`tests/router/${path.posix.basename(file)}`);
+    env.reasons.push(`${file}: изменён сам спек`);
+  } else {
+    env.reasons.push(`${file}: спек удалён`);
+  }
+}
+
+function classifyGoPathFile(file, env) {
+  if (file.endsWith('_test.go')) {
+    env.goTestFiles.add(file);
+    return;
+  }
+  const rtGo = file.startsWith(`${RT_DIR}/`) && file.endsWith('.go');
+  if (file.startsWith(`${RT_DIR}/`)) {
+    env.res.harness = true;
+    env.reasons.push(
+      rtGo
+        ? `${file}: помощники роутерных тестов — обвязка; тесты зависимых пакетов — по объявлениям`
+        : `${file}: помощники роутерных тестов — обвязка; тесты пакетов, зависящих от них, выбираются как раньше`
+    );
+  }
+  const hit = env.areasOf(file);
+  if (hit.length > 0) {
+    env.markProduct(file, hit, true);
+    return;
+  }
+  if (ctx.to !== null && !rtGo && !existsSync(path.join(ROOT, file))) {
+    const hist = historicalAreasOf(file, ctx, env.areaMap, env.histAreasCache);
+    if (hist && hist.hits.length > 0) {
+      env.reasons.push(
+        `${file}: историческая область из areas.json (${hist.ref}) для удалённого файла — ${hist.hits.join(', ')}`
+      );
+      env.markProduct(file, hist.hits, true);
+      return;
+    }
+  }
+  if (rtGo) {
+    env.rtFiles.push(file);
+    return;
+  }
+  const dir = goDirOf(file);
+  if (dir === null) {
+    env.res.goAllPkgs = true;
+    env.reasons.push(`${file}: нет пакета Go рядом — все роутерные пакеты`);
+  } else {
+    env.goChanged.add(dir);
+    env.reasons.push(`${file}: нет области — пакет ${dir} целиком`);
+  }
+}
+
+function classifyFrontendFile(file, env) {
+  if (/^frontend\/tests\/router\/[\w.-]+\.spec\.ts$/.test(file)) {
+    classifyRouterSpecFile(file, env);
+    return true;
+  }
+  if (FRONTEND_ALL.some((re) => re.test(file))) {
+    env.pwAll = true;
+    env.reasons.push(`${file}: влияет на сборку панели — все роутерные спеки`);
+    return true;
+  }
+  if (file.startsWith('frontend/src/') || FRONTEND_SHELL_STATIC.some((re) => re.test(file))) {
+    env.touchedSrc.push(file.slice('frontend/'.length));
+    for (const n of env.areasOf(file)) {
+      env.frontMarked.add(n);
+      env.reasons.push(`${file}: область ${n} (выбор — по графу импортов, не всеми тестами области)`);
+    }
+    return true;
+  }
+  if (file.startsWith('frontend/')) {
+    env.warnUnknown(file);
+    return true;
+  }
+  return false;
+}
+
+function classifySingleChangedFile(file, env) {
+  if (!isSafePath(file)) {
+    env.escalate(`небезопасное имя файла ${JSON.stringify(file)}`);
+    return;
+  }
+  if (!file.endsWith('_test.go') && KERNEL_PATHS.some((re) => re.test(file))) {
+    env.res.kernelTouched = true;
+    env.reasons.push(`${file}: код запуска или перезапуска ядра либо watchdog — полное окно смоука`);
+  }
+  if (SELECTOR_SELF.some((re) => re.test(file))) {
+    env.escalate(`${file}: правка самого выбора`);
+    return;
+  }
+  if (file === AREAS_FILE) return;
+  if (isTsConfig(file)) {
+    classifyTsConfigFile(file, env);
+    return;
+  }
+  if (HARNESS.some((re) => re.test(file))) {
+    env.res.harness = true;
+    env.reasons.push(`${file}: обвязка стенда — набор обвязки, полный выбор не нужен`);
+    return;
+  }
+  if (DEPS.some((re) => re.test(file))) {
+    env.depFiles.add(file);
+    return;
+  }
+  if (file === 'Makefile') {
+    env.makefile = true;
+    return;
+  }
+  const contract = env.areasOf(file).filter((n) => n.startsWith('contract-') && env.areaMap[n].tests);
+  if (contract.length > 0) {
+    for (const n of contract) {
+      env.res.areas.add(n);
+      env.wholeAreas.add(n);
+      env.reasons.push(`${file}: область ${n} — проверки из поля tests`);
+    }
+    return;
+  }
+  if (/(^|\/)testdata\//.test(file)) {
+    env.warnUnknown(file);
+    return;
+  }
+  if (IGNORED.some((re) => re.test(file))) {
+    env.reasons.push(`${file}: на роутерные проверки не влияет`);
+    return;
+  }
+  if (classifyFrontendFile(file, env)) return;
+  if (/^(internal|cmd)\//.test(file) || /^[\w.-]+\.go$/.test(file)) {
+    classifyGoPathFile(file, env);
+    return;
+  }
+  const hit = env.areasOf(file);
+  if (hit.length > 0) {
+    env.markProduct(file, hit, false);
+    return;
+  }
+  env.warnUnknown(file);
+}
+
+function applyMakefileAndDepsSelection(env) {
+  const { res, reasons, specsAll, depFiles } = env;
+  if (env.makefile && !res.all) {
+    const mk = makefileStand();
+    if (mk.stand) {
+      res.harness = true;
+      reasons.push(`Makefile: ${mk.why || 'изменены цели стенда или VERSION'} — обвязка стенда`);
+    } else {
+      reasons.push('Makefile: изменены цели и переменные вне стенда — на роутер не влияет');
+    }
+  }
+  if (depFiles.size === 0 || res.all) return;
+  res.deps = true;
+  const npmTouched = depFiles.has('frontend/package.json') || depFiles.has('frontend/package-lock.json');
+  const goTouched = depFiles.has('go.mod') || depFiles.has('go.sum');
+  const files = [...depFiles].join(', ');
+  const pages = 'tests/router/pages.spec.ts';
+  if (env.specSelectable(pages)) {
+    res.specsOther.add(pages);
+    res.specsForced.add(pages);
+  }
+  env.addCanaries(`зависимости: ${files}`);
+  reasons.push(`${files}: зависимости — смоук, pages без сужения и канарейки`);
+  if (npmTouched) {
+    const npm = npmMajorReason(depFiles);
+    if (npm.major) {
+      specsAll.forEach((s) => {
+        res.specsOther.add(s);
+        res.specsForced.add(s);
+      });
+      reasons.push(`npm: мажорное обновление или смена Svelte/Vite/Playwright (${npm.major}) — канарейки и все спеки`);
+    } else {
+      reasons.push(
+        `npm: патч или минор без смены мажора (${npm.changed.join(', ') || 'версии пакетов не изменились, только lock'}) — смоук, pages и канарейки областей`
+      );
+    }
+  }
+  if (depFiles.has('go.mod')) {
+    const why = goMajorReason();
+    if (why) {
+      res.goAllPkgs = true;
+      reasons.push(`go.mod: мажорное обновление или смена Go (${why}) — канарейки и все Go-тесты`);
+    }
+  } else if (goTouched) {
+    reasons.push('go.sum: без go.mod — патч/минор');
+  }
+}
+
+function applyAreasAndChangedTests(env, cmp) {
+  const { res, reasons, routerPkgs, goRows } = env;
+  if (res.all) return;
+  for (const name of [...env.wholeAreas].sort()) {
+    const n = env.addAreaTests(name, true);
+    reasons.push(`область ${name}: тестов Go ${n.go}, спеков ${n.specs}`);
+  }
+  for (const key of [...env.subHits].sort()) {
+    const [name, sub] = key.split('/');
+    const n = env.addSubareaTests(name, sub);
+    reasons.push(`подобласть ${key}: тестов Go ${n.go}, спеков ${n.specs}`);
+  }
+  if (cmp?.diff) {
+    try {
+      applyMapDiff(cmp, env);
+    } catch (e) {
+      env.escalate(`${AREAS_FILE}: выбор по сравнению карт не получен (${firstLine(e)})`);
+    }
+  }
+  if (env.sharedHit && !res.all) env.addCanaries('правка общего кода');
+  for (const name of [...env.frontMarked].sort()) {
+    if (res.areas.has(name)) continue;
+    res.areas.add(name);
+    reasons.push(`область ${name}: отмечена правкой frontend/src — тесты области целиком не выбираются`);
+  }
+  if (res.all) return;
+  for (const file of [...env.goTestFiles].sort()) {
+    const dir = path.posix.dirname(file);
+    const fileRows = goRows.filter((r) => r.file === file);
+    if (headText(file) === null) {
+      const baseText = ctx.from ? gitShow(ctx.from, file) : null;
+      const tagged = baseText !== null && baseText.split('\n', 1)[0].trim() === '//go:build router';
+      if (tagged && goTestFacts(baseText).length > 0) {
+        reasons.push(`${file}: файл роутерных тестов удалён — запускать нечего`);
+        continue;
+      }
+    }
+    if (fileRows.length > 0) {
+      for (const r of fileRows) env.addGo(r.pkg, r.test, true, true);
+      const untagged = fileRows[0].area ? '' : ', без строки router-area';
+      reasons.push(`${file}: изменён роутерный тест — тесты файла (${fileRows.length}${untagged})`);
+      env.selectByDecls(file, dir, new Set(fileRows.map((r) => r.test)));
+    } else if (routerPkgs.includes(dir)) {
+      env.selectByDecls(file, dir, new Set());
+    } else {
+      reasons.push(`${file}: изменён обычный тест, роутерных тестов в пакете ${dir} нет`);
+    }
+  }
+}
+
+function collectRoutertestPkgSeeds(pkg, rtImport, exported, methodRe, alt) {
+  let whole = null;
+  const decls = [];
+  const seeds = new Set();
+  for (const f of goPkgTestFiles(pkg)) {
+    const ix = goDeclIndex(f.text);
+    if (!ix.ok) {
+      whole = `${f.file}: ${ix.why}`;
+      break;
+    }
+    const imp = ix.imports.find((i) => i.path === rtImport);
+    const alias = imp ? imp.name || 'routertest' : null;
+    if (alias === '.' || alias === '_') {
+      whole = `${f.file}: ${alias === '.' ? 'точечный' : 'пустой'} импорт ${RT_DIR}`;
+      break;
+    }
+    const exportRe = alias && exported.size > 0 ? new RegExp(`\\b${alias}[ \\t]*\\.[ \\t]*(?:${alt(exported)})\\b`) : null;
+    for (const x of ix.decls) {
+      decls.push(x);
+      if ((exportRe && exportRe.test(x.masked)) || (methodRe && methodRe.test(x.masked))) {
+        for (const n of x.names) seeds.add(n);
+      }
+    }
+  }
+  return { whole, decls, seeds };
+}
+
+function collectRoutertestExportsAndMethods(rix, changedSet) {
+  const inRt = goDeclClosure(rix.decls, changedSet);
+  const exported = new Set();
+  const methods = new Set();
+  for (const x of rix.decls) {
+    for (const n of x.names) {
+      if (!inRt.has(n)) continue;
+      if (x.kind === 'func' && x.receiver) methods.add(n);
+      else if (/^[A-Z]/.test(n)) exported.add(n);
+    }
+  }
+  for (const n of changedSet) {
+    if (/^[A-Z]/.test(n) && !rix.decls.some((x) => x.names.includes(n))) {
+      exported.add(n);
+      methods.add(n);
+    }
+  }
+  return { exported, methods };
+}
+
+function applyRoutertestDeclsSelection(env) {
+  const { res, reasons, routerPkgs, goRows } = env;
+  if (res.all) return;
+  const alt = (s) => [...s].sort().join('|');
+  for (const file of env.rtFiles) {
+    const fallback = (why) => {
+      env.goChanged.add(RT_DIR);
+      env.goChangedByDecls.add(RT_DIR);
+      reasons.push(`${file}: нет области — пакет ${RT_DIR} целиком`);
+      reasons.push(`${file}: по объявлениям — зависимые пакеты целиком (${why})`);
+    };
+    const base = env.declBase(file);
+    if (base === undefined) {
+      fallback('нет базы сравнения');
+      continue;
+    }
+    const d = goDeclDiff(base, headText(file));
+    if (d.wide) {
+      fallback(d.wide);
+      continue;
+    }
+    if (d.changed.size === 0) {
+      reasons.push(`${file}: по объявлениям — объявления не изменены; тестов TestRouter в зависимых пакетах не выбрано`);
+      continue;
+    }
+    const rix = goFilesIndex(goDirFiles(RT_DIR).filter((f) => !f.file.endsWith('_test.go')));
+    if (!rix.ok) {
+      fallback(rix.why);
+      continue;
+    }
+    const { exported, methods } = collectRoutertestExportsAndMethods(rix, d.changed);
+    const methodRe = methods.size > 0 ? new RegExp(`\\.[ \\t]*(?:${alt(methods)})\\b`) : null;
+    const rtImport = `${modulePath()}/${RT_DIR}`;
+    let total = 0;
+    const hitPkgs = [];
+    for (const pkg of routerPkgs) {
+      const scan = collectRoutertestPkgSeeds(pkg, rtImport, exported, methodRe, alt);
+      if (scan.whole) {
+        env.addWholePkg(pkg, true);
+        hitPkgs.push(pkg);
+        reasons.push(`${pkg}: по объявлениям ${RT_DIR} — пакет целиком (${scan.whole})`);
+        continue;
+      }
+      if (scan.seeds.size === 0) continue;
+      const set = goDeclClosure(scan.decls, scan.seeds);
+      const pkgFacts = new Set(goRows.filter((r) => r.pkg === pkg).map((r) => r.test));
+      let n = 0;
+      const missing = [];
+      for (const t of goRouterTestsIn(scan.decls, set)) {
+        if (pkgFacts.has(t)) {
+          env.addGo(pkg, t, true, true);
+          n++;
+        } else {
+          missing.push(t);
+        }
+      }
+      if (missing.length > 0) reasons.push(`${pkg}: по объявлениям ${RT_DIR} — ${missing.join(', ')} нет в фактах — пропущен`);
+      if (n > 0) {
+        total += n;
+        hitPkgs.push(pkg);
+      }
+    }
+    if (d.addedMethods.length > 0) reasons.push(addedMethodsReason(file, d.addedMethods));
+    reasons.push(
+      `${file}: по объявлениям — изменены ${[...d.changed].join(', ')}; тестов TestRouter в зависимых пакетах, использующих их: ${total} (${hitPkgs.join(', ') || 'нет'})`
+    );
+  }
+}
+
+function applyUnmappedGoDepsAndFullTier(env) {
+  const { res, reasons, routerPkgs, goRows } = env;
+  if (res.all) return;
+  if (res.goAllPkgs) {
+    reasons.push('Go: все роутерные пакеты целиком');
+  } else if (env.goChanged.size > 0) {
+    const mod = modulePath();
+    const imp = (d) => (d === '.' ? mod : `${mod}/${d}`);
+    const changedImports = new Set([...env.goChanged].map(imp));
+    const byDecls = new Set([...env.goChangedByDecls].map(imp));
+    let any = false;
+    for (const pkg of routerPkgs) {
+      const own = `${mod}/${pkg}`;
+      const deps = depsOf(pkg);
+      const hits = [...changedImports].filter((p) => p === own || deps.has(p));
+      if (hits.length === 0) continue;
+      env.addWholePkg(pkg, true);
+      any = true;
+      const plain = hits.find((p) => !byDecls.has(p));
+      reasons.push(
+        plain
+          ? `${pkg}: зависит от изменённого пакета ${plain.slice(mod.length + 1) || '.'} — пакет целиком`
+          : `${pkg}: использует ${RT_DIR} — правка не разобрана по объявлениям, пакет целиком`
+      );
+    }
+    if (!any) reasons.push('Go: ни один роутерный пакет не затронут');
+  }
+  if (!res.goAllPkgs) {
+    const tierOf = new Map(goRows.map((r) => [`${r.pkg}:${r.test}`, r.tier]));
+    for (const key of [...res.goSel.keys()]) {
+      if (tierOf.get(key) === 'full' && !res.goFullOk.has(key)) {
+        res.goSel.delete(key);
+        res.fullDropGo.push(key);
+      }
+    }
+    if (res.fullDropGo.length > 0) {
+      reasons.push(
+        `ярус full: ${res.fullDropGo.length} тестов не выбраны — область затронута не напрямую (${res.fullDropGo.map((k) => k.slice(k.indexOf(':') + 1)).join(', ')})`
+      );
+    }
+  }
+}
+
+function classifyFrontendSpecialFiles(touchedSrc, affected, reasons, addForced, addShellCanary, isReadSpec) {
+  const styleHit = [];
+  const frameHit = [];
+  const localeFiles = [];
+  for (const rel of touchedSrc) {
+    if (FRONT_LOCALE.test(rel)) localeFiles.push(rel);
+    else if (FRONT_STYLE.some((re) => re.test(rel))) styleHit.push(rel);
+    else if (FRONT_FRAME.some((re) => re.test(rel))) frameHit.push(rel);
+  }
+  for (const rel of styleHit) {
+    reasons.push(
+      rel.startsWith('public/')
+        ? `frontend/${rel}: статика первого кадра и PWA (D-08, как тема) — pages со всеми маршрутами и читающая канарейка оболочки`
+        : `frontend/${rel}: стили, токены или тема (D-08) — pages со всеми маршрутами и читающая канарейка оболочки`
+    );
+  }
+  for (const rel of frameHit) {
+    if (rel === 'index.html') {
+      reasons.push(`frontend/${rel}: точка входа страницы (D-09, как main.ts) — pages со всеми маршрутами и канарейка «правка → Применить»`);
+    } else if (rel === 'src/Dashboard.svelte') {
+      affected.add('dashboard');
+      reasons.push(`frontend/${rel}: каркас приложения (D-09) и страница dashboard — pages со всеми маршрутами, канарейка «правка → Применить» и спеки dashboard`);
+    } else {
+      reasons.push(`frontend/${rel}: каркас приложения (D-09) — pages со всеми маршрутами и канарейка «правка → Применить»`);
+    }
+  }
+  if (styleHit.length > 0) {
+    addForced(PAGES_SPEC, 'обход всех маршрутов без сужения (стили)');
+    addShellCanary(SHELL_READ_CANARY, isReadSpec, 'читающая канарейка оболочки', 'правка стилей');
+  }
+  if (frameHit.length > 0) {
+    addForced(PAGES_SPEC, 'обход всех маршрутов без сужения (каркас)');
+    addShellCanary(SHELL_APPLY_CANARY, (t) => /\bconfirmApply\(/.test(t), 'канарейка каркаса «правка → Применить»', 'правка каркаса');
+  }
+  return { localeFiles, special: new Set([...styleHit, ...frameHit, ...localeFiles]) };
+}
+
+function collectGraphComponentRoutes(touchedSrc, special, graph, affected, hubHit, reasons) {
+  let componentHit = false;
+  for (const rel of touchedSrc) {
+    if (special.has(rel)) continue;
+    const abs = path.join(ROOT, 'frontend', rel);
+    const present = graph.models.filter((m) => m.model.reader.isFile(abs));
+    if (present.length === 0) {
+      reasons.push(`frontend/${rel}: удалён (нет в ${graph.models.map((m) => m.side).join(' и ')})`);
+      continue;
+    }
+    const hub = graph.hubOf(abs, present);
+    if (hub) {
+      hubHit.push({ rel, abs, why: hub });
+      continue;
+    }
+    const per = present.map((m) => ({ side: m.side, routes: m.model.routesOf(abs) }));
+    const routes = [...new Set(per.flatMap((p) => p.routes))];
+    if (routes.length === 0) {
+      reasons.push(`frontend/${rel}: не импортируется приложением (${per.map((p) => p.side).join(', ')})`);
+      continue;
+    }
+    routes.forEach((r) => affected.add(r));
+    componentHit = true;
+    const sides =
+      per.length > 1 && per.some((p) => p.routes.join() !== per[0].routes.join())
+        ? ` (${per.map((p) => `${p.side}: ${p.routes.join(', ') || '-'}`).join('; ')})`
+        : '';
+    reasons.push(`frontend/${rel}: страницы ${routes.join(', ')}${sides}`);
+  }
+  return componentHit;
+}
+
+function collectStarSpecs(specsAll) {
+  const star = new Set();
+  for (const spec of specsAll) {
+    const text = readFileSync(path.join(ROOT, 'frontend', spec), 'utf8');
+    const ann = [...text.matchAll(/\/\/\s*e2e-pages:\s*([^\n]+)/g)].flatMap((m) =>
+      m[1].split(',').map((r) => r.trim())
+    );
+    if (ann.includes('*')) star.add(spec);
+  }
+  return star;
+}
+
+async function applyPlaywrightSelection(env) {
+  const { res, reasons, specsAll, touchedSrc } = env;
+  if (res.all) return;
+  const affected = new Set();
+  const touchedAbs = touchedSrc.map((rel) => path.join(ROOT, 'frontend', rel));
+  let graph = null;
+  const said = new Set();
+  const sayOnce = (line) => {
+    if (said.has(line)) return;
+    said.add(line);
+    reasons.push(line);
+  };
+  const addForced = (spec, why) => {
+    if (!env.specSelectable(spec)) return false;
+    res.specsForced.add(spec);
+    if (!res.specsDirect.has(spec)) res.specsOther.add(spec);
+    sayOnce(`${spec}: ${why}`);
+    return true;
+  };
+  const addShellCanary = (spec, fits, what, why) => {
+    const abs = path.join(ROOT, 'frontend', spec);
+    const text = existsSync(abs) ? readFileSync(abs, 'utf8') : null;
+    if (text === null || !env.specSelectable(spec) || !fits(text)) {
+      env.pwAll = true;
+      sayOnce(`${spec}: ${what} не найдена или не подходит — все роутерные спеки`);
+      return;
+    }
+    addForced(spec, `${what} (${why})`);
+  };
+  const isReadSpec = (text) => text.split('\n', 5).some((l) => /^\/\/\s*e2e-kind:\s*read\s*$/.test(l.trim()));
+
+  if (touchedSrc.length > 0) {
+    try {
+      graph = await frontGraph();
+      reasons.push(`граф импортов: ${graph.models.map((m) => `${m.side} — маршрутов ${m.model.routes.size}, оболочка ${m.model.shell.size} файлов`).join('; ')}`);
+    } catch (e) {
+      env.pwAll = true;
+      reasons.push(`граф импортов не построен (${String(e.message ?? e).split('\n', 1)[0]}) — все роутерные спеки`);
+    }
+  }
+  const { localeFiles, special } = classifyFrontendSpecialFiles(
+    touchedSrc,
+    affected,
+    reasons,
+    addForced,
+    addShellCanary,
+    isReadSpec
+  );
+  if (graph && localeFiles.length > 0) {
+    const lr = localeSelect(graph, localeFiles, specsAll);
+    for (const line of lr.reasons) reasons.push(line);
+    if (lr.all) env.pwAll = true;
+    for (const r of lr.routes) affected.add(r);
+    for (const s of lr.specs) {
+      res.specsDirect.add(s);
+      sayOnce(`${s}: читает изменённые ключи локали`);
+    }
+    if (lr.shell) {
+      addForced(PAGES_SPEC, 'обход всех маршрутов без сужения (ключ локали в оболочке или хабе)');
+      addShellCanary(SHELL_READ_CANARY, isReadSpec, 'читающая канарейка оболочки', 'ключ локали в оболочке или хабе');
+    }
+  }
+  const hubHit = [];
+  const componentHit = graph ? collectGraphComponentRoutes(touchedSrc, special, graph, affected, hubHit, reasons) : false;
+  if (hubHit.length > 0) {
+    for (const h of hubHit) {
+      const direct = specsAll.filter((s) => graph.specSources(path.join(ROOT, 'frontend', s)).has(h.abs));
+      reasons.push(
+        `frontend/${h.rel}: хаб — ${h.why}; pages со всеми маршрутами, канарейка «правка → Применить»` +
+          (direct.length > 0 ? `, спеки с прямой ссылкой: ${direct.join(', ')}` : ', спеков с прямой ссылкой нет')
+      );
+      for (const s of direct) {
+        res.specsDirect.add(s);
+        res.specsForced.add(s);
+      }
+    }
+    addForced(PAGES_SPEC, 'обход всех маршрутов без сужения (хаб)');
+    addShellCanary(SHELL_APPLY_CANARY, (t) => /\bconfirmApply\(/.test(t), 'канарейка каркаса «правка → Применить»', 'правка хаба');
+  }
+  if (componentHit && !env.pwAll) {
+    addShellCanary(SHELL_READ_CANARY, isReadSpec, 'читающая канарейка оболочки', 'правка общего компонента');
+  }
+  for (const s of env.touchedSpecs) {
+    res.specsDirect.add(s);
+    res.specsForced.add(s);
+    res.specsFullOk.add(s);
+  }
+  const star = collectStarSpecs(specsAll);
+  if (env.pwAll) {
+    specsAll.forEach((s) => res.specsDirect.add(s));
+  } else if (affected.size > 0) {
+    const directSrcAbs = touchedSrc
+      .filter((rel) => !special.has(rel))
+      .map((rel) => path.join(ROOT, 'frontend', rel));
+    applyAffectedRoutes({
+      affected,
+      touchedAbs,
+      directSrcAbs,
+      graph,
+      specsAll,
+      star,
+      res,
+      reasons,
+      addForced,
+      addShellCanary,
+      isReadSpec,
+      isPwAll: () => env.pwAll
+    });
+  }
+}
+
+function createSelectEnv(res, reasons, routerPkgs, specsAll, areaMap, facts, escalate) {
   const goRows = facts.filter((r) => r.kind === 'go');
-  const specOfRow = (r) => r.spec;
-  // fullOk — основание выбрать и тест яруса full (D-14): область затронута напрямую, изменён сам
-  // тест или откат на пакет целиком; канарейки, зависимости и общий код его не дают
+  const specSelectable = (s) => specsAll.includes(s);
   const addGo = (pkg, test, direct, fullOk = false) => {
     const key = `${pkg}:${test}`;
     res.goSel.set(key, direct || res.goSel.get(key) === true);
@@ -1982,23 +2784,17 @@ async function select(changed) {
   const addWholePkg = (pkg, direct) => {
     for (const r of goRows) if (r.pkg === pkg) addGo(r.pkg, r.test, direct, true);
   };
-  /** База файла для сравнения по объявлениям: текст, null (файла в базе нет) или undefined (нет базы). */
   const declBase = (file) => (ctx.from ? gitShow(ctx.from, file) : undefined);
-  /**
-   * Тесты TestRouter пакета pkg из замыкания по объявлениям (seed — имена): добавляет в выбор
-   * (прямое затрагивание, ярус full разрешён). own — тесты своего файла (уже выбраны, в N не
-   * идут). Возвращает { n, missing } или { wide } — пакет не разобран.
-   */
   const addDeclConsumers = (pkg, seed, own) => {
     const ix = goFilesIndex(goPkgTestFiles(pkg));
     if (!ix.ok) return { wide: ix.why };
     const set = goDeclClosure(ix.decls, seed);
-    const facts = new Set(goRows.filter((r) => r.pkg === pkg).map((r) => r.test));
+    const pkgFacts = new Set(goRows.filter((r) => r.pkg === pkg).map((r) => r.test));
     let n = 0;
     const missing = [];
     for (const t of goRouterTestsIn(ix.decls, set)) {
       if (own.has(t)) continue;
-      if (facts.has(t)) {
+      if (pkgFacts.has(t)) {
         addGo(pkg, t, true, true);
         n++;
       } else {
@@ -2007,10 +2803,6 @@ async function select(changed) {
     }
     return { n, missing };
   };
-  /**
-   * Изменённый `_test.go` роутерного пакета по объявлениям (D-32): изменённые объявления файла →
-   * тесты TestRouter пакета, которые их используют. Неразобранное — пакет целиком с причиной.
-   */
   const selectByDecls = (file, dir, own) => {
     const base = declBase(file);
     const d = base === undefined ? { changed: new Set(), wide: 'нет базы сравнения' } : goDeclDiff(base, headText(file));
@@ -2029,17 +2821,71 @@ async function select(changed) {
     if (d.addedMethods.length > 0) reasons.push(addedMethodsReason(file, d.addedMethods));
     reasons.push(`${file}: по объявлениям — изменены ${[...d.changed].join(', ')}; тестов TestRouter, использующих их: ${r.n}`);
   };
-  const specSelectable = (s) => specsAll.includes(s);
-
-  /** Тесты области: Go и спеки (факты + поле tests). Нет теста из tests — расширение. */
-  const addAreaTests = (name, direct) => {
+  const env = {
+    res,
+    reasons,
+    routerPkgs,
+    specsAll,
+    areaMap,
+    facts,
+    goRows,
+    escalate,
+    warnUnknown: (file) =>
+      reasons.push(`предупреждение: неизвестный файл ${file} — только смоук; добавьте путь в areas.json или в список не влияющих`),
+    areasOf: (file) => Object.keys(areaMap).filter((n) => areaMap[n].paths.some((g) => matchGlob(g, file))),
+    specSelectable,
+    addGo,
+    addWholePkg,
+    declBase,
+    selectByDecls,
+    touchedSrc: [],
+    frontMarked: new Set(),
+    touchedSpecs: new Set(),
+    goChanged: new Set(),
+    goChangedByDecls: new Set(),
+    rtFiles: [],
+    goTestFiles: new Set(),
+    depFiles: new Set(),
+    makefile: false,
+    pwAll: false,
+    cfgStops: [],
+    sharedHit: false,
+    wholeAreas: new Set(),
+    subHits: new Set(),
+    histAreasCache: new Map(),
+    markProduct: null,
+    addAreaTests: null,
+    addSubareaTests: null,
+    addCanaries: null
+  };
+  env.markProduct = (file, hit, shared) => {
+    for (const n of hit) {
+      res.areas.add(n);
+      if (areaMap[n].shared) env.sharedHit = true;
+      const tag = shared && areaMap[n].shared ? ' (общий код)' : '';
+      const subs = subareasOf(areaMap, n, file);
+      if (subs.length > 0) {
+        for (const s of subs) {
+          env.subHits.add(`${n}/${s}`);
+          reasons.push(`${file}: подобласть ${n}/${s}${tag}`);
+        }
+        continue;
+      }
+      env.wholeAreas.add(n);
+      reasons.push(
+        areaMap[n].subareas
+          ? `${file}: область ${n}${tag} — ни одна подобласть не находит файл, тесты области целиком`
+          : `${file}: область ${n}${tag}`
+      );
+    }
+  };
+  env.addAreaTests = (name, direct) => {
     const a = areaMap[name];
-    // общий код (shared) задевает все области: тесты full его области напрямую не выбираются
     const fullOk = direct && !a.shared;
     let go = 0;
     const specs = new Set();
     for (const r of goRows) if (r.area === name) { addGo(r.pkg, r.test, direct, fullOk); go++; }
-    for (const r of facts) if (r.kind === 'pw' && r.area === name && specOfRow(r)) specs.add(specOfRow(r));
+    for (const r of facts) if (r.kind === 'pw' && r.area === name && r.spec) specs.add(r.spec);
     for (const t of a.tests || []) {
       if (t.startsWith('go:')) {
         const hit = resolveGoNamedTest(`область ${name}`, t, goRows, ctx, replacedTests, reasons, escalate);
@@ -2056,12 +2902,7 @@ async function select(changed) {
     }
     return { go, specs: pick.length };
   };
-  /**
-   * Тесты подобласти по именам из её tests (RTR-14): прямое затрагивание — тесты идут первыми,
-   * ярус full разрешён (fullOk); канарейки и признак shared родителя его не дают. Нет теста —
-   * расширение до полного выбора, как у поля tests области.
-   */
-  const addSubareaTests = (name, sub) => {
+  env.addSubareaTests = (name, sub) => {
     let go = 0;
     const specs = new Set();
     for (const t of areaMap[name].subareas[sub].tests) {
@@ -2080,8 +2921,7 @@ async function select(changed) {
     }
     return { go, specs: pick.length };
   };
-  /** Канарейки: по одному Go-тесту и спеку каждой области (D-11). */
-  const addCanaries = (why) => {
+  env.addCanaries = (why) => {
     for (const [name, a] of Object.entries(areaMap)) {
       if (a.canary.go) {
         const hit = resolveGoNamedTest(`канарейка области ${name}`, a.canary.go, goRows, ctx, replacedTests, reasons, escalate);
@@ -2094,420 +2934,49 @@ async function select(changed) {
     }
     reasons.push(`канарейки всех областей (${why})`);
   };
+  return env;
+}
 
-  const touchedSrc = [];
-  // Области, отмеченные только файлами frontend/src: в RT_AREAS и объяснении, но тесты области
-  // целиком не выбираются — фронтенд классифицирует граф импортов (D-09)
-  const frontMarked = new Set();
-  const touchedSpecs = new Set();
-  const goChanged = new Set(); // каталоги изменённых Go-пакетов без области (откат на пакет)
-  // Каталоги, попавшие в goChanged откатом по объявлениям (только internal/routertest): у
-  // зависимых пакетов своя строка причины, отличимая от прежнего правила (D-32)
-  const goChangedByDecls = new Set();
-  const rtFiles = []; // изменённые .go internal/routertest — выбор по объявлениям
-  const goTestFiles = new Set(); // изменённые _test.go
-  const depFiles = new Set();
-  let makefile = false;
-  let pwAll = false;
-  const cfgStops = []; // конфигурации TypeScript без определимого потребителя: { file, why }
-  let sharedHit = false;
-  // Области, чьи тесты выбираются целиком (RT_AREAS шире: подобласти и отметки фронтенда)
-  const wholeAreas = new Set();
-  // Затронутые подобласти: '<родитель>/<подобласть>'
-  const subHits = new Set();
-  // Кэш исторической areas.json по ref для удалённых Go-файлов при --head (D-17b)
-  const histAreasCache = new Map();
-  /**
-   * Файл продукта в областях hit: подобласть, если её глоб находит файл, иначе область целиком
-   * (файл родителя вне подобластей — до заполнения раздела, страж требует покрытия).
-   */
-  const markProduct = (file, hit, shared) => {
-    for (const n of hit) {
-      res.areas.add(n);
-      if (areaMap[n].shared) sharedHit = true;
-      const tag = shared && areaMap[n].shared ? ' (общий код)' : '';
-      const subs = subareasOf(areaMap, n, file);
-      if (subs.length > 0) {
-        for (const s of subs) {
-          subHits.add(`${n}/${s}`);
-          reasons.push(`${file}: подобласть ${n}/${s}${tag}`);
-        }
-        continue;
-      }
-      wholeAreas.add(n);
-      reasons.push(
-        areaMap[n].subareas
-          ? `${file}: область ${n}${tag} — ни одна подобласть не находит файл, тесты области целиком`
-          : `${file}: область ${n}${tag}`
-      );
-    }
+/** Решение по списку изменённых файлов. */
+async function select(changed) {
+  const reasons = [];
+  const routerPkgs = routerPackages();
+  const specsAll = listRouterSpecs();
+  const res = createSelectResult(reasons);
+  const escalate = (why) => {
+    res.all = true;
+    reasons.push(`всё: ${why}`);
   };
+  const { required, cmp, stopOr, stopped } = evaluateMapAndRequiredFull(changed, res, reasons, escalate);
+  if (stopped) return { res, routerPkgs, specsAll };
 
-  /**
-   * Выбор по смысловому сравнению карт (D-21, D-23, D-25): изменённая привязка путей выбирает
-   * тесты области по правилам прямой правки (метки базы и head, поле tests, ярус full — если
-   * область не shared, канарейки — если shared); записи tests и подобластей — свои тесты, если
-   * они существуют; добавленная или удалённая область — тесты по обеим картам. Каждое изменение —
-   * строка «карта: …» с числом выбранных им проверок; повторы с выбором по продукту не считаются
-   * дважды (общие множества res).
-   */
-  const applyMapDiff = (c) => {
-    const d = c.diff;
-    const base = c.base.areas;
-    const head = c.head.areas;
-    let baseMarks = null;
-    const marksAtBase = () => (baseMarks ??= areaMarksAt(c.baseRef));
-    const acc = () => ({ go: new Set(), specs: new Set(), missing: [] });
-    const merged = (list) => {
-      const a = acc();
-      for (const x of list) {
-        x.go.forEach((k) => a.go.add(k));
-        x.specs.forEach((s) => a.specs.add(s));
-        a.missing.push(...x.missing.filter((m) => !a.missing.includes(m)));
-      }
-      return a;
-    };
-    const tally = (a) =>
-      `Go ${a.go.size}, спеков ${a.specs.size}` + (a.missing.length > 0 ? ` (не выбраны: ${a.missing.join(', ')})` : '');
-    const pickGo = (r, fullOk, a) => {
-      addGo(r.pkg, r.test, true, fullOk);
-      a.go.add(`${r.pkg}:${r.test}`);
-    };
-    const pickSpec = (s, fullOk, a) => {
-      if (!specSelectable(s)) return false;
-      res.specsDirect.add(s);
-      res.specsForced.add(s);
-      if (fullOk) res.specsFullOk.add(s);
-      a.specs.add(s);
-      return true;
-    };
-    // strict — запись head: нет теста — расширение, как у поля tests области; иначе (запись
-    // базы, удалённая) — выбирается, только если тест ещё существует
-    const pickEntries = (list, fullOk, strict, where, a) => {
-      for (const t of list) {
-        if (!t.startsWith('go:')) {
-          if (!pickSpec(t, fullOk, a)) a.missing.push(t);
-          continue;
-        }
-        const hit = goRows.filter((r) => r.test === t.slice(3));
-        if (hit.length === 0) {
-          if (strict && !replacedTests.has(t.slice(3))) escalate(`${where}: тест ${t} из карты не найден`);
-          a.missing.push(t);
-          continue;
-        }
-        for (const r of hit) pickGo(r, fullOk, a);
-      }
-    };
-    const sharedOf = (name) => Boolean(head[name]?.shared || base[name]?.shared);
-    const touch = (name) => {
-      res.areas.add(name);
-      if (sharedOf(name)) sharedHit = true;
-    };
-    const whole = new Map();
-    // Тесты области целиком по обеим картам: метки head (факты) и базы, поле tests head и базы
-    const wholeArea = (name) => {
-      if (whole.has(name)) return whole.get(name);
-      const a = acc();
-      const fullOk = !sharedOf(name);
-      touch(name);
-      const marked = new Set();
-      for (const [file, area] of marksAtBase()) if (area === name) marked.add(file);
-      for (const r of facts) {
-        if (r.area !== name && !marked.has(r.file)) continue;
-        if (r.kind === 'go') pickGo(r, fullOk, a);
-        else if (r.spec) pickSpec(r.spec, fullOk, a);
-      }
-      const headTests = head[name]?.tests || [];
-      pickEntries(headTests, fullOk, true, `область ${name}`, a);
-      pickEntries(
-        (base[name]?.tests || []).filter((t) => !headTests.includes(t)),
-        fullOk,
-        false,
-        `область ${name}`,
-        a
-      );
-      whole.set(name, a);
-      return a;
-    };
-    const signed = (added, removed) => [...added.map((x) => `+${x}`), ...removed.map((x) => `−${x}`)].join(' ');
-
-    const formatPathChange = (m) => {
-      if (m.from.length > 0 && m.to.length > 0) return `перенесён: ${m.from.join(', ')} → ${m.to.join(', ')}`;
-      return m.to.length > 0 ? `добавлен: ${m.to.join(', ')}` : `удалён: ${m.from.join(', ')}`;
-    };
-    const applySubareaDiff = (s) => {
-      const a = acc();
-      const key = `${s.area}/${s.sub}`;
-      touch(s.area);
-      let what;
-      if (s.kind === 'added') {
-        pickEntries(s.headTests, true, true, `подобласть ${key}`, a);
-        what = 'добавлена';
-      } else if (s.kind === 'removed') {
-        pickEntries(s.baseTests, true, false, `подобласть ${key}`, a);
-        what = 'удалена';
-      } else {
-        const parts = [];
-        if (s.paths.added.length + s.paths.removed.length > 0) {
-          // изменена привязка путей: тесты подобласти обеих карт
-          pickEntries(s.headTests, true, true, `подобласть ${key}`, a);
-          pickEntries(s.baseTests.filter((t) => !s.headTests.includes(t)), true, false, `подобласть ${key}`, a);
-          parts.push(`paths ${signed(s.paths.added, s.paths.removed)}`);
-        } else {
-          pickEntries(s.tests.added, true, true, `подобласть ${key}`, a);
-          pickEntries(s.tests.removed, true, false, `подобласть ${key}`, a);
-        }
-        if (s.tests.added.length + s.tests.removed.length > 0) parts.push(`tests ${signed(s.tests.added, s.tests.removed)}`);
-        what = parts.join(', ');
-      }
-      reasons.push(`карта: подобласть ${key} ${what} — ${tally(a)}`);
-    };
-    const pickCanaryGo = (ch, a) => {
-      for (const name of [ch.to, ch.from]) {
-        if (!name) continue;
-        const hit = goRows.filter((r) => r.test === name);
-        if (hit.length === 0) {
-          // новая канарейка не найдена — расширение, как в addCanaries
-          if (name === ch.to) escalate(`канарейка ${name} области ${ch.area} не найдена`);
-          a.missing.push(`go:${name}`);
-          continue;
-        }
-        for (const r of hit) {
-          addGo(r.pkg, r.test, false);
-          a.go.add(`${r.pkg}:${r.test}`);
-        }
-      }
-    };
-    const pickCanarySpec = (ch, a) => {
-      for (const s of [ch.to, ch.from]) {
-        if (!s) continue;
-        if (!specSelectable(s)) {
-          a.missing.push(s.endsWith('/core-switch.spec.ts') ? `${s} — спек матрицы ядер, идёт в каждой ветви` : s);
-          continue;
-        }
-        res.specsForced.add(s);
-        if (!res.specsDirect.has(s)) res.specsOther.add(s);
-        a.specs.add(s);
-      }
-    };
-    // Канарейки (D-22): добавленная — новая, замена — прежняя (если тест есть) и новая,
-    // удалённая (null с reason) — прежняя, если тест есть. Удаление без reason карта head не
-    // проходит validateAreas — до сюда не доходит (остановка). Канарейка — не прямое
-    // затрагивание: ярус full ей не положен, область в RT_AREAS не отмечается.
-    const applyCanaryDiff = (ch) => {
-      const a = acc();
-      if (ch.kind === 'go') pickCanaryGo(ch, a);
-      else pickCanarySpec(ch, a);
-      reasons.push(
-        `карта: канарейка ${ch.kind === 'go' ? 'Go' : 'спек'} области ${ch.area}: ${ch.from ?? 'нет'} → ${ch.to ?? 'нет'} — ${tally(a)}`
-      );
-    };
-    const applyCosmeticSummary = () => {
-      const substantive =
-        d.format.length + d.shared.length + d.paths.length + d.tests.length + d.subareas.length + d.canary.length +
-          d.added.length + d.removed.length >
-          0 || d.harness;
-      const tail = d.cosmetic.length > 0 ? `${d.cosmetic.slice(0, 8).join('; ')}${d.cosmetic.length > 8 ? '; …' : ''}` : '';
-      if (!substantive) {
-        reasons.push(`карта: изменены только названия или порядок — выбор не расширяется${tail ? ` (${tail})` : ''}`);
-      } else if (tail) {
-        reasons.push(`карта: без влияния на выбор — ${tail}`);
-      }
-    };
-
-    for (const m of d.paths) {
-      const names = [...new Set([...m.from, ...m.to])].sort();
-      const a = merged(names.map(wholeArea));
-      reasons.push(`карта: шаблон ${m.pattern} ${formatPathChange(m)} — ${tally(a)}`);
+  let areaMap;
+  let facts;
+  try {
+    areaMap = loadAreas(ROOT).areas;
+    facts = buildFacts(changed);
+  } catch (e) {
+    escalate(`карта областей или факты тестов не получены (${String(e.message ?? e).split('\n', 1)[0]})`);
+    return { res, routerPkgs, specsAll };
+  }
+  if (cmp?.diff) {
+    const gone = (area) => area && !(area in cmp.head.areas) && (!ctx.to || cmp.diff.removed.includes(area));
+    const stale = [...new Set(facts.filter((r) => gone(r.area)).map((r) => `${r.file}: ${r.area}`))].sort();
+    if (stale.length > 0 && stopOr(`метки router-area ссылаются на области, которых нет в карте: ${stale.join(', ')}`)) {
+      return { res, routerPkgs, specsAll };
     }
-    for (const t of d.tests) {
-      const a = acc();
-      const fullOk = !sharedOf(t.area);
-      touch(t.area);
-      pickEntries(t.added, fullOk, true, `область ${t.area}`, a);
-      pickEntries(t.removed, fullOk, false, `область ${t.area}`, a);
-      reasons.push(`карта: область ${t.area}, tests ${signed(t.added, t.removed)} — ${tally(a)}`);
-    }
-    d.subareas.forEach(applySubareaDiff);
-    d.canary.forEach(applyCanaryDiff);
-    d.added.forEach((name) => reasons.push(`карта: область ${name} добавлена — ${tally(wholeArea(name))}`));
-    d.removed.forEach((name) => reasons.push(`карта: область ${name} удалена — ${tally(wholeArea(name))}`));
-    if (d.harness) {
-      res.harness = true;
-      reasons.push('карта: изменён блок harness — обвязка стенда (RT_HARNESS=1)');
-    }
-    applyCosmeticSummary();
-  };
-
-  for (const file of changed) {
-    if (!isSafePath(file)) {
-      escalate(`небезопасное имя файла ${JSON.stringify(file)}`);
-      continue;
-    }
-    // Признак не отменяет разбор файла: он идёт дальше как обычно (выбор тестов)
-    if (!file.endsWith('_test.go') && KERNEL_PATHS.some((re) => re.test(file))) {
-      res.kernelTouched = true;
-      reasons.push(`${file}: код запуска или перезапуска ядра либо watchdog — полное окно смоука`);
-    }
-    if (SELECTOR_SELF.some((re) => re.test(file))) {
-      escalate(`${file}: правка самого выбора`);
-      continue;
-    }
-    // Карта областей: выбор по сравнению двух версий (compareMaps), не обвязка и не полный
-    if (file === AREAS_FILE) continue;
-    // Конфигурация TypeScript фронтенда (D-26): по конечным потребителям базы и head. Только
-    // тесты — обвязка; есть сборка панели — обвязка и все браузерные спеки (прежняя широкая
-    // проверка сборочных файлов FRONTEND_ALL остаётся отдельно). Правки продукта того же диффа
-    // разбираются своими ветками — выборы объединяются.
-    if (isTsConfig(file)) {
-      const c = tsConfigConsumers(file);
-      const kinds = ['build', 'tests'].filter((k) => c.kinds.has(k));
-      const who = kinds.map((k) => TS_CONSUMER_LABEL[k]).join(', ');
-      // Неразрешимая связь или потребителя нет ни на одной ревизии (D-28) — остановка после
-      // разбора всех файлов: ни сужения, ни полного выбора
-      if (c.issues.length > 0 || kinds.length === 0) {
-        const list = c.issues.length > 0 ? c.issues : [{ file, why: 'потребитель не определён' }];
-        for (const x of list) {
-          if (!cfgStops.some((y) => y.file === x.file && y.why === x.why)) cfgStops.push(x);
-        }
-        continue;
-      }
-      res.harness = true;
-      if (c.kinds.has('build')) {
-        pwAll = true;
-        reasons.push(`конфигурация: ${file} — потребители: ${who} — обвязка и все браузерные спеки`);
-      } else {
-        reasons.push(`конфигурация: ${file} — потребители: ${who} — обвязка`);
-      }
-      continue;
-    }
-    if (HARNESS.some((re) => re.test(file))) {
-      res.harness = true;
-      reasons.push(`${file}: обвязка стенда — набор обвязки, полный выбор не нужен`);
-      continue;
-    }
-    if (DEPS.some((re) => re.test(file))) {
-      depFiles.add(file);
-      continue;
-    }
-    if (file === 'Makefile') {
-      makefile = true;
-      continue;
-    }
-    // Контракты и данные тестов — области contract-* (поле tests). Подобласти общего кода
-    // тоже несут tests, но вложенные: их разбирает ветка файлов продукта ниже.
-    const contract = areasOf(file).filter((n) => n.startsWith('contract-') && areaMap[n].tests);
-    if (contract.length > 0) {
-      for (const n of contract) {
-        res.areas.add(n);
-        wholeAreas.add(n);
-        reasons.push(`${file}: область ${n} — проверки из поля tests`);
-      }
-      continue;
-    }
-    if (/(^|\/)testdata\//.test(file)) {
-      warnUnknown(file);
-      continue;
-    }
-    if (IGNORED.some((re) => re.test(file))) {
-      reasons.push(`${file}: на роутерные проверки не влияет`);
-      continue;
-    }
-    if (/^frontend\/tests\/router\/[\w.-]+\.spec\.ts$/.test(file)) {
-      if (file.endsWith('/core-switch.spec.ts')) {
-        reasons.push(`${file}: спек матрицы ядер, запускается в каждой ветви`);
-      } else if (file.endsWith('/zz-family-cleanup.spec.ts')) {
-        res.harness = true;
-        reasons.push(`${file}: служебный спек уборки семейств (pw-cleanup) — обвязка`);
-      } else if (headText(file) !== null) {
-        touchedSpecs.add(`tests/router/${path.posix.basename(file)}`);
-        reasons.push(`${file}: изменён сам спек`);
-      } else {
-        reasons.push(`${file}: спек удалён`);
-      }
-      continue;
-    }
-    if (FRONTEND_ALL.some((re) => re.test(file))) {
-      pwAll = true;
-      reasons.push(`${file}: влияет на сборку панели — все роутерные спеки`);
-      continue;
-    }
-    if (file.startsWith('frontend/src/') || FRONTEND_SHELL_STATIC.some((re) => re.test(file))) {
-      touchedSrc.push(file.slice('frontend/'.length));
-      for (const n of areasOf(file)) {
-        frontMarked.add(n);
-        reasons.push(`${file}: область ${n} (выбор — по графу импортов, не всеми тестами области)`);
-      }
-      continue;
-    }
-    if (file.startsWith('frontend/')) {
-      warnUnknown(file);
-      continue;
-    }
-    if (/^(internal|cmd)\//.test(file) || /^[\w.-]+\.go$/.test(file)) {
-      if (file.endsWith('_test.go')) {
-        goTestFiles.add(file);
-        continue;
-      }
-      const rtGo = file.startsWith(`${RT_DIR}/`) && file.endsWith('.go');
-      if (file.startsWith(`${RT_DIR}/`)) {
-        res.harness = true;
-        reasons.push(
-          rtGo
-            ? `${file}: помощники роутерных тестов — обвязка; тесты зависимых пакетов — по объявлениям`
-            : `${file}: помощники роутерных тестов — обвязка; тесты пакетов, зависящих от них, выбираются как раньше`
-        );
-      }
-      const hit = areasOf(file);
-      if (hit.length > 0) {
-        // Найденная привязка (область или подобласть) — без отката на пакет и go list
-        markProduct(file, hit, true);
-        continue;
-      }
-      if (ctx.to !== null && !rtGo && !existsSync(path.join(ROOT, file))) {
-        const hist = historicalAreasOf(file, ctx, areaMap, histAreasCache);
-        if (hist && hist.hits.length > 0) {
-          reasons.push(
-            `${file}: историческая область из areas.json (${hist.ref}) для удалённого файла — ${hist.hits.join(', ')}`
-          );
-          markProduct(file, hist.hits, true);
-          continue;
-        }
-      }
-      if (rtGo) {
-        // Разбор по объявлениям — после разделов областей и изменённых тестов (D-32)
-        rtFiles.push(file);
-        continue;
-      }
-      const dir = goDirOf(file);
-      if (dir === null) {
-        // Данные без пакета рядом: владельца не определить — все роутерные пакеты
-        res.goAllPkgs = true;
-        reasons.push(`${file}: нет пакета Go рядом — все роутерные пакеты`);
-      } else {
-        goChanged.add(dir);
-        reasons.push(`${file}: нет области — пакет ${dir} целиком`);
-      }
-      continue;
-    }
-    // прочие файлы продукта, покрытые картой (scripts/setup.sh)
-    const hit = areasOf(file);
-    if (hit.length > 0) {
-      markProduct(file, hit, false);
-      continue;
-    }
-    warnUnknown(file);
   }
 
-  // Конфигурации TypeScript, чьих потребителей нельзя определить (D-28): остановка — res.stop
-  // даёт код EXIT_STOP в main; обязательный полный выбор того же диффа её перекрывает.
-  if (cfgStops.length > 0) {
+  const env = createSelectEnv(res, reasons, routerPkgs, specsAll, areaMap, facts, escalate);
+  for (const file of changed) classifySingleChangedFile(file, env);
+
+  if (env.cfgStops.length > 0) {
     if (required.length > 0) {
-      for (const x of cfgStops) {
+      for (const x of env.cfgStops) {
         reasons.push(`конфигурация: не определить (${x.file}: ${x.why}) — перекрыто обязательным полным выбором`);
       }
     } else {
-      for (const x of cfgStops) {
+      for (const x of env.cfgStops) {
         res.stop.push(`${x.file}: ${x.why}`);
         reasons.push(`стоп: ${x.file}: ${x.why}`);
       }
@@ -2515,464 +2984,14 @@ async function select(changed) {
     }
   }
 
-  // --- Makefile ---------------------------------------------------------------
-  if (makefile && !res.all) {
-    const mk = makefileStand();
-    if (mk.stand) {
-      res.harness = true;
-      reasons.push(`Makefile: ${mk.why || 'изменены цели стенда или VERSION'} — обвязка стенда`);
-    } else {
-      reasons.push('Makefile: изменены цели и переменные вне стенда — на роутер не влияет');
-    }
-  }
-
-  // --- зависимости (D-13) -----------------------------------------------------
-  if (depFiles.size > 0 && !res.all) {
-    res.deps = true;
-    const npmTouched = depFiles.has('frontend/package.json') || depFiles.has('frontend/package-lock.json');
-    const goTouched = depFiles.has('go.mod') || depFiles.has('go.sum');
-    const files = [...depFiles].join(', ');
-    // патч и минор: pages.spec.ts без сужения и канарейки всех областей
-    const pages = 'tests/router/pages.spec.ts';
-    if (specSelectable(pages)) {
-      res.specsOther.add(pages);
-      res.specsForced.add(pages);
-    }
-    addCanaries(`зависимости: ${files}`);
-    reasons.push(`${files}: зависимости — смоук, pages без сужения и канарейки`);
-    if (npmTouched) {
-      const npm = npmMajorReason(depFiles);
-      if (npm.major) {
-        const why = npm.major;
-        specsAll.forEach((s) => {
-          res.specsOther.add(s);
-          res.specsForced.add(s);
-        });
-        reasons.push(`npm: мажорное обновление или смена Svelte/Vite/Playwright (${why}) — канарейки и все спеки`);
-      } else {
-        // D-11: патч и минор любого пакета, в том числе svelte, vite и @playwright/test
-        reasons.push(
-          `npm: патч или минор без смены мажора (${npm.changed.join(', ') || 'версии пакетов не изменились, только lock'}) — смоук, pages и канарейки областей`
-        );
-      }
-    }
-    if (depFiles.has('go.mod')) {
-      const why = goMajorReason();
-      if (why) {
-        res.goAllPkgs = true;
-        reasons.push(`go.mod: мажорное обновление или смена Go (${why}) — канарейки и все Go-тесты`);
-      }
-    } else if (goTouched) {
-      reasons.push('go.sum: без go.mod — патч/минор');
-    }
-  }
-
-  // --- области: тесты по именам -----------------------------------------------
-  if (!res.all) {
-    for (const name of [...wholeAreas].sort()) {
-      const n = addAreaTests(name, true);
-      reasons.push(`область ${name}: тестов Go ${n.go}, спеков ${n.specs}`);
-    }
-    for (const key of [...subHits].sort()) {
-      const [name, sub] = key.split('/');
-      const n = addSubareaTests(name, sub);
-      reasons.push(`подобласть ${key}: тестов Go ${n.go}, спеков ${n.specs}`);
-    }
-    if (cmp?.diff) {
-      try {
-        applyMapDiff(cmp);
-      } catch (e) {
-        escalate(`${AREAS_FILE}: выбор по сравнению карт не получен (${firstLine(e)})`);
-      }
-    }
-    if (sharedHit && !res.all) addCanaries('правка общего кода');
-    // Отметка фронтенда: только RT_AREAS и объяснение, тесты выбирает граф импортов
-    for (const name of [...frontMarked].sort()) {
-      if (res.areas.has(name)) continue;
-      res.areas.add(name);
-      reasons.push(`область ${name}: отмечена правкой frontend/src — тесты области целиком не выбираются`);
-    }
-  }
-
-  // --- изменённые роутерные тесты ---------------------------------------------
-  if (!res.all) {
-    for (const file of [...goTestFiles].sort()) {
-      const dir = path.posix.dirname(file);
-      const fileRows = goRows.filter((r) => r.file === file);
-      if (headText(file) === null) {
-        // Удалён: роутерные тесты файла исчезли — запускать нечего; иначе (помощники, обычный
-        // тест) — по объявлениям с пустым head, база неизвестна — пакет целиком
-        const baseText = ctx.from ? gitShow(ctx.from, file) : null;
-        const tagged = baseText !== null && baseText.split('\n', 1)[0].trim() === '//go:build router';
-        if (tagged && goTestFacts(baseText).length > 0) {
-          reasons.push(`${file}: файл роутерных тестов удалён — запускать нечего`);
-          continue;
-        }
-      }
-      if (fileRows.length > 0) {
-        // Тесты своего файла — по именам из фактов, строка области для этого не нужна (страж
-        // check-router-areas.js в CI её всё равно требует); затем потребители изменённых
-        // объявлений файла из других файлов пакета (D-32)
-        for (const r of fileRows) addGo(r.pkg, r.test, true, true);
-        const untagged = fileRows[0].area ? '' : ', без строки router-area';
-        reasons.push(`${file}: изменён роутерный тест — тесты файла (${fileRows.length}${untagged})`);
-        selectByDecls(file, dir, new Set(fileRows.map((r) => r.test)));
-      } else if (routerPkgs.includes(dir)) {
-        // Помощники, обычный тест или удалённый файл без тестов TestRouter (D-32): тесты пакета,
-        // использующие изменённые объявления файла
-        selectByDecls(file, dir, new Set());
-      } else {
-        reasons.push(`${file}: изменён обычный тест, роутерных тестов в пакете ${dir} нет`);
-      }
-    }
-  }
-
-  // --- internal/routertest: по объявлениям (D-32) -------------------------------
-  // Изменённые объявления routertest → замыкание внутри routertest (изменённый тип доходит до
-  // функций, которые его возвращают или содержат) → в каждом роутерном пакете объявления
-  // `_test.go`, где есть `<имя импорта>.<Экспортируемое>` или селектор `.<Метод>` (метод вызывают на
-  // значении без имени пакета; одноимённые методы других типов только расширяют выбор) → замыкание
-  // пакета → его тесты TestRouter. Неразобранное — прежний откат через go list: зависимые пакеты
-  // целиком, у каждого своя строка причины.
-  if (!res.all) {
-    for (const file of rtFiles) {
-      const fallback = (why) => {
-        goChanged.add(RT_DIR);
-        goChangedByDecls.add(RT_DIR);
-        reasons.push(`${file}: нет области — пакет ${RT_DIR} целиком`);
-        reasons.push(`${file}: по объявлениям — зависимые пакеты целиком (${why})`);
-      };
-      const base = declBase(file);
-      if (base === undefined) {
-        fallback('нет базы сравнения');
-        continue;
-      }
-      const d = goDeclDiff(base, headText(file));
-      if (d.wide) {
-        fallback(d.wide);
-        continue;
-      }
-      if (d.changed.size === 0) {
-        reasons.push(`${file}: по объявлениям — объявления не изменены; тестов TestRouter в зависимых пакетах не выбрано`);
-        continue;
-      }
-      const rix = goFilesIndex(goDirFiles(RT_DIR).filter((f) => !f.file.endsWith('_test.go')));
-      if (!rix.ok) {
-        fallback(rix.why);
-        continue;
-      }
-      const inRt = goDeclClosure(rix.decls, d.changed);
-      const exported = new Set();
-      const methods = new Set();
-      for (const x of rix.decls) {
-        for (const n of x.names) {
-          if (!inRt.has(n)) continue;
-          if (x.kind === 'func' && x.receiver) methods.add(n);
-          else if (/^[A-Z]/.test(n)) exported.add(n);
-        }
-      }
-      // удалённое из routertest имя: вид неизвестен — ищется и через пакет, и через селектор
-      for (const n of d.changed) {
-        if (/^[A-Z]/.test(n) && !rix.decls.some((x) => x.names.includes(n))) {
-          exported.add(n);
-          methods.add(n);
-        }
-      }
-      const alt = (s) => [...s].sort().join('|');
-      const methodRe = methods.size > 0 ? new RegExp(`\\.[ \\t]*(?:${alt(methods)})\\b`) : null;
-      const rtImport = `${modulePath()}/${RT_DIR}`;
-      let total = 0;
-      const hitPkgs = [];
-      for (const pkg of routerPkgs) {
-        let whole = null;
-        const decls = [];
-        const seeds = new Set();
-        for (const f of goPkgTestFiles(pkg)) {
-          const ix = goDeclIndex(f.text);
-          if (!ix.ok) {
-            whole = `${f.file}: ${ix.why}`;
-            break;
-          }
-          const imp = ix.imports.find((i) => i.path === rtImport);
-          const alias = imp ? imp.name || 'routertest' : null;
-          if (alias === '.' || alias === '_') {
-            whole = `${f.file}: ${alias === '.' ? 'точечный' : 'пустой'} импорт ${RT_DIR}`;
-            break;
-          }
-          const exportRe = alias && exported.size > 0 ? new RegExp(`\\b${alias}[ \\t]*\\.[ \\t]*(?:${alt(exported)})\\b`) : null;
-          for (const x of ix.decls) {
-            decls.push(x);
-            if ((exportRe && exportRe.test(x.masked)) || (methodRe && methodRe.test(x.masked))) {
-              for (const n of x.names) seeds.add(n);
-            }
-          }
-        }
-        if (whole) {
-          addWholePkg(pkg, true);
-          hitPkgs.push(pkg);
-          reasons.push(`${pkg}: по объявлениям ${RT_DIR} — пакет целиком (${whole})`);
-          continue;
-        }
-        if (seeds.size === 0) continue;
-        const set = goDeclClosure(decls, seeds);
-        const facts = new Set(goRows.filter((r) => r.pkg === pkg).map((r) => r.test));
-        let n = 0;
-        const missing = [];
-        for (const t of goRouterTestsIn(decls, set)) {
-          if (facts.has(t)) {
-            addGo(pkg, t, true, true);
-            n++;
-          } else {
-            missing.push(t);
-          }
-        }
-        if (missing.length > 0) reasons.push(`${pkg}: по объявлениям ${RT_DIR} — ${missing.join(', ')} нет в фактах — пропущен`);
-        if (n > 0) {
-          total += n;
-          hitPkgs.push(pkg);
-        }
-      }
-      if (d.addedMethods.length > 0) reasons.push(addedMethodsReason(file, d.addedMethods));
-      reasons.push(
-        `${file}: по объявлениям — изменены ${[...d.changed].join(', ')}; тестов TestRouter в зависимых пакетах, использующих их: ${total} (${hitPkgs.join(', ') || 'нет'})`
-      );
-    }
-  }
-
-  // --- пакеты без области: зависимости go list --------------------------------
-  if (!res.all) {
-    if (res.goAllPkgs) {
-      reasons.push('Go: все роутерные пакеты целиком');
-    } else if (goChanged.size > 0) {
-      const mod = modulePath();
-      const imp = (d) => (d === '.' ? mod : `${mod}/${d}`);
-      const changedImports = new Set([...goChanged].map(imp));
-      const byDecls = new Set([...goChangedByDecls].map(imp));
-      let any = false;
-      for (const pkg of routerPkgs) {
-        const own = `${mod}/${pkg}`;
-        const deps = depsOf(pkg);
-        const hits = [...changedImports].filter((p) => p === own || deps.has(p));
-        if (hits.length === 0) continue;
-        addWholePkg(pkg, true);
-        any = true;
-        // Откат по объявлениям (неизвестное — широко) отличим от прежнего правила: своя строка
-        const plain = hits.find((p) => !byDecls.has(p));
-        reasons.push(
-          plain
-            ? `${pkg}: зависит от изменённого пакета ${plain.slice(mod.length + 1) || '.'} — пакет целиком`
-            : `${pkg}: использует ${RT_DIR} — правка не разобрана по объявлениям, пакет целиком`
-        );
-      }
-      if (!any) reasons.push('Go: ни один роутерный пакет не затронут');
-    }
-  }
-
-  // --- ярус full: отсев Go-тестов без прямого затрагивания (D-14) ---------------
-  // Откат на пакет целиком (goAllPkgs) отсева не знает: при сомнении выбор только расширяется
-  if (!res.all && !res.goAllPkgs) {
-    const tierOf = new Map(goRows.map((r) => [`${r.pkg}:${r.test}`, r.tier]));
-    for (const key of [...res.goSel.keys()]) {
-      if (tierOf.get(key) === 'full' && !res.goFullOk.has(key)) {
-        res.goSel.delete(key);
-        res.fullDropGo.push(key);
-      }
-    }
-    if (res.fullDropGo.length > 0) {
-      reasons.push(
-        `ярус full: ${res.fullDropGo.length} тестов не выбраны — область затронута не напрямую (${res.fullDropGo.map((k) => k.slice(k.indexOf(':') + 1)).join(', ')})`
-      );
-    }
-  }
-
-  // --- Playwright -------------------------------------------------------------
-  if (!res.all) {
-    const affected = new Set();
-    const touchedAbs = touchedSrc.map((rel) => path.join(ROOT, 'frontend', rel));
-    let graph = null;
-    const said = new Set();
-    const sayOnce = (line) => {
-      if (said.has(line)) return;
-      said.add(line);
-      reasons.push(line);
-    };
-    // Спек с особой ролью (pages без сужения, канарейки оболочки): выбран не по маршрутам
-    const addForced = (spec, why) => {
-      if (!specSelectable(spec)) return false;
-      res.specsForced.add(spec);
-      if (!res.specsDirect.has(spec)) res.specsOther.add(spec);
-      sayOnce(`${spec}: ${why}`);
-      return true;
-    };
-    // Канарейка оболочки: существующий спек, шапка или содержимое сверяются при каждом выборе
-    const addShellCanary = (spec, fits, what, why) => {
-      const abs = path.join(ROOT, 'frontend', spec);
-      const text = existsSync(abs) ? readFileSync(abs, 'utf8') : null;
-      if (text === null || !specSelectable(spec) || !fits(text)) {
-        pwAll = true;
-        sayOnce(`${spec}: ${what} не найдена или не подходит — все роутерные спеки`);
-        return;
-      }
-      addForced(spec, `${what} (${why})`);
-    };
-    const isReadSpec = (text) => text.split('\n', 5).some((l) => /^\/\/\s*e2e-kind:\s*read\s*$/.test(l.trim()));
-
-    if (touchedSrc.length > 0) {
-      try {
-        graph = await frontGraph();
-        reasons.push(`граф импортов: ${graph.models.map((m) => `${m.side} — маршрутов ${m.model.routes.size}, оболочка ${m.model.shell.size} файлов`).join('; ')}`);
-      } catch (e) {
-        pwAll = true;
-        reasons.push(`граф импортов не построен (${String(e.message ?? e).split('\n', 1)[0]}) — все роутерные спеки`);
-      }
-    }
-    let componentHit = false;
-    const hubHit = [];
-    const styleHit = [];
-    const frameHit = [];
-    const localeFiles = [];
-    // Стили, каркас и локали — раньше общего графа: у каждого основания своё правило и объяснение
-    for (const rel of touchedSrc) {
-      if (FRONT_LOCALE.test(rel)) localeFiles.push(rel);
-      else if (FRONT_STYLE.some((re) => re.test(rel))) styleHit.push(rel);
-      else if (FRONT_FRAME.some((re) => re.test(rel))) frameHit.push(rel);
-    }
-    for (const rel of styleHit) {
-      reasons.push(
-        rel.startsWith('public/')
-          ? `frontend/${rel}: статика первого кадра и PWA (D-08, как тема) — pages со всеми маршрутами и читающая канарейка оболочки`
-          : `frontend/${rel}: стили, токены или тема (D-08) — pages со всеми маршрутами и читающая канарейка оболочки`
-      );
-    }
-    for (const rel of frameHit) {
-      if (rel === 'index.html') {
-        reasons.push(`frontend/${rel}: точка входа страницы (D-09, как main.ts) — pages со всеми маршрутами и канарейка «правка → Применить»`);
-      } else if (rel === 'src/Dashboard.svelte') {
-        // переключатель маршрутов и одновременно страница dashboard: её спеки — по маршруту
-        affected.add('dashboard');
-        reasons.push(`frontend/${rel}: каркас приложения (D-09) и страница dashboard — pages со всеми маршрутами, канарейка «правка → Применить» и спеки dashboard`);
-      } else {
-        reasons.push(`frontend/${rel}: каркас приложения (D-09) — pages со всеми маршрутами и канарейка «правка → Применить»`);
-      }
-    }
-    if (styleHit.length > 0) {
-      addForced(PAGES_SPEC, 'обход всех маршрутов без сужения (стили)');
-      addShellCanary(SHELL_READ_CANARY, isReadSpec, 'читающая канарейка оболочки', 'правка стилей');
-    }
-    if (frameHit.length > 0) {
-      addForced(PAGES_SPEC, 'обход всех маршрутов без сужения (каркас)');
-      addShellCanary(SHELL_APPLY_CANARY, (t) => /\bconfirmApply\(/.test(t), 'канарейка каркаса «правка → Применить»', 'правка каркаса');
-    }
-    const special = new Set([...styleHit, ...frameHit, ...localeFiles]);
-    if (graph && localeFiles.length > 0) {
-      const lr = localeSelect(graph, localeFiles, specsAll);
-      for (const line of lr.reasons) reasons.push(line);
-      if (lr.all) pwAll = true;
-      for (const r of lr.routes) affected.add(r);
-      for (const s of lr.specs) {
-        res.specsDirect.add(s);
-        sayOnce(`${s}: читает изменённые ключи локали`);
-      }
-      if (lr.shell) {
-        addForced(PAGES_SPEC, 'обход всех маршрутов без сужения (ключ локали в оболочке или хабе)');
-        addShellCanary(SHELL_READ_CANARY, isReadSpec, 'читающая канарейка оболочки', 'ключ локали в оболочке или хабе');
-      }
-    }
-    if (graph) {
-      for (const rel of touchedSrc) {
-        if (special.has(rel)) continue;
-        const abs = path.join(ROOT, 'frontend', rel);
-        const present = graph.models.filter((m) => m.model.reader.isFile(abs));
-        if (present.length === 0) {
-          reasons.push(`frontend/${rel}: удалён (нет в ${graph.models.map((m) => m.side).join(' и ')})`);
-          continue;
-        }
-        const hub = graph.hubOf(abs, present);
-        if (hub) {
-          hubHit.push({ rel, abs, why: hub });
-          continue;
-        }
-        // Маршруты обеих ревизий: перенос или удаление импорта не теряет потребителей старой стороны
-        const per = present.map((m) => ({ side: m.side, routes: m.model.routesOf(abs) }));
-        const routes = [...new Set(per.flatMap((p) => p.routes))];
-        if (routes.length === 0) {
-          reasons.push(`frontend/${rel}: не импортируется приложением (${per.map((p) => p.side).join(', ')})`);
-          continue;
-        }
-        routes.forEach((r) => affected.add(r));
-        componentHit = true;
-        const sides =
-          per.length > 1 && per.some((p) => p.routes.join() !== per[0].routes.join())
-            ? ` (${per.map((p) => `${p.side}: ${p.routes.join(', ') || '-'}`).join('; ')})`
-            : '';
-        reasons.push(`frontend/${rel}: страницы ${routes.join(', ')}${sides}`);
-      }
-    }
-    // Хаб (D-10): как каркас — pages без сужения и канарейка «правка → Применить», плюс спеки,
-    // ссылающиеся на модуль напрямую; прочие основания выбора сохраняются
-    if (hubHit.length > 0) {
-      for (const h of hubHit) {
-        const direct = specsAll.filter((s) => graph.specSources(path.join(ROOT, 'frontend', s)).has(h.abs));
-        reasons.push(
-          `frontend/${h.rel}: хаб — ${h.why}; pages со всеми маршрутами, канарейка «правка → Применить»` +
-            (direct.length > 0 ? `, спеки с прямой ссылкой: ${direct.join(', ')}` : ', спеков с прямой ссылкой нет')
-        );
-        for (const s of direct) {
-          res.specsDirect.add(s);
-          res.specsForced.add(s);
-        }
-      }
-      addForced(PAGES_SPEC, 'обход всех маршрутов без сужения (хаб)');
-      addShellCanary(SHELL_APPLY_CANARY, (t) => /\bconfirmApply\(/.test(t), 'канарейка каркаса «правка → Применить»', 'правка хаба');
-    }
-    // Обычный общий компонент: спеки маршрутов-потребителей, pages с их маршрутами и читающая
-    // канарейка оболочки (D-09)
-    if (componentHit && !pwAll) {
-      addShellCanary(SHELL_READ_CANARY, isReadSpec, 'читающая канарейка оболочки', 'правка общего компонента');
-    }
-
-    for (const s of touchedSpecs) {
-      res.specsDirect.add(s);
-      res.specsForced.add(s);
-      res.specsFullOk.add(s);
-    }
-
-    // Обход всех страниц (`// e2e-pages: *`) сужается до маршрутов, только если ни одна
-    // причина, кроме маршрутов, его не выбрала
-    const star = new Set();
-    for (const spec of specsAll) {
-      const text = readFileSync(path.join(ROOT, 'frontend', spec), 'utf8');
-      const ann = [...text.matchAll(/\/\/\s*e2e-pages:\s*([^\n]+)/g)].flatMap((m) =>
-        m[1].split(',').map((r) => r.trim())
-      );
-      if (ann.includes('*')) star.add(spec);
-    }
-
-    if (pwAll) {
-      specsAll.forEach((s) => res.specsDirect.add(s));
-    } else if (affected.size > 0) {
-      const directSrcAbs = touchedSrc
-        .filter((rel) => !special.has(rel))
-        .map((rel) => path.join(ROOT, 'frontend', rel));
-      applyAffectedRoutes({
-        affected,
-        touchedAbs,
-        directSrcAbs,
-        graph,
-        specsAll,
-        star,
-        res,
-        reasons,
-        addForced,
-        addShellCanary,
-        isReadSpec,
-        isPwAll: () => pwAll
-      });
-    }
-  }
+  applyMakefileAndDepsSelection(env);
+  applyAreasAndChangedTests(env, cmp);
+  applyRoutertestDeclsSelection(env);
+  applyUnmappedGoDepsAndFullTier(env);
+  await applyPlaywrightSelection(env);
 
   res.pwFull = facts.filter((r) => r.kind === 'pw' && r.tier === 'full').map((r) => ({ spec: r.spec }));
-  return { res, routerPkgs, specsAll, routerGoRows: goRows };
+  return { res, routerPkgs, specsAll, routerGoRows: env.goRows };
 }
 
 /** Размеченные тесты Go в пакетах `./internal/…`: { pkgs, run, rows } (rows — для причин). */
@@ -3127,6 +3146,48 @@ function coreSafeAll(routerPkgs, specsAll, reasons) {
   }
 }
 
+async function orderSelectedGoTests(res, routerPkgs) {
+  if (res.goAllPkgs) {
+    return { go: routerPkgs.map((p) => `./${p}`), seq: [], names: null };
+  }
+  const names = new Set(res.goSel.keys());
+  const scores = names.size > 0 ? await goFailScores(res.reasons) : null;
+  const score = (key) => (scores ? scores.get(`go:${key.slice(key.indexOf(':') + 1)}`) || 0 : 0);
+  const order = [...res.goSel.entries()].sort((x, y) => {
+    if (x[1] !== y[1]) return x[1] ? -1 : 1; // затронутые области — первыми
+    return score(y[0]) - score(x[0]) || (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0);
+  });
+  const seq = order.map(([k]) => k);
+  const dirs = new Set(seq.map((k) => k.slice(0, k.indexOf(':'))));
+  return { go: routerPkgs.filter((p) => dirs.has(p)).map((p) => `./${p}`), seq, names };
+}
+
+function isSafeEmittedOutput(go, specs, first, seq, areas, grep, core) {
+  const okList = (l) => l.every((x) => isSafePath(x.replace(/^\.\//, '')));
+  const okGrep = (g) => /^[A-Za-z0-9_|()?!^*.: -]*$/.test(g);
+  const okRun = (r) => /^[A-Za-z0-9_|^$()]*$/.test(r);
+  const okSeq = (l) => l.every((x) => SEQ_ENTRY.test(x));
+  const okAreas = (l) => l.every((x) => /^[a-z][a-z0-9-]*$/.test(x));
+  return (
+    okList(go) &&
+    okList(specs) &&
+    okList(first) &&
+    okSeq(seq) &&
+    okAreas(areas) &&
+    okGrep(grep) &&
+    okList(core.goPkgs) &&
+    okList(core.specs) &&
+    okRun(core.goRun)
+  );
+}
+
+function determineSelectionKind(all, res, go, specs) {
+  if (all) return 'полный';
+  if (res.harness) return 'обвязка';
+  if (res.deps) return 'зависимости';
+  return go.length === 0 && specs.length === 0 ? 'смоук' : 'области';
+}
+
 async function emit(res, routerPkgs, specsAll) {
   const quote = (s) => `'${s}'`;
   let all = res.all;
@@ -3135,51 +3196,20 @@ async function emit(res, routerPkgs, specsAll) {
   let specs;
   let first = [];
   let grep = '';
-  let names = null; // выбор Go по именам: множество 'пакет:Тест'
+  let names = null;
   if (all) {
     go = routerPkgs.map((p) => `./${p}`);
     specs = specsAll;
   } else {
-    if (res.goAllPkgs) {
-      go = routerPkgs.map((p) => `./${p}`);
-    } else {
-      names = new Set(res.goSel.keys());
-      const scores = names.size > 0 ? await goFailScores(res.reasons) : null;
-      const score = (key) => (scores ? scores.get(`go:${key.slice(key.indexOf(':') + 1)}`) || 0 : 0);
-      const order = [...res.goSel.entries()].sort((x, y) => {
-        if (x[1] !== y[1]) return x[1] ? -1 : 1; // затронутые области — первыми
-        return score(y[0]) - score(x[0]) || (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0);
-      });
-      seq = order.map(([k]) => k);
-      const dirs = new Set(seq.map((k) => k.slice(0, k.indexOf(':'))));
-      go = routerPkgs.filter((p) => dirs.has(p)).map((p) => `./${p}`);
-    }
+    ({ go, seq, names } = await orderSelectedGoTests(res, routerPkgs));
     const sel = new Set([...res.specsDirect, ...res.specsOther]);
     specs = specsAll.filter((s) => sel.has(s));
     first = specs.filter((s) => res.specsDirect.has(s));
-    if (res.grepRoutes) {
-      grep = `^(?!.*page:(?!(?:${res.grepRoutes.join('|')}) ))`;
-    }
+    if (res.grepRoutes) grep = `^(?!.*page:(?!(?:${res.grepRoutes.join('|')}) ))`;
   }
-  const okList = (l) => l.every((x) => isSafePath(x.replace(/^\.\//, '')));
-  const okGrep = (g) => /^[A-Za-z0-9_|()?!^*.: -]*$/.test(g);
-  const okRun = (r) => /^[A-Za-z0-9_|^$()]*$/.test(r);
-  const okSeq = (l) => l.every((x) => SEQ_ENTRY.test(x));
-  const okAreas = (l) => l.every((x) => /^[a-z][a-z0-9-]*$/.test(x));
   const areas = [...res.areas].sort();
   let core = coreSelection(go, specs, grep, names);
-  // Последняя проверка безопасности вывода: иначе — всё
-  if (
-    !okList(go) ||
-    !okList(specs) ||
-    !okList(first) ||
-    !okSeq(seq) ||
-    !okAreas(areas) ||
-    !okGrep(grep) ||
-    !okList(core.goPkgs) ||
-    !okList(core.specs) ||
-    !okRun(core.goRun)
-  ) {
+  if (!isSafeEmittedOutput(go, specs, first, seq, areas, grep, core)) {
     all = true;
     go = routerPkgs.map((p) => `./${p}`);
     seq = [];
@@ -3189,8 +3219,6 @@ async function emit(res, routerPkgs, specsAll) {
     core = coreSafeAll(routerPkgs, specsAll, core.reasons);
     res.reasons.push('всё: значение выбора не прошло проверку безопасных символов');
   }
-  // Ярус full (D-14): спеки выбраны не напрямую по области и не правкой самого спека — тесты
-  // @full отсеиваются; иначе (расширение) идут все тесты выбранных спеков. Полный выбор — пусто.
   const specsFullOk = res.specsFullOk ?? new Set();
   const invert = all || specs.some((s) => specsFullOk.has(s)) ? '' : '@full';
   if (invert) {
@@ -3200,17 +3228,7 @@ async function emit(res, routerPkgs, specsAll) {
     );
   }
   res.reasons.push(...core.reasons);
-  const nothing = !all && go.length === 0 && specs.length === 0;
-  const kind = all
-    ? 'полный'
-    : res.harness
-      ? 'обвязка'
-      : res.deps
-        ? 'зависимости'
-        : nothing
-          ? 'смоук'
-          : 'области';
-  res.reasons.push(`вид выбора: ${kind}`);
+  res.reasons.push(`вид выбора: ${determineSelectionKind(all, res, go, specs)}`);
   return [
     `RT_SELECT_ALL=${all ? 1 : 0}`,
     `RT_GO_PKGS=${quote(go.join(' '))}`,
@@ -3228,7 +3246,7 @@ async function emit(res, routerPkgs, specsAll) {
   ].join('\n');
 }
 
-async function main(argv) {
+function parseSelectCliArgs(argv) {
   const args = { base: null, head: null, files: null, explain: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -3237,7 +3255,6 @@ async function main(argv) {
     else if (a === '--files') args.files = (argv[++i] ?? '').split(',').filter(Boolean);
     else if (a === '--explain') args.explain = true;
     else if (a === '--hub-percent') {
-      // диагностика: сравнение порогов хаба (D-10) в select-replay.mjs
       const v = argv[++i] ?? '';
       if (!/^\d{1,3}(?:\.\d+)?$/.test(v) || Number(v) > 100) {
         console.error(`select-changed: --hub-percent: нужно число 0…100, получено ${JSON.stringify(v)}`);
@@ -3249,7 +3266,32 @@ async function main(argv) {
       process.exit(2);
     }
   }
+  return args;
+}
 
+async function emitFallbackSelection(err) {
+  const orEmpty = (fn) => {
+    try {
+      return fn();
+    } catch {
+      return [];
+    }
+  };
+  const res = {
+    all: true,
+    goSel: new Map(),
+    specsDirect: new Set(),
+    specsOther: new Set(),
+    areas: new Set(),
+    harness: false,
+    deps: false,
+    reasons: [`всё: выбор не удался (${err.message})`]
+  };
+  return { out: await emit(res, orEmpty(routerPackages), orEmpty(listRouterSpecs)), reasons: res.reasons };
+}
+
+async function main(argv) {
+  const args = parseSelectCliArgs(argv);
   let out;
   let reasons;
   let stopped = false;
@@ -3273,30 +3315,10 @@ async function main(argv) {
       out = await emit(res, routerPkgs, specsAll);
     }
   } catch (e) {
-    // Не смогли посчитать — безопасный вариант: всё
-    const orEmpty = (fn) => {
-      try {
-        return fn();
-      } catch {
-        return [];
-      }
-    };
-    const res = {
-      all: true,
-      goSel: new Map(),
-      specsDirect: new Set(),
-      specsOther: new Set(),
-      areas: new Set(),
-      harness: false,
-      deps: false,
-      reasons: [`всё: выбор не удался (${e.message})`]
-    };
-    out = await emit(res, orEmpty(routerPackages), orEmpty(listRouterSpecs));
-    reasons = res.reasons;
+    ({ out, reasons } = await emitFallbackSelection(e));
   }
 
   if (stopped) {
-    // причины остановки печатаются всегда, не только с --explain: stdout пуст
     console.error('выбор: остановлен (код 3) — полный выбор не подставляется');
     console.error('причины:');
     for (const r of reasons) console.error(`  - ${r}`);

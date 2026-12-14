@@ -40,7 +40,7 @@ export const updateState = writable<UpdateCheckState | null>(null);
 export async function refreshUpdateState(signal?: AbortSignal): Promise<void> {
   try {
     updateState.set(await apiFetchJSON<UpdateCheckState>('/api/update/state', { signal }));
-  } catch (_: any) {
+  } catch {
     // Нет связи или сессии — уведомление просто не покажется
   }
 }
