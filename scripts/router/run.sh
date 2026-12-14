@@ -312,6 +312,18 @@ if [ -n "${RELEASE:-}" ] && [ -n "$RT_NARROW" ] && { [ "$SUITE_NAME" = full ] ||
   exit 2
 fi
 
+# Опциональная быстрая остановка при первом реальном падении (RT_FAIL_FAST=1): не сужает входной
+# состав (narrow=none), поэтому полностью зелёный прогон с RT_FAIL_FAST=1 публикует статус штатно.
+RT_FAIL_FAST=${RT_FAIL_FAST:-0}
+case "$RT_FAIL_FAST" in
+  0 | 1) ;;
+  *)
+    echo "router-test: RT_FAIL_FAST: допустимы 0 и 1" >&2
+    exit 2
+    ;;
+esac
+export RT_FAIL_FAST
+
 # Ядро первой ветви набора changed (D-02): чётная контрольная сумма cksum строки SHA HEAD
 # (без перевода строки) — xray, нечётная — mihomo. Зависит только от SHA: повтор на том же
 # HEAD идёт под тем же ядром, а на разных коммитах ядра чередуются.
@@ -1161,7 +1173,7 @@ REACHABLE=""
 for t in $RT_TARGETS; do
   mkdir -p "$RT_REPORT/$t"
   rc=0
-  rt_stage "$t" reachable rt_ssh "$t" "true" || rc=$?
+  rt_stage "$t" reachable rt_ssh_retry "$t" "true" || rc=$?
   if [ "$rc" = 0 ]; then
     REACHABLE="$REACHABLE $t"
   else
@@ -1826,15 +1838,40 @@ EOF
     fi
     [ "$_cw" = 0 ] || _cov_flag=0
   fi
+  # Быстрая остановка цели при RT_FAIL_FAST=1: проверяет, появились ли в results.tsv XPASS или
+  # FAIL без признаков потери связи. При срабатывании фиксирует fail-fast-stop и невыполненные
+  # этапы/ветви в notrun.txt, ставит _stop=1 (пропуск _confirm_run и немедленный возврат снимка).
+  _fail_fast_check() {
+    [ "${RT_FAIL_FAST:-0}" = 1 ] || return 1
+    [ -f "$RT_REPORT/$_t/results.tsv" ] || return 1
+    awk -F'\t' -v re="$RT_STAND_RE" '$1 == "XPASS" || ($1 == "FAIL" && $4 !~ re) { f = 1 } END { exit !f }' "$RT_REPORT/$_t/results.tsv" || return 1
+    printf '%s\t%s\n' "${RT_CORE:--}" "$1" >>"$RT_REPORT/$_t/fail-fast-stop"
+    [ -z "${2:-}" ] || _notrun "$_c: остановлено по RT_FAIL_FAST=1 после этапа $1 ($2)"
+    for _ff_k in ${RT_CORES#*"$_c"}; do
+      if [ -n "$_sel_dir" ] && [ ! -f "$_sel_dir/$_ff_k.sel" ]; then
+        continue
+      fi
+      _notrun "ветвь $_ff_k: не выполнена (RT_FAIL_FAST=1)"
+    done
+    [ "$SUITE" = rerun ] || _notrun "подтверждающий перепрогон: не выполнен (RT_FAIL_FAST=1)"
+    _stop=1
+    echo "router-test: цель $_t: остановка по RT_FAIL_FAST=1 после этапа $1 — стенд восстанавливается по снимку" >&2
+    return 0
+  }
   # Сокращённые сроки (D-22): блок xcp-rt пишется только после снимка — восстановление возвращает
-  # xcp.env без него. Сбой — строка FAIL rt-env-write, ветви идут дальше: тесты читают действующий
-  # срок у процесса панели. Записанный блок ждёт смоук каждой ветви (RT_EXPECT_RT_ENV=1).
+  # xcp.env без него. При коде 3 (нет связи) ждём связь и повторяем один раз; если запись так и не
+  # удалась — ветви цели не запускаются (прогон без XCP_RT_* был бы заведомо красным).
   _rtenv_ok=0
+  _stop=0
   _cov_need_restart=0
   [ "$_cov_flag" != 1 ] || _cov_need_restart=1
   if [ "${RT_RTENV:-0}" = 1 ]; then
     _rw=0
     rt_stage "$_t" rt-env-write rt_rtenv_write "$_t" >"$RT_REPORT/$_t/rtenv.log" 2>&1 || _rw=$?
+    if [ "$_rw" = 3 ] && rt_wait_link "$_t" "$_link_wait"; then
+      _rw=0
+      rt_stage "$_t" rt-env-write-retry rt_rtenv_write "$_t" >>"$RT_REPORT/$_t/rtenv.log" 2>&1 || _rw=$?
+    fi
     if [ "$_rw" = 0 ]; then
       _rtenv_ok=1
       if [ "$_cov_flag" = 1 ] && ! grep -q 'unchanged' "$RT_REPORT/$_t/rtenv.log" 2>/dev/null; then
@@ -1842,15 +1879,21 @@ EOF
       fi
     elif [ "$_rw" = 3 ]; then
       rt_result "$_t" FAIL rt-env-write "нет связи, блок сокращённых сроков не записан"
+      _notrun "rt-env-write: связь не вернулась, ветви не запускались"
+      _stop=1
     else
       rt_result "$_t" FAIL rt-env-write "блок сокращённых сроков не записан или панель не поднялась после перезапуска (код $_rw, rtenv.log)"
       # Сбой мог прийти уже после записи (панель не ответила за 90 с): смоук ветви должен
       # ждать блок, который реально на месте, а не сообщать об «оставшемся от прерванного прогона».
       _rw_st=$(rt_rtenv_status "$_t" 2>/dev/null) || _rw_st=""
       case "$_rw_st" in *XCP_RT_*=*) _rtenv_ok=1 ;; esac
+      if [ "$_rtenv_ok" = 0 ]; then
+        _notrun "rt-env-write: блок сокращённых сроков не записан, ветви не запускались"
+        _stop=1
+      fi
     fi
   fi
-  if [ "$_cov_flag" = 1 ] && [ "$_cov_need_restart" = 1 ]; then
+  if [ "$_stop" = 0 ] && [ "$_cov_flag" = 1 ] && [ "$_cov_need_restart" = 1 ]; then
     _cwr=0
     rt_stage "$_t" rt-covenv-restart rt_rtenv_restart "$_t" >>"$RT_REPORT/$_t/covenv.log" 2>&1 || _cwr=$?
     if [ "$_cwr" != 0 ]; then
@@ -1863,10 +1906,8 @@ EOF
   # ядро, которое сейчас на стенде (после последнего успешного переключения): с него начинается
   # подтверждающий перепрогон
   _cur=""
-  # 1 — цикл ветвей прерван: связь со стендом не вернулась или сменилась версия стенда (_vstop=1);
-  # подтверждающего перепрогона нет
-  _stop=0
   for _c in $RT_CORES; do
+    [ "$_stop" = 0 ] || break
     # Состав из <ядро>.sel: у ветви без файла тестов нет — она пропускается целиком
     if [ -n "$_sel_dir" ] && [ ! -f "$_sel_dir/$_c.sel" ]; then
       continue
@@ -1977,14 +2018,26 @@ EOF
     if [ "$_first" = 0 ] && [ "${RT_RTENV:-0}" = 1 ]; then
       _rw2=0
       rt_stage "$_t" "rt-env-write-$_c" rt_rtenv_write "$_t" >>"$RT_REPORT/$_t/rtenv.log" 2>&1 || _rw2=$?
+      if [ "$_rw2" = 3 ] && rt_wait_link "$_t" "$_link_wait"; then
+        _rw2=0
+        rt_stage "$_t" "rt-env-write-$_c-retry" rt_rtenv_write "$_t" >>"$RT_REPORT/$_t/rtenv.log" 2>&1 || _rw2=$?
+      fi
       if [ "$_rw2" = 0 ]; then
         _rtenv_ok=1
       elif [ "$_rw2" = 3 ]; then
         rt_result "$_t" FAIL "rt-env-write-$_c" "нет связи, блок сокращённых сроков перед ветвью $_c не сверен"
+        _notrun "rt-env-write-$_c: связь не вернулась, ветвь $_c не выполнена"
+        _stop=1
+        break
       else
         rt_result "$_t" FAIL "rt-env-write-$_c" "блок сокращённых сроков перед ветвью $_c не сверен или панель не поднялась после перезапуска (код $_rw2, rtenv.log)"
         _rw_st=$(rt_rtenv_status "$_t" 2>/dev/null) || _rw_st=""
         case "$_rw_st" in *XCP_RT_*=*) _rtenv_ok=1 ;; esac
+        if [ "$_rtenv_ok" = 0 ]; then
+          _notrun "rt-env-write-$_c: блок сокращённых сроков не сверен, ветвь $_c не выполнена"
+          _stop=1
+          break
+        fi
       fi
     fi
 
@@ -2119,6 +2172,9 @@ EOF
     fi
     # хвост xcp.log пишет наблюдатель (без него — смоук без окна не пишет)
     [ ! -f "$RT_REPORT/$_t/xcp-log-tail.txt" ] || mv "$RT_REPORT/$_t/xcp-log-tail.txt" "$_bdir/xcp-log-tail.txt"
+    if _fail_fast_check "pw-read-$_c" "$(_vs_rest pw-read)"; then
+      break
+    fi
 
     # 2б. сэмплер PID ядра (см. _kpid_start) и сверка часов ПК и устройства: clock.tsv — середина
     # интервала вызова ssh на ПК и эпоха устройства. Нет связи (смоук вернул 3) — не запускается.
@@ -2161,6 +2217,11 @@ EOF
 
       # 3а. стенд после разрушающих тестов должен прийти в рабочее состояние
       rt_stage "$_t" "settle-$_c" _bg _settle "$_t" || true
+      if _fail_fast_check "go-$_c" "$(_vs_rest go)"; then
+        _kpid_stop "$_t" "$_ks" "$_bdir"
+        _ks=""
+        break
+      fi
     else
       rt_result "$_t" SKIP go "$_b_skip"
     fi
@@ -2202,6 +2263,9 @@ EOF
     # 4а. остановка сэмплера и забор смен PID ядра ветви: до смоука следующей ветви
     _kpid_stop "$_t" "$_ks" "$_bdir"
     _ks=""
+    if _fail_fast_check "pw-$_c" ""; then
+      break
+    fi
   done
   RT_CORE=""
   # Выгрузка метаданных, счётчиков и телеметрии D-25 (VmHWM, размер /opt/tmp/xcp-cov) до восстановления
@@ -2915,6 +2979,11 @@ done
   [ -z "${RELEASE:-}" ] || echo "- Релиз: $RELEASE"
   echo "- Проверены цели: $(printf '%s' "$RT_TARGETS" | tr ' ' ',')"
   [ "$RT_INTR" != 1 ] || echo "- Прерван: да (сигнал); оборваны этапы: ${INTR_STAGES:--}"
+  _ff_any=0
+  for _ff_t in $RT_TARGETS; do
+    [ ! -f "$RT_REPORT/$_ff_t/fail-fast-stop" ] || _ff_any=1
+  done
+  [ "$_ff_any" != 1 ] || echo "- Остановлен рано (RT_FAIL_FAST=1): да"
   echo
   for t in $RT_TARGETS; do
     arch=$(rt_get "$t" ARCH)
@@ -3032,6 +3101,9 @@ publish_release_status() {
       _preason="сбой связи ПК↔стенд"
     elif [ ! -f "$_pres" ]; then
       _preason="результатов нет"
+    elif [ -f "$RT_REPORT/$_pt/fail-fast-stop" ]; then
+      # прогон остановлен при первом падении (RT_FAIL_FAST=1): неполный, статус не отправляется
+      _preason="остановлен по RT_FAIL_FAST=1"
     elif [ -s "$RT_REPORT/$_pt/notrun.txt" ]; then
       # связь не вернулась или часть набора после обрыва не выполнена (D-21, D-26)
       _preason="сбой связи ПК↔стенд"

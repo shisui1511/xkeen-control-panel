@@ -84,19 +84,33 @@ rt_get() {
   eval "printf '%s' \"\${XCP_T_${1}_${2}:-}\""
 }
 
-# ssh на цель. Код 255 (нет связи) превращается в 3. Первая строка удалённой
-# команды выставляет PATH Entware, как в обычном входе: иначе tar, curl и прочее
-# берутся из прошивки.
+# ssh на цель. Код 255 (нет связи) превращается в 3. При RT_SSH_RETRY=1 и без stdin
+# повторяет обрыв рукопожатия/связи (код 255) до 3 попыток с паузами 2 и 5 с.
+# Первая строка удалённой команды выставляет PATH Entware, как в обычном входе:
+# иначе tar, curl и прочее берутся из прошивки.
 rt_ssh() {
   _id=$1
   shift
   _alias=$(rt_get "$_id" SSH)
-  _rc=0
-  if [ "${RT_SSH_STDIN:-0}" = 1 ]; then
-    ssh -o BatchMode=yes -o ConnectTimeout=15 "$_alias" "PATH=/opt/bin:/opt/sbin:\$PATH; export PATH; $*" || _rc=$?
-  else
-    ssh -n -o BatchMode=yes -o ConnectTimeout=15 "$_alias" "PATH=/opt/bin:/opt/sbin:\$PATH; export PATH; $*" || _rc=$?
+  _max=1
+  if [ "${RT_SSH_RETRY:-0}" = 1 ] && [ "${RT_SSH_STDIN:-0}" != 1 ]; then
+    _max=3
   fi
+  _try=1
+  _rc=0
+  while :; do
+    _rc=0
+    if [ "${RT_SSH_STDIN:-0}" = 1 ]; then
+      ssh -o BatchMode=yes -o ConnectTimeout=15 -o ConnectionAttempts=3 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 "$_alias" "PATH=/opt/bin:/opt/sbin:\$PATH; export PATH; $*" || _rc=$?
+    else
+      ssh -n -o BatchMode=yes -o ConnectTimeout=15 -o ConnectionAttempts=3 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 "$_alias" "PATH=/opt/bin:/opt/sbin:\$PATH; export PATH; $*" || _rc=$?
+    fi
+    if [ "$_rc" != 255 ] || [ "$_try" -ge "$_max" ]; then
+      break
+    fi
+    if [ "$_try" = 1 ]; then sleep 2; else sleep 5; fi
+    _try=$((_try + 1))
+  done
   if [ "$_rc" = 255 ]; then
     echo "цель $_id: нет связи по ssh" >&2
     return 3
@@ -104,13 +118,33 @@ rt_ssh() {
   return "$_rc"
 }
 
-# scp на цель: rt_scp <id> <локальный файл> <путь на роутере>. На роутерах нет
-# sftp-server, поэтому -O.
+# Идемпотентный ssh с повтором обрыва рукопожатия (код 255, до 3 попыток).
+rt_ssh_retry() {
+  RT_SSH_RETRY=1 rt_ssh "$@"
+}
+
+# scp на цель: rt_scp [-r] <id> <локальный путь> <путь на роутере>. На роутерах нет
+# sftp-server, поэтому -O. Повторяет код 255 до 3 попыток (паузы 2 и 5 с).
 rt_scp() {
+  _rec=""
+  if [ "${1:-}" = "-r" ]; then
+    _rec="-r"
+    shift
+  fi
   _id=$1
   _alias=$(rt_get "$_id" SSH)
+  _try=1
   _rc=0
-  scp -O -q -o BatchMode=yes -o ConnectTimeout=15 "$2" "$_alias:$3" || _rc=$?
+  while :; do
+    _rc=0
+    # shellcheck disable=SC2086
+    scp -O -q $_rec -o BatchMode=yes -o ConnectTimeout=15 -o ConnectionAttempts=3 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 "$2" "$_alias:$3" || _rc=$?
+    if [ "$_rc" != 255 ] || [ "$_try" -ge 3 ]; then
+      break
+    fi
+    if [ "$_try" = 1 ]; then sleep 2; else sleep 5; fi
+    _try=$((_try + 1))
+  done
   if [ "$_rc" = 255 ]; then
     echo "цель $_id: нет связи по scp" >&2
     return 3
@@ -354,9 +388,9 @@ RT_SNAP_DIR=/opt/tmp/xcp-rt-snap
 rt_snap_remote() {
   _id=$1
   _sub=$2
-  rt_ssh "$_id" "mkdir -p $RT_SNAP_DIR" || return $?
+  RT_SSH_RETRY=1 rt_ssh "$_id" "mkdir -p $RT_SNAP_DIR" || return $?
   rt_scp "$_id" "$(rt_repo_root)/scripts/router/snapshot.sh" "$RT_SNAP_DIR/snapshot.sh" || return $?
-  rt_ssh "$_id" "sh $RT_SNAP_DIR/snapshot.sh $_sub"
+  RT_SSH_RETRY=1 rt_ssh "$_id" "sh $RT_SNAP_DIR/snapshot.sh $_sub"
 }
 
 # Предполётная проверка и снимок цели. Пишет FAIL preflight / snapshot в results.tsv.
@@ -623,7 +657,7 @@ rt_rtenv_write() {
   _rw_id=$1
   _rw_scr=$(rt_rtenv_script write) || return 1
   _rw_rc=0
-  _rw_out=$(rt_ssh "$_rw_id" "$_rw_scr") || _rw_rc=$?
+  _rw_out=$(RT_SSH_RETRY=1 rt_ssh "$_rw_id" "$_rw_scr") || _rw_rc=$?
   [ -z "$_rw_out" ] || printf '%s\n' "$_rw_out"
   [ "$_rw_rc" != 3 ] || return 3
   if [ "$_rw_rc" != 0 ]; then
@@ -649,7 +683,7 @@ rt_rtenv_clear() {
   _rcl_nr=${2:-}
   _rcl_scr=$(rt_rtenv_script clear $_rcl_nr) || return 2
   _rcl_rc=0
-  _rcl_out=$(rt_ssh "$_rcl_id" "$_rcl_scr") || _rcl_rc=$?
+  _rcl_out=$(RT_SSH_RETRY=1 rt_ssh "$_rcl_id" "$_rcl_scr") || _rcl_rc=$?
   [ -z "$_rcl_out" ] || printf '%s\n' "$_rcl_out"
   [ "$_rcl_rc" != 3 ] || return 3
   if [ "$_rcl_rc" != 0 ]; then
@@ -679,7 +713,7 @@ rt_rtenv_restart() {
   _rrs_id=$1
   _rrs_scr=$(rt_rtenv_script restart) || return 1
   _rrs_rc=0
-  _rrs_out=$(rt_ssh "$_rrs_id" "$_rrs_scr") || _rrs_rc=$?
+  _rrs_out=$(RT_SSH_RETRY=1 rt_ssh "$_rrs_id" "$_rrs_scr") || _rrs_rc=$?
   [ -z "$_rrs_out" ] || printf '%s\n' "$_rrs_out"
   [ "$_rrs_rc" != 3 ] || return 3
   if [ "$_rrs_rc" != 0 ]; then
@@ -700,7 +734,7 @@ rt_rtenv_restart() {
 # Коды: 0 — прочитано, 1 — сбой сценария, 3 — нет связи.
 rt_rtenv_status() {
   _rst_scr=$(rt_rtenv_script status) || return 1
-  rt_ssh "$1" "$_rst_scr"
+  RT_SSH_RETRY=1 rt_ssh "$1" "$_rst_scr"
 }
 
 # --- окружение покрытия Go на время SUITE=coverage (RTR-10, D-23, D-26) --------------------------
@@ -850,7 +884,7 @@ rt_covenv_write() {
   _cw_nr=${2:-}
   _cw_scr=$(rt_covenv_script write $_cw_nr) || return 2
   _cw_rc=0
-  _cw_out=$(rt_ssh "$_cw_id" "$_cw_scr") || _cw_rc=$?
+  _cw_out=$(RT_SSH_RETRY=1 rt_ssh "$_cw_id" "$_cw_scr") || _cw_rc=$?
   [ -z "$_cw_out" ] || printf '%s\n' "$_cw_out"
   [ "$_cw_rc" != 3 ] || return 3
   if [ "$_cw_rc" != 0 ]; then
@@ -880,7 +914,7 @@ rt_covenv_clear() {
   _cc_nr=${2:-}
   _cc_scr=$(rt_covenv_script clear $_cc_nr) || return 2
   _cc_rc=0
-  _cc_out=$(rt_ssh "$_cc_id" "$_cc_scr") || _cc_rc=$?
+  _cc_out=$(RT_SSH_RETRY=1 rt_ssh "$_cc_id" "$_cc_scr") || _cc_rc=$?
   [ -z "$_cc_out" ] || printf '%s\n' "$_cc_out"
   [ "$_cc_rc" != 3 ] || return 3
   if [ "$_cc_rc" != 0 ]; then

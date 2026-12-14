@@ -711,7 +711,13 @@ EOF
     fi
     # Мягкая остановка сессии (D-14): если во время группы на устройстве появился флаг stop,
     # оставшиеся группы RT_GO_RUN_SEQ не стартуют (уборщик этой группы уже отработал).
-    if [ "$SEQ" = 1 ] && [ -n "$(printf '%s' "$GROUPS" | sed -n "$((_gi + 1)),\$p")" ]; then
+    _rest_groups=$(printf '%s' "$GROUPS" | sed -n "$((_gi + 1)),\$p")
+    if [ "${RT_FAIL_FAST:-0}" = 1 ] && [ "$PKG_BAD" -gt 0 ] && [ -n "$_rest_groups" ]; then
+      printf '%s\t%s\n' "${CORE:--}" "$vbound" >>"$RT_REPORT/$ID/fail-fast-stop"
+      printf '%s: остановлено по RT_FAIL_FAST=1 после падения в %s\n' "${CORE:--}" "$vbound" >>"$RT_REPORT/$ID/notrun.txt"
+      break
+    fi
+    if [ "$SEQ" = 1 ] && [ -n "$_rest_groups" ]; then
       if rt_ssh "$ID" "[ -f $RWD/stop ]" 2>/dev/null; then
         break
       fi
