@@ -28,7 +28,7 @@ type RestartLogEntry struct {
 }
 
 // xkeenRestartWindow is the grace window during Restart and SwitchKernel (D-06).
-const xkeenRestartWindow = 60 * time.Second
+const xkeenRestartWindow = 90 * time.Second
 
 type XKeenService struct {
 	BinaryPath string
@@ -208,7 +208,7 @@ func (s *XKeenService) Start() (string, error) {
 	s.intentionalStop = false
 	s.stateMu.Unlock()
 
-	out, err := s.runWithTimeout("-start", 30*time.Second)
+	out, err := s.runWithTimeout("-start", 60*time.Second)
 	s.RecordAction("start", out, err)
 	s.runLifecycleHook()
 	return out, err
@@ -219,7 +219,7 @@ func (s *XKeenService) Stop() (string, error) {
 	s.intentionalStop = true
 	s.stateMu.Unlock()
 
-	out, err := s.runWithTimeout("-stop", 30*time.Second)
+	out, err := s.runWithTimeout("-stop", 60*time.Second)
 	s.RecordAction("stop", out, err)
 	s.runLifecycleHook()
 	return out, err
@@ -231,7 +231,7 @@ func (s *XKeenService) Restart() (string, error) {
 	s.inRestartUntil = s.now().Add(xkeenRestartWindow)
 	s.stateMu.Unlock()
 
-	out, err := s.runWithTimeout("-restart", 45*time.Second)
+	out, err := s.runWithTimeout("-restart", 60*time.Second)
 	s.RecordAction("restart", out, err)
 	s.runLifecycleHook()
 	return out, err
@@ -247,12 +247,14 @@ func (s *XKeenService) SwitchKernel(name string) (string, error) {
 	s.inRestartUntil = s.now().Add(xkeenRestartWindow)
 	s.stateMu.Unlock()
 
+	// В отличие от отвязанных -start/-stop/-restart, команды -xray/-mihomo
+	// выполняются синхронно и сами останавливают прежнее ядро и выгружают правила.
 	var out string
 	var err error
 	if name == "xray" {
-		out, err = s.runWithTimeout("-xray", 30*time.Second)
+		out, err = s.runWithTimeout("-xray", 90*time.Second)
 	} else {
-		out, err = s.runWithTimeout("-mihomo", 30*time.Second)
+		out, err = s.runWithTimeout("-mihomo", 90*time.Second)
 	}
 	s.RecordAction("switch_kernel:"+name, out, err)
 	s.runLifecycleHook()
