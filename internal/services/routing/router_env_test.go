@@ -571,8 +571,8 @@ func (c *rtMihomoCore) start(t *testing.T, e *rtEnv) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 		},
 	}}
-	rtWaitCond(t, 60*time.Second, "ответ Clash API отдельного процесса", func() bool {
-		req, err := http.NewRequest(http.MethodGet, "http://localhost/proxies", nil)
+	probeOK := func(path string) bool {
+		req, err := http.NewRequest(http.MethodGet, "http://localhost"+path, nil)
 		if err != nil {
 			return false
 		}
@@ -585,6 +585,9 @@ func (c *rtMihomoCore) start(t *testing.T, e *rtEnv) {
 		}
 		_ = resp.Body.Close()
 		return resp.StatusCode == http.StatusOK
+	}
+	rtWaitCond(t, 60*time.Second, "ответ Clash API отдельного процесса", func() bool {
+		return probeOK("/proxies") && probeOK("/providers/proxies")
 	})
 }
 

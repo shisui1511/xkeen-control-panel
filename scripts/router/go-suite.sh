@@ -212,6 +212,7 @@ if [ -n "${RT_GO_RUN_SEQ:-}" ]; then
 fi
 
 ARCH=$(rt_get "$ID" ARCH)
+RBIN=/opt/tmp/xcp-rt-bin
 RWD=/opt/tmp/xcp-rt
 ROOT=$(rt_repo_root)
 BIN_DIR="$ROOT/build/router/bin/$ARCH"
@@ -233,7 +234,7 @@ cleanup() {
     curl -sk --connect-timeout 10 --max-time 20 -b "$JAR" -X POST -H "X-CSRF-Token: $CSRF" -o /dev/null "$URL/api/auth/logout" || true
   fi
   rm -f "$JAR" "$SESSION_LOCAL" "${SUB_LOCAL:-}"
-  rt_ssh "$ID" "rm -rf $RWD" >/dev/null 2>&1 || true
+  rt_ssh_retry "$ID" "rm -rf /tmp/xcp-rt /opt/tmp/xcp-rt $RBIN" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 # Прерывание сигналом: dash не выполняет EXIT-trap, когда процесс гибнет от необработанного
@@ -297,16 +298,43 @@ parse_jsonl() {
 }
 
 # --- каталог на устройстве -----------------------------------------------------
+# Тестовые ELF-бинарники (20–35 МБ) лежат в RBIN (/opt/tmp/xcp-rt-bin), чтобы не тратить ОЗУ tmpfs.
+# Рабочий каталог данных тестов RWD (XCP_RT_WORKDIR: временные конфиги, bbolt cache.db, session.env)
+# размещается в tmpfs (/tmp/xcp-rt), если там свободно >= 64 МБ и /tmp не смонтирован с noexec;
+# иначе используется запасной /opt/tmp/xcp-rt.
 rc=0
-rt_ssh "$ID" "rm -rf $RWD; mkdir -p $RWD; chmod 700 $RWD" || rc=$?
+RWD=$(rt_ssh_retry "$ID" '
+  rm -rf /tmp/xcp-rt /opt/tmp/xcp-rt /opt/tmp/xcp-rt-bin
+  mkdir -p /opt/tmp/xcp-rt-bin && chmod 700 /opt/tmp/xcp-rt-bin || exit 1
+  avail=$(df -Pk /tmp 2>/dev/null | awk "NR==2{print \$4+0}")
+  if [ -d /tmp ] && [ "${avail:-0}" -ge 65536 ]; then
+    p="/tmp/.xcp-rt-exec.$$"
+    printf "#!/bin/sh\nexit 0\n" >"$p" 2>/dev/null && chmod 700 "$p" 2>/dev/null && "$p" 2>/dev/null
+    erc=$?
+    rm -f "$p"
+    if [ "$erc" = 0 ] && mkdir -p /tmp/xcp-rt && chmod 700 /tmp/xcp-rt; then
+      echo /tmp/xcp-rt
+      exit 0
+    fi
+  fi
+  mkdir -p /opt/tmp/xcp-rt && chmod 700 /opt/tmp/xcp-rt && echo /opt/tmp/xcp-rt
+') || rc=$?
+RWD=$(printf '%s\n' "$RWD" | tail -n 1 | tr -d '\r')
 if [ "$rc" != 0 ]; then
   if [ "$rc" = 3 ]; then
     rt_result "$ID" FAIL reachable "нет связи"
     exit 3
   fi
-  rt_result "$ID" FAIL "go:setup" "не удалось создать $RWD на устройстве (код $rc)"
+  rt_result "$ID" FAIL "go:setup" "не удалось создать рабочий каталог на устройстве (код $rc)"
   exit 1
 fi
+case "$RWD" in
+  /tmp/xcp-rt | /opt/tmp/xcp-rt) ;;
+  *)
+    rt_result "$ID" FAIL "go:setup" "неожиданный путь рабочего каталога на устройстве: $RWD"
+    exit 1
+    ;;
+esac
 
 # --- сессия панели и данные ссылок -----------------------------------------------
 # Вход делается с ПК: пароль на устройство не передаётся, тело запроса строится через
@@ -370,8 +398,8 @@ fi
 LINKS_ENV=""
 if [ -d "$ROOT/internal/nodes/testdata/links" ]; then
   rc=0
-  scp -O -q -r -o BatchMode=yes -o ConnectTimeout=15 "$ROOT/internal/nodes/testdata/links" "$(rt_get "$ID" SSH):$RWD/links" || rc=$?
-  if [ "$rc" = 255 ]; then
+  rt_scp -r "$ID" "$ROOT/internal/nodes/testdata/links" "$RWD/links" || rc=$?
+  if [ "$rc" = 3 ]; then
     rt_result "$ID" FAIL reachable "нет связи"
     exit 3
   elif [ "$rc" = 0 ]; then
@@ -386,8 +414,8 @@ fi
 INPUTS_ENV=""
 if [ -d "$ROOT/internal/nodes/testdata/inputs" ]; then
   rc=0
-  scp -O -q -r -o BatchMode=yes -o ConnectTimeout=15 "$ROOT/internal/nodes/testdata/inputs" "$(rt_get "$ID" SSH):$RWD/inputs" || rc=$?
-  if [ "$rc" = 255 ]; then
+  rt_scp -r "$ID" "$ROOT/internal/nodes/testdata/inputs" "$RWD/inputs" || rc=$?
+  if [ "$rc" = 3 ]; then
     rt_result "$ID" FAIL reachable "нет связи"
     exit 3
   elif [ "$rc" = 0 ]; then
@@ -516,7 +544,10 @@ for _grp in $GROUPS; do
           ready=0
         else
           rc=0
-          rt_scp "$ID" "$bin" "$RWD/$name.test" || rc=$?
+          rt_scp "$ID" "$bin" "$RBIN/$name.test" || rc=$?
+          if [ "$rc" = 0 ]; then
+            rt_ssh_retry "$ID" "chmod 700 $RBIN/$name.test && sync" >/dev/null 2>&1 || rc=$?
+          fi
           if [ "$rc" = 3 ]; then
             LOST=1
             break
@@ -580,7 +611,7 @@ for _grp in $GROUPS; do
     cat >"$runner" <<EOF
 cd $RWD
 rm -f $RWD/expect-version
-XCP_RT_ARCH=$ARCH XCP_RT_CORE=$CORE XCP_RT_WORKDIR=$RWD $COV_ENV $SESSION_ENV $LINKS_ENV $INPUTS_ENV $CONTRACT_ENV $ROUTING_CONTRACT_ENV $SETUP_ENV $SUB_ENV ./$name.test -test.v=test2json -test.run '$runre'$SKIPARG -test.timeout 120m &
+XCP_RT_ARCH=$ARCH XCP_RT_CORE=$CORE XCP_RT_WORKDIR=$RWD $COV_ENV $SESSION_ENV $LINKS_ENV $INPUTS_ENV $CONTRACT_ENV $ROUTING_CONTRACT_ENV $SETUP_ENV $SUB_ENV $RBIN/$name.test -test.v=test2json -test.run '$runre'$SKIPARG -test.timeout 120m &
 T=\$!
 ( while kill -0 \$T 2>/dev/null; do grep VmHWM /proc/\$T/status > $RWD/$tag.hwm 2>/dev/null; sleep 1; done ) &
 W=\$!
@@ -590,7 +621,7 @@ kill \$W 2>/dev/null
 EOF
     if [ "$cleanup_sep" = 1 ]; then
       cat >>"$runner" <<EOF
-XCP_RT_ARCH=$ARCH XCP_RT_CORE=$CORE XCP_RT_WORKDIR=$RWD $SESSION_ENV $LINKS_ENV $INPUTS_ENV $CONTRACT_ENV $ROUTING_CONTRACT_ENV $SETUP_ENV $SUB_ENV ./$name.test -test.v=test2json -test.run '^TestRouterZZFamilyCleanup\$' -test.timeout 10m
+XCP_RT_ARCH=$ARCH XCP_RT_CORE=$CORE XCP_RT_WORKDIR=$RWD $SESSION_ENV $LINKS_ENV $INPUTS_ENV $CONTRACT_ENV $ROUTING_CONTRACT_ENV $SETUP_ENV $SUB_ENV $RBIN/$name.test -test.v=test2json -test.run '^TestRouterZZFamilyCleanup\$' -test.timeout 10m
 crc=\$?
 if [ "\$rc" != 0 ]; then
   exit "\$rc"
@@ -711,16 +742,23 @@ EOF
     fi
     # Мягкая остановка сессии (D-14): если во время группы на устройстве появился флаг stop,
     # оставшиеся группы RT_GO_RUN_SEQ не стартуют (уборщик этой группы уже отработал).
-    if [ "$SEQ" = 1 ] && [ -n "$(printf '%s' "$GROUPS" | sed -n "$((_gi + 1)),\$p")" ]; then
+    _rest_groups=$(printf '%s' "$GROUPS" | sed -n "$((_gi + 1)),\$p")
+    if [ "${RT_FAIL_FAST:-0}" = 1 ] && [ "$PKG_BAD" -gt 0 ] && [ -n "$_rest_groups" ]; then
+      printf '%s\t%s\n' "${CORE:--}" "$vbound" >>"$RT_REPORT/$ID/fail-fast-stop"
+      printf '%s: остановлено по RT_FAIL_FAST=1 после падения в %s\n' "${CORE:--}" "$vbound" >>"$RT_REPORT/$ID/notrun.txt"
+      break
+    fi
+    if [ "$SEQ" = 1 ] && [ -n "$_rest_groups" ]; then
       if rt_ssh "$ID" "[ -f $RWD/stop ]" 2>/dev/null; then
         break
       fi
     fi
   fi
 
-  # последняя группа пакета прошла без обрыва связи — пакет в go-done.txt
+  # последняя группа пакета прошла без обрыва связи — пакет в go-done.txt, бинарник удаляем
   if ! printf '%s' "$GROUPS" | sed -n "$((_gi + 1)),\$p" | cut -f1 | grep -qxF -e "$pkg"; then
     printf '%s\n' "$pkg" >>"$ART/go-done.txt"
+    rt_ssh_retry "$ID" "rm -f $RBIN/$name.test" >/dev/null 2>&1 || true
   fi
 done
 IFS=$_ifs

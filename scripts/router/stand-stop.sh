@@ -33,5 +33,5 @@ export ROUTERS
 rt_load_targets >/dev/null || exit 1
 
 rc=0
-rt_ssh "$ID" 'if [ -d /opt/tmp/xcp-rt ]; then : > /opt/tmp/xcp-rt/stop; fi' || rc=$?
+rt_ssh_retry "$ID" 'for d in /tmp/xcp-rt /opt/tmp/xcp-rt; do if [ -d "$d" ]; then : > "$d/stop"; fi; done' || rc=$?
 exit "$rc"

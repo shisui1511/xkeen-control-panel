@@ -87,7 +87,7 @@ function semverKey(tag) {
   return tag.replace(/^v/, "").split("-")[0].split(".").map(Number);
 }
 function newestStableMerged(sha) {
-  let out = "";
+  let out;
   try {
     out = git(["tag", "--merged", sha, "--list", "v*"]);
   } catch {
@@ -160,15 +160,18 @@ function readText(file) {
   }
 }
 
-/** Набор, релиз и признак прерывания из summary.md (иначе report.md). */
+/** Набор, релиз, признак прерывания и родительская база добора из summary.md (иначе report.md). */
 function reportInfo(dir) {
   const text = readText(path.join(dir, "summary.md")) ?? readText(path.join(dir, "report.md"));
   if (text === null) return null;
   const pick = (re) => (text.match(re) || [])[1] || "";
+  const dm = text.match(/^- Добор: база (\S+) \((\S+)\),/m);
   return {
     suite: pick(/^- Набор: (\S+)/m),
     release: pick(/^- Релиз: (\S+)/m),
     interrupted: /^- Прерван: да/m.test(text),
+    parentTag: dm ? dm[1] : "",
+    parentReport: dm ? dm[2] : "",
   };
 }
 
@@ -185,14 +188,51 @@ function gitLines(args) {
 /** Роутерные тесты и их помощники: Go-тесты, спеки и lib/ Playwright, пакет routertest. */
 const isTestFile = (f) => /_test\.go$/.test(f) || f.startsWith("frontend/tests/router/") || f.startsWith("internal/routertest/");
 
+/** Собирает множество ядер с тестами go:/pw: и признак пройденного смоука цели. */
+function parseTargetCores(dir, t) {
+  const cores = new Set();
+  let hasSmoke = false;
+  for (const line of (readText(path.join(dir, t, "results.tsv")) || "").split("\n")) {
+    const f = line.split("\t");
+    if (f.length < 3) continue;
+    if (f[0] === "PASS" && f[2] === "kernel-running") hasSmoke = true;
+    if (CORES.includes(f[1]) && /^(go|pw):/.test(f[2])) cores.add(f[1]);
+  }
+  return { cores, hasSmoke };
+}
+
+/** Проверка того, что для каждого ядра delta.sel.d с COUNT > 0 есть результаты в results.tsv. */
+function deltaSelCoresProblem(dir, t, cores) {
+  const selDir = path.join(dir, t, "delta.sel.d");
+  if (!fs.existsSync(selDir)) return "";
+  for (const c of CORES) {
+    const selText = readText(path.join(selDir, `${c}.sel`));
+    if (selText === null) continue;
+    const cnt = Number((selText.match(/^COUNT=(\d+)/m) || [])[1] || 0);
+    if (cnt > 0 && !cores.has(c)) return `в базе delta цели ${t} нет тестов ядра ${c} при COUNT=${cnt}`;
+  }
+  return "";
+}
+
+/** Проверка покрытия ядер для одной цели отчёта (full: оба ядра; delta: смоук и ядра с COUNT > 0). */
+function targetCoresProblem(dir, t, suite) {
+  const { cores, hasSmoke } = parseTargetCores(dir, t);
+  if (suite !== "delta") {
+    for (const c of CORES) if (!cores.has(c)) return `в базе цели ${t} нет тестов ядра ${c}: матрица неполная`;
+    return "";
+  }
+  if (!hasSmoke) return `в базе delta цели ${t} нет пройденного смоука (kernel-running)`;
+  return deltaSelCoresProblem(dir, t, cores);
+}
+
 /**
  * Полнота базы: в добор идут только упавшие в базе и выбор по диффу, поэтому тест, не шедший в базе,
  * не проверяется ни там, ни здесь. База годится, только если сама опубликовала бы stand/<arch>-full:
- * чистое дерево, состав без сужения окружением (narrow=none в meta пишет run.sh), обе ветви матрицы
+ * чистое дерево, состав без сужения окружением (narrow=none в meta пишет run.sh), полная матрица
  * ядер, пустой notrun.txt и отправленный статус полного прогона (его publish_release_status пишет
  * лишь после своих проверок: обрыв без догона, сбой деплоя). Пустая строка — годится.
  */
-function completenessProblem(dir) {
+function completenessProblem(dir, suite = "full") {
   const meta = readText(path.join(dir, "meta")) || "";
   const md = readText(path.join(dir, "report.md")) || "";
   if (!/^dirty=false\s*$/m.test(meta) || /\(незакоммиченные правки: true\)/.test(md)) {
@@ -214,12 +254,8 @@ function completenessProblem(dir) {
   for (const t of targets) {
     const nr = path.join(dir, t, "notrun.txt");
     if (fs.existsSync(nr) && fs.statSync(nr).size > 0) return `в базе не выполнена часть набора цели ${t} (notrun.txt)`;
-    const cores = new Set();
-    for (const line of (readText(path.join(dir, t, "results.tsv")) || "").split("\n")) {
-      const f = line.split("\t");
-      if (f.length >= 3 && CORES.includes(f[1]) && /^(go|pw):/.test(f[2])) cores.add(f[1]);
-    }
-    for (const c of CORES) if (!cores.has(c)) return `в базе цели ${t} нет тестов ядра ${c}: матрица неполная`;
+    const coreErr = targetCoresProblem(dir, t, suite);
+    if (coreErr) return coreErr;
   }
   return "";
 }
@@ -243,13 +279,70 @@ function lateTestsProblem(dir, aTag, aSha, bTag, bSha) {
   return `тесты HEAD изменены после прогона базы вне диффа ${aTag}..${bTag}: ${out.slice(0, 3).join(", ")}${out.length > 3 ? ` и ещё ${out.length - 3}` : ""}`;
 }
 
+/** Проверка строгого предка в той же вехе: pTag -> aSha, новее stableSha. */
+function parentTagProblem(pTag, aSha, stableSha) {
+  const pSha = tagCommit(pTag);
+  if (!pSha) return `тега родительской базы ${pTag} нет в локальном git`;
+  if (pSha === aSha || !gitOk(["merge-base", "--is-ancestor", pSha, aSha])) {
+    return `родительская база ${pTag} не строгий предок тега базы`;
+  }
+  if (stableSha && (pSha === stableSha || !gitOk(["merge-base", "--is-ancestor", stableSha, pSha]))) {
+    return `родительская база ${pTag} старше последнего stable: другая веха`;
+  }
+  return "";
+}
+
+/** Проверка родительского отчёта в цепочке добора (на диске либо в истории при ротации). */
+function parentReportProblem(info, pSha, stableSha, historyByReport, seen) {
+  const pDir = resolveReport(info.parentReport);
+  if (!pDir) {
+    const h = historyByReport.get(info.parentReport);
+    const validSuite = h && (h.suite === "full" || h.suite === "delta");
+    if (!validSuite || h.release !== info.parentTag) {
+      return `родительская база ${info.parentReport} (${info.parentTag}) не найдена ни на диске, ни в истории`;
+    }
+    return "";
+  }
+  const pInfo = reportInfo(pDir);
+  if (!pInfo || pInfo.interrupted) return `родительская база ${info.parentReport} отсутствует или прервана`;
+  if (pInfo.release !== info.parentTag) return `родительская база ${info.parentReport}: тег ${pInfo.release}, ожидался ${info.parentTag}`;
+  const compErr = completenessProblem(pDir, pInfo.suite);
+  if (compErr) return `родительская база ${info.parentReport}: ${compErr}`;
+  const nextSeen = new Set(seen);
+  nextSeen.add(info.parentReport);
+  return deltaChainProblem(pInfo, pSha, stableSha, historyByReport, nextSeen);
+}
+
+/** Проверка монотонной цепочки баз отчёта delta до корня full в той же вехе. */
+function deltaChainProblem(info, aSha, stableSha, historyByReport, seen) {
+  if (info.suite === "full") return "";
+  if (info.suite !== "delta") return `набор отчёта «${info.suite || "-"}», нужен full или delta`;
+  if (!info.parentTag || !info.parentReport) return "у отчёта delta нет строки родительской базы в summary.md";
+  if (seen.has(info.parentReport) || seen.size >= 32) return "цикл или чрезмерная глубина цепочки добора";
+  const tagErr = parentTagProblem(info.parentTag, aSha, stableSha);
+  if (tagErr) return tagErr;
+  return parentReportProblem(info, tagCommit(info.parentTag), stableSha, historyByReport, seen);
+}
+
+/** Индекс завершённых full и delta отчётов из history.tsv по имени каталога. */
+function buildHistoryByReport() {
+  const byReport = new Map();
+  for (const r of readHistory()) {
+    if ((r.suite !== "full" && r.suite !== "delta") || r.report.includes("/") || r.release === "-") continue;
+    const v = byReport.get(r.report) || { report: r.report, suite: r.suite, release: r.release, finished: r.finished_utc };
+    if (r.finished_utc > v.finished) v.finished = r.finished_utc;
+    byReport.set(r.report, v);
+  }
+  return byReport;
+}
+
 /** Пустая строка — отчёт годится в базу добора тега B, иначе причина отказа. */
-function baseProblem(bTag, dir, aTagArg) {
+function baseProblem(bTag, dir, aTagArg, historyByReport) {
   const info = reportInfo(dir);
   if (!info) return "в отчёте нет summary.md и report.md";
-  if (info.suite !== "full") return `набор отчёта «${info.suite || "-"}», нужен full`;
+  if (info.suite !== "full" && info.suite !== "delta") return `набор отчёта «${info.suite || "-"}», нужен full или delta`;
   if (info.interrupted) return "отчёт прерван";
-  const why = completenessProblem(dir);
+  const why = completenessProblem(dir, info.suite);
   if (why) return why;
   const aTag = aTagArg || info.release;
   if (!aTag || !TAG_RE.test(aTag)) return "у отчёта нет тега релиза";
@@ -261,11 +354,13 @@ function baseProblem(bTag, dir, aTagArg) {
   if (aSha === bSha) return "тег базы и новый тег указывают на один коммит";
   if (!gitOk(["merge-base", "--is-ancestor", aSha, bSha])) return `коммит ${aTag} не предок ${bTag}`;
   const stable = newestStableMerged(bSha);
-  if (stable) {
-    const sSha = tagCommit(stable);
-    if (sSha === aSha) return `база — stable-тег ${stable}: нужен пре-релиз после него`;
-    if (!gitOk(["merge-base", "--is-ancestor", sSha, aSha])) return `${aTag} старше последнего stable ${stable}: другая веха`;
+  const stableSha = stable ? tagCommit(stable) : null;
+  if (stableSha) {
+    if (stableSha === aSha) return `база — stable-тег ${stable}: нужен пре-релиз после него`;
+    if (!gitOk(["merge-base", "--is-ancestor", stableSha, aSha])) return `${aTag} старше последнего stable ${stable}: другая веха`;
   }
+  const chainErr = deltaChainProblem(info, aSha, stableSha, historyByReport, new Set([path.basename(dir)]));
+  if (chainErr) return chainErr;
   return lateTestsProblem(dir, aTag, aSha, bTag, bSha);
 }
 
@@ -275,6 +370,7 @@ if (cmd === "base") {
     console.error(`delta-plan: тега ${bTag} нет в локальном git`);
     process.exit(1);
   }
+  const byReport = buildHistoryByReport();
   const reasons = [];
   if (opt["base-report"]) {
     const dir = resolveReport(opt["base-report"]);
@@ -282,7 +378,7 @@ if (cmd === "base") {
       console.error("delta-plan: BASE_REPORT: отчёт не найден под build/router");
       process.exit(1);
     }
-    const why = baseProblem(bTag, dir, "");
+    const why = baseProblem(bTag, dir, "", byReport);
     if (why) {
       console.error(`delta-plan: BASE_REPORT не годится в базу добора: ${why}`);
       process.exit(1);
@@ -291,13 +387,6 @@ if (cmd === "base") {
     console.log([dir, aTag, tagCommit(aTag)].join("\t"));
     process.exit(0);
   }
-  const byReport = new Map();
-  for (const r of readHistory()) {
-    if (r.suite !== "full" || r.report.includes("/") || r.release === "-") continue;
-    const v = byReport.get(r.report) || { report: r.report, release: r.release, finished: r.finished_utc };
-    if (r.finished_utc > v.finished) v.finished = r.finished_utc;
-    byReport.set(r.report, v);
-  }
   const cands = [...byReport.values()].sort((a, b) => (a.finished < b.finished ? 1 : a.finished > b.finished ? -1 : a.report < b.report ? 1 : -1));
   for (const c of cands) {
     const dir = resolveReport(c.report);
@@ -305,14 +394,14 @@ if (cmd === "base") {
       reasons.push(`${c.report} (${c.release}): каталога отчёта нет (ротация)`);
       continue;
     }
-    const why = baseProblem(bTag, dir, c.release);
+    const why = baseProblem(bTag, dir, c.release, byReport);
     if (!why) {
       console.log([dir, c.release, tagCommit(c.release)].join("\t"));
       process.exit(0);
     }
     reasons.push(`${c.report} (${c.release}): ${why}`);
   }
-  console.error(`delta-plan: подходящего полного прогона по более старому тегу этой вехи нет (просмотрено ${cands.length})`);
+  console.error(`delta-plan: подходящего прогона full или delta по более старому тегу этой вехи нет (просмотрено ${cands.length})`);
   for (const r of reasons.slice(0, 8)) console.error(`  - ${r}`);
   process.exit(1);
 }
@@ -370,8 +459,7 @@ const baseSel = {};
 const skipped = [];
 let baseFailed = 0;
 {
-  let out = "";
-  let rc = 0;
+  let out;
   try {
     out = execFileSync(
       process.execPath,
@@ -379,7 +467,7 @@ let baseFailed = 0;
       { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
   } catch (e) {
-    rc = e.status ?? 2;
+    const rc = e.status ?? 2;
     out = String(e.stdout || "");
     if (rc !== 1) {
       console.error(`delta-plan: rerun-plan.mjs не разобрал базу (код ${rc}): ${String(e.stderr || "").trim().split("\n").pop()}`);
@@ -473,9 +561,11 @@ for (const core of [opt.b1, opt.b2]) {
   const coreOnly = core === opt.b2 && specs.length > 0 && !b.specs.length && !extraSpecs.length;
   if (b.specs.length || extraSpecs.length) invertDrop = true;
   if (core === opt.b2 && !go.length && !specs.length && !baseSel[`switch-${core}`]) continue;
+  const specsFirst = uniq(b.specs);
   const body = [
     `GO_SEQ=${go.join(" ")}`,
     `SPECS=${specs.join(" ")}`,
+    ...(specsFirst.length ? [`SPECS_FIRST=${specsFirst.join(" ")}`] : []),
     `GREP=${grep}`,
     `COUNT=${go.length + specs.length}`,
     ...(coreOnly ? ["CORE_ONLY=1"] : []),

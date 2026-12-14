@@ -545,9 +545,19 @@ stop_check() {
 # Запуски по порядку: часть read (pw-read, report-pages.json), затем часть state — первый
 # запуск в pw, второй (RT_SPECS_FIRST) в pw-2; --switch — pw-switch. Каждый запуск со своим
 # каталогом, state.json и JSON-отчётом. После каждого запуска — проверка остановки по смене
-# версии (stop_check): следующие запуски при ней не идут.
+# версии (stop_check): следующие запуски при ней не идут. При RT_FAIL_FAST=1 и RUN_BAD > 0
+# оставшиеся запуски не стартуют (уборщик семейств при активном семействе выполняется).
 VSTOP="$RT_REPORT/$ID/version-stop.tsv"
 RUNS=0
+FF_STOP=0
+ff_check() {
+  [ "${RT_FAIL_FAST:-0}" = 1 ] && [ "${RUN_BAD:-0}" -gt 0 ] || return 0
+  printf '%s\t%s\n' "$CORE_DIR" "pw:$PW_DIR_NAME" >>"$RT_REPORT/$ID/fail-fast-stop"
+  if [ $# -gt 0 ]; then
+    printf '%s: остановлено по RT_FAIL_FAST=1 после падения в Playwright (%s)\n' "$CORE_DIR" "$PW_DIR_NAME" >>"$RT_REPORT/$ID/notrun.txt"
+  fi
+  FF_STOP=1
+}
 if [ -n "$READ_SPECS" ]; then
   use_dir pw-read
   : >"$LOG"
@@ -558,8 +568,10 @@ if [ -n "$READ_SPECS" ]; then
   RUNS=$((RUNS + 1))
   # shellcheck disable=SC2086
   stop_check $FIRST_SPECS $SECOND_SPECS
+  # shellcheck disable=SC2086
+  ff_check $FIRST_SPECS $SECOND_SPECS
 fi
-if [ -n "$FIRST_SPECS" ]; then
+if [ "$FF_STOP" = 0 ] && [ -n "$FIRST_SPECS" ]; then
   [ -n "$SWITCH" ] || mkdir -p "$FAMILY_DIR"
   if [ -n "$SWITCH" ]; then use_dir pw-switch; else use_dir pw; fi
   : >"$LOG"
@@ -570,8 +582,10 @@ if [ -n "$FIRST_SPECS" ]; then
   RUNS=$((RUNS + 1))
   # shellcheck disable=SC2086
   stop_check $SECOND_SPECS
+  # shellcheck disable=SC2086
+  ff_check $SECOND_SPECS
 fi
-if [ -n "$SECOND_SPECS" ]; then
+if [ "$FF_STOP" = 0 ] && [ -n "$SECOND_SPECS" ]; then
   mkdir -p "$FAMILY_DIR"
   use_dir pw-2
   : >"$LOG"
@@ -581,6 +595,7 @@ if [ -n "$SECOND_SPECS" ]; then
   finish_run "$PW_DIR/report.json" "$rc"
   RUNS=$((RUNS + 1))
   stop_check
+  ff_check
 fi
 if [ -z "$SWITCH" ] && [ "$PART" != read ] && [ "$EXPLICIT_CLEANUP" = 0 ] && { [ -f "$FAMILY_DIR/family-dns.json" ] || [ -f "$FAMILY_DIR/family-dns.failed" ]; }; then
   use_dir pw-cleanup
