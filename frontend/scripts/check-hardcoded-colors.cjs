@@ -69,14 +69,7 @@ const INLINE_STYLE_RE = /\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 // исключение по маске каталога запрещено. Записи ограничены *.svelte-файлами,
 // так как именно их сканирует walkSvelteFiles (global.css вне охвата — см.
 // комментарий над walkSvelteFiles).
-const WHITELIST = [
-  {
-    file: 'components/Button.svelte',
-    value: '#fff',
-    reason:
-      'Контрастный текст на заливке .btn-danger (--danger): белый текст читаем на обоих значениях --danger (тёмная и светлая тема) без переключения — проектного токена "текст на danger-заливке" не существует, а --btn-primary-text семантически принадлежит primary/warning-варианту (120-03)'
-  }
-];
+const WHITELIST = [];
 
 function isWhitelisted(file, value) {
   const lowerValue = value.toLowerCase();
