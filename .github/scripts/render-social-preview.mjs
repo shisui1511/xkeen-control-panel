@@ -74,7 +74,19 @@ function mimeForImage(filePath) {
   return "image/png";
 }
 
-function buildCoverHtml(logoUri, dashUri) {
+function buildCanvasBackgroundCss(bgUri) {
+  if (bgUri) {
+    return `background: url("${bgUri}") center / 100% 100% no-repeat #07090c;`;
+  }
+  return `background:
+      radial-gradient(620px 420px at 14% 12%, rgba(41, 194, 240, 0.12), transparent 68%),
+      radial-gradient(760px 520px at 78% 58%, rgba(41, 194, 240, 0.13), transparent 70%),
+      radial-gradient(500px 360px at 42% 96%, rgba(255, 255, 255, 0.03), transparent 70%),
+      #07090c;`;
+}
+
+function buildCoverHtml(logoUri, dashUri, bgUri) {
+  const canvasBg = buildCanvasBackgroundCss(bgUri);
   return `<!doctype html>
 <html lang="ru">
 <head>
@@ -96,11 +108,7 @@ ${FONT_LINK}
     width: 1280px;
     height: 640px;
     overflow: hidden;
-    background:
-      radial-gradient(620px 420px at 14% 12%, rgba(41, 194, 240, 0.12), transparent 68%),
-      radial-gradient(760px 520px at 78% 58%, rgba(41, 194, 240, 0.13), transparent 70%),
-      radial-gradient(500px 360px at 42% 96%, rgba(255, 255, 255, 0.03), transparent 70%),
-      #07090c;
+    ${canvasBg}
   }
   .left {
     position: absolute;
@@ -280,6 +288,18 @@ async function captureCoverRawPng(browser, html, rawPngPath) {
   }
 }
 
+function renderDitheredCoverBg(tmpDir, pillowPython) {
+  const py = pillowPython || resolveDefaultPillowPython();
+  if (!fs.existsSync(RESIZE_PY) || !hasBinary(py, ["-c", "import PIL"])) {
+    return "";
+  }
+  const bgPath = path.join(tmpDir, "cover-bg-2x.png");
+  execFileSync(py, [RESIZE_PY, "--render-dark-bg", bgPath, "2560", "1280"], {
+    stdio: "ignore",
+  });
+  return toDataUri(bgPath, "image/png");
+}
+
 export async function renderSocialPreview(options = {}) {
   const mainRoot = options.mainRoot || resolveMainRoot(ROOT);
   const assetsDir = options.assetsDir || path.join(ROOT, ".github/assets");
@@ -295,8 +315,9 @@ export async function renderSocialPreview(options = {}) {
     "image/svg+xml",
   );
   const dashUri = toDataUri(dashShotPath, mimeForImage(dashShotPath));
-  const html = buildCoverHtml(logoUri, dashUri);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xcp-social-"));
+  const bgUri = renderDitheredCoverBg(tmpDir, options.pillowPython);
+  const html = buildCoverHtml(logoUri, dashUri, bgUri);
   const rawPngPath = path.join(tmpDir, "social-raw-2x.png");
   const ownsBrowser = !options.browser;
   const browser = options.browser || (await launchCoverBrowser(mainRoot));
