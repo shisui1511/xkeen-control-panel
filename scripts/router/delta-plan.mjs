@@ -87,7 +87,7 @@ function semverKey(tag) {
   return tag.replace(/^v/, "").split("-")[0].split(".").map(Number);
 }
 function newestStableMerged(sha) {
-  let out = "";
+  let out;
   try {
     out = git(["tag", "--merged", sha, "--list", "v*"]);
   } catch {
@@ -188,8 +188,8 @@ function gitLines(args) {
 /** Роутерные тесты и их помощники: Go-тесты, спеки и lib/ Playwright, пакет routertest. */
 const isTestFile = (f) => /_test\.go$/.test(f) || f.startsWith("frontend/tests/router/") || f.startsWith("internal/routertest/");
 
-/** Проверка покрытия ядер для одной цели отчёта (full: оба ядра; delta: смоук и ядра с COUNT > 0). */
-function targetCoresProblem(dir, t, suite) {
+/** Собирает множество ядер с тестами go:/pw: и признак пройденного смоука цели. */
+function parseTargetCores(dir, t) {
   const cores = new Set();
   let hasSmoke = false;
   for (const line of (readText(path.join(dir, t, "results.tsv")) || "").split("\n")) {
@@ -198,11 +198,11 @@ function targetCoresProblem(dir, t, suite) {
     if (f[0] === "PASS" && f[2] === "kernel-running") hasSmoke = true;
     if (CORES.includes(f[1]) && /^(go|pw):/.test(f[2])) cores.add(f[1]);
   }
-  if (suite !== "delta") {
-    for (const c of CORES) if (!cores.has(c)) return `в базе цели ${t} нет тестов ядра ${c}: матрица неполная`;
-    return "";
-  }
-  if (!hasSmoke) return `в базе delta цели ${t} нет пройденного смоука (kernel-running)`;
+  return { cores, hasSmoke };
+}
+
+/** Проверка того, что для каждого ядра delta.sel.d с COUNT > 0 есть результаты в results.tsv. */
+function deltaSelCoresProblem(dir, t, cores) {
   const selDir = path.join(dir, t, "delta.sel.d");
   if (!fs.existsSync(selDir)) return "";
   for (const c of CORES) {
@@ -212,6 +212,17 @@ function targetCoresProblem(dir, t, suite) {
     if (cnt > 0 && !cores.has(c)) return `в базе delta цели ${t} нет тестов ядра ${c} при COUNT=${cnt}`;
   }
   return "";
+}
+
+/** Проверка покрытия ядер для одной цели отчёта (full: оба ядра; delta: смоук и ядра с COUNT > 0). */
+function targetCoresProblem(dir, t, suite) {
+  const { cores, hasSmoke } = parseTargetCores(dir, t);
+  if (suite !== "delta") {
+    for (const c of CORES) if (!cores.has(c)) return `в базе цели ${t} нет тестов ядра ${c}: матрица неполная`;
+    return "";
+  }
+  if (!hasSmoke) return `в базе delta цели ${t} нет пройденного смоука (kernel-running)`;
+  return deltaSelCoresProblem(dir, t, cores);
 }
 
 /**
@@ -281,19 +292,13 @@ function parentTagProblem(pTag, aSha, stableSha) {
   return "";
 }
 
-/** Проверка монотонной цепочки баз отчёта delta до корня full в той же вехе. */
-function deltaChainProblem(info, aSha, stableSha, historyByReport, seen) {
-  if (info.suite === "full") return "";
-  if (info.suite !== "delta") return `набор отчёта «${info.suite || "-"}», нужен full или delta`;
-  if (!info.parentTag || !info.parentReport) return "у отчёта delta нет строки родительской базы в summary.md";
-  if (seen.has(info.parentReport) || seen.size >= 32) return "цикл или чрезмерная глубина цепочки добора";
-  const tagErr = parentTagProblem(info.parentTag, aSha, stableSha);
-  if (tagErr) return tagErr;
-  const pSha = tagCommit(info.parentTag);
+/** Проверка родительского отчёта в цепочке добора (на диске либо в истории при ротации). */
+function parentReportProblem(info, pSha, stableSha, historyByReport, seen) {
   const pDir = resolveReport(info.parentReport);
   if (!pDir) {
     const h = historyByReport.get(info.parentReport);
-    if (!h || h.release !== info.parentTag || (h.suite !== "full" && h.suite !== "delta")) {
+    const validSuite = h && (h.suite === "full" || h.suite === "delta");
+    if (!validSuite || h.release !== info.parentTag) {
       return `родительская база ${info.parentReport} (${info.parentTag}) не найдена ни на диске, ни в истории`;
     }
     return "";
@@ -306,6 +311,17 @@ function deltaChainProblem(info, aSha, stableSha, historyByReport, seen) {
   const nextSeen = new Set(seen);
   nextSeen.add(info.parentReport);
   return deltaChainProblem(pInfo, pSha, stableSha, historyByReport, nextSeen);
+}
+
+/** Проверка монотонной цепочки баз отчёта delta до корня full в той же вехе. */
+function deltaChainProblem(info, aSha, stableSha, historyByReport, seen) {
+  if (info.suite === "full") return "";
+  if (info.suite !== "delta") return `набор отчёта «${info.suite || "-"}», нужен full или delta`;
+  if (!info.parentTag || !info.parentReport) return "у отчёта delta нет строки родительской базы в summary.md";
+  if (seen.has(info.parentReport) || seen.size >= 32) return "цикл или чрезмерная глубина цепочки добора";
+  const tagErr = parentTagProblem(info.parentTag, aSha, stableSha);
+  if (tagErr) return tagErr;
+  return parentReportProblem(info, tagCommit(info.parentTag), stableSha, historyByReport, seen);
 }
 
 /** Индекс завершённых full и delta отчётов из history.tsv по имени каталога. */
@@ -443,8 +459,7 @@ const baseSel = {};
 const skipped = [];
 let baseFailed = 0;
 {
-  let out = "";
-  let rc = 0;
+  let out;
   try {
     out = execFileSync(
       process.execPath,
@@ -452,7 +467,7 @@ let baseFailed = 0;
       { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
   } catch (e) {
-    rc = e.status ?? 2;
+    const rc = e.status ?? 2;
     out = String(e.stdout || "");
     if (rc !== 1) {
       console.error(`delta-plan: rerun-plan.mjs не разобрал базу (код ${rc}): ${String(e.stderr || "").trim().split("\n").pop()}`);
