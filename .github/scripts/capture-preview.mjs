@@ -228,7 +228,7 @@ async function sanitizePage(page) {
     const hideTestOverlays = () => {
       document
         .querySelectorAll(
-          '[data-testid="setup-checklist-card"], .toast-container, .update-banner',
+          '[data-testid="setup-checklist-card"], .toast-container, .update-banner, [data-testid="config-notices"], .nav-badge-config',
         )
         .forEach((el) => {
           if (el instanceof HTMLElement) el.style.display = "none";

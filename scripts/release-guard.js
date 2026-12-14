@@ -48,7 +48,7 @@
  */
 'use strict';
 
-const { execFileSync, execFile } = require('child_process');
+const { execFileSync, execFile, spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const rv = require('./lib/release-versions.js');
@@ -793,6 +793,31 @@ function freshArchiveLabel(planning) {
   return best ? best.label : '';
 }
 
+const STABLE_PREVIEW_RE = /^v\d+\.\d+\.\d+$/;
+
+function readPreviewReleaseMarker() {
+  return readFile(path.join(root(), '.github', 'assets', '.preview-release')).trim();
+}
+
+function spawnPreviewWatcher(stableTag) {
+  if (process.env.HOOK_DRY_RUN === '1' || process.env.RT_SKIP_PREVIEW === '1') return false;
+  if (!STABLE_PREVIEW_RE.test(stableTag)) return false;
+  const watcher = path.join(root(), '.github', 'scripts', 'watch-stable-preview.sh');
+  if (!fs.existsSync(watcher)) return false;
+  try {
+    const child = spawn('sh', [watcher, stableTag], {
+      cwd: root(),
+      detached: true,
+      stdio: 'ignore',
+      env: execOpts(0).env
+    });
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Что делать после успешного закрытия вехи: диапазон в MILESTONES.md и выпуск хвоста.
 // Возвращает текст для additionalContext или '' (архива нет — закрытие не состоялось).
 function afterClose(call, planning) {
@@ -822,6 +847,9 @@ function afterClose(call, planning) {
   const parsed = rv.parseTag(tail.tag);
   if (!parsed.pre) {
     parts.push(`хвост уже stable ${tail.tag}`);
+    if (readPreviewReleaseMarker() !== tail.tag && spawnPreviewWatcher(tail.tag)) {
+      parts.push(`фоновое обновление превью запущено для ${tail.tag}`);
+    }
   } else {
     const base = rv.formatCore(parsed);
     if (process.env.HOOK_DRY_RUN === '1') {
@@ -830,6 +858,7 @@ function afterClose(call, planning) {
       try {
         gh(['workflow', 'run', 'auto-release.yml', '-f', `promote_base=${base}`, '-f', 'dry_run=false'], 20000);
         parts.push(`автовыпуск продвигает ${tail.tag} в stable без выдержки`);
+        if (spawnPreviewWatcher(base)) parts.push(`фоновое обновление превью ждёт публикации ${base}`);
       } catch (err) {
         parts.push(`запуск автовыпуска не удался (${err.message}); запустить вручную: promote_base=${base}`);
       }
@@ -960,6 +989,29 @@ function stopLines(runs, stop, issueList) {
   return lines;
 }
 
+// Проверка свежего стабильного релиза без обновлённого превью (страховка на SessionStart).
+async function pendingPreviewLines(releases) {
+  const stableNames = releases.filter(r => !r.isPrerelease).map(r => r.tagName).filter(n => STABLE_PREVIEW_RE.test(n));
+  const lastStable = latestTag(stableNames);
+  if (!lastStable) return [];
+  const recorded = readPreviewReleaseMarker();
+  if (recorded === lastStable) return [];
+  if (STABLE_PREVIEW_RE.test(recorded) && rv.coreCmp(rv.parseTag(lastStable), rv.parseTag(recorded)) <= 0) return [];
+  const prRes = await ghAsync([
+    'pr', 'list', '--head', `docs/preview-${lastStable}`, '--base', 'main', '--state', 'open', '--json', 'url'
+  ]);
+  const openPrs = prRes.ok ? parseJson(prRes) : null;
+  if (Array.isArray(openPrs) && openPrs[0] && openPrs[0].url) {
+    return [`Превью для ${lastStable} ждёт слияния: ${openPrs[0].url}`];
+  }
+  const started = spawnPreviewWatcher(lastStable);
+  return [
+    started
+      ? `Стабильный релиз ${lastStable} без превью — фоновая съёмка запущена (лог: build/router/preview-watch-${lastStable}.log)`
+      : `Стабильный релиз ${lastStable} ждёт обновления превью: make preview RELEASE=${lastStable}`
+  ];
+}
+
 // Сетевые строки сводки или null, если GitHub недоступен или ответ не разобран.
 async function collectNet() {
   const [rel, run, stop, issues] = await Promise.all([
@@ -975,9 +1027,9 @@ async function collectNet() {
   const issueList = issues.ok ? parseJson(issues) : null;
   if (!Array.isArray(releases) || !Array.isArray(runs) || !Array.isArray(issueList)) return null;
 
-  const smoke = await pendingSmokeLines(releases);
+  const [smoke, preview] = await Promise.all([pendingSmokeLines(releases), pendingPreviewLines(releases)]);
   if (!smoke) return null;
-  return smoke.concat(stopLines(runs, stop, issueList));
+  return smoke.concat(preview, stopLines(runs, stop, issueList));
 }
 
 // Строки сводки: только по делу. Общий срок STATUS_TOTAL_MS на все вызовы gh и git.
