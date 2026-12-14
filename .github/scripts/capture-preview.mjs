@@ -52,7 +52,8 @@ const SCREENS = [
   { name: "proxies", route: "proxies", label: "Прокси и расписания" },
   { name: "services", route: "services", label: "Сервисы и ядра" },
 ];
-const VIEWPORT = { width: 1280, height: 800 };
+const VIEWPORT = { width: 1440, height: 900 };
+const DEVICE_SCALE_FACTOR = 2;
 
 function resolvePluginPaths() {
   const pluginsDir = path.join(os.homedir(), ".gemini", "config", "plugins");
@@ -69,22 +70,19 @@ function resolvePluginPaths() {
   };
 }
 
+const BOOL_FLAGS = {
+  "--check": "check",
+  "--allow-hold": "allowHold",
+  "--under-lock": "underLock",
+  "--rebuild-offline": "rebuildOffline",
+  "-h": "help",
+  "--help": "help",
+};
+
 function applyFlag(opts, argv, idx) {
   const arg = argv[idx];
-  if (arg === "--check") {
-    opts.check = true;
-    return idx;
-  }
-  if (arg === "--allow-hold") {
-    opts.allowHold = true;
-    return idx;
-  }
-  if (arg === "--under-lock") {
-    opts.underLock = true;
-    return idx;
-  }
-  if (arg === "-h" || arg === "--help") {
-    opts.help = true;
+  if (BOOL_FLAGS[arg]) {
+    opts[BOOL_FLAGS[arg]] = true;
     return idx;
   }
   if (arg === "--target" && idx + 1 < argv.length) {
@@ -103,6 +101,7 @@ function parseArgs(argv) {
     check: false,
     allowHold: false,
     underLock: false,
+    rebuildOffline: false,
     help: false,
     target: "",
     assetsDir: DEFAULT_ASSETS_DIR,
@@ -489,13 +488,55 @@ function encodeWebpStill(srcPath, webpPath) {
       "-y",
       "-i",
       srcPath,
+      "-vf",
+      "format=rgb24",
       "-c:v",
       "libwebp",
-      "-quality",
-      "88",
+      "-lossless",
+      "1",
       "-compression_level",
       "6",
+      "-q:v",
+      "85",
       webpPath,
+    ],
+    { stdio: "ignore" },
+  );
+}
+
+function encodeWebpShowcase(srcPath, webpPath) {
+  execFileSync(
+    "ffmpeg",
+    [
+      "-y",
+      "-i",
+      srcPath,
+      "-vf",
+      "format=rgb24,gradfun=strength=1.5:radius=32",
+      "-c:v",
+      "libwebp",
+      "-lossless",
+      "1",
+      "-compression_level",
+      "6",
+      "-q:v",
+      "85",
+      webpPath,
+    ],
+    { stdio: "ignore" },
+  );
+}
+
+function decodeWebpSmoothPng(webpPath, pngPath) {
+  execFileSync(
+    "ffmpeg",
+    [
+      "-y",
+      "-i",
+      webpPath,
+      "-vf",
+      "format=rgb24,gradfun=strength=1.2:radius=24",
+      pngPath,
     ],
     { stdio: "ignore" },
   );
@@ -580,6 +621,41 @@ function ensureCaptureAllowed(state, underLock) {
   }
 }
 
+async function measureNavCoords(page, dsf) {
+  const routes = SCREENS.map((s) => s.route);
+  return page.evaluate(
+    ({ routeList, scale }) => {
+      const centerOf = (el) => {
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return null;
+        return [
+          Math.round((r.left + r.width * 0.42) * scale),
+          Math.round((r.top + r.height * 0.5) * scale),
+        ];
+      };
+      const out = {};
+      for (const route of routeList) {
+        const pt = centerOf(document.querySelector(`a[href="#/${route}"]`));
+        if (pt) out[route] = pt;
+      }
+      const themeLabels = [
+        "Светлая тема",
+        "Тёмная тема",
+        "Light theme",
+        "Dark theme",
+      ];
+      const themeBtn = Array.from(
+        document.querySelectorAll(".sidebar-footer button.nav-item"),
+      ).find((b) => themeLabels.includes(b.dataset.label || ""));
+      const themePt = centerOf(themeBtn);
+      if (themePt) out.theme = themePt;
+      return out;
+    },
+    { routeList: routes, scale: dsf },
+  );
+}
+
 async function captureScreenshotsForTheme(page, tmpDir, shotsDir, theme) {
   const out = {};
   await switchTheme(page, theme);
@@ -651,20 +727,59 @@ function renderOilShowcaseCards(shots, tmpDir, shotsDir, oilScript) {
   for (const id of ["showcase-split", "showcase-bento"]) {
     const rendered = path.join(outDir, "png", `${id}.png`);
     if (fs.existsSync(rendered)) {
-      encodeWebpStill(rendered, path.join(shotsDir, `${id}.webp`));
+      encodeWebpShowcase(rendered, path.join(shotsDir, `${id}.webp`));
     }
   }
 }
 
-async function runCaptureSession(browser, creds, tmpDir, assetsDir) {
+async function renderDerivedAssets(browser, shots, tmpDir, assetsDir) {
   const plugins = resolvePluginPaths();
+  const shotsDir = path.join(assetsDir, "screenshots");
+  renderOilShowcaseCards(shots, tmpDir, shotsDir, plugins.oilScript);
+  renderLosslessPreviewWebp(tmpDir, assetsDir, plugins.pillowPython);
+  await renderSocialPreview({
+    browser,
+    mainRoot: MAIN_ROOT,
+    assetsDir,
+    dashShotPath: shots.dark.dashboard,
+    outPath: path.join(assetsDir, "social-preview.png"),
+    pillowPython: plugins.pillowPython,
+  });
+}
+
+function loadExistingShotsOffline(shotsDir, tmpDir) {
+  const shots = { dark: {}, light: {} };
+  for (const theme of ["dark", "light"]) {
+    for (const screen of SCREENS) {
+      const webpPath = path.join(shotsDir, `${screen.name}-${theme}.webp`);
+      if (!fs.existsSync(webpPath)) {
+        throw new Error(`Не найден скриншот для --rebuild-offline: ${webpPath}`);
+      }
+      const pngPath = path.join(tmpDir, `${screen.name}-${theme}.png`);
+      decodeWebpSmoothPng(webpPath, pngPath);
+      shots[theme][screen.name] = pngPath;
+    }
+  }
+  return shots;
+}
+
+async function runOfflineRebuild(browser, tmpDir, assetsDir) {
+  const shotsDir = path.join(assetsDir, "screenshots");
+  const shots = loadExistingShotsOffline(shotsDir, tmpDir);
+  await renderDerivedAssets(browser, shots, tmpDir, assetsDir);
+  console.log(
+    "capture-preview: пересобраны витрины, @2x lossless preview.webp и social-preview.png (offline)",
+  );
+}
+
+async function runCaptureSession(browser, creds, tmpDir, assetsDir) {
   const shotsDir = path.join(assetsDir, "screenshots");
   const ctx = await browser.newContext({
     baseURL: creds.url,
     locale: "ru-RU",
     ignoreHTTPSErrors: true,
     viewport: VIEWPORT,
-    deviceScaleFactor: 2,
+    deviceScaleFactor: DEVICE_SCALE_FACTOR,
   });
   const page = await ctx.newPage();
   const shots = {};
@@ -673,6 +788,11 @@ async function runCaptureSession(browser, creds, tmpDir, assetsDir) {
   try {
     await loginPanel(page, creds.password);
     prevKernel = await ensureMihomoActive(page);
+    const navCoords = await measureNavCoords(page, DEVICE_SCALE_FACTOR);
+    fs.writeFileSync(
+      path.join(tmpDir, "nav-coords.json"),
+      JSON.stringify(navCoords, null, 2),
+    );
     shots.dark = await captureScreenshotsForTheme(
       page,
       tmpDir,
@@ -691,18 +811,9 @@ async function runCaptureSession(browser, creds, tmpDir, assetsDir) {
     await ctx.close();
   }
 
-  renderOilShowcaseCards(shots, tmpDir, shotsDir, plugins.oilScript);
-  renderLosslessPreviewWebp(tmpDir, assetsDir, plugins.pillowPython);
-  await renderSocialPreview({
-    browser,
-    mainRoot: MAIN_ROOT,
-    assetsDir,
-    dashShotPath: shots.dark.dashboard,
-    outPath: path.join(assetsDir, "social-preview.png"),
-    pillowPython: plugins.pillowPython,
-  });
+  await renderDerivedAssets(browser, shots, tmpDir, assetsDir);
   console.log(
-    "capture-preview: готовы скриншоты, витрины, 60fps lossless preview.webp и social-preview.png",
+    "capture-preview: готовы скриншоты, витрины, @2x lossless preview.webp и social-preview.png",
   );
 }
 
@@ -718,7 +829,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
     console.log(
-      "Использование: node .github/scripts/capture-preview.mjs [--check] [--target <id>] [--assets-dir <dir>] [--allow-hold] [--under-lock]",
+      "Использование: node .github/scripts/capture-preview.mjs [--check] [--rebuild-offline] [--target <id>] [--assets-dir <dir>] [--allow-hold] [--under-lock]",
     );
     return;
   }
@@ -729,12 +840,13 @@ async function main() {
     printCheckSummary(state);
     return;
   }
-  ensureCaptureAllowed(state, underLock);
+  if (!opts.rebuildOffline) {
+    ensureCaptureAllowed(state, underLock);
+  } else if (!state.ffmpegReady) {
+    throw new Error("Не найден ffmpeg в PATH");
+  }
 
   const { chromium } = loadPlaywright();
-  const creds = loadTargetCredentials(opts.target);
-  console.log(`capture-preview: старт съёмки (цель: ${creds.targetId})`);
-
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xcp-preview-"));
   fs.mkdirSync(path.join(opts.assetsDir, "screenshots"), { recursive: true });
   const launchOpts = process.env.CHROMIUM_PATH
@@ -743,7 +855,13 @@ async function main() {
   const browser = await chromium.launch(launchOpts);
 
   try {
-    await runCaptureSession(browser, creds, tmpDir, opts.assetsDir);
+    if (opts.rebuildOffline) {
+      await runOfflineRebuild(browser, tmpDir, opts.assetsDir);
+    } else {
+      const creds = loadTargetCredentials(opts.target);
+      console.log(`capture-preview: старт съёмки (цель: ${creds.targetId})`);
+      await runCaptureSession(browser, creds, tmpDir, opts.assetsDir);
+    }
   } finally {
     await browser.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
