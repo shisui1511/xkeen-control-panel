@@ -5,8 +5,9 @@ import "time"
 const (
 	// switchConfirmDeadline — сколько ждать подтверждения переключения ядра по
 	// процессам (D-03). Скрипт XKeen возвращает управление раньше, чем старое ядро
-	// успевает завершиться, а новое — подняться.
-	switchConfirmDeadline = 15 * time.Second
+	// успевает завершиться, а фоновый init-скрипт подготовки (RCI, модули, DSCP) —
+	// поднять новое; 30 с совпадает с kernelStartSettle в dnstakeover.
+	switchConfirmDeadline = 30 * time.Second
 	// switchConfirmInterval — шаг опроса /proc во время ожидания.
 	switchConfirmInterval = 500 * time.Millisecond
 	// switchStableWindow — сколько новое ядро должно непрерывно держаться в
