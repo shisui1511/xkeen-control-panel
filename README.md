@@ -322,4 +322,4 @@ make deps && (cd frontend && npm ci) && make hooks
 (cd frontend && npm run build) && make router-arm64
 ```
 
-Распространяется по лицензии [BSD 3-Clause](LICENSE).
+Распространяется по лицензии [BSD 3-Clause](LICENSE). Уведомления и лицензии сторонних компонентов — в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
