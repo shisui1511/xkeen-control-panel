@@ -1,10 +1,10 @@
-import { chromium, type FullConfig } from '@playwright/test';
+import { chromium } from '@playwright/test';
 import { RT, T } from './lib/env';
 
 // Однократный вход в панель цели: форма входа, затем storageState (cookie и
 // localStorage с CSRF-токеном) переиспользуется всеми тестами. Лимит панели —
 // 5 неверных попыток за 5 минут, поэтому тесты пароль не вводят вовсе.
-export default async function globalSetup(_config: FullConfig) {
+export default async function globalSetup() {
   const url = process.env.XCP_URL;
   const password = process.env.XCP_PASSWORD;
   const statePath = process.env.XCP_PW_STATE;

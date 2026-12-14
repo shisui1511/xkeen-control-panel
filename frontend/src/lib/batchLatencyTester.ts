@@ -28,7 +28,7 @@ export interface BatchRunOptions {
 
 export function formatTimeAgo(
   timestampMs: number,
-  t: (key: string, params?: any) => string
+  t: (key: string, params?: Record<string, string | number>) => string
 ): string {
   if (!timestampMs || isNaN(timestampMs)) return t('time.just_now');
   const diffSec = Math.max(0, Math.floor((Date.now() - timestampMs) / 1000));
@@ -198,8 +198,13 @@ export class BatchLatencyTester {
           });
           return;
         }
-      } catch (err: any) {
-        if (err?.name === 'AbortError' || signal.aborted) {
+      } catch (err: unknown) {
+        const isAbort =
+          err !== null &&
+          typeof err === 'object' &&
+          'name' in err &&
+          (err as { name?: unknown }).name === 'AbortError';
+        if (isAbort || signal.aborted) {
           return;
         }
         onNodeComplete(node, 0, {

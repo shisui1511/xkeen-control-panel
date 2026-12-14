@@ -40,8 +40,12 @@ export function startServiceStatusPolling(callbacks: ServiceCheckCallbacks): () 
           return;
         }
       }
-    } catch (err: any) {
-      if (err?.status === 401 || cancelled) {
+    } catch (err: unknown) {
+      const status =
+        err !== null && typeof err === 'object' && 'status' in err
+          ? (err as { status?: unknown }).status
+          : undefined;
+      if (status === 401 || cancelled) {
         clearInterval(interval);
         return;
       }
