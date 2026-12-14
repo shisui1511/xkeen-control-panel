@@ -3986,6 +3986,14 @@ async function main() {
     result = `зелёный (ожиданий: ${s.verdicts.length})`;
   }
   s.report(result, end);
+  try {
+    execFileSync(process.execPath, [path.join(SCRIPT_DIR, 'hil-kaizen.mjs'), 'report', s.dir, '--write'], {
+      stdio: 'ignore',
+      timeout: 15000
+    });
+  } catch {
+    // ошибка телеметрии не влияет на исход сессии
+  }
 
   process.exit(code);
 }

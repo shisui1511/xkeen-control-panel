@@ -123,7 +123,7 @@ tidy_safe_rm() {
         router/* | router)
           _tls_n=${_tls_b#router/}
           case "$_tls_n" in
-            '' | router | */* | bin | release | unattended | history.tsv | history.idx) ;;
+            '' | router | */* | bin | release | unattended | history.tsv | history.idx | hil-kaizen.tsv) ;;
             *) _tls_ok=1 ;;
           esac
           ;;
@@ -363,10 +363,10 @@ tidy_thin() {
       ;;
   esac
   _tlt_n=${_tlt_d#"$_tlt_root"/build/router/}
-  # служебные имена — не отчёты: каталог прогонов без присмотра (unattended) и файлы
-  # истории прогонов (history.tsv, history.idx) живут вне ротации (D-20)
+  # служебные имена — не отчёты: каталог прогонов без присмотра (unattended), файлы
+  # истории прогонов (history.tsv, history.idx) и журнал HIL-телеметрии (hil-kaizen.tsv) живут вне ротации
   case "$_tlt_n" in
-    */* | bin | release | last | session-last | unattended | history.tsv | history.idx | . | ..)
+    */* | bin | release | last | session-last | unattended | history.tsv | history.idx | hil-kaizen.tsv | . | ..)
       _tl_refuse "build/router/$_tlt_n" "не отчёт"
       return 1
       ;;
@@ -549,7 +549,7 @@ tidy_plan_reports() {
 _tl_legacy_names() {
   LC_ALL=C ls -1A "$1" 2>/dev/null |
     sed -E "/^${_TL_KEY_RE}(-[0-9]{2}-.+)?\$/d" |
-    grep -vxE 'bin|release|last|session-last|unattended|history\.tsv|history\.idx' || true
+    grep -vxE 'bin|release|last|session-last|unattended|history\.tsv|history\.idx|hil-kaizen\.tsv' || true
 }
 
 # Нет ли во всём дереве пути (включая сам путь) ничего с mtime моложе N дней: тот же счёт

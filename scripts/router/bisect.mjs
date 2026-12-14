@@ -70,7 +70,7 @@ const SPEC_RE = /^tests\/router\/[A-Za-z0-9_.-]+\.spec\.ts$/;
 const TAG_RE = /^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?$/;
 const STABLE_RE = /^v[0-9]+\.[0-9]+\.[0-9]+$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
-const SERVICE = new Set(['bin', 'release', 'last', 'session-last', 'unattended', 'history.tsv', 'history.idx']);
+const SERVICE = new Set(['bin', 'release', 'last', 'session-last', 'unattended', 'history.tsv', 'history.idx', 'hil-kaizen.tsv']);
 
 function usage(msg) {
   if (msg) console.error(`bisect: ${msg}`);
@@ -108,7 +108,7 @@ function resolveCommit(ref) {
 }
 
 function subjectOf(sha, max) {
-  let s = '';
+  let s;
   try {
     s = git(['log', '-1', '--format=%s', sha]);
   } catch {
@@ -178,7 +178,7 @@ function pickFrom(rows) {
       // нет коммита или он не предок HEAD — пробуем stable-тег
     }
   }
-  let tags = [];
+  let tags;
   try {
     tags = git(['tag', '--merged', 'HEAD', '--sort=-v:refname']).split('\n').filter((t) => STABLE_RE.test(t));
   } catch {
@@ -516,7 +516,7 @@ let refNet = null;
 
 // Деталь первой упавшей строки шага (<каталог шага>/<цель>/test.tsv): статус FAIL или XPASS.
 function failDetail(dir) {
-  let text = '';
+  let text;
   try {
     text = readFileSync(path.join(dir, TARGET, 'test.tsv'), 'utf8');
   } catch {
@@ -675,7 +675,7 @@ async function snapStand() {
 
 // Строка проверки check из <RESTORE_DIR>/<цель>/results.tsv (последняя): [статус, деталь] или null.
 function restoreRow(check) {
-  let text = '';
+  let text;
   try {
     text = readFileSync(path.join(RESTORE_DIR, TARGET, 'results.tsv'), 'utf8');
   } catch {
@@ -747,7 +747,7 @@ async function restoreStand(restoreCore, snapped) {
 
 function appendSummary(block) {
   const file = path.join(REPORT, 'summary.md');
-  let cur = '';
+  let cur;
   try {
     cur = readFileSync(file, 'utf8');
   } catch {
@@ -770,7 +770,7 @@ async function main() {
     }
     if (now.rc === 0 && (now.out === 'xray' || now.out === 'mihomo')) restoreCore = now.out;
   }
-  let flakyWarn = false;
+  let flakyWarn;
   try {
     flakyWarn = isFlakyInHistory(readHistory(), LABEL, Date.now());
   } catch {

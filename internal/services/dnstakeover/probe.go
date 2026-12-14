@@ -28,9 +28,10 @@ const (
 	probeAttempt = 3 * time.Second
 	// probePause — пауза между попытками.
 	probePause = time.Second
-	// probeWindow — окно повторов резолва: ядро после перезапуска поднимает
-	// слушатель и туннель не сразу.
-	probeWindow = 20 * time.Second
+	// probeWindow — окно повторов резолва: ядро после перезапуска (особенно
+	// холодный старт Mihomo после смены ядра с загрузкой геоданных и url-test)
+	// поднимает слушатель и туннель не сразу.
+	probeWindow = 35 * time.Second
 	// maxDNSMessage — размер буфера ответа UDP и предел ответа TCP.
 	maxDNSMessage = 65535
 )
@@ -184,7 +185,7 @@ func Alive(ctx context.Context, server, name string) bool {
 }
 
 // Resolve разрешает имя через 127.0.0.1:53 с повторами: попытка до 3 с, пауза
-// 1 с, окно до 20 с. Успех — NOERROR и хотя бы один адрес. NXDOMAIN —
+// 1 с, окно до 35 с. Успех — NOERROR и хотя бы один адрес. NXDOMAIN —
 // окончательный ответ, повторы не идут. Неудача возвращает последний ответ и
 // ErrNoAnswer или ErrNotResolved.
 func Resolve(ctx context.Context, name string, qtype dnsmessage.Type) (Answer, error) {

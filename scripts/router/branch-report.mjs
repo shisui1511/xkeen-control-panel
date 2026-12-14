@@ -832,6 +832,7 @@ const notrunLines = (readText("notrun.txt") || "")
   .split("\n")
   .map((l) => l.trim())
   .filter(Boolean);
+const failFastStop = Boolean((readText("fail-fast-stop") || "").trim());
 const confirmSkipText = readText("confirm-skip");
 const confirmSkipWhy = confirmSkipText === null ? null : confirmSkipText.split("\n")[0].trim() || "без перепрогона";
 
@@ -1065,7 +1066,8 @@ if (vStop && !classRows.some((r) => r.check === "version-guard")) {
   classRows.push({ core: vStop[1] || "-", check: "version-guard", cls: "stand", why: "смена версии стенда", open: true, version: true });
 }
 // часть набора не выполнена, а строк открытого stand из-за связи нет: итог всё равно красный
-if (notrunLines.length > 0 && !classRows.some((r) => r.open && !r.version)) {
+// (кроме преднамеренной ранней остановки по RT_FAIL_FAST=1 — там обрыва связи нет)
+if (notrunLines.length > 0 && !failFastStop && !classRows.some((r) => r.open && !r.version)) {
   classRows.push({ core: "-", check: "notrun:связь", cls: "stand", why: "не догнан: часть набора не выполнена (notrun.txt)", open: true });
 }
 const nOf = (pred) => new Set(classRows.filter(pred).map((r) => `${r.cls}\t${famOf(r.core, r.check)}`)).size;
@@ -1135,7 +1137,7 @@ if (vStop) {
   out.push("");
 }
 if (notrunLines.length > 0) {
-  out.push("## Не выполнено из-за обрыва связи", "");
+  out.push(failFastStop ? "## Не выполнено (остановка по RT_FAIL_FAST=1)" : "## Не выполнено из-за обрыва связи", "");
   for (const l of notrunLines) out.push(`- ${cleanName(l)}`);
   out.push("");
 }

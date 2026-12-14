@@ -107,7 +107,7 @@ function resolveReport(arg) {
     const parts = rel.split(path.sep);
     if (parts.some((p) => p === "." || p === ".." || p === "")) continue;
     // служебные имена верхнего уровня — не отчёты
-    if (["bin", "release", "unattended", "last", "history.tsv", "history.idx"].includes(parts[0])) continue;
+    if (["bin", "release", "unattended", "last", "history.tsv", "history.idx", "hil-kaizen.tsv"].includes(parts[0])) continue;
     return abs;
   }
   return null;
