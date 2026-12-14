@@ -28,7 +28,7 @@ type RestartLogEntry struct {
 }
 
 // xkeenRestartWindow is the grace window during Restart and SwitchKernel (D-06).
-const xkeenRestartWindow = 90 * time.Second
+const xkeenRestartWindow = 60 * time.Second
 
 type XKeenService struct {
 	BinaryPath string

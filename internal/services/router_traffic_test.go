@@ -987,7 +987,14 @@ func TestRouterTproxyRules(t *testing.T) {
 				}
 			}
 		}
-		if len(rulePorts) > 0 || time.Now().After(deadline) {
+		hasWanted := false
+		for p := range rulePorts {
+			if want[p] {
+				hasWanted = true
+				break
+			}
+		}
+		if (len(rulePorts) > 0 && hasWanted) || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(2 * time.Second)

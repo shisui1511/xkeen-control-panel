@@ -166,13 +166,46 @@ async function activateViaApi(page: Page, name: string, restoring = false): Prom
   expectSwitched(res, `активация профиля ${name}`);
 }
 
+/** Убирает осиротевшие пустые группы от чужого сценария, когда в слое нет источников и узлов. */
+async function dropOrphanEmptyGroups(page: Page): Promise<void> {
+  const srcRes = await api(page, 'GET', '/api/configlayer/sources');
+  if (srcRes.status !== 200) return;
+  const sources = (srcRes.data?.sources ?? []) as { id?: string; nodes?: unknown[] }[];
+  const hasNodes = sources.some((s) => s.id !== 'my' || (s.nodes ?? []).length > 0);
+  if (hasNodes) return;
+  const rtRes = await api(page, 'GET', '/api/configlayer/routing');
+  if (rtRes.status !== 200) return;
+  const groups = ((rtRes.data?.groups ?? []) as { id?: string }[])
+    .map((g) => String(g.id ?? ''))
+    .filter((id) => id !== '');
+  if (groups.length === 0) return;
+  const cascade = { mode: 'redirect', to: { kind: 'direct' } };
+  for (const id of [...groups].reverse()) {
+    const rev = (await standState(page)).revision;
+    await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
+      revision: rev,
+      id,
+      cascade
+    });
+  }
+  const st = await standState(page);
+  if (st.changes > 0) {
+    const apply = await api(page, 'POST', '/api/configlayer/apply', {});
+    expect(apply.status, 'очистка осиротевших пустых групп').toBe(200);
+    await settled(page);
+  }
+}
+
 /** Mihomo у панели: возврат при сохранённых значениях секций, иначе взятие и «Применить». */
 async function ensurePanelOwns(page: Page): Promise<void> {
   standTouched = true;
   // Сборка после включения слоя ещё может идти: «Применить» тогда отвечает 409 apply_busy.
   await resetDraft(page);
   await settled(page);
-  const s = await standState(page);
+  let s = await standState(page);
+  if (s.taken) return;
+  await dropOrphanEmptyGroups(page);
+  s = await standState(page);
   if (s.taken) return;
   if (s.saved) {
     expectSwitched(
@@ -181,7 +214,7 @@ async function ensurePanelOwns(page: Page): Promise<void> {
     );
   } else {
     const take = await api(page, 'POST', '/api/configlayer/routing/take', {
-      revision: (await standState(page)).revision,
+      revision: s.revision,
       scope: 'mihomo'
     });
     expect(take.status, 'желание «взять Mihomo» через API').toBe(200);

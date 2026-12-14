@@ -311,6 +311,7 @@ interface OwnerSnap {
   desired: boolean;
   xray: boolean;
   mihomo: boolean;
+  mihomoOwn: boolean;
   checks: number;
   revision: number;
   changes: number;
@@ -323,15 +324,19 @@ async function ownerSnap(page: Page): Promise<OwnerSnap> {
   expect(st.status, 'GET /api/configlayer/state').toBe(200);
   const routing = (st.data?.routing ?? {}) as {
     desired?: boolean;
+    desired_mihomo?: boolean;
+    mihomo_active?: string;
     xray?: { taken?: boolean } | null;
     mihomo?: { taken?: boolean } | null;
   };
   const apply = (st.data?.apply ?? {}) as { running?: boolean };
+  const active = String(routing.mihomo_active ?? '');
   return {
     taken: routing.xray?.taken === true || routing.mihomo?.taken === true,
     desired: routing.desired === true,
     xray: !!routing.xray,
     mihomo: !!routing.mihomo,
+    mihomoOwn: active !== '' && active !== 'config.yaml' && routing.desired_mihomo !== true,
     checks: Array.isArray(st.data?.checks) ? st.data.checks.length : 0,
     revision: Number(st.data?.draft_revision ?? 0),
     changes: Number(st.data?.draft_changes ?? 0),
@@ -365,18 +370,40 @@ async function setOwnership(page: Page, take: boolean): Promise<void> {
   await applyAndWait(page);
 }
 
+async function routingGroupIds(page: Page): Promise<string[]> {
+  const res = await api(page, 'GET', '/api/configlayer/routing');
+  if (res.status !== 200) return [];
+  return ((res.data?.groups ?? []) as { id?: string }[])
+    .map((g) => String(g.id ?? ''))
+    .filter((id) => id !== '');
+}
+
+async function deleteAddedRoutingGroups(page: Page, beforeIds: Set<string>): Promise<void> {
+  const cascade = { mode: 'redirect', to: { kind: 'direct' } };
+  const added = (await routingGroupIds(page)).filter((id) => !beforeIds.has(id));
+  for (const id of [...added].reverse()) {
+    const cur = await ownerSnap(page);
+    await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
+      revision: cur.revision,
+      id,
+      cascade
+    });
+  }
+}
+
 /**
  * Приводит стенд к состоянию «маршрутизацией управляет XKeen» и возвращает функцию
- * отката: сбрасывает черновик, убирает добавленные узлы, возвращает прежнего владельца.
+ * отката: сбрасывает черновик, убирает добавленные узлы и авто-группы, возвращает прежнего владельца.
  */
 async function prepareXKeen(page: Page): Promise<() => Promise<void>> {
   await resetDraft(page);
   const before = await ownerSnap(page);
+  const groupsBefore = new Set(await routingGroupIds(page));
   if (before.taken) await setOwnership(page, false);
   return async () => {
     await resetDraft(page);
     // Один черновик уборки: возврат владения (без управления маршрутизацией пустая группа
-    // не блокирует Apply по GRP-05) + удаление узлов теста → один Apply вместо двух.
+    // не блокирует Apply по GRP-05) + удаление узлов и авто-групп теста → один Apply вместо двух.
     const s0 = await ownerSnap(page);
     if (s0.taken || s0.desired) {
       const rel = await api(page, 'POST', '/api/configlayer/routing/release', {
@@ -398,6 +425,7 @@ async function prepareXKeen(page: Page): Promise<() => Promise<void>> {
       });
       expect(del.status, 'удаление узла теста').toBe(200);
     }
+    await deleteAddedRoutingGroups(page, groupsBefore);
     const after = await ownerSnap(page);
     if (after.changes > 0) await applyAndWait(page);
     if (before.taken) await setOwnership(page, true);
@@ -443,7 +471,12 @@ test(
           modal.getByTestId('take-routing-move').or(modal.getByTestId('take-routing-none'))
         ).toBeVisible();
       }
-      if (snap.mihomo) await expect(modal.getByTestId('take-routing-mihomo')).toBeVisible();
+      const curSnap = await ownerSnap(page);
+      if (curSnap.mihomo && !curSnap.mihomoOwn) {
+        await expect(modal.getByTestId('take-routing-mihomo')).toBeVisible();
+      } else {
+        await expect(modal.getByTestId('take-routing-mihomo')).toHaveCount(0);
+      }
 
       // «Взять» пишет желание в черновик: файлы меняются при «Применить»
       const noRules = (await routingProbe(page)).rules === 0;
