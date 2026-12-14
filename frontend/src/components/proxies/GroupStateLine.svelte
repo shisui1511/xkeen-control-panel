@@ -122,7 +122,7 @@
         class="tap-zone-44"
         testid="proxy-group-quota-reset-{group.id}"
         loading={busy === 'reset'}
-        disabled={busy !== ''}
+        disabled={busy !== '' || group.switching === true}
         onclick={() => void onReset()}
       >
         {$t('proxies.rt.quota.reset')}
@@ -139,7 +139,7 @@
         class="tap-zone-44"
         testid="proxy-group-restore-{group.id}"
         loading={busy === 'restore'}
-        disabled={busy !== ''}
+        disabled={busy !== '' || group.switching === true}
         onclick={() => void onRestore()}
       >
         {$t('proxies.rt.sched.restore')}

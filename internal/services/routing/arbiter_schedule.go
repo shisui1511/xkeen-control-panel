@@ -339,12 +339,14 @@ func (s *Service) RestoreSchedule(ctx context.Context, gid string) (SelectResult
 		return SelectResult{}, ErrMemberInvalid
 	}
 	w := in.win
+	var prevRec arbiterRecord
+	var hadPrev bool
 	err = s.d.Layer.UpdateLive(func(live configlayer.Sections) error {
 		m := readArbiter(live)
-		rec, had := m[gid]
+		prevRec, hadPrev = m[gid]
 		origin := liveSelection(live)[gid]
-		if had {
-			origin = rec.Origin
+		if hadPrev {
+			origin = prevRec.Origin
 		}
 		m[gid] = arbiterRecord{Origin: origin, Holder: holderSchedule, Window: w.ID}
 		return writeArbiter(live, m)
@@ -353,6 +355,18 @@ func (s *Service) RestoreSchedule(ctx context.Context, gid string) (SelectResult
 		return SelectResult{}, err
 	}
 	res, err := s.selectArbiter(ctx, gid, w.Member)
+	if err != nil {
+		_ = s.d.Layer.UpdateLive(func(live configlayer.Sections) error {
+			m := readArbiter(live)
+			if hadPrev {
+				m[gid] = prevRec
+			} else {
+				delete(m, gid)
+			}
+			return writeArbiter(live, m)
+		})
+		return SelectResult{}, err
+	}
 	s.scheduleChanged()
-	return res, err
+	return res, nil
 }
