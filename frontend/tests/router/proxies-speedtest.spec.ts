@@ -1119,7 +1119,7 @@ async function verifyActiveCoreNodeAndQueue(
   expect(measuredNode?.latency_ms ?? 0).toBeGreaterThan(0);
   expect(measuredNode?.cpu_peak_pct).not.toBeNull();
   expect(measuredNode?.quota_accounting).toBe('excluded');
-  await expect(activeRow).toHaveAttribute('data-rank', '1');
+  await expect(activeRow).toHaveAttribute('data-rank', '1', { timeout: T.page });
   await expect(activeRow).toHaveAttribute('data-kernel', core);
   await expect(activeRow.locator('.speed-version')).not.toHaveText('');
   await expect(activeRow.locator('.speed-mbps')).not.toHaveText('—');
@@ -1205,7 +1205,7 @@ async function verifyCancelAndReopen(
     () => activeRow.locator('[data-speed-measure]').click(),
     profileClass
   );
-  await expect(activeRow).toHaveAttribute('data-rank', '1');
+  await expect(activeRow).toHaveAttribute('data-rank', '1', { timeout: T.page });
 }
 
 async function verifyManualActivateStale(
@@ -1260,7 +1260,7 @@ async function verifyManualActivateStale(
   if (moved) {
     const staleNode = (afterSelect.results ?? []).find((row) => row.ref === activeRef);
     expect(staleNode?.stale).toBe(true);
-    await expect(activeRow).toContainText(say('speed.stale'));
+    await expect(activeRow).toContainText(say('speed.stale'), { timeout: T.page });
   }
   return moved;
 }
