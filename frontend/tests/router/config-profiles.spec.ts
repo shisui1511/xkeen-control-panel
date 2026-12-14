@@ -166,6 +166,59 @@ async function activateViaApi(page: Page, name: string, restoring = false): Prom
   expectSwitched(res, `активация профиля ${name}`);
 }
 
+interface SavedOrphanGroup {
+  oldId: string;
+  name: string;
+  mode: string;
+  sources: { all: boolean; ids: string[] };
+  include: string[];
+  exclude: string[];
+  regex: boolean;
+  picks: string[];
+  members: { kind: string; id?: string }[];
+  reserve: string;
+}
+
+let savedOrphanGroups: SavedOrphanGroup[] = [];
+
+const strList = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
+
+function toSavedOrphanGroup(raw: Record<string, unknown>): SavedOrphanGroup | null {
+  const oldId = String(raw.id ?? '');
+  const name = String(raw.name ?? '');
+  if (!oldId || !name) return null;
+  const src = (raw.sources ?? {}) as { all?: unknown; ids?: unknown };
+  const membersRaw = Array.isArray(raw.members)
+    ? (raw.members as { kind?: unknown; id?: unknown }[])
+    : [];
+  return {
+    oldId,
+    name,
+    mode: String(raw.mode ?? 'auto'),
+    sources: { all: src.all === true, ids: strList(src.ids) },
+    include: strList(raw.include),
+    exclude: strList(raw.exclude),
+    regex: raw.regex === true,
+    picks: strList(raw.picks),
+    members: membersRaw.map((m) =>
+      m.id ? { kind: String(m.kind ?? ''), id: String(m.id) } : { kind: String(m.kind ?? '') }
+    ),
+    reserve: String(raw.reserve ?? '')
+  };
+}
+
+function rememberOrphanGroups(rawGroups: Record<string, unknown>[]): void {
+  const seen = new Set(savedOrphanGroups.map((g) => g.name));
+  const parsed = rawGroups
+    .map(toSavedOrphanGroup)
+    .filter((g): g is SavedOrphanGroup => g !== null && !seen.has(g.name));
+  if (parsed.length === 0) return;
+  const hasGroupRef = (g: SavedOrphanGroup) => g.members.some((m) => m.kind === 'group');
+  savedOrphanGroups = [...savedOrphanGroups, ...parsed].sort(
+    (a, b) => Number(hasGroupRef(a)) - Number(hasGroupRef(b))
+  );
+}
+
 /** Убирает осиротевшие пустые группы от чужого сценария, когда в слое нет источников и узлов. */
 async function dropOrphanEmptyGroups(page: Page): Promise<void> {
   const srcRes = await api(page, 'GET', '/api/configlayer/sources');
@@ -175,10 +228,10 @@ async function dropOrphanEmptyGroups(page: Page): Promise<void> {
   if (hasNodes) return;
   const rtRes = await api(page, 'GET', '/api/configlayer/routing');
   if (rtRes.status !== 200) return;
-  const groups = ((rtRes.data?.groups ?? []) as { id?: string }[])
-    .map((g) => String(g.id ?? ''))
-    .filter((id) => id !== '');
+  const rawGroups = (rtRes.data?.groups ?? []) as Record<string, unknown>[];
+  const groups = rawGroups.map((g) => String(g.id ?? '')).filter((id) => id !== '');
   if (groups.length === 0) return;
+  rememberOrphanGroups(rawGroups);
   const cascade = { mode: 'redirect', to: { kind: 'direct' } };
   for (const id of [...groups].reverse()) {
     const rev = (await standState(page)).revision;
@@ -192,6 +245,69 @@ async function dropOrphanEmptyGroups(page: Page): Promise<void> {
   if (st.changes > 0) {
     const apply = await api(page, 'POST', '/api/configlayer/apply', {});
     expect(apply.status, 'очистка осиротевших пустых групп').toBe(200);
+    await settled(page);
+  }
+}
+
+async function saveRestoredOrphanGroup(
+  page: Page,
+  g: SavedOrphanGroup,
+  idMap: Map<string, string>
+): Promise<void> {
+  const members = g.members.map((m) =>
+    m.kind === 'group' && m.id ? { kind: m.kind, id: idMap.get(m.id) ?? m.id } : m
+  );
+  const rev = (await standState(page)).revision;
+  const saved = await api(page, 'POST', '/api/configlayer/routing/groups/save', {
+    revision: rev,
+    group: {
+      id: '',
+      name: g.name,
+      mode: g.mode,
+      sources: g.sources,
+      include: g.include,
+      exclude: g.exclude,
+      regex: g.regex,
+      picks: g.picks,
+      members,
+      reserve: g.reserve
+    }
+  });
+  expect(saved.status, `возврат группы ${g.name}`).toBe(200);
+  const newId = String(((saved.data?.group ?? {}) as { id?: string }).id ?? '');
+  if (newId) idMap.set(g.oldId, newId);
+}
+
+/** Возвращает временно удалённые пустые группы (например стандартные «Авто» и «Прокси»). */
+async function restoreOrphanGroups(page: Page): Promise<void> {
+  if (savedOrphanGroups.length === 0) return;
+  const toRestore = savedOrphanGroups;
+  savedOrphanGroups = [];
+  await waitApplyIdle(page, 'перед возвратом удалённых групп');
+  await resetDraft(page);
+  const rtRes = await api(page, 'GET', '/api/configlayer/routing');
+  if (rtRes.status !== 200) return;
+  if (rtRes.data?.desired === true) {
+    const rev = (await standState(page)).revision;
+    await api(page, 'POST', '/api/configlayer/routing/release', { revision: rev });
+  }
+  const existing = new Map<string, string>();
+  for (const g of (rtRes.data?.groups ?? []) as { id?: string; name?: string }[]) {
+    if (g.name && g.id) existing.set(g.name, g.id);
+  }
+  const idMap = new Map<string, string>();
+  for (const g of toRestore) {
+    const keptId = existing.get(g.name);
+    if (keptId) {
+      idMap.set(g.oldId, keptId);
+      continue;
+    }
+    await saveRestoredOrphanGroup(page, g, idMap);
+  }
+  const st = await standState(page);
+  if (st.changes > 0) {
+    const apply = await api(page, 'POST', '/api/configlayer/apply', {});
+    expect(apply.status, 'применение возврата удалённых групп').toBe(200);
     await settled(page);
   }
 }
@@ -324,6 +440,10 @@ test.afterEach(async ({ browser }) => {
 
 test.afterAll(async ({ browser }) => {
   await withPanel(browser, async (page) => {
+    if (initial !== null && savedOrphanGroups.length > 0) {
+      if (standTouched) await restoreStand(page, initial);
+      await restoreOrphanGroups(page);
+    }
     await waitApplyIdle(page, 'перед сбросом черновика');
     await resetDraft(page);
   });

@@ -3279,6 +3279,8 @@ auto_bisect() {
   [ "$SUITE_NAME" = full ] || return 0
   # прогон остановлен сменой версии стенда (D-13): неполный, виновника не ищут
   [ -z "$RT_VSTOP" ] || return 0
+  # прогон остановлен рано по RT_FAIL_FAST=1: неполный, быстрый цикл без авто-поиска
+  [ "${_ff_any:-0}" != 1 ] || return 0
   _ab_left=$RT_BISECT_MAX
   for _ab_t in $RT_TARGETS; do
     [ "$_ab_left" -gt 0 ] || break
