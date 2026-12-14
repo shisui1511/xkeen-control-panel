@@ -1319,7 +1319,6 @@ test(
     await waitApplyIdle(page, 'перед снимком');
     await resetDraft(page);
     const prev = (await wizard(page)).status;
-    const hadPanelMihomo = (await standSh('test -e /opt/etc/mihomo/profiles/xcp.yaml')) === 0;
 
     const snap = await api(page, 'POST', '/api/snapshots/create', { label: SNAP_LABEL });
     expect(snap.status, 'POST /api/snapshots/create').toBe(200);
@@ -1338,10 +1337,6 @@ test(
     let restoreError: unknown;
     try {
       await restoreSnapshot(page, id);
-      if (!hadPanelMihomo) {
-        await standSh('rm -f /opt/etc/mihomo/profiles/xcp.yaml');
-        await api(page, 'GET', '/api/configlayer/state');
-      }
       cleanSnap = null;
       cleanRestored = true;
       console.log('clean-snapshot: restored-in-test');
