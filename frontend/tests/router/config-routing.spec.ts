@@ -370,22 +370,30 @@ async function setOwnership(page: Page, take: boolean): Promise<void> {
   await applyAndWait(page);
 }
 
-async function routingGroupIds(page: Page): Promise<string[]> {
+const DEFAULT_GROUP_NAMES = new Set(['Авто', 'Прокси']);
+
+async function routingGroups(page: Page): Promise<{ id: string; name: string }[]> {
   const res = await api(page, 'GET', '/api/configlayer/routing');
   if (res.status !== 200) return [];
-  return ((res.data?.groups ?? []) as { id?: string }[])
-    .map((g) => String(g.id ?? ''))
-    .filter((id) => id !== '');
+  return ((res.data?.groups ?? []) as { id?: string; name?: string }[])
+    .map((g) => ({ id: String(g.id ?? ''), name: String(g.name ?? '') }))
+    .filter((g) => g.id !== '');
 }
 
-async function deleteAddedRoutingGroups(page: Page, beforeIds: Set<string>): Promise<void> {
+async function deleteAddedRoutingGroups(
+  page: Page,
+  beforeIds: Set<string>,
+  keepDefaults: boolean
+): Promise<void> {
   const cascade = { mode: 'redirect', to: { kind: 'direct' } };
-  const added = (await routingGroupIds(page)).filter((id) => !beforeIds.has(id));
-  for (const id of [...added].reverse()) {
+  const added = (await routingGroups(page)).filter(
+    (g) => !beforeIds.has(g.id) && (!keepDefaults || !DEFAULT_GROUP_NAMES.has(g.name))
+  );
+  for (const g of [...added].reverse()) {
     const cur = await ownerSnap(page);
     await api(page, 'POST', '/api/configlayer/routing/groups/delete', {
       revision: cur.revision,
-      id,
+      id: g.id,
       cascade
     });
   }
@@ -398,7 +406,7 @@ async function deleteAddedRoutingGroups(page: Page, beforeIds: Set<string>): Pro
 async function prepareXKeen(page: Page): Promise<() => Promise<void>> {
   await resetDraft(page);
   const before = await ownerSnap(page);
-  const groupsBefore = new Set(await routingGroupIds(page));
+  const groupsBefore = new Set((await routingGroups(page)).map((g) => g.id));
   if (before.taken) await setOwnership(page, false);
   return async () => {
     await resetDraft(page);
@@ -425,7 +433,7 @@ async function prepareXKeen(page: Page): Promise<() => Promise<void>> {
       });
       expect(del.status, 'удаление узла теста').toBe(200);
     }
-    await deleteAddedRoutingGroups(page, groupsBefore);
+    await deleteAddedRoutingGroups(page, groupsBefore, !before.taken);
     const after = await ownerSnap(page);
     if (after.changes > 0) await applyAndWait(page);
     if (before.taken) await setOwnership(page, true);
