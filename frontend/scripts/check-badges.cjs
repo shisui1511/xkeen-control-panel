@@ -1,5 +1,5 @@
 /* eslint-disable */
-// Страж бейджей: в панели одна система — .badge (Badge.svelte, StatusBadge.svelte, global.css).
+// Страж бейджей: в панели одна система — .badge (Badge.svelte, StatusBadge.svelte, styles/primitives.css).
 //  1) Убранные классы запрещены везде: .chip и .chip-*, .badge-error / -primary / -type,
 //     .status-badge, .status-pill. Замена: .badge (soft), .badge--tag, .badge--status,
 //     тоны .badge-neutral / -emphasis / -info / -success / -warning / -danger.
@@ -51,7 +51,7 @@ const where = {};
 for (const file of walk(SRC)) {
   const rel = path.relative(SRC, file).split(path.sep).join('/');
   const text = fs.readFileSync(file, 'utf8');
-  const isGlobal = rel === 'styles/global.css';
+  const isGlobal = rel.startsWith('styles/');
 
   // Стили: .svelte — блоки <style>, *.css — весь файл (с сохранением номеров строк)
   let css = '';

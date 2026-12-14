@@ -2,15 +2,16 @@
 // Страж токенов дизайн-системы: ловит var(--x) на несуществующие
 // (молча ломают стили) и устаревшие имена-алиасы в frontend/src.
 //  1) var(--x) без запасного значения, где --x нигде не объявлен — ошибка;
-//  2) устаревшие алиасы из global.css (--primary, --fg-muted, ...) в новом
-//     коде запрещены — используйте канонические имена токенов;
+//  2) устаревшие алиасы (--primary, --fg-muted, ...) запрещены везде —
+//     используйте канонические имена токенов;
 //  2а) var(--x, запасное) для токена из :root запрещено — запасное не срабатывает.
-// Сами объявления алиасов в src/styles/global.css не проверяются.
+// Токены :root собираются из всех буквальных блоков :root { в styles/tokens.css и styles/themes.css.
 const fs = require('fs');
 const path = require('path');
 
 const SRC = path.join(__dirname, '../src');
-const GLOBAL = path.join(SRC, 'styles/global.css');
+const TOKEN_FILES = [path.join(SRC, 'styles/tokens.css'), path.join(SRC, 'styles/themes.css')];
+const TOKEN_FILES_SET = new Set(TOKEN_FILES);
 
 const DEPRECATED = {
   '--primary': '--accent',
@@ -49,20 +50,52 @@ for (const f of files) {
   for (const m of s.matchAll(/['"`](--[a-zA-Z0-9-]+)['"`]\s*[:,\]]/g)) defined.add(m[1]);
 }
 
-// Токены первого блока :root в global.css объявлены всегда — запасное значение у них
-// никогда не срабатывает и только вводит в заблуждение (было: var(--radius-sm, 6px) при 4px).
-const globalCss = fs.readFileSync(GLOBAL, 'utf8');
-const rootStart = globalCss.indexOf(':root {');
-const rootEnd = globalCss.indexOf('\n}', rootStart);
-const ROOT_TOKENS = new Set(
-  [...globalCss.slice(rootStart, rootEnd).matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)].map((m) => m[1])
-);
+// Токены из всех буквальных верхнеуровневых блоков :root { в styles/tokens.css
+// и styles/themes.css объявлены всегда — запасное значение у них никогда не
+// срабатывает и только вводит в заблуждение (было: var(--radius-sm, 6px) при 4px).
+function collectRootTokens(cssFiles) {
+  const tokens = new Set();
+  const rootRe = /^:root\s*\{/gm;
+  for (const file of cssFiles) {
+    const css = fs.readFileSync(file, 'utf8');
+    rootRe.lastIndex = 0;
+    let match;
+    while ((match = rootRe.exec(css)) !== null) {
+      let depth = 1;
+      let idx = match.index + match[0].length;
+      const start = idx;
+      while (depth > 0 && idx < css.length) {
+        if (css[idx] === '{') depth++;
+        else if (css[idx] === '}') depth--;
+        idx++;
+      }
+      if (depth === 0) {
+        const block = css.slice(start, idx - 1);
+        for (const decl of block.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) {
+          tokens.add(decl[1]);
+        }
+      }
+    }
+  }
+  return tokens;
+}
+
+const ROOT_TOKENS = collectRootTokens(TOKEN_FILES);
 
 const problems = [];
 for (const [f, s] of sources) {
   const rel = path.relative(path.join(__dirname, '..'), f);
   const lines = s.split('\n');
   lines.forEach((line, i) => {
+    if (TOKEN_FILES_SET.has(f)) {
+      for (const d of line.matchAll(/(?:^|[\s;{])(--[a-zA-Z0-9-]+)\s*:/g)) {
+        if (DEPRECATED[d[1]]) {
+          problems.push(
+            `${rel}:${i + 1}: возврат удалённого устаревшего токена ${d[1]} → используйте ${DEPRECATED[d[1]]}`
+          );
+        }
+      }
+    }
     for (const m of line.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)\s*([,)])/g)) {
       const name = m[1];
       const hasFallback = m[2] === ',';
@@ -70,11 +103,11 @@ for (const [f, s] of sources) {
         problems.push(
           `${rel}:${i + 1}: у ${name} запасное значение не нужно — токен объявлен в :root`
         );
-      } else if (DEPRECATED[name] && f !== GLOBAL) {
+      } else if (DEPRECATED[name]) {
         problems.push(`${rel}:${i + 1}: устаревший токен ${name} → ${DEPRECATED[name]}`);
       } else if (!defined.has(name) && !hasFallback) {
         problems.push(
-          `${rel}:${i + 1}: токен ${name} нигде не объявлен (добавьте в global.css или задайте запасное значение)`
+          `${rel}:${i + 1}: токен ${name} нигде не объявлен (добавьте в styles/tokens.css или styles/themes.css, либо задайте запасное значение)`
         );
       }
     }

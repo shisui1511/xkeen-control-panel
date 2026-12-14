@@ -2,11 +2,18 @@
 const fs = require('fs');
 const path = require('path');
 
-const CSS_PATH = path.join(__dirname, '../src/styles/global.css');
+const STYLES_DIR = path.join(__dirname, '../src/styles');
+const STYLE_LAYERS = ['tokens.css', 'themes.css', 'primitives.css', 'layout.css'];
 const PAIRS_PATH = path.join(__dirname, 'contrast-pairs.json');
 const TOAST_PATH = path.join(__dirname, '../src/components/Toast.svelte');
 const LOGIN_PATH = path.join(__dirname, '../src/Login.svelte');
 const THEME_INIT_PATH = path.join(__dirname, '../public/theme-init.js');
+
+function readStylesCss() {
+  return STYLE_LAYERS.map((name) => fs.readFileSync(path.join(STYLES_DIR, name), 'utf8')).join(
+    '\n'
+  );
+}
 
 function extractBlock(css, selectorRegex) {
   const blocks = [];
@@ -150,7 +157,7 @@ function checkRawColors(blockText, contextName) {
 function main() {
   try {
     let failed = false;
-    const css = fs.readFileSync(CSS_PATH, 'utf8');
+    const css = readStylesCss();
     const rootText = extractBlock(css, /:root\s*\{/);
     const lightText = extractBlock(css, /\[data-scheme=['"]light['"]\]\s*\{/);
     const darkTokens = parseTokens(rootText);
@@ -168,7 +175,7 @@ function main() {
       if (name === 'dark' || name === 'light') continue;
       const block = extractBlock(css, new RegExp(`\\[data-theme=['"]${name}['"]\\]\\s*\\{`));
       if (!block) {
-        console.error(`❌ Ошибка: в global.css нет блока [data-theme='${name}']`);
+        console.error(`❌ Ошибка: в styles/themes.css нет блока [data-theme='${name}']`);
         failed = true;
         continue;
       }
@@ -259,6 +266,7 @@ function main() {
     // Проверка D-06
     console.log('🔄 Запуск проверки отсутствия сырых hex/rgba в D-05 селекторах...');
     const scopedSelectors = [
+      '.alert-info',
       '.alert-success',
       '.alert-error',
       '.alert-warning',
@@ -335,5 +343,6 @@ module.exports = {
   parseTokens,
   extractBlock,
   extractStyleBlock,
-  checkRawColors
+  checkRawColors,
+  readStylesCss
 };

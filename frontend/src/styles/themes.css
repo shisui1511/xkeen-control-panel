@@ -1,0 +1,451 @@
+/* ============================================================
+   Дизайн-система 3.0 — цветовые палитры 5 тем и 4 акцентов.
+   Порядок критичен: базовый :root (dark) → [data-scheme='light'] →
+   дополнительные палитры → варианты [data-accent=...].
+   ============================================================ */
+
+:root {
+  /* DARK is now the production look. Light theme is below in [data-scheme="light"]. */
+
+  /* Canvas */
+  --bg: #0c2237;
+  --bg-page: #0c2237;
+  --bg-card: #102a44;
+  --bg-elevated: #14334f;
+  --bg-deep: #07182a;
+  /* sidebar / topbar */
+
+  /* Ink */
+  --fg-primary: #d9e7f4;
+  --fg-secondary: #8aa0b7;
+  --fg-dim: #869cb3;
+  --fg-faint: #3e5774;
+
+  /* Lines */
+  --border: #1c3e5c;
+  --border-light: rgba(255, 255, 255, 0.04);
+  --border-strong: #244c70;
+  --border-control: #5282ac;
+
+  /* Accent — cyan-teal */
+  --accent: #29c2f0;
+  --accent-hover: #45cef5;
+  --accent-2: #1aa6d4;
+  --accent-soft: rgba(var(--accent-rgb), 0.14);
+  --accent-line: rgba(var(--accent-rgb), 0.42);
+  --warning-soft: color-mix(in srgb, var(--warning) 14%, transparent);
+  --success-soft: color-mix(in srgb, var(--success) 14%, transparent);
+  --danger-soft: color-mix(in srgb, var(--danger) 14%, transparent);
+
+  /* Semantic */
+  --success: #46d18a;
+  --warning: #f0b450;
+  --danger: #f4707f;
+  --idle: #c9a23a;
+  --purple: #c084fc;
+  --purple-bg: rgba(168, 85, 247, 0.12);
+  --purple-border: rgba(168, 85, 247, 0.3);
+
+  --accent-text: var(--accent);
+  --surface-overlay-from: #0d2438;
+  --surface-overlay-to: #08182a;
+  --scrollbar-thumb: #102a44;
+  --scrollbar-thumb-hover: #1a426b;
+  --surface-tint-faint: rgba(255, 255, 255, 0.02);
+  --surface-tint: rgba(255, 255, 255, 0.04);
+  --surface-tint-strong: rgba(255, 255, 255, 0.08);
+  --scrim: rgba(0, 0, 0, 0.52);
+  --btn-primary-text: #03182a;
+  --on-danger: #03182a;
+  --bg-group-head-from: rgba(20, 51, 79, 0.9);
+  --bg-group-head-to: rgba(16, 42, 68, 0.95);
+
+  --hover: rgba(var(--accent-rgb), 0.08);
+
+  /* Accent swatch tokens */
+  --swatch-check: #ffffff;
+  --swatch-blue: #0a779f;
+  --swatch-indigo: #4f46e5;
+  --swatch-steel: #46647c;
+  --swatch-graphite: #33393f;
+
+  /* Shadows */
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.02) inset, 0 12px 24px -16px rgba(0, 0, 0, 0.55);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 6px 20px -8px rgba(0, 0, 0, 0.4);
+  /* Всплывающие меню и окна поверх страницы */
+  --shadow-lg: 0 12px 32px -8px rgba(0, 0, 0, 0.55);
+
+  /* Чернила тёмной поверхности --bg-deep (шапка и нижняя панель тёмные во всех
+     темах, поэтому светлые независимо от схемы) */
+  --on-deep: rgba(255, 255, 255, 0.96);
+  --on-deep-dim: rgba(255, 255, 255, 0.6);
+  --on-deep-line: rgba(255, 255, 255, 0.06);
+  --on-deep-led: rgba(255, 255, 255, 0.1);
+
+  /* Живые алиасы обратной совместимости */
+  --bg-hover: var(--hover);
+  --bg-input: var(--bg-elevated);
+  /* terminal / code-output surface — theme-invariant pair, both halves fixed
+     on purpose. The background stays dark in both themes (like the CodeMirror
+     editor, a console reads as a dark surface); the matching foreground stays
+     light for the same reason. Do not let the terminal foreground follow the
+     adaptive body-text token — in the light theme that paints dark ink on the
+     dark console background and the text becomes unreadable. */
+  --bg-terminal: #050d16;
+  --fg-terminal: #d9e7f4;
+  --fg-terminal-dim: #8aa0b7;
+  --fg-terminal-info: #29c2f0;
+  --fg-terminal-warn: #f0b450;
+  --fg-terminal-error: #f77b8a;
+  --fg-terminal-success: #46d18a;
+  --bg-card-hover: var(--bg-elevated);
+  --bg-card-subtle: var(--surface-tint);
+  --bg-surface-elevated: var(--bg-elevated);
+  --bg-surface-active: var(--accent-soft);
+  --border-subtle: var(--border);
+  --border-hover: var(--border-strong);
+  --border-focus: var(--accent);
+  --accent-border: var(--accent-line);
+  --accent-dim: var(--accent-2);
+  --accent-rgb: 41, 194, 240;
+
+  /* CodeMirror tokens */
+  --cm-bg: #050d16;
+  --cm-keyword: #29c2f0;
+  --cm-string: #46d18a;
+  --cm-number: #f0b450;
+  --cm-comment: #869cb3;
+  --cm-property: #d9e7f4;
+  --cm-variable: #d9e7f4;
+  --cm-operator: #29c2f0;
+  --cm-boolean: #f0b450;
+  --cm-null: #f4707f;
+  --cm-bracket: #d9e7f4;
+  --cm-active-line: #0b1a2d;
+  --cm-border: #0e2034;
+
+  /* Code-preview token set: one-way semantic projection for static
+     JSON/YAML config previews (constructors). Every value is a var()
+     reference onto the CodeMirror set above; the chain is one-way only
+     (no reverse references) and no new literal colours are introduced
+     here (DS2-01). */
+  --code-bg: var(--cm-bg);
+  --code-fg: var(--cm-property);
+  --code-key: var(--cm-keyword);
+  --code-string: var(--cm-string);
+  --code-number: var(--cm-number);
+  --code-null: var(--cm-null);
+  --code-comment: var(--cm-comment);
+  --code-punctuation: var(--cm-bracket);
+
+  /* --seq-1..8 — named decorative multi-hue sequence (DS2-02). Applied by
+     index: element N in a list gets step ((N - 1) % 8) + 1, so order stays
+     stable across renders (index-based, not hash-based) and cycles cleanly
+     past 8 items. Steps 1-5 reuse existing semantic tokens (var-chaining,
+     no new hex); steps 6-8 are the only literally new colours this phase
+     introduces, with separate dark/light values below. Step 1 chains
+     through --accent-text (not raw --accent): raw --accent measures
+     3.68:1 on a light-theme card and fails WCAG AA as a foreground colour,
+     while --accent-text is the existing alias already engineered to solve
+     exactly this per-theme contrast problem. */
+  --seq-1: var(--accent-text);
+  --seq-2: var(--success);
+  --seq-3: var(--warning);
+  --seq-4: var(--danger);
+  --seq-5: var(--purple);
+  --seq-6: #5b9df9;
+  --seq-7: #f28fce;
+  --seq-8: #8de6c8;
+}
+
+/* ------------ Light scheme: the Fog palette (data-theme='light') -------------
+   Grey-blue surfaces instead of white. The id stays 'light' so saved settings
+   and tests keep working; the Settings label is «Туман». */
+[data-scheme='light'] {
+  --bg: #e2e7ec;
+  --bg-page: #e2e7ec;
+  --bg-card: #eef1f4;
+  --bg-elevated: #f5f7f9;
+  /* mobile header and terminal stay dark */
+  --bg-deep: #22303d;
+
+  --fg-primary: #1c2834;
+  --fg-secondary: #44525f;
+  /* 4.5:1 on the page background: 12px labels and hints use this token. */
+  --fg-dim: #4f5e6c;
+  --fg-faint: #a6b1bd;
+
+  --border: #cbd3dc;
+  --border-light: rgba(0, 0, 0, 0.05);
+  --border-strong: #b3bec9;
+  --border-control: #75838f;
+
+  --accent: #1b6a8e;
+  --accent-hover: #155a79;
+  /* The dark-theme --accent-2 is a lighter tint; under white button text in the
+     light theme it drops below 3:1, so the gradient ends on the hover shade. */
+  --accent-2: var(--accent-hover);
+  --accent-rgb: 27, 106, 142;
+
+  --hover: rgba(var(--accent-rgb), 0.07);
+
+  --success: #24693f;
+  --warning: #74520a;
+  --danger: #a4303c;
+  --purple: #6d1fb5;
+  --purple-bg: rgba(126, 34, 206, 0.08);
+  --purple-border: rgba(126, 34, 206, 0.25);
+  --accent-text: var(--accent);
+  --scrollbar-thumb: #b3bec9;
+  --scrollbar-thumb-hover: #9aa7b4;
+  --surface-tint-faint: rgba(12, 34, 55, 0.02);
+  --surface-tint: rgba(12, 34, 55, 0.04);
+  --surface-tint-strong: rgba(12, 34, 55, 0.08);
+  --scrim: rgba(12, 34, 55, 0.35);
+  --surface-overlay-from: #eef1f4;
+  --surface-overlay-to: #e2e7ec;
+  --btn-primary-text: #ffffff;
+  --on-danger: #ffffff;
+  --bg-group-head-from: rgba(226, 231, 236, 0.95);
+  --bg-group-head-to: rgba(214, 221, 228, 0.95);
+
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 8px 20px -14px rgba(12, 34, 55, 0.18);
+  --shadow-lg: 0 12px 28px -12px rgba(12, 34, 55, 0.28);
+
+  /* CodeMirror tokens */
+  --cm-bg: #f5f7f9;
+  --cm-keyword: #165a79;
+  --cm-string: #24693f;
+  --cm-number: #74520a;
+  --cm-comment: #4f5e6c;
+  /* Используем fg-secondary вместо fg-dim для обеспечения контраста 5.18:1 */
+  --cm-property: #1c2834;
+  --cm-variable: #1c2834;
+  --cm-operator: #165a79;
+  --cm-boolean: #74520a;
+  --cm-null: #a4303c;
+  --cm-bracket: #1c2834;
+  --cm-active-line: #e8ecf0;
+  --cm-border: #cbd3dc;
+
+  /* --seq-1..5 resolve through the already-overridden tokens above; only the
+     3 literal steps need a light-theme override (DS2-02). */
+  --seq-6: #2b56b0;
+  --seq-7: #9e3672;
+  --seq-8: #1b6a56;
+}
+
+/* ------------ Additional palettes -------------
+   data-theme names the palette, data-scheme (light|dark) says which family it
+   belongs to. Dark palettes start from the :root values above, light ones from
+   the [data-scheme='light'] block, and each overrides only what differs.
+   Keep these blocks above the accent variants: a chosen accent must win over
+   the palette's own accent. The list of ids lives in src/lib/theme.ts and
+   public/theme-init.js. */
+
+/* Charcoal: neutral grey without the blue cast; pure black chrome for OLED. */
+[data-theme='charcoal'] {
+  --bg: #121416;
+  --bg-page: #121416;
+  --bg-card: #181b1e;
+  --bg-elevated: #1f2226;
+  --bg-deep: #000000;
+
+  --fg-primary: #e3e6e9;
+  --fg-secondary: #9ba2aa;
+  --fg-dim: #949ba3;
+  --fg-faint: #3d4248;
+
+  --border: #282c31;
+  --border-strong: #363b41;
+  --border-control: #6b737c;
+
+  --surface-overlay-from: #16191c;
+  --surface-overlay-to: #0b0c0e;
+  --scrollbar-thumb: #26292d;
+  --scrollbar-thumb-hover: #3a3f45;
+  --bg-group-head-from: rgba(31, 34, 38, 0.9);
+  --bg-group-head-to: rgba(24, 27, 30, 0.95);
+
+  --bg-terminal: #000000;
+  --fg-terminal: #e3e6e9;
+
+  --cm-bg: #0a0b0c;
+  --cm-comment: #949ba3;
+  --cm-property: #e3e6e9;
+  --cm-variable: #e3e6e9;
+  --cm-bracket: #e3e6e9;
+  --cm-active-line: #15181b;
+  --cm-border: #1c1f22;
+}
+
+/* Dusk: low-glare dark for long evening sessions; every hue is softened. */
+[data-theme='dusk'] {
+  --bg: #1f242c;
+  --bg-page: #1f242c;
+  --bg-card: #272d36;
+  --bg-elevated: #2e3540;
+  --bg-deep: #171b21;
+
+  --fg-primary: #c6d0dc;
+  --fg-secondary: #9ca7b5;
+  --fg-dim: #9aa5b3;
+  --fg-faint: #4a5361;
+
+  --border: #343b46;
+  --border-strong: #444d5a;
+  --border-control: #6a7584;
+
+  --accent: #6db3d6;
+  --accent-hover: #86c2e0;
+  --accent-2: #4f9bc2;
+  --accent-rgb: 109, 179, 214;
+
+  --success: #72c39a;
+  --warning: #d3a961;
+  --danger: #e48c95;
+  --idle: #b8974a;
+  --purple: #b79be0;
+
+  --btn-primary-text: #131a22;
+  --on-danger: #131a22;
+  --surface-overlay-from: #232931;
+  --surface-overlay-to: #1a1e25;
+  --scrollbar-thumb: #343b46;
+  --scrollbar-thumb-hover: #46505d;
+  --bg-group-head-from: rgba(46, 53, 64, 0.9);
+  --bg-group-head-to: rgba(39, 45, 54, 0.95);
+
+  --bg-terminal: #171b21;
+  --fg-terminal: #c6d0dc;
+  --fg-terminal-dim: #9ca7b5;
+
+  --cm-bg: #1a1e25;
+  --cm-keyword: #7fbede;
+  --cm-string: #8fc9a6;
+  --cm-number: #d3a961;
+  --cm-comment: #9aa5b3;
+  --cm-property: #c6d0dc;
+  --cm-variable: #c6d0dc;
+  --cm-operator: #7fbede;
+  --cm-boolean: #d3a961;
+  --cm-null: #e48c95;
+  --cm-bracket: #c6d0dc;
+  --cm-active-line: #20252d;
+  --cm-border: #2b313a;
+
+  --seq-6: #7fa6e0;
+  --seq-7: #d39ac0;
+  --seq-8: #8fcfb8;
+}
+
+/* Amber: phosphor terminal look; monospace UI and tight corners. */
+[data-theme='amber'] {
+  --bg: #110d07;
+  --bg-page: #110d07;
+  --bg-card: #18120a;
+  --bg-elevated: #20180d;
+  --bg-deep: #0a0704;
+
+  --fg-primary: #f1c47e;
+  --fg-secondary: #c49a5c;
+  --fg-dim: #b88f55;
+  --fg-faint: #4d3a18;
+
+  --border: #33260f;
+  --border-light: rgba(255, 190, 85, 0.06);
+  --border-strong: #4d3a18;
+  --border-control: #8a6a3a;
+
+  --accent: #ffbe55;
+  --accent-hover: #ffcb73;
+  --accent-2: #e6a43c;
+  --accent-rgb: 255, 190, 85;
+
+  --success: #a9d46e;
+  --warning: #ff9447;
+  --danger: #ff6a55;
+  --idle: #d4a03a;
+  --purple: #d9a3e8;
+
+  --btn-primary-text: #110d07;
+  --on-danger: #110d07;
+  --surface-overlay-from: #18120a;
+  --surface-overlay-to: #0d0a05;
+  --scrollbar-thumb: #33260f;
+  --scrollbar-thumb-hover: #4d3a18;
+  --bg-group-head-from: rgba(32, 24, 13, 0.9);
+  --bg-group-head-to: rgba(24, 18, 10, 0.95);
+
+  --bg-terminal: #0a0704;
+  --fg-terminal: #f1c47e;
+  --fg-terminal-dim: #c49a5c;
+
+  --cm-bg: #0a0704;
+  --cm-keyword: #ffcb73;
+  --cm-string: #a9d46e;
+  --cm-number: #ff9447;
+  --cm-comment: #b88f55;
+  --cm-property: #f1c47e;
+  --cm-variable: #f1c47e;
+  --cm-operator: #ffcb73;
+  --cm-boolean: #ff9447;
+  --cm-null: #ff6a55;
+  --cm-bracket: #f1c47e;
+  --cm-active-line: #17110a;
+  --cm-border: #22190b;
+
+  --seq-6: #7fb8d9;
+  --seq-7: #f08fb0;
+  --seq-8: #9fd9a8;
+
+  --font-family-sans:
+    'JetBrains Mono', 'TwemojiMozilla', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --radius: 3px;
+  --radius-xs: 2px;
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 4px;
+}
+
+/* ------------ Accent color variants (Theme-agnostic: applies orthogonally to dark and light themes) ------------- */
+[data-accent='indigo']:not([data-scheme='light']) {
+  --accent: #818cf8;
+  --accent-hover: #a5b4fc;
+  --accent-2: #4f46e5;
+  --accent-rgb: 129, 140, 248;
+}
+
+[data-scheme='light'][data-accent='indigo'] {
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-rgb: 79, 70, 229;
+}
+
+[data-accent='steel']:not([data-scheme='light']) {
+  --accent: #7d95ad;
+  --accent-hover: #93a8bd;
+  --accent-2: #5c7691;
+  --accent-rgb: 125, 149, 173;
+}
+
+[data-scheme='light'][data-accent='steel'] {
+  --accent: #46647c;
+  --accent-hover: #3a5468;
+  --accent-rgb: 70, 100, 124;
+}
+
+[data-accent='graphite']:not([data-scheme='light']) {
+  --accent: #aab4bf;
+  --accent-hover: #c0c8d1;
+  --accent-2: #8b96a3;
+  --accent-rgb: 170, 180, 191;
+}
+
+[data-scheme='light'][data-accent='graphite'] {
+  --accent: #33393f;
+  --accent-hover: #262b30;
+  --accent-rgb: 51, 57, 63;
+}
