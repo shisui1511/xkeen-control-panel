@@ -1600,7 +1600,7 @@ for (const theme of THEMES) {
       // лист открывается на всю карточку Редактора
       const toggle = page.locator('.backups-toggle-btn');
       const drawer = page.locator('.editor-bottom-drawer');
-      await toggle.scrollIntoViewIfNeeded();
+      await toggle.evaluate((el) => el.scrollIntoView({ block: 'center' }));
       await toggle.click({ timeout: T.page });
       await expect(drawer).toBeVisible({ timeout: T.action });
       await waitAnimationsDone(drawer, 'лист Backups');

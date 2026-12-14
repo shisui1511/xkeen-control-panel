@@ -146,10 +146,12 @@ test(
     const guard = attachConsoleGuard(page);
     await startPage(page);
     await resetDraft(page);
+    const beforeInfo = await routingInfo(page);
     const stand = {
       groupIds: [] as string[],
+      groupsBefore: beforeInfo.groups.map((g) => g.id),
       myBefore: await myEntryIds(page),
-      wasManaged: (await routingInfo(page)).desired
+      wasManaged: beforeInfo.desired
     };
     const port = randomPort();
     try {
