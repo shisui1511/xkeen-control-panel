@@ -617,41 +617,49 @@ func (s *SnapshotService) applySnapshotDir(name, srcSubDir, targetDir, xrayRoot 
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(srcSubDir, path)
-		if err != nil {
-			return err
-		}
-		targetPath := filepath.Join(targetDir, rel)
-		if utils.IsLegacyArchivePath(s.dataDir, targetPath) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if isDataDir && isProtectedDataRel(rel) {
-			return nil
-		}
-		if d.IsDir() {
-			if lfi, lerr := os.Lstat(targetPath); lerr == nil && !lfi.IsDir() {
-				if err := os.Remove(targetPath); err != nil {
-					return err
-				}
-			}
-			return os.MkdirAll(targetPath, 0750)
-		}
-		if xrayRoot != "" && canonicalDir(filepath.Dir(targetPath)) == xrayRoot && guardXrayRootName(targetPath) != nil {
-			*skipped = append(*skipped, filepath.Base(targetPath))
-			return nil
-		}
-		if d.Type()&fs.ModeSymlink != 0 {
-			return writeRestoredSymlink(path, targetPath)
-		}
-		fi, err := d.Info()
-		if err != nil {
-			return err
-		}
-		return writeRestoredFile(path, targetPath, fi.Mode().Perm())
+		return s.applySnapshotEntry(srcSubDir, targetDir, xrayRoot, isDataDir, path, d, skipped)
 	})
+}
+
+func (s *SnapshotService) applySnapshotEntry(srcSubDir, targetDir, xrayRoot string, isDataDir bool, path string, d fs.DirEntry, skipped *[]string) error {
+	rel, err := filepath.Rel(srcSubDir, path)
+	if err != nil {
+		return err
+	}
+	targetPath := filepath.Join(targetDir, rel)
+	if utils.IsLegacyArchivePath(s.dataDir, targetPath) {
+		if d.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+	if isDataDir && isProtectedDataRel(rel) {
+		return nil
+	}
+	if d.IsDir() {
+		return ensureRestoredDir(targetPath)
+	}
+	if xrayRoot != "" && canonicalDir(filepath.Dir(targetPath)) == xrayRoot && guardXrayRootName(targetPath) != nil {
+		*skipped = append(*skipped, filepath.Base(targetPath))
+		return nil
+	}
+	if d.Type()&fs.ModeSymlink != 0 {
+		return writeRestoredSymlink(path, targetPath)
+	}
+	fi, err := d.Info()
+	if err != nil {
+		return err
+	}
+	return writeRestoredFile(path, targetPath, fi.Mode().Perm())
+}
+
+func ensureRestoredDir(targetPath string) error {
+	if lfi, lerr := os.Lstat(targetPath); lerr == nil && !lfi.IsDir() {
+		if err := os.Remove(targetPath); err != nil {
+			return err
+		}
+	}
+	return os.MkdirAll(targetPath, 0750)
 }
 
 func writeRestoredSymlink(srcPath, targetPath string) error {
