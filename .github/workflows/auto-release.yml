@@ -21,7 +21,7 @@ name: Auto Release
 # состоянии main: код берётся из коммита запуска, теги и коммиты — из main. Ручной запуск не с
 # main всегда идёт как dry_run, даже со снятой галочкой.
 on:
-  workflow_run:
+  workflow_run: # zizmor: ignore[dangerous-triggers] — только push в main, код берётся из main без артефактов PR
     workflows: ["Build and Release", "CodeQL"]
     types: [completed]
     branches: [main]

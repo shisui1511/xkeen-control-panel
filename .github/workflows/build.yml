@@ -21,9 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
-  # Стоп-метка release-stop на issue: блок xcp-release пишется при создании релиза
-  issues: read
+  contents: read
 
 jobs:
   # Push в main: статическая проверка merge-коммита (PR мог отставать от main)
@@ -57,6 +55,9 @@ jobs:
     name: Prepare
     runs-on: ubuntu-latest
     if: github.actor != 'dependabot[bot]' && (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag')
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       kind: ${{ steps.version.outputs.kind }}
@@ -184,6 +185,10 @@ jobs:
     name: Create Release
     needs: [prepare, build]
     runs-on: ubuntu-latest
+    # Стоп-метка release-stop на issue: блок xcp-release пишется при создании релиза
+    permissions:
+      contents: write
+      issues: read
     steps:
       - uses: actions/checkout@v7
         with:
