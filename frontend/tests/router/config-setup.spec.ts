@@ -1316,6 +1316,7 @@ test(
     await startPage(page);
     const w0 = await wizard(page);
     expect(stepOf(w0, 'kernel').done, 'предусловие: XKeen и ядро стоят на стенде').toBe(true);
+    const runningBefore = w0.kernels.running.length;
     await waitApplyIdle(page, 'перед снимком');
     await resetDraft(page);
     const prev = (await wizard(page)).status;
@@ -1352,13 +1353,17 @@ test(
           .poll(
             async () => {
               const v = await wizard(page);
-              const ok =
+              const statusOk =
                 v.status === prev || (prev === '' && v.done_count === 6 && v.status === 'done');
-              return ok ? 'ok' : `статус ${v.status}, было ${prev}, выполнено ${v.done_count}`;
+              const kernelOk =
+                runningBefore !== 1 || (!v.kernels.conflict && v.kernels.running.length === 1);
+              return statusOk && kernelOk
+                ? 'ok'
+                : `статус ${v.status} (было ${prev}, выполнено ${v.done_count}), ядер ${v.kernels.running.length} (конфликт ${v.kernels.conflict})`;
             },
             {
-              message: 'статус мастера после восстановления снимка',
-              timeout: doneDeadline(await wizard(page))
+              message: 'статус мастера и ядро после восстановления снимка',
+              timeout: Math.max(doneDeadline(await wizard(page)), T.switchKernel)
             }
           )
           .toBe('ok');
@@ -1580,9 +1585,14 @@ test(
     const path = startFailPath(name);
 
     // --- подготовка: провал — ошибка подготовки, не находка мастера ---
-    const w0 = await wizard(page);
+    let w0 = await wizard(page);
     if (!w0.kernels.xkeen || !w0.kernels.xray) {
       throw new Error(`${START_PREP} XKeen ${w0.kernels.xkeen}, Xray ${w0.kernels.xray}`);
+    }
+    const waitUntil = Date.now() + Math.max(viewDeadline(w0), T.save);
+    while (!w0.kernels.conflict && w0.kernels.running.length === 0 && Date.now() < waitUntil) {
+      await page.waitForTimeout(1000);
+      w0 = await wizard(page);
     }
     if (w0.kernels.conflict || w0.kernels.running.length !== 1) {
       throw new Error(
