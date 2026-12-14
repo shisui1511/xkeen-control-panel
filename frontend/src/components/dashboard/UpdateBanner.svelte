@@ -75,6 +75,10 @@
     font-size: var(--font-size-base);
   }
 
+  .update-banner :global(.badge) {
+    background: var(--bg-card);
+  }
+
   .update-banner-actions {
     display: flex;
     gap: var(--spacing-2);

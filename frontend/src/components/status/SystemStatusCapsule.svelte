@@ -468,7 +468,7 @@
   }
 
   .res-divider {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
   }
 
   /* ==================== Sidebar Rail Variant ==================== */
@@ -625,7 +625,7 @@
   .mobile-traffic {
     font-family: var(--font-family-sans);
     font-variant-numeric: tabular-nums;
-    color: var(--fg-secondary);
+    color: var(--on-deep-dim);
     font-size: var(--font-size-xs);
   }
 
