@@ -1633,10 +1633,16 @@ async function startFailureScenario(page: Page, name: string): Promise<void> {
   await gotoHash(page, '#/config/setup');
   await expect(page.getByTestId('config-setup')).toBeVisible({ timeout: T.page });
   await expandStep(page, 6);
-  const seg = page.getByTestId('setup-start-kernel-xray');
-  if ((await seg.count()) > 0) await seg.click();
   const startBtn = page.getByTestId('setup-start');
-  await expect(startBtn, 'setup-start активна').toBeEnabled({ timeout: T.action });
+  await expect(startBtn, 'setup-start активна').toBeEnabled({
+    timeout: viewDeadline(await wizard(page))
+  });
+  const seg = page.getByTestId('setup-start-kernel-xray');
+  if ((await seg.count()) > 0) {
+    await seg.click();
+    await expect(seg, 'выбрано ядро Xray').toHaveAttribute('aria-pressed', 'true');
+  }
+  await expect(startBtn, 'setup-start активна для Xray').toBeEnabled({ timeout: T.action });
 
   let guard = attachConsoleGuard(page);
   const switched = page.waitForResponse(
