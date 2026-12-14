@@ -39,7 +39,8 @@ const (
 	// мимо панели.
 	rtDNSGuardChangedWait = 30 * time.Second
 	// rtDNSGuardQuietMargin — запас к паузе сторожа после перезапуска ядра из
-	// панели; сама пауза — срок rtenv.DNSGuardBusyGrace у работающей панели.
+	// панели; сама пауза — максимум из 60-секундного окна штатного перезапуска
+	// XKeen (InRestart) и срока rtenv.DNSGuardBusyGrace у работающей панели.
 	rtDNSGuardQuietMargin = 5 * time.Second
 	// rtDNSGuardRestartAction — запись истории действий: перезапуск ядра сторожем.
 	rtDNSGuardRestartAction = "dns_takeover_guard_restart"
@@ -89,7 +90,10 @@ func (e *rtSrc) rtDNSGuardQuiet() {
 			last = max(last, en.Timestamp)
 		}
 	}
-	quiet := routertest.Deadline(e.t, rtenv.DNSGuardBusyGrace) + rtDNSGuardQuietMargin
+	// guardPaused держит паузу как по rtenv.DNSGuardBusyGrace, так и по
+	// 60-секундному окну XKeen.InRestart() (D-06), поэтому при сокращённом
+	// XCP_RT_DNS_GUARD_BUSY_GRACE_S ждём максимум из обоих сроков.
+	quiet := max(60*time.Second, routertest.Deadline(e.t, rtenv.DNSGuardBusyGrace)) + rtDNSGuardQuietMargin
 	if wait := time.Until(time.Unix(last, 0).Add(quiet)); wait > 0 {
 		e.t.Logf("пауза сторожа после перезапуска ядра: ждём %.0f с", wait.Seconds())
 		time.Sleep(wait)

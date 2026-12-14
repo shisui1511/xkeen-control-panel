@@ -292,6 +292,9 @@ func newPanelRaw(t testing.TB, suffix string) *Panel {
 				// Клиент используется только тестами под тегом router и только
 				// для панели этого же устройства (loopback).
 				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+				// Ниже IdleTimeout сервера (120 с), чтобы неидемпотентные POST после
+				// долгих ожиданий не натыкались на закрытое сервером соединение (EOF).
+				IdleConnTimeout: 30 * time.Second,
 			},
 		},
 	}

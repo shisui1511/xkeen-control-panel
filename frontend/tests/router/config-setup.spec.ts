@@ -731,6 +731,7 @@ async function restoreSnapshot(page: Page, id: string): Promise<void> {
     );
   }
   await waitApplyIdle(page, 'после восстановления снимка');
+  await waitXKeenIdle('после восстановления снимка');
   await resetDraft(page);
   const del = await api(page, 'POST', `/api/snapshots/${id}/delete`, {});
   expect(del.status, `удаление снимка ${id}`).toBe(200);
@@ -1906,6 +1907,30 @@ async function takeCleanWizardSections(page: Page, w: WizardView): Promise<void>
     .toBe(true);
 }
 
+/** Ждёт выхода отвязанного скрипта /opt/sbin/xkeen, чтобы stop/restart не гонялись с ним. */
+async function waitXKeenIdle(label: string): Promise<void> {
+  await expect
+    .poll(() => standSh("! ps w | grep '/opt/sbin/[x]keen' >/dev/null"), {
+      message: `скрипт xkeen завершился (${label})`,
+      timeout: T.save,
+      intervals: [1000]
+    })
+    .toBe(0);
+}
+
+async function requestStopKernel(page: Page, orig: string): Promise<string> {
+  const stop = await api(
+    page,
+    'POST',
+    `/api/service/control?action=stop&kernel=${encodeURIComponent(orig)}`
+  );
+  const stopOutcome = String(stop.data?.outcome ?? stop.data?.code ?? '');
+  if (stop.status !== 200 || !['stopped', 'not_running', 'still_running'].includes(stopOutcome)) {
+    throw new Error(`${START_PREP} остановка ${orig}: HTTP ${stop.status} ${stopOutcome}`);
+  }
+  return stopOutcome;
+}
+
 async function prepareStartFailure(
   page: Page,
   orig: string,
@@ -1914,17 +1939,17 @@ async function prepareStartFailure(
   onCreated: () => void
 ): Promise<void> {
   startFailKernel = orig;
+  await waitXKeenIdle('перед остановкой ядра start-failure');
   // тот же маршрут, что у «Остановить» в интерфейсе
-  const stop = await api(
-    page,
-    'POST',
-    `/api/service/control?action=stop&kernel=${encodeURIComponent(orig)}`
-  );
-  const stopOutcome = String(stop.data?.outcome ?? stop.data?.code ?? '');
-  // still_running — ядро не вышло к дедлайну панели (SIGTERM без принудительного завершения);
-  // на загруженном носителе оно выходит позже, поэтому ниже ждём выхода процесса, а не падаем
-  if (stop.status !== 200 || !['stopped', 'not_running', 'still_running'].includes(stopOutcome)) {
-    throw new Error(`${START_PREP} остановка ${orig}: HTTP ${stop.status} ${stopOutcome}`);
+  const stopOutcome = await requestStopKernel(page, orig);
+  await waitXKeenIdle('после остановки ядра start-failure');
+  // Если отвязанный xkeen успел поднять ядро повторно, делаем одну повторную остановку
+  if ((await standSh(`test -z "$(pidof ${orig})"`)) !== 0) {
+    await page.waitForTimeout(15_000);
+    if ((await standSh(`test -z "$(pidof ${orig})"`)) !== 0) {
+      await requestStopKernel(page, orig);
+      await waitXKeenIdle('после повторной остановки ядра start-failure');
+    }
   }
   // GET мастера может отдать прежнее наблюдение: срок — по виду мастера
   const v = await wizard(page);

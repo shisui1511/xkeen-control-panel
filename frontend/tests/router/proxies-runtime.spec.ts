@@ -51,6 +51,8 @@ let proxyId = '';
 let outerId = '';
 let autoId = '';
 let standRead = false;
+let wasPlainMihomo = false;
+let mihomoUsersBefore = new Set<string>();
 
 test.describe.configure({ mode: 'serial' });
 
@@ -139,9 +141,47 @@ function indexOf(g: RtGroup, pred: (m: RtMember) => boolean): number {
   return g.members.findIndex(pred);
 }
 
+async function captureMihomoPlainState(page: Page): Promise<void> {
+  const list = await api(page, 'GET', '/api/mihomo/profiles');
+  if (list.status !== 200) return;
+  const data = (list.data ?? {}) as {
+    plain_config?: unknown;
+    profiles?: { name: string; owner: string }[];
+  };
+  wasPlainMihomo = data.plain_config != null;
+  mihomoUsersBefore = new Set(
+    (data.profiles ?? []).filter((x) => x.owner === 'user').map((x) => x.name)
+  );
+}
+
+async function restorePlainMihomoIfNeeded(page: Page): Promise<void> {
+  if (stand.wasManaged || !wasPlainMihomo) return;
+  const dropPark = !mihomoUsersBefore.has(NOSOCK_PARK);
+  const cmd = [
+    'changed=0',
+    'if [ -L /opt/etc/mihomo/config.yaml ] && [ -f /opt/etc/mihomo/profiles/config-xkeen.yaml ]; then',
+    '  rm -f /opt/etc/mihomo/config.yaml && mv /opt/etc/mihomo/profiles/config-xkeen.yaml /opt/etc/mihomo/config.yaml && changed=1',
+    'fi',
+    dropPark ? `rm -f ${MIHOMO_PROFILES_DIR}/${NOSOCK_PARK}.yaml` : ':',
+    'exit $changed'
+  ].join('; ');
+  const rc = await standSh(cmd);
+  if (rc !== 1) return;
+  if (!(await runningKernels(page)).includes('mihomo')) return;
+  await api(page, 'POST', '/api/service/control?action=restart');
+  await expect
+    .poll(async () => (await runningKernels(page)).join(','), {
+      message: 'Mihomo поднят после возврата обычного config.yaml',
+      timeout: T.save * 3,
+      intervals: [2000]
+    })
+    .toBe('mihomo');
+}
+
 async function prepare(browser: Browser): Promise<void> {
   await withPanel(browser, async (page) => {
     await resetDraft(page);
+    await captureMihomoPlainState(page);
     stand.wasManaged = (await routingInfo(page)).desired;
     stand.myBefore = await myEntryIds(page);
     standRead = true;
@@ -232,7 +272,10 @@ test.afterAll(async ({ browser }) => {
   try {
     // стенд прочитан до первой правки: возвращать есть что
     if (standRead) {
-      await withPanel(browser, (page) => restoreRouting(page, stand));
+      await withPanel(browser, async (page) => {
+        await restoreRouting(page, stand);
+        await restorePlainMihomoIfNeeded(page);
+      });
     }
   } finally {
     await withPanel(browser, async (page) => {

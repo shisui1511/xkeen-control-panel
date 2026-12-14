@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import { T } from './env';
-import { api, resetDraft } from './nodes-api';
+import { api, resetDraft, waitApplyIdle } from './nodes-api';
 
 // Помощники роутерных сценариев групп и выбора узла: вид маршрутизации панели, записи
 // «Моих узлов» в черновике, «Применить» с ожиданием конца, взятие маршрутизации и возврат
@@ -71,6 +71,7 @@ export async function removeMyEntries(page: Page, keep: string[]): Promise<void>
 
 /** Запускает применение и ждёт его конца: идёт ли применение, видно в снимке слоя. */
 export async function applyAndWait(page: Page): Promise<void> {
+  await waitApplyIdle(page, 'перед запуском применения');
   const start = await api(page, 'POST', '/api/configlayer/apply', {});
   expect(start.status, 'запуск применения').toBe(200);
   let outcome = 'running';
