@@ -786,6 +786,40 @@ func TestRouterProfileActivatePlain(t *testing.T) {
 	plain := append(append([]byte{}, s.data...), []byte("\n# rt-plain: прежний файл XKeen\n")...)
 	keepPath := func(name string) string { return s.profile(name) }
 
+	// Изоляция от уже существующих profiles/config-xkeen*.yaml на стенде:
+	// временно убираем их в память, чтобы первый перенос получил имя config-xkeen,
+	// а в t.Cleanup возвращаем исходные файлы побайтно и с их правами.
+	type savedKept struct {
+		path string
+		data []byte
+		perm os.FileMode
+	}
+	var savedKepts []savedKept
+	for _, f := range rtPlainKept(s) {
+		info, err := os.Stat(f)
+		if err != nil {
+			t.Fatalf("stat %s: %v", f, err)
+		}
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		savedKepts = append(savedKepts, savedKept{path: f, data: data, perm: info.Mode().Perm()})
+		if err := os.Remove(f); err != nil {
+			t.Fatalf("remove %s: %v", f, err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, f := range rtPlainKept(s) {
+			_ = os.Remove(f)
+		}
+		for _, k := range savedKepts {
+			if err := os.WriteFile(k.path, k.data, k.perm); err != nil {
+				t.Errorf("возврат %s: %v", k.path, err)
+			}
+		}
+	})
+
 	// Перенос обычного файла.
 	rtPlainSet(t, s, plain)
 	pid := rtRstKernelPID(t, tg.Core)
