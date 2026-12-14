@@ -429,9 +429,10 @@ func rawHasHostHeader(v any) bool {
 	return false
 }
 
-// XrayOutbound — outbound с тегом и меткой sockopt.mark. Родной узел Xray-JSON
-// (Origin xray_json с Raw) идёт копией оригинала после проверки запретов,
-// остальные — через EmitXray.
+// XrayOutbound — outbound с тегом, меткой sockopt.mark и стратегией резолва
+// sockopt.domainStrategy=UseIP (если не задана в исходном Raw). Родной узел
+// Xray-JSON (Origin xray_json с Raw) идёт копией оригинала после проверки
+// запретов, остальные — через EmitXray.
 func XrayOutbound(n Node, tag string) (map[string]any, error) {
 	var ob map[string]any
 	if n.Origin == OriginXrayJSON && n.Raw != nil {
@@ -452,7 +453,11 @@ func XrayOutbound(n Node, tag string) (map[string]any, error) {
 	return ob, nil
 }
 
-// setSockoptMark ставит streamSettings.sockopt.mark = 255.
+// setSockoptMark ставит streamSettings.sockopt.mark = 255 и, если стратегия
+// резолва ещё не задана, domainStrategy = "UseIP": под перехватом DNS исходящий
+// резолвит домен своего сервера внутренним dnsClient Xray (dnsFront с DoH и
+// резервом прошивки), минуя системный /etc/resolv.conf с таймаутом 1 с. Без
+// секции dns стратегия UseIP безопасно откатывается на системный резолвер.
 func setSockoptMark(ob map[string]any) {
 	ss, ok := ob["streamSettings"].(map[string]any)
 	if !ok {
@@ -465,6 +470,9 @@ func setSockoptMark(ob map[string]any) {
 		ss["sockopt"] = so
 	}
 	so["mark"] = xrayMark
+	if _, has := so["domainStrategy"]; !has {
+		so["domainStrategy"] = "UseIP"
+	}
 }
 
 // XrayFile сериализует outbounds в файл конфигурации Xray. Ключи карт
