@@ -247,8 +247,7 @@
   display: flex;
   align-items: center;
   width: 100%;
-  padding: var(--spacing-2) var(--spacing-5) var(--spacing-2)
-    calc(var(--spacing-6) + var(--spacing-1));
+  padding: var(--spacing-2) var(--spacing-5);
   color: var(--fg-secondary);
   text-decoration: none;
   transition:
@@ -259,17 +258,12 @@
   border: 0;
   font-family: inherit;
   font-size: var(--font-size-base);
-  font-weight: 500;
+  font-weight: 400;
   text-align: left;
   gap: var(--spacing-2-5);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.sidebar-nav .nav-item {
-  padding: var(--spacing-2) var(--spacing-5);
-  font-weight: 400;
 }
 
 .nav-item:hover {
@@ -350,15 +344,6 @@
   flex-shrink: 0;
 }
 
-/* Свёрнутое меню: вместо числа — точка, как у .nav-badge-update */
-.nav-badge-config.dot {
-  min-width: 0;
-  width: 8px;
-  height: 8px;
-  padding: 0;
-  font-size: 0;
-}
-
 .nav-badge-warn {
   display: inline-flex;
   align-items: center;
@@ -416,14 +401,6 @@
     display: none;
   }
 
-  .sidebar.rail .nav-group summary > .group-ttl {
-    gap: 0;
-  }
-
-  .sidebar.rail .nav-group-arrow {
-    display: none;
-  }
-
   .sidebar.rail .nav-section-label {
     display: none;
   }
@@ -453,46 +430,6 @@
     border: 0;
   }
 
-  /* CR-03: in rail mode the group header carries no label (just an icon +
-     hidden arrow), so it reads as one more page-link icon — indistinguishable
-     from the real nav-item icons below it, even though clicking it actually
-     toggles the native <details> open state. Worse, a group collapsed while
-     the sidebar was expanded stays collapsed in rail mode too, so its pages
-     silently vanish from the icon rail with no visual trace they ever
-     existed. Hiding the (now purely decorative, unlabeled) summary and
-     forcing every item to render regardless of the group's stored open
-     state fixes both: rail always shows the full page set, and grouping is
-     conveyed by spacing instead of an ambiguous toggle control. */
-  .sidebar.rail .nav-group summary {
-    display: none;
-  }
-
-  .sidebar.rail .nav-group > .nav-item {
-    display: flex !important;
-  }
-
-  /* Chromium wraps non-summary <details> content in an internal
-     ::details-content box and hides THAT (content-visibility: hidden +
-     block-size: 0) when the details is closed — not the children
-     directly. Overriding display/content-visibility on the .nav-item
-     children (above) does nothing while their ancestor box is collapsed;
-     the ancestor itself has to be forced open. */
-  .sidebar.rail .nav-group::details-content {
-    content-visibility: visible !important;
-    block-size: auto !important;
-    overflow: visible !important;
-  }
-
-  .sidebar.rail .nav-group {
-    margin-top: 0;
-  }
-
-  .sidebar.rail .nav-group + .nav-group {
-    margin-top: var(--spacing-2-5);
-    padding-top: var(--spacing-2-5);
-    border-top: 1px solid var(--border);
-  }
-
   /* CR-01: the floating rail-item tooltip used to live here as a CSS-only
      .nav-item::after with position: absolute. It never actually painted —
      .sidebar's overflow-y: auto forces overflow-x to compute to auto too
@@ -519,6 +456,15 @@
     position: absolute;
     top: 4px;
     right: 8px;
+  }
+
+  /* Свёрнутое меню (только десктопный rail): вместо числа — точка, как у .nav-badge-update */
+  .sidebar.rail .nav-badge-config.dot {
+    min-width: 0;
+    width: 8px;
+    height: 8px;
+    padding: 0;
+    font-size: 0;
   }
 }
 

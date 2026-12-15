@@ -29,7 +29,8 @@
     pwaInstallPrompt = null,
     onInstallPWA = () => {},
     systemStats = null,
-    isXkeenRunning = true
+    isXkeenRunning = true,
+    isMobile = false
   }: {
     currentTab?: string;
     onSwitchTab?: (tab: string) => void;
@@ -41,7 +42,12 @@
     onInstallPWA?: () => void;
     systemStats?: any;
     isXkeenRunning?: boolean;
+    isMobile?: boolean;
   } = $props();
+
+  // Режим узкого rail действует только на десктопе (>768px): на мобильном drawer
+  // всегда полноширинный, независимо от сохранённого в localStorage $isSidebarCollapsed.
+  const railActive = $derived($isSidebarCollapsed && !isMobile);
 
   // Докручивает меню до активного пункта: при невысоком окне пункты
   // «Система» уходят под подвал, и открытая страница не видна в меню.
@@ -116,7 +122,7 @@
   let railTooltip = $state<{ label: string; top: number; left: number } | null>(null);
 
   function showRailTooltipFor(target: EventTarget | null) {
-    if (!$isSidebarCollapsed) {
+    if (!railActive) {
       railTooltip = null;
       return;
     }
@@ -191,7 +197,7 @@
       aria-current={currentTab === 'dashboard' ? 'page' : undefined}
       data-label={$t('nav.dashboard')}
       onclick={() => isSidebarOpen.set(false)}
-      title={$isSidebarCollapsed ? undefined : $t('nav.dashboard')}
+      title={railActive ? undefined : $t('nav.dashboard')}
     >
       <Icon name="dashboard" size={16} />
       <span class="lbl">{$t('nav.dashboard')}</span>
@@ -203,7 +209,7 @@
         aria-current={currentTab === 'proxies' ? 'page' : undefined}
         data-label={$t('nav.proxies')}
         onclick={() => isSidebarOpen.set(false)}
-        title={$isSidebarCollapsed ? undefined : $t('nav.proxies')}
+        title={railActive ? undefined : $t('nav.proxies')}
       >
         <Icon name="proxies" size={16} />
         <span class="lbl">{$t('nav.proxies')}</span>
@@ -224,13 +230,13 @@
       aria-current={currentTab === 'config' ? 'page' : undefined}
       data-label={$t('nav.config')}
       onclick={() => isSidebarOpen.set(false)}
-      title={$isSidebarCollapsed ? undefined : $t('nav.config')}
+      title={railActive ? undefined : $t('nav.config')}
     >
       <Icon name="config" size={16} />
       <span class="lbl">{$t('nav.config')}</span>
       {#if $navBadgeCount}
         <span
-          class={['nav-badge-config', { dot: $isSidebarCollapsed }]}
+          class={['nav-badge-config', { dot: railActive }]}
           role="img"
           aria-label={$t('nav.config_badge_aria', { n: $badgeTotal })}
         >
@@ -264,7 +270,7 @@
         aria-current={currentTab === 'connections' ? 'page' : undefined}
         data-label={$t('nav.connections')}
         onclick={() => isSidebarOpen.set(false)}
-        title={$isSidebarCollapsed ? undefined : $t('nav.connections')}
+        title={railActive ? undefined : $t('nav.connections')}
       >
         <Icon name="connections" size={16} />
         <span class="lbl">{$t('nav.connections')}</span>
@@ -286,7 +292,7 @@
         aria-current={currentTab === 'traffic' ? 'page' : undefined}
         data-label={$t('nav.traffic')}
         onclick={() => isSidebarOpen.set(false)}
-        title={$isSidebarCollapsed ? undefined : $t('nav.traffic')}
+        title={railActive ? undefined : $t('nav.traffic')}
       >
         <Icon name="traffic" size={16} />
         <span class="lbl">{$t('nav.traffic')}</span>
@@ -299,7 +305,7 @@
         aria-current={currentTab === 'rules' ? 'page' : undefined}
         data-label={$t('nav.rules')}
         onclick={() => isSidebarOpen.set(false)}
-        title={$isSidebarCollapsed ? undefined : $t('nav.rules')}
+        title={railActive ? undefined : $t('nav.rules')}
       >
         <Icon name="rules" size={16} />
         <span class="lbl">{$t('nav.rules')}</span>
@@ -320,7 +326,7 @@
       aria-current={currentTab === 'logs' ? 'page' : undefined}
       data-label={$t('nav.logs')}
       onclick={() => isSidebarOpen.set(false)}
-      title={$isSidebarCollapsed ? undefined : $t('nav.logs')}
+      title={railActive ? undefined : $t('nav.logs')}
     >
       <Icon name="logs" size={16} />
       <span class="lbl">{$t('nav.logs')}</span>
@@ -339,7 +345,7 @@
       aria-current={currentTab === 'services' ? 'page' : undefined}
       data-label={$t('nav.services')}
       onclick={() => isSidebarOpen.set(false)}
-      title={$isSidebarCollapsed ? undefined : $t('nav.services')}
+      title={railActive ? undefined : $t('nav.services')}
     >
       <Icon name="services" size={16} />
       <span class="lbl">{$t('nav.services')}</span>
@@ -350,7 +356,7 @@
       aria-current={currentTab === 'console' ? 'page' : undefined}
       data-label={$t('nav.console')}
       onclick={() => isSidebarOpen.set(false)}
-      title={$isSidebarCollapsed ? undefined : $t('nav.console')}
+      title={railActive ? undefined : $t('nav.console')}
     >
       <Icon name="console" size={16} />
       <span class="lbl">{$t('nav.console')}</span>
@@ -361,7 +367,7 @@
       aria-current={currentTab === 'settings' ? 'page' : undefined}
       data-label={$t('nav.settings')}
       onclick={() => isSidebarOpen.set(false)}
-      title={$isSidebarCollapsed ? undefined : $t('nav.settings')}
+      title={railActive ? undefined : $t('nav.settings')}
     >
       <Icon name="settings" size={16} />
       <span class="lbl">{$t('nav.settings')}</span>
@@ -379,9 +385,9 @@
 </nav>
 
 {#if $capsuleConfigStore.visible}
-  <div class={['sidebar-status-section', { rail: $isSidebarCollapsed }]}>
+  <div class={['sidebar-status-section', { rail: railActive }]}>
     <SystemStatusCapsule
-      variant={$isSidebarCollapsed ? 'rail' : 'sidebar'}
+      variant={railActive ? 'rail' : 'sidebar'}
       {systemStats}
       activeKernel={$activeKernelName}
       {isXkeenRunning}
@@ -393,9 +399,10 @@
 <div class="sidebar-footer">
   {#if pwaInstallPrompt}
     <button
+      type="button"
       class="nav-item"
       onclick={onInstallPWA}
-      title={$isSidebarCollapsed ? undefined : $t('nav.install_pwa')}
+      title={railActive ? undefined : $t('nav.install_pwa')}
       data-label={$t('nav.install_pwa')}
     >
       <Icon name="pwa" size={16} />
@@ -403,9 +410,10 @@
     </button>
   {/if}
   <button
+    type="button"
     class="nav-item"
     onclick={onToggleTheme}
-    title={$isSidebarCollapsed
+    title={railActive
       ? undefined
       : $t('nav.theme_toggle_hint', {
           label: theme === 'dark' ? $t('nav.theme_light') : $t('nav.theme_dark')
@@ -416,19 +424,21 @@
     <span class="lbl">{theme === 'dark' ? $t('nav.theme_light') : $t('nav.theme_dark')}</span>
   </button>
   <button
+    type="button"
     class="nav-item"
     onclick={onLogout}
     disabled={loading}
-    title={$isSidebarCollapsed ? undefined : $t('auth.logout')}
+    title={railActive ? undefined : $t('auth.logout')}
     data-label={$t('auth.logout')}
   >
     <Icon name="logout" size={16} />
     <span class="lbl">{loading ? $t('auth.logging_out') : $t('auth.logout')}</span>
   </button>
   <button
+    type="button"
     class="nav-item sidebar-collapse-toggle"
     onclick={() => isSidebarCollapsed.update((v) => !v)}
-    title={$isSidebarCollapsed ? undefined : $t('nav.collapse_sidebar')}
+    title={railActive ? undefined : $t('nav.collapse_sidebar')}
     data-label={$t($isSidebarCollapsed ? 'nav.expand_sidebar' : 'nav.collapse_sidebar')}
   >
     <Icon
@@ -529,8 +539,9 @@
   }
 
   @media (max-width: 768px) {
-    :global(.nav-item) {
-      padding: var(--spacing-2) var(--spacing-4) !important;
+    .sidebar-nav .nav-item,
+    .sidebar-footer .nav-item {
+      padding: var(--spacing-2) var(--spacing-4);
       min-height: 44px;
     }
     .sidebar-footer {

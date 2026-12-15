@@ -140,6 +140,7 @@
       onclick={toggleMenu}
       {@attach captureTrigger}
       aria-expanded={isMenuOpen}
+      aria-haspopup="menu"
     >
       <span class="capsule-mobile__surface">
         <span class="led-dot {ledClass}"></span>
@@ -174,6 +175,7 @@
       data-label="{$t('capsule.kernel_status')}: {kernelDisplayName}"
       aria-label={$t('capsule.quick_actions')}
       aria-expanded={isMenuOpen}
+      aria-haspopup="menu"
       title={$t('capsule.quick_actions')}
     >
       <span class="led-dot {ledClass}"></span>
@@ -385,7 +387,7 @@
 
   .kernel-name {
     font-size: var(--font-size-sm);
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--fg-primary);
     overflow: hidden;
@@ -443,7 +445,7 @@
   }
 
   .traffic-speed .arr {
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .traffic-speed.down .arr {
@@ -514,7 +516,7 @@
 
   .rail-code {
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: 0.05em;
     font-family: var(--font-family-mono);
     color: var(--fg-secondary);
@@ -717,7 +719,7 @@
   }
 
   .traffic-arrow {
-    font-weight: 700;
+    font-weight: 600;
     font-size: var(--font-size-xs);
   }
 

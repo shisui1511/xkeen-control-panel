@@ -36,7 +36,7 @@
     role="status"
     aria-live="polite"
   >
-    <span class="spinner"></span>
+    <span class="spinner" aria-hidden="true"></span>
     <span>{$t('service.panel_unreachable')}</span>
   </div>
 {:else if $conflictVisible}
@@ -56,7 +56,7 @@
 {:else if !$dnsWindowActive && mihomoDependentTabs.includes(currentTab) && $capabilities !== null && !$capabilities?.mihomo?.reachable && $capabilities?.kernels?.mihomo?.installed !== false && !$isConflict}
   {#if $isServiceRestarting}
     <div class="service-restarting-banner" role="status" aria-live="polite">
-      <span class="spinner"></span>
+      <span class="spinner" aria-hidden="true"></span>
       <span>{$t('service.restarting_wait')}</span>
     </div>
   {:else if currentTab !== 'rules' && currentTab !== 'proxies'}

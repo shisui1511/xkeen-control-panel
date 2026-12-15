@@ -502,7 +502,7 @@
 
   <!-- Sidebar -->
   <div
-    class={['sidebar', { 'sidebar-open': $isSidebarOpen, rail: $isSidebarCollapsed }]}
+    class={['sidebar', { 'sidebar-open': $isSidebarOpen, rail: $isSidebarCollapsed && !isMobile }]}
     {@attach drawerFocus}
     {@attach drawerScrollLock}
     {@attach drawerSwipe}
@@ -524,11 +524,12 @@
       onInstallPWA={installPWA}
       systemStats={shellTelemetry.systemStats}
       isXkeenRunning={shellTelemetry.xkeenRunningForCapsule}
+      {isMobile}
     />
   </div>
 
   <!-- Main content area -->
-  <div class={['main-content', { rail: $isSidebarCollapsed }]} inert={drawerIsModal}>
+  <div class={['main-content', { rail: $isSidebarCollapsed && !isMobile }]} inert={drawerIsModal}>
     <SystemBannersSlot
       {currentTab}
       {mihomoDependentTabs}
