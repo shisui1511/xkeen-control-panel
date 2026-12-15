@@ -39,10 +39,9 @@
     testing = false
   }: Props = $props();
 
-  // popoverEl — обычная переменная: заполняется вложением popoverPosition, читается из
-  // оконных обработчиков. listEl остаётся bind:this: читается только из обработчика клавиш.
+  // popoverEl и listEl — обычные переменные: заполняются вложениями, читаются из оконных обработчиков.
   let popoverEl: HTMLElement | null = null;
-  let listEl: HTMLElement | null = $state(null);
+  let listEl: HTMLElement | null = null;
   let query = $state('');
   let highlightIndex = $state(0);
   let top = $state(0);
@@ -252,6 +251,13 @@
     };
   };
 
+  const listRef: Attachment<HTMLElement> = (node) => {
+    listEl = node;
+    return () => {
+      listEl = null;
+    };
+  };
+
   // На телефоне поиск не фокусируется сам: клавиатура закрыла бы половину
   // списка, а чаще узел выбирают пальцем, не печатая
   const focusOnMount: Attachment<HTMLInputElement> = (node) => {
@@ -261,14 +267,12 @@
 
 {#if isBottomSheet}
   <!-- Затемнение под листом: касание закрывает лист, как в системных листах -->
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="qs-scrim" aria-hidden="true" onclick={onClose}></div>
 {/if}
 
 <div
   {@attach popoverPosition}
-  class="qs-popover"
-  class:qs-bottom-sheet={isBottomSheet}
+  class={['qs-popover', { 'qs-bottom-sheet': isBottomSheet }]}
   style={isBottomSheet
     ? `transform: translateY(${dragTranslateY}px); transition: ${isDragging ? 'none' : 'transform var(--transition-move)'};`
     : `top: ${top}px; left: ${left}px;`}
@@ -334,7 +338,7 @@
   {/if}
 
   <div
-    bind:this={listEl}
+    {@attach listRef}
     class="qs-list"
     role="listbox"
     tabindex="0"
@@ -353,9 +357,10 @@
         <button
           type="button"
           id={`qs-opt-${index}`}
-          class="qs-item"
-          class:qs-item-active={isHighlighted}
-          class:qs-item-dim={node.bucket === 'bad'}
+          class={[
+            'qs-item',
+            { 'qs-item-active': isHighlighted, 'qs-item-dim': node.bucket === 'bad' }
+          ]}
           role="option"
           tabindex="-1"
           aria-selected={isSelected}
@@ -421,8 +426,8 @@
   .qs-scrim {
     position: fixed;
     inset: 0;
-    z-index: 999;
-    background: rgba(3, 16, 30, 0.45);
+    z-index: calc(var(--z-popover) - 1);
+    background: var(--scrim);
     animation: qsFade var(--duration-move) var(--ease-out);
   }
 
