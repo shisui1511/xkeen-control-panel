@@ -1150,7 +1150,7 @@
     <!-- Chain / Route Column (CONN-03) -->
     <td class="col-chain">
       {#if isDirect(conn)}
-        <span class="badge badge--tag badge-direct">DIRECT</span>
+        <span class="badge badge--tag badge-success">DIRECT</span>
       {:else}
         <div class="chain-flow">
           {#each nodes as node, idx (idx)}
@@ -1480,7 +1480,7 @@
   }
 
   .m-sep {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
   }
 
   .text-upload {
@@ -1705,15 +1705,6 @@
     white-space: nowrap;
   }
 
-  .badge-direct {
-    background: color-mix(in srgb, var(--success) 15%, transparent);
-    color: var(--success);
-    font-size: var(--font-size-xs);
-    font-weight: 700;
-    padding: var(--spacing-0-5) var(--spacing-1-5);
-    border-radius: var(--radius-sm);
-  }
-
   td.col-duration {
     white-space: nowrap;
   }
@@ -1744,7 +1735,7 @@
   }
 
   .chain-sep {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     font-size: var(--font-size-xs);
   }
 
