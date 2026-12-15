@@ -342,7 +342,7 @@ func main() {
 	srv.HandleProtected("/api/rule-providers/info", api.RuleProvidersInfo)
 	srv.HandleProtected("/api/rule-providers/content", api.RuleProviderContent)
 	srv.HandleProtected("/api/rule-providers/check-url", api.RuleProviderCheckURL)
-	srv.HandleProtected("/api/settings", api.SettingsGet)
+	srv.HandleProtected("/api/settings", api.SettingsHandler)
 	srv.HandleProtected("/api/settings/dev-mode", api.SettingsDevMode)
 	srv.HandleProtected("/api/settings/session", api.SessionSettings)
 
