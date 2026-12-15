@@ -1416,7 +1416,7 @@ body.drawer-locked {
 
   /* Кнопки шапки страницы — одной высоты: в ряду не пляшут пилюли и кнопки */
   .page-header-actions > :is(.btn, button, a) {
-    min-height: 40px;
+    min-height: var(--btn-h);
   }
 
   /* Разделы конструкторов Xray и Mihomo: пункты под палец, края полосы

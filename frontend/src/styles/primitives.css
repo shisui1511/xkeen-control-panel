@@ -1447,7 +1447,10 @@ pre.code-output {
     .gc-ping-btn,
     .gc-chevron-btn,
     .gc-lat-box,
-    .modal-close-btn
+    .modal-close-btn,
+    .card .card-title .ct-actions > button,
+    .card .card-title .ct-actions > .ct-btn,
+    .editor-cm-tool-btn
   ) {
     position: relative;
   }
@@ -1468,6 +1471,9 @@ pre.code-output {
     .gc-chevron-btn,
     .gc-lat-box,
     .modal-close-btn,
+    .card .card-title .ct-actions > button,
+    .card .card-title .ct-actions > .ct-btn,
+    .editor-cm-tool-btn,
     /* × уведомления — только зона: у кнопки свой position: absolute в .alert-dismissible */
     .alert-close-btn
   )::after {
@@ -1503,4 +1509,8 @@ pre.code-output {
   .btn:active:not(:disabled) {
     transform: none;
   }
+}
+
+:root[data-motion='reduced'] .btn:active:not(:disabled) {
+  transform: none;
 }
