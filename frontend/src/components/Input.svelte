@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
   import type { HTMLInputAttributes } from 'svelte/elements';
   import { t } from '../i18n';
   import Icon from '../lib/components/Icon.svelte';
@@ -58,17 +59,56 @@
 
   const autoId = $props.id();
   const inputId = $derived(id || autoId);
-  let inputEl: HTMLInputElement | undefined;
+  let inputEl = $state<HTMLInputElement | undefined>(undefined);
+
+  const trackInput: Attachment<HTMLInputElement> = (el) => {
+    inputEl = el;
+    return () => {
+      if (inputEl === el) inputEl = undefined;
+    };
+  };
+
+  const syncTrailingWidth: Attachment<HTMLSpanElement> = (el) => {
+    const wrap = el.parentElement;
+    if (!wrap) return;
+    const update = () => {
+      wrap.style.setProperty(
+        '--input-trailing-w',
+        `${Math.ceil(el.getBoundingClientRect().width)}px`
+      );
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') {
+      return () => wrap.style.removeProperty('--input-trailing-w');
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      wrap.style.removeProperty('--input-trailing-w');
+    };
+  };
 
   const hasDecor = $derived(Boolean(clearable || leadingIcon || suffix));
   const canClear = $derived(
     clearable && String(value ?? '').length > 0 && !rest.disabled && !rest.readonly
   );
+  const hasVisibleLabel = $derived(!bare && !!label);
+  const effectiveAriaLabel = $derived(
+    hasVisibleLabel ? undefined : (ariaLabel ?? (bare ? label : undefined) ?? rest['aria-label'])
+  );
 
   if (import.meta.env.DEV) {
     $effect(() => {
-      if (!label && !ariaLabel && !rest['aria-labelledby'])
+      if (!inputEl) return;
+      if (
+        !hasVisibleLabel &&
+        !effectiveAriaLabel &&
+        !rest['aria-labelledby'] &&
+        !(inputEl.labels && inputEl.labels.length > 0)
+      ) {
         console.warn(`Input #${inputId}: needs label or ariaLabel`);
+      }
     });
   }
 
@@ -92,7 +132,7 @@
 
 {#snippet control()}
   <input
-    bind:this={inputEl}
+    {@attach trackInput}
     {...rest}
     id={inputId}
     {type}
@@ -107,10 +147,10 @@
       }
     ]}
     bind:value
-    aria-label={label ? undefined : ariaLabel}
+    aria-label={effectiveAriaLabel}
     aria-invalid={error ? 'true' : (rest['aria-invalid'] ?? undefined)}
     aria-describedby={describedBy}
-    data-testid={testid}
+    data-testid={testid ?? rest['data-testid']}
   />
 {/snippet}
 
@@ -133,7 +173,7 @@
       {/if}
       {@render control()}
       {#if suffix || canClear}
-        <span class="input-trailing">
+        <span class="input-trailing" {@attach syncTrailingWidth}>
           {#if suffix}
             {@render suffix()}
           {/if}
@@ -154,7 +194,7 @@
     {@render control()}
   {/if}
   {#if error}
-    <span class="error-text" id="{inputId}-error">{error}</span>
+    <span class="error-text" id="{inputId}-error" role="alert">{error}</span>
   {:else if warning}
     <span class="warning-text" id="{inputId}-warning">{warning}</span>
   {/if}
@@ -234,11 +274,14 @@
   }
 
   .input-wrap.has-suffix .input {
-    padding-right: var(--spacing-16);
+    padding-right: max(var(--spacing-16), calc(var(--input-trailing-w, 0px) + var(--spacing-3)));
   }
 
   .input-wrap.has-suffix.has-clear .input {
-    padding-right: calc(var(--spacing-16) + var(--spacing-8));
+    padding-right: max(
+      calc(var(--spacing-16) + var(--spacing-8)),
+      calc(var(--input-trailing-w, 0px) + var(--spacing-3))
+    );
   }
 
   @media (max-width: 768px), (pointer: coarse) {
@@ -254,11 +297,14 @@
     }
 
     .input-wrap.has-clear .input {
-      padding-right: var(--input-h);
+      padding-right: var(--spacing-12);
     }
 
     .input-wrap.has-suffix.has-clear .input {
-      padding-right: calc(var(--input-h) + var(--spacing-16));
+      padding-right: max(
+        calc(var(--spacing-12) + var(--spacing-16)),
+        calc(var(--input-trailing-w, 0px) + var(--spacing-2))
+      );
     }
   }
 </style>
