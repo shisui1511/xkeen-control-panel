@@ -94,7 +94,6 @@
   let previouslyFocusedElement: HTMLElement | null = null;
   let lockedScrollY = 0;
 
-  let chunkReloadKey = $state(0);
   let lastChunkErrorTab: string | null = null;
 
   // Защитная обёртка для ленивых чанков: если модуль разрешился без default-экспорта
@@ -110,8 +109,6 @@
   // Полная перезагрузка страницы — единственный надёжный способ сбросить закэшированный
   // браузером отклонённый динамический import() для модуля.
   function retryChunkLoad() {
-    lastChunkErrorTab = null;
-    chunkReloadKey++;
     window.location.reload();
   }
 
@@ -175,18 +172,20 @@
 
   function handleHashChange() {
     if (applyLegacyRedirect()) return;
-    currentHash = window.location.hash;
-    const targetTab = tabFromHash(window.location.hash);
+    const nextHash = window.location.hash;
+    const targetTab = tabFromHash(nextHash);
     if (targetTab !== currentTab && isAnySourceDirty()) {
       pendingTargetTab = targetTab;
-      pendingTargetHash = window.location.hash;
+      pendingTargetHash = nextHash;
       dirtySourceNames = getDirtySources().map((s) => s.source.name || s.id);
 
-      // Revert hash in URL to currentTab without re-triggering hashchange handling
-      history.replaceState(null, '', `/#/${currentTab}`);
+      // Revert hash in URL without re-triggering hashchange handling
+      const revertUrl = currentHash.startsWith('#') ? `/${currentHash}` : `/#/${currentTab}`;
+      history.replaceState(null, '', revertUrl);
       showUnsavedModal = true;
       return;
     }
+    currentHash = nextHash;
     if (targetTab !== currentTab) {
       lastChunkErrorTab = null;
       resetScrollForNewTab();
@@ -200,10 +199,12 @@
     pendingTargetTab = null;
     pendingTargetHash = null;
     if (!target) return;
+    const targetHash = hash || '#/' + target;
     lastChunkErrorTab = null;
     resetScrollForNewTab();
     currentTab = target;
-    window.location.hash = hash || '#/' + target;
+    currentHash = targetHash;
+    window.location.hash = targetHash;
   }
 
   async function handleSaveAndLeave() {
@@ -245,10 +246,12 @@
 
   function getDrawerFocusables(drawer: HTMLElement): HTMLElement[] {
     const selectors =
-      'summary, button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
-    return Array.from(drawer.querySelectorAll(selectors)).filter(
-      (el) => !(el as HTMLElement).closest('details:not([open])')
-    ) as HTMLElement[];
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    return Array.from(drawer.querySelectorAll<HTMLElement>(selectors)).filter((el) => {
+      if (el.hidden || el.getClientRects().length === 0) return false;
+      const style = getComputedStyle(el);
+      return style.display !== 'none' && style.visibility !== 'hidden';
+    });
   }
 
   function trapDrawerTab(e: KeyboardEvent, drawer: HTMLElement) {
@@ -535,111 +538,109 @@
       onRestartMihomo={restartMihomoFromBanner}
     />
 
-    {#key chunkReloadKey}
-      {#if conflictGateActive}
-        <div class="container" data-testid="kernel-conflict-gate">
-          <EmptyState
-            plain
-            icon={Warning}
-            title={$t('kernel.conflict_empty_title')}
-            description={$t('kernel.conflict_empty_desc')}
-          />
+    {#if conflictGateActive}
+      <div class="container" data-testid="kernel-conflict-gate">
+        <EmptyState
+          plain
+          icon={Warning}
+          title={$t('kernel.conflict_empty_title')}
+          description={$t('kernel.conflict_empty_desc')}
+        />
+      </div>
+    {:else if currentTab === 'dashboard'}
+      <DashboardPage onSwitchTab={switchTab} />
+    {:else if currentTab === 'logs'}
+      {#await assertChunk(import('../../Logs.svelte'))}
+        <Skeleton type="card" height="60vh" />
+      {:then Comp}
+        <div in:pageIn>
+          <Comp />
         </div>
-      {:else if currentTab === 'dashboard'}
-        <DashboardPage onSwitchTab={switchTab} />
-      {:else if currentTab === 'logs'}
-        {#await assertChunk(import('../../Logs.svelte'))}
-          <Skeleton type="card" height="60vh" />
-        {:then Comp}
-          <div in:pageIn>
-            <Comp />
-          </div>
-        {:catch err}
-          {@render chunkErrorFallback(err)}
-        {/await}
-      {:else if currentTab === 'proxies'}
-        <!-- Страница групп панели для обоих ядер (фаза 150) -->
-        {#await assertChunk(import('../../ProxiesRuntime.svelte'))}
-          <Skeleton type="card" height="60vh" />
-        {:then Comp}
-          <div in:pageIn>
-            <Comp />
-          </div>
-        {:catch err}
-          {@render chunkErrorFallback(err)}
-        {/await}
-      {:else if currentTab === 'connections'}
-        {#await assertChunk(import('../../Connections.svelte'))}
-          <Skeleton type="card" height="60vh" />
-        {:then Comp}
-          <div in:pageIn>
-            <Comp />
-          </div>
-        {:catch err}
-          {@render chunkErrorFallback(err)}
-        {/await}
-      {:else if currentTab === 'rules'}
-        {#await assertChunk(import('../../Rules.svelte'))}
-          <Skeleton type="card" height="60vh" />
-        {:then Comp}
-          <div in:pageIn>
-            <Comp onSwitchTab={switchTab} />
-          </div>
-        {:catch err}
-          {@render chunkErrorFallback(err)}
-        {/await}
-      {:else if currentTab === 'traffic'}
-        {#await assertChunk(import('../../Traffic.svelte'))}
-          <Skeleton type="card" height="60vh" />
-        {:then Comp}
-          <div in:pageIn>
-            <Comp />
-          </div>
-        {:catch err}
-          {@render chunkErrorFallback(err)}
-        {/await}
-      {:else if currentTab === 'services'}
-        {#await assertChunk(import('../../Services.svelte'))}
-          <Skeleton type="card" height="60vh" />
-        {:then Comp}
-          <div in:pageIn>
-            <Comp onSwitchTab={switchTab} />
-          </div>
-        {:catch err}
-          {@render chunkErrorFallback(err)}
-        {/await}
-      {:else if currentTab === 'console'}
-        {#await assertChunk(import('../../Console.svelte'))}
-          <Skeleton type="card" height="60vh" />
-        {:then Comp}
-          <div in:pageIn>
-            <Comp onSwitchTab={switchTab} />
-          </div>
-        {:catch err}
-          {@render chunkErrorFallback(err)}
-        {/await}
-      {:else if currentTab === 'config'}
-        {#await assertChunk(import('../../Config.svelte'))}
-          <Skeleton type="card" height="60vh" />
-        {:then Comp}
-          <div in:pageIn>
-            <Comp onSwitchTab={switchTab} />
-          </div>
-        {:catch err}
-          {@render chunkErrorFallback(err)}
-        {/await}
-      {:else if currentTab === 'settings'}
-        {#await assertChunk(import('../../Settings.svelte'))}
-          <Skeleton type="card" height="60vh" />
-        {:then Comp}
-          <div in:pageIn>
-            <Comp onSwitchTab={switchTab} />
-          </div>
-        {:catch err}
-          {@render chunkErrorFallback(err)}
-        {/await}
-      {/if}
-    {/key}
+      {:catch err}
+        {@render chunkErrorFallback(err)}
+      {/await}
+    {:else if currentTab === 'proxies'}
+      <!-- Страница групп панели для обоих ядер (фаза 150) -->
+      {#await assertChunk(import('../../ProxiesRuntime.svelte'))}
+        <Skeleton type="card" height="60vh" />
+      {:then Comp}
+        <div in:pageIn>
+          <Comp />
+        </div>
+      {:catch err}
+        {@render chunkErrorFallback(err)}
+      {/await}
+    {:else if currentTab === 'connections'}
+      {#await assertChunk(import('../../Connections.svelte'))}
+        <Skeleton type="card" height="60vh" />
+      {:then Comp}
+        <div in:pageIn>
+          <Comp />
+        </div>
+      {:catch err}
+        {@render chunkErrorFallback(err)}
+      {/await}
+    {:else if currentTab === 'rules'}
+      {#await assertChunk(import('../../Rules.svelte'))}
+        <Skeleton type="card" height="60vh" />
+      {:then Comp}
+        <div in:pageIn>
+          <Comp onSwitchTab={switchTab} />
+        </div>
+      {:catch err}
+        {@render chunkErrorFallback(err)}
+      {/await}
+    {:else if currentTab === 'traffic'}
+      {#await assertChunk(import('../../Traffic.svelte'))}
+        <Skeleton type="card" height="60vh" />
+      {:then Comp}
+        <div in:pageIn>
+          <Comp />
+        </div>
+      {:catch err}
+        {@render chunkErrorFallback(err)}
+      {/await}
+    {:else if currentTab === 'services'}
+      {#await assertChunk(import('../../Services.svelte'))}
+        <Skeleton type="card" height="60vh" />
+      {:then Comp}
+        <div in:pageIn>
+          <Comp onSwitchTab={switchTab} />
+        </div>
+      {:catch err}
+        {@render chunkErrorFallback(err)}
+      {/await}
+    {:else if currentTab === 'console'}
+      {#await assertChunk(import('../../Console.svelte'))}
+        <Skeleton type="card" height="60vh" />
+      {:then Comp}
+        <div in:pageIn>
+          <Comp onSwitchTab={switchTab} />
+        </div>
+      {:catch err}
+        {@render chunkErrorFallback(err)}
+      {/await}
+    {:else if currentTab === 'config'}
+      {#await assertChunk(import('../../Config.svelte'))}
+        <Skeleton type="card" height="60vh" />
+      {:then Comp}
+        <div in:pageIn>
+          <Comp onSwitchTab={switchTab} />
+        </div>
+      {:catch err}
+        {@render chunkErrorFallback(err)}
+      {/await}
+    {:else if currentTab === 'settings'}
+      {#await assertChunk(import('../../Settings.svelte'))}
+        <Skeleton type="card" height="60vh" />
+      {:then Comp}
+        <div in:pageIn>
+          <Comp onSwitchTab={switchTab} />
+        </div>
+      {:catch err}
+        {@render chunkErrorFallback(err)}
+      {/await}
+    {/if}
   </div>
 
   <!-- Нижняя панель разделов (только телефон, ≤768 px) -->
