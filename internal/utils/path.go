@@ -6,8 +6,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 )
+
+// maxSymlinkHops ограничивает число переходов по битым симлинкам в resolveExisting
+// для защиты от циклических ссылок (ELOOP).
+const maxSymlinkHops = 16
 
 // LogRoot is the only directory the panel reads core logs from.
 const LogRoot = "/opt/var/log"
@@ -122,6 +127,9 @@ func (v *RootNameValidator) ValidateRootName(name string) (string, error) {
 	switch {
 	case err == nil:
 	case os.IsNotExist(err):
+		if _, lerr := os.Readlink(joined); lerr == nil {
+			return "", errName
+		}
 		resolved = joined
 	default:
 		return "", errName
@@ -156,15 +164,28 @@ func (v *PathValidator) ValidateUnder(path, root string) (string, error) {
 }
 
 // resolveExisting resolves symlinks of the longest existing prefix of absPath
-// and appends the rest unchanged.
+// and appends the rest unchanged. Broken symlinks are dereferenced via os.Readlink
+// (up to maxSymlinkHops) so a broken link pointing outside AllowedRoots cannot bypass validation.
 func resolveExisting(absPath string) (string, error) {
 	tail := ""
 	cur := absPath
+	hops := 0
 	for {
-		if rp, err := filepath.EvalSymlinks(cur); err == nil {
+		rp, err := filepath.EvalSymlinks(cur)
+		if err == nil {
 			return filepath.Join(rp, tail), nil
-		} else if !os.IsNotExist(err) {
+		}
+		if !os.IsNotExist(err) {
 			return "", err
+		}
+		if link, lerr := os.Readlink(cur); lerr == nil {
+			hops++
+			if hops > maxSymlinkHops {
+				return "", syscall.ELOOP
+			}
+			cur = resolveSymlinkHop(cur, link, tail)
+			tail = ""
+			continue
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
@@ -173,6 +194,17 @@ func resolveExisting(absPath string) (string, error) {
 		tail = filepath.Join(filepath.Base(cur), tail)
 		cur = parent
 	}
+}
+
+func resolveSymlinkHop(cur, link, tail string) string {
+	if !filepath.IsAbs(link) {
+		dir := filepath.Dir(cur)
+		if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = resolvedDir
+		}
+		link = filepath.Join(dir, link)
+	}
+	return filepath.Clean(filepath.Join(link, tail))
 }
 
 // LegacyArchiveDirectory is the private archive directory in DataDir.
@@ -237,4 +269,79 @@ func resolveArchiveAlias(path string) string {
 func withinDirectory(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && filepath.IsLocal(rel)
+}
+
+var (
+	protectedPanelDataFiles = map[string]bool{
+		"config.json":             true,
+		"sessions.json":           true,
+		"ratelimit.json":          true,
+		"setup_code":              true,
+		"update-auto.json":        true,
+		"traffic-limits.json":     true,
+		"config_layer_state.json": true,
+	}
+	protectedPanelDataDirs = map[string]bool{
+		"ssl":          true,
+		"backup":       true,
+		"snapshots":    true,
+		"legacy":       true,
+		"config_layer": true,
+		"traffic":      true,
+		"tmp":          true,
+		"cache":        true,
+	}
+)
+
+// IsProtectedPanelDataPath сообщает, что path (в исходном виде или после
+// разворота симлинков/алиасов) указывает на приватный файл или каталог внутри
+// dataDir панели. Легитимные каталоги конфигов (XRayConfigDir, MihomoConfigDir,
+// /opt/etc/xkeen, /opt/var/log) и корень самого dataDir сюда не попадают.
+func IsProtectedPanelDataPath(dataDir, path string) bool {
+	if dataDir == "" || path == "" {
+		return false
+	}
+	absData, err := filepath.Abs(dataDir)
+	if err != nil {
+		return false
+	}
+	candidate, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	resolvedCandidate := resolveArchiveAlias(candidate)
+
+	dataRoots := []string{absData}
+	if resolvedData, err := filepath.EvalSymlinks(absData); err == nil && resolvedData != absData {
+		dataRoots = append(dataRoots, resolvedData)
+	}
+	for _, root := range dataRoots {
+		if matchesProtectedPanelEntry(root, candidate) || matchesProtectedPanelEntry(root, resolvedCandidate) {
+			return true
+		}
+	}
+	return matchesResolvedProtectedTarget(dataRoots[len(dataRoots)-1], resolvedCandidate)
+}
+
+func matchesProtectedPanelEntry(base, cand string) bool {
+	rel, err := filepath.Rel(base, cand)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return false
+	}
+	first, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+	return protectedPanelDataDirs[first] || protectedPanelDataFiles[first]
+}
+
+func matchesResolvedProtectedTarget(base, resolvedCandidate string) bool {
+	for dir := range protectedPanelDataDirs {
+		if resolvedSub, err := filepath.EvalSymlinks(filepath.Join(base, dir)); err == nil && withinDirectory(resolvedSub, resolvedCandidate) {
+			return true
+		}
+	}
+	for file := range protectedPanelDataFiles {
+		if resolvedFile, err := filepath.EvalSymlinks(filepath.Join(base, file)); err == nil && resolvedCandidate == resolvedFile {
+			return true
+		}
+	}
+	return false
 }

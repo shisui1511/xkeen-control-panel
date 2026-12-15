@@ -33,6 +33,9 @@ func (s *ConfigService) resolvePath(path string) (string, error) {
 	if s.inLegacyArchive(clean, validated) {
 		return "", ErrLegacyArchivePath
 	}
+	if s.inProtectedPanelData(clean, validated) {
+		return "", ErrProtectedPanelDataPath
+	}
 	// Extra guard: path must be within one of the known allowed roots (CWE-22).
 	for _, root := range s.validator.AllowedRoots {
 		cleanRoot := filepath.Clean(root)
@@ -47,6 +50,10 @@ func (s *ConfigService) resolvePath(path string) (string, error) {
 // (utils.LegacyArchiveDirectory в каталоге данных панели). Архив выдаётся только
 // окном закрытия, общий файловый API его не читает и не правит.
 var ErrLegacyArchivePath = errors.New("path not allowed: legacy archive")
+
+// ErrProtectedPanelDataPath — путь ведёт к приватным файлам или каталогам
+// внутри каталога данных панели (ключи SSL, сессии, конфиг панели, снапшоты).
+var ErrProtectedPanelDataPath = errors.New("path not allowed: protected panel data")
 
 type ConfigService struct {
 	ConfigDir string
@@ -68,6 +75,17 @@ func NewConfigService(dir string, roots []string, dataDir string) *ConfigService
 func (s *ConfigService) inLegacyArchive(paths ...string) bool {
 	for _, p := range paths {
 		if utils.IsLegacyArchivePath(s.dataDir, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// inProtectedPanelData сообщает, что хотя бы один из путей (исходный или
+// развёрнутый) ведёт к защищённым файлам или каталогам данных панели.
+func (s *ConfigService) inProtectedPanelData(paths ...string) bool {
+	for _, p := range paths {
+		if utils.IsProtectedPanelDataPath(s.dataDir, p) {
 			return true
 		}
 	}
@@ -121,7 +139,7 @@ func (s *ConfigService) Save(path string, data []byte) error {
 			if err := os.MkdirAll(backupDir, 0755); err != nil {
 				return err
 			}
-			if err := utils.AtomicWriteFile(backupPath, oldData, 0644); err != nil {
+			if err := utils.AtomicWriteFile(backupPath, oldData, 0600); err != nil {
 				return err
 			}
 		}
@@ -132,7 +150,7 @@ func (s *ConfigService) Save(path string, data []byte) error {
 		return err
 	}
 
-	return utils.AtomicWriteFile(safePath, data, 0644)
+	return utils.AtomicReplaceFile(safePath, data)
 }
 
 func (s *ConfigService) Exists(path string) bool {
@@ -241,6 +259,9 @@ func (s *ConfigService) withinRoots(path string) (string, error) {
 	clean := filepath.Clean(path)
 	if s.inLegacyArchive(clean) {
 		return "", ErrLegacyArchivePath
+	}
+	if s.inProtectedPanelData(clean) {
+		return "", ErrProtectedPanelDataPath
 	}
 	for _, root := range s.validator.AllowedRoots {
 		bases := []string{filepath.Clean(root)}
