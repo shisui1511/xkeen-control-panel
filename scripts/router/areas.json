@@ -606,6 +606,7 @@
         "frontend/src/App.svelte",
         "frontend/src/main.ts",
         "frontend/src/PageHeader.svelte",
+        "frontend/src/components/shell/**",
         "frontend/src/styles/**"
       ],
       "canary": {
