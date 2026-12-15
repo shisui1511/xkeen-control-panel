@@ -150,7 +150,8 @@
   };
 
   function getFocusableElements(dialog: HTMLElement): HTMLElement[] {
-    const selectors = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+    const selectors =
+      'button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
     // getClientRects() пуст для display:none (на самом элементе или предке) — callers
     // like the dat-drawer variant hide Modal's own header (and its close button) via
     // CSS in favor of a custom in-content header. .focus() on such an element is a
@@ -343,7 +344,10 @@
     .modal-container {
       width: 100%;
       max-width: none !important;
-      max-height: min(92dvh, calc(var(--modal-vv-h, 100dvh) - env(safe-area-inset-top)));
+      max-height: min(
+        92dvh,
+        calc(var(--modal-vv-h, 100dvh) - env(safe-area-inset-top) - var(--spacing-2))
+      );
       border-radius: var(--radius-xl) var(--radius-xl) 0 0;
       border-bottom: 0;
       padding-bottom: env(safe-area-inset-bottom);
