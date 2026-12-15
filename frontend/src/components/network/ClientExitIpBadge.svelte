@@ -135,8 +135,8 @@
         {#if route}
           <span
             class="badge routing-badge"
-            class:badge-info={route === 'proxy'}
-            class:badge-success={route === 'direct'}
+            class:badge-success={route === 'proxy'}
+            class:badge-info={route === 'direct'}
             class:badge-other={route === 'other'}
           >
             <span class="dot" aria-hidden="true"></span>
