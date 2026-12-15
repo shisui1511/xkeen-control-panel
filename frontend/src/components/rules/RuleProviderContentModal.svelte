@@ -171,7 +171,7 @@
   }
 
   .content-list li::marker {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
   }
 
   .content-footer {
