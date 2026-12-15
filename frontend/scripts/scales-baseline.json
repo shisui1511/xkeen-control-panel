@@ -61,16 +61,7 @@
     "components/proxies/ProxyGroupCard.svelte": 1,
     "components/proxies/QuickSelectPopover.svelte": 1
   },
-  "z-index": {
-    "components/PingTargetQuickMenu.svelte": 1,
-    "components/ResponsiveSidebarPanel.svelte": 2,
-    "components/Sidebar.svelte": 1,
-    "components/Terminal.svelte": 1,
-    "components/editor/BackupSidebar.svelte": 1,
-    "components/editor/CodeMirrorEditor.svelte": 2,
-    "components/editor/EditorHeaderActions.svelte": 1,
-    "components/proxies/QuickSelectPopover.svelte": 1
-  },
+  "z-index": {},
   "shadow": {
     "Connections.svelte": 1,
     "components/AuthLayout.svelte": 2,

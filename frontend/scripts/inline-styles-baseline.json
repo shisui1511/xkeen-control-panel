@@ -1,15 +1,15 @@
 {
   "App.svelte": 1,
   "Connections.svelte": 3,
-  "Console.svelte": 9,
+  "Console.svelte": 8,
   "Editor.svelte": 2,
   "Proxies.svelte": 1,
   "Traffic.svelte": 2,
   "components/editor/BackupSidebar.svelte": 2,
   "components/editor/EditorToolbar.svelte": 2,
   "components/editor/FileActionModals.svelte": 2,
-  "components/editor/OutboundGeneratorModal.svelte": 14,
-  "components/editor/SaveConfirmModal.svelte": 3,
+  "components/editor/OutboundGeneratorModal.svelte": 13,
+  "components/editor/SaveConfirmModal.svelte": 2,
   "components/proxies/ProxyFilterBar.svelte": 2,
   "components/proxies/ProxyGroupCard.svelte": 5
 }
