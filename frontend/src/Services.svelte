@@ -1501,7 +1501,7 @@
                 {@const busyLabel = stageLabelKey(mihomo)}
                 <button
                   class="btn btn-sm btn-secondary"
-                  class:btn-icon={!busyLabel}
+                  class:btn-icon-only={!busyLabel}
                   onclick={() => installKernel('mihomo')}
                   disabled={mihomo?.status === 'downloading' || mihomo?.status === 'installing'}
                   title={$t(busyLabel ?? 'svc.reinstall_tooltip')}
@@ -1563,7 +1563,7 @@
                 accept=".gz,.zip,application/octet-stream,*"
               />
               <button
-                class="btn btn-sm btn-secondary btn-icon"
+                class="btn btn-sm btn-secondary btn-icon-only"
                 onclick={() => fileInputRefs['mihomo']?.click()}
                 disabled={mihomo?.status === 'downloading' ||
                   mihomo?.status === 'installing' ||
@@ -1655,7 +1655,7 @@
                 {@const busyLabel = stageLabelKey(xray)}
                 <button
                   class="btn btn-sm btn-secondary"
-                  class:btn-icon={!busyLabel}
+                  class:btn-icon-only={!busyLabel}
                   onclick={() => installKernel('xray')}
                   disabled={xray?.status === 'downloading' || xray?.status === 'installing'}
                   title={$t(busyLabel ?? 'svc.reinstall_tooltip')}
@@ -1717,7 +1717,7 @@
                 accept=".gz,.zip,application/octet-stream,*"
               />
               <button
-                class="btn btn-sm btn-secondary btn-icon"
+                class="btn btn-sm btn-secondary btn-icon-only"
                 onclick={() => fileInputRefs['xray']?.click()}
                 disabled={xray?.status === 'downloading' ||
                   xray?.status === 'installing' ||

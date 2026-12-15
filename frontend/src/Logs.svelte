@@ -777,7 +777,7 @@
               <span>{$t('logs.export_filtered')}</span>
             </button>
             <button
-              class="btn btn-secondary btn-sm btn-icon"
+              class="btn btn-secondary btn-sm btn-icon-only"
               onclick={exportFull}
               title={$t('logs.export_full')}
               aria-label={$t('logs.export_full')}
@@ -1156,10 +1156,6 @@
       overflow: hidden;
       clip: rect(0 0 0 0);
       white-space: nowrap;
-    }
-
-    .tb-stream .export-split .btn-icon {
-      min-height: 36px;
     }
 
     .tb-stream .runtime-level-control {
@@ -1575,33 +1571,33 @@
 
   /* Полоса слева — ошибку и предупреждение видно краем глаза при быстрой прокрутке */
   .row-error {
-    box-shadow: inset 3px 0 0 var(--danger);
-    background: color-mix(in srgb, var(--danger) 9%, transparent);
-    color: var(--danger);
+    box-shadow: inset 3px 0 0 var(--fg-terminal-error);
+    background: color-mix(in srgb, var(--fg-terminal-error) 9%, transparent);
+    color: var(--fg-terminal-error);
   }
 
   .row-error:hover {
-    background: color-mix(in srgb, var(--danger) 15%, transparent);
+    background: color-mix(in srgb, var(--fg-terminal-error) 15%, transparent);
   }
 
   .row-warning {
-    background: color-mix(in srgb, var(--warning) 8%, transparent);
-    color: var(--warning);
-    box-shadow: inset 3px 0 0 var(--warning);
+    background: color-mix(in srgb, var(--fg-terminal-warn) 8%, transparent);
+    color: var(--fg-terminal-warn);
+    box-shadow: inset 3px 0 0 var(--fg-terminal-warn);
   }
 
   .row-warning:hover {
-    background: color-mix(in srgb, var(--warning) 14%, transparent);
+    background: color-mix(in srgb, var(--fg-terminal-warn) 14%, transparent);
   }
 
   .row-debug {
-    color: var(--fg-dim);
+    color: var(--fg-terminal-dim);
   }
 
   .col-ts {
     flex-shrink: 0;
     width: 70px;
-    color: var(--fg-dim);
+    color: var(--fg-terminal-dim);
     font-size: var(--font-size-xs);
   }
 
@@ -1618,7 +1614,7 @@
     font-weight: 600;
     border-radius: var(--radius-xs);
     background: var(--surface-tint);
-    color: var(--fg-dim);
+    color: var(--fg-terminal-dim);
     line-height: 18px;
     vertical-align: middle;
     max-width: 70px;
@@ -1645,28 +1641,28 @@
   }
 
   .lvl-error {
-    background: var(--danger);
-    color: var(--btn-primary-text);
+    background: color-mix(in srgb, var(--fg-terminal-error) 20%, transparent);
+    color: var(--fg-terminal-error);
   }
 
   .lvl-warn {
-    background: var(--warning);
-    color: var(--btn-primary-text);
+    background: color-mix(in srgb, var(--fg-terminal-warn) 20%, transparent);
+    color: var(--fg-terminal-warn);
   }
 
   .lvl-info {
-    background: color-mix(in srgb, var(--accent) 20%, transparent);
-    color: var(--accent);
+    background: color-mix(in srgb, var(--fg-terminal-info) 20%, transparent);
+    color: var(--fg-terminal-info);
   }
 
   .lvl-debug {
-    background: color-mix(in srgb, var(--fg-dim) 20%, transparent);
-    color: var(--fg-dim);
+    background: color-mix(in srgb, var(--fg-terminal-dim) 20%, transparent);
+    color: var(--fg-terminal-dim);
   }
 
   .col-subsystem {
     flex-shrink: 0;
-    color: var(--accent);
+    color: var(--fg-terminal-info);
     font-size: var(--font-size-xs);
     font-weight: 700;
     margin-right: var(--spacing-2);
@@ -1697,7 +1693,7 @@
     opacity: 0;
     background: transparent;
     border: none;
-    color: var(--fg-dim);
+    color: var(--fg-terminal-dim);
     cursor: pointer;
     padding: var(--spacing-0-5) var(--spacing-1);
     border-radius: var(--radius-xs);
@@ -1721,7 +1717,7 @@
     justify-content: center;
     height: 100%;
     min-height: 180px;
-    color: var(--fg-dim);
+    color: var(--fg-terminal-dim);
     text-align: center;
     gap: var(--spacing-2);
   }
