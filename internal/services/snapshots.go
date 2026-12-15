@@ -65,7 +65,7 @@ func (s *SnapshotService) validateTargetPath(targetDir, targetPath string) (stri
 	if pv == nil {
 		pv = utils.NewPathValidator(s.configDirs)
 	}
-	return pv.ValidateUnder(targetPath, targetDir)
+	return pv.ValidateUnderPath(targetPath, targetDir)
 }
 
 // SetXrayRoot задаёт каталог конфигураций Xray: Restore не пересоздаёт в нём
@@ -335,12 +335,48 @@ func (s *SnapshotService) Restore(id string) (skipped []string, err error) {
 		return nil, fmt.Errorf("invalid backup structure: no valid configuration directories found")
 	}
 
-	// 5. Copy files from temp directory to target directories
+	// 5. Collect present snapshot directories and validate ALL entries/targets
+	// before pruning or modifying any existing configuration directory.
+	jobs, err := s.collectRestoreJobs(tmpRestoreDir, dirMap)
+	if err != nil {
+		return nil, err
+	}
+	for _, job := range jobs {
+		if err := s.validateSnapshotDir(job.name, job.srcSubDir, job.targetDir); err != nil {
+			return nil, fmt.Errorf("validate restore directory %s: %w", job.name, err)
+		}
+	}
+
+	// 6. Copy files from temp directory to target directories
 	xrayRoot := ""
 	if s.xrayRoot != "" {
 		xrayRoot = canonicalDir(s.xrayRoot)
 	}
-	for name, targetDir := range dirMap {
+	for _, job := range jobs {
+		if err := s.applySnapshotDir(job.name, job.srcSubDir, job.targetDir, xrayRoot, &skipped); err != nil {
+			return nil, fmt.Errorf("restore directory %s: %w", job.name, err)
+		}
+	}
+
+	sort.Strings(skipped)
+	return skipped, nil
+}
+
+type restoreDirJob struct {
+	name      string
+	srcSubDir string
+	targetDir string
+}
+
+func (s *SnapshotService) collectRestoreJobs(tmpRestoreDir string, dirMap map[string]string) ([]restoreDirJob, error) {
+	names := make([]string, 0, len(dirMap))
+	for name := range dirMap {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var jobs []restoreDirJob
+	for _, name := range names {
 		srcSubDir := filepath.Join(tmpRestoreDir, name)
 		info, err := os.Stat(srcSubDir)
 		if err != nil {
@@ -352,13 +388,13 @@ func (s *SnapshotService) Restore(id string) (skipped []string, err error) {
 		if !info.IsDir() {
 			continue
 		}
-		if err := s.applySnapshotDir(name, srcSubDir, targetDir, xrayRoot, &skipped); err != nil {
-			return nil, fmt.Errorf("restore directory %s: %w", name, err)
-		}
+		jobs = append(jobs, restoreDirJob{
+			name:      name,
+			srcSubDir: srcSubDir,
+			targetDir: dirMap[name],
+		})
 	}
-
-	sort.Strings(skipped)
-	return skipped, nil
+	return jobs, nil
 }
 
 func (s *SnapshotService) isExcludedDataSubdir(path string) bool {
@@ -551,7 +587,7 @@ func (s *SnapshotService) extractSnapshotEntry(tr *tar.Reader, hdr *tar.Header, 
 	if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeDir && hdr.Typeflag != tar.TypeSymlink {
 		return nil
 	}
-	if strings.Contains(hdr.Name, "..") {
+	if hdr.Name == "" || filepath.IsAbs(hdr.Name) || strings.HasPrefix(hdr.Name, "/") || strings.ContainsAny(hdr.Name, "\x00") || strings.Contains(hdr.Name, "..") {
 		return fmt.Errorf("invalid path in archive (Zip Slip prevention)")
 	}
 	destPath := filepath.Join(cleanTmp, filepath.FromSlash(hdr.Name))
@@ -713,6 +749,89 @@ func (s *SnapshotService) pruneExtraTargetFiles(srcSubDir, targetDir, xrayRoot s
 		}
 		return nil
 	})
+}
+
+func (s *SnapshotService) validateSnapshotDir(name, srcSubDir, targetDir string) error {
+	if _, err := s.validateTargetPath(targetDir, targetDir); err != nil {
+		return err
+	}
+	isDataDir := name == filepath.Base(s.dataDir)
+	return filepath.WalkDir(srcSubDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return s.validateSnapshotEntry(srcSubDir, targetDir, isDataDir, path, d)
+	})
+}
+
+func (s *SnapshotService) validateSnapshotEntry(srcSubDir, targetDir string, isDataDir bool, path string, d fs.DirEntry) error {
+	rel, err := filepath.Rel(srcSubDir, path)
+	if err != nil {
+		return err
+	}
+	if rel != "." && (!filepath.IsLocal(rel) || strings.ContainsAny(rel, "\x00")) {
+		return fmt.Errorf("invalid relative path in snapshot: %s", rel)
+	}
+	targetPath := filepath.Join(targetDir, rel)
+	if utils.IsLegacyArchivePath(s.dataDir, targetPath) {
+		if d.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+	if isDataDir && isProtectedDataRel(rel) {
+		return nil
+	}
+	if err := checkNoSymlinkSegments(targetDir, rel); err != nil {
+		return err
+	}
+	if rel == "." {
+		return nil
+	}
+	isSymlink := d.Type()&fs.ModeSymlink != 0
+	if err := s.validateTargetSlot(targetDir, targetPath, isSymlink); err != nil {
+		return err
+	}
+	if isSymlink {
+		return validateSnapshotSymlinkTarget(targetDir, path, targetPath)
+	}
+	return nil
+}
+
+func (s *SnapshotService) validateTargetSlot(targetDir, targetPath string, isSymlink bool) error {
+	if _, err := s.validateTargetPath(targetDir, filepath.Dir(targetPath)); err != nil {
+		return err
+	}
+	if lfi, lerr := os.Lstat(targetPath); lerr == nil {
+		if isSymlink && lfi.IsDir() {
+			return fmt.Errorf("target %s is a directory", targetPath)
+		}
+		if lfi.Mode()&fs.ModeSymlink != 0 {
+			name := filepath.Base(targetPath)
+			if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
+				return fmt.Errorf("invalid target file name")
+			}
+			return nil
+		}
+	}
+	_, err := s.validateTargetPath(targetDir, targetPath)
+	return err
+}
+
+func validateSnapshotSymlinkTarget(targetDir, srcPath, targetPath string) error {
+	linkTarget, err := os.Readlink(srcPath)
+	if err != nil {
+		return err
+	}
+	if linkTarget == "" || filepath.IsAbs(linkTarget) || strings.ContainsAny(linkTarget, "\x00") {
+		return fmt.Errorf("invalid symlink target in snapshot")
+	}
+	resolved := filepath.Clean(filepath.Join(filepath.Dir(targetPath), linkTarget))
+	rel, err := filepath.Rel(filepath.Clean(targetDir), resolved)
+	if err != nil || (rel != "." && !filepath.IsLocal(rel)) {
+		return fmt.Errorf("symlink target escapes target directory")
+	}
+	return nil
 }
 
 func (s *SnapshotService) applySnapshotDir(name, srcSubDir, targetDir, xrayRoot string, skipped *[]string) error {

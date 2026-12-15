@@ -163,6 +163,67 @@ func (v *PathValidator) ValidateUnder(path, root string) (string, error) {
 	return clean, nil
 }
 
+// ValidateUnderPath checks that path lies within root and within one of AllowedRoots
+// without restricting filenames to ASCII (allowing Unicode, spaces, parentheses, etc.
+// in router config directories), while rejecting NUL bytes, ".." traversal, and
+// symlink escapes.
+func (v *PathValidator) ValidateUnderPath(path, root string) (string, error) {
+	errDenied := errors.New("path traversal detected or path not allowed")
+	if !isSafePathInput(path) || !isSafePathInput(root) {
+		return "", errDenied
+	}
+	resolvedRoot, err := resolveAbsExisting(root)
+	if err != nil {
+		return "", errDenied
+	}
+	resolvedTarget, err := resolveAbsExisting(path)
+	if err != nil {
+		return "", errDenied
+	}
+	relRoot, err := filepath.Rel(resolvedRoot, resolvedTarget)
+	if err != nil || (relRoot != "." && !filepath.IsLocal(relRoot)) {
+		return "", errDenied
+	}
+	if !v.isWithinAllowedRoots(resolvedTarget) {
+		return "", errDenied
+	}
+	return resolvedTarget, nil
+}
+
+func isSafePathInput(p string) bool {
+	if p == "" || strings.ContainsAny(p, "\x00") || !utf8.ValidString(p) {
+		return false
+	}
+	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func resolveAbsExisting(p string) (string, error) {
+	absPath, err := filepath.Abs(filepath.Clean(p))
+	if err != nil {
+		return "", err
+	}
+	return resolveExisting(absPath)
+}
+
+func (v *PathValidator) isWithinAllowedRoots(resolved string) bool {
+	for _, root := range v.AllowedRoots {
+		resolvedRoot, err := resolveAbsExisting(root)
+		if err != nil {
+			continue
+		}
+		rel, err := filepath.Rel(resolvedRoot, resolved)
+		if err == nil && (rel == "." || filepath.IsLocal(rel)) {
+			return true
+		}
+	}
+	return false
+}
+
 // resolveExisting resolves symlinks of the longest existing prefix of absPath
 // and appends the rest unchanged. Broken symlinks are dereferenced via os.Readlink
 // (up to maxSymlinkHops) so a broken link pointing outside AllowedRoots cannot bypass validation.
