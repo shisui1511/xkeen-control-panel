@@ -51,7 +51,7 @@
     </div>
   </div>
 
-  <div class="confirm-modal-actions" style="margin-top: 16px;">
+  <div class="confirm-modal-actions">
     <button onclick={onClose} class="btn btn-secondary">
       {$t('app.cancel')}
     </button>
@@ -106,11 +106,15 @@
   }
 
   .diff-line-collapsed {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     font-style: italic;
   }
 
   .diff-line-unchanged {
     color: var(--fg-secondary);
+  }
+
+  .confirm-modal-actions {
+    margin-top: var(--spacing-4);
   }
 </style>
