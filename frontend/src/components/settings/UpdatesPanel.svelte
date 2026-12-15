@@ -407,6 +407,7 @@
     const ok = await showConfirm({
       title: $t('settings.update_confirm_title'),
       objectName: versionLabel,
+      objectMono: true,
       message: $t('settings.update_confirm_text', {
         version: versionLabel,
         size: sizeLabel

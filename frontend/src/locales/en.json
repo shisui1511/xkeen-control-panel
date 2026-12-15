@@ -1221,7 +1221,7 @@
   "conn.ws_offline": "No data",
   "conn.ws_reconnecting": "Reconnecting...",
   "conn.process_name": "Process",
-  "settings.update_confirm_title": "Confirm Update",
+  "settings.update_confirm_title": "Install panel update?",
   "settings.update_install_btn": "Update Panel",
   "settings.update_confirm_cancel": "Postpone update",
   "logs.h1": "Logs",
@@ -3739,7 +3739,6 @@
   "cfg.dns.issue.dns_self_server": "The server “{server}” in the Mihomo DNS section is the router itself: with interception on, the query would loop back to the listener. Remove it or replace it with an external one.",
   "cfg.dns.issue.dns_zone_dup": "Zone “{zone}” is already among the built-in or custom zones.",
   "cfg.dns.issue.dns_zone_invalid": "Local zone “{zone}” is not a domain name.",
-  "console.confirm_run": "Run",
   "logs.clear_confirm_title": "Clear logs?",
   "editor.discard_changes": "Discard changes",
   "dash.qa_backup_progress": "Creating backup…"

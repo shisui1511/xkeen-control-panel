@@ -327,6 +327,8 @@ export interface ConfirmRequest {
   title: string;
   message?: string;
   objectName?: string;
+  /** Показывать objectName моноширинным шрифтом (команды, версии, пути). */
+  objectMono?: boolean;
   consequence?: string;
   confirmLabel?: string;
   cancelLabel?: string;

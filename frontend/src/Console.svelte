@@ -125,6 +125,7 @@
       const ok = await showConfirm({
         title: $t('console.confirm_title'),
         objectName: cmdLine,
+        objectMono: true,
         message: $t('console.confirm_desc', { name: cmdLine }),
         confirmLabel: $t('console.confirm_run_action'),
         cancelLabel: $t('console.confirm_cancel'),

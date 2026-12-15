@@ -1221,7 +1221,7 @@
   "conn.ws_offline": "Нет данных",
   "conn.ws_reconnecting": "Переподключение...",
   "conn.process_name": "Процесс",
-  "settings.update_confirm_title": "Подтверждение обновления",
+  "settings.update_confirm_title": "Установить обновление панели?",
   "settings.update_install_btn": "Обновить панель",
   "settings.update_confirm_cancel": "Отложить обновление",
   "logs.h1": "Логи",
@@ -3739,7 +3739,6 @@
   "cfg.dns.issue.dns_self_server": "Сервер «{server}» в DNS-секции Mihomo — адрес самого роутера: при перехвате запрос замкнулся бы на слушатель. Уберите его или замените внешним.",
   "cfg.dns.issue.dns_zone_dup": "Зона «{zone}» уже есть среди встроенных или своих.",
   "cfg.dns.issue.dns_zone_invalid": "Локальная зона «{zone}» — не доменное имя.",
-  "console.confirm_run": "Выполнить",
   "logs.clear_confirm_title": "Очистить логи?",
   "editor.discard_changes": "Не сохранять",
   "dash.qa_backup_progress": "Создание резервной копии…"

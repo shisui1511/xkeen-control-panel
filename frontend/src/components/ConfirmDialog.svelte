@@ -34,7 +34,9 @@
   {#if $confirmStore}
     <div class="confirm-body">
       {#if $confirmStore.objectName}
-        <div class="confirm-object">{$confirmStore.objectName}</div>
+        <div class={['confirm-object', { mono: $confirmStore.objectMono }]}>
+          {$confirmStore.objectName}
+        </div>
       {/if}
 
       {#if $confirmStore.message}
