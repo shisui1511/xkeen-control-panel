@@ -155,17 +155,64 @@ func sanitizeYAMLAnyMap(node map[interface{}]interface{}) {
 	}
 }
 
-// sanitizeJSON strips JSONC comments, parses JSON data, recursively replaces sensitive
-// values with *REDACTED*, redacts string leaves via utils.RedactSensitiveText, and
-// marshals it back.
+// sanitizeJSON strips JSONC comments and trailing commas, parses JSON data,
+// recursively replaces sensitive values with *REDACTED*, redacts string leaves
+// via utils.RedactSensitiveText, and marshals it back.
 func sanitizeJSON(data []byte) ([]byte, error) {
-	stripped := services.StripJSONComments(string(data))
+	stripped := stripJSONTrailingCommas(services.StripJSONComments(string(data)))
 	var root interface{}
 	if err := json.Unmarshal([]byte(stripped), &root); err != nil {
 		return nil, err
 	}
 	root = sanitizeJSONNode(root)
 	return json.MarshalIndent(root, "", "  ")
+}
+
+// stripJSONTrailingCommas удаляет висячие запятые перед '}' и ']' вне строковых
+// литералов, чтобы Xray JSONC с trailing comma разбирался структурно в sanitizeJSON.
+func stripJSONTrailingCommas(s string) string {
+	var out strings.Builder
+	out.Grow(len(s))
+	inString := false
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inString {
+			out.WriteByte(c)
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+			out.WriteByte(c)
+			continue
+		}
+		if c == ',' && nextNonSpaceClosesJSON(s, i+1) {
+			continue
+		}
+		out.WriteByte(c)
+	}
+	return out.String()
+}
+
+func nextNonSpaceClosesJSON(s string, start int) bool {
+	for i := start; i < len(s); i++ {
+		switch s[i] {
+		case ' ', '\t', '\r', '\n':
+			continue
+		case '}', ']':
+			return true
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 func sanitizeJSONNode(v interface{}) interface{} {

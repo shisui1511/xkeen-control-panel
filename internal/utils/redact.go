@@ -23,22 +23,26 @@ var (
 	bearerRegex = regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9_\-\.+=/]+`)
 
 	// sensitiveKeyAlt is the shared alternation of sensitive key names.
-	sensitiveKeyAlt = `(?:mihomo_secret|mihomo-secret|mihomoSecret|obfs-password|obfs_password|obfsPassword|auth-str|auth_str|authStr|secret-key|secret_key|secretKey|privateKey|private_key|private-key|publicKey|public_key|public-key|shortIds|short_ids|short-ids|shortId|short_id|short-id|pre-shared-key|pre_shared_key|preSharedKey|header-protection-key|header_protection_key|headerProtectionKey|psk|password|secret|uuid)`
+	sensitiveKeyAlt = `(?:mihomo_secret|mihomo-secret|mihomoSecret|obfs-password|obfs_password|obfsPassword|password_hash|password-hash|passwordHash|access_token|access-token|accessToken|api_key|api-key|apiKey|auth-str|auth_str|authStr|secret-key|secret_key|secretKey|privateKey|private_key|private-key|publicKey|public_key|public-key|shortIds|short_ids|short-ids|shortId|short_id|short-id|pre-shared-key|pre_shared_key|preSharedKey|header-protection-key|header_protection_key|headerProtectionKey|psk|password|secret|uuid|token|auth)`
+
+	// sensitiveUUIDFieldRegex matches JSON/YAML "id" fields carrying a UUID value
+	// (e.g. Xray user IDs when JSONC falls back to text redaction).
+	sensitiveUUIDFieldRegex = regexp.MustCompile(`(?i)(["']?\bid\b["']?\s*[:=]\s*)(["']?)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(["']?)`)
 
 	// sensitiveKVArrayRegex matches inline array values for sensitive keys (e.g. "shortIds": ["a1b2"]).
-	sensitiveKVArrayRegex = regexp.MustCompile(`(?i)(["']?` + sensitiveKeyAlt + `["']?\s*[:=]\s*)\[[^\]\r\n]*\]`)
+	sensitiveKVArrayRegex = regexp.MustCompile(`(?i)(["']?\b` + sensitiveKeyAlt + `\b["']?\s*[:=]\s*)\[[^\]\r\n]*\]`)
 
 	// sensitiveKVQuotedRegex matches quoted sensitive values ("...", '...'); the
 	// value may contain spaces and commas — capture up to the closing quote.
-	sensitiveKVQuotedRegex = regexp.MustCompile(`(?i)(["']?` + sensitiveKeyAlt + `["']?\s*[:=]\s*)(["'])[^"'\r\n]*(["'])`)
+	sensitiveKVQuotedRegex = regexp.MustCompile(`(?i)(["']?\b` + sensitiveKeyAlt + `\b["']?\s*[:=]\s*)(["'])[^"'\r\n]*(["'])`)
 
 	// sensitiveKVRegex matches unquoted sensitive values in logs/configs. The
 	// value class is widened to the end of the line (minus quotes and closing
 	// brace) so secrets containing spaces/commas are fully redacted rather than
 	// truncated at the first whitespace. The value must start with a
-	// non-space/non-quote char so a quoted value (already handled above) is not
-	// re-matched via the separating whitespace.
-	sensitiveKVRegex = regexp.MustCompile(`(?i)(["']?` + sensitiveKeyAlt + `["']?\s*[:=]\s*)[^\s"'\r\n}][^"'\r\n}]*`)
+	// non-space/non-quote/non-bracket char so quoted or array values (already
+	// handled above) are not re-matched.
+	sensitiveKVRegex = regexp.MustCompile(`(?i)(["']?\b` + sensitiveKeyAlt + `\b["']?\s*[:=]\s*)[^\s"'\[\r\n}][^"'\r\n}]*`)
 
 	// lanIPRegex matches private IPv4 addresses.
 	lan192Regex = regexp.MustCompile(`\b192\.168\.(\d{1,3})\.(\d{1,3})\b`)
@@ -87,7 +91,8 @@ func redactSensitiveText(s string, maskLAN bool) string {
 	// 3. Redact Bearer tokens
 	cleaned = bearerRegex.ReplaceAllString(cleaned, "${1}*REDACTED*")
 
-	// 4. Redact Key-Value pairs (arrays and quoted values first, then unquoted-to-EOL)
+	// 4. Redact Key-Value pairs (UUID id fields, arrays and quoted values first, then unquoted-to-EOL)
+	cleaned = sensitiveUUIDFieldRegex.ReplaceAllString(cleaned, "${1}${2}*REDACTED*${3}")
 	cleaned = sensitiveKVArrayRegex.ReplaceAllString(cleaned, "${1}[*REDACTED*]")
 	cleaned = sensitiveKVQuotedRegex.ReplaceAllString(cleaned, "${1}${2}*REDACTED*${3}")
 	cleaned = sensitiveKVRegex.ReplaceAllString(cleaned, "${1}*REDACTED*")
