@@ -2,7 +2,6 @@
   "spacing": {
     "Connections.svelte": 3,
     "Console.svelte": 3,
-    "Dashboard.svelte": 1,
     "Editor.svelte": 2,
     "Logs.svelte": 5,
     "Proxies.svelte": 2,
@@ -11,9 +10,7 @@
     "Setup.svelte": 1,
     "Traffic.svelte": 4,
     "components/AuthLayout.svelte": 4,
-    "components/BottomDock.svelte": 1,
     "components/DraftRestoreBanner.svelte": 1,
-    "components/Sidebar.svelte": 1,
     "components/Tabs.svelte": 3,
     "components/Terminal.svelte": 3,
     "components/UnsavedChangesModal.svelte": 1,
@@ -45,8 +42,7 @@
     "components/rules/RouteDiagnosticTab.svelte": 1,
     "components/rules/RuleProvidersTab.svelte": 1,
     "components/settings/UpdatesPanel.svelte": 7,
-    "components/status/SystemQuickMenu.svelte": 1,
-    "components/status/SystemStatusCapsule.svelte": 3
+    "components/status/SystemQuickMenu.svelte": 1
   },
   "radius": {
     "Logs.svelte": 1,
@@ -66,10 +62,8 @@
     "components/DraftRestoreBanner.svelte": 1,
     "components/LatencyHistoryPopover.svelte": 1,
     "components/PingTargetQuickMenu.svelte": 1,
-    "components/Sidebar.svelte": 1,
     "components/Terminal.svelte": 1,
     "components/network/ClientExitIpBadge.svelte": 2,
-    "components/proxies/ProxyGroupCard.svelte": 1,
-    "components/status/SystemStatusCapsule.svelte": 1
+    "components/proxies/ProxyGroupCard.svelte": 1
   }
 }

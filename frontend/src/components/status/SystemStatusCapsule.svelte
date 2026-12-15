@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
   import { t } from '../../i18n';
   import { isServiceRestarting } from '../../lib/serviceGrace';
   import { isConflict } from '../../stores';
@@ -25,6 +26,13 @@
   let isMenuOpen = $state(false);
   let triggerEl = $state<HTMLElement | null>(null);
   let trafficState = $state<TrafficState>(trafficStream.getState());
+
+  const captureTrigger: Attachment<HTMLElement> = (node) => {
+    triggerEl = node;
+    return () => {
+      if (triggerEl === node) triggerEl = null;
+    };
+  };
 
   let unsubTraffic: (() => void) | null = null;
 
@@ -130,17 +138,20 @@
       type="button"
       class="capsule-mobile"
       onclick={toggleMenu}
-      bind:this={triggerEl}
+      {@attach captureTrigger}
       aria-expanded={isMenuOpen}
+      aria-haspopup="menu"
     >
-      <span class="led-dot {ledClass}"></span>
-      <span class="mobile-kernel" class:is-wide={!activeKernel || activeKernel === 'none'}>
-        {kernelDisplayName}
+      <span class="capsule-mobile__surface">
+        <span class="led-dot {ledClass}"></span>
+        <span class={['mobile-kernel', { 'is-wide': !activeKernel || activeKernel === 'none' }]}>
+          {kernelDisplayName}
+        </span>
+        <!-- Без ядра трафик всегда «0 B/s»: место в узкой шапке отдаём подписи состояния -->
+        {#if $capsuleConfigStore.showTraffic && activeKernel && activeKernel !== 'none'}
+          <span class="mobile-traffic">↓↑ {combinedSpeedFormatted}</span>
+        {/if}
       </span>
-      <!-- Без ядра трафик всегда «0 B/s»: место в узкой шапке отдаём подписи состояния -->
-      {#if $capsuleConfigStore.showTraffic && activeKernel && activeKernel !== 'none'}
-        <span class="mobile-traffic">↓↑ {combinedSpeedFormatted}</span>
-      {/if}
       <!-- Accessible name = visible text + purpose (WCAG 2.5.3 Label in Name) -->
       <span class="sr-only">{$t('capsule.quick_actions')}</span>
     </button>
@@ -160,10 +171,11 @@
       type="button"
       class="rail-status-btn nav-item"
       onclick={toggleMenu}
-      bind:this={triggerEl}
+      {@attach captureTrigger}
       data-label="{$t('capsule.kernel_status')}: {kernelDisplayName}"
       aria-label={$t('capsule.quick_actions')}
       aria-expanded={isMenuOpen}
+      aria-haspopup="menu"
       title={$t('capsule.quick_actions')}
     >
       <span class="led-dot {ledClass}"></span>
@@ -188,7 +200,7 @@
       type="button"
       class="sidebar-kernel-row"
       onclick={toggleMenu}
-      bind:this={triggerEl}
+      {@attach captureTrigger}
       aria-expanded={isMenuOpen}
       aria-haspopup="menu"
       title={$t('capsule.quick_actions')}
@@ -197,11 +209,11 @@
       <span class="kernel-text">
         <span class="kernel-name">{kernelDisplayName}</span>
         {#if stateLabel}
-          <span class="kernel-state" class:is-down={!isXkeenRunning}>{stateLabel}</span>
+          <span class={['kernel-state', { 'is-down': !isXkeenRunning }]}>{stateLabel}</span>
         {/if}
       </span>
       <span class="sr-only">{$t('capsule.quick_actions')}</span>
-      <span class="chevron-icon" class:open={isMenuOpen} aria-hidden="true">
+      <span class={['chevron-icon', { open: isMenuOpen }]} aria-hidden="true">
         <Icon name="chevron-down" size={14} />
       </span>
     </button>
@@ -267,13 +279,13 @@
         type="button"
         class="capsule-segment kernel-segment"
         onclick={toggleMenu}
-        bind:this={triggerEl}
+        {@attach captureTrigger}
         aria-label={$t('capsule.quick_actions')}
         aria-expanded={isMenuOpen}
       >
         <span class="led-dot {ledClass}"></span>
         <span class="segment-text kernel-name">{kernelDisplayName}</span>
-        <span class="chevron-icon" class:open={isMenuOpen}>
+        <span class={['chevron-icon', { open: isMenuOpen }]}>
           <Icon name="chevron-down" size={12} />
         </span>
       </button>
@@ -375,7 +387,7 @@
 
   .kernel-name {
     font-size: var(--font-size-sm);
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--fg-primary);
     overflow: hidden;
@@ -433,7 +445,7 @@
   }
 
   .traffic-speed .arr {
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .traffic-speed.down .arr {
@@ -485,7 +497,7 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
+    gap: var(--spacing-1);
     background: var(--bg-elevated);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
@@ -504,7 +516,7 @@
 
   .rail-code {
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: 0.05em;
     font-family: var(--font-family-mono);
     color: var(--fg-secondary);
@@ -593,21 +605,39 @@
   .capsule-mobile {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .capsule-mobile:focus-visible {
+    outline: none;
+  }
+
+  .capsule-mobile:focus-visible .capsule-mobile__surface {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .capsule-mobile__surface {
+    display: inline-flex;
+    align-items: center;
     gap: var(--spacing-1-5);
-    padding: 3px var(--spacing-2-5);
-    background: rgba(18, 28, 40, 0.72);
+    height: 28px;
+    padding: 0 var(--spacing-2-5);
+    background: color-mix(in srgb, var(--bg-deep) 82%, transparent);
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
-    border: 1px solid var(--border);
+    border: 1px solid var(--on-deep-line);
     border-radius: var(--radius-full);
-    /* Pill background stays a fixed dark glass regardless of site theme
-       (matches the always-dark mobile header), so its text stays fixed
-       light too instead of flipping with theme tokens. */
-    color: var(--fg-terminal);
+    color: var(--on-deep);
     font-size: var(--font-size-xs);
     font-weight: 600;
-    cursor: pointer;
-    height: 28px;
   }
 
   .mobile-kernel {
@@ -639,14 +669,12 @@
   .system-status-capsule {
     display: inline-flex;
     align-items: stretch;
-    background: rgba(18, 28, 40, 0.72);
+    background: color-mix(in srgb, var(--bg-deep) 82%, transparent);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
-    border: 1px solid var(--border);
+    border: 1px solid var(--on-deep-line);
     border-radius: var(--radius-full);
-    box-shadow:
-      0 2px 8px rgba(0, 0, 0, 0.25),
-      inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    box-shadow: var(--shadow-sm);
     height: 32px;
     padding: var(--spacing-0-5);
     gap: 1px;
@@ -661,16 +689,16 @@
     background: transparent;
     border: none;
     border-radius: var(--radius-full);
-    color: var(--fg-primary);
+    color: var(--on-deep);
     font-size: var(--font-size-xs);
-    font-weight: 500;
+    font-weight: 600;
     cursor: pointer;
     white-space: nowrap;
   }
 
   .capsule-segment:hover {
-    background: var(--bg-hover);
-    color: var(--fg-primary);
+    background: var(--on-deep-line);
+    color: var(--on-deep);
   }
 
   .resource-segment {
@@ -687,11 +715,11 @@
   .traffic-item {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: var(--spacing-1);
   }
 
   .traffic-arrow {
-    font-weight: 700;
+    font-weight: 600;
     font-size: var(--font-size-xs);
   }
 
