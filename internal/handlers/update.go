@@ -272,32 +272,12 @@ func (a *API) UpdateRollback(w http.ResponseWriter, r *http.Request) {
 	resetToIdle = false
 	setUpdateStep("restoring", 10, "rollback_restoring", versionParams, "")
 
-	// Replace with backup via temporary file to preserve backup on disk and set executable permissions
-	tempBinPath := binPath + ".rollback"
-	renamed := false
-	defer func() {
-		if !renamed {
-			_ = os.Remove(tempBinPath)
-		}
-	}()
-
-	if err := copyFile(latestBackup, tempBinPath); err != nil {
+	if err := restoreBinaryAtomic(latestBackup, binPath); err != nil {
 		msg := "Rollback failed: " + err.Error()
 		setUpdateStep("failed", 0, "rollback_failed", map[string]string{"detail": err.Error()}, msg)
 		JSONErrorCodeDetail(w, http.StatusInternalServerError, "update_rollback_failed", a.t(r, "update.rollback_failed"), err.Error())
 		return
 	}
-	if err := os.Chmod(tempBinPath, 0755); err != nil {
-		log.Printf("Rollback: failed to chmod binary: %v", err)
-	}
-
-	if err := os.Rename(tempBinPath, binPath); err != nil {
-		msg := "Rollback failed: " + err.Error()
-		setUpdateStep("failed", 0, "rollback_failed", map[string]string{"detail": err.Error()}, msg)
-		JSONErrorCodeDetail(w, http.StatusInternalServerError, "update_rollback_failed", a.t(r, "update.rollback_failed"), err.Error())
-		return
-	}
-	renamed = true
 
 	// Restart
 	setUpdateStep("restarting", 90, "restarting", versionParams, "Restarting...")
@@ -569,6 +549,15 @@ func (a *API) restartProcess(binPath string, backupPath string, dataDir string, 
 	// Health check failed - rollback
 	if cmd.Process != nil {
 		_ = cmd.Process.Kill()
+		waitDone := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(waitDone)
+		}()
+		select {
+		case <-waitDone:
+		case <-time.After(3 * time.Second):
+		}
 	}
 
 	code, params, msg := rollbackAfterHealthFailure(binPath, backupPath, configPath)
@@ -624,6 +613,31 @@ func probeNewProcessVersion(client *http.Client, healthURL, expectedVersion stri
 	return strings.TrimPrefix(expectedVersion, "v") == strings.TrimPrefix(versionResp.PanelVersion, "v")
 }
 
+// restoreBinaryAtomic атомарно восстанавливает бинарник binPath из backupPath
+// через временный файл binPath+".rollback" с правами 0755 и os.Rename:
+// обходит ETXTBSY на Linux и не оставляет усечённый бинарник при обрыве питания.
+func restoreBinaryAtomic(backupPath, binPath string) error {
+	tempBinPath := binPath + ".rollback"
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tempBinPath)
+		}
+	}()
+
+	if err := copyFile(backupPath, tempBinPath); err != nil {
+		return err
+	}
+	if err := os.Chmod(tempBinPath, 0755); err != nil {
+		return err
+	}
+	if err := os.Rename(tempBinPath, binPath); err != nil {
+		return err
+	}
+	renamed = true
+	return nil
+}
+
 func rollbackAfterStartFailure(binPath, backupPath, configPath string, startErr error) (code string, params map[string]string, msg string) {
 	msg = "Restart failed: " + startErr.Error()
 	code = "restart_failed"
@@ -631,7 +645,7 @@ func rollbackAfterStartFailure(binPath, backupPath, configPath string, startErr 
 	if backupPath == "" {
 		return code, params, msg
 	}
-	if err := copyFile(backupPath, binPath); err != nil {
+	if err := restoreBinaryAtomic(backupPath, binPath); err != nil {
 		return code, params, msg
 	}
 	rollbackCmd := exec.Command(binPath, "-config", configPath)
@@ -646,7 +660,7 @@ func rollbackAfterHealthFailure(binPath, backupPath, configPath string) (code st
 	if backupPath == "" {
 		return code, nil, msg
 	}
-	if err := copyFile(backupPath, binPath); err != nil {
+	if err := restoreBinaryAtomic(backupPath, binPath); err != nil {
 		return "auto_rollback_failed", map[string]string{"detail": err.Error()}, "Health check failed, rollback failed: " + err.Error()
 	}
 	rollbackCmd := exec.Command(binPath, "-config", configPath)
