@@ -155,7 +155,7 @@ h2.card-title {
 .card .card-title .ct-actions > button:hover,
 .card .card-title .ct-actions > .ct-btn:hover {
   color: var(--accent);
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--surface-tint);
 }
 
 .card .card-title .ct-actions svg {
@@ -787,7 +787,7 @@ select.input:focus {
   align-items: center;
   gap: var(--spacing-1-5);
   padding: var(--spacing-1) var(--spacing-2-5);
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--surface-tint);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   font-size: var(--font-size-xs);
@@ -1403,7 +1403,7 @@ pre.code-output {
   display: inline-block;
   width: 10px;
   height: 10px;
-  border: 2px solid rgba(41, 194, 240, 0.25);
+  border: 2px solid rgba(var(--accent-rgb), 0.25);
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin var(--duration-spin) linear infinite;

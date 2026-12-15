@@ -461,7 +461,7 @@
 }
 
 .burger-btn:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--on-deep-line);
 }
 
 .burger-btn:focus-visible {
@@ -625,7 +625,7 @@ body.drawer-locked {
 
 .stat-bar-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--accent), #5fdaff);
+  background: linear-gradient(90deg, var(--accent), var(--accent-hover));
   border-radius: var(--radius-xs);
   transition: width var(--duration-slow) var(--ease-out);
   box-shadow: 0 0 8px var(--accent-line);
@@ -1268,8 +1268,8 @@ body.drawer-locked {
   padding: var(--spacing-1-5) var(--spacing-3);
   font-size: var(--font-size-xs);
   color: var(--danger);
-  border: 1px solid rgba(244, 112, 127, 0.35);
-  background: rgba(244, 112, 127, 0.08);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
   border-radius: var(--radius-sm);
   cursor: pointer;
   transition:
