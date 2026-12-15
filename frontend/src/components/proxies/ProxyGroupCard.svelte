@@ -1381,7 +1381,7 @@
     border: none;
     padding: 3px;
     cursor: pointer;
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     border-radius: var(--radius-sm);
     display: inline-flex;
     align-items: center;
@@ -1390,7 +1390,6 @@
       color var(--transition-fast),
       background var(--transition-fast),
       opacity var(--transition-fast);
-    opacity: 0.6;
   }
   .gc-pin-btn:hover:not(:disabled) {
     opacity: 1;
@@ -1456,7 +1455,7 @@
     border: none;
     padding: var(--spacing-0-5) var(--spacing-1);
     cursor: pointer;
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     border-radius: var(--radius-sm);
     display: inline-flex;
     align-items: center;
@@ -1510,14 +1509,14 @@
     border-radius: var(--radius-sm);
   }
   .gc-separator {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
   }
   .gc-active-label {
     color: var(--fg-secondary);
     font-size: var(--font-size-xs);
   }
   .gc-arrow {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     margin: 0 var(--spacing-0-5);
   }
   .gc-chain-ellipsis {

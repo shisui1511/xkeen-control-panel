@@ -1121,7 +1121,7 @@
   .proxy-section-count {
     margin-left: var(--spacing-2);
     font-weight: 500;
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     font-size: var(--font-size-xs);
   }
   .search-empty-state {
