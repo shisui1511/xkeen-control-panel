@@ -245,6 +245,15 @@ h2.card-title {
   background: var(--surface-tint);
 }
 
+.card:not(.card-rows):not(.card-flush) > .card-footer {
+  margin: var(--spacing-4) calc(-1 * var(--card-pad)) calc(-1 * var(--card-pad));
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+[data-density='compact'] .card:not(.card-rows):not(.card-flush) > .card-footer {
+  margin-top: var(--spacing-3);
+}
+
 [data-density='compact'] .card.card-rows .field-row,
 [data-density='compact'] .card.card-rows .list-row,
 [data-density='compact'] .card.card-rows .card-row {
@@ -534,10 +543,6 @@ textarea.input {
   margin: 0;
   accent-color: var(--accent);
   cursor: pointer;
-}
-
-.checkbox:has(input:focus-visible) {
-  border-radius: var(--radius-sm);
 }
 
 .checkbox:has(input:disabled) {
@@ -1498,8 +1503,6 @@ pre.code-output {
     .card .card-title .ct-actions > button,
     .card .card-title .ct-actions > .ct-btn,
     .editor-cm-tool-btn,
-    .row-menu-trigger,
-    .row-action-btn,
     .btn-more
   ) {
     position: relative;
@@ -1524,8 +1527,6 @@ pre.code-output {
     .card .card-title .ct-actions > button,
     .card .card-title .ct-actions > .ct-btn,
     .editor-cm-tool-btn,
-    .row-menu-trigger,
-    .row-action-btn,
     .btn-more,
     /* × уведомления — только зона: у кнопки свой position: absolute в .alert-dismissible */
     .alert-close-btn
@@ -1541,11 +1542,6 @@ pre.code-output {
 
   .dropdown-menu button,
   .dropdown-menu [role='menuitem'] {
-    min-height: 44px;
-  }
-
-  .row-action-btn {
-    min-width: 44px;
     min-height: 44px;
   }
 
