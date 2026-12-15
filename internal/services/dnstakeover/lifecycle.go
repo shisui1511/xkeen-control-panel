@@ -314,11 +314,12 @@ func (s *Service) wantsRestore() bool {
 // ждёт — возврат в горутине службы: после того как обработчик отпустит замок
 // жизненного цикла и процесс ядра поднимется, restoreDesired (проба и включение
 // без окна подтверждения). Провал — DNS остаётся у прошивки, state waiting.
-func (s *Service) AfterKernelStart(ctx context.Context) {
+// Операция привязана к s.ctx, чтобы Stop() немедленно прерывал возврат и не
+// превышал дедлайн остановки панели (InFlight-снимок откатится при старте).
+func (s *Service) AfterKernelStart(_ context.Context) {
 	if !s.wantsRestore() || s.ctx.Err() != nil {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
 	s.spawn(func() {
 		if err := s.awaitLifecycle(); err != nil {
 			return
@@ -327,7 +328,7 @@ func (s *Service) AfterKernelStart(ctx context.Context) {
 		if kernel := s.d.Kernel.ActiveState().Kernel; kernel != "" {
 			s.waitKernel(kernel, true, kernelStartSettle)
 		}
-		if err := s.restoreDesired(ctx); err != nil {
+		if err := s.restoreDesired(s.ctx); err != nil {
 			log.Printf("dnstakeover: возврат перехвата после запуска ядра: %v", err)
 		}
 	})
@@ -335,9 +336,10 @@ func (s *Service) AfterKernelStart(ctx context.Context) {
 
 // RestoreDesired — возврат желаемого перехвата (сторож и сверка на старте, 148-23,
 // D-16): синхронно, тем же путём, что после запуска ядра из панели. nil без
-// действия — возвращать нечего.
-func (s *Service) RestoreDesired(ctx context.Context) error {
-	return s.restoreDesired(context.WithoutCancel(ctx))
+// действия — возвращать нечего. Использует s.ctx, чтобы Stop() немедленно
+// прерывал возврат в пределах дедлайна остановки панели.
+func (s *Service) RestoreDesired(_ context.Context) error {
+	return s.restoreDesired(s.ctx)
 }
 
 // errNothingToRestore — перехват не желаем, уже включён или идёт окно.
@@ -489,7 +491,7 @@ func (s *Service) runRestore(ctx context.Context, pl enablePlan) *Failure {
 	)
 	for attempt := 1; ; attempt++ {
 		if err = s.awaitLifecycle(); err != nil {
-			return finish(&Failure{Code: CodeGeneric, RolledBack: true, Detail: truncateDetail(err.Error())}, rollbackPlan{})
+			break
 		}
 		view, err = s.runTakeover(ctx, takeoverRun{
 			Kernel:         pl.kernel,
@@ -510,6 +512,9 @@ func (s *Service) runRestore(ctx context.Context, pl enablePlan) *Failure {
 		if !lockBusy(err) || attempt >= lifecycleAttempts {
 			break
 		}
+	}
+	if s.ctx.Err() != nil {
+		return &Failure{Code: CodeGeneric, Detail: "остановка службы посреди возврата перехвата"}
 	}
 	if fail := takeoverFailure(view, err, snapErr); fail != nil {
 		if len(undoErrs) > 0 {

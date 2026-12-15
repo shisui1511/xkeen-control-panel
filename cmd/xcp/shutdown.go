@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -53,7 +54,10 @@ const (
 	shutdownSaveReserve = shutdownLogDrain + time.Second
 )
 
-// shutdownSteps отслеживает отложенные шаги остановки main(): медленный шаг
+// shutdownSteps отслеживает отложенные шаги остановки main() и объединяет их в
+// единый идемпотентный stopAll() (sync.Once): сначала быстрые записи состояния
+// (saves), затем остановка остальных сервисов в обратном порядке регистрации
+// (runs), затем дожидается незавершённых записей (drainSaves). Медленный шаг
 // попадает в журнал, а при истечении срока процесс завершается с именем шага,
 // на котором застрял.
 type shutdownSteps struct {
@@ -62,8 +66,19 @@ type shutdownSteps struct {
 	// deadline — момент срока (UnixNano); 0 — срок не взведён.
 	deadline atomic.Int64
 	// pending — финальные записи, не уложившиеся в бюджет save; их дожидается
-	// drainSaves. Меняется только главной горутиной (отложенные шаги main).
+	// drainSaves. Меняется только внутри stopOnce.Do.
 	pending []pendingSave
+
+	mu       sync.Mutex
+	saves    []namedStop
+	runs     []namedStop
+	stopOnce sync.Once
+}
+
+// namedStop — зарегистрированный шаг остановки сервиса.
+type namedStop struct {
+	name string
+	fn   func()
 }
 
 // pendingSave — финальная запись, которая продолжается после своего шага.
@@ -71,6 +86,50 @@ type pendingSave struct {
 	name  string
 	start time.Time
 	done  <-chan struct{}
+}
+
+// addSave регистрирует шаг с финальной записью состояния: при stopAll() такие
+// шаги запускаются первыми через save(...) с ограниченным бюджетом, чтобы не
+// ждать долгих остановок наблюдателей и служб.
+func (s *shutdownSteps) addSave(name string, fn func()) {
+	if fn == nil {
+		return
+	}
+	s.mu.Lock()
+	s.saves = append(s.saves, namedStop{name: name, fn: fn})
+	s.mu.Unlock()
+}
+
+// addRun регистрирует шаг остановки сервиса: при stopAll() такие шаги
+// выполняются последовательно в обратном порядке регистрации (LIFO).
+func (s *shutdownSteps) addRun(name string, fn func()) {
+	if fn == nil {
+		return
+	}
+	s.mu.Lock()
+	s.runs = append(s.runs, namedStop{name: name, fn: fn})
+	s.mu.Unlock()
+}
+
+// stopAll идемпотентно останавливает все зарегистрированные сервисы (sync.Once):
+// 1) быстрые записи состояния (saves) с бюджетом shutdownSaveBudget;
+// 2) остальные сервисы (runs) в обратном порядке регистрации;
+// 3) дожидается незавершённых записей (drainSaves) в пределах остатка срока.
+func (s *shutdownSteps) stopAll() {
+	s.stopOnce.Do(func() {
+		s.mu.Lock()
+		saves := append([]namedStop(nil), s.saves...)
+		runs := append([]namedStop(nil), s.runs...)
+		s.mu.Unlock()
+
+		for _, step := range saves {
+			s.save(step.name, step.fn)
+		}
+		for i := len(runs) - 1; i >= 0; i-- {
+			s.run(runs[i].name, runs[i].fn)
+		}
+		s.drainSaves()
+	})
 }
 
 // enter отмечает начало шага name.
