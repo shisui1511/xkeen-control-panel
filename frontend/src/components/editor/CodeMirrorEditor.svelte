@@ -886,7 +886,6 @@
     :global(.cm-tooltip) {
       max-width: 90vw !important;
       word-break: break-word !important;
-      z-index: var(--z-dropdown);
     }
   }
 

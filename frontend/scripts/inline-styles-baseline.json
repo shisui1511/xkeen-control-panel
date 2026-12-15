@@ -9,7 +9,6 @@
   "components/editor/EditorToolbar.svelte": 2,
   "components/editor/FileActionModals.svelte": 2,
   "components/editor/OutboundGeneratorModal.svelte": 13,
-  "components/editor/SaveConfirmModal.svelte": 2,
   "components/proxies/ProxyFilterBar.svelte": 2,
   "components/proxies/ProxyGroupCard.svelte": 5
 }
