@@ -10,7 +10,13 @@
   import Toast from './components/Toast.svelte';
   import './styles/global.css';
 
-  let authError = $state('');
+  let authErrorKind = $state<'timeout' | 'network' | null>(null);
+  let authErrorRaw = $state('');
+  const authError = $derived.by(() => {
+    if (authErrorKind === 'timeout') return $t('app.request_timeout');
+    if (authErrorKind === 'network') return $t('app.network_error');
+    return authErrorRaw;
+  });
 
   async function checkAuth() {
     await i18nReady;
@@ -41,9 +47,19 @@
       } else {
         authStatus.set('login');
       }
-    } catch (e: any) {
+    } catch (e: unknown) {
       authStatus.set('error');
-      authError = e.name === 'AbortError' ? 'Request timeout' : e.message || 'Network error';
+      const err = e as { name?: string; message?: string } | null;
+      if (err?.name === 'AbortError') {
+        authErrorKind = 'timeout';
+        authErrorRaw = '';
+      } else if (err?.message) {
+        authErrorKind = null;
+        authErrorRaw = err.message;
+      } else {
+        authErrorKind = 'network';
+        authErrorRaw = '';
+      }
     }
   }
 
