@@ -118,12 +118,14 @@ type API struct {
 func NewAPI(cfg *config.Config, srv *server.Server) *API {
 	assetsSvc := assets.NewService(cfg.DataDir)
 	pathVal := utils.NewPathValidator(cfg.AllowedRoots)
+	configSvc := services.NewConfigService(cfg.XRayConfigDir, cfg.AllowedRoots, cfg.DataDir)
+	configSvc.SetAllowedConfigDirs(cfg.XRayConfigDir, cfg.MihomoConfigDir)
 	return &API{
 		cfg:            cfg,
 		srv:            srv,
 		xkeenSvc:       services.NewXKeenService(cfg.XKeenBinary, cfg.DataDir),
 		mihomoSvc:      services.NewMihomoService(cfg.MihomoBinary, cfg.XKeenBinary, cfg.MihomoConfigDir),
-		configSvc:      services.NewConfigService(cfg.XRayConfigDir, cfg.AllowedRoots, cfg.DataDir),
+		configSvc:      configSvc,
 		clientResolver: services.NewClientResolver(),
 		assetsSvc:      assetsSvc,
 		pathVal:        pathVal,

@@ -58,16 +58,30 @@ var ErrProtectedPanelDataPath = errors.New("path not allowed: protected panel da
 type ConfigService struct {
 	ConfigDir string
 	validator *utils.PathValidator
-	// dataDir — каталог данных панели; его подкаталог архива закрыт для сервиса.
+	// dataDir — каталог данных панели; целиком закрыт для общего файлового API.
 	dataDir string
+	// allowedDirs — явные каталоги конфигов ядер (XRayConfigDir, MihomoConfigDir),
+	// допустимые даже если размещены в подкаталоге dataDir.
+	allowedDirs []string
 }
 
 func NewConfigService(dir string, roots []string, dataDir string) *ConfigService {
-	return &ConfigService{
-		ConfigDir: dir,
-		validator: utils.NewPathValidator(roots),
-		dataDir:   dataDir,
+	var allowed []string
+	if dir != "" {
+		allowed = append(allowed, dir)
 	}
+	return &ConfigService{
+		ConfigDir:   dir,
+		validator:   utils.NewPathValidator(roots),
+		dataDir:     dataDir,
+		allowedDirs: allowed,
+	}
+}
+
+// SetAllowedConfigDirs задаёт явный список каталогов конфигов ядер для исключения
+// из запрета dataDir при их размещении внутри него.
+func (s *ConfigService) SetAllowedConfigDirs(dirs ...string) {
+	s.allowedDirs = append([]string(nil), dirs...)
 }
 
 // inLegacyArchive сообщает, что хотя бы один из путей (исходный или
@@ -85,7 +99,7 @@ func (s *ConfigService) inLegacyArchive(paths ...string) bool {
 // развёрнутый) ведёт к защищённым файлам или каталогам данных панели.
 func (s *ConfigService) inProtectedPanelData(paths ...string) bool {
 	for _, p := range paths {
-		if utils.IsProtectedPanelDataPath(s.dataDir, p) {
+		if utils.IsProtectedPanelDataPath(s.dataDir, p, s.allowedDirs...) {
 			return true
 		}
 	}

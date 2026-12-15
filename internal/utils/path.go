@@ -332,33 +332,15 @@ func withinDirectory(root, path string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
-var (
-	protectedPanelDataFiles = map[string]bool{
-		"config.json":             true,
-		"sessions.json":           true,
-		"ratelimit.json":          true,
-		"setup_code":              true,
-		"update-auto.json":        true,
-		"traffic-limits.json":     true,
-		"config_layer_state.json": true,
-	}
-	protectedPanelDataDirs = map[string]bool{
-		"ssl":          true,
-		"backup":       true,
-		"snapshots":    true,
-		"legacy":       true,
-		"config_layer": true,
-		"traffic":      true,
-		"tmp":          true,
-		"cache":        true,
-	}
-)
-
 // IsProtectedPanelDataPath сообщает, что path (в исходном виде или после
-// разворота симлинков/алиасов) указывает на приватный файл или каталог внутри
-// dataDir панели. Легитимные каталоги конфигов (XRayConfigDir, MihomoConfigDir,
-// /opt/etc/xkeen, /opt/var/log) и корень самого dataDir сюда не попадают.
-func IsProtectedPanelDataPath(dataDir, path string) bool {
+// разворота симлинков/алиасов) указывает на каталог dataDir панели или любой
+// файл/подкаталог внутри него (включая xcp.env, config.json, sessions.json,
+// dns_takeover.json, traffic-stats.json, speed-xray.json, atomic-*, data/,
+// geodata/, kernels/, subscriptions/, ssl/, snapshots/ и т.д.).
+// Необязательные allowedDirs исключают из запрета только строгие подкаталоги
+// конфигов ядер (XRayConfigDir, MihomoConfigDir), если они размещены внутри
+// dataDir; сам корень dataDir и служебные файлы панели не открываются никогда.
+func IsProtectedPanelDataPath(dataDir, path string, allowedDirs ...string) bool {
 	if dataDir == "" || path == "" {
 		return false
 	}
@@ -372,36 +354,58 @@ func IsProtectedPanelDataPath(dataDir, path string) bool {
 	}
 	resolvedCandidate := resolveArchiveAlias(candidate)
 
-	dataRoots := []string{absData}
-	if resolvedData, err := filepath.EvalSymlinks(absData); err == nil && resolvedData != absData {
-		dataRoots = append(dataRoots, resolvedData)
-	}
-	for _, root := range dataRoots {
-		if matchesProtectedPanelEntry(root, candidate) || matchesProtectedPanelEntry(root, resolvedCandidate) {
-			return true
-		}
-	}
-	return matchesResolvedProtectedTarget(dataRoots[len(dataRoots)-1], resolvedCandidate)
-}
-
-func matchesProtectedPanelEntry(base, cand string) bool {
-	rel, err := filepath.Rel(base, cand)
-	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+	dataRoots := canonicalRoots(absData)
+	if !inAnyRoot(dataRoots, candidate) && !inAnyRoot(dataRoots, resolvedCandidate) {
 		return false
 	}
-	first, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
-	return protectedPanelDataDirs[first] || protectedPanelDataFiles[first]
+	return !allowedUnderDataRoots(dataRoots, candidate, resolvedCandidate, allowedDirs)
 }
 
-func matchesResolvedProtectedTarget(base, resolvedCandidate string) bool {
-	for dir := range protectedPanelDataDirs {
-		if resolvedSub, err := filepath.EvalSymlinks(filepath.Join(base, dir)); err == nil && withinDirectory(resolvedSub, resolvedCandidate) {
+func canonicalRoots(absPath string) []string {
+	clean := filepath.Clean(absPath)
+	roots := []string{clean}
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != clean {
+		roots = append(roots, resolved)
+	}
+	return roots
+}
+
+func inAnyRoot(roots []string, p string) bool {
+	for _, root := range roots {
+		if withinDirectory(root, p) {
 			return true
 		}
 	}
-	for file := range protectedPanelDataFiles {
-		if resolvedFile, err := filepath.EvalSymlinks(filepath.Join(base, file)); err == nil && resolvedCandidate == resolvedFile {
+	return false
+}
+
+func allowedUnderDataRoots(dataRoots []string, candidate, resolvedCandidate string, allowedDirs []string) bool {
+	for _, dir := range allowedDirs {
+		if dir == "" {
+			continue
+		}
+		absAllowed, err := filepath.Abs(dir)
+		if err != nil {
+			continue
+		}
+		allowedRoots := canonicalRoots(absAllowed)
+		if !isStrictSubdirOfAny(dataRoots, allowedRoots) {
+			continue
+		}
+		if inAnyRoot(allowedRoots, candidate) && inAnyRoot(allowedRoots, resolvedCandidate) {
 			return true
+		}
+	}
+	return false
+}
+
+func isStrictSubdirOfAny(parents, children []string) bool {
+	for _, parent := range parents {
+		for _, child := range children {
+			rel, err := filepath.Rel(parent, child)
+			if err == nil && rel != "." && filepath.IsLocal(rel) {
+				return true
+			}
 		}
 	}
 	return false

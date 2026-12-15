@@ -333,7 +333,8 @@ func (a *API) DiagnosticsDownload(w http.ResponseWriter, r *http.Request) {
 			if walkErr != nil {
 				return nil
 			}
-			if utils.IsLegacyArchivePath(a.cfg.DataDir, path) {
+			if utils.IsLegacyArchivePath(a.cfg.DataDir, path) ||
+				utils.IsProtectedPanelDataPath(a.cfg.DataDir, path, a.cfg.XRayConfigDir, a.cfg.MihomoConfigDir) {
 				if d.IsDir() {
 					return filepath.SkipDir
 				}
@@ -344,7 +345,9 @@ func (a *API) DiagnosticsDownload(w http.ResponseWriter, r *http.Request) {
 			}
 
 			cleanPath, valErr := a.pathVal.Validate(path)
-			if valErr != nil || utils.IsLegacyArchivePath(a.cfg.DataDir, cleanPath) {
+			if valErr != nil ||
+				utils.IsLegacyArchivePath(a.cfg.DataDir, cleanPath) ||
+				utils.IsProtectedPanelDataPath(a.cfg.DataDir, cleanPath, a.cfg.XRayConfigDir, a.cfg.MihomoConfigDir) {
 				return nil
 			}
 

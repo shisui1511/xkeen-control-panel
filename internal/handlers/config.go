@@ -1084,10 +1084,11 @@ func (a *API) notifyActiveMihomoConfigSaved(cleanPath string) {
 }
 
 // isProtectedConfigPath сообщает, что хотя бы один из путей (исходный или
-// развёрнутый PathValidator) ведёт в архив прежних данных или приватные файлы DataDir.
+// развёрнутый PathValidator) ведёт в архив прежних данных или каталог DataDir панели.
 func (a *API) isProtectedConfigPath(paths ...string) bool {
 	for _, p := range paths {
-		if utils.IsLegacyArchivePath(a.cfg.DataDir, p) || utils.IsProtectedPanelDataPath(a.cfg.DataDir, p) {
+		if utils.IsLegacyArchivePath(a.cfg.DataDir, p) ||
+			utils.IsProtectedPanelDataPath(a.cfg.DataDir, p, a.cfg.XRayConfigDir, a.cfg.MihomoConfigDir) {
 			return true
 		}
 	}
