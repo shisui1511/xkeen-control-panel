@@ -682,6 +682,34 @@
     "minRatio": 4.5
   },
   {
+    "id": "fg-terminal-magenta-on-bg-terminal-dark",
+    "theme": "dark",
+    "fg": "--fg-terminal-magenta",
+    "bg": "--bg-terminal",
+    "minRatio": 4.5
+  },
+  {
+    "id": "fg-terminal-magenta-on-bg-terminal-light",
+    "theme": "light",
+    "fg": "--fg-terminal-magenta",
+    "bg": "--bg-terminal",
+    "minRatio": 4.5
+  },
+  {
+    "id": "fg-terminal-on-fg-terminal-black-dark",
+    "theme": "dark",
+    "fg": "--fg-terminal",
+    "bg": "--fg-terminal-black",
+    "minRatio": 4.5
+  },
+  {
+    "id": "fg-terminal-on-fg-terminal-black-light",
+    "theme": "light",
+    "fg": "--fg-terminal",
+    "bg": "--fg-terminal-black",
+    "minRatio": 4.5
+  },
+  {
     "id": "border-control-on-card-dark",
     "theme": "dark",
     "fg": "--border-control",

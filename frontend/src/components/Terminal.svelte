@@ -66,14 +66,14 @@
     const styles = getComputedStyle(document.documentElement);
 
     const bgTerminal = styles.getPropertyValue('--bg-terminal').trim() || '#050d16';
-    const bgCard = styles.getPropertyValue('--bg-card').trim() || '#102a44';
+    const fgTerminalBlack = styles.getPropertyValue('--fg-terminal-black').trim() || '#1e293b';
     const fgTerminal = styles.getPropertyValue('--fg-terminal').trim() || '#d9e7f4';
     const fgTerminalDim = styles.getPropertyValue('--fg-terminal-dim').trim() || '#8aa0b7';
     const fgTerminalInfo = styles.getPropertyValue('--fg-terminal-info').trim() || '#29c2f0';
     const fgTerminalError = styles.getPropertyValue('--fg-terminal-error').trim() || '#f77b8a';
     const fgTerminalSuccess = styles.getPropertyValue('--fg-terminal-success').trim() || '#46d18a';
     const fgTerminalWarn = styles.getPropertyValue('--fg-terminal-warn').trim() || '#f0b450';
-    const purple = styles.getPropertyValue('--purple').trim() || '#c084fc';
+    const fgTerminalMagenta = styles.getPropertyValue('--fg-terminal-magenta').trim() || '#d8b4fe';
     const accentRgb = styles.getPropertyValue('--accent-rgb').trim() || '41, 194, 240';
 
     return {
@@ -82,12 +82,12 @@
       cursor: fgTerminalInfo,
       cursorAccent: bgTerminal,
       selectionBackground: `rgba(${accentRgb}, 0.3)`,
-      black: bgCard,
+      black: fgTerminalBlack,
       red: fgTerminalError,
       green: fgTerminalSuccess,
       yellow: fgTerminalWarn,
       blue: fgTerminalInfo,
-      magenta: purple,
+      magenta: fgTerminalMagenta,
       cyan: '#38bdf8',
       white: fgTerminal,
       brightBlack: fgTerminalDim,

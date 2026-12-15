@@ -95,10 +95,12 @@
   --bg-terminal: #050d16;
   --fg-terminal: #d9e7f4;
   --fg-terminal-dim: #8aa0b7;
+  --fg-terminal-black: #1e293b;
   --fg-terminal-info: #29c2f0;
   --fg-terminal-warn: #f0b450;
   --fg-terminal-error: #f77b8a;
   --fg-terminal-success: #46d18a;
+  --fg-terminal-magenta: #d8b4fe;
   --bg-card-hover: var(--bg-elevated);
   --bg-card-subtle: var(--surface-tint);
   --bg-surface-elevated: var(--bg-elevated);
