@@ -10,8 +10,7 @@ import {
   FULL_TAG,
   ONE_CORE_ANNOTATION,
   ONE_CORE_TAG,
-  TIER_FULL_ANNOTATION,
-  knownFailure
+  TIER_FULL_ANNOTATION
 } from './lib/known';
 import { api } from './lib/nodes-api';
 
@@ -394,32 +393,6 @@ for (const theme of ['light', 'dark'] as const) {
         const severe = scan.violations.filter(
           (v) => v.impact === 'critical' || v.impact === 'serious'
         );
-        // Метка только когда axe сам нашёл контраст на .badge-info и такой бейдж есть на
-        // странице: без бейджа нарушения нет, и метка дала бы XPASS
-        if (
-          theme === 'light' &&
-          severe.some(
-            (v) =>
-              v.id === 'color-contrast' &&
-              v.nodes.some((n) => n.target.join(' ').includes('.badge-info'))
-          ) &&
-          (await page.locator('.badge-info').count()) > 0
-        ) {
-          knownFailure('*', 'light-tinted-badge-text-contrast');
-        }
-        // Капсула состояния на узком экране в светлой теме: метка только когда axe нашёл
-        // контраст на самом .mobile-traffic
-        if (
-          theme === 'light' &&
-          vp.width === 390 &&
-          severe.some(
-            (v) =>
-              v.id === 'color-contrast' &&
-              v.nodes.some((n) => n.target.join(' ').includes('.mobile-traffic'))
-          )
-        ) {
-          knownFailure('*', 'status-capsule-mobile-traffic-contrast');
-        }
         if (severe.length > 0) {
           // Только правило, селекторы и числа контраста: HTML узлов в вывод не попадает
           const list = severe.map((v) => {
