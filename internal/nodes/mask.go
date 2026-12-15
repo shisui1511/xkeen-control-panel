@@ -171,8 +171,8 @@ func Secrets(n Node) []string {
 // узлов (от шести символов) — сами и в percent-кодировании — заменяются на
 // MaskSecret, затем адреса http(s) — на MaskURL, затем userinfo любой ссылки
 // «схема://секрет@хост» (узел мог не разобраться, и его секретов нет в списке),
-// затем применяется общая очистка utils.RedactSensitiveTextPreservePrivate (пары
-// password=/token=, ключи, userinfo, share-ссылки без затирания приватных сетей).
+// затем применяется общая очистка utils.RedactSensitiveText (пары
+// password=/token=, ключи, LAN-адреса).
 func MaskText(text string, secrets []string) string {
 	text = maskEncodedLinks(text)
 	uniq := make(map[string]bool, len(secrets))
@@ -206,5 +206,5 @@ func MaskText(text string, secrets []string) string {
 	// После адресов http(s): их userinfo MaskURL уже убрал, а маска внутри
 	// userinfo сломала бы разбор адреса.
 	text = maskLinkUserinfo(text)
-	return utils.RedactSensitiveTextPreservePrivate(text)
+	return utils.RedactSensitiveText(text)
 }

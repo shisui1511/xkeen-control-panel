@@ -1,5 +1,3730 @@
-/* Точка входа дизайн-системы 3.0. Порядок импорта задаёт каскад. */
-@import './tokens.css';
-@import './themes.css';
-@import './primitives.css';
-@import './layout.css';
+/* ============================================================
+   XKeen Control Panel — design system rewrite
+   Deep-navy admin aesthetic inspired by router control panels.
+   Drop-in replacement for the previous frontend/src/styles/global.css.
+   All existing class names + CSS variable names are preserved so
+   no component code has to change for the redesign to take effect.
+   ============================================================ */
+
+:root {
+  /* DARK is now the production look. Light theme is below in [data-scheme="light"]. */
+
+  /* Canvas */
+  --bg: #0c2237;
+  --bg-page: #0c2237;
+  --bg-card: #102a44;
+  --bg-elevated: #14334f;
+  --bg-deep: #07182a;
+  /* sidebar / topbar */
+
+  /* Ink */
+  --fg-primary: #d9e7f4;
+  --fg-secondary: #8aa0b7;
+  --text-secondary: #8aa0b7;
+  --fg-dim: #869cb3;
+  --fg-faint: #3e5774;
+
+  /* Lines */
+  --border: #1c3e5c;
+  --border-light: rgba(255, 255, 255, 0.04);
+  --border-strong: #244c70;
+  --border-control: #5282ac;
+
+  /* Accent — cyan-teal */
+  --accent: #29c2f0;
+  --accent-hover: #45cef5;
+  --accent-2: #1aa6d4;
+  --accent-soft: rgba(var(--accent-rgb), 0.14);
+  --accent-line: rgba(var(--accent-rgb), 0.42);
+  --warning-soft: color-mix(in srgb, var(--warning) 14%, transparent);
+  --success-soft: color-mix(in srgb, var(--success) 14%, transparent);
+  --danger-soft: color-mix(in srgb, var(--danger) 14%, transparent);
+
+  /* Semantic */
+  --success: #46d18a;
+  --warning: #f0b450;
+  --danger: #f4707f;
+  --idle: #c9a23a;
+  --purple: #c084fc;
+  --purple-bg: rgba(168, 85, 247, 0.12);
+  --purple-border: rgba(168, 85, 247, 0.3);
+
+  --accent-text: var(--accent);
+  --surface-overlay-from: #0d2438;
+  --surface-overlay-to: #08182a;
+  --scrollbar-thumb: #102a44;
+  --scrollbar-thumb-hover: #1a426b;
+  --surface-tint-faint: rgba(255, 255, 255, 0.02);
+  --surface-tint: rgba(255, 255, 255, 0.04);
+  --surface-tint-strong: rgba(255, 255, 255, 0.08);
+  --btn-primary-text: #03182a;
+  --on-danger: #03182a;
+  --bg-group-head-from: rgba(20, 51, 79, 0.9);
+  --bg-group-head-to: rgba(16, 42, 68, 0.95);
+
+  --hover: rgba(var(--accent-rgb), 0.08);
+
+  /* Accent swatch tokens */
+  --swatch-check: #ffffff;
+  --swatch-blue: #0a779f;
+  --swatch-indigo: #4f46e5;
+  --swatch-steel: #46647c;
+  --swatch-graphite: #33393f;
+
+  /* Phantom-token aliases */
+  --error: var(--danger);
+  --bg-hover: var(--hover);
+  --bg-secondary: var(--bg-elevated);
+  --bg-input: var(--bg-elevated);
+  /* terminal / code-output surface — theme-invariant pair, both halves fixed
+     on purpose. The background stays dark in both themes (like the CodeMirror
+     editor, a console reads as a dark surface); the matching foreground stays
+     light for the same reason. Do not let the terminal foreground follow the
+     adaptive body-text token — in the light theme that paints dark ink on the
+     dark console background and the text becomes unreadable. The light value
+     here equals the dark-theme body text, so no new colour enters the palette. */
+  --bg-terminal: #050d16;
+  --fg-terminal: #d9e7f4;
+  --bg-card-hover: var(--bg-elevated);
+  --bg-card-subtle: var(--surface-tint);
+  --bg-surface-elevated: var(--bg-elevated);
+  --bg-surface-active: var(--accent-soft);
+  --border-subtle: var(--border);
+  --border-hover: var(--border-strong);
+  --border-focus: var(--accent);
+  --accent-border: var(--accent-line);
+  --accent-dim: var(--accent-2);
+  --accent-rgb: 41, 194, 240;
+  --font-mono: var(--font-family-mono);
+  --radius-full: 9999px;
+  --radius-xs: 3px;
+
+  /* Type */
+  --font-family-sans:
+    'Manrope', 'TwemojiMozilla', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-family-mono:
+    'JetBrains Mono', 'TwemojiMozilla', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-size-2xs: 0.6875rem;
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.8125rem;
+  --font-size-base: 0.875rem;
+  --font-size-lg: 1rem;
+  --font-size-xl: 1.125rem;
+  --font-size-2xl: 1.375rem;
+  --font-size-3xl: 1.5rem;
+
+  /* Отступы (padding, margin, gap). Шаг 4px: номер × 4px, полушаги — через дефис
+     (--spacing-1-5 = 6px). Литералы в обход шкалы ловит scripts/check-scales.cjs;
+     разрешены 0 и 1px (оптическая подгонка). */
+  --spacing-0-5: 0.125rem; /* 2px */
+  --spacing-1: 0.25rem; /* 4px */
+  --spacing-1-5: 0.375rem; /* 6px */
+  --spacing-2: 0.5rem; /* 8px */
+  --spacing-2-5: 0.625rem; /* 10px */
+  --spacing-3: 0.75rem; /* 12px */
+  --spacing-3-5: 0.875rem; /* 14px */
+  --spacing-4: 1rem; /* 16px */
+  --spacing-5: 1.25rem; /* 20px */
+  --spacing-6: 1.5rem; /* 24px */
+  --spacing-8: 2rem; /* 32px */
+  --spacing-10: 2.5rem; /* 40px */
+
+  /* Радиусы: xs 3 · sm 4 · md 6 · (--radius) 8 · lg 10 · xl 12 · full — пилюля.
+     Круг — литерал 50%. Тема Amber сжимает всю шкалу (острые углы). */
+  --radius: 8px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+
+  /* Shadows */
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.02) inset, 0 12px 24px -16px rgba(0, 0, 0, 0.55);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 6px 20px -8px rgba(0, 0, 0, 0.4);
+  /* Всплывающие меню и окна поверх страницы */
+  --shadow-lg: 0 12px 32px -8px rgba(0, 0, 0, 0.55);
+
+  /* Слои z-index. Внутри компонента допустимы литералы -1…10 (локальный порядок);
+     всё, что выше, — только эти слои (scripts/check-scales.cjs). Значения сохраняют
+     прежний порядок наложения; соседство — через calc(var(--z-…) ± n). */
+  --z-sticky: 20; /* закреплённая полоса внутри области прокрутки */
+  --z-dock: 90; /* нижняя панель телефона */
+  --z-dropdown: 100; /* выпадающие меню, привязанные к кнопке */
+  --z-header: 100; /* мобильная шапка */
+  --z-drawer: 100; /* боковая шторка и её подложка */
+  --z-sidebar: 200; /* боковое меню */
+  --z-overlay: 1000; /* модальные окна, контекстные меню, плавающий прогресс */
+  --z-popover: 1100; /* подсказки и поповеры поверх окон */
+  --z-toast: 9999; /* уведомления */
+  --z-fullscreen: 10000; /* полноэкранный редактор */
+
+  /* Движение. Шкала длительностей одна на всю панель (зеркало — DURATION в
+     src/lib/motion.svelte.ts; сырые длительности в transition ловит scripts/check-motion.cjs):
+       --duration-fast  140 — отклик на наведение и нажатие (цвет, рамка, тень);
+       --duration-exit  160 — уход: исчезает быстрее, чем появляется;
+       --duration-enter 200 — появление меню, подсказки, строки;
+       --duration-move  260 — перемещение и смена размера (индикатор, полоса, шторка);
+       --duration-slow  400 — заполнение шкал прогресса, где важно увидеть изменение;
+       --duration-spin  800 — один оборот спиннера.
+     --transition-* — длительность вместе с easing: пишется как `opacity var(--transition-fast)`,
+     без второго easing (иначе объявление невалидно). --ease-standard — смена состояния на месте,
+     --ease-out — появления и перемещения, --ease-in — уходы, --ease-spring — мелкие «посадки». */
+  --duration-fast: 140ms;
+  --duration-exit: 160ms;
+  --duration-enter: 200ms;
+  --duration-move: 260ms;
+  --duration-slow: 400ms;
+  --duration-spin: 800ms;
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --transition-fast: var(--duration-fast) var(--ease-standard);
+  --transition-normal: 250ms var(--ease-standard);
+  --transition-move: var(--duration-move) var(--ease-out);
+
+  /* Layout */
+  --sidebar-w: 252px;
+  --rail-w: 64px;
+  /* Высота панели без системной полосы жестов; --dock-space — сколько места
+     она реально занимает снизу (0 там, где панели нет) */
+  --dock-h: 58px;
+  --dock-space: 0px;
+  /* Высота мобильной шапки без строки состояния: 12 + 44 (кнопка меню) + 12 + 1 */
+  --mhdr-h: 69px;
+  /* Чернила тёмной поверхности --bg-deep (шапка и нижняя панель тёмные во всех
+     темах, поэтому светлые независимо от схемы) */
+  --on-deep: rgba(255, 255, 255, 0.96);
+  --on-deep-dim: rgba(255, 255, 255, 0.6);
+  --on-deep-line: rgba(255, 255, 255, 0.06);
+  --on-deep-led: rgba(255, 255, 255, 0.1);
+
+  /* Density Tokens — Default (Comfortable) */
+  --card-pad: 20px;
+  --input-h: 38px;
+  --btn-h: 38px;
+  --table-row-h: 44px;
+  --grid-gap: 16px;
+  --font-size-table: 0.8125rem;
+
+  /* CodeMirror tokens */
+  --cm-bg: #050d16;
+  --cm-keyword: #29c2f0;
+  --cm-string: #46d18a;
+  --cm-number: #f0b450;
+  --cm-comment: #869cb3;
+  --cm-property: #d9e7f4;
+  --cm-variable: #d9e7f4;
+  --cm-operator: #29c2f0;
+  --cm-boolean: #f0b450;
+  --cm-null: #f4707f;
+  --cm-bracket: #d9e7f4;
+  --cm-active-line: #0b1a2d;
+  --cm-border: #0e2034;
+
+  /* Code-preview token set: one-way semantic projection for static
+     JSON/YAML config previews (constructors). Every value is a var()
+     reference onto the CodeMirror set above; the chain is one-way only
+     (no reverse references) and no new literal colours are introduced
+     here (DS2-01). */
+  --code-bg: var(--cm-bg);
+  --code-fg: var(--cm-property);
+  --code-key: var(--cm-keyword);
+  --code-string: var(--cm-string);
+  --code-number: var(--cm-number);
+  --code-null: var(--cm-null);
+  --code-comment: var(--cm-comment);
+  --code-punctuation: var(--cm-bracket);
+
+  /* --seq-1..8 — named decorative multi-hue sequence (DS2-02). Applied by
+     index: element N in a list gets step ((N - 1) % 8) + 1, so order stays
+     stable across renders (index-based, not hash-based) and cycles cleanly
+     past 8 items. Steps 1-5 reuse existing semantic tokens (var-chaining,
+     no new hex); steps 6-8 are the only literally new colours this phase
+     introduces, with separate dark/light values below. Step 1 chains
+     through --accent-text (not raw --accent): raw --accent measures
+     3.68:1 on a light-theme card and fails WCAG AA as a foreground colour,
+     while --accent-text is the existing alias already engineered to solve
+     exactly this per-theme contrast problem. */
+  --seq-1: var(--accent-text);
+  --seq-2: var(--success);
+  --seq-3: var(--warning);
+  --seq-4: var(--danger);
+  --seq-5: var(--purple);
+  --seq-6: #5b9df9;
+  --seq-7: #f28fce;
+  --seq-8: #8de6c8;
+}
+
+/* ------------ Light scheme: the Fog palette (data-theme='light') -------------
+   Grey-blue surfaces instead of white. The id stays 'light' so saved settings
+   and tests keep working; the Settings label is «Туман». */
+[data-scheme='light'] {
+  --bg: #e2e7ec;
+  --bg-page: #e2e7ec;
+  --bg-card: #eef1f4;
+  --bg-elevated: #f5f7f9;
+  /* mobile header and terminal stay dark */
+  --bg-deep: #22303d;
+
+  --fg-primary: #1c2834;
+  --fg-secondary: #44525f;
+  --text-secondary: #44525f;
+  /* 4.5:1 on the page background: 12px labels and hints use this token. */
+  --fg-dim: #4f5e6c;
+  --fg-faint: #a6b1bd;
+
+  --border: #cbd3dc;
+  --border-light: rgba(0, 0, 0, 0.05);
+  --border-strong: #b3bec9;
+  --border-control: #75838f;
+
+  --accent: #1b6a8e;
+  --accent-hover: #155a79;
+  /* The dark-theme --accent-2 is a lighter tint; under white button text in the
+     light theme it drops below 3:1, so the gradient ends on the hover shade. */
+  --accent-2: var(--accent-hover);
+  --accent-rgb: 27, 106, 142;
+
+  --hover: rgba(var(--accent-rgb), 0.07);
+
+  --success: #24693f;
+  --warning: #74520a;
+  --danger: #a4303c;
+  --purple: #6d1fb5;
+  --purple-bg: rgba(126, 34, 206, 0.08);
+  --purple-border: rgba(126, 34, 206, 0.25);
+  --accent-text: var(--accent);
+  --scrollbar-thumb: #b3bec9;
+  --scrollbar-thumb-hover: #9aa7b4;
+  --surface-tint-faint: rgba(12, 34, 55, 0.02);
+  --surface-tint: rgba(12, 34, 55, 0.04);
+  --surface-tint-strong: rgba(12, 34, 55, 0.08);
+  --surface-overlay-from: #eef1f4;
+  --surface-overlay-to: #e2e7ec;
+  --btn-primary-text: #ffffff;
+  --on-danger: #ffffff;
+  --bg-group-head-from: rgba(226, 231, 236, 0.95);
+  --bg-group-head-to: rgba(214, 221, 228, 0.95);
+
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 8px 20px -14px rgba(12, 34, 55, 0.18);
+  --shadow-lg: 0 12px 28px -12px rgba(12, 34, 55, 0.28);
+
+  /* CodeMirror tokens */
+  --cm-bg: #f5f7f9;
+  --cm-keyword: #165a79;
+  --cm-string: #24693f;
+  --cm-number: #74520a;
+  --cm-comment: #4f5e6c;
+  /* Используем fg-secondary вместо fg-dim для обеспечения контраста 5.18:1 */
+  --cm-property: #1c2834;
+  --cm-variable: #1c2834;
+  --cm-operator: #165a79;
+  --cm-boolean: #74520a;
+  --cm-null: #a4303c;
+  --cm-bracket: #1c2834;
+  --cm-active-line: #e8ecf0;
+  --cm-border: #cbd3dc;
+
+  /* --seq-1..5 resolve through the already-overridden tokens above; only the
+     3 literal steps need a light-theme override (DS2-02). */
+  --seq-6: #2b56b0;
+  --seq-7: #9e3672;
+  --seq-8: #1b6a56;
+}
+
+/* ------------ Additional palettes -------------
+   data-theme names the palette, data-scheme (light|dark) says which family it
+   belongs to. Dark palettes start from the :root values above, light ones from
+   the [data-scheme='light'] block, and each overrides only what differs.
+   Keep these blocks above the accent variants: a chosen accent must win over
+   the palette's own accent. The list of ids lives in src/lib/theme.ts and
+   public/theme-init.js. */
+
+/* Charcoal: neutral grey without the blue cast; pure black chrome for OLED. */
+[data-theme='charcoal'] {
+  --bg: #121416;
+  --bg-page: #121416;
+  --bg-card: #181b1e;
+  --bg-elevated: #1f2226;
+  --bg-deep: #000000;
+
+  --fg-primary: #e3e6e9;
+  --fg-secondary: #9ba2aa;
+  --text-secondary: #9ba2aa;
+  --fg-dim: #949ba3;
+  --fg-faint: #3d4248;
+
+  --border: #282c31;
+  --border-strong: #363b41;
+  --border-control: #6b737c;
+
+  --surface-overlay-from: #16191c;
+  --surface-overlay-to: #0b0c0e;
+  --scrollbar-thumb: #26292d;
+  --scrollbar-thumb-hover: #3a3f45;
+  --bg-group-head-from: rgba(31, 34, 38, 0.9);
+  --bg-group-head-to: rgba(24, 27, 30, 0.95);
+
+  --bg-terminal: #000000;
+  --fg-terminal: #e3e6e9;
+
+  --cm-bg: #0a0b0c;
+  --cm-comment: #949ba3;
+  --cm-property: #e3e6e9;
+  --cm-variable: #e3e6e9;
+  --cm-bracket: #e3e6e9;
+  --cm-active-line: #15181b;
+  --cm-border: #1c1f22;
+}
+
+/* Dusk: low-glare dark for long evening sessions; every hue is softened. */
+[data-theme='dusk'] {
+  --bg: #1f242c;
+  --bg-page: #1f242c;
+  --bg-card: #272d36;
+  --bg-elevated: #2e3540;
+  --bg-deep: #171b21;
+
+  --fg-primary: #c6d0dc;
+  --fg-secondary: #9ca7b5;
+  --text-secondary: #9ca7b5;
+  --fg-dim: #9aa5b3;
+  --fg-faint: #4a5361;
+
+  --border: #343b46;
+  --border-strong: #444d5a;
+  --border-control: #6a7584;
+
+  --accent: #6db3d6;
+  --accent-hover: #86c2e0;
+  --accent-2: #4f9bc2;
+  --accent-rgb: 109, 179, 214;
+
+  --success: #72c39a;
+  --warning: #d3a961;
+  --danger: #e48c95;
+  --idle: #b8974a;
+  --purple: #b79be0;
+
+  --btn-primary-text: #131a22;
+  --on-danger: #131a22;
+  --surface-overlay-from: #232931;
+  --surface-overlay-to: #1a1e25;
+  --scrollbar-thumb: #343b46;
+  --scrollbar-thumb-hover: #46505d;
+  --bg-group-head-from: rgba(46, 53, 64, 0.9);
+  --bg-group-head-to: rgba(39, 45, 54, 0.95);
+
+  --bg-terminal: #171b21;
+  --fg-terminal: #c6d0dc;
+
+  --cm-bg: #1a1e25;
+  --cm-keyword: #7fbede;
+  --cm-string: #8fc9a6;
+  --cm-number: #d3a961;
+  --cm-comment: #9aa5b3;
+  --cm-property: #c6d0dc;
+  --cm-variable: #c6d0dc;
+  --cm-operator: #7fbede;
+  --cm-boolean: #d3a961;
+  --cm-null: #e48c95;
+  --cm-bracket: #c6d0dc;
+  --cm-active-line: #20252d;
+  --cm-border: #2b313a;
+
+  --seq-6: #7fa6e0;
+  --seq-7: #d39ac0;
+  --seq-8: #8fcfb8;
+}
+
+/* Amber: phosphor terminal look; monospace UI and tight corners. */
+[data-theme='amber'] {
+  --bg: #110d07;
+  --bg-page: #110d07;
+  --bg-card: #18120a;
+  --bg-elevated: #20180d;
+  --bg-deep: #0a0704;
+
+  --fg-primary: #f1c47e;
+  --fg-secondary: #c49a5c;
+  --text-secondary: #c49a5c;
+  --fg-dim: #b88f55;
+  --fg-faint: #4d3a18;
+
+  --border: #33260f;
+  --border-light: rgba(255, 190, 85, 0.06);
+  --border-strong: #4d3a18;
+  --border-control: #8a6a3a;
+
+  --accent: #ffbe55;
+  --accent-hover: #ffcb73;
+  --accent-2: #e6a43c;
+  --accent-rgb: 255, 190, 85;
+
+  --success: #a9d46e;
+  --warning: #ff9447;
+  --danger: #ff6a55;
+  --idle: #d4a03a;
+  --purple: #d9a3e8;
+
+  --btn-primary-text: #110d07;
+  --on-danger: #110d07;
+  --surface-overlay-from: #18120a;
+  --surface-overlay-to: #0d0a05;
+  --scrollbar-thumb: #33260f;
+  --scrollbar-thumb-hover: #4d3a18;
+  --bg-group-head-from: rgba(32, 24, 13, 0.9);
+  --bg-group-head-to: rgba(24, 18, 10, 0.95);
+
+  --bg-terminal: #0a0704;
+  --fg-terminal: #f1c47e;
+
+  --cm-bg: #0a0704;
+  --cm-keyword: #ffcb73;
+  --cm-string: #a9d46e;
+  --cm-number: #ff9447;
+  --cm-comment: #b88f55;
+  --cm-property: #f1c47e;
+  --cm-variable: #f1c47e;
+  --cm-operator: #ffcb73;
+  --cm-boolean: #ff9447;
+  --cm-null: #ff6a55;
+  --cm-bracket: #f1c47e;
+  --cm-active-line: #17110a;
+  --cm-border: #22190b;
+
+  --seq-6: #7fb8d9;
+  --seq-7: #f08fb0;
+  --seq-8: #9fd9a8;
+
+  --font-family-sans:
+    'JetBrains Mono', 'TwemojiMozilla', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --radius: 3px;
+  --radius-xs: 2px;
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 4px;
+}
+
+/* ------------ Density Modes (Theme-agnostic: applies orthogonally to dark and light themes) ------------- */
+[data-density='compact'] {
+  --card-pad: 14px;
+  --input-h: 32px;
+  --btn-h: 32px;
+  --table-row-h: 32px;
+  --grid-gap: 10px;
+  --font-size-table: 0.78125rem;
+}
+
+[data-density='comfortable'] {
+  --card-pad: 20px;
+  --input-h: 38px;
+  --btn-h: 38px;
+  --table-row-h: 44px;
+  --grid-gap: 16px;
+  --font-size-table: 0.8125rem;
+}
+
+/* ------------ Accent color variants (Theme-agnostic: applies orthogonally to dark and light themes) ------------- */
+[data-accent='indigo']:not([data-scheme='light']) {
+  --accent: #818cf8;
+  --accent-hover: #a5b4fc;
+  --accent-2: #4f46e5;
+  --accent-rgb: 129, 140, 248;
+}
+
+[data-scheme='light'][data-accent='indigo'] {
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-rgb: 79, 70, 229;
+}
+
+[data-accent='steel']:not([data-scheme='light']) {
+  --accent: #7d95ad;
+  --accent-hover: #93a8bd;
+  --accent-2: #5c7691;
+  --accent-rgb: 125, 149, 173;
+}
+
+[data-scheme='light'][data-accent='steel'] {
+  --accent: #46647c;
+  --accent-hover: #3a5468;
+  --accent-rgb: 70, 100, 124;
+}
+
+[data-accent='graphite']:not([data-scheme='light']) {
+  --accent: #aab4bf;
+  --accent-hover: #c0c8d1;
+  --accent-2: #8b96a3;
+  --accent-rgb: 170, 180, 191;
+}
+
+[data-scheme='light'][data-accent='graphite'] {
+  --accent: #33393f;
+  --accent-hover: #262b30;
+  --accent-rgb: 51, 57, 63;
+}
+
+/* Движение выключено системой (prefers-reduced-motion) или переключателем «Анимации»
+   в настройках (data-motion="reduced", src/lib/motion.svelte.ts). Псевдоэлементы
+   перечислены явно: `*` их не выбирает, а на них живут индикаторы вкладок и сегментов.
+   Переходы Svelte сюда не попадают (Web Animations API) — их гасят обёртки из motion. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Смена темы перекрашивает всё сразу, без переходов (src/lib/theme.ts). */
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition: none !important;
+}
+
+:root[data-motion='reduced'] *,
+:root[data-motion='reduced'] *::before,
+:root[data-motion='reduced'] *::after {
+  animation-duration: 1ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: var(--radius-md);
+  transition: background var(--transition-fast);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+body {
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-base);
+  line-height: 1.5;
+  color: var(--fg-primary);
+  background: var(--bg-page);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ------------ Typography ------------- */
+h1 {
+  font-size: var(--font-size-2xl);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  margin-bottom: var(--spacing-1);
+  color: var(--fg-primary);
+}
+
+h2 {
+  font-size: var(--font-size-xl);
+  font-weight: 600;
+  margin-bottom: var(--spacing-3);
+  color: var(--fg-primary);
+}
+
+h3 {
+  font-size: var(--font-size-base);
+  font-weight: 700;
+  margin-bottom: var(--spacing-2);
+  color: var(--fg-primary);
+  letter-spacing: 0.01em;
+}
+
+p {
+  margin-bottom: var(--spacing-4);
+  color: var(--fg-secondary);
+}
+
+/* ------------ Card ------------- */
+.card {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.012), transparent 60%), var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  padding: var(--card-pad);
+  box-shadow: var(--shadow);
+}
+
+/* Card title — Netcraze‑style: uppercase muted, small letter‑spacing,
+   no heavy bottom border. Drag‑handle / settings sit on the right via
+   the optional .ct-actions span (just put one inside .card-title). */
+.card .card-title,
+h2.card-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: calc(-1 * var(--card-pad)) calc(-1 * var(--card-pad)) 18px;
+  padding: var(--spacing-4) 22px var(--spacing-3);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--fg-secondary);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  border-bottom: 0;
+}
+
+[data-density='compact'] .card .card-title,
+[data-density='compact'] h2.card-title {
+  padding: var(--spacing-2-5) var(--spacing-3-5) var(--spacing-2);
+  margin-bottom: var(--spacing-3);
+}
+
+.card .card-title .ct-actions {
+  display: inline-flex;
+  gap: var(--spacing-0-5);
+  align-items: center;
+  color: var(--fg-faint);
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  font-size: var(--font-size-xs);
+}
+
+.card .card-title .ct-actions > button,
+.card .card-title .ct-actions > .ct-btn {
+  background: transparent;
+  border: 0;
+  padding: var(--spacing-1);
+  color: inherit;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.card .card-title .ct-actions > button:hover,
+.card .card-title .ct-actions > .ct-btn:hover {
+  color: var(--accent);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.card .card-title .ct-actions svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ------------ Section stack / list card -------------
+   Редизайн «без карточек в карточках»: страница — стопка секций
+   (components/Section.svelte), заголовок секции стоит над поверхностью.
+   .card-rows — карточка-список: без внутренних отступов, строки
+   (.field-row / .list-row) идут на всю ширину и делятся тонкой линией,
+   кнопки формы — в подвале .card-footer. */
+.page-sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-8);
+  min-width: 0;
+}
+
+.page-sections-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: var(--spacing-8) var(--spacing-6);
+  align-items: start;
+}
+
+.card.card-rows {
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Группа в карточке-списке — просто контейнер строк: отступы у самих строк. */
+.card.card-rows .field-group {
+  padding: 0;
+  border-bottom: 0;
+}
+
+.card.card-rows .field-row,
+.card.card-rows .list-row {
+  padding: var(--spacing-3-5) var(--card-pad);
+  border-bottom: 1px solid var(--border);
+}
+
+.card.card-rows .field-row:last-child,
+.card.card-rows .list-row:last-child {
+  border-bottom: 0;
+}
+
+.card.card-rows .card-note {
+  margin: 0;
+  padding: var(--spacing-3) var(--card-pad);
+  font-size: var(--font-size-sm);
+  color: var(--fg-secondary);
+}
+
+/* Смежные блоки карточки-списка делятся той же линией, что и строки. */
+.card.card-rows
+  > :is(.field-group, .card-note, .card-empty, .card-block)
+  + :is(.field-group, .card-note, .card-empty, .card-block) {
+  border-top: 1px solid var(--border);
+}
+
+.card.card-rows .card-block {
+  padding: var(--spacing-4) var(--card-pad);
+}
+
+.card.card-rows .card-empty {
+  padding: 28px var(--card-pad);
+  text-align: center;
+  font-size: var(--font-size-sm);
+  color: var(--fg-secondary);
+}
+
+.card.card-rows .card-footer,
+.card .card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3) var(--card-pad);
+  border-top: 1px solid var(--border);
+  background: var(--surface-tint);
+}
+
+[data-density='compact'] .card.card-rows .field-row,
+[data-density='compact'] .card.card-rows .list-row {
+  padding-top: var(--spacing-2-5);
+  padding-bottom: var(--spacing-2-5);
+}
+
+/* ------------ Button ------------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-2);
+  min-height: var(--btn-h);
+  height: var(--btn-h);
+  padding: 0 var(--spacing-3-5);
+  border-radius: var(--radius-md);
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    opacity var(--transition-fast);
+  border: 1px solid transparent;
+  text-decoration: none;
+  color: var(--fg-primary);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* Кнопка, которая не нажимается, но остаётся в порядке фокуса и держит подсказку title
+   (aria-disabled): выглядит как .btn:disabled, но без pointer-events: none */
+.btn[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-secondary.btn[aria-disabled='true']:hover {
+  border-color: var(--border);
+  color: var(--fg-primary);
+  background: var(--surface-tint);
+}
+
+.btn-primary.btn[aria-disabled='true']:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: var(--btn-primary-text);
+  border-color: var(--accent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.btn-secondary {
+  background: var(--surface-tint);
+  border-color: var(--border);
+  color: var(--fg-primary);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  color: var(--accent);
+  background: var(--hover);
+}
+
+.btn-danger {
+  background: var(--danger);
+  color: var(--on-danger);
+  border-color: transparent;
+}
+
+.btn-danger:hover:not(:disabled) {
+  opacity: 0.92;
+  color: var(--on-danger);
+}
+
+/* Удаление в строке или карточке: опасное действие видно, но не спорит с основной кнопкой.
+   Сплошная .btn-danger остаётся для подтверждения в диалоге */
+.btn-danger-soft {
+  /* 9 %, а не --danger-soft (14 %): текст --danger держит 4.5:1 во всех тёмных темах */
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 32%, transparent);
+}
+
+.btn-danger-soft:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.btn-sm {
+  padding: 0 var(--spacing-3);
+  font-size: var(--font-size-xs);
+}
+
+/* Размеры: md (по умолчанию, --btn-h) · sm — мельче текст и поля, высота та же ·
+   xs — компактная кнопка в строке таблицы или плашке (28px) */
+.btn-xs {
+  --btn-h: 28px;
+  gap: var(--spacing-1-5);
+  padding: 0 var(--spacing-2-5);
+  font-size: var(--font-size-xs);
+}
+
+/* Кнопка-иконка без подписи: квадрат по высоте кнопки; aria-label обязателен */
+.btn-icon-only {
+  width: var(--btn-h);
+  padding: 0;
+}
+
+.btn-warning {
+  background: var(--warning);
+  color: var(--btn-primary-text);
+  border-color: transparent;
+}
+
+.btn-warning:hover:not(:disabled) {
+  opacity: 0.92;
+  color: var(--btn-primary-text);
+}
+
+/* Третьестепенное действие: без рамки и подложки, видно при наведении */
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg-secondary);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg-primary);
+}
+
+/* Спиннер загрузки внутри кнопки — цвета текста кнопки */
+.btn > .spinner {
+  --spinner-size: 13px;
+}
+
+/* Шеврон раскрытия: один значок поворачивается, а не подменяется — видно, что открылось.
+   Ставится на значок внутри кнопки с aria-expanded */
+.chevron-turn {
+  flex-shrink: 0;
+  transition: transform var(--transition-move);
+}
+
+[aria-expanded='true'] .chevron-turn {
+  transform: rotate(90deg);
+}
+
+/* ------------ Spinner ------------- */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Спиннер цвета окружающего текста: в кнопке, бейдже, строке статуса */
+.spinner-current,
+.btn > .spinner {
+  --spinner-track: color-mix(in srgb, currentColor 30%, transparent);
+  --spinner-color: currentColor;
+}
+
+.spinner {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+  width: var(--spinner-size, 16px);
+  height: var(--spinner-size, 16px);
+  border: var(--spinner-w, 2px) solid var(--spinner-track, var(--border));
+  border-top-color: var(--spinner-color, var(--accent));
+  border-radius: 50%;
+  animation: spin var(--duration-spin) linear infinite;
+}
+
+/* ------------ Input ------------- */
+.input {
+  width: 100%;
+  min-height: var(--input-h);
+  height: var(--input-h);
+  padding: 0 var(--spacing-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-sm);
+  color: var(--fg-primary);
+  background: var(--bg-elevated);
+  box-sizing: border-box;
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+  font-family: inherit;
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.input::placeholder {
+  color: var(--fg-dim);
+}
+
+/* Многострочное поле: высота по строкам (rows), а не фиксированная */
+textarea.input {
+  height: auto;
+  min-height: calc(var(--input-h) * 2);
+  padding: var(--spacing-2) var(--spacing-2-5);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+/* Значения конфигурации (адреса, теги, ключи) — моноширинным */
+.input-mono {
+  font-family: var(--font-family-mono);
+}
+
+/* Плотные формы конструкторов: поле ниже и уже по полям */
+.input-sm {
+  --input-h: 30px;
+  padding: 0 var(--spacing-2-5);
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .input-sm {
+    --input-h: 44px;
+  }
+}
+
+/* Флажок с подписью (Checkbox.svelte): нативный input, цвет акцента */
+.checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  font-size: var(--font-size-sm);
+  color: var(--fg-primary);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.checkbox input[type='checkbox'] {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.checkbox:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Hide spin buttons globally for input[type="number"] */
+input::-webkit-outer-spin-button,
+input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  appearance: none;
+  margin: 0;
+}
+
+input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.form-group {
+  margin-bottom: var(--spacing-4);
+}
+
+.input-error {
+  border-color: var(--danger) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent) !important;
+}
+
+.input-warning {
+  border-color: var(--warning) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent) !important;
+}
+
+.error-text {
+  display: block;
+  margin-top: var(--spacing-1-5);
+  font-size: var(--font-size-xs);
+  color: var(--danger);
+}
+
+.form-hint {
+  display: block;
+  margin-top: var(--spacing-1-5);
+  font-size: var(--font-size-xs);
+  color: var(--fg-secondary);
+}
+
+.warning-text {
+  display: block;
+  margin-top: var(--spacing-1-5);
+  font-size: var(--font-size-xs);
+  color: var(--warning);
+}
+
+.form-label {
+  display: block;
+  margin-bottom: 0.4rem;
+  font-weight: 600;
+  font-size: var(--font-size-xs);
+  letter-spacing: 0;
+  color: var(--fg-secondary);
+}
+
+/* ------------ Alert ------------- */
+.alert {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-2-5);
+  padding: var(--spacing-3) var(--spacing-4);
+  border-radius: var(--radius-md);
+  margin-bottom: var(--spacing-4);
+  border: 1px solid;
+  border-left: 3px solid;
+  font-size: var(--font-size-sm);
+}
+
+/* Иконка рядом с переносимым текстом в строке flex-start: высота — одна
+   строка текста, глиф центрируется по первой строке без подгоночных отступов
+   (svg — через viewBox, flex-обёртка — через align-items). */
+.icon-first-line {
+  align-items: center;
+  flex-shrink: 0;
+  height: 1lh;
+}
+
+.alert-success {
+  background: color-mix(in srgb, var(--success) 8%, transparent);
+  border-color: color-mix(in srgb, var(--success) 35%, transparent);
+  color: var(--success);
+}
+
+.alert-error {
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  color: var(--danger);
+}
+
+.alert-warning {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--warning) 12%, transparent),
+    color-mix(in srgb, var(--warning) 4%, transparent)
+  );
+  border-color: color-mix(in srgb, var(--warning) 40%, transparent);
+  color: var(--warning);
+}
+
+.alert strong {
+  color: var(--warning);
+}
+
+.alert-success strong {
+  color: var(--success);
+}
+
+.alert-error strong {
+  color: var(--danger);
+}
+
+.alert-dismissible {
+  position: relative;
+  padding-right: var(--spacing-10);
+  /* отступ для кнопки закрытия */
+}
+
+.alert-close-btn {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  background: transparent;
+  border: 0;
+  color: currentColor;
+  opacity: 0.65;
+  cursor: pointer;
+  padding: var(--spacing-1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-lg);
+  line-height: 1;
+  transition:
+    opacity var(--transition-fast),
+    background-color var(--transition-fast);
+}
+
+.alert-close-btn:hover {
+  opacity: 1;
+  background-color: var(--surface-tint);
+}
+
+/* ------------ Layout ------------- */
+.dashboard-layout {
+  display: flex;
+  min-height: 100vh;
+  background: var(--bg-page);
+}
+
+.container {
+  max-width: min(100%, 2400px);
+  margin: 0 auto;
+  padding: clamp(var(--spacing-4), 1.8vw, 36px) clamp(var(--spacing-4), 2.2vw, var(--spacing-10))
+    60px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.center-container {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: var(--spacing-6);
+  background: var(--bg-page);
+}
+
+/* ------------ Sidebar ------------- */
+.sidebar {
+  /* Вырез iPhone в альбомной ориентации (viewport-fit=cover): меню шире на
+     его размер, а пункты стоят правее него */
+  width: calc(var(--sidebar-w) + env(safe-area-inset-left));
+  height: 100vh;
+  height: 100dvh;
+  position: fixed;
+  left: 0;
+  top: 0;
+  background: var(--bg-card);
+  /* Цвет границы из темы: жёсткий #03101e давал чёрную черту на светлой теме */
+  border-right: 1px solid var(--border);
+  /* Строка состояния, вырез и полоска «домой» не перекрывают пункты меню */
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+  /* CR-01: `overflow-x: visible` next to `overflow-y: auto` is a no-op —
+     per the CSS Overflow spec, when one axis is `auto`/`scroll` and the
+     other is explicitly `visible`, the `visible` one is recomputed to
+     `auto`. Removed rather than left as a misleading dead declaration;
+     see the rail-tooltip comment below for the real fix. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: var(--z-sidebar);
+  transition: transform var(--transition-move);
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar::-webkit-scrollbar {
+  width: 8px;
+}
+
+.sidebar::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: var(--radius);
+}
+
+/* Brand block at top of sidebar — Netcraze‑style: bold accented name +
+   muted supporting subtitle ("HOPPER 4G+" treatment). */
+.sidebar-logo {
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 6%, transparent),
+    transparent 90%
+  );
+}
+
+/* Плитка знака: цвета берутся из акцента, знак — цветом текста на акцентной
+   кнопке, поэтому контраст держится при любой теме и любом акценте (раньше
+   тёмный знак терялся на графитовой плитке, а свечение оставалось голубым). */
+.sidebar-logo .brand-mark {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(
+    135deg,
+    var(--accent) 0%,
+    var(--accent-2) 60%,
+    color-mix(in srgb, var(--accent-2) 70%, black) 100%
+  );
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent),
+    0 8px 18px -8px color-mix(in srgb, var(--accent) 60%, transparent);
+  color: var(--btn-primary-text);
+  flex: 0 0 38px;
+}
+
+.sidebar-logo .brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+  gap: var(--spacing-1);
+}
+
+.sidebar-logo .brand-text .b1 {
+  font-size: var(--font-size-xl);
+  font-weight: 700;
+  letter-spacing: -0.005em;
+  color: var(--fg-primary);
+}
+
+.sidebar-logo .brand-text .b1 > span.x {
+  color: var(--accent);
+  font-weight: 800;
+  text-shadow: 0 0 14px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+/* The subtitle — muted gray, uppercase tracking, mimics how Netcraze pairs
+   the brand wordmark with a lighter model identifier (“HOPPER 4G+”). */
+.sidebar-logo .brand-text .b2 {
+  font-size: var(--font-size-2xs);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+  font-weight: 600;
+}
+
+/* Section group — Netcraze‑style: chunky icon + uppercase accent text */
+.nav-group {
+  border: 0;
+  margin: var(--spacing-1-5) 0 0;
+}
+
+.nav-group summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--spacing-3-5) var(--spacing-5) var(--spacing-2);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  /* Без капса и разрядки: «Прокси и подписки» / «Proxies & Subscriptions»
+     помещаются в ширину меню целиком, а не обрезаются многоточием. */
+  letter-spacing: 0.01em;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.nav-group summary::-webkit-details-marker {
+  display: none;
+}
+
+.nav-group summary:hover {
+  color: var(--fg-primary);
+}
+
+.nav-group summary > .group-ttl {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2-5);
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-group summary > .group-ttl svg {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+  flex: 0 0 16px;
+}
+
+.nav-group-arrow {
+  flex: 0 0 auto;
+  display: inline-flex;
+  margin-left: var(--spacing-2);
+  transition: transform var(--transition-move);
+  color: var(--fg-dim);
+}
+
+.nav-group summary:hover .nav-group-arrow {
+  color: var(--fg-secondary);
+}
+
+.nav-group[open] .nav-group-arrow {
+  transform: rotate(90deg);
+}
+
+/* Nav item — Netcraze style: right‑side cyan tab on active, very subtle bg */
+.nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: var(--spacing-2) var(--spacing-5) var(--spacing-2) 28px;
+  color: var(--fg-secondary);
+  text-decoration: none;
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  font-family: inherit;
+  font-size: var(--font-size-base);
+  font-weight: 500;
+  text-align: left;
+  gap: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-item:hover {
+  /* От цвета текста темы: белая подложка не видна на светлой теме */
+  background: color-mix(in srgb, var(--fg-primary) 5%, transparent);
+  color: var(--fg-primary);
+}
+
+.nav-item[aria-current='page'] {
+  color: var(--fg-primary);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.nav-item[aria-current='page']::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--accent);
+  box-shadow:
+    -2px 0 12px var(--accent),
+    -6px 0 18px color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: var(--radius-xs) 0 0 var(--radius-xs);
+}
+
+.nav-item svg {
+  flex: 0 0 15px;
+  color: currentColor;
+  opacity: 0.6;
+}
+
+.nav-item:hover svg {
+  opacity: 0.85;
+}
+
+.nav-item[aria-current='page'] svg {
+  color: var(--accent);
+  opacity: 1;
+}
+
+.nav-item .lbl,
+.nav-group summary > .group-ttl .lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Icon-rail collapse (desktop-only, D-12) — mobile off-canvas drawer
+   (max-width: 768px) must never be affected, so every rail rule is
+   scoped inside this media query to keep the two collapse mechanisms
+   from colliding (adjacency). */
+@media (min-width: 769px) {
+  .sidebar {
+    transition:
+      width var(--transition-move),
+      padding var(--transition-move),
+      gap var(--transition-move);
+  }
+
+  .sidebar.rail {
+    width: calc(var(--rail-w) + env(safe-area-inset-left));
+  }
+
+  .sidebar.rail .sidebar-logo {
+    justify-content: center;
+    padding: 18px 0;
+  }
+
+  .sidebar.rail .sidebar-logo .brand-text {
+    display: none;
+  }
+
+  .sidebar.rail .nav-group summary > .group-ttl {
+    gap: 0;
+  }
+
+  .sidebar.rail .nav-group-arrow {
+    display: none;
+  }
+
+  .sidebar.rail .nav-item {
+    justify-content: center;
+    padding: var(--spacing-2) 0;
+    gap: 0;
+  }
+
+  .sidebar.rail .lbl {
+    display: none;
+  }
+
+  /* CR-03: in rail mode the group header carries no label (just an icon +
+     hidden arrow), so it reads as one more page-link icon — indistinguishable
+     from the real nav-item icons below it, even though clicking it actually
+     toggles the native <details> open state. Worse, a group collapsed while
+     the sidebar was expanded stays collapsed in rail mode too, so its pages
+     silently vanish from the icon rail with no visual trace they ever
+     existed. Hiding the (now purely decorative, unlabeled) summary and
+     forcing every item to render regardless of the group's stored open
+     state fixes both: rail always shows the full page set, and grouping is
+     conveyed by spacing instead of an ambiguous toggle control. */
+  .sidebar.rail .nav-group summary {
+    display: none;
+  }
+
+  .sidebar.rail .nav-group > .nav-item {
+    display: flex !important;
+  }
+
+  /* Chromium wraps non-summary <details> content in an internal
+     ::details-content box and hides THAT (content-visibility: hidden +
+     block-size: 0) when the details is closed — not the children
+     directly. Overriding display/content-visibility on the .nav-item
+     children (above) does nothing while their ancestor box is collapsed;
+     the ancestor itself has to be forced open. */
+  .sidebar.rail .nav-group::details-content {
+    content-visibility: visible !important;
+    block-size: auto !important;
+    overflow: visible !important;
+  }
+
+  .sidebar.rail .nav-group {
+    margin-top: 0;
+  }
+
+  .sidebar.rail .nav-group + .nav-group {
+    margin-top: var(--spacing-2-5);
+    padding-top: var(--spacing-2-5);
+    border-top: 1px solid var(--border);
+  }
+
+  /* CR-01: the floating rail-item tooltip used to live here as a CSS-only
+     .nav-item::after with position: absolute. It never actually painted —
+     .sidebar's overflow-y: auto forces overflow-x to compute to auto too
+     (CSS Overflow spec), which clips any overflowing absolutely-positioned
+     descendant regardless of an explicit `overflow-x: visible` override
+     (that combination is the trigger for the quirk, not an escape from it).
+     The tooltip is now a JS-managed element portaled to <body> in
+     Sidebar.svelte (see `.rail-tooltip` in its <style> block), which lives
+     outside .sidebar's clipping box entirely. */
+
+  .main-content.rail {
+    margin-left: calc(var(--rail-w) + env(safe-area-inset-left));
+  }
+
+  /* .nav-item already sets position: relative (base rule above), so the
+     absolutely-positioned badge below anchors to it. Without this override,
+     .nav-badge-warn's margin-left: auto consumes all free space before
+     justify-content: center can act, pushing the icon to the rail's left
+     edge (WR-05). */
+  .sidebar.rail .nav-badge-warn,
+  .sidebar.rail .nav-badge-update {
+    margin-left: 0;
+    position: absolute;
+    top: 4px;
+    right: 8px;
+  }
+}
+
+/* Main content */
+.main-content {
+  flex: 1;
+  margin-left: calc(var(--sidebar-w) + env(safe-area-inset-left));
+  padding-right: env(safe-area-inset-right);
+  min-width: 0;
+  background: var(--bg-page);
+}
+
+/* ------------ Mobile header ------------- */
+.mobile-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  font-weight: 600;
+  font-size: var(--font-size-lg);
+}
+
+.mobile-brand .brand-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+  color: var(--btn-primary-text);
+}
+
+.mobile-header {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--spacing-3) var(--spacing-4);
+  padding-top: calc(var(--spacing-3) + env(safe-area-inset-top));
+  background: var(--bg-deep);
+  border-bottom: 1px solid #03101e;
+  position: sticky;
+  top: 0;
+  z-index: var(--z-header);
+  color: #fff;
+}
+
+:is(button, a, input, select, textarea, [tabindex]:not([tabindex='-1'])):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+:is(button, a, input, select, textarea, [tabindex]:not([tabindex='-1'])):focus:not(:focus-visible) {
+  outline: none;
+}
+
+.burger-btn {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: var(--spacing-1-5);
+  min-width: 44px;
+  min-height: 44px;
+  color: currentColor;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  transition: background var(--transition-fast);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.burger-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.burger-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.sidebar-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(3, 16, 30, 0.65);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  z-index: calc(var(--z-sidebar) - 1);
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity var(--transition-normal);
+}
+
+.sidebar-overlay:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* Scroll-lock contract for the off-canvas drawer (consumed by plan 68-02's JS) */
+body.drawer-locked {
+  position: fixed;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* ------------ Confirm modal ------------- */
+.confirm-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--spacing-4);
+  animation: overlayFadeIn var(--duration-fast) var(--ease-out);
+}
+
+.confirm-modal {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--spacing-6);
+  max-width: 420px;
+  width: 100%;
+  box-shadow: 0 30px 60px -16px rgba(0, 0, 0, 0.6);
+  animation: dialogRise var(--duration-move) var(--ease-out);
+}
+
+@keyframes overlayFadeIn {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes dialogRise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+}
+
+.confirm-modal h3 {
+  margin-bottom: var(--spacing-3);
+  color: var(--danger);
+}
+
+.confirm-modal p {
+  margin-bottom: var(--spacing-5);
+  color: var(--fg-secondary);
+}
+
+.confirm-modal-actions {
+  display: flex;
+  gap: var(--spacing-3);
+  justify-content: flex-end;
+}
+
+/* ------------ Status dot (LED) ------------- */
+.status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: var(--spacing-2);
+  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.25);
+  position: relative;
+}
+
+.status-dot::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  box-shadow: 0 0 10px 1px currentColor;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.status-dot.success {
+  background: var(--success);
+  color: var(--success);
+  animation: ledPulse 2.4s infinite;
+}
+
+.status-dot.error {
+  background: var(--danger);
+  color: var(--danger);
+}
+
+.status-dot.warning {
+  background: var(--warning);
+  color: var(--warning);
+}
+
+.status-dot.neutral {
+  background: var(--fg-dim);
+  color: var(--fg-dim);
+}
+
+@keyframes ledPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* ------------ Status badges row (Dashboard) ------------- */
+.status-badges-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 0;
+  margin: -18px calc(-1 * var(--card-pad)) calc(-1 * var(--card-pad));
+  border-top: 1px solid var(--border);
+}
+
+[data-density='compact'] .status-badges-row {
+  margin-top: calc(-1 * var(--spacing-3));
+}
+
+.status-badge-item {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2-5);
+  padding: var(--spacing-3-5) var(--spacing-5);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--font-size-sm);
+}
+
+.status-badge-item:last-child {
+  border-right: 0;
+}
+
+.status-badge-label {
+  font-weight: 700;
+  color: var(--fg-primary);
+}
+
+.status-badge-value {
+  color: var(--fg-secondary);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  margin-left: auto;
+}
+
+.status-success {
+  color: var(--success);
+}
+
+.status-error {
+  color: var(--danger);
+}
+
+.status-warning {
+  color: var(--warning);
+}
+
+.version-badge {
+  font-size: var(--font-size-xs);
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: var(--spacing-0-5) var(--spacing-1-5);
+  font-family: var(--font-family-mono);
+  color: var(--fg-secondary);
+  letter-spacing: 0.02em;
+}
+
+.status-error-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  color: var(--danger);
+  padding: var(--spacing-2) 0;
+}
+
+/* ------------ Stats grid (system resources) ------------- */
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0;
+  margin: -18px calc(-1 * var(--card-pad)) calc(-1 * var(--card-pad));
+  border-top: 1px solid var(--border);
+}
+
+[data-density='compact'] .stats-grid {
+  margin-top: calc(-1 * var(--spacing-3));
+}
+
+.stat-box {
+  background: transparent;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  padding: var(--spacing-5) 22px 22px;
+  position: relative;
+}
+
+.stat-box:last-child {
+  border-right: 0;
+}
+
+.stat-label {
+  font-size: var(--font-size-xs);
+  color: var(--fg-secondary);
+  letter-spacing: 0.01em;
+  font-weight: 600;
+  margin-bottom: var(--spacing-3);
+}
+
+.stat-value {
+  font-size: var(--font-size-2xl);
+  font-weight: 600;
+  font-family: var(--font-family-mono);
+  color: var(--fg-primary);
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+
+.res-sub {
+  color: var(--fg-dim);
+  font-size: var(--font-size-xs);
+  margin-top: var(--spacing-2);
+  font-family: var(--font-family-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-bar {
+  margin-top: var(--spacing-3-5);
+  height: 4px;
+  background: var(--border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.stat-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), #5fdaff);
+  border-radius: 2px;
+  transition: width var(--duration-slow) var(--ease-out);
+  box-shadow: 0 0 8px var(--accent-line);
+}
+
+/* Полоса расхода лимита (вкладка «Лимиты», блок «Лимит» группы): сплошной токен состояния,
+   без градиента, тени и верхнего отступа. Заливка ограничена 100 % ширины. */
+.stat-bar--meter {
+  margin-top: 0;
+  height: 8px;
+  border-radius: var(--radius-full);
+}
+
+.stat-bar--meter .stat-bar-fill {
+  max-width: 100%;
+  border-radius: var(--radius-full);
+  box-shadow: none;
+}
+
+.stat-bar--meter .stat-bar-fill--ok {
+  background: var(--accent);
+}
+
+.stat-bar--meter .stat-bar-fill--warn {
+  background: var(--warning);
+}
+
+.stat-bar--meter .stat-bar-fill--danger {
+  background: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stat-bar--meter .stat-bar-fill {
+    transition: none;
+  }
+}
+
+:root[data-motion='reduced'] .stat-bar--meter .stat-bar-fill {
+  transition: none;
+}
+
+/* Quick actions row */
+.quick-actions {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+/* ------------ Utilities ------------- */
+.text-center {
+  text-align: center;
+}
+
+.text-secondary {
+  color: var(--fg-secondary);
+}
+
+.mb-1 {
+  margin-bottom: var(--spacing-2);
+}
+
+.mb-2 {
+  margin-bottom: var(--spacing-4);
+}
+
+.mb-3 {
+  margin-bottom: var(--spacing-6);
+}
+
+.mt-2 {
+  margin-top: var(--spacing-4);
+}
+
+/* ============================================================
+   Shared page patterns — added so every tab inherits the look
+   without bespoke scoped CSS.
+   ============================================================ */
+
+/* ----- Page header (PageHeader.svelte) ----- */
+.page-header {
+  margin-bottom: var(--spacing-6);
+}
+
+.page-header-content {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: var(--spacing-4);
+  flex-wrap: wrap;
+}
+
+.page-header-subtitle {
+  margin: var(--spacing-1-5) 0 0;
+}
+
+.page-header-actions {
+  display: flex;
+  gap: var(--spacing-2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+/* ----- Toolbar (Proxies, Rules, Connections, Logs, Editor) ----- */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2-5);
+  padding: var(--spacing-3) var(--spacing-3-5);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  flex-wrap: wrap;
+}
+
+.toolbar-left,
+.toolbar-right {
+  display: flex;
+  gap: var(--spacing-2);
+  align-items: center;
+}
+
+.toolbar-right,
+.toolbar-actions {
+  margin-left: auto;
+}
+
+.toolbar h2 {
+  margin: 0;
+  font-size: var(--font-size-base);
+}
+
+/* ----- Filters strip ----- */
+.filters {
+  display: flex;
+  gap: var(--spacing-2);
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.filter-input,
+.source-select,
+select.input {
+  min-height: var(--input-h);
+  height: var(--input-h);
+  padding: 0 11px;
+  box-sizing: border-box;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  color: var(--fg-primary);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  min-width: 140px;
+  outline: none;
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.filter-input:focus,
+.source-select:focus,
+select.input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.filter-input::placeholder {
+  color: var(--fg-dim);
+}
+
+/* ----- Inline stat chips (Rules, Connections) ----- */
+.stats {
+  display: flex;
+  gap: var(--spacing-2);
+  flex-wrap: wrap;
+}
+
+.stats .stat,
+.stat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  padding: 5px var(--spacing-2-5);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-xs);
+  color: var(--fg-secondary);
+  font-family: var(--font-family-mono);
+  letter-spacing: 0.02em;
+}
+
+.stats .stat b,
+.stat-chip b {
+  color: var(--accent);
+  font-weight: 600;
+  margin-right: var(--spacing-1);
+}
+
+/* ----- Tables (Rules, Connections, SmartProxy) ----- */
+.table-container {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.table-container table,
+table.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-table);
+}
+
+.table-container thead th,
+table.data-table thead th {
+  background: var(--surface-tint);
+  text-align: left;
+  padding: 11px var(--spacing-3-5);
+  font-size: var(--font-size-xs);
+  letter-spacing: 0;
+  font-weight: 700;
+  color: var(--fg-secondary);
+  border-bottom: 1px solid var(--border);
+}
+
+.table-container tbody td,
+table.data-table tbody td {
+  padding: calc(max(var(--spacing-1), (var(--table-row-h) - var(--spacing-5)) / 2))
+    var(--spacing-3-5);
+  min-height: var(--table-row-h);
+  border-bottom: 1px solid var(--border-light);
+  color: var(--fg-primary);
+  vertical-align: middle;
+}
+
+.table-container tbody tr:last-child td,
+table.data-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.table-container tbody tr:hover,
+table.data-table tbody tr:hover {
+  background: var(--hover);
+}
+
+.empty-cell {
+  text-align: center;
+  padding: 30px !important;
+  color: var(--fg-dim);
+  font-style: italic;
+}
+
+td.mono,
+.mono {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
+}
+
+/* ----- Badge: одна система бейджей (компонент Badge.svelte) -----
+   Тон задаёт одна переменная --badge-color, форма — модификатор:
+     .badge                 soft — метка, фильтр, счётчик (по умолчанию);
+     .badge.badge--tag      tag — тип или версия: моноширинный, прописными;
+     .badge.badge--status   status — состояние сервиса или процесса, с точкой .badge-dot.
+   Тоны: .badge-neutral (по умолчанию), -emphasis, -info, -success, -warning, -danger.
+   Доля подложки и рамки (--badge-bg-mix / --badge-line-mix) своя у каждой формы.
+   Свои классы *-badge / *-chip / *-pill в компонентах не заводим (scripts/check-badges.cjs). */
+.badge {
+  --badge-color: var(--fg-secondary);
+  --badge-bg-mix: 8%;
+  --badge-line-mix: 20%;
+  --badge-surface: var(--surface-tint);
+  --badge-padding: 3px var(--spacing-2);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  padding: var(--badge-padding);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  vertical-align: middle;
+  border: 1px solid var(--border);
+  background: var(--badge-surface);
+  color: var(--badge-color);
+  transition:
+    color var(--transition-fast),
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    opacity var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.badge-neutral {
+  --badge-color: var(--fg-secondary);
+}
+
+.badge-success {
+  --badge-color: var(--success);
+}
+
+.badge-warning {
+  --badge-color: var(--warning);
+}
+
+.badge-danger {
+  --badge-color: var(--danger);
+}
+
+.badge-info {
+  --badge-color: var(--accent-text);
+}
+
+.badge-success,
+.badge-warning,
+.badge-danger,
+.badge-info {
+  background: color-mix(in srgb, var(--badge-color) var(--badge-bg-mix), transparent);
+  border-color: color-mix(in srgb, var(--badge-color) var(--badge-line-mix), transparent);
+}
+
+.badge-emphasis {
+  --badge-color: var(--fg-primary);
+  --badge-surface: var(--bg-elevated);
+}
+
+/* Кликабельный бейдж */
+a.badge {
+  text-decoration: none;
+  cursor: pointer;
+}
+
+a.badge:hover {
+  background: var(--surface-tint-strong);
+  color: var(--fg-primary);
+  border-color: var(--accent);
+}
+
+/* С точкой (LED) */
+.badge--dot::before,
+.badge-dot {
+  content: '';
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.badge--dot::before {
+  box-shadow: 0 0 6px currentColor;
+}
+
+.badge-dot--pulse {
+  animation: badge-pulse 1.2s infinite;
+}
+
+@keyframes badge-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .badge-dot--pulse {
+    animation: none;
+  }
+}
+
+/* С иконкой */
+.badge--icon svg {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  color: currentColor;
+}
+
+/* tag — тип, версия, канал: моноширинный, прописными. Высота строки и перенос — как у
+   окружающего текста (бейдж стоит в строке таблицы или заголовка). */
+.badge--tag {
+  --badge-line-mix: 40%;
+  gap: var(--spacing-1);
+  padding: var(--spacing-0-5) var(--spacing-2);
+  border-radius: var(--radius-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-family: var(--font-family-mono);
+  line-height: inherit;
+  white-space: inherit;
+  vertical-align: baseline;
+}
+
+.badge--tag.badge-info {
+  --badge-bg-mix: 14%;
+  --badge-line-mix: 42%;
+}
+
+/* status — состояние сервиса, ядра, файла (StatusBadge.svelte) */
+.badge--status {
+  --badge-bg-mix: 10%;
+  --badge-line-mix: 45%;
+  --badge-surface: var(--bg-elevated);
+  padding: var(--spacing-1) var(--spacing-2-5);
+  border-radius: var(--radius-sm);
+  line-height: inherit;
+  white-space: inherit;
+  vertical-align: baseline;
+}
+
+.badge--status .badge-dot {
+  width: 7px;
+  height: 7px;
+}
+
+.badge--status.badge-success {
+  --badge-bg-mix: 6%;
+}
+
+/* Подложка 10% красного поднимает фон, и чистый --danger в тёмной теме проседает до 4.1:1 */
+.badge--status.badge-danger {
+  color: color-mix(in srgb, var(--danger) 80%, var(--fg-primary));
+}
+
+.badge--status.badge-info {
+  --badge-color: var(--accent);
+}
+
+/* Светлая тема: при 10% подложки контраст акцентного текста 4.4:1 — ниже порога AA */
+[data-scheme='light'] .badge--status.badge-info {
+  --badge-bg-mix: 5%;
+}
+
+/* emphasis в статусе — «нет данных / не запущено»: яркий текст на нейтральной подложке */
+.badge--status.badge-emphasis {
+  --badge-surface: color-mix(in srgb, var(--fg-secondary) 10%, transparent);
+  border-color: color-mix(in srgb, var(--fg-secondary) 45%, transparent);
+}
+
+/* version chip */
+.version-tag {
+  font-size: var(--font-size-xs);
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: var(--spacing-0-5) var(--spacing-1-5);
+  font-family: var(--font-family-mono);
+  color: var(--fg-secondary);
+  letter-spacing: 0.02em;
+  margin-left: var(--spacing-1-5);
+}
+
+/* ----- Status indicator (Logs connected dot) ----- */
+.status-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  padding: var(--spacing-1) var(--spacing-2-5);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  border: 1px solid var(--border);
+  color: var(--fg-secondary);
+}
+
+.status-indicator::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.3);
+}
+
+.status-indicator.connected {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 45%, transparent);
+  background: color-mix(in srgb, var(--success) 6%, transparent);
+}
+
+.status-indicator.connected::before {
+  background: var(--success);
+  box-shadow: 0 0 8px var(--success);
+  animation: ledPulse 2.4s infinite;
+}
+
+/* ----- Tabs ----- */
+.tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: var(--spacing-4);
+}
+
+.tab {
+  background: transparent;
+  border: 0;
+  padding: 11px var(--spacing-4);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  transition:
+    color var(--transition-fast),
+    border-color var(--transition-fast);
+  margin-bottom: -1px;
+}
+
+.tab:hover {
+  color: var(--fg-primary);
+}
+
+.tab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  box-shadow: 0 4px 12px -8px var(--accent) inset;
+}
+
+/* ----- Toggle (switch) ----- */
+.toggle-switch {
+  position: relative;
+  display: inline-block;
+  width: 34px;
+  height: 18px;
+  touch-action: manipulation;
+}
+
+/* Сенсорная зона 44x44px для переключателей */
+.toggle-switch::after {
+  content: '';
+  position: absolute;
+  inset: -13px -5px;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.toggle-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.toggle-slider {
+  position: absolute;
+  cursor: pointer;
+  inset: 0;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  transition: var(--transition-fast);
+  z-index: 1;
+}
+
+.toggle-slider::before {
+  position: absolute;
+  content: '';
+  width: 12px;
+  height: 12px;
+  left: 2px;
+  top: 2px;
+  background: var(--fg-dim);
+  border-radius: 50%;
+  /* Бегунок «доезжает» с лёгким перелётом — понятно, что переключатель сработал */
+  transition:
+    transform var(--duration-enter) var(--ease-spring),
+    background-color var(--transition-fast);
+}
+
+.toggle-switch input:checked + .toggle-slider {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.toggle-switch input:checked + .toggle-slider::before {
+  background: var(--accent);
+  transform: translateX(16px);
+  box-shadow: 0 0 6px var(--accent);
+}
+
+.toggle-switch:has(input:focus-visible) .toggle-slider {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.toggle-switch:has(input:disabled) {
+  opacity: 0.55;
+}
+
+.toggle-switch:has(input:disabled) .toggle-slider {
+  cursor: not-allowed;
+}
+
+/* Идёт сохранение: переключатель занят и мерцает */
+.toggle-switch.is-loading {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.toggle-switch.is-loading .toggle-slider {
+  animation: toggle-pulse 1.2s infinite ease-in-out;
+}
+
+@keyframes toggle-pulse {
+  0%,
+  100% {
+    background: var(--bg-elevated);
+  }
+  50% {
+    background: var(--accent-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle-switch.is-loading .toggle-slider {
+    animation: none;
+  }
+}
+
+.toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  font-size: var(--font-size-xs);
+  color: var(--fg-secondary);
+  cursor: pointer;
+  min-height: 44px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ----- Code block / terminal output ----- */
+.code-block,
+pre.code-output {
+  background: var(--bg-terminal);
+  color: var(--fg-terminal);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+  line-height: 1.55;
+  padding: var(--spacing-4) 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.code-block .ln {
+  color: var(--fg-faint);
+  user-select: none;
+  margin-right: var(--spacing-3-5);
+}
+
+.code-block .log-info {
+  color: var(--accent);
+}
+
+.code-block .log-warn {
+  color: var(--warning);
+}
+
+.code-block .log-error {
+  color: var(--danger);
+}
+
+.code-block .log-success {
+  color: var(--success);
+}
+
+.code-block .log-source {
+  color: var(--fg-dim);
+}
+
+/* ----- Sub-grid for stat-cards used by Traffic ----- */
+.stat-card {
+  position: relative;
+}
+
+.stat-session {
+  font-size: var(--font-size-xs);
+  color: var(--fg-dim);
+  margin-top: var(--spacing-1-5);
+  font-family: var(--font-family-mono);
+}
+
+/* ----- File-list (дерево файлов редактора) ----- */
+.file-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2-5);
+  padding: var(--spacing-2-5) var(--spacing-3-5);
+  border: none;
+  border-bottom: 1px solid var(--border-light);
+  background: var(--bg-card);
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+  color: var(--fg-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.file-row:last-child {
+  border-bottom: 0;
+}
+
+.file-row:hover {
+  background: var(--hover);
+  color: var(--fg-primary);
+}
+
+.file-row.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-left: 3px solid var(--accent);
+  padding-left: 11px;
+}
+
+.file-row .fr-name {
+  flex: 1;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+}
+
+.file-row .fr-meta {
+  color: var(--fg-dim);
+  font-size: var(--font-size-xs);
+  font-family: var(--font-family-mono);
+}
+
+/* ----- Forms / settings groups ----- */
+.field-group {
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--border);
+}
+
+.field-group:last-child {
+  border-bottom: 0;
+}
+
+.field-group-head {
+  font-size: var(--font-size-xs);
+  letter-spacing: 0.01em;
+  font-weight: 600;
+  color: var(--fg-dim);
+  margin-bottom: var(--spacing-3);
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: 1.1fr 2fr;
+  gap: var(--spacing-4);
+  align-items: start;
+  padding: var(--spacing-3) 0;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.field-row:last-child {
+  border-bottom: 0;
+}
+
+.field-row .lbl {
+  color: var(--fg-primary);
+  font-weight: 600;
+  font-size: var(--font-size-sm);
+}
+
+.field-row .desc {
+  color: var(--fg-dim);
+  font-size: var(--font-size-xs);
+  margin-top: var(--spacing-1);
+}
+
+.field-row .ctrl {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2-5);
+}
+
+/* ----- Empty state (component-scoped overrides handled in EmptyState.svelte) ----- */
+
+/* ----- Loading row ----- */
+.loading {
+  padding: 30px;
+  text-align: center;
+  color: var(--fg-dim);
+  font-style: italic;
+}
+
+.card.card-tight {
+  padding: 0;
+  overflow: hidden;
+}
+
+.card.card-tight .card-title {
+  margin: 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+/* ============================================================
+   API connectivity banner — shown ONLY when API is unreachable.
+   Distinct from generic .alert: this is a system state, not a notification.
+   ============================================================ */
+.api-offline {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-4);
+  padding: var(--spacing-3) 18px;
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--danger) 10%, transparent),
+      color-mix(in srgb, var(--danger) 0%, transparent) 40%
+    ),
+    linear-gradient(180deg, var(--surface-overlay-from), var(--surface-overlay-to));
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: var(--radius-md);
+  position: relative;
+  font-size: var(--font-size-sm);
+  color: var(--fg-primary);
+  /* Ширина — по обёртке страницы: отрицательные поля выпускали плашку за окно на 20 px */
+  margin: 0;
+  box-sizing: border-box;
+  z-index: 10;
+}
+
+.api-offline::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+  background: var(--danger);
+  box-shadow:
+    0 0 12px var(--danger),
+    0 0 24px rgba(239, 91, 107, 0.4);
+}
+
+.api-offline-led {
+  position: relative;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--danger);
+  flex: 0 0 10px;
+  box-shadow:
+    0 0 0 3px rgba(239, 91, 107, 0.15),
+    0 0 10px var(--danger);
+  animation: apiLedPulse 1.6s ease-in-out infinite;
+}
+
+.api-offline-led::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 1px solid rgba(239, 91, 107, 0.45);
+  animation: apiLedRing 1.6s ease-out infinite;
+}
+
+@keyframes apiLedPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 3px rgba(239, 91, 107, 0.15),
+      0 0 10px var(--danger);
+  }
+
+  50% {
+    box-shadow:
+      0 0 0 5px rgba(239, 91, 107, 0.08),
+      0 0 18px var(--danger);
+  }
+}
+
+@keyframes apiLedRing {
+  0% {
+    transform: scale(0.8);
+    opacity: 0.8;
+  }
+
+  100% {
+    transform: scale(2);
+    opacity: 0;
+  }
+}
+
+.api-offline-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.api-offline-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  font-weight: 600;
+  font-size: var(--font-size-sm);
+  letter-spacing: 0.04em;
+  color: var(--danger);
+}
+
+.api-offline-desc {
+  font-size: var(--font-size-sm);
+  color: var(--fg-secondary);
+  overflow-wrap: anywhere;
+}
+
+.api-offline-action {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+@media (max-width: 1024px) {
+  .api-offline {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  /* Индикатор и текст — в одной строке, кнопки — под текстом */
+  .api-offline-led {
+    margin-top: var(--spacing-1);
+  }
+
+  .api-offline-body {
+    flex: 1 1 0;
+  }
+}
+
+/* Accessibility screen-reader only utility */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ------------ Mobile breakpoint ------------- */
+@media (max-width: 768px) {
+  .dashboard-layout {
+    flex-direction: column;
+  }
+
+  .sidebar {
+    width: 280px;
+    max-width: 85vw;
+    height: 100vh;
+    height: 100dvh;
+    position: fixed;
+    top: 0;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transform: translateX(-100%);
+  }
+
+  .sidebar.sidebar-open {
+    transform: translateX(0);
+    box-shadow: var(--shadow-md);
+  }
+
+  .sidebar-nav {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .sidebar-footer {
+    flex-shrink: 0;
+    border-top: 1px solid var(--border);
+    background: var(--bg-card);
+    padding: var(--spacing-1-5) 0;
+  }
+
+  .sidebar-overlay {
+    display: block;
+  }
+
+  .sidebar-overlay.hidden {
+    display: none;
+  }
+
+  .mobile-header {
+    display: flex;
+    width: 100%;
+  }
+
+  .main-content {
+    margin-left: 0;
+  }
+
+  body {
+    overflow-x: hidden;
+  }
+
+  .container {
+    padding: 18px var(--spacing-4) var(--spacing-10);
+  }
+
+  .status-badges-row,
+  .stats-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .qa-grid-mini {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .input,
+  .filter-input,
+  .source-select,
+  select.input,
+  input,
+  textarea {
+    font-size: var(--font-size-lg);
+    min-width: 0;
+  }
+
+  /* 72-REVIEW WR-02: icon-rail collapse only exists on desktop (.sidebar.rail
+     is scoped to the desktop breakpoint below); the toggle is a dead control
+     inside the mobile drawer and must not be shown there. */
+  .sidebar-collapse-toggle {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .container {
+    padding: var(--spacing-3) var(--spacing-2-5) var(--spacing-8);
+  }
+
+  .card {
+    padding: var(--card-pad);
+    border-radius: var(--radius-xl);
+    margin-bottom: var(--spacing-3);
+  }
+
+  .card .card-title,
+  h2.card-title {
+    margin: calc(-1 * var(--card-pad)) calc(-1 * var(--card-pad)) var(--spacing-3);
+    padding: var(--spacing-3) var(--spacing-3-5) var(--spacing-2-5);
+    font-size: var(--font-size-xs);
+    letter-spacing: 0.01em;
+  }
+
+  .card-label {
+    font-size: var(--font-size-xs);
+    letter-spacing: 0.05em;
+  }
+
+  .filters,
+  .btn-group,
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-1-5) var(--spacing-2);
+  }
+
+  .form-group {
+    margin-bottom: var(--spacing-3);
+  }
+}
+
+/* ------------ Editor grid ------------- */
+.editor-grid {
+  display: grid !important;
+  gap: var(--spacing-3-5) !important;
+  flex: 1 !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  align-items: stretch !important;
+  overflow: hidden !important;
+}
+
+.editor-grid:not(.sidebar-collapsed) {
+  grid-template-columns: 260px 1fr !important;
+}
+
+.editor-grid.sidebar-collapsed {
+  grid-template-columns: 1fr !important;
+}
+
+@media (max-width: 768px) {
+  .editor-grid:not(.sidebar-collapsed) {
+    grid-template-columns: 1fr !important;
+    gap: var(--spacing-3) !important;
+  }
+}
+
+.file-tree-container {
+  display: flex !important;
+  flex-direction: column !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+}
+
+.file-tree-card,
+.editor-main-card,
+.editor-empty-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: flex !important;
+  flex-direction: column !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+
+.editor-empty-card {
+  flex: 1 !important;
+  min-width: 0 !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: var(--spacing-6) !important;
+}
+
+/* Fullscreen CodeMirror Editor (Xkeen-UI Style) */
+.editor-cm-wrapper.is-fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: var(--z-fullscreen) !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  border-radius: 0 !important;
+  border: none !important;
+  margin: 0 !important;
+  background: var(--cm-bg) !important;
+}
+
+.editor-cm-toolbar {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  opacity: 0.65;
+  transition: opacity var(--transition-fast);
+  background: var(--bg-card);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  padding: var(--spacing-1);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
+
+.editor-cm-wrapper:hover .editor-cm-toolbar,
+.editor-cm-toolbar:hover,
+.editor-cm-toolbar.is-fullscreen {
+  opacity: 1;
+}
+
+.editor-cm-toolbar.is-fullscreen {
+  position: fixed !important;
+  top: 12px !important;
+  right: 16px !important;
+  z-index: calc(var(--z-fullscreen) + 10) !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+
+.editor-cm-tool-btn {
+  background: transparent;
+  border: none;
+  color: var(--fg-secondary);
+  padding: var(--spacing-1) var(--spacing-1-5);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-xs);
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.editor-cm-tool-btn:hover {
+  background: var(--hover);
+  color: var(--fg-primary);
+}
+
+/* зона нажатия 44×44 без изменения визуального размера (§7 D-23) */
+@media (max-width: 768px), (pointer: coarse) {
+  .tap-zone-44 {
+    position: relative;
+  }
+
+  .editor-cm-toolbar:not(.is-fullscreen) {
+    top: 6px;
+    right: 6px;
+  }
+
+  .tap-zone-44::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}
+
+.editor-main-card > .editor-tab-strip,
+.editor-main-card > .editor-breadcrumbs,
+.editor-main-card > .editor-toolbar,
+.editor-main-card > .editor-statusbar {
+  flex: 0 0 auto !important;
+}
+
+.editor-cm-wrapper {
+  flex: 1 !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  position: relative !important;
+}
+
+.cm-editor {
+  flex: 1 !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+}
+
+.cm-scroller {
+  flex: 1 !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  overflow: auto !important;
+}
+
+/* ============================================================
+   Phase 85: Floating Progress Bar, Latency History & Stale Status
+   ============================================================ */
+
+.floating-progress-bar {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-overlay);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-4);
+  padding: var(--spacing-3) 18px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  box-shadow:
+    0 12px 36px -8px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(41, 194, 240, 0.15);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  min-width: 320px;
+  max-width: 90vw;
+  animation: floatSlideUp var(--duration-enter) var(--ease-out) forwards;
+}
+
+/* Появление выпадающих меню и поповеров: короткое проявление со сдвигом от
+   кнопки-источника. Только вход: закрытие меню должно быть мгновенным. */
+@keyframes menuPop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+@keyframes menuPopUp {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+
+/* Шторка снизу на телефоне выезжает из-за края экрана. */
+@keyframes sheetUp {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes floatSlideUp {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 16px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.floating-progress-bar .progress-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-2xl);
+  flex-shrink: 0;
+}
+
+.floating-progress-bar .progress-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1-5);
+  flex: 1;
+  min-width: 0;
+}
+
+.floating-progress-bar .progress-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  color: var(--fg-primary);
+  white-space: nowrap;
+}
+
+.floating-progress-bar .progress-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+.floating-progress-bar .progress-track {
+  width: 100%;
+  height: 4px;
+  background: var(--border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.floating-progress-bar .progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 2px;
+  transition: width var(--transition-fast);
+}
+
+.floating-progress-bar .progress-retry-badge {
+  font-size: var(--font-size-xs);
+  color: var(--warning);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+.floating-progress-bar .btn-cancel {
+  flex-shrink: 0;
+  padding: var(--spacing-1-5) var(--spacing-3);
+  font-size: var(--font-size-xs);
+  color: var(--danger);
+  border: 1px solid rgba(244, 112, 127, 0.35);
+  background: rgba(244, 112, 127, 0.08);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.floating-progress-bar .btn-cancel:hover {
+  background: var(--danger);
+  color: var(--on-danger);
+  border-color: var(--danger);
+}
+
+/* Stale Latency Indication */
+.latency-stale {
+  color: var(--fg-dim) !important;
+  opacity: 0.75;
+  cursor: help;
+}
+
+/* Mini Latency Spinner */
+.lat-spinner {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 2px solid rgba(41, 194, 240, 0.25);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin var(--duration-spin) linear infinite;
+  vertical-align: middle;
+}
+
+/* Country Flag Icon */
+.flag-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'TwemojiMozilla', var(--font-family-sans);
+  font-size: 1.15em;
+  line-height: 1;
+  vertical-align: -0.1em;
+  margin-right: 0.35rem;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+/* ============================================================
+   Телефон: нижняя панель разделов (BottomDock) и место под неё
+   ============================================================ */
+
+@property --tabs-fade-l {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --tabs-fade-r {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@media (max-width: 768px) {
+  :root {
+    --dock-space: calc(var(--dock-h) + env(safe-area-inset-bottom));
+  }
+
+  /* Экранная клавиатура: панель прячется, чтобы не подниматься над клавиатурой
+     и не отнимать высоту у поля ввода, редактора и терминала */
+  :root:has(
+    :is(
+      input:not(
+        [type='checkbox'],
+        [type='radio'],
+        [type='range'],
+        [type='button'],
+        [type='submit'],
+        [type='color'],
+        [type='file']
+      ),
+      textarea,
+      [contenteditable='true']
+    ):focus
+  ) {
+    --dock-space: 0px;
+  }
+
+  :root:has(
+      :is(
+        input:not(
+          [type='checkbox'],
+          [type='radio'],
+          [type='range'],
+          [type='button'],
+          [type='submit'],
+          [type='color'],
+          [type='file']
+        ),
+        textarea,
+        [contenteditable='true']
+      ):focus
+    )
+    .bottom-dock-slot {
+    display: none;
+  }
+
+  .main-content {
+    padding-bottom: var(--dock-space);
+  }
+
+  /* Фокус с клавиатуры и прокрутка к элементу не оставляют его под липкой
+     шапкой или нижней панелью (WCAG 2.4.11) */
+  html {
+    scroll-padding-top: calc(var(--mhdr-h) + env(safe-area-inset-top));
+    scroll-padding-bottom: var(--dock-space);
+  }
+
+  .floating-progress-bar {
+    bottom: calc(16px + var(--dock-space));
+    max-width: calc(100vw - 24px);
+  }
+
+  .page-header {
+    margin-bottom: var(--spacing-4);
+  }
+
+  .page-header h1 {
+    font-size: var(--font-size-2xl);
+    line-height: 1.2;
+  }
+
+  .page-header-subtitle {
+    font-size: var(--font-size-sm);
+  }
+}
+
+/* ------------ Сенсорный ввод: зоны нажатия мелких элементов -------------
+   Плотные чипы, переключатели и значки остаются того же видимого размера,
+   а прозрачная зона вокруг дотягивает их до 44 px по высоте (WCAG 2.5.5).
+   Классы — из компонентов страниц; position у них не задан, поэтому
+   relative отсюда не спорит с их собственной раскладкой. Крестик общего
+   Modal (.modal-close-btn: 40 px на телефоне, 28 px при касании на десктопе)
+   получает только зону — она выступает внутрь отступов шапки. */
+@media (max-width: 768px), (pointer: coarse) {
+  :is(
+    .about-link,
+    .pill-main,
+    .refresh-icon-btn,
+    .source-pill,
+    .qs-type-btn,
+    .accent-swatch,
+    .key-btn,
+    .info-banner-close,
+    .manual-create-btn,
+    .install-link,
+    .gc-pin-btn,
+    .gc-ping-btn,
+    .gc-chevron-btn,
+    .gc-lat-box,
+    .modal-close-btn
+  ) {
+    position: relative;
+  }
+
+  :is(
+    .about-link,
+    .pill-main,
+    .refresh-icon-btn,
+    .source-pill,
+    .qs-type-btn,
+    .accent-swatch,
+    .key-btn,
+    .info-banner-close,
+    .manual-create-btn,
+    .install-link,
+    .gc-pin-btn,
+    .gc-ping-btn,
+    .gc-chevron-btn,
+    .gc-lat-box,
+    .modal-close-btn,
+    /* × уведомления — только зона: у кнопки свой position: absolute в .alert-dismissible */
+    .alert-close-btn
+  )::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+
+  /* Значки в шапке карточки группы стоят плотно (8 px): зона растёт в высоту,
+     а в ширину — только до середины промежутка, чтобы не перекрывать соседа */
+  :is(.gc-pin-btn, .gc-ping-btn, .gc-chevron-btn, .gc-lat-box)::after {
+    width: calc(100% + 8px);
+  }
+}
+
+/* Плашка «API недоступен» на телефоне: индикатор и причина в одной строке, причина
+   переносится целиком; действие — под текстом, цель касания не меньше 44 px */
+@media (max-width: 768px) {
+  .api-offline {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: var(--spacing-2) var(--spacing-3);
+    padding: var(--spacing-3);
+  }
+
+  .api-offline .api-offline-led {
+    grid-column: 1;
+    grid-row: 1;
+    margin-top: 0;
+  }
+
+  .api-offline .api-offline-body {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+  }
+
+  .api-offline .api-offline-action {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: start;
+    margin-left: 0;
+    min-height: 44px;
+  }
+}
+
+/* ------------ Телефон: доводка оболочки ------------------------------------
+   Шапка — тёмное «стекло», как и нижняя панель (BottomDock.svelte): контент
+   уходит под неё и просвечивает, как в системных панелях iOS и Android. Без
+   поддержки backdrop-filter остаётся сплошной --bg-deep. */
+@media (max-width: 768px) {
+  .mobile-header {
+    padding-left: max(var(--spacing-4), env(safe-area-inset-left));
+    padding-right: max(var(--spacing-4), env(safe-area-inset-right));
+  }
+
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .mobile-header {
+      background: color-mix(in srgb, var(--bg-deep) 88%, transparent);
+      -webkit-backdrop-filter: blur(18px) saturate(1.6);
+      backdrop-filter: blur(18px) saturate(1.6);
+    }
+  }
+
+  /* Вырез в альбомной ориентации не наезжает на карточки */
+  .container {
+    padding-left: max(var(--spacing-4), env(safe-area-inset-left));
+    padding-right: max(var(--spacing-4), env(safe-area-inset-right));
+  }
+
+  /* Кнопки шапки страницы — одной высоты: в ряду не пляшут пилюли и кнопки */
+  .page-header-actions > :is(.btn, button, a) {
+    min-height: 40px;
+  }
+
+  /* Отклик на касание: кнопка чуть проседает под пальцем — видно, что нажатие
+     принято, ещё до ответа роутера */
+  .btn {
+    transition-property: background-color, border-color, color, box-shadow, opacity, transform;
+  }
+
+  .btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  /* Разделы конструкторов Xray и Mihomo: пункты под палец, края полосы
+     растворяются, пока за ними есть разделы */
+  .sec-tabs .sec-tab {
+    min-height: 36px;
+  }
+
+  /* Чипы пресетов и кнопки добавления в конструкторах стоят рядами впритык:
+     прозрачная зона перекрыла бы соседний ряд, поэтому растёт сама кнопка */
+  .scenario-chip,
+  .add-btn {
+    min-height: 36px;
+  }
+
+  @supports (animation-timeline: scroll()) {
+    .sec-tabs {
+      mask-image: linear-gradient(
+        to right,
+        transparent 0,
+        black var(--tabs-fade-l),
+        black calc(100% - var(--tabs-fade-r)),
+        transparent 100%
+      );
+      animation: scroll-edge-fade linear both;
+      animation-timeline: scroll(self inline);
+    }
+  }
+}
+
+@keyframes scroll-edge-fade {
+  0% {
+    --tabs-fade-l: 0px;
+    --tabs-fade-r: 28px;
+  }
+  8%,
+  92% {
+    --tabs-fade-l: 28px;
+    --tabs-fade-r: 28px;
+  }
+  100% {
+    --tabs-fade-l: 28px;
+    --tabs-fade-r: 0px;
+  }
+}
+
+/* Телефон боком: по высоте всего ~340 px, и шапка с панелью съедали треть.
+   Шапка тоньше, панель ниже, подписи встают рядом со значками. */
+@media (max-width: 768px) and (max-height: 480px) {
+  :root {
+    --dock-h: 44px;
+    --mhdr-h: 53px;
+  }
+
+  .mobile-header {
+    padding-top: calc(var(--spacing-1) + env(safe-area-inset-top));
+    padding-bottom: var(--spacing-1);
+  }
+
+  .page-header {
+    margin-bottom: var(--spacing-3);
+  }
+
+  .page-header-subtitle {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+/* Индикатор обновления потягиванием (lib/gestures.ts, pullToRefresh) */
+.ptr-indicator {
+  position: fixed;
+  top: calc(var(--mhdr-h) + env(safe-area-inset-top) - 18px);
+  left: 50%;
+  z-index: 95;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  color: var(--fg-secondary);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ptr-indicator.is-armed {
+  color: var(--accent);
+}
+
+.ptr-indicator.is-spinning svg {
+  animation: spin var(--duration-spin) linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ptr-indicator.is-spinning svg {
+    animation: none;
+  }
+}
+
+/* ------------ Телефон: иерархия поверхностей -------------------------------
+   На узком экране карточки идут столбиком, и одинаковая тень под каждой
+   сливается в серый шум. Уровни различаются так: блоки страницы (.card,
+   карточки групп прокси) — плоские, с тонкой рамкой; тень остаётся только
+   у того, что лежит над страницей: пульт дашборда, листы, меню, тосты. */
+@media (max-width: 768px) {
+  .card {
+    box-shadow: none;
+  }
+}

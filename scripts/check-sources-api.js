@@ -168,8 +168,8 @@ const need = {
   layerStart: lineOf('configLayer.Start()'),
   setLayer: lineOf('api.SetConfigLayer(configLayer)'),
   svcStart: lineOf('sourcesSvc.Start()'),
-  layerStop: lineOf('stops.addSave("config-layer", configLayer.Stop)'),
-  svcStop: lineOf('stops.addSave("sources", sourcesSvc.Stop)')
+  layerStop: lineOf('defer stops.run("config-layer", configLayer.Stop)'),
+  svcStop: lineOf('defer stops.run("sources", sourcesSvc.Stop)')
 };
 for (const [k, v] of Object.entries(need)) {
   if (v === 0) errors.push(`${MAIN}: не найдено «${k}»`);

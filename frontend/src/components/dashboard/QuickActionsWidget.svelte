@@ -197,8 +197,7 @@
       const meta = await apiFetchJSON<{ id: string }>('/api/snapshots/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ label: `dashboard-backup-${dateStr}` }),
-        timeoutMs: 120_000
+        body: JSON.stringify({ label: `dashboard-backup-${dateStr}` })
       });
       if (meta && meta.id) {
         window.location.href = `/api/snapshots/${meta.id}/download`;
@@ -227,7 +226,7 @@
           disabled={isRefreshingSubs}
           title={$t('dash.qa_refresh_subs_sub')}
         >
-          <div class={['qa-icon-wrap', { 'is-loading': isRefreshingSubs }]}>
+          <div class="qa-icon-wrap" class:is-loading={isRefreshingSubs}>
             {#if isRefreshingSubs}
               <span class="spinner" aria-hidden="true"></span>
             {:else}
@@ -249,7 +248,7 @@
           disabled={isTestingLatency || !$mihomoApiReady}
           title={offlineTitle ?? $t('dash.qa_latency_test_sub')}
         >
-          <div class={['qa-icon-wrap', { 'is-loading': isTestingLatency }]}>
+          <div class="qa-icon-wrap" class:is-loading={isTestingLatency}>
             {#if isTestingLatency}
               <span class="spinner" aria-hidden="true"></span>
             {:else}
@@ -275,7 +274,7 @@
           disabled={isResettingSessions || !$mihomoApiReady}
           title={offlineTitle ?? $t('dash.qa_reset_sessions_sub')}
         >
-          <div class={['qa-icon-wrap icon-wrap-danger', { 'is-loading': isResettingSessions }]}>
+          <div class="qa-icon-wrap icon-wrap-danger" class:is-loading={isResettingSessions}>
             {#if isResettingSessions}
               <span class="spinner" aria-hidden="true"></span>
             {:else}
@@ -301,7 +300,7 @@
           disabled={isCreatingBackup}
           title={$t('dash.qa_backup_sub')}
         >
-          <div class={['qa-icon-wrap', { 'is-loading': isCreatingBackup }]}>
+          <div class="qa-icon-wrap" class:is-loading={isCreatingBackup}>
             {#if isCreatingBackup}
               <span class="spinner" aria-hidden="true"></span>
             {:else}
@@ -428,7 +427,7 @@
   .qa-chevron {
     display: flex;
     flex-shrink: 0;
-    color: var(--fg-dim);
+    color: var(--fg-faint);
     transition:
       color var(--transition-fast),
       transform var(--transition-fast);

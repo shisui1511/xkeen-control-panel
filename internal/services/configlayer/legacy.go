@@ -3,47 +3,47 @@ package configlayer
 import (
 	"errors"
 	"log"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
-var (
-	ErrLegacyState           = errors.New("не удалось сохранить закрытие окна старого слоя")
-	ErrLegacyCleanValidation = errors.New("ядро не подтвердило конфигурацию после очистки")
-	ErrLegacyCleanRollback   = errors.New("не удалось восстановить весь набор файлов из копии")
-	ErrLegacyCleanRestart    = errors.New("не удалось применить очищенную конфигурацию")
-	ErrLegacyCleanEmpty      = errors.New("файлов старой панели для очистки не найдено")
-	ErrLegacyCleanCanceled   = errors.New("очистка старой конфигурации прервана")
-	ErrLegacyCleanMarker     = errors.New("не удалось проверить маркер архива")
-)
+var ErrLegacyState = errors.New("не удалось сохранить закрытие окна старого слоя")
 
 // LegacyResetState хранит серверное закрытие окна в прежней схеме состояния.
 type LegacyResetState struct {
 	ClosedAt time.Time `json:"closed_at"`
 }
 
-// MarkLegacyClosed фиксирует закрытие в памяти, отпускает s.mu, атомарно
-// записывает состояние без синхронного fsync и планирует фоновый scheduleSync.
+// MarkLegacyClosed фиксирует закрытие на диске до публикации в памяти.
 func (s *Store) MarkLegacyClosed(now time.Time) (bool, error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.loadLocked(); err != nil {
-		s.mu.Unlock()
 		return false, err
 	}
 	if s.st.Legacy != nil {
-		s.mu.Unlock()
 		return false, nil
 	}
-	s.st.Legacy = &LegacyResetState{ClosedAt: now.UTC()}
-	s.ver++
-	next, ver := s.st.clone(), s.ver
-	s.mu.Unlock()
-
-	if err := s.writeVersion(next, ver, utils.AtomicWriteFileNoSync); err != nil {
+	next := s.st.clone()
+	next.Legacy = &LegacyResetState{ClosedAt: now.UTC()}
+	err := s.writeVersion(next, s.ver+1, func(path string, data []byte, perm os.FileMode) error {
+		if err := utils.AtomicWriteFile(path, data, perm); err != nil {
+			return err
+		}
+		dir, err := os.Open(filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		return dir.Sync()
+	})
+	if err != nil {
 		return false, err
 	}
-	s.scheduleSync()
+	s.commitLocked(next)
 	return true, nil
 }
 

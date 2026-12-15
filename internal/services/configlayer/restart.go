@@ -31,9 +31,6 @@ type MihomoControl interface {
 	// нет: ни горячей перезагрузки, ни сверки провайдеров, ядро подтверждается
 	// только по процессу.
 	HasController() bool
-	// NotifyControllerChanged будит службы, слушающие контроллер Mihomo,
-	// и отменяет текущие потоки после смены конфига или контроллера.
-	NotifyControllerChanged()
 }
 
 // LifecycleLocker — замок жизненного цикла ядра (*sync.Mutex подходит).
@@ -410,7 +407,6 @@ func (p *Pipeline) restartKernel(ctx context.Context, kernel string, plan Plan, 
 	if kernel == KernelMihomo && fullNote == "" && p.d.Mihomo != nil && p.d.Mihomo.HasController() {
 		var targeted bool
 		if targeted, hotErr = p.hotReloadMihomo(ctx, plan, set); hotErr == nil {
-			p.d.Mihomo.NotifyControllerChanged()
 			view := RestartView{Kernel: kernel, Outcome: RestartOutcomeHotReloaded}
 			if targeted {
 				view.NoteCode = NoteProvidersUpdated

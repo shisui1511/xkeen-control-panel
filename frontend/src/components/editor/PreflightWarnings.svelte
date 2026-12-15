@@ -117,7 +117,7 @@
   }
 
   .warning-code-token {
-    font-family: var(--font-family-mono);
+    font-family: var(--font-mono);
     font-size: 0.85em;
     padding: 1px var(--spacing-1);
     border-radius: var(--radius-xs);

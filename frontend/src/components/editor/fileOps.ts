@@ -134,8 +134,7 @@ export async function saveConfigFile(
   const res = await apiFetch(`/api/config/save?path=${encodeURIComponent(path)}${flag}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: content,
-    timeoutMs: 90_000
+    body: content
   });
   if (!res.ok) throw await readConfigOpError(res);
   return res.json().catch(() => null);

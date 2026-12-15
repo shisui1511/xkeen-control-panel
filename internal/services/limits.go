@@ -280,11 +280,6 @@ type LimitsService struct {
 	obsTargetsAt time.Time
 	// xraySrc — источник клиента gRPC Xray для опроса счётчиков (SetXrayCounters).
 	xraySrc XrayCounterSource
-	// xrayPID — источник текущего PID процесса Xray (SetXrayPIDFunc).
-	xrayPID func() int
-	// xrayPollMu защищает xrayPoll между периодическим xrayLoop и FlushXrayCounters.
-	xrayPollMu sync.Mutex
-	xrayPoll   xrayPollState
 
 	stopCh chan struct{}
 	done   chan struct{}
@@ -891,6 +886,7 @@ func (s *LimitsService) List() LimitsView {
 // groupBytes[TargetID]. Порог и исчерпание оповещают один раз за период. Смена
 // множества удержаний будит арбитр.
 func (s *LimitsService) AddUsage(groupBytes map[string]int64, allBytes int64) {
+	s.setDataState(LimitDataOK)
 	now := time.Now()
 	s.mu.Lock()
 	before := s.holdKeyLocked()

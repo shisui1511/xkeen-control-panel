@@ -43,11 +43,6 @@
   import ArrowRight from './icons/ArrowRight.svelte';
   import Folder from './icons/Folder.svelte';
   import Gauge from './icons/Gauge.svelte';
-  import Search from './icons/Search.svelte';
-  import Menu from './icons/Menu.svelte';
-  import More from './icons/More.svelte';
-  import Activity from './icons/Activity.svelte';
-  import WifiOff from './icons/WifiOff.svelte';
 
   let {
     name,
@@ -148,14 +143,4 @@
   <Folder {size} {color} class={className} />
 {:else if name === 'gauge'}
   <Gauge {size} {color} class={className} />
-{:else if name === 'search'}
-  <Search {size} {color} class={className} />
-{:else if name === 'menu'}
-  <Menu {size} {color} class={className} />
-{:else if name === 'more'}
-  <More {size} {color} class={className} />
-{:else if name === 'activity'}
-  <Activity {size} {color} class={className} />
-{:else if name === 'wifi-off'}
-  <WifiOff {size} {color} class={className} />
 {/if}

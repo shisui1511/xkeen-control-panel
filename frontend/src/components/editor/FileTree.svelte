@@ -793,7 +793,7 @@
   .sb-empty {
     padding: var(--spacing-1-5) var(--spacing-3);
     font-size: var(--font-size-xs);
-    color: var(--fg-dim);
+    color: var(--fg-faint);
   }
 
   /* Context Menu */

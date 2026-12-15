@@ -3,11 +3,11 @@
 // Граф строится заново при каждом запуске, поэтому карту «файл → страница → спеки»
 // не нужно поддерживать вручную:
 //   1. «Оболочка» — всё, что статически достижимо из src/main.ts (App,
-//      AppShell, Sidebar, i18n, стили…). Она рендерится на каждой странице.
+//      Dashboard, Sidebar, i18n, стили…). Она рендерится на каждой странице.
 //   2. Страницы — ленивые import() в ветках `{:else if currentTab === '<маршрут>' …}`
-//      в AppShell.svelte (с откатом на исторический Dashboard.svelte для старых ревизий git).
-//      Для маршрута dashboard страницей считается DashboardPage.svelte (или импорты
-//      исторического Dashboard.svelte, используемые только в его ветке).
+//      в Dashboard.svelte (ветка может нести дополнительное условие, как у editor и dat).
+//      Для маршрута dashboard страницей считаются импорты Dashboard.svelte, которые
+//      используются только в его ветке.
 //   3. Спек привязан к маршрутам, которые он открывает (`#/<маршрут>`,
 //      строковые литералы с именем маршрута), и к маршрутам из комментария
 //      `// e2e-pages: a, b`. Вход через корень ('/') — маршрут dashboard только
@@ -73,7 +73,7 @@ export function fsReader(frontendDir = FRONTEND_DIR) {
     },
     read(abs) {
       if (!cache.has(abs)) {
-        let text;
+        let text = null;
         try {
           text = readFileSync(abs, 'utf8');
         } catch {
@@ -245,29 +245,13 @@ function reach(graph, starts, { followDynamic, skip = new Set() }) {
 }
 
 /**
- * Страницы из каркаса (AppShell.svelte с откатом на Dashboard.svelte для старых ревизий git):
- * маршрут → входные файлы. Для dashboard — статические импорты, используемые только в его ветке.
+ * Страницы из Dashboard.svelte: маршрут → входные файлы.
+ * Для dashboard — статические импорты, используемые только в его ветке.
  */
 export function parsePages(frontendDir = FRONTEND_DIR, reader = fsReader(frontendDir), aliases = loadAliases(reader)) {
-  const candidates = [
-    path.join(frontendDir, 'src', 'components', 'shell', 'AppShell.svelte'),
-    path.join(frontendDir, 'src', 'Dashboard.svelte')
-  ];
-  let dashFile = null;
-  let text = null;
-  for (const candidate of candidates) {
-    const content = reader.read(candidate);
-    if (content !== null) {
-      dashFile = candidate;
-      text = content;
-      break;
-    }
-  }
-  if (text === null || dashFile === null) {
-    throw new Error(
-      `${reader.name}: нет src/components/shell/AppShell.svelte или src/Dashboard.svelte — маршруты не определить`
-    );
-  }
+  const dashFile = path.join(frontendDir, 'src', 'Dashboard.svelte');
+  const text = reader.read(dashFile);
+  if (text === null) throw new Error(`${reader.name}: нет src/Dashboard.svelte — маршруты не определить`);
   // Ветка маршрута: `{:else if currentTab === 'x'}` или с дополнительным условием
   // (`currentTab === 'editor' && !(…)}`)
   const branchRe = /\{(?:#if|:else if)\s+currentTab === '([a-z][\w-]*)'/g;
@@ -287,7 +271,7 @@ export function parsePages(frontendDir = FRONTEND_DIR, reader = fsReader(fronten
     pages.set(b.route, entries);
   });
 
-  // Импорты каркаса, чьи имена встречаются только в ветке dashboard
+  // Импорты Dashboard.svelte, чьи имена встречаются только в ветке dashboard
   const dashboardOnly = new Set();
   if (dashboardRange) {
     const importRe = /import\s+(\w+)\s+from\s+['"](\.[^'"]+)['"]/g;
@@ -472,8 +456,8 @@ export function specRoutes(specText, knownRoutes) {
   // Сеть безопасности страницы dashboard: pages.spec.ts (read-обход `e2e-pages: *`, при выборе
   // по маршрутам сужается до затронутых, включая dashboard; обе темы, ширины, axe), спеки с
   // литералом маршрута или `#/dashboard`, читающая канарейка оболочки при правке общего
-  // компонента; правка AppShell.svelte (и исторического Dashboard.svelte) остаётся каркасом
-  // (D-09: pages без сужения и канарейка «правка → Применить»).
+  // компонента; правка Dashboard.svelte остаётся каркасом (D-09: pages без сужения и канарейка
+  // «правка → Применить»).
   if (valid.size === 0 && ROOT_ENTRY.test(specText)) addValid('dashboard');
   return valid.size ? valid : null;
 }

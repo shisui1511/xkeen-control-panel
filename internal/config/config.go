@@ -2,7 +2,6 @@ package config
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -68,12 +67,11 @@ type Config struct {
 	MihomoSecret    string      `json:"mihomo_secret"`
 	UpdateChannel   string      `json:"update_channel"` // stable, beta
 	// Фоновая проверка обновлений (уведомления) и автоустановка в окно времени
-	UpdateAutoCheck     bool             `json:"update_auto_check"`
-	UpdateAutoInstall   bool             `json:"update_auto_install"`
-	UpdateInstallWindow string           `json:"update_install_window"` // "HH:MM-HH:MM", местное время роутера
-	DevMode             bool             `json:"dev_mode"`
-	DashboardLayout     *DashboardLayout `json:"dashboard_layout,omitempty"`
-	ConfigPath          string           `json:"-"`
+	UpdateAutoCheck     bool   `json:"update_auto_check"`
+	UpdateAutoInstall   bool   `json:"update_auto_install"`
+	UpdateInstallWindow string `json:"update_install_window"` // "HH:MM-HH:MM", местное время роутера
+	DevMode             bool   `json:"dev_mode"`
+	ConfigPath          string `json:"-"`
 
 	// NeedsSave и Migrations — служебные поля, не сериализуются. Load()
 	// выставляет их, когда конфиг на диске содержит устаревшие ключи
@@ -103,75 +101,6 @@ type HTTPSConfig struct {
 	Enabled  bool   `json:"enabled"`
 	CertPath string `json:"cert_path"`
 	KeyPath  string `json:"key_path"`
-}
-
-// DashboardLayout хранит пользовательский порядок и список скрытых макро-виджетов Дашборда.
-type DashboardLayout struct {
-	Order  []string `json:"order"`
-	Hidden []string `json:"hidden"`
-}
-
-// Белый список макро-виджетов Дашборда и множество критичных блоков, которые нельзя скрыть.
-var (
-	DashboardWidgetIDs = map[string]bool{
-		"problems":      true,
-		"services":      true,
-		"resources":     true,
-		"traffic":       true,
-		"quick_actions": true,
-		"system_info":   true,
-	}
-	DashboardCriticalWidgets = map[string]bool{
-		"problems": true,
-		"services": true,
-	}
-
-	ErrInvalidDashboardLayout  = errors.New("invalid dashboard layout")
-	ErrDashboardCriticalWidget = errors.New("critical dashboard widget cannot be hidden")
-)
-
-// ValidateDashboardLayout проверяет раскладку Дашборда по белому списку ID без
-// дубликатов и запрещает скрытие критичных статусных блоков services и problems.
-func ValidateDashboardLayout(layout *DashboardLayout) error {
-	if layout == nil {
-		return nil
-	}
-	seenOrder := make(map[string]bool, len(layout.Order))
-	for _, id := range layout.Order {
-		if !DashboardWidgetIDs[id] || seenOrder[id] {
-			return ErrInvalidDashboardLayout
-		}
-		seenOrder[id] = true
-	}
-	seenHidden := make(map[string]bool, len(layout.Hidden))
-	for _, id := range layout.Hidden {
-		if !DashboardWidgetIDs[id] {
-			return ErrInvalidDashboardLayout
-		}
-		if DashboardCriticalWidgets[id] {
-			return ErrDashboardCriticalWidget
-		}
-		if seenHidden[id] {
-			return ErrInvalidDashboardLayout
-		}
-		seenHidden[id] = true
-	}
-	return nil
-}
-
-// CloneDashboardLayout возвращает глубокую копию раскладки Дашборда (nil → nil).
-func CloneDashboardLayout(layout *DashboardLayout) *DashboardLayout {
-	if layout == nil {
-		return nil
-	}
-	out := &DashboardLayout{}
-	if layout.Order != nil {
-		out.Order = append([]string(nil), layout.Order...)
-	}
-	if layout.Hidden != nil {
-		out.Hidden = append([]string(nil), layout.Hidden...)
-	}
-	return out
 }
 
 func findXKeen() string {

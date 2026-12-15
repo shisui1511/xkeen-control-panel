@@ -67,9 +67,16 @@ const INLINE_STYLE_RE = /\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 
 // Whitelist — явные записи с обязательным обоснованием на каждую. Молчаливое
 // исключение по маске каталога запрещено. Записи ограничены *.svelte-файлами,
-// так как именно их сканирует walkSvelteFiles (styles/tokens.css и
-// styles/themes.css вне охвата — см. комментарий над walkSvelteFiles).
-const WHITELIST = [];
+// так как именно их сканирует walkSvelteFiles (global.css вне охвата — см.
+// комментарий над walkSvelteFiles).
+const WHITELIST = [
+  {
+    file: 'components/Button.svelte',
+    value: '#fff',
+    reason:
+      'Контрастный текст на заливке .btn-danger (--danger): белый текст читаем на обоих значениях --danger (тёмная и светлая тема) без переключения — проектного токена "текст на danger-заливке" не существует, а --btn-primary-text семантически принадлежит primary/warning-варианту (120-03)'
+  }
+];
 
 function isWhitelisted(file, value) {
   const lowerValue = value.toLowerCase();
@@ -130,12 +137,12 @@ function scanFile(filePath) {
 }
 
 // Сканер намеренно охватывает только *.svelte (см. walkSvelteFiles ниже) и
-// никогда не сканирует frontend/src/styles/tokens.css и
-// frontend/src/styles/themes.css: там литеральные hex-значения — источник
-// истины самих дизайн-токенов (:root / [data-scheme='light']), а не хардкод их
-// использования, и это разные вещи. Записей WHITELIST с файлами styles/*.css
-// здесь нет специально — они физически не могут сработать при штатном запуске
-// без --path и раньше вводили в заблуждение, будто слои токенов охвачены сканом.
+// никогда не сканирует frontend/src/styles/global.css: там литеральные
+// hex-значения — источник истины самих дизайн-токенов (:root /
+// [data-theme='light']), а не хардкод их использования, и это разные вещи.
+// Записей WHITELIST с file: 'styles/global.css' здесь нет специально — они
+// физически не могут сработать при штатном запуске без --path и раньше
+// вводили в заблуждение, будто global.css охвачен сканом.
 function walkSvelteFiles(dir) {
   const results = [];
   const entries = fs.readdirSync(dir, { withFileTypes: true });

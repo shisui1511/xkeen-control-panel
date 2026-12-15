@@ -26,8 +26,6 @@
     type DnsWindow
   } from '../lib/configDns';
 
-  let { suppressed = false }: { suppressed?: boolean } = $props();
-
   // Общий баннер окна подтверждения перехвата DNS (DNSF-05, D-05…D-08, D-25, D-26):
   // монтируется оболочкой при включённом слое «Конфигурация» и виден на любой странице,
   // пока бэкенд сообщает окно. Срок окончания и «сейчас» приходят с сервера: отсчёт
@@ -134,7 +132,7 @@
     document.documentElement.style.setProperty('--dns-banner-h', `${px}px`);
   }
   $effect(() => {
-    setBannerHeight(win && !suppressed ? height : 0);
+    setBannerHeight(win ? height : 0);
   });
 
   async function keep(): Promise<void> {
@@ -260,7 +258,7 @@
 
 <svelte:document onvisibilitychange={() => (docHidden = document.hidden)} />
 
-{#if win && !suppressed}
+{#if win}
   <div
     class="alert alert-warning dns-banner"
     role="alert"
@@ -306,8 +304,7 @@
     <div class="dns-banner__actions">
       <Button
         variant="primary"
-        size="sm"
-        class="dns-banner__action"
+        class="btn-sm"
         data-testid="dns-confirm-keep"
         loading={keeping}
         disabled={busy}
@@ -317,8 +314,7 @@
       </Button>
       <Button
         variant="secondary"
-        size="sm"
-        class="dns-banner__action"
+        class="btn-sm"
         data-testid="dns-confirm-rollback"
         loading={rolling}
         disabled={busy}
@@ -334,7 +330,7 @@
   .dns-banner {
     position: sticky;
     top: 0;
-    z-index: calc(var(--z-sticky-banner) + 5);
+    z-index: 6;
     margin: var(--spacing-2) var(--spacing-4) 0;
     padding: var(--spacing-2) var(--spacing-4);
     justify-content: space-between;
@@ -424,6 +420,12 @@
     align-items: center;
   }
 
+  @media (pointer: coarse), (max-width: 768px) {
+    .dns-banner__actions :global(.btn) {
+      min-height: 44px;
+    }
+  }
+
   @media (max-width: 768px) {
     .dns-banner {
       flex-wrap: wrap;
@@ -438,7 +440,7 @@
       flex: 1 1 100%;
     }
 
-    .dns-banner__actions :global(.dns-banner__action) {
+    .dns-banner__actions :global(.btn) {
       flex: 1 1 auto;
     }
   }
@@ -449,7 +451,7 @@
       align-items: stretch;
     }
 
-    .dns-banner__actions :global(.dns-banner__action) {
+    .dns-banner__actions :global(.btn) {
       width: 100%;
     }
   }

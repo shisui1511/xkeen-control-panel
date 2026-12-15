@@ -103,7 +103,7 @@ const STOP_OUTCOMES: ReadonlySet<string> = new Set(['stopped', 'not_running', 's
 export async function stopKernelProcess(kernel: KernelName): Promise<StopKernelResult> {
   const data = await apiFetchJSON<Partial<StopKernelResult> | null>(
     `/api/service/control?action=stop&kernel=${encodeURIComponent(kernel)}`,
-    { method: 'POST', timeoutMs: 120_000 }
+    { method: 'POST' }
   );
   const outcome = typeof data?.outcome === 'string' ? data.outcome : '';
   if (!STOP_OUTCOMES.has(outcome)) throw new Error('Invalid stop response');
@@ -189,10 +189,7 @@ export async function serviceAction(action: 'start' | 'stop' | 'restart'): Promi
     activateRestartGrace(6000);
   }
   try {
-    const res = await apiFetch(`/api/service/control?action=${action}`, {
-      method: 'POST',
-      timeoutMs: 120_000
-    });
+    const res = await apiFetch(`/api/service/control?action=${action}`, { method: 'POST' });
     if (!res.ok) throw await serviceErrorOf(res);
     return await res.text();
   } catch (e) {
@@ -286,7 +283,7 @@ export async function switchKernel(kernel: KernelName): Promise<SwitchResult> {
   try {
     const data = await apiFetchJSON<Partial<SwitchResult> | null>(
       `/api/service/control?action=switch_kernel&kernel=${encodeURIComponent(kernel)}`,
-      { method: 'POST', timeoutMs: 120_000 }
+      { method: 'POST' }
     );
     const result = parseSwitchResponse(kernel, data);
     applySwitchSuccessState(result.outcome, kernel, releaseSwitchAway);

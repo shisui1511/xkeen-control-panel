@@ -1,14 +1,8 @@
 <script lang="ts">
   import { confirmStore } from '../stores';
   import { t } from '../i18n';
-  import Icon from '../lib/components/Icon.svelte';
   import Modal from './Modal.svelte';
   import Button from './Button.svelte';
-
-  const variant = $derived($confirmStore?.variant || 'danger');
-  const confirmButtonVariant = $derived(
-    variant === 'danger' ? 'danger' : variant === 'warning' ? 'warning' : 'primary'
-  );
 
   function confirm() {
     if ($confirmStore) {
@@ -25,18 +19,12 @@
   }
 </script>
 
-<Modal
-  open={$confirmStore !== null}
-  title={$confirmStore?.title || ''}
-  testid={$confirmStore?.testid || 'confirm-dialog'}
-  onclose={cancel}
->
+<Modal open={$confirmStore !== null} title={$confirmStore?.title || ''} onclose={cancel}>
   {#if $confirmStore}
+    {@const variant = $confirmStore.variant || 'danger'}
     <div class="confirm-body">
       {#if $confirmStore.objectName}
-        <div class={['confirm-object', { mono: $confirmStore.objectMono }]}>
-          {$confirmStore.objectName}
-        </div>
+        <div class="confirm-object">{$confirmStore.objectName}</div>
       {/if}
 
       {#if $confirmStore.message}
@@ -50,7 +38,23 @@
             { danger: variant === 'danger', warning: variant === 'warning' }
           ]}
         >
-          <Icon name="warning" size={14} class="icon-first-line" />
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path
+              d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
+            />
+            <line x1="12" y1="9" x2="12" y2="13" />
+            <line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
           <span>{$confirmStore.consequence}</span>
         </div>
       {/if}
@@ -60,20 +64,19 @@
         <extra.component {...extra.props} />
       {/if}
     </div>
-  {/if}
 
-  {#snippet footer()}
-    {#if $confirmStore}
-      <div class="confirm-actions">
-        <Button variant="secondary" class="confirm-btn" onclick={cancel}>
-          {$confirmStore.cancelLabel || $t('app.cancel')}
-        </Button>
-        <Button variant={confirmButtonVariant} class="confirm-btn" onclick={confirm}>
-          {$confirmStore.confirmLabel || $t('app.confirm')}
-        </Button>
-      </div>
-    {/if}
-  {/snippet}
+    <div class="confirm-actions">
+      <Button variant="secondary" onclick={cancel}>
+        {$confirmStore.cancelLabel || $t('app.cancel')}
+      </Button>
+      <Button
+        variant={variant === 'danger' ? 'danger' : variant === 'warning' ? 'warning' : 'primary'}
+        onclick={confirm}
+      >
+        {$confirmStore.confirmLabel || $t('app.confirm')}
+      </Button>
+    </div>
+  {/if}
 </Modal>
 
 <style>
@@ -81,13 +84,14 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-3);
+    margin-bottom: var(--spacing-6);
   }
 
   .confirm-object {
     font-size: var(--font-size-base);
     font-weight: 600;
     color: var(--fg-primary);
-    overflow-wrap: anywhere;
+    word-break: break-word;
     padding: var(--spacing-2) var(--spacing-3);
     background: var(--bg-card);
     border-radius: var(--radius-sm);
@@ -121,22 +125,21 @@
     border-color: color-mix(in srgb, var(--warning) 30%, transparent);
   }
 
+  .confirm-consequence svg {
+    flex-shrink: 0;
+    margin-top: var(--spacing-0-5);
+  }
+
   .confirm-actions {
     display: flex;
-    gap: var(--spacing-2);
+    gap: var(--spacing-3);
     justify-content: flex-end;
-    width: 100%;
   }
 
   @media (pointer: coarse), (max-width: 768px) {
     .confirm-actions {
+      --btn-h: 44px;
       flex-wrap: wrap;
-    }
-  }
-
-  @media (max-width: 480px) {
-    .confirm-actions :global(.confirm-btn) {
-      flex: 1 1 auto;
     }
   }
 </style>

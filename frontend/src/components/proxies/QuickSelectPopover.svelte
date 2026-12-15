@@ -39,9 +39,10 @@
     testing = false
   }: Props = $props();
 
-  // popoverEl и listEl — обычные переменные: заполняются вложениями, читаются из оконных обработчиков.
+  // popoverEl — обычная переменная: заполняется вложением popoverPosition, читается из
+  // оконных обработчиков. listEl остаётся bind:this: читается только из обработчика клавиш.
   let popoverEl: HTMLElement | null = null;
-  let listEl: HTMLElement | null = null;
+  let listEl: HTMLElement | null = $state(null);
   let query = $state('');
   let highlightIndex = $state(0);
   let top = $state(0);
@@ -95,32 +96,47 @@
   // 2. fast & mid by delay ascending
   // 3. unchecked alphabetically
   // 4. bad alphabetically
-  function nodeBucketRank(node: QuickSelectNode): number {
-    if (node.bucket === 'fast' || node.bucket === 'mid') return 0;
-    if (node.bucket === 'unchecked') return 1;
-    return node.bucket === 'bad' ? 3 : 2;
-  }
-
-  function compareQuickNodes(a: QuickSelectNode, b: QuickSelectNode, active: string): number {
-    const aCur = a.name === active ? 0 : 1;
-    const bCur = b.name === active ? 0 : 1;
-    if (aCur !== bCur) return aCur - bCur;
-
-    const aRank = nodeBucketRank(a);
-    const bRank = nodeBucketRank(b);
-    if (aRank !== bRank) return aRank - bRank;
-
-    if (aRank === 0) {
-      const delayDiff = (a.delay ?? Infinity) - (b.delay ?? Infinity);
-      if (delayDiff !== 0) return delayDiff;
-    }
-    return a.name.localeCompare(b.name);
-  }
-
   let sortedNodes = $derived.by(() => {
-    const trimmed = query.trim().toLowerCase();
-    const list = trimmed ? nodes.filter((n) => n.name.toLowerCase().includes(trimmed)) : [...nodes];
-    return list.sort((a, b) => compareQuickNodes(a, b, currentNode));
+    let list = [...nodes];
+    if (query.trim() !== '') {
+      const q = query.trim().toLowerCase();
+      list = list.filter((n) => n.name.toLowerCase().includes(q));
+    }
+
+    list.sort((a, b) => {
+      const aCurrent = a.name === currentNode;
+      const bCurrent = b.name === currentNode;
+      if (aCurrent && !bCurrent) return -1;
+      if (!aCurrent && bCurrent) return 1;
+
+      const aIsFastOrMid = a.bucket === 'fast' || a.bucket === 'mid';
+      const bIsFastOrMid = b.bucket === 'fast' || b.bucket === 'mid';
+
+      if (aIsFastOrMid && bIsFastOrMid) {
+        const delayA = a.delay ?? Infinity;
+        const delayB = b.delay ?? Infinity;
+        if (delayA !== delayB) return delayA - delayB;
+        return a.name.localeCompare(b.name);
+      }
+      if (aIsFastOrMid) return -1;
+      if (bIsFastOrMid) return 1;
+
+      if (a.bucket === 'unchecked' && b.bucket === 'unchecked') {
+        return a.name.localeCompare(b.name);
+      }
+      if (a.bucket === 'unchecked') return -1;
+      if (b.bucket === 'unchecked') return 1;
+
+      if (a.bucket === 'bad' && b.bucket === 'bad') {
+        return a.name.localeCompare(b.name);
+      }
+      if (a.bucket === 'bad') return 1;
+      if (b.bucket === 'bad') return -1;
+
+      return a.name.localeCompare(b.name);
+    });
+
+    return list;
   });
 
   let activeOptionId = $derived(
@@ -236,13 +252,6 @@
     };
   };
 
-  const listRef: Attachment<HTMLElement> = (node) => {
-    listEl = node;
-    return () => {
-      listEl = null;
-    };
-  };
-
   // На телефоне поиск не фокусируется сам: клавиатура закрыла бы половину
   // списка, а чаще узел выбирают пальцем, не печатая
   const focusOnMount: Attachment<HTMLInputElement> = (node) => {
@@ -252,12 +261,14 @@
 
 {#if isBottomSheet}
   <!-- Затемнение под листом: касание закрывает лист, как в системных листах -->
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="qs-scrim" aria-hidden="true" onclick={onClose}></div>
 {/if}
 
 <div
   {@attach popoverPosition}
-  class={['qs-popover', { 'qs-bottom-sheet': isBottomSheet }]}
+  class="qs-popover"
+  class:qs-bottom-sheet={isBottomSheet}
   style={isBottomSheet
     ? `transform: translateY(${dragTranslateY}px); transition: ${isDragging ? 'none' : 'transform var(--transition-move)'};`
     : `top: ${top}px; left: ${left}px;`}
@@ -323,7 +334,7 @@
   {/if}
 
   <div
-    {@attach listRef}
+    bind:this={listEl}
     class="qs-list"
     role="listbox"
     tabindex="0"
@@ -342,10 +353,9 @@
         <button
           type="button"
           id={`qs-opt-${index}`}
-          class={[
-            'qs-item',
-            { 'qs-item-active': isHighlighted, 'qs-item-dim': node.bucket === 'bad' }
-          ]}
+          class="qs-item"
+          class:qs-item-active={isHighlighted}
+          class:qs-item-dim={node.bucket === 'bad'}
           role="option"
           tabindex="-1"
           aria-selected={isSelected}
@@ -411,8 +421,8 @@
   .qs-scrim {
     position: fixed;
     inset: 0;
-    z-index: calc(var(--z-popover) - 1);
-    background: var(--scrim);
+    z-index: 999;
+    background: rgba(3, 16, 30, 0.45);
     animation: qsFade var(--duration-move) var(--ease-out);
   }
 

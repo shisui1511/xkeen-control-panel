@@ -117,7 +117,7 @@
                   onclick={() => selectDevice(d.ip)}
                 >
                   <span class="xdev-name">{deviceLabel(d)}</span>
-                  {#if d.device}<span class="xdev-ip mono">{d.ip}</span>{/if}
+                  {#if d.device}<span class="xdev-ip font-mono">{d.ip}</span>{/if}
                   <span class="xdev-counts">
                     {$t('xlog.connections', { n: String(d.connections) })}
                     {#if d.rejected > 0}
@@ -126,7 +126,7 @@
                       </span>
                     {/if}
                   </span>
-                  <span class="xdev-top mono">{d.top_destinations.join(', ')}</span>
+                  <span class="xdev-top font-mono">{d.top_destinations.join(', ')}</span>
                 </button>
               </li>
             {/each}
@@ -137,7 +137,7 @@
               <label class="visually-hidden" for="xdev-dest">{$t('xlog.filter_dest')}</label>
               <input
                 id="xdev-dest"
-                class="input input-mono"
+                class="input font-mono"
                 type="search"
                 placeholder={$t('xlog.filter_dest')}
                 value={destInput}
@@ -165,9 +165,9 @@
                 <tbody>
                   {#each data.report.entries as e, i (i)}
                     <tr class:is-rejected={e.status === 'rejected'}>
-                      <td class="mono">{e.time.slice(11)}</td>
+                      <td class="font-mono">{e.time.slice(11)}</td>
                       <td>{deviceLabel(e)}</td>
-                      <td class="mono xdev-dest">
+                      <td class="font-mono xdev-dest">
                         {#if e.status === 'rejected'}
                           {e.reason}
                         {:else}
@@ -175,7 +175,7 @@
                           {#if e.network}<span class="xdev-net">{e.network}</span>{/if}
                         {/if}
                       </td>
-                      <td class="mono">
+                      <td class="font-mono">
                         {#if e.inbound}{e.inbound} →
                         {/if}{e.outbound || '—'}
                       </td>
@@ -338,7 +338,7 @@
   .xdev-net {
     margin-left: var(--spacing-1);
     font-size: var(--font-size-xs);
-    color: var(--fg-dim);
+    color: var(--fg-faint);
   }
 
   .visually-hidden {

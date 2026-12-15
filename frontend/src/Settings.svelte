@@ -183,8 +183,7 @@
 
       const res = await apiFetch('/api/snapshots/upload', {
         method: 'POST',
-        body: formData,
-        timeoutMs: 180_000
+        body: formData
       });
 
       if (res.ok) {
@@ -231,7 +230,7 @@
   async function downloadDiagnostics() {
     downloadingDiagnostics = true;
     try {
-      const res = await apiFetch('/api/system/diagnostics', { timeoutMs: 180_000 });
+      const res = await apiFetch('/api/system/diagnostics');
       if (!res.ok) {
         showToast('error', await res.text());
         return;
@@ -266,8 +265,7 @@
       await apiFetchJSON('/api/snapshots/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ label: snapshotLabel }),
-        timeoutMs: 120_000
+        body: JSON.stringify({ label: snapshotLabel })
       });
       snapshotLabel = '';
       showToast('success', $t('settings.snapshot_created'));
@@ -296,7 +294,7 @@
     try {
       const result = await apiFetchJSON<ApplyResult & { skipped_stoplist?: string[] }>(
         `/api/snapshots/${id}/restore`,
-        { method: 'POST', timeoutMs: 120_000 }
+        { method: 'POST' }
       );
       notifyApplyOutcome(result, { restartedMessage: $t('settings.snapshot_restored') });
       // Файлы со стоп-словами XKeen в корне каталога Xray не восстанавливаются:
@@ -434,8 +432,7 @@
         headers: {
           'Content-Type': 'application/json'
         },
-        body: data,
-        timeoutMs: 90_000
+        body: data
       });
       if (saveRes.ok) {
         showToast('success', $t('settings.backup_restore_success'));
@@ -493,8 +490,7 @@
         headers: {
           'Content-Type': 'application/json'
         },
-        body: data,
-        timeoutMs: 90_000
+        body: data
       });
       if (saveRes.ok) {
         showToast('success', $t('settings.backup_created'));
@@ -1267,7 +1263,7 @@
                       {$t('settings.backup_restore_btn')}
                     </button>
                     <button
-                      class="btn btn-danger-soft btn-sm"
+                      class="btn btn-danger btn-sm"
                       onclick={() => deleteBackup(backup)}
                       title={$t('app.delete')}
                     >
@@ -1357,7 +1353,7 @@
                             {/if}
                           </button>
                           <button
-                            class="btn btn-danger-soft btn-sm"
+                            class="btn btn-danger btn-sm"
                             onclick={() => deleteSnapshot(snap.id)}
                             disabled={creatingSnapshot || uploading || restoringSnapshot !== ''}
                           >
@@ -2178,12 +2174,12 @@
   }
 
   .field-row-val.mono {
-    font-family: var(--font-family-mono);
+    font-family: var(--font-mono);
     font-size: var(--font-size-xs);
   }
 
   .mono {
-    font-family: var(--font-family-mono);
+    font-family: var(--font-mono);
     font-size: var(--font-size-xs);
   }
 
@@ -2194,7 +2190,7 @@
     border-radius: var(--radius-md);
     background: var(--bg-card);
     color: var(--fg-primary);
-    font-family: var(--font-family-mono);
+    font-family: var(--font-mono);
     display: inline-flex;
     align-items: center;
   }

@@ -71,7 +71,7 @@ export async function applyToKernel(target: ApplyTarget): Promise<ApplyResult> {
   try {
     data = await apiFetchJSON<Partial<ApplyResult> | null>(
       `/api/service/control?action=apply&${query}`,
-      { method: 'POST', timeoutMs: 120_000 }
+      { method: 'POST' }
     );
   } catch (e: unknown) {
     const code = (e as { code?: unknown } | null)?.code;

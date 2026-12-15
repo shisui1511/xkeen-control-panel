@@ -1,15 +1,15 @@
 /* eslint-disable */
 // Страж шкалы движения: длительности переходов и разовых анимаций берутся из токенов
-// --duration-* / --transition-* (src/styles/tokens.css), а не пишутся числом. Разнобой
+// --duration-* / --transition-* (src/styles/global.css), а не пишутся числом. Разнобой
 // 0.1s / 0.15s / 0.18s / 0.2s делает отклик панели неровным, и его не видно на ревью.
 // Проверяются объявления transition, transition-duration и animation в .svelte и .css.
 // Разрешены: 0s/0ms (выключение движения), бесконечные циклы (спиннеры, пульс — у них
-// свой ритм), отрицательные и любые animation-delay, объявления токенов в :root tokens.css.
+// свой ритм), отрицательные и любые animation-delay, объявления токенов в :root global.css.
 const fs = require('fs');
 const path = require('path');
 
 const SRC = path.join(__dirname, '../src');
-const TOKENS = path.join(SRC, 'styles/tokens.css');
+const GLOBAL = path.join(SRC, 'styles/global.css');
 const DUR = /(?<![\w-])(\d*\.?\d+)(ms|s)\b/g;
 
 function walk(dir, out = []) {
@@ -32,7 +32,7 @@ for (const file of walk(SRC)) {
     if (prop === 'animation' && /\binfinite\b/.test(value)) continue;
     const raw = [...value.matchAll(DUR)].filter((d) => Number(d[1]) !== 0);
     if (raw.length === 0) continue;
-    if (file === TOKENS && /^\s*--/.test(text.slice(text.lastIndexOf('\n', m.index) + 1, m.index)))
+    if (file === GLOBAL && /^\s*--/.test(text.slice(text.lastIndexOf('\n', m.index) + 1, m.index)))
       continue;
     const line = text.slice(0, m.index).split('\n').length;
     problems.push(

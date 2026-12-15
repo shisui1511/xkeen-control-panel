@@ -76,24 +76,20 @@
   const running = $derived(apply?.running ?? false);
   const result = $derived(apply?.result ?? null);
 
-  const isSilentTrigger = (trigger?: string) =>
-    trigger === 'source_refresh' || trigger === 'limit_tail';
-
-  // Фоновое обновление источника (D-29) и сверка хвоста профиля по лимитам (limit_tail)
-  // идут тем же конвейером, но тихо: панель хода не открывается ни во время запуска,
-  // ни по итогу. Отказ виден в уведомлениях раздела.
+  // Фоновое обновление источника (D-29) идёт тем же конвейером, но тихо: панель хода
+  // не открывается ни во время запуска, ни по итогу. Отказ виден в уведомлениях раздела.
   // Запуск перехвата DNS, отменённый до записи файлов, тоже тихий: исход
   // транзакции перехвата показывают её карточка и история, а не общий ход применения
   const silent = $derived(
-    isSilentTrigger(apply?.trigger) ||
+    apply?.trigger === 'source_refresh' ||
       (apply?.trigger === 'dns_takeover' && !running && result?.code === 'before_write_failed')
   );
 
-  // Фаза запуска: starting — запущено здесь, но ход ещё не пошёл; фоновые триггеры — idle.
+  // Фаза запуска: starting — запущено здесь, но ход ещё не пошёл; фоновое обновление — idle.
   // Каждый переход в starting или running открывает ход заново: «Скрыть», нажатое между
   // «Применить» и началом хода, снимается этим началом
   const runPhase = derived([layerSnapshot, applyStartedHere], ([s, here]) => {
-    if (isSilentTrigger(s?.apply.trigger)) return 'idle';
+    if (s?.apply.trigger === 'source_refresh') return 'idle';
     if (s?.apply.running) return 'running';
     return here ? 'starting' : 'idle';
   });

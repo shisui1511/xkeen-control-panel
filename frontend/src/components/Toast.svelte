@@ -1,7 +1,6 @@
 <script lang="ts">
   import { toastStore, type ToastItem } from '../stores';
   import Icon from '../lib/components/Icon.svelte';
-  import Button from './Button.svelte';
   import { t } from '../i18n';
   import { fly, flip, easeOut, DURATION } from '../lib/motion.svelte';
 
@@ -41,17 +40,16 @@
       </span>
       <span class="toast__message">{toast.message}</span>
       {#if toast.action}
-        <Button
-          variant="secondary"
-          size="sm"
-          class="toast__action"
+        <button
+          type="button"
+          class="btn btn-secondary toast__action"
           onclick={() => {
             toast.action?.onClick();
             dismiss(toast.id);
           }}
         >
           {toast.action.label}
-        </Button>
+        </button>
       {/if}
       <button
         type="button"
@@ -59,7 +57,7 @@
         onclick={() => dismiss(toast.id)}
         aria-label={$t('app.dismiss')}
       >
-        <Icon name="close" size={14} />
+        ×
       </button>
     </div>
   {/each}
@@ -68,8 +66,8 @@
 <style>
   .toast-container {
     position: fixed;
-    top: var(--spacing-4);
-    right: var(--spacing-4);
+    top: 78px;
+    right: 18px;
     z-index: var(--z-toast);
     display: flex;
     flex-direction: column;
@@ -86,7 +84,7 @@
     background: linear-gradient(180deg, var(--surface-overlay-from), var(--surface-overlay-to));
     color: var(--fg-primary);
     border: 1px solid var(--border);
-    box-shadow: var(--shadow-lg);
+    box-shadow: 0 20px 36px -16px rgba(0, 0, 0, 0.6);
     pointer-events: all;
     font-family: var(--font-family-sans);
     font-size: var(--font-size-sm);
@@ -95,25 +93,25 @@
   .toast--success {
     border-left-color: var(--success);
     box-shadow:
-      var(--shadow-lg),
+      0 20px 36px -16px rgba(0, 0, 0, 0.6),
       0 0 24px -4px color-mix(in srgb, var(--success) 25%, transparent);
   }
   .toast--error {
     border-left-color: var(--danger);
     box-shadow:
-      var(--shadow-lg),
+      0 20px 36px -16px rgba(0, 0, 0, 0.6),
       0 0 24px -4px color-mix(in srgb, var(--danger) 25%, transparent);
   }
   .toast--warning {
     border-left-color: var(--warning);
     box-shadow:
-      var(--shadow-lg),
+      0 20px 36px -16px rgba(0, 0, 0, 0.6),
       0 0 24px -4px color-mix(in srgb, var(--warning) 25%, transparent);
   }
   .toast--info {
     border-left-color: var(--accent);
     box-shadow:
-      var(--shadow-lg),
+      0 20px 36px -16px rgba(0, 0, 0, 0.6),
       0 0 24px -4px var(--accent-soft);
   }
   .toast__icon {
@@ -138,22 +136,22 @@
   .toast__message {
     flex: 1;
     line-height: 1.4;
-    overflow-wrap: anywhere;
+    word-break: break-word;
   }
-  .toast :global(.toast__action) {
+  .toast__action {
     flex-shrink: 0;
+    padding: var(--spacing-1) var(--spacing-2-5);
+    font-size: var(--font-size-xs);
   }
   .toast__close {
     flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
     background: transparent;
     border: 0;
     cursor: pointer;
     color: var(--fg-dim);
+    font-size: var(--font-size-xl);
     line-height: 1;
-    padding: var(--spacing-0-5) 0 var(--spacing-0-5) var(--spacing-1-5);
+    padding: 0 0 0 var(--spacing-1-5);
     transition: color var(--transition-fast);
   }
   .toast__close:hover {
@@ -164,9 +162,9 @@
   @media (max-width: 768px) {
     .toast-container {
       top: auto;
-      left: max(var(--spacing-3), env(safe-area-inset-left));
-      right: max(var(--spacing-3), env(safe-area-inset-right));
-      bottom: calc(var(--dock-space) + var(--spacing-3));
+      left: max(12px, env(safe-area-inset-left));
+      right: max(12px, env(safe-area-inset-right));
+      bottom: calc(var(--dock-space) + 12px);
       max-width: none;
     }
 
@@ -174,15 +172,10 @@
       align-items: center;
       padding: var(--spacing-3) var(--spacing-2) var(--spacing-3) var(--spacing-3-5);
     }
-  }
 
-  @media (max-width: 768px), (pointer: coarse) {
     .toast__close {
-      min-width: 44px;
-      min-height: 44px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
+      min-width: 36px;
+      min-height: 36px;
       padding: 0;
     }
   }

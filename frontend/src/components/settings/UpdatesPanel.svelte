@@ -15,6 +15,7 @@
   } from '../../lib/releaseNotes';
   import Icon from '../../lib/components/Icon.svelte';
   import SegmentedControl, { type SegmentItem } from '../SegmentedControl.svelte';
+  import Modal from '../Modal.svelte';
   import Section from '../Section.svelte';
   import Select from '../Select.svelte';
   import { updateState, refreshUpdateState, type UpdateCheckState } from '../../lib/updateNotify';
@@ -68,6 +69,7 @@
   const failure = $derived(status ? failureView(status) : null);
   let installing = $state(false);
   let backups = $state<Backup[]>([]);
+  let showConfirmInstall = $state(false);
 
   let sseSource: EventSource | null = null;
   let reconnecting = $state(false);
@@ -115,40 +117,39 @@
 
   const digest = $derived.by(() => {
     const highlights: string[] = [];
-    const seenHighlight: Record<string, true> = Object.create(null);
-    const groups: Partial<Record<NoteKind, { items: NoteItem[]; more: number }>> =
-      Object.create(null);
-    const seenItem: Record<string, true> = Object.create(null);
+    const seenHighlight = new Set<string>();
+    const groups = new Map<NoteKind, { items: NoteItem[]; more: number }>();
+    const seenItem = new Set<string>();
     for (const note of notes) {
       for (const line of note.summary) {
         const text = capitalize(line);
         const key = text.toLocaleLowerCase();
-        if (seenHighlight[key]) continue;
-        seenHighlight[key] = true;
+        if (seenHighlight.has(key)) continue;
+        seenHighlight.add(key);
         highlights.push(text);
       }
       for (const section of note.sections) {
-        const group = groups[section.kind] ?? { items: [], more: 0 };
-        groups[section.kind] = group;
+        const group = groups.get(section.kind) ?? { items: [], more: 0 };
+        groups.set(section.kind, group);
         group.more += section.more;
         for (const item of section.items) {
           const key = item.text.toLocaleLowerCase();
-          if (seenItem[key]) continue;
-          seenItem[key] = true;
+          if (seenItem.has(key)) continue;
+          seenItem.add(key);
           group.items.push({ ...item, text: capitalize(item.text) });
         }
       }
     }
     // Пункт, повторяющий главное слово в слово, в главном и остаётся
-    const onlyItems = Object.values(groups).flatMap((g) => g.items);
+    const onlyItems = [...groups.values()].flatMap((g) => g.items);
     const shownHighlights =
       onlyItems.length === highlights.length &&
-      onlyItems.every((it) => Boolean(seenHighlight[capitalize(it.text).toLocaleLowerCase()]))
+      onlyItems.every((it) => seenHighlight.has(capitalize(it.text).toLocaleLowerCase()))
         ? []
         : highlights;
     return {
       highlights: shownHighlights,
-      groups: KIND_ORDER.filter((k) => Boolean(groups[k])).map((k) => ({ kind: k, ...groups[k]! }))
+      groups: KIND_ORDER.filter((k) => groups.has(k)).map((k) => ({ kind: k, ...groups.get(k)! }))
     };
   });
 
@@ -401,32 +402,11 @@
     };
   }
 
-  async function confirmInstallUpdate() {
-    const versionLabel = info?.latest_version ?? '';
-    const sizeLabel = info?.download_size ? formatBytes(info.download_size) : '—';
-    const ok = await showConfirm({
-      title: $t('settings.update_confirm_title'),
-      objectName: versionLabel,
-      objectMono: true,
-      message: $t('settings.update_confirm_text', {
-        version: versionLabel,
-        size: sizeLabel
-      }),
-      confirmLabel: $t('settings.update_install_btn'),
-      cancelLabel: $t('settings.update_confirm_cancel'),
-      variant: 'primary'
-    });
-    if (!ok) return;
-    await installUpdate();
-  }
-
   async function installUpdate() {
+    showConfirmInstall = false;
     installing = true;
     try {
-      await apiFetchJSON(`/api/update/install?channel=${channel}`, {
-        method: 'POST',
-        timeoutMs: 120_000
-      });
+      await apiFetchJSON(`/api/update/install?channel=${channel}`, { method: 'POST' });
       startStatusSSE();
     } catch (e: any) {
       installing = false;
@@ -450,8 +430,7 @@
       await apiFetchJSON('/api/update/rollback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ backup: backup.name }),
-        timeoutMs: 120_000
+        body: JSON.stringify({ backup: backup.name })
       });
       startStatusSSE();
     } catch (e: any) {
@@ -514,7 +493,7 @@
       </div>
 
       {#if status && status.status !== 'idle' && (busy || status.status === 'failed')}
-        <div class={['update-progress', { failed: status.status === 'failed' }]} aria-live="polite">
+        <div class="update-progress" class:failed={status.status === 'failed'} aria-live="polite">
           <div class="progress-head">
             <span class="progress-stage">{stageLabel(status.status)}</span>
             {#if status.status === 'downloading' && status.total}
@@ -529,7 +508,8 @@
           {#if status.status !== 'failed'}
             <div class="progress-bar">
               <div
-                class={['progress-fill', { 'progress-pulse': reconnecting }]}
+                class="progress-fill"
+                class:progress-pulse={reconnecting}
                 style:width="{reconnecting ? 100 : status.progress}%"
               ></div>
             </div>
@@ -596,7 +576,7 @@
                 {$t(availableView.key, availableView.params)}
               </div>
             {/if}
-            <button class="btn btn-primary" onclick={confirmInstallUpdate}>
+            <button class="btn btn-primary" onclick={() => (showConfirmInstall = true)}>
               {$t('settings.install_update')}
             </button>
           </div>
@@ -849,9 +829,30 @@
   </Section>
 </div>
 
+<Modal
+  open={showConfirmInstall}
+  title={$t('settings.update_confirm_title')}
+  onclose={() => (showConfirmInstall = false)}
+>
+  <p class="confirm-text">
+    {$t('settings.update_confirm_text', {
+      version: info?.latest_version ?? '',
+      size: info?.download_size ? formatBytes(info.download_size) : '—'
+    })}
+  </p>
+  <div class="modal-actions">
+    <button class="btn btn-secondary" onclick={() => (showConfirmInstall = false)}>
+      {$t('app.cancel')}
+    </button>
+    <button class="btn btn-primary" onclick={installUpdate}>
+      {$t('settings.update_install_btn')}
+    </button>
+  </div>
+</Modal>
+
 <style>
   .mono {
-    font-family: var(--font-family-mono);
+    font-family: var(--font-mono);
     font-size: var(--font-size-xs);
   }
 
@@ -1351,6 +1352,20 @@
   .auto-error {
     color: var(--danger);
     word-break: break-word;
+  }
+
+  .confirm-text {
+    margin: 0;
+    font-size: var(--font-size-base);
+    color: var(--fg-secondary);
+    line-height: 1.5;
+  }
+
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--spacing-3);
+    margin-top: var(--spacing-4);
   }
 
   @media (max-width: 480px) {

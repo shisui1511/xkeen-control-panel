@@ -65,32 +65,29 @@
     if (typeof window === 'undefined') return {};
     const styles = getComputedStyle(document.documentElement);
 
-    const bgTerminal = styles.getPropertyValue('--bg-terminal').trim() || '#050d16';
-    const fgTerminalBlack = styles.getPropertyValue('--fg-terminal-black').trim() || '#1e293b';
+    const bgDeep = styles.getPropertyValue('--bg-deep').trim() || '#07182a';
     const fgTerminal = styles.getPropertyValue('--fg-terminal').trim() || '#d9e7f4';
-    const fgTerminalDim = styles.getPropertyValue('--fg-terminal-dim').trim() || '#8aa0b7';
-    const fgTerminalInfo = styles.getPropertyValue('--fg-terminal-info').trim() || '#29c2f0';
-    const fgTerminalError = styles.getPropertyValue('--fg-terminal-error').trim() || '#f77b8a';
-    const fgTerminalSuccess = styles.getPropertyValue('--fg-terminal-success').trim() || '#46d18a';
-    const fgTerminalWarn = styles.getPropertyValue('--fg-terminal-warn').trim() || '#f0b450';
-    const fgTerminalMagenta = styles.getPropertyValue('--fg-terminal-magenta').trim() || '#d8b4fe';
+    const accent = styles.getPropertyValue('--accent').trim() || '#29c2f0';
+    const danger = styles.getPropertyValue('--danger').trim() || '#f4707f';
+    const success = styles.getPropertyValue('--success').trim() || '#46d18a';
+    const warning = styles.getPropertyValue('--warning').trim() || '#f0b450';
     const accentRgb = styles.getPropertyValue('--accent-rgb').trim() || '41, 194, 240';
 
     return {
-      background: bgTerminal,
+      background: bgDeep,
       foreground: fgTerminal,
-      cursor: fgTerminalInfo,
-      cursorAccent: bgTerminal,
+      cursor: accent,
+      cursorAccent: bgDeep,
       selectionBackground: `rgba(${accentRgb}, 0.3)`,
-      black: fgTerminalBlack,
-      red: fgTerminalError,
-      green: fgTerminalSuccess,
-      yellow: fgTerminalWarn,
-      blue: fgTerminalInfo,
-      magenta: fgTerminalMagenta,
+      black: '#0c2237',
+      red: danger,
+      green: success,
+      yellow: warning,
+      blue: accent,
+      magenta: '#c084fc',
       cyan: '#38bdf8',
       white: fgTerminal,
-      brightBlack: fgTerminalDim,
+      brightBlack: '#3e5774',
       brightRed: '#fb7185',
       brightGreen: '#4ade80',
       brightYellow: '#fde047',
@@ -284,7 +281,7 @@
     });
     themeObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-theme', 'data-scheme', 'data-accent', 'class']
+      attributeFilter: ['data-theme', 'data-accent', 'class']
     });
 
     window.addEventListener('keydown', handleKeydown);
@@ -327,7 +324,9 @@
 </script>
 
 <div
-  class={['terminal-card', { fullscreen: isFullscreen, compact: isInstaller }]}
+  class="terminal-card"
+  class:fullscreen={isFullscreen}
+  class:compact={isInstaller}
   data-cols={currentCols}
   data-rows={currentRows}
 >
@@ -514,7 +513,7 @@
     inset: 0;
     width: 100vw;
     height: 100vh;
-    z-index: var(--z-fullscreen);
+    z-index: 9999;
     border-radius: 0;
     border: none;
     box-shadow: none;

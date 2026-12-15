@@ -165,7 +165,7 @@ function checkAreas(file, raw) {
 function checkSpecial(file, subject, scope) {
   switch (scope.special) {
     case 'exactly-one-dashboard-legacyRedirectHash-call':
-      if (file === 'frontend/src/components/shell/AppShell.svelte') {
+      if (file === 'frontend/src/Dashboard.svelte') {
         const code = subject.unquoted.replace(/\bfunction\s+legacyRedirectHash\s*\(/g, blank);
         if ([...code.matchAll(/\blegacyRedirectHash\s*\(/g)].length !== 1) {
           violations.push(`${file}: ожидается ровно один вызов legacyRedirectHash`);
