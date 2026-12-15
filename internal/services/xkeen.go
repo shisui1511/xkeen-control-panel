@@ -41,6 +41,9 @@ type XKeenService struct {
 	stateMu         sync.Mutex
 	intentionalStop bool
 	inRestartUntil  time.Time
+	// beforeLifecycleHook вызывается перед Stop/Restart/SwitchKernel до запуска xkeen
+	// (например, чтобы снять финальную дельту счётчиков Xray до перезапуска ядра).
+	beforeLifecycleHook func()
 	// lifecycleHook вызывается после любого Start/Stop/Restart/SwitchKernel
 	// (при любом исходе): кэш статуса помечается устаревшим
 	lifecycleHook func()
@@ -215,6 +218,8 @@ func (s *XKeenService) Start() (string, error) {
 }
 
 func (s *XKeenService) Stop() (string, error) {
+	s.runBeforeLifecycleHook()
+
 	s.stateMu.Lock()
 	s.intentionalStop = true
 	s.stateMu.Unlock()
@@ -226,6 +231,8 @@ func (s *XKeenService) Stop() (string, error) {
 }
 
 func (s *XKeenService) Restart() (string, error) {
+	s.runBeforeLifecycleHook()
+
 	s.stateMu.Lock()
 	s.intentionalStop = false
 	s.inRestartUntil = s.now().Add(xkeenRestartWindow)
@@ -241,6 +248,8 @@ func (s *XKeenService) SwitchKernel(name string) (string, error) {
 	if name != "xray" && name != "mihomo" {
 		return "", fmt.Errorf("invalid kernel: %s", name)
 	}
+
+	s.runBeforeLifecycleHook()
 
 	s.stateMu.Lock()
 	s.intentionalStop = false
@@ -259,6 +268,23 @@ func (s *XKeenService) SwitchKernel(name string) (string, error) {
 	s.RecordAction("switch_kernel:"+name, out, err)
 	s.runLifecycleHook()
 	return out, err
+}
+
+// SetBeforeLifecycleHook задаёт колбэк, вызываемый перед Stop, Restart и
+// SwitchKernel строго до запуска xkeen. Колбэк вызывается вне stateMu.
+func (s *XKeenService) SetBeforeLifecycleHook(fn func()) {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	s.beforeLifecycleHook = fn
+}
+
+func (s *XKeenService) runBeforeLifecycleHook() {
+	s.stateMu.Lock()
+	hook := s.beforeLifecycleHook
+	s.stateMu.Unlock()
+	if hook != nil {
+		hook()
+	}
 }
 
 // SetLifecycleHook задаёт колбэк, вызываемый после Start, Stop, Restart и
