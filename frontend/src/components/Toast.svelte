@@ -68,8 +68,8 @@
 <style>
   .toast-container {
     position: fixed;
-    top: 78px;
-    right: 18px;
+    top: var(--spacing-4);
+    right: var(--spacing-4);
     z-index: var(--z-toast);
     display: flex;
     flex-direction: column;
@@ -138,7 +138,7 @@
   .toast__message {
     flex: 1;
     line-height: 1.4;
-    word-break: break-word;
+    overflow-wrap: anywhere;
   }
   .toast :global(.toast__action) {
     flex-shrink: 0;
@@ -164,9 +164,9 @@
   @media (max-width: 768px) {
     .toast-container {
       top: auto;
-      left: max(12px, env(safe-area-inset-left));
-      right: max(12px, env(safe-area-inset-right));
-      bottom: calc(var(--dock-space) + 12px);
+      left: max(var(--spacing-3), env(safe-area-inset-left));
+      right: max(var(--spacing-3), env(safe-area-inset-right));
+      bottom: calc(var(--dock-space) + var(--spacing-3));
       max-width: none;
     }
 
