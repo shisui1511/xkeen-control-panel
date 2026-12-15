@@ -79,7 +79,7 @@
   .password-toggle {
     position: absolute;
     top: 50%;
-    right: 6px;
+    right: var(--spacing-1-5);
     transform: translateY(-50%);
     display: inline-flex;
     align-items: center;
@@ -101,7 +101,7 @@
 
   @media (max-width: 768px), (pointer: coarse) {
     .password-field :global(input) {
-      padding-right: var(--input-h);
+      padding-right: var(--spacing-12);
     }
 
     .password-toggle {

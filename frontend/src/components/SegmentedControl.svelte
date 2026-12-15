@@ -53,9 +53,14 @@
   {#each items as item (item.value)}
     <button
       type="button"
-      class="seg-item {item.class ?? ''}"
-      class:active={item.value === value}
-      class:partial={item.value !== value && partial.includes(item.value)}
+      class={[
+        'seg-item',
+        item.class,
+        {
+          active: item.value === value,
+          partial: item.value !== value && partial.includes(item.value)
+        }
+      ]}
       data-value={item.value}
       data-testid={item.testId}
       aria-pressed={pressedState(item)}
@@ -144,6 +149,12 @@
   }
 
   @media (max-width: 768px), (pointer: coarse) {
+    .seg {
+      padding: 0;
+      border: 0;
+      box-shadow: inset 0 0 0 1px var(--border-control);
+    }
+
     .seg-item {
       min-height: 44px;
       height: var(--btn-h);
