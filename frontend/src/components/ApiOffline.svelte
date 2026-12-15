@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '../i18n';
+  import Icon from '../lib/components/Icon.svelte';
   import Button from './Button.svelte';
 
   // Плашка «Mihomo API оффлайн»: причина по состоянию ядер, без адреса контроллера и без
@@ -47,23 +48,7 @@
 
   <div class="api-offline-body">
     <div class="api-offline-title">
-      <svg
-        width="13"
-        height="13"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2.2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M2 8.5a16 16 0 0 1 20 0" />
-        <path d="M5 12a11 11 0 0 1 14 0" />
-        <path d="M8.5 15.5a6 6 0 0 1 7 0" />
-        <circle cx="12" cy="19" r="1" fill="currentColor" />
-        <path d="M3 3l18 18" stroke-width="2.6" />
-      </svg>
+      <Icon name="wifi-off" size={14} />
       {$t('apioffline.title')}
     </div>
     <div class="api-offline-desc">{text}</div>
