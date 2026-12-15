@@ -24,6 +24,7 @@ const MAIN_ROOT = resolveMainRoot(ROOT);
 const CAPTURE_SCRIPT = path.join(__dirname, "capture-preview.mjs");
 
 const TAG_RE = /^v\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?$/;
+const STABLE_TAG_RE = /^v\d+\.\d+\.\d+$/;
 const TARGET_RE = /^[a-z0-9]+$/;
 
 const BOOL_FLAGS = {
@@ -106,12 +107,23 @@ function buildCaptureArgs(assetsDir, target) {
   return args;
 }
 
+function writePreviewReleaseMarker(assetsDir, releaseTag) {
+  if (!releaseTag || !STABLE_TAG_RE.test(releaseTag)) return;
+  fs.mkdirSync(assetsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(assetsDir, ".preview-release"),
+    `${releaseTag}\n`,
+    "utf8",
+  );
+}
+
 function runLocalMode(opts) {
   const assetsDir = path.join(ROOT, ".github/assets");
   execFileSync("node", buildCaptureArgs(assetsDir, opts.target), {
     cwd: ROOT,
     stdio: "inherit",
   });
+  writePreviewReleaseMarker(assetsDir, opts.release);
   console.log("preview-pr: local");
 }
 
@@ -264,11 +276,10 @@ function runPrMode(opts) {
       ["-C", MAIN_ROOT, "worktree", "add", "--detach", wtPath, "origin/main"],
       { stdio: "inherit" },
     );
-    const captureArgs = buildCaptureArgs(
-      path.join(wtPath, ".github/assets"),
-      opts.target,
-    );
+    const wtAssetsDir = path.join(wtPath, ".github/assets");
+    const captureArgs = buildCaptureArgs(wtAssetsDir, opts.target);
     execFileSync("node", captureArgs, { cwd: ROOT, stdio: "inherit" });
+    writePreviewReleaseMarker(wtAssetsDir, opts.release);
 
     const committed = commitAssetsInWorktree(wtPath, meta);
     if (!committed) {

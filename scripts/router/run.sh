@@ -3093,6 +3093,7 @@ cat "$RT_REPORT/summary.md"
 # прогона не меняется.
 publish_release_status() {
   RT_PREVIEW_TARGET=""
+  RT_PREVIEW_WATCH_TAG=""
   [ -n "${RELEASE:-}" ] || return 0
   case "$SUITE_NAME" in
     smoke | full | delta) ;;
@@ -3184,9 +3185,11 @@ publish_release_status() {
         sh "$SCRIPT_DIR/release-status.sh" "$RELEASE" "$_pctx" "$_pstate" "$_pdesc" || _prc=$?
         if [ "$_prc" -eq 0 ]; then
           _pline="- Статус на GitHub: $_pctx $_pstate"
-          if [ "$SUITE_NAME" = smoke ] && [ "$_pstate" = success ] && [ "$_parch" = arm64 ] && [ -z "$RT_PREVIEW_TARGET" ]; then
-            if printf '%s\n' "$RELEASE" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+          if [ "$SUITE_NAME" = smoke ] && [ "$_pstate" = success ] && [ "$_parch" = arm64 ]; then
+            if [ -z "$RT_PREVIEW_TARGET" ] && printf '%s\n' "$RELEASE" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
               RT_PREVIEW_TARGET=$_pt
+            elif [ -z "$RT_PREVIEW_WATCH_TAG" ] && printf '%s\n' "$RELEASE" | grep -Eq '^v[0-9]+\.[0-9]+\.[1-9][0-9]*-beta\.[0-9]+$'; then
+              RT_PREVIEW_WATCH_TAG=${RELEASE%%-*}
             fi
           fi
         else
@@ -3329,11 +3332,23 @@ auto_bisect() {
   done
 }
 
-# Автоматическое обновление скриншотов и превью README после зелёного смоука стабильного релиза.
-# Выполняется под уже удерживаемой блокировкой стенда (RT_LOCK_HELD=1); сбой не меняет код выхода прогона.
+# Автоматическое обновление скриншотов и превью README после зелёного смоука стабильного релиза
+# или патч-пререлиза (фоновое ожидание публикации vX.Y.Z). Сбой не меняет код выхода прогона.
 auto_update_preview() {
-  [ -n "${RT_PREVIEW_TARGET:-}" ] || return 0
   [ "$RT_INTR" != 1 ] || return 0
+  if [ -n "${RT_PREVIEW_WATCH_TAG:-}" ] && [ -z "${RT_PREVIEW_TARGET:-}" ]; then
+    if [ "${RT_SKIP_PREVIEW:-0}" = 1 ]; then
+      echo "- Превью README: пропущено (RT_SKIP_PREVIEW=1)" >>"$RT_REPORT/summary.md"
+      return 0
+    fi
+    if [ -f "$ROOT/.github/scripts/watch-stable-preview.sh" ]; then
+      nohup sh "$ROOT/.github/scripts/watch-stable-preview.sh" "$RT_PREVIEW_WATCH_TAG" >/dev/null 2>&1 &
+      echo "- Превью README: ожидание публикации $RT_PREVIEW_WATCH_TAG в фоне" >>"$RT_REPORT/summary.md"
+      echo "router-test: Превью README: ожидание публикации $RT_PREVIEW_WATCH_TAG в фоне"
+    fi
+    return 0
+  fi
+  [ -n "${RT_PREVIEW_TARGET:-}" ] || return 0
   if [ "${RT_SKIP_PREVIEW:-0}" = 1 ]; then
     echo "- Превью README: пропущено (RT_SKIP_PREVIEW=1)" >>"$RT_REPORT/summary.md"
     return 0
