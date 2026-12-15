@@ -394,7 +394,7 @@
 
   .diff-line-collapsed {
     background: var(--surface-tint-faint);
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     text-align: center;
     font-style: italic;
     padding: var(--spacing-1) 0;
@@ -412,7 +412,7 @@
     display: grid;
     place-items: center;
     height: 100%;
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     font-size: var(--font-size-xs);
   }
 
@@ -422,7 +422,7 @@
       position: absolute;
       inset: 0;
       height: auto;
-      z-index: 25;
+      z-index: var(--z-drawer);
       display: flex;
       flex-direction: column;
       border-top: none;
