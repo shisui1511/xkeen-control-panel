@@ -251,7 +251,7 @@
       <p class="ss-hint">{$t('cfg.nodes.settings_exclude_hint')}</p>
     </div>
 
-    <FormField id="{uid}-interval" label={$t('cfg.nodes.settings_interval')} class="ss-field">
+    <FormField id="{uid}-interval" label={$t('cfg.nodes.settings_interval')}>
       {#snippet children(field)}
         <Select
           id={field.id}
@@ -259,17 +259,13 @@
           bind:value={interval}
           {options}
           class="ss-interval-select"
-          title={options.find((o) => o.value === interval)?.label ?? ''}
+          ariaDescribedby={field.describedBy}
           data-testid="nodes-settings-interval"
         />
       {/snippet}
     </FormField>
 
-    <Disclosure
-      summary={$t('cfg.nodes.advanced')}
-      testid="nodes-settings-advanced"
-      class="ss-advanced"
-    >
+    <Disclosure summary={$t('cfg.nodes.advanced')} testid="nodes-settings-advanced">
       <div class="ss-advanced-body">
         <div class="ss-hwid">
           <Input

@@ -126,7 +126,7 @@
   <div class="pv-err-text">
     <strong>{text.title}</strong>
     <span class="pv-hint">{text.hint}</span>
-    <Disclosure summary={$t('cfg.nodes.details')} variant="subtle" class="pv-details">
+    <Disclosure summary={$t('cfg.nodes.details')} variant="subtle">
       <ul class="pv-detail-list">
         {#each errorDetailLines(e, $t, file) as line (line)}
           <li>{line}</li>
