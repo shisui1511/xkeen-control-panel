@@ -961,7 +961,7 @@ func main() {
 		}
 		if wizSvc != nil {
 			// Последней: наблюдатель стартует после слоя и служб, поэтому
-			// останавливается первым в списке runs.
+			// останавливается первым в стеке stopAll().
 			wizSvc.Start()
 			api.SetSetupWizardService(wizSvc)
 			stops.addRun("setup-wizard", wizSvc.Stop)
