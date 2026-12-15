@@ -58,14 +58,18 @@
     return `xkeen ${cmd}`;
   }
 
+  const DANGER_CMDS = new Set(['-stop', '-xray', '-mihomo']);
+  const SUCCESS_CMDS = new Set(['-start', '-status', '-auto']);
+  const ACCENT_CMDS = new Set(['-diag', '-tp']);
+
   function getCmdClass(cmd: CommandDef): string {
     const c = cmd.command;
-    if (cmd.dangerous || c === '-stop' || c === '-xray' || c === '-mihomo' || c.endsWith('br')) {
+    if (cmd.dangerous || DANGER_CMDS.has(c) || c.endsWith('br')) {
       return 'cmd-tile--danger';
     }
-    if (c === '-start' || c === '-status' || c === '-auto') return 'cmd-tile--success';
+    if (SUCCESS_CMDS.has(c)) return 'cmd-tile--success';
     if (c === '-restart' || c.startsWith('-u')) return 'cmd-tile--warning';
-    if (c === '-diag' || c === '-tp' || c.startsWith('__diag:') || c.endsWith('b')) {
+    if (ACCENT_CMDS.has(c) || c.startsWith('__diag:') || c.endsWith('b')) {
       return 'cmd-tile--accent';
     }
     return '';

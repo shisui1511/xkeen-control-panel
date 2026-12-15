@@ -148,6 +148,85 @@ export function lockNav(): () => void {
 let lastValidActiveKernel = '';
 let consecutiveCapabilitiesFailures = 0;
 
+function normalizeActiveKernel(data: CapabilitiesData): ReturnType<typeof kernelStateOf> {
+  // «Последнее валидное» работает только для переходного none и только в окне
+  // перезапуска: известное ядро не затирается, пока процесс поднимается. Вне окна
+  // none настоящий («ни одно ядро не запущено») — он виден как есть, а прежнее
+  // ядро забывается, чтобы следующий none не подменился устаревшим значением (D-07).
+  // Конфликт ничем не маскируется и не запоминается — он виден немедленно.
+  const incomingState = kernelStateOf(data);
+  if (incomingState === 'xray' || incomingState === 'mihomo') {
+    lastValidActiveKernel = incomingState;
+  } else if (incomingState === 'none') {
+    if (get(isServiceRestarting) && lastValidActiveKernel) {
+      data.active_kernel = lastValidActiveKernel;
+    } else {
+      lastValidActiveKernel = '';
+    }
+  }
+  return incomingState;
+}
+
+function applyCapabilitiesData(
+  data: CapabilitiesData,
+  incomingState: ReturnType<typeof kernelStateOf>
+): void {
+  if (!get(isKernelChecking)) {
+    capabilities.set(data);
+    return;
+  }
+  capabilities.update((current) => {
+    // Текущее значение сохраняется, только если ни старый, ни новый ответ не конфликтные
+    if (current && kernelStateOf(current) !== 'conflict' && incomingState !== 'conflict') {
+      return { ...data, active_kernel: current.active_kernel };
+    }
+    return data;
+  });
+}
+
+function syncNavCapsFromData(
+  data: CapabilitiesData,
+  incomingState: ReturnType<typeof kernelStateOf>
+): void {
+  // Меню заморожено на время установки: срез применится после снятия замка
+  if (get(navLockCount) !== 0) return;
+  // Конфликт в кэш меню не пишется: безопасный дефолт после сбоев (136-18)
+  const next = incomingState === 'conflict' ? null : toNavCaps(data);
+  if (next) {
+    const merged = mergeNavCaps(get(navCaps), next);
+    navCaps.set(merged);
+    writeNavCaps(merged);
+  } else if (get(navCaps) === null) {
+    // Ответ без пригодного активного ядра и кэша нет: скелетон не должен
+    // висеть вечно. Как «ядро не определилось» — группы Mihomo, без записи в кэш.
+    navCaps.set(SAFE_NAV_CAPS);
+  }
+}
+
+function handleCapabilitiesFailure(e: any): void {
+  // Cancelled poll: no state change.
+  if (e?.name === 'AbortError') return;
+  // Session expired: apiFetch already handled logout+toast+redirect centrally,
+  // wiping capabilities state here would just flash stale UI before the
+  // navigation completes.
+  if (e?.status === 401) return;
+
+  consecutiveCapabilitiesFailures++;
+  // Debounce network blips: during active service restart or for a single intermittent failure,
+  // do not instantly set mihomoApiState to down to avoid UI flickering.
+  if (!get(isServiceRestarting) && consecutiveCapabilitiesFailures >= 2) {
+    mihomoApiState.set('down');
+  }
+
+  // Холодный вход и API недоступен: без кэша скелетон меню висел бы вечно.
+  // После двух сбоев подряд (тот же порог дребезга) показываем безопасный дефолт.
+  // В localStorage он не пишется: кэш хранит только срез, подтверждённый
+  // сервером (D-16), а первый успешный ответ заменит дефолт настоящим срезом.
+  if (get(navCaps) === null && consecutiveCapabilitiesFailures >= 2 && get(navLockCount) === 0) {
+    navCaps.set(SAFE_NAV_CAPS);
+  }
+}
+
 export async function fetchCapabilities(signal?: AbortSignal): Promise<void> {
   try {
     const data = await apiFetchJSON<CapabilitiesData>('/api/capabilities', { signal });
@@ -157,51 +236,9 @@ export async function fetchCapabilities(signal?: AbortSignal): Promise<void> {
       clearRestartGrace();
     }
 
-    // «Последнее валидное» работает только для переходного none и только в окне
-    // перезапуска: известное ядро не затирается, пока процесс поднимается. Вне окна
-    // none настоящий («ни одно ядро не запущено») — он виден как есть, а прежнее
-    // ядро забывается, чтобы следующий none не подменился устаревшим значением (D-07).
-    // Конфликт ничем не маскируется и не запоминается — он виден немедленно.
-    const incomingState = kernelStateOf(data);
-    if (incomingState === 'xray' || incomingState === 'mihomo') {
-      lastValidActiveKernel = incomingState;
-    } else if (incomingState === 'none') {
-      if (get(isServiceRestarting) && lastValidActiveKernel) {
-        data.active_kernel = lastValidActiveKernel;
-      } else {
-        lastValidActiveKernel = '';
-      }
-    }
-
-    if (get(isKernelChecking)) {
-      capabilities.update((current) => {
-        // Текущее значение сохраняется, только если ни старый, ни новый ответ не конфликтные
-        if (current && kernelStateOf(current) !== 'conflict' && incomingState !== 'conflict') {
-          return {
-            ...data,
-            active_kernel: current.active_kernel
-          };
-        }
-        return data;
-      });
-    } else {
-      capabilities.set(data);
-    }
-
-    // Меню заморожено на время установки: срез применится после снятия замка
-    if (get(navLockCount) === 0) {
-      // Конфликт в кэш меню не пишется: безопасный дефолт после сбоев (136-18)
-      const next = incomingState === 'conflict' ? null : toNavCaps(data);
-      if (next) {
-        const merged = mergeNavCaps(get(navCaps), next);
-        navCaps.set(merged);
-        writeNavCaps(merged);
-      } else if (get(navCaps) === null) {
-        // Ответ без пригодного активного ядра и кэша нет: скелетон не должен
-        // висеть вечно. Как «ядро не определилось» — группы Mihomo, без записи в кэш.
-        navCaps.set(SAFE_NAV_CAPS);
-      }
-    }
+    const incomingState = normalizeActiveKernel(data);
+    applyCapabilitiesData(data, incomingState);
+    syncNavCapsFromData(data, incomingState);
 
     // Состояние API Mihomo обновляется на каждом успешном ответе, кроме момента
     // активного ухода с Mihomo (switchKernel), когда гейт потока трафика уже закрыт.
@@ -209,27 +246,7 @@ export async function fetchCapabilities(signal?: AbortSignal): Promise<void> {
       mihomoApiState.set(data.mihomo?.api_reachable ? 'up' : 'down');
     }
   } catch (e: any) {
-    // Cancelled poll: no state change.
-    if (e?.name === 'AbortError') return;
-    // Session expired: apiFetch already handled logout+toast+redirect centrally,
-    // wiping capabilities state here would just flash stale UI before the
-    // navigation completes.
-    if (e?.status === 401) return;
-
-    consecutiveCapabilitiesFailures++;
-    // Debounce network blips: during active service restart or for a single intermittent failure,
-    // do not instantly set mihomoApiState to down to avoid UI flickering.
-    if (!get(isServiceRestarting) && consecutiveCapabilitiesFailures >= 2) {
-      mihomoApiState.set('down');
-    }
-
-    // Холодный вход и API недоступен: без кэша скелетон меню висел бы вечно.
-    // После двух сбоев подряд (тот же порог дребезга) показываем безопасный дефолт.
-    // В localStorage он не пишется: кэш хранит только срез, подтверждённый
-    // сервером (D-16), а первый успешный ответ заменит дефолт настоящим срезом.
-    if (get(navCaps) === null && consecutiveCapabilitiesFailures >= 2 && get(navLockCount) === 0) {
-      navCaps.set(SAFE_NAV_CAPS);
-    }
+    handleCapabilitiesFailure(e);
   }
 }
 

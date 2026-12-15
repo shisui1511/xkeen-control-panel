@@ -262,75 +262,72 @@
     }
   }
 
+  const NOT_RUNNING_RE =
+    /[\u043D][\u0435]\s*[\u0437][\u0430][\u043F][\u0443][\u0449][\u0435][\u043D]/;
+
+  function isNotRunningText(lower: string): boolean {
+    return NOT_RUNNING_RE.test(lower) || lower.includes('not running');
+  }
+
+  function setStatusError(label: string) {
+    statusPollError = true;
+    xkeenStatus = label;
+    xkeenInfo = {
+      isRunning: false,
+      pid: 0,
+      uptime: '',
+      binaryPath: '',
+      raw: label
+    };
+  }
+
+  function applyParsedStatus(d: NonNullable<ReturnType<typeof parseServiceStatus>>) {
+    if (d.watchdog !== undefined) {
+      watchdogStatus = d.watchdog as WatchdogStatus;
+    }
+    if (typeof d.xkeen_installed === 'boolean') {
+      xkeenInstalled = d.xkeen_installed;
+    }
+    xkeenInstallerAvailable = d.xkeen_installer_available === true;
+    xkeenSetupIncomplete = d.xkeen_setup_incomplete === true;
+    statusAgeSeconds = typeof d.age_seconds === 'number' ? d.age_seconds : null;
+    statusCold = isColdUnknown(d);
+    xkeenInfo = {
+      isRunning: d.is_running,
+      pid: d.pid || 0,
+      uptime: d.uptime || '',
+      binaryPath: d.binary_path || '',
+      raw: d.raw || ''
+    };
+
+    if (statusCold && !d.is_running) {
+      xkeenStatus = $t('kernel.status.unknown');
+    } else if (isNotRunningText(xkeenInfo.raw.toLowerCase())) {
+      xkeenStatus = $t('svc.kernel_not_selected');
+    } else {
+      xkeenStatus = xkeenInfo.raw;
+    }
+  }
+
   async function fetchStatus(signal?: AbortSignal) {
     try {
       const res = await apiFetch('/api/service/status', { signal });
-      if (res.ok) {
-        statusPollError = false;
-        const text = await res.text();
-        try {
-          const d = parseServiceStatus(JSON.parse(text));
-          if (d) {
-            if (d.watchdog !== undefined) {
-              watchdogStatus = d.watchdog as WatchdogStatus;
-            }
-            if (typeof d.xkeen_installed === 'boolean') {
-              xkeenInstalled = d.xkeen_installed;
-            }
-            xkeenInstallerAvailable = d.xkeen_installer_available === true;
-            xkeenSetupIncomplete = d.xkeen_setup_incomplete === true;
-            statusAgeSeconds = typeof d.age_seconds === 'number' ? d.age_seconds : null;
-            statusCold = isColdUnknown(d);
-            xkeenInfo = {
-              isRunning: d.is_running,
-              pid: d.pid || 0,
-              uptime: d.uptime || '',
-              binaryPath: d.binary_path || '',
-              raw: d.raw || ''
-            };
-
-            const lower = xkeenInfo.raw.toLowerCase();
-            if (statusCold && !d.is_running) {
-              xkeenStatus = $t('kernel.status.unknown');
-            } else if (
-              /[\u043D][\u0435]\s*[\u0437][\u0430][\u043F][\u0443][\u0449][\u0435][\u043D]/.test(
-                lower
-              ) ||
-              lower.includes('not running')
-            ) {
-              xkeenStatus = $t('svc.kernel_not_selected');
-            } else {
-              xkeenStatus = xkeenInfo.raw;
-            }
-          } else {
-            parseRawText(text);
-          }
-        } catch (_) {
-          parseRawText(text);
-        }
-      } else {
-        statusPollError = true;
-        xkeenStatus = $t('app.error');
-        xkeenInfo = {
-          isRunning: false,
-          pid: 0,
-          uptime: '',
-          binaryPath: '',
-          raw: $t('app.error')
-        };
+      if (!res.ok) {
+        setStatusError($t('app.error'));
+        return;
+      }
+      statusPollError = false;
+      const text = await res.text();
+      try {
+        const d = parseServiceStatus(JSON.parse(text));
+        if (d) applyParsedStatus(d);
+        else parseRawText(text);
+      } catch (_) {
+        parseRawText(text);
       }
     } catch (e: any) {
-      if (e?.name === 'AbortError') return;
-      if (e?.status === 401) return;
-      statusPollError = true;
-      xkeenStatus = $t('app.unavailable');
-      xkeenInfo = {
-        isRunning: false,
-        pid: 0,
-        uptime: '',
-        binaryPath: '',
-        raw: $t('app.unavailable')
-      };
+      if (e?.name === 'AbortError' || e?.status === 401) return;
+      setStatusError($t('app.unavailable'));
       throw e;
     } finally {
       statusLoaded = true;
@@ -399,6 +396,39 @@
     return e?.code ? e.message : `${$t('svc.action_error')}: ${e?.message ?? ''}`;
   }
 
+  async function runStartPreflight(): Promise<{ proceed: boolean; noApiWarning: boolean }> {
+    const kernel = $activeKernelName || 'xray';
+    try {
+      const pfRes = await apiFetch(`/api/config/preflight?kernel=${kernel}`, {
+        signal: AbortSignal.timeout(3000)
+      });
+      if (!pfRes.ok) return { proceed: true, noApiWarning: false };
+      const pfBody = await pfRes.json();
+      const data = pfBody.data ?? pfBody;
+      const noApiWarning =
+        kernel === 'mihomo' &&
+        Array.isArray(data.warnings) &&
+        data.warnings.some((w: { code?: string }) => w?.code === 'no_external_controller');
+      if (Array.isArray(data.errors) && data.errors.length > 0) {
+        const errList = data.errors
+          .map((e: { message?: string; code?: string }) => e.message || e.code || '')
+          .join('\n• ');
+        const message = `${$t('svc.preflight_error_body')}\n• ${errList}`;
+        const proceed = await showConfirm(
+          $t('svc.preflight_error_title'),
+          message,
+          $t('svc.preflight_start_anyway'),
+          $t('svc.preflight_fix')
+        );
+        return { proceed, noApiWarning };
+      }
+      return { proceed: true, noApiWarning };
+    } catch (_) {
+      // Network/timeout error — fall through to silent start
+      return { proceed: true, noApiWarning: false };
+    }
+  }
+
   async function controlService(action: 'start' | 'stop' | 'restart') {
     if (action === 'start' && startBlockedReason) return;
     // Запуск и перезапуск при двух ядрах сервер всё равно отклонит (409); остановка доступна
@@ -410,40 +440,12 @@
       // Предупреждение Preflight о Mihomo без API: тост после успешного запуска
       let noApiWarning = false;
       if (action === 'start') {
-        // Pre-flight check: determine kernel to validate
-        const kernel = $activeKernelName || 'xray';
-        try {
-          const pfRes = await apiFetch(`/api/config/preflight?kernel=${kernel}`, {
-            signal: AbortSignal.timeout(3000)
-          });
-          if (pfRes.ok) {
-            const pfBody = await pfRes.json();
-            const data = pfBody.data ?? pfBody;
-            noApiWarning =
-              kernel === 'mihomo' &&
-              Array.isArray(data.warnings) &&
-              data.warnings.some((w: { code?: string }) => w?.code === 'no_external_controller');
-            if (Array.isArray(data.errors) && data.errors.length > 0) {
-              const errList = data.errors
-                .map((e: { message?: string; code?: string }) => e.message || e.code || '')
-                .join('\n• ');
-              const message = `${$t('svc.preflight_error_body')}\n• ${errList}`;
-              const proceed = await showConfirm(
-                $t('svc.preflight_error_title'),
-                message,
-                $t('svc.preflight_start_anyway'),
-                $t('svc.preflight_fix')
-              );
-              if (!proceed) {
-                window.location.hash = editorHash();
-                actionLoading[key] = false;
-                return;
-              }
-            }
-          }
-        } catch (_) {
-          // Network/timeout error — fall through to silent start
+        const pf = await runStartPreflight();
+        if (!pf.proceed) {
+          window.location.hash = editorHash();
+          return;
         }
+        noApiWarning = pf.noApiWarning;
       }
       await serviceAction(action);
       if (noApiWarning) showToast('warning', $t('svc.mihomo_started_no_api'), 8000);
@@ -791,55 +793,56 @@
     showToast('success', $t(r.key, r.params));
   }
 
+  const TERMINAL_KERNEL_STATUSES = new Set(['idle', 'done', 'failed']);
+
+  function stopKernelPolling(name: string) {
+    clearTimeout(statusTimeouts[name]);
+    delete statusTimeouts[name];
+    releaseNavLock(name);
+  }
+
+  function markKernelFailed(name: string, onlyIfTransitional: boolean) {
+    const idx = kernels.findIndex((k) => k.name === name);
+    if (idx < 0) return;
+    if (onlyIfTransitional && TERMINAL_KERNEL_STATUSES.has(kernels[idx].status)) return;
+    kernels[idx] = { ...kernels[idx], status: 'failed' };
+    kernels = [...kernels];
+  }
+
+  function finishKernelStatus(name: string, idx: number, status: string, wasTransitional: boolean) {
+    stopKernelPolling(name);
+    if (wasTransitional && status === 'done' && idx >= 0) {
+      toastKernelResult(kernels[idx]);
+    }
+    fetchKernels();
+    checkIfFinishedChecking();
+    if (status === 'done' && activeKernel === name && isRunning) {
+      pendingRestartKernel = name;
+    }
+  }
+
   async function fetchKernelStatus(name: string) {
     try {
       const data = await fetchKernelInstallStatus(name as KernelName);
-      if (data !== null) {
-        const idx = kernels.findIndex((k) => k.name === name);
-        const wasTransitional = idx >= 0 && isTransitionalStatus(kernels[idx].status);
-        if (idx >= 0) {
-          kernels[idx] = { ...kernels[idx], ...data };
-          kernels = [...kernels];
-        }
-        if (data.status === 'idle' || data.status === 'done' || data.status === 'failed') {
-          clearTimeout(statusTimeouts[name]);
-          delete statusTimeouts[name];
-          releaseNavLock(name);
-          if (wasTransitional && data.status === 'done' && idx >= 0) {
-            toastKernelResult(kernels[idx]);
-          }
-          fetchKernels();
-          checkIfFinishedChecking();
-          if (data.status === 'done' && activeKernel === name && isRunning) {
-            pendingRestartKernel = name;
-          }
-        }
-      } else {
-        clearTimeout(statusTimeouts[name]);
-        delete statusTimeouts[name];
-        releaseNavLock(name);
-        const idx = kernels.findIndex((k) => k.name === name);
-        if (
-          idx >= 0 &&
-          kernels[idx].status !== 'idle' &&
-          kernels[idx].status !== 'done' &&
-          kernels[idx].status !== 'failed'
-        ) {
-          kernels[idx] = { ...kernels[idx], status: 'failed' };
-          kernels = [...kernels];
-        }
+      if (data === null) {
+        stopKernelPolling(name);
+        markKernelFailed(name, true);
         checkIfFinishedChecking();
+        return;
+      }
+      const idx = kernels.findIndex((k) => k.name === name);
+      const wasTransitional = idx >= 0 && isTransitionalStatus(kernels[idx].status);
+      if (idx >= 0) {
+        kernels[idx] = { ...kernels[idx], ...data };
+        kernels = [...kernels];
+      }
+      if (TERMINAL_KERNEL_STATUSES.has(data.status)) {
+        finishKernelStatus(name, idx, data.status, wasTransitional);
       }
     } catch (e: any) {
       if (e?.status === 401) return;
-      clearTimeout(statusTimeouts[name]);
-      delete statusTimeouts[name];
-      releaseNavLock(name);
-      const idx = kernels.findIndex((k) => k.name === name);
-      if (idx >= 0) {
-        kernels[idx] = { ...kernels[idx], status: 'failed' };
-        kernels = [...kernels];
-      }
+      stopKernelPolling(name);
+      markKernelFailed(name, false);
       checkIfFinishedChecking();
     }
   }
