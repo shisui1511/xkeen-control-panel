@@ -839,7 +839,8 @@
         headers: {
           'Content-Type': 'application/json'
         },
-        body: content
+        body: content,
+        timeoutMs: 90_000
       });
 
       if (!res.ok) {
@@ -898,7 +899,8 @@
         headers: {
           'Content-Type': 'application/json'
         },
-        body: content
+        body: content,
+        timeoutMs: 90_000
       });
 
       if (!saveRes.ok) {

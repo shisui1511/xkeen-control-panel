@@ -406,11 +406,11 @@ func testLegacyXrayCleanup(t *testing.T, workDir string) {
 		for range 2 {
 			if err := <-results; err == nil {
 				ok++
-			} else if !errors.Is(err, configlayer.ErrApplyBusy) {
+			} else if !errors.Is(err, configlayer.ErrApplyBusy) && !errors.Is(err, configlayer.ErrLegacyCleanEmpty) {
 				t.Fatal("параллельная очистка завершилась вне контракта")
 			}
 		}
-		if ok == 0 || layer.CleanLegacy() != nil {
+		if ok == 0 || !errors.Is(layer.CleanLegacy(), configlayer.ErrLegacyCleanEmpty) {
 			t.Fatal("не получен устойчивый результат очистки")
 		}
 		requireMissing(t, zz)
@@ -425,7 +425,7 @@ func testLegacyXrayCleanup(t *testing.T, workDir string) {
 		zz := writeArchiveTestFile(t, c.Roots.Xray, XraySelected, []byte(rtLegacySelected))
 		broken := []byte(`{"outbounds":[{"tag":"broken","protocol":"unknown-legacy-probe"}]}`)
 		foreign := writeArchiveTestFile(t, c.Roots.Xray, "06_foreign.json", broken)
-		if err := c.Clean(ctx, nil); !errors.Is(err, errValidation) {
+		if err := c.Clean(ctx, nil); !errors.Is(err, configlayer.ErrLegacyCleanValidation) {
 			t.Fatal("ядро не отклонило изменённый набор")
 		}
 		requireFileBytes(t, zz, []byte(rtLegacySelected))

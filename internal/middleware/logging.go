@@ -16,6 +16,10 @@ type responseWriter struct {
 	statusCode int
 }
 
+func (rw *responseWriter) Unwrap() http.ResponseWriter {
+	return rw.ResponseWriter
+}
+
 func (rw *responseWriter) WriteHeader(code int) {
 	rw.statusCode = code
 	rw.ResponseWriter.WriteHeader(code)
@@ -67,7 +71,13 @@ func Logging(next http.Handler) http.Handler {
 		next.ServeHTTP(wrapped, r)
 		elapsed := time.Since(start)
 		if shouldLogRequest(r.Method, path, wrapped.statusCode, elapsed) {
-			log.Printf("%s %s %d %s", utils.SanitizeLogInput(r.Method), utils.SanitizeLogInput(path), wrapped.statusCode, elapsed)
+			method := utils.SanitizeLogInput(r.Method)
+			safePath := utils.SanitizeLogInput(path)
+			if wrapped.statusCode < http.StatusBadRequest && elapsed < slowRequestThreshold {
+				log.Printf("[DEBUG] %s %s %d %s", method, safePath, wrapped.statusCode, elapsed)
+			} else {
+				log.Printf("%s %s %d %s", method, safePath, wrapped.statusCode, elapsed)
+			}
 		}
 	})
 }

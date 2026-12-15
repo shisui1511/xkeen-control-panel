@@ -489,6 +489,7 @@ func (a *API) MihomoProfileAction(w http.ResponseWriter, r *http.Request) {
 		var res *services.ActivationResult
 		res, err = svc.ActivateAdopting(req.Name)
 		if err == nil {
+			a.notifyMihomoControllerChanged()
 			a.ClearCapabilitiesCache()
 			result = a.profileActivationResult(res)
 		}
@@ -523,5 +524,11 @@ func (a *API) MihomoProfileAction(w http.ResponseWriter, r *http.Request) {
 			result, _ = svc.List()
 		}
 		JSONSuccess(w, result)
+	}
+}
+
+func (a *API) notifyMihomoControllerChanged() {
+	if a.mihomoSvc != nil {
+		a.mihomoSvc.NotifyControllerChanged()
 	}
 }

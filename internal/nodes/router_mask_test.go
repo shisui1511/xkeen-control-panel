@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 // Проверка заглушек и маскирования на устройстве: утверждения о свойствах
@@ -163,6 +164,39 @@ func TestRouterMask(t *testing.T) {
 	for _, keep := range []string{"vmess://", "@node4.example:8388", "@node3.example:443", "ss://chacha20-ietf-poly1305:"} {
 		if !strings.Contains(got, keep) {
 			t.Errorf("MaskText повредил ссылку (нет %q): %s", keep, got)
+		}
+	}
+
+	// Сырая диагностика подписок сохраняет приватные сети RFC 1918, loopback и
+	// link-local (route-exclude-address), но маскирует mihomo_secret, URL с userinfo
+	// и share-ссылки.
+	diagRaw := strings.Join([]string{
+		"route-exclude-address:",
+		"  - 10.0.0.0/8",
+		"  - 172.16.0.0/12",
+		"  - 192.168.0.0/16",
+		"  - 127.0.0.1",
+		"  - 169.254.1.1",
+		"mihomo_secret: super-mihomo-secret-99",
+		"proxy: socks5://admin:topsecret99@proxy.example:1080",
+		"link: vless://11111111-2222-4333-8444-555555555555@node.example:443?pbk=REALITYKEY99&sid=deadbeef#demo",
+	}, "\n")
+	gotDiag := MaskText(diagRaw, nil)
+	for _, keep := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.1", "169.254.1.1"} {
+		if !strings.Contains(gotDiag, keep) {
+			t.Errorf("MaskText затёр приватную сеть %q: %s", keep, gotDiag)
+		}
+	}
+	for _, leak := range []string{"super-mihomo-secret-99", "topsecret99", "11111111-2222-4333-8444-555555555555", "REALITYKEY99", "deadbeef"} {
+		if strings.Contains(gotDiag, leak) {
+			t.Errorf("MaskText оставил секрет %q: %s", MaskSecret(leak), gotDiag)
+		}
+	}
+	// Прямая очистка RedactSensitiveText маскирует и share-ссылки целиком, и userinfo, и LAN IP.
+	gotRedacted := utils.RedactSensitiveText(diagRaw)
+	for _, want := range []string{"vless://[REDACTED]", "socks5://[REDACTED]@proxy.example:1080", "192.168.***.***/16"} {
+		if !strings.Contains(gotRedacted, want) {
+			t.Errorf("RedactSensitiveText не применил маску %q: %s", want, gotRedacted)
 		}
 	}
 }

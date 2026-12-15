@@ -21,9 +21,15 @@ import (
 )
 
 const (
-	wsPingInterval = 30 * time.Second
-	wsReadDeadline = 60 * time.Second
+	wsPingInterval  = 30 * time.Second
+	wsReadDeadline  = 60 * time.Second
+	wsWriteDeadline = 10 * time.Second
 )
+
+func writeWSText(conn *websocket.Conn, data []byte) error {
+	_ = conn.SetWriteDeadline(time.Now().Add(wsWriteDeadline))
+	return conn.WriteMessage(websocket.TextMessage, data)
+}
 
 var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
@@ -84,7 +90,7 @@ func (a *API) LogsWebSocket(w http.ResponseWriter, r *http.Request) {
 		initialHistory := a.logDispatcher.GetHistory("all", "", 200)
 		if len(initialHistory) > 0 {
 			if data, err := json.Marshal(initialHistory); err == nil {
-				if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
+				if err := writeWSText(conn, data); err != nil {
 					return
 				}
 			}
@@ -114,7 +120,7 @@ func (a *API) LogsWebSocket(w http.ResponseWriter, r *http.Request) {
 					if err != nil {
 						continue
 					}
-					if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
+					if err := writeWSText(conn, data); err != nil {
 						return
 					}
 				}
@@ -249,7 +255,7 @@ func (a *API) LogsWebSocket(w http.ResponseWriter, r *http.Request) {
 						Message:   redacted,
 					}
 					data, _ := json.Marshal([]services.LogEntry{entry})
-					if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
+					if err := writeWSText(conn, data); err != nil {
 						return err
 					}
 				}
@@ -275,7 +281,7 @@ func (a *API) LogsWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			if !hasShownWaiting {
-				if err := conn.WriteMessage(websocket.TextMessage, []byte("[system] Waiting for log files to be created...\n")); err != nil {
+				if err := writeWSText(conn, []byte("[system] Waiting for log files to be created...\n")); err != nil {
 					return
 				}
 				hasShownWaiting = true

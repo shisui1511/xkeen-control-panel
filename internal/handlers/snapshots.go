@@ -125,6 +125,12 @@ func (a *API) SnapshotUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
+
 	// Parse multipart form (up to 10 MB)
 	if err := r.ParseMultipartForm(10 * 1024 * 1024); err != nil {
 		a.errorResponse(w, "Unable to parse multipart form: "+err.Error(), http.StatusBadRequest)

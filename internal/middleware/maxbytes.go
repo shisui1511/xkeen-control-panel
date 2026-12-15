@@ -9,21 +9,27 @@ import (
 	"net/http"
 )
 
+const (
+	defaultMaxBodyBytes        = 2 * 1024 * 1024
+	snapshotUploadMaxBodyBytes = 10 * 1024 * 1024
+	kernelUploadMaxBodyBytes   = 100 * 1024 * 1024
+)
+
 type maxBytesResponseWriter struct {
 	http.ResponseWriter
 	wroteHeader bool
-	statusCode  int
+	reported    bool
+}
+
+func (w *maxBytesResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func (w *maxBytesResponseWriter) WriteHeader(code int) {
 	if w.wroteHeader {
 		return
 	}
-	w.statusCode = code
 	w.wroteHeader = true
-	if w.Header().Get("Content-Type") == "" {
-		w.Header().Set("Content-Type", "application/json")
-	}
 	w.ResponseWriter.WriteHeader(code)
 }
 
@@ -42,7 +48,7 @@ func (w *maxBytesResponseWriter) Write(b []byte) (int, error) {
 	if !w.wroteHeader {
 		w.WriteHeader(http.StatusOK)
 	}
-	if w.statusCode == http.StatusRequestEntityTooLarge {
+	if w.reported {
 		return len(b), nil
 	}
 	return w.ResponseWriter.Write(b)
@@ -63,20 +69,25 @@ func (w *maxBytesResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 }
 
 type maxBytesReader struct {
-	rc io.ReadCloser
-	w  *maxBytesResponseWriter
+	rc       io.ReadCloser
+	w        *maxBytesResponseWriter
+	reported bool
 }
 
 func (m *maxBytesReader) Read(p []byte) (n int, err error) {
 	n, err = m.rc.Read(p)
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
-			m.w.Header().Set("Content-Type", "application/json")
-			m.w.WriteHeader(http.StatusRequestEntityTooLarge)
-			_ = json.NewEncoder(m.w.ResponseWriter).Encode(map[string]string{
-				"error": "request body too large",
-			})
+		if errors.As(err, &maxBytesErr) && !m.reported {
+			m.reported = true
+			if !m.w.wroteHeader {
+				m.w.Header().Set("Content-Type", "application/json")
+				m.w.WriteHeader(http.StatusRequestEntityTooLarge)
+				_ = json.NewEncoder(m.w.ResponseWriter).Encode(map[string]string{
+					"error": "request body too large",
+				})
+				m.w.reported = true
+			}
 		}
 	}
 	return n, err
@@ -86,22 +97,30 @@ func (m *maxBytesReader) Close() error {
 	return m.rc.Close()
 }
 
+func requestBodyLimit(r *http.Request) int64 {
+	if r.Method == http.MethodPost {
+		switch r.URL.Path {
+		case "/api/kernels/xray/upload", "/api/kernels/mihomo/upload":
+			return kernelUploadMaxBodyBytes
+		case "/api/snapshots/upload":
+			return snapshotUploadMaxBodyBytes
+		}
+	}
+	return defaultMaxBodyBytes
+}
+
 // MaxBytes returns a middleware that limits the request body size.
 // The default limit is 2 MB.
-// For a specific endpoint, the limit is increased to 10 MB:
-// - POST /api/snapshots/upload
+// Specific endpoints have higher limits:
+// - POST /api/snapshots/upload: 10 MB
+// - POST /api/kernels/xray/upload, POST /api/kernels/mihomo/upload: 100 MB
 func MaxBytes(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		limit := int64(2 * 1024 * 1024) // 2 MB by default
-
-		// Exception with 10 MB limit for the backup restore upload
-		if r.Method == http.MethodPost && r.URL.Path == "/api/snapshots/upload" {
-			limit = 10 * 1024 * 1024 // 10 MB
-		}
+		limit := requestBodyLimit(r)
 
 		wrappedWriter := &maxBytesResponseWriter{ResponseWriter: w}
 		r.Body = &maxBytesReader{
-			rc: http.MaxBytesReader(nil, r.Body, limit),
+			rc: http.MaxBytesReader(wrappedWriter, r.Body, limit),
 			w:  wrappedWriter,
 		}
 

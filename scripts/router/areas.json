@@ -384,6 +384,7 @@
         "internal/services/proxyping/**",
         "internal/services/speedtest/**",
         "internal/handlers/routing.go",
+        "internal/handlers/routing_diagnose.go",
         "internal/handlers/proxies.go",
         "internal/handlers/speedtest.go",
         "internal/handlers/route_tracer.go",

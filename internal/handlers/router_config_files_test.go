@@ -92,9 +92,13 @@ func TestRouterConfigFilesScope(t *testing.T) {
 	if st, _ := e.rtFilesList("/opt/etc/xcp", true); st != http.StatusForbidden {
 		t.Errorf("список /opt/etc/xcp со scope=files: статус %d, ожидался 403", st)
 	}
-	// Без scope поведение прежнее.
-	if st, _ := e.rtFilesList("/opt/etc/xcp", false); st != http.StatusOK {
-		t.Errorf("список /opt/etc/xcp без scope: статус %d, ожидался 200", st)
+	// Без scope каталог данных панели и его служебные файлы (вкл. xcp.env) также закрыты.
+	if st, _ := e.rtFilesList("/opt/etc/xcp", false); st != http.StatusForbidden {
+		t.Errorf("список /opt/etc/xcp без scope: статус %d, ожидался 403", st)
+	}
+	envQ := url.Values{"path": {"/opt/etc/xcp/xcp.env"}}.Encode()
+	if r := e.call(http.MethodGet, "/api/config/read?"+envQ, nil); r.Status != http.StatusForbidden {
+		t.Errorf("чтение /opt/etc/xcp/xcp.env: статус %d, ожидался 403", r.Status)
 	}
 	// Архив прежних данных выдаёт только окно закрытия: общий файловый API на
 	// каталог legacy/ отвечает 403 и без scope, есть каталог на устройстве или нет.

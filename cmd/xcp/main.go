@@ -15,8 +15,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -105,9 +107,8 @@ func main() {
 	//
 	// 96 MiB (not a tighter 45 MiB) leaves headroom for existing code paths
 	// that already buffer multi-MB payloads fully in memory in a single
-	// allocation — kernel binary downloads (KernelService.FetchBinary), DAT
-	// geodata updates, and diagnostics snapshot .tar.gz creation — so a
-	// single such operation doesn't push the soft limit into continuous-GC
+	// allocation — DAT geodata updates and diagnostics snapshot .tar.gz
+	// creation — so a single such operation doesn't push the soft limit into continuous-GC
 	// territory (SetMemoryLimit trades memory for CPU once resident heap
 	// approaches it; on low-power router CPUs that trade can itself produce
 	// the sluggishness this phase is meant to prevent). GOGC=50 is a milder
@@ -171,18 +172,19 @@ func main() {
 	// журнала — в том числе журнала доступа (middleware.Logging) и строки остановки
 	// по сигналу — не ждёт ни обработчик запроса, ни поток остановки. Под застоем
 	// журнала ext4 на флешке запись строки стояла 12–17 с. Закрытие — последним
-	// отложенным шагом: дописать очередь не дольше shutdownLogDrain.
+	// отложенным шагом через flushLogs (и перед os.Exit при самообновлении, WR-06).
 	var logWriter *utils.AsyncWriter
 	if cfg.XCPLogPath != "" {
 		rotator, err := utils.NewRotateWriter(cfg.XCPLogPath, 1*1024*1024)
 		if err == nil {
 			logWriter = utils.NewAsyncWriter(utils.NewDeduplicatingWriter(rotator), utils.AsyncWriterLimit)
 			log.SetOutput(logWriter)
-			defer func() { _ = logWriter.Close(shutdownLogDrain) }()
 		} else {
 			log.Printf("Failed to initialize log rotator for %s: %v", cfg.XCPLogPath, err)
 		}
 	}
+	flushLogs := makeLogFlusher(logWriter)
+	cleanupStaleDataFiles(cfg)
 	legacyResult, err := legacyarchive.Run(cfg.DataDir)
 	if err != nil {
 		log.Printf("Архив старых данных: %s", legacyResult.Warning)
@@ -214,10 +216,12 @@ func main() {
 		}
 		os.Exit(1)
 	}
-	// Шаги остановки (отложенные Stop ниже) и срок выхода после сигнала.
+	// Единый реестр шагов остановки (stopAll) и закрытие журнала после них.
 	stops := &shutdownSteps{}
-	// Последним из шагов: дождаться финальных записей, не уложившихся в бюджет.
-	defer stops.drainSaves()
+	defer func() {
+		stops.stopAll()
+		flushLogs()
+	}()
 	defer rtcoverStart()()
 
 	// System sysctl profile (STAB-06): no-op on non-Entware machines (see
@@ -269,7 +273,7 @@ func main() {
 	// Auth endpoints (public)
 	authSvc := srv.GetAuthService()
 	// Финальная запись сессий — со своим бюджетом (shutdownSteps.save).
-	defer stops.save("auth", authSvc.Stop)
+	stops.addSave("auth", authSvc.Stop)
 
 	// SIGHUP триггерит горячую перезагрузку пароля (D-22): xcp --reset-password
 	// (134-10) меняет password_hash в config.json, пока панель уже запущена —
@@ -293,6 +297,8 @@ func main() {
 
 	// API handlers
 	api := handlers.NewAPI(cfg, srv)
+	api.SetStopAllFunc(stops.stopAll)
+	api.SetLogFlushFunc(flushLogs)
 	profileSvc := routerprofile.New()
 	api.SetRouterProfileService(profileSvc)
 	// Гейт по активному ядру для всех защищённых маршрутов ядер (таблица в
@@ -304,7 +310,7 @@ func main() {
 	xkeenStatusCache := services.NewXKeenStatusCache(api.XKeenService())
 	xkeenStatusCache.Start()
 	api.SetXKeenStatusCache(xkeenStatusCache)
-	defer stops.run("xkeen-status-cache", xkeenStatusCache.Stop)
+	stops.addRun("xkeen-status-cache", xkeenStatusCache.Stop)
 	srv.HandleProtected("/api/auth/change-password", api.ChangePassword)
 	srv.HandleProtected("/api/auth/sessions", api.AuthSessions)
 	srv.HandleProtected("/api/auth/sessions/terminate", api.AuthSessionTerminate)
@@ -332,10 +338,11 @@ func main() {
 	srv.HandleProtected("/api/config/validate", api.ConfigValidate)
 	srv.HandleProtected("/api/config/preflight", api.ConfigPreflight)
 	srv.HandleProtected("/api/rules/test", api.RouteTest)
+	srv.HandleProtected("/api/routing/diagnose", api.RoutingDiagnose)
 	srv.HandleProtected("/api/rule-providers/info", api.RuleProvidersInfo)
 	srv.HandleProtected("/api/rule-providers/content", api.RuleProviderContent)
 	srv.HandleProtected("/api/rule-providers/check-url", api.RuleProviderCheckURL)
-	srv.HandleProtected("/api/settings", api.SettingsGet)
+	srv.HandleProtected("/api/settings", api.SettingsHandler)
 	srv.HandleProtected("/api/settings/dev-mode", api.SettingsDevMode)
 	srv.HandleProtected("/api/settings/session", api.SessionSettings)
 
@@ -362,7 +369,6 @@ func main() {
 	srv.HandleProtected("/api/service/status", api.ServiceStatus)
 	srv.HandleProtected("/api/service/control", api.ServiceControl)
 	srv.HandleProtected("/api/service/restart-log", api.ServiceRestartLog)
-	srv.HandleProtected("/api/service/watchdog/status", api.WatchdogStatus)
 	srv.HandleProtected("/api/service/watchdog/reset", api.WatchdogReset)
 	srv.HandleProtected("/api/logs/ws", api.LogsWebSocket)
 	srv.HandleProtected("/api/logs/history", api.LogsHistory)
@@ -374,8 +380,6 @@ func main() {
 	srv.HandleProtected("/api/mihomo/dns/query", api.MihomoDNSQuery)
 	srv.HandleProtected("/api/mihomo/cache/fakeip/flush", api.MihomoFlushFakeIP)
 	srv.HandleProtected("/api/mihomo/proxy/", api.MihomoProxy)
-	srv.HandleProtected("/api/xray/reality/keygen", api.XrayRealityKeygen)
-	srv.HandleProtected("/api/xray/uuid", api.XrayUUID)
 	srv.HandleProtected("/api/xray/stats", api.XrayStats)
 	srv.HandleProtected("/api/xray/grpc/monitoring", api.XrayGRPCMonitoring)
 	srv.HandleProtected("/api/xray/test-route", api.XrayTestRoute)
@@ -387,7 +391,6 @@ func main() {
 
 	// Update endpoints
 	srv.HandleProtected("/api/update/check", api.UpdateCheck)
-	srv.HandleProtected("/api/update/changelog", api.UpdateChangelog)
 	srv.HandleProtected("/api/update/install", api.UpdateInstall)
 	srv.HandleProtected("/api/update/rollback", api.UpdateRollback)
 	srv.HandleProtected("/api/update/backups", api.UpdateBackups)
@@ -401,7 +404,6 @@ func main() {
 	srv.HandleProtected("/api/network/ip", api.NetworkIP)
 
 	// Статистика и потоки трафика
-	srv.HandleProtected("/api/traffic/stats", api.TrafficStats)
 	srv.HandleProtected("/api/traffic/ws", api.TrafficWebSocket)
 	srv.HandleProtected("/api/traffic/reset", api.TrafficReset)
 	// Лимиты трафика: служба нейтральна к ядру, маршруты работают при любом ядре.
@@ -427,44 +429,25 @@ func main() {
 		api.MihomoService().NotifyControllerChanged()
 	})
 
-	// Лимиты трафика: один счётчик на лимит при любом ядре (<DataDir>/traffic-limits.json).
+	// Лимиты трафика, потоки трафика и gRPC Xray: хуки ставятся до Start.
 	limitsSvc := services.NewLimitsService(cfg.DataDir)
-	limitsSvc.SetActiveKernel(func() string { return kernelSvc.ActiveState().Kernel })
+	trafficQuotaSvc := services.NewTrafficQuotaService(cfg.DataDir, cfg.MihomoSecret, api.MihomoService())
+	xrayGRPCSvc := services.NewXrayGRPCService(fmt.Sprintf("127.0.0.1:%d", cfg.XRayAPIPort))
+	wireTelemetryHooks(api, kernelSvc, limitsSvc, trafficQuotaSvc, xrayGRPCSvc)
+
 	limitsSvc.Start()
 	api.SetLimitsService(limitsSvc)
 	// Финальная запись счётчиков лимитов — со своим бюджетом (shutdownSteps.save).
-	defer stops.save("traffic-limits", limitsSvc.Stop)
+	stops.addSave("traffic-limits", limitsSvc.Stop)
 
-	trafficQuotaSvc := services.NewTrafficQuotaService(cfg.DataDir, cfg.MihomoSecret, api.MihomoService())
-	// Живость ядра — по процессам, без определения версии: опрос квот не должен
-	// ждать конца операции XKeen (ProcessStates не запускает бинарники).
-	trafficQuotaSvc.SetKernelAliveCheck(func() bool {
-		for _, st := range kernelSvc.ProcessStates() {
-			if st.Name == "mihomo" && st.Status == "running" {
-				return true
-			}
-		}
-		return false
-	})
-	// Учёт лимитов на Mihomo (SPX-01): дельты соединений приходят от службы потоков,
-	// состояние данных — по состоянию её потока /connections. Хук ставится до Start,
-	// чтобы первый снимок уже дошёл до лимитов. Служба потоков останавливается раньше
-	// службы лимитов (defer — обратный порядок), поэтому хук после Stop лимитов не зовётся.
-	trafficQuotaSvc.SetConnDeltaHook(limitsSvc.ObserveMihomo)
-	limitsSvc.SetMihomoState(trafficQuotaSvc.StreamState)
 	trafficQuotaSvc.Start()
 	api.SetTrafficQuotaService(trafficQuotaSvc)
 	// Финальная запись счётчиков трафика — со своим бюджетом (shutdownSteps.save).
-	defer stops.save("traffic-quota", trafficQuotaSvc.Stop)
+	stops.addSave("traffic-quota", trafficQuotaSvc.Stop)
 
-	xrayGRPCSvc := services.NewXrayGRPCService(fmt.Sprintf("127.0.0.1:%d", cfg.XRayAPIPort))
-	// Единый резолвер активного ядра; при конфликте Kernel пуст, и gRPC Xray не опрашивается.
-	xrayGRPCSvc.SetActiveKernelFunc(func() string { return kernelSvc.ActiveState().Kernel })
 	xrayGRPCSvc.Start()
-	// Учёт лимитов на Xray: счётчики исходящих читаются через общее соединение gRPC.
-	limitsSvc.SetXrayCounters(xrayGRPCSvc)
 	api.SetXrayGRPCService(xrayGRPCSvc)
-	defer stops.run("xray-grpc", xrayGRPCSvc.Stop)
+	stops.addRun("xray-grpc", xrayGRPCSvc.Stop)
 
 	// Watchdog / circuit breaker (STAB-05): supervises the active kernel and
 	// disarms the XKEEN_TPROXY iptables interception after 3 consecutive
@@ -484,13 +467,13 @@ func main() {
 	}
 	watchdogSvc.Start()
 	api.SetWatchdogService(watchdogSvc)
-	defer stops.run("watchdog", watchdogSvc.Stop)
+	stops.addRun("watchdog", watchdogSvc.Stop)
 
 	// Фоновая проверка обновлений (уведомления) и автоустановка в окно времени
 	updateScheduler := handlers.NewUpdateScheduler(api)
 	updateScheduler.Start()
 	api.SetUpdateScheduler(updateScheduler)
-	defer stops.run("update-scheduler", updateScheduler.Stop)
+	stops.addSave("update-scheduler", updateScheduler.Stop)
 
 	// Unified Log Dispatcher (LOGHUB-04, LOGHUB-05, LOGHUB-06)
 	logDir := filepath.Dir(cfg.XCPLogPath)
@@ -499,7 +482,7 @@ func main() {
 	}
 	logDispatcher := services.NewLogDispatcher(cfg.LogSources, logDir, cfg.MihomoAPIURL)
 	logDispatcher.Start()
-	defer stops.run("log-dispatcher", logDispatcher.Stop)
+	stops.addRun("log-dispatcher", logDispatcher.Stop)
 	api.SetLogDispatcher(logDispatcher)
 
 	// Config Snapshots
@@ -527,7 +510,7 @@ func main() {
 	// Interactive PTY Terminal
 	ptySvc := services.NewPTYService()
 	api.SetPTYService(ptySvc)
-	defer stops.run("pty", ptySvc.CloseAll)
+	stops.addRun("pty", ptySvc.CloseAll)
 	api.SetXKeenInstaller(services.NewXKeenInstaller())
 	srv.HandleProtected("/api/terminal/ws", api.TerminalWebSocket)
 
@@ -554,14 +537,12 @@ func main() {
 
 	// Kernels
 	srv.HandleProtected("/api/kernels", api.KernelList)
-	srv.HandleProtected("/api/kernels/debug", api.KernelDebug)
 	srv.HandleProtected("/api/kernels/{name}/check", api.KernelCheck)
 	srv.HandleProtected("/api/kernels/{name}/install", api.KernelInstall)
 	srv.HandleProtected("/api/kernels/{name}/status", api.KernelStatus)
 	srv.HandleProtected("/api/kernels/{name}/channel", api.KernelChannel)
 	srv.HandleProtected("/api/kernels/{name}/rollback", api.KernelRollback)
 	srv.HandleProtected("/api/kernels/{name}/upload", api.KernelUpload)
-	srv.HandleProtected("/api/kernels/{name}/download", api.KernelDownload)
 
 	// Остатки временных пачек пинга прошлого запуска (каталоги с учётными данными
 	// узлов, живой xcp-pingcore) убираются до создания слоя и маршрутизации: и
@@ -904,13 +885,12 @@ func main() {
 		}
 		configLayer.Start()
 		api.SetConfigLayer(configLayer)
-		defer stops.run("config-layer", configLayer.Stop)
+		stops.addSave("config-layer", configLayer.Stop)
 		if sourcesSvc != nil {
-			// Планировщик подписок стартует после слоя; defer идёт после defer слоя,
-			// поэтому сервис останавливается раньше слоя.
+			// Планировщик подписок стартует после слоя; финальное сохранение — через addSave (WR-01).
 			sourcesSvc.Start()
 			api.SetSourcesService(sourcesSvc)
-			defer stops.run("sources", sourcesSvc.Stop)
+			stops.addSave("sources", sourcesSvc.Stop)
 		}
 		if routingSvc != nil {
 			// Как и сервис источников: стартует после слоя, останавливается раньше него.
@@ -918,11 +898,11 @@ func main() {
 			api.SetRoutingService(routingSvc)
 			// Удаление файлов секретов замера на носителе — со своим бюджетом
 			// (shutdownSteps.save), чтобы заморозка раздела не блокировала главный поток.
-			defer stops.save("routing-speed", routingSvc.CleanupSpeedState)
-			defer stops.run("routing", routingSvc.Stop)
+			stops.addSave("routing-speed", routingSvc.CleanupSpeedState)
+			stops.addRun("routing", routingSvc.Stop)
 			// Наблюдатель выбора (D-39): при каждом новом процессе Mihomo ставит
-			// выбор групп из State.Live. Создаётся только здесь; defer идёт после
-			// defer сервиса маршрутизации, поэтому наблюдатель останавливается первым.
+			// выбор групп из State.Live. Создаётся только здесь; регистрируется после
+			// сервиса маршрутизации, поэтому останавливается раньше него.
 			selWatch := routing.NewSelectionWatcher(routingSvc, func(kernel string) int {
 				for _, st := range kernelSvc.ProcessStates() {
 					if st.Name == kernel && st.Status == "running" {
@@ -932,20 +912,18 @@ func main() {
 				return 0
 			}, 0)
 			selWatch.Start()
-			defer stops.run("routing-selection", selWatch.Stop)
+			stops.addRun("routing-selection", selWatch.Stop)
 			// Арбитр окон расписания (SPX-01): ставит узел ручной группы тем же выбором,
-			// что и клик. defer идёт после наблюдателя — арбитр останавливается первым.
+			// что и клик. Регистрируется после наблюдателя — останавливается раньше него.
 			arb := routing.NewArbiter(routingSvc)
 			arb.Start()
-			defer stops.run("routing-arbiter", arb.Stop)
+			stops.addRun("routing-arbiter", arb.Stop)
 			// Лимиты держат группы через тот же арбитр (SPX-01): цели учёта — из
 			// применённого состояния маршрутизации, удержания — источник арбитра, каждая
 			// смена удержаний будит арбитр. Порядок важен: без источника удержаний сверка
 			// служебного хвоста профиля Mihomo не идёт, поэтому SetHoldSource раньше Kick.
 			// Kick сразу после проводки — первая сверка удержаний и хвоста с лимитами,
-			// прочитанными с диска. Арбитр останавливается раньше службы лимитов: его
-			// defer зарегистрирован позже. Без сервиса маршрутизации лимиты работают без
-			// целей групп.
+			// прочитанными с диска. Без сервиса маршрутизации лимиты работают без целей групп.
 			limitsSvc.SetTargets(routingSvc.TrafficTargets)
 			arb.SetHoldSource(limitsSvc)
 			limitsSvc.SetOnHoldsChanged(arb.Kick)
@@ -953,40 +931,40 @@ func main() {
 			if pingRunner != nil {
 				pingRunner.Start()
 				api.SetPingRunner(pingRunner)
-				defer stops.run("proxy-ping", pingRunner.Stop)
+				stops.addRun("proxy-ping", pingRunner.Stop)
 			}
 			if speedSvc != nil {
 				speedSvc.Start()
 				api.SetSpeedtest(speedSvc)
 				// Финальная запись состояния замера — со своим бюджетом (shutdownSteps.save).
-				defer stops.save("speedtest", speedSvc.Stop)
+				stops.addSave("speedtest", speedSvc.Stop)
 			}
 		}
 		if coresSvc != nil {
-			// Как и остальные сервисы: стартует после слоя, останавливается раньше него.
+			// Как и остальные сервисы: стартует после слоя.
 			coresSvc.Start()
 			api.SetCoresService(coresSvc)
-			defer stops.run("cores", coresSvc.Stop)
+			stops.addRun("cores", coresSvc.Stop)
 		}
 		if geoSvc != nil {
-			// Менеджер geodata: стартует после слоя и сервиса маршрутизации; defer идёт
-			// после их defer, поэтому останавливается раньше обоих.
+			// Менеджер geodata: стартует после слоя и сервиса маршрутизации;
+			// регистрируется после них, поэтому останавливается раньше.
 			geoSvc.Start()
 			api.SetGeodataService(geoSvc, datIndex)
-			defer stops.run("geodata", geoSvc.Stop)
+			stops.addRun("geodata", geoSvc.Stop)
 		}
 		if dnsSvc != nil {
-			// Как и остальные сервисы: стартует после слоя, останавливается раньше него.
+			// Как и остальные сервисы: стартует после слоя.
 			dnsSvc.Start()
 			api.SetDNSTakeoverService(dnsSvc)
-			defer stops.run("dns-takeover", dnsSvc.Stop)
+			stops.addRun("dns-takeover", dnsSvc.Stop)
 		}
 		if wizSvc != nil {
-			// Последней: наблюдатель стартует после слоя и служб, defer идёт после
-			// остальных, поэтому служба мастера останавливается первой.
+			// Последней: наблюдатель стартует после слоя и служб, поэтому
+			// останавливается первым в стеке stopAll().
 			wizSvc.Start()
 			api.SetSetupWizardService(wizSvc)
-			defer stops.run("setup-wizard", wizSvc.Stop)
+			stops.addRun("setup-wizard", wizSvc.Stop)
 		}
 	}
 	srv.HandleProtected("/api/configlayer/state", api.ConfigLayerState)
@@ -1236,4 +1214,66 @@ func wizardXrayTakeable(layer *configlayer.Layer, svc *cores.Service) (int, bool
 		n++
 	}
 	return n, true
+}
+
+// makeLogFlusher возвращает идемпотентную функцию дозаписи и закрытия
+// AsyncWriter журнала (WR-06), вызываемую как в defer main(), так и перед
+// os.Exit в restartProcess.
+func makeLogFlusher(logWriter *utils.AsyncWriter) func() {
+	var once sync.Once
+	return func() {
+		if logWriter == nil {
+			return
+		}
+		once.Do(func() {
+			_ = logWriter.Close(shutdownLogDrain)
+		})
+	}
+}
+
+// cleanupStaleDataFiles удаляет осиротевшие временные файлы atomic-* (>10 мин)
+// в рабочих каталогах и каталоги restore-* (>1 ч) в DataDir/tmp при старте панели.
+func cleanupStaleDataFiles(cfg *config.Config) {
+	utils.CleanupStaleTempFiles([]string{
+		cfg.DataDir,
+		filepath.Join(cfg.DataDir, "traffic"),
+		filepath.Join(cfg.DataDir, "config_layer"),
+		filepath.Join(cfg.DataDir, "snapshots"),
+		filepath.Join(cfg.DataDir, "backup"),
+		cfg.XRayConfigDir,
+		cfg.MihomoConfigDir,
+	}, filepath.Join(cfg.DataDir, "tmp"), 10*time.Minute, time.Hour)
+}
+
+// wireTelemetryHooks связывает источники состояния ядер, PID Xray и хук сброса
+// счётчиков до смены жизненного цикла XKeen с сервисами лимитов, квот и gRPC.
+func wireTelemetryHooks(
+	api *handlers.API,
+	kernelSvc *services.KernelService,
+	limitsSvc *services.LimitsService,
+	trafficQuotaSvc *services.TrafficQuotaService,
+	xrayGRPCSvc *services.XrayGRPCService,
+) {
+	limitsSvc.SetActiveKernel(func() string { return kernelSvc.ActiveState().Kernel })
+	limitsSvc.SetXrayPIDFunc(func() int {
+		for _, st := range kernelSvc.ProcessStates() {
+			if st.Name == "xray" && st.Status == "running" {
+				return st.PID
+			}
+		}
+		return 0
+	})
+	trafficQuotaSvc.SetKernelAliveCheck(func() bool {
+		st := kernelSvc.ActiveState()
+		return !st.Conflict && st.Kernel == "mihomo" && slices.Contains(st.Running, "mihomo")
+	})
+	trafficQuotaSvc.SetConnDeltaHook(limitsSvc.ObserveMihomo)
+	limitsSvc.SetMihomoState(trafficQuotaSvc.StreamState)
+
+	xrayGRPCSvc.SetActiveKernelFunc(func() string { return kernelSvc.ActiveState().Kernel })
+	limitsSvc.SetXrayCounters(xrayGRPCSvc)
+
+	api.XKeenService().SetBeforeLifecycleHook(func() {
+		limitsSvc.FlushXrayCounters(context.Background())
+	})
 }

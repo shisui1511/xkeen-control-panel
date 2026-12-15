@@ -430,6 +430,10 @@
       reconnectTimeout = null;
     }
     if (ws) {
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
       ws.close();
       ws = null;
     }
@@ -500,7 +504,7 @@
   // одного лога) не должен подменять страницу панели JSON-сообщением.
   async function exportFull() {
     try {
-      const res = await apiFetch('/api/logs/download');
+      const res = await apiFetch('/api/logs/download', { timeoutMs: 120_000 });
       if (!res.ok) {
         showToast('error', $t('logs.export_full_failed'));
         return;

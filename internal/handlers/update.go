@@ -184,26 +184,6 @@ func (a *API) UpdateCheck(w http.ResponseWriter, r *http.Request) {
 	JSONSuccess(w, info)
 }
 
-func (a *API) UpdateChangelog(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		a.errorResponse(w, a.t(r, "error.method_not_allowed"), http.StatusMethodNotAllowed)
-		return
-	}
-	version := r.URL.Query().Get("version")
-	if version == "" {
-		JSONErrorCode(w, http.StatusBadRequest, "update_version_required", a.t(r, "update.version_required"))
-		return
-	}
-
-	changelog, err := fetchChangelog(version)
-	if err != nil {
-		JSONErrorCodeDetail(w, http.StatusInternalServerError, "update_changelog_failed", a.t(r, "update.changelog_failed"), err.Error())
-		return
-	}
-
-	JSONSuccess(w, map[string]string{"changelog": changelog})
-}
-
 func (a *API) UpdateInstall(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		a.errorResponse(w, a.t(r, "error.method_not_allowed"), http.StatusMethodNotAllowed)
@@ -222,18 +202,24 @@ func (a *API) UpdateInstall(w http.ResponseWriter, r *http.Request) {
 	JSONSuccess(w, getUpdateState())
 }
 
+func tryBeginUpdateState(next UpdateStatus) bool {
+	updateStateMu.Lock()
+	defer updateStateMu.Unlock()
+	if updateState.Status != "idle" && updateState.Status != "failed" && updateState.Status != "done" {
+		return false
+	}
+	updateState = next
+	return true
+}
+
 // startUpdate запускает обновление, если другое не идёт: проверка и захват
 // состояния — под одной блокировкой, чтобы кнопка и автоустановка не стартовали
 // обновление дважды. want — целевая версия фоновой установки (кандидат, по
 // которому принято решение); пусто — новейший релиз канала (ручная установка).
 func (a *API) startUpdate(channel, want string) bool {
-	updateStateMu.Lock()
-	if updateState.Status != "idle" && updateState.Status != "failed" && updateState.Status != "done" {
-		updateStateMu.Unlock()
+	if !tryBeginUpdateState(UpdateStatus{Status: "checking", MessageCode: "checking", Progress: 5, Timestamp: time.Now().Unix()}) {
 		return false
 	}
-	updateState = UpdateStatus{Status: "checking", MessageCode: "checking", Progress: 5, Timestamp: time.Now().Unix()}
-	updateStateMu.Unlock()
 
 	go a.performUpdate(channel, want)
 	return true
@@ -244,13 +230,22 @@ func (a *API) UpdateRollback(w http.ResponseWriter, r *http.Request) {
 		a.errorResponse(w, a.t(r, "error.method_not_allowed"), http.StatusMethodNotAllowed)
 		return
 	}
-	backupDir := filepath.Join(a.cfg.DataDir, "backup")
-	binPath := binaryPathFn()
 
-	if st := getUpdateState(); st.Status != "idle" && st.Status != "failed" && st.Status != "done" {
+	// Атомарно захватываем состояние до чтения тела и I/O, исключая TOCTOU
+	// с одновременным startUpdate или повторным UpdateRollback (BKD2-01).
+	if !tryBeginUpdateState(UpdateStatus{Status: "restoring", MessageCode: "rollback_restoring", Progress: 10, Timestamp: time.Now().Unix()}) {
 		JSONErrorCode(w, http.StatusConflict, "update_in_progress", a.t(r, "update.in_progress"))
 		return
 	}
+	resetToIdle := true
+	defer func() {
+		if resetToIdle {
+			setUpdateState(UpdateStatus{Status: "idle", Timestamp: time.Now().Unix()})
+		}
+	}()
+
+	backupDir := filepath.Join(a.cfg.DataDir, "backup")
+	binPath := binaryPathFn()
 
 	// Тело необязательно: {"backup": "xcp.bak.<unix>[.<версия>]"}, без него — самая новая копия
 	var req struct {
@@ -274,23 +269,10 @@ func (a *API) UpdateRollback(w http.ResponseWriter, r *http.Request) {
 		versionParams["version"] = m[2]
 	}
 
-	// Stop current binary
+	resetToIdle = false
 	setUpdateStep("restoring", 10, "rollback_restoring", versionParams, "")
 
-	// Replace with backup via temporary file to preserve backup on disk and set executable permissions
-	tempBinPath := binPath + ".rollback"
-	if err := copyFile(latestBackup, tempBinPath); err != nil {
-		msg := "Rollback failed: " + err.Error()
-		setUpdateStep("failed", 0, "rollback_failed", map[string]string{"detail": err.Error()}, msg)
-		JSONErrorCodeDetail(w, http.StatusInternalServerError, "update_rollback_failed", a.t(r, "update.rollback_failed"), err.Error())
-		return
-	}
-	if err := os.Chmod(tempBinPath, 0755); err != nil {
-		log.Printf("Rollback: failed to chmod binary: %v", err)
-	}
-
-	if err := os.Rename(tempBinPath, binPath); err != nil {
-		_ = os.Remove(tempBinPath)
+	if err := restoreBinaryAtomic(latestBackup, binPath); err != nil {
 		msg := "Rollback failed: " + err.Error()
 		setUpdateStep("failed", 0, "rollback_failed", map[string]string{"detail": err.Error()}, msg)
 		JSONErrorCodeDetail(w, http.StatusInternalServerError, "update_rollback_failed", a.t(r, "update.rollback_failed"), err.Error())
@@ -317,7 +299,6 @@ func (a *API) UpdateEventsSSE(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -456,6 +437,13 @@ func (a *API) performUpdate(channel, want string) {
 
 	// Download to the same directory as the binary to avoid cross-device rename
 	tempFile := filepath.Join(filepath.Dir(binPath), "xcp.new")
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tempFile)
+		}
+	}()
+
 	if err := downloadBinaryFn(downloadURL, tempFile, reportDownloadProgress); err != nil {
 		setUpdateStep("failed", 0, "download_failed", map[string]string{"detail": err.Error()}, "Download failed: "+err.Error())
 		return
@@ -465,7 +453,6 @@ func (a *API) performUpdate(channel, want string) {
 	// Без подтверждённой контрольной суммы бинарник не устанавливается.
 	binaryName := fmt.Sprintf("xcp_v%s_%s", info.LatestVersion, arch)
 	if err := verifyChecksumFn(tempFile, binaryName, downloadURL+".sha256"); err != nil {
-		_ = os.Remove(tempFile)
 		setUpdateStep("failed", 0, "checksum_failed", map[string]string{"detail": err.Error()}, "Checksum verification failed: "+err.Error())
 		return
 	}
@@ -495,6 +482,12 @@ func (a *API) performUpdate(channel, want string) {
 		setUpdateStep("failed", 0, "install_failed", map[string]string{"detail": err.Error()}, "Install failed: "+err.Error())
 		return
 	}
+	renamed = true
+
+	// Обновляем устаревший init-скрипт (без xcp_stop()) после замены бинарника (WR-05).
+	if err := EnsureUpdatedInitScript(defaultInitScriptPath, binPath, a.cfg.DataDir); err != nil {
+		log.Printf("Update: init script update warning: %v", err)
+	}
 
 	// Prune old backups, keep latest 5
 	if err := pruneBackupsDir(backupDir, 5); err != nil {
@@ -518,17 +511,9 @@ func (a *API) restartProcess(binPath string, backupPath string, dataDir string, 
 		log.Printf("Update: shutdown error: %v", err)
 	}
 
-	// Сбросить сессии на диск до запуска нового процесса (SESS-01): иначе
-	// последний Flush случится только в defer authSvc.Stop() основного
-	// main(), который выполнится уже ПОСЛЕ os.Exit ниже и не успеет отработать.
-	a.srv.GetAuthService().Stop()
-
-	// То же для черновика слоя «Конфигурация»: правка может лежать только в памяти
-	// (фоновая запись идёт или упала), а Stop слоя после os.Exit не выполнится.
-	// Дописанный файл нужен до запуска нового процесса, который его прочитает.
-	if a.configLayer != nil {
-		a.configLayer.FlushState()
-	}
+	// Останавливаем все фоновые сервисы строго до запуска нового процесса,
+	// чтобы старый экземпляр не писал состояние поверх нового (split-brain).
+	a.stopAll()
 
 	// Fork new process с тем же конфигом, с которым запущен текущий: data_dir
 	// может не совпадать с каталогом config.json
@@ -543,26 +528,46 @@ func (a *API) restartProcess(binPath string, backupPath string, dataDir string, 
 
 	if err := cmd.Start(); err != nil {
 		// If starting the new binary fails, rollback immediately
-		msg := "Restart failed: " + err.Error()
-		code := "restart_failed"
-		params := map[string]string{"detail": err.Error()}
-		if backupPath != "" {
-			if err := copyFile(backupPath, binPath); err == nil {
-				// Start the backup binary to restore the server
-				rollbackCmd := exec.Command(binPath, "-config", configPath)
-				rollbackCmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-				_ = rollbackCmd.Start()
-				msg = "Restart failed, automatic rollback to the backup performed"
-				code = "auto_rollback_done"
-				params = nil
-			}
-		}
+		code, params, msg := rollbackAfterStartFailure(binPath, backupPath, configPath, err)
 		setUpdateStep("failed", 0, code, params, msg)
 		time.Sleep(1 * time.Second)
+		a.flushLogs()
 		os.Exit(1)
 	}
 
-	// Health check
+	if a.waitForNewProcessHealth(expectedVersion) {
+		var doneParams map[string]string
+		if expectedVersion != "" {
+			doneParams = map[string]string{"version": expectedVersion}
+		}
+		setUpdateStep("done", 100, "complete", doneParams, "Update complete")
+		time.Sleep(1 * time.Second)
+		a.flushLogs()
+		os.Exit(0)
+	}
+
+	// Health check failed - rollback
+	if cmd.Process != nil {
+		_ = cmd.Process.Kill()
+		waitDone := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(waitDone)
+		}()
+		select {
+		case <-waitDone:
+		case <-time.After(3 * time.Second):
+		}
+	}
+
+	code, params, msg := rollbackAfterHealthFailure(binPath, backupPath, configPath)
+	setUpdateStep("failed", 0, code, params, msg)
+	time.Sleep(1 * time.Second)
+	a.flushLogs()
+	os.Exit(1)
+}
+
+func (a *API) waitForNewProcessHealth(expectedVersion string) bool {
 	time.Sleep(2 * time.Second)
 
 	port := a.cfg.Port
@@ -581,63 +586,89 @@ func (a *API) restartProcess(binPath string, backupPath string, dataDir string, 
 		client = &http.Client{Timeout: 5 * time.Second}
 	}
 	for i := 0; i < 10; i++ {
-		resp, err := client.Get(healthURL)
-		if err == nil && resp.StatusCode == http.StatusOK {
-			ok := true
-			if expectedVersion != "" {
-				var versionResp struct {
-					PanelVersion string `json:"panel_version"`
-				}
-				_ = json.NewDecoder(resp.Body).Decode(&versionResp)
-				ok = strings.TrimPrefix(expectedVersion, "v") == strings.TrimPrefix(versionResp.PanelVersion, "v")
-			}
-			resp.Body.Close()
-			if ok {
-				var doneParams map[string]string
-				if expectedVersion != "" {
-					doneParams = map[string]string{"version": expectedVersion}
-				}
-				setUpdateStep("done", 100, "complete", doneParams, "Update complete")
-				time.Sleep(1 * time.Second)
-				os.Exit(0)
-			}
-		} else if resp != nil {
-			resp.Body.Close()
+		if probeNewProcessVersion(client, healthURL, expectedVersion) {
+			return true
 		}
 		time.Sleep(1 * time.Second)
 	}
+	return false
+}
 
-	// Health check failed - rollback
-	if cmd.Process != nil {
-		_ = cmd.Process.Kill()
+func probeNewProcessVersion(client *http.Client, healthURL, expectedVersion string) bool {
+	resp, err := client.Get(healthURL)
+	if err != nil {
+		return false
 	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	if expectedVersion == "" {
+		return true
+	}
+	var versionResp struct {
+		PanelVersion string `json:"panel_version"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&versionResp)
+	return strings.TrimPrefix(expectedVersion, "v") == strings.TrimPrefix(versionResp.PanelVersion, "v")
+}
 
-	msg := "Health check failed"
-	code := "health_check_failed"
-	var params map[string]string
-	if backupPath != "" {
-		if err := copyFile(backupPath, binPath); err != nil {
-			msg = "Health check failed, rollback failed: " + err.Error()
-			code = "auto_rollback_failed"
-			params = map[string]string{"detail": err.Error()}
-		} else {
-			// Start the backup binary to restore the server
-			rollbackCmd := exec.Command(binPath, "-config", configPath)
-			rollbackCmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-			if err := rollbackCmd.Start(); err == nil {
-				msg = "Health check failed, automatic rollback to the backup performed"
-				code = "auto_rollback_done"
-			} else {
-				msg = "Health check failed, automatic rollback could not start: " + err.Error()
-				code = "auto_rollback_start_failed"
-				params = map[string]string{"detail": err.Error()}
-			}
+// restoreBinaryAtomic атомарно восстанавливает бинарник binPath из backupPath
+// через временный файл binPath+".rollback" с правами 0755 и os.Rename:
+// обходит ETXTBSY на Linux и не оставляет усечённый бинарник при обрыве питания.
+func restoreBinaryAtomic(backupPath, binPath string) error {
+	tempBinPath := binPath + ".rollback"
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tempBinPath)
 		}
-	}
+	}()
 
-	setUpdateStep("failed", 0, code, params, msg)
-	time.Sleep(1 * time.Second)
-	os.Exit(1)
+	if err := copyFile(backupPath, tempBinPath); err != nil {
+		return err
+	}
+	if err := os.Chmod(tempBinPath, 0755); err != nil {
+		return err
+	}
+	if err := os.Rename(tempBinPath, binPath); err != nil {
+		return err
+	}
+	renamed = true
+	return nil
+}
+
+func rollbackAfterStartFailure(binPath, backupPath, configPath string, startErr error) (code string, params map[string]string, msg string) {
+	msg = "Restart failed: " + startErr.Error()
+	code = "restart_failed"
+	params = map[string]string{"detail": startErr.Error()}
+	if backupPath == "" {
+		return code, params, msg
+	}
+	if err := restoreBinaryAtomic(backupPath, binPath); err != nil {
+		return code, params, msg
+	}
+	rollbackCmd := exec.Command(binPath, "-config", configPath)
+	rollbackCmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	_ = rollbackCmd.Start()
+	return "auto_rollback_done", nil, "Restart failed, automatic rollback to the backup performed"
+}
+
+func rollbackAfterHealthFailure(binPath, backupPath, configPath string) (code string, params map[string]string, msg string) {
+	msg = "Health check failed"
+	code = "health_check_failed"
+	if backupPath == "" {
+		return code, nil, msg
+	}
+	if err := restoreBinaryAtomic(backupPath, binPath); err != nil {
+		return "auto_rollback_failed", map[string]string{"detail": err.Error()}, "Health check failed, rollback failed: " + err.Error()
+	}
+	rollbackCmd := exec.Command(binPath, "-config", configPath)
+	rollbackCmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := rollbackCmd.Start(); err != nil {
+		return "auto_rollback_start_failed", map[string]string{"detail": err.Error()}, "Health check failed, automatic rollback could not start: " + err.Error()
+	}
+	return "auto_rollback_done", nil, "Health check failed, automatic rollback to the backup performed"
 }
 
 // compareSemver сравнивает две версии без префикса "v".
@@ -961,24 +992,6 @@ func normalizeChannel(ch string) string {
 		log.Printf("Update: unknown update channel %q in config, using stable", ch)
 	}
 	return "stable"
-}
-
-func fetchChangelog(version string) (string, error) {
-	client := utils.SafeHTTPClient(15 * time.Second)
-	resp, err := client.Get(githubAPIReleases + "/tags/v" + version)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	var release struct {
-		Body string `json:"body"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
-		return "", err
-	}
-
-	return release.Body, nil
 }
 
 // maxBinarySize ограничивает распакованный бинарник: повреждённый или подменённый
