@@ -87,11 +87,11 @@ p {
   box-shadow: var(--shadow);
 }
 
-.card-flat {
+.card.card-flat {
   box-shadow: none;
 }
 
-.card-flush {
+.card.card-flush {
   padding: 0;
   overflow: hidden;
 }
