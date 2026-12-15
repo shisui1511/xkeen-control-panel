@@ -9,6 +9,25 @@
   let error = $state('');
   let result = $state<RouteTraceResult | null>(null);
 
+  function parseDiagnosticTarget(raw: string): { target: string; port?: number } {
+    const clean = raw.replace(/^[^:]+:\/\//, '').split(/[/?#]/)[0];
+    if (clean.startsWith('[')) {
+      const closeIdx = clean.indexOf(']:');
+      if (closeIdx !== -1) {
+        return {
+          target: clean.slice(1, closeIdx),
+          port: parseInt(clean.slice(closeIdx + 2), 10) || undefined
+        };
+      }
+      return { target: clean.endsWith(']') ? clean.slice(1, -1) : clean };
+    }
+    if (!clean.includes('::') && clean.includes(':')) {
+      const [host, portStr] = clean.split(':');
+      return { target: host, port: parseInt(portStr, 10) || undefined };
+    }
+    return { target: clean };
+  }
+
   async function handleTest(e?: Event) {
     if (e) e.preventDefault();
     const cleanTarget = inputTarget.trim();
@@ -19,38 +38,8 @@
     result = null;
 
     try {
-      let clean = cleanTarget;
-      if (clean.includes('://')) {
-        clean = clean.split('://')[1];
-      }
-      if (clean.includes('/')) {
-        clean = clean.split('/')[0];
-      }
-      if (clean.includes('?')) {
-        clean = clean.split('?')[0];
-      }
-      if (clean.includes('#')) {
-        clean = clean.split('#')[0];
-      }
-
-      let target = clean;
-      let port: number | undefined;
-
-      // Handle IPv6 [::1]:port or host:port
-      if (clean.startsWith('[') && clean.includes(']:')) {
-        const parts = clean.split(']:');
-        target = parts[0].replace('[', '');
-        port = parseInt(parts[1], 10) || undefined;
-      } else if (clean.startsWith('[') && clean.endsWith(']')) {
-        target = clean.slice(1, -1);
-      } else if (!clean.includes('::') && clean.includes(':')) {
-        const parts = clean.split(':');
-        target = parts[0];
-        port = parseInt(parts[1], 10) || undefined;
-      }
-
-      const res = await testRoute(target, port);
-      result = res;
+      const { target, port } = parseDiagnosticTarget(cleanTarget);
+      result = await testRoute(target, port);
     } catch (err: any) {
       error = err.message || $t('rules.diagnostic_error');
     } finally {

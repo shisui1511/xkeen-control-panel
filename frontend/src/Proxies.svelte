@@ -339,20 +339,61 @@
     return new Set(names);
   }
 
+  function mergeProviderProxies(
+    rootProxies: Record<string, any>,
+    providersMap: Record<string, any>
+  ): Record<string, any> {
+    const merged: Record<string, any> = { ...rootProxies };
+    for (const [provName, provData] of Object.entries(providersMap)) {
+      const list = Array.isArray((provData as any)?.proxies) ? (provData as any).proxies : [];
+      for (const node of list) {
+        if (!node?.name) continue;
+        merged[node.name] = merged[node.name]
+          ? { ...merged[node.name], ...node, provider: provName }
+          : { ...node, provider: provName };
+      }
+    }
+    return merged;
+  }
+
+  function mapAndSortGroups(rootProxies: Record<string, any>) {
+    const mapped = Object.values(rootProxies)
+      .filter((p: Proxy) => isProxyGroupType(p.type))
+      .map((p: any) => ({
+        name: p.name,
+        type: p.type,
+        now: p.now || '',
+        all: p.all || [],
+        alive: p.alive,
+        delay: p.history?.[p.history.length - 1]?.delay,
+        history: p.history || [],
+        icon: String(p.icon || '').trim()
+      }));
+
+    const groupNames = new Set(mapped.map((g) => g.name));
+    const isLeaf = (g: any) =>
+      g.name !== 'GLOBAL' &&
+      !g.all.some((member: string) => member !== g.name && groupNames.has(member));
+
+    const rank = (g: any) => (g.name === 'GLOBAL' ? 2 : isLeaf(g) ? 0 : 1);
+    return mapped.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  }
+
+  function isUserVisibleError(e: any): boolean {
+    return e?.name !== 'AbortError' && e?.status !== 401;
+  }
+
   async function fetchProxies(signal?: AbortSignal) {
     const reqSignal = signal instanceof AbortSignal ? signal : undefined;
-    if (Object.keys(proxies).length === 0) {
-      loading = true;
-    }
+    if (Object.keys(proxies).length === 0) loading = true;
     error = '';
     loadTimedOut = false;
     if (loadTimeoutId) clearTimeout(loadTimeoutId);
     loadTimeoutId = setTimeout(() => {
-      if (loading) {
-        loading = false;
-        loadTimedOut = true;
-        error = $t('ds.empty.load_timeout');
-      }
+      if (!loading) return;
+      loading = false;
+      loadTimedOut = true;
+      error = $t('ds.empty.load_timeout');
     }, 10000);
     try {
       const [proxiesRes, providersRes] = await Promise.allSettled([
@@ -364,76 +405,20 @@
         })
       ]);
 
-      if (proxiesRes.status === 'rejected') {
-        const e = proxiesRes.reason;
-        if (e?.name !== 'AbortError' && e?.status !== 401) {
-          error = e?.message || $t('proxies.load_error');
-        }
+      if (proxiesRes.status === 'rejected' && isUserVisibleError(proxiesRes.reason)) {
+        error = proxiesRes.reason?.message || $t('proxies.load_error');
       }
 
       const rootProxies = proxiesRes.status === 'fulfilled' ? proxiesRes.value?.proxies || {} : {};
       const providersMap =
         providersRes.status === 'fulfilled' ? providersRes.value?.providers || {} : {};
 
-      const mergedProxies: Record<string, any> = { ...rootProxies };
-
-      for (const [provName, provData] of Object.entries(providersMap)) {
-        if (provData && Array.isArray((provData as any).proxies)) {
-          for (const node of (provData as any).proxies) {
-            if (!node || !node.name) continue;
-            if (!mergedProxies[node.name]) {
-              mergedProxies[node.name] = { ...node, provider: provName };
-            } else {
-              mergedProxies[node.name] = {
-                ...mergedProxies[node.name],
-                ...node,
-                provider: provName
-              };
-            }
-          }
-        }
-      }
-
+      const mergedProxies = mergeProviderProxies(rootProxies, providersMap);
       proxies = preserveInFlightLatency(mergedProxies, proxies, getProtectedNodeNames());
-
-      const mappedGroups = Object.values(rootProxies)
-        .filter((p: Proxy) => isProxyGroupType(p.type))
-        .map((p: any) => ({
-          name: p.name,
-          type: p.type,
-          now: p.now || '',
-          all: p.all || [],
-          alive: p.alive,
-          delay: p.history?.[p.history.length - 1]?.delay,
-          history: p.history || [],
-          icon: String(p.icon || '').trim()
-        }));
-
-      const groupNames = new Set(mappedGroups.map((g) => g.name));
-      const isLeaf = (g: any) => {
-        if (g.name === 'GLOBAL') return false;
-        return !g.all.some((member: string) => member !== g.name && groupNames.has(member));
-      };
-
-      mappedGroups.sort((a, b) => {
-        if (a.name === 'GLOBAL') return 1;
-        if (b.name === 'GLOBAL') return -1;
-
-        const aLeaf = isLeaf(a);
-        const bLeaf = isLeaf(b);
-
-        if (aLeaf && !bLeaf) return -1;
-        if (!aLeaf && bLeaf) return 1;
-
-        return a.name.localeCompare(b.name);
-      });
-
-      groups = mappedGroups;
+      groups = mapAndSortGroups(rootProxies);
       updateCollapsed();
     } catch (e: any) {
-      if (e?.name !== 'AbortError' && e?.status !== 401) {
-        error = e.message;
-      }
+      if (isUserVisibleError(e)) error = e.message;
     } finally {
       if (loadTimeoutId) {
         clearTimeout(loadTimeoutId);
@@ -678,6 +663,46 @@
     }
   }
 
+  function recordProxyDelay(nodeName: string, delayNum: number) {
+    const existing = proxies[nodeName];
+    if (!existing) return;
+    const hist = existing.history ? [...existing.history] : [];
+    hist.push({ time: new Date().toISOString(), delay: delayNum });
+    proxies[nodeName] = { ...existing, delay: delayNum, alive: delayNum > 0, history: hist };
+  }
+
+  async function fetchGroupDelayMap(proxyName: string, targetUrl: string, timeoutMs: number) {
+    const res = await apiFetch(
+      `/api/mihomo/proxy/group/${encodeURIComponent(proxyName)}/delay?url=${encodeURIComponent(targetUrl)}&timeout=${timeoutMs}`,
+      { method: 'GET' }
+    );
+    if (!res.ok) throw new Error($t('proxies.load_error'));
+    const data = await res.json();
+    if (!data || typeof data !== 'object') return;
+    for (const [nodeName, nodeDelay] of Object.entries(data)) {
+      recordProxyDelay(nodeName, typeof nodeDelay === 'number' ? nodeDelay : 0);
+    }
+  }
+
+  async function testSingleProxyLatency(proxyName: string, targetUrl: string, timeoutMs: number) {
+    const res = await apiFetch(
+      `/api/mihomo/proxy/proxies/${encodeURIComponent(proxyName)}/delay?url=${encodeURIComponent(targetUrl)}&timeout=${timeoutMs}`,
+      { method: 'GET' }
+    );
+    if (!res.ok) {
+      const prov = proxies[proxyName]?.provider;
+      if (!prov) throw new Error($t('proxies.load_error'));
+      await apiFetch(
+        `/api/mihomo/proxy/providers/proxies/${encodeURIComponent(prov)}/healthcheck?url=${encodeURIComponent(targetUrl)}&timeout=${timeoutMs}`,
+        { method: 'GET' }
+      );
+      await fetchProxies();
+      return;
+    }
+    const data = await res.json();
+    recordProxyDelay(proxyName, typeof data?.delay === 'number' ? data.delay : 0);
+  }
+
   async function testProxyLatency(proxyName: string) {
     testingProxy = proxyName;
     const pingConfig = getCurrentPingConfig();
@@ -687,61 +712,10 @@
     try {
       const isGroup =
         groups.some((g) => g.name === proxyName) || isProxyGroupType(proxies[proxyName]?.type);
-
       if (isGroup) {
-        const res = await apiFetch(
-          `/api/mihomo/proxy/group/${encodeURIComponent(proxyName)}/delay?url=${encodeURIComponent(targetUrl)}&timeout=${timeoutMs}`,
-          { method: 'GET' }
-        );
-        if (!res.ok) throw new Error($t('proxies.load_error'));
-        const data = await res.json();
-        if (data && typeof data === 'object') {
-          for (const [nodeName, nodeDelay] of Object.entries(data)) {
-            const delayNum = typeof nodeDelay === 'number' ? nodeDelay : 0;
-            if (proxies[nodeName]) {
-              const hist = proxies[nodeName].history ? [...proxies[nodeName].history!] : [];
-              hist.push({ time: new Date().toISOString(), delay: delayNum });
-              proxies[nodeName] = {
-                ...proxies[nodeName],
-                delay: delayNum,
-                alive: delayNum > 0,
-                history: hist
-              };
-            }
-          }
-        }
+        await fetchGroupDelayMap(proxyName, targetUrl, timeoutMs);
       } else {
-        const res = await apiFetch(
-          `/api/mihomo/proxy/proxies/${encodeURIComponent(proxyName)}/delay?url=${encodeURIComponent(targetUrl)}&timeout=${timeoutMs}`,
-          { method: 'GET' }
-        );
-        if (!res.ok) {
-          const prov = proxies[proxyName]?.provider;
-          if (prov) {
-            await apiFetch(
-              `/api/mihomo/proxy/providers/proxies/${encodeURIComponent(prov)}/healthcheck?url=${encodeURIComponent(targetUrl)}&timeout=${timeoutMs}`,
-              { method: 'GET' }
-            );
-            await fetchProxies();
-            return;
-          }
-          throw new Error($t('proxies.load_error'));
-        }
-        const data = await res.json();
-        const delay = typeof data?.delay === 'number' ? data.delay : 0;
-        if (proxies[proxyName]) {
-          const currentHist = proxies[proxyName].history ? [...proxies[proxyName].history!] : [];
-          currentHist.push({
-            time: new Date().toISOString(),
-            delay
-          });
-          proxies[proxyName] = {
-            ...proxies[proxyName],
-            delay,
-            alive: delay > 0,
-            history: currentHist
-          };
-        }
+        await testSingleProxyLatency(proxyName, targetUrl, timeoutMs);
       }
     } catch (e: any) {
       showToast('error', e.message);

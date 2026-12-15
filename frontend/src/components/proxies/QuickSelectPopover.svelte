@@ -95,47 +95,32 @@
   // 2. fast & mid by delay ascending
   // 3. unchecked alphabetically
   // 4. bad alphabetically
-  let sortedNodes = $derived.by(() => {
-    let list = [...nodes];
-    if (query.trim() !== '') {
-      const q = query.trim().toLowerCase();
-      list = list.filter((n) => n.name.toLowerCase().includes(q));
+  function nodeBucketRank(node: QuickSelectNode): number {
+    if (node.bucket === 'fast' || node.bucket === 'mid') return 0;
+    if (node.bucket === 'unchecked') return 1;
+    return node.bucket === 'bad' ? 3 : 2;
+  }
+
+  function compareQuickNodes(a: QuickSelectNode, b: QuickSelectNode, active: string): number {
+    const aCur = a.name === active ? 0 : 1;
+    const bCur = b.name === active ? 0 : 1;
+    if (aCur !== bCur) return aCur - bCur;
+
+    const aRank = nodeBucketRank(a);
+    const bRank = nodeBucketRank(b);
+    if (aRank !== bRank) return aRank - bRank;
+
+    if (aRank === 0) {
+      const delayDiff = (a.delay ?? Infinity) - (b.delay ?? Infinity);
+      if (delayDiff !== 0) return delayDiff;
     }
+    return a.name.localeCompare(b.name);
+  }
 
-    list.sort((a, b) => {
-      const aCurrent = a.name === currentNode;
-      const bCurrent = b.name === currentNode;
-      if (aCurrent && !bCurrent) return -1;
-      if (!aCurrent && bCurrent) return 1;
-
-      const aIsFastOrMid = a.bucket === 'fast' || a.bucket === 'mid';
-      const bIsFastOrMid = b.bucket === 'fast' || b.bucket === 'mid';
-
-      if (aIsFastOrMid && bIsFastOrMid) {
-        const delayA = a.delay ?? Infinity;
-        const delayB = b.delay ?? Infinity;
-        if (delayA !== delayB) return delayA - delayB;
-        return a.name.localeCompare(b.name);
-      }
-      if (aIsFastOrMid) return -1;
-      if (bIsFastOrMid) return 1;
-
-      if (a.bucket === 'unchecked' && b.bucket === 'unchecked') {
-        return a.name.localeCompare(b.name);
-      }
-      if (a.bucket === 'unchecked') return -1;
-      if (b.bucket === 'unchecked') return 1;
-
-      if (a.bucket === 'bad' && b.bucket === 'bad') {
-        return a.name.localeCompare(b.name);
-      }
-      if (a.bucket === 'bad') return 1;
-      if (b.bucket === 'bad') return -1;
-
-      return a.name.localeCompare(b.name);
-    });
-
-    return list;
+  let sortedNodes = $derived.by(() => {
+    const trimmed = query.trim().toLowerCase();
+    const list = trimmed ? nodes.filter((n) => n.name.toLowerCase().includes(trimmed)) : [...nodes];
+    return list.sort((a, b) => compareQuickNodes(a, b, currentNode));
   });
 
   let activeOptionId = $derived(
