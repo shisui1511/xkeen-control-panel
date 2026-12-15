@@ -99,7 +99,7 @@
       {@render panelApplies()}
     </div>
   {:else}
-    <div class="drawer-layout" class:show-diff={mobileScreen === 'diff'}>
+    <div class={['drawer-layout', { 'show-diff': mobileScreen === 'diff' }]}>
       <!-- Список бэкапов слева -->
       <div class="drawer-sidebar">
         {#if status === 'error'}
@@ -127,7 +127,7 @@
           </div>
         {/if}
         {#each backups as backup (backup)}
-          <div class="backup-item" class:active={selectedBackup === backup}>
+          <div class={['backup-item', { active: selectedBackup === backup }]}>
             <button
               type="button"
               class="backup-select-btn"
@@ -422,7 +422,7 @@
       position: absolute;
       inset: 0;
       height: auto;
-      z-index: var(--z-drawer);
+      z-index: calc(var(--z-sticky) + 5);
       display: flex;
       flex-direction: column;
       border-top: none;
