@@ -24,6 +24,16 @@ type TerminalClientMessage struct {
 	Rows int    `json:"rows,omitempty"`
 }
 
+func writeWSMessage(conn *websocket.Conn, msgType int, data []byte) error {
+	_ = conn.SetWriteDeadline(time.Now().Add(wsWriteDeadline))
+	return conn.WriteMessage(msgType, data)
+}
+
+func writeWSJSON(conn *websocket.Conn, v interface{}) error {
+	_ = conn.SetWriteDeadline(time.Now().Add(wsWriteDeadline))
+	return conn.WriteJSON(v)
+}
+
 // TerminalWebSocket handles interactive PTY streaming over WebSocket
 func (a *API) TerminalWebSocket(w http.ResponseWriter, r *http.Request) {
 	if a.ptySvc == nil {
@@ -89,7 +99,7 @@ func (a *API) TerminalWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if err == services.ErrMaxSessionsReached {
-			_ = conn.WriteJSON(map[string]string{
+			_ = writeWSJSON(conn, map[string]string{
 				"type":    "error",
 				"message": "Maximum active terminal sessions (2) reached",
 			})
@@ -99,7 +109,7 @@ func (a *API) TerminalWebSocket(w http.ResponseWriter, r *http.Request) {
 				time.Now().Add(time.Second),
 			)
 		} else {
-			_ = conn.WriteJSON(map[string]string{
+			_ = writeWSJSON(conn, map[string]string{
 				"type":    "error",
 				"message": err.Error(),
 			})
@@ -126,12 +136,12 @@ func (a *API) TerminalWebSocket(w http.ResponseWriter, r *http.Request) {
 	safeWriteMessage := func(msgType int, data []byte) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
-		return conn.WriteMessage(msgType, data)
+		return writeWSMessage(conn, msgType, data)
 	}
 	safeWriteJSON := func(v interface{}) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
-		return conn.WriteJSON(v)
+		return writeWSJSON(conn, v)
 	}
 
 	stopCh := make(chan struct{})
@@ -262,11 +272,11 @@ func (a *API) TerminalWebSocket(w http.ResponseWriter, r *http.Request) {
 // release равны nil при ошибке — сообщение уже отправлено клиенту.
 func (a *API) startXKeenInstall(r *http.Request, conn *websocket.Conn, cols, rows int) (*services.PTYSession, func(), error) {
 	notify := func(color, msg string) {
-		_ = conn.WriteMessage(websocket.BinaryMessage, []byte("\x1b["+color+"m"+msg+"\x1b[0m\r\n"))
+		_ = writeWSMessage(conn, websocket.BinaryMessage, []byte("\x1b["+color+"m"+msg+"\x1b[0m\r\n"))
 	}
 	fail := func(msg string) (*services.PTYSession, func(), error) {
 		notify("31", msg)
-		_ = conn.WriteJSON(map[string]interface{}{"type": "exit", "code": 1})
+		_ = writeWSJSON(conn, map[string]interface{}{"type": "exit", "code": 1})
 		return nil, nil, errors.New(msg)
 	}
 

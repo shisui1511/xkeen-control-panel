@@ -89,7 +89,8 @@ func (a *API) streamTrafficQuotaWS(w http.ResponseWriter, r *http.Request, subsc
 	go func() {
 		for {
 			if _, _, err := conn.ReadMessage(); err != nil {
-				conn.Close() // Гарантирует прерывание цикла записи в основном потоке
+				_ = conn.Close() // Гарантирует прерывание цикла записи в основном потоке
+				cancel()
 				return
 			}
 		}
@@ -103,6 +104,7 @@ func (a *API) streamTrafficQuotaWS(w http.ResponseWriter, r *http.Request, subsc
 			if !ok {
 				return
 			}
+			_ = conn.SetWriteDeadline(time.Now().Add(wsWriteDeadline))
 			if err := conn.WriteMessage(websocket.TextMessage, raw); err != nil {
 				return
 			}
