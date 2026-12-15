@@ -140,7 +140,7 @@ export function deleteProfile(name: string): Promise<ProfilesState> {
 
 /** Активирует профиль; маршрут сам выбирает путь по владельцу Mihomo (черновик — draft_open). */
 export function activateProfile(name: string): Promise<ActivationResult> {
-  return post<ActivationResult>(`${BASE}/activate`, { name });
+  return post<ActivationResult>(`${BASE}/activate`, { name }, { timeoutMs: 120_000 });
 }
 
 /** Что войдёт в профиль: подстановка шаблона либо копия; диск не меняется. */
@@ -168,7 +168,9 @@ export function mihomoOwnerAction(
   action: MihomoOwnerAction,
   profile = ''
 ): Promise<ActivationResult> {
-  return post<ActivationResult>('/api/configlayer/routing/mihomo', body({ action, profile }));
+  return post<ActivationResult>('/api/configlayer/routing/mihomo', body({ action, profile }), {
+    timeoutMs: 120_000
+  });
 }
 
 /** Заполняет секции профиля панели значениями шаблона или профиля; значения — в черновик. */

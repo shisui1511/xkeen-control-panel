@@ -266,7 +266,8 @@
       await apiFetchJSON('/api/snapshots/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ label: snapshotLabel })
+        body: JSON.stringify({ label: snapshotLabel }),
+        timeoutMs: 120_000
       });
       snapshotLabel = '';
       showToast('success', $t('settings.snapshot_created'));
@@ -295,7 +296,7 @@
     try {
       const result = await apiFetchJSON<ApplyResult & { skipped_stoplist?: string[] }>(
         `/api/snapshots/${id}/restore`,
-        { method: 'POST' }
+        { method: 'POST', timeoutMs: 120_000 }
       );
       notifyApplyOutcome(result, { restartedMessage: $t('settings.snapshot_restored') });
       // Файлы со стоп-словами XKeen в корне каталога Xray не восстанавливаются:
