@@ -703,7 +703,7 @@
     position: fixed;
     transform: translateY(-50%);
     background: var(--bg-deep);
-    color: var(--fg-primary);
+    color: var(--on-deep);
     padding: var(--spacing-1-5) var(--spacing-2-5);
     border-radius: var(--radius-md);
     font-size: var(--font-size-xs);
@@ -712,7 +712,7 @@
     white-space: nowrap;
     pointer-events: none;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
-    z-index: 400;
+    z-index: calc(var(--z-sidebar) + 100);
   }
 
   .nav-badge-update {
