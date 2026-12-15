@@ -338,6 +338,7 @@ func main() {
 	srv.HandleProtected("/api/config/validate", api.ConfigValidate)
 	srv.HandleProtected("/api/config/preflight", api.ConfigPreflight)
 	srv.HandleProtected("/api/rules/test", api.RouteTest)
+	srv.HandleProtected("/api/routing/diagnose", api.RoutingDiagnose)
 	srv.HandleProtected("/api/rule-providers/info", api.RuleProvidersInfo)
 	srv.HandleProtected("/api/rule-providers/content", api.RuleProviderContent)
 	srv.HandleProtected("/api/rule-providers/check-url", api.RuleProviderCheckURL)
