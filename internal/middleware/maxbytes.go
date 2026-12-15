@@ -18,7 +18,7 @@ const (
 type maxBytesResponseWriter struct {
 	http.ResponseWriter
 	wroteHeader bool
-	statusCode  int
+	reported    bool
 }
 
 func (w *maxBytesResponseWriter) Unwrap() http.ResponseWriter {
@@ -29,7 +29,6 @@ func (w *maxBytesResponseWriter) WriteHeader(code int) {
 	if w.wroteHeader {
 		return
 	}
-	w.statusCode = code
 	w.wroteHeader = true
 	w.ResponseWriter.WriteHeader(code)
 }
@@ -49,7 +48,7 @@ func (w *maxBytesResponseWriter) Write(b []byte) (int, error) {
 	if !w.wroteHeader {
 		w.WriteHeader(http.StatusOK)
 	}
-	if w.statusCode == http.StatusRequestEntityTooLarge {
+	if w.reported {
 		return len(b), nil
 	}
 	return w.ResponseWriter.Write(b)
@@ -87,6 +86,7 @@ func (m *maxBytesReader) Read(p []byte) (n int, err error) {
 				_ = json.NewEncoder(m.w.ResponseWriter).Encode(map[string]string{
 					"error": "request body too large",
 				})
+				m.w.reported = true
 			}
 		}
 	}
