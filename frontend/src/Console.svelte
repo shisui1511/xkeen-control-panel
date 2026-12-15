@@ -182,7 +182,7 @@
                     disabled={executing !== ''}
                     title={cmd.description}
                   >
-                    <div class="tile-name" class:dangerous-text={cmd.dangerous}>
+                    <div class={['tile-name', { 'dangerous-text': cmd.dangerous }]}>
                       {#if cmd.command === '-start'}
                         <svg
                           width="13"
@@ -290,24 +290,20 @@
         </div>
 
         {#if history.length > 0}
-          <h4
-            class="mt-3"
-            style="font-size: var(--font-size-xs); font-weight: 600; color: var(--fg-dim); letter-spacing: 0.04em; padding: 0 4px;"
-          >
+          <h4 class="history-heading">
             {$t('console.history')}
           </h4>
           <div class="history-list">
             {#each history as entry, i (i)}
               <button
-                class="history-item"
-                class:error={!entry.success}
+                class={['history-item', { error: !entry.success }]}
                 onclick={() => {
                   output = entry.output;
                 }}
                 title={entry.command}
               >
                 <span class="history-cmd">{formatCommandLine(entry.command)}</span>
-                <span class="history-status" class:error-text={!entry.success}>
+                <span class={['history-status', { 'error-text': !entry.success }]}>
                   {#if entry.success}
                     SUCCESS
                   {:else}
@@ -353,7 +349,7 @@
 
   .cmd-cat-head {
     padding: 11px var(--spacing-3-5);
-    background: rgba(0, 0, 0, 0.18);
+    background: var(--surface-tint);
     font-size: var(--font-size-xs);
     letter-spacing: 0.04em;
     color: var(--fg-dim);
@@ -448,6 +444,15 @@
 
   .term-output .prompt {
     color: var(--accent);
+  }
+
+  .history-heading {
+    margin-top: var(--spacing-3);
+    font-size: var(--font-size-xs);
+    font-weight: 600;
+    color: var(--fg-dim);
+    letter-spacing: 0.04em;
+    padding: 0 var(--spacing-1);
   }
 
   .history-list {
