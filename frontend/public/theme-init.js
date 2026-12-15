@@ -14,38 +14,50 @@
     amber: ['dark', '#0a0704'],
     light: ['light', '#22303d'] // «Туман»
   };
-  var theme = '';
-  var accent = '';
-  var animations = '';
-  var density = '';
-  try {
-    theme = localStorage.getItem('theme') || '';
-    accent = localStorage.getItem('accent') || '';
-    animations = localStorage.getItem('animations') || '';
-    density = localStorage.getItem('theme_density') || '';
-  } catch (e) {
-    // localStorage недоступен (приватный режим, заблокированные cookies) — системная тема и плотность
+  var ACCENTS = { indigo: true, steel: true, graphite: true };
+
+  function matchesMedia(query) {
+    return typeof window.matchMedia === 'function' && window.matchMedia(query).matches;
   }
-  if (theme === 'fog') theme = 'light'; // устаревший id «Тумана»
-  var root = document.documentElement;
-  if (!Object.prototype.hasOwnProperty.call(THEMES, theme)) {
-    var prefersDark =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-color-scheme: dark)').matches;
-    theme = prefersDark ? 'charcoal' : 'light'; // AUTO_THEMES
+
+  function readSaved() {
+    try {
+      return {
+        theme: localStorage.getItem('theme') || '',
+        accent: localStorage.getItem('accent') || '',
+        animations: localStorage.getItem('animations') || '',
+        density: localStorage.getItem('theme_density') || ''
+      };
+    } catch {
+      // localStorage недоступен (приватный режим, заблокированные cookies) — системная тема и плотность
+      return { theme: '', accent: '', animations: '', density: '' };
+    }
   }
-  root.setAttribute('data-theme', theme);
-  root.setAttribute('data-scheme', THEMES[theme][0]);
-  var meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', THEMES[theme][1]);
-  if (accent === 'indigo' || accent === 'steel' || accent === 'graphite') {
-    root.setAttribute('data-accent', accent);
+
+  function resolveTheme(raw) {
+    var theme = raw === 'fog' ? 'light' : raw; // устаревший id «Тумана»
+    if (Object.prototype.hasOwnProperty.call(THEMES, theme)) return theme;
+    return matchesMedia('(prefers-color-scheme: dark)') ? 'charcoal' : 'light'; // AUTO_THEMES
   }
-  if (density !== 'comfortable' && density !== 'compact') {
-    var isCompactViewport =
-      typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1024px)').matches;
-    density = isCompactViewport ? 'compact' : 'comfortable';
+
+  function resolveDensity(raw) {
+    if (raw === 'comfortable' || raw === 'compact') return raw;
+    return matchesMedia('(max-width: 1024px)') ? 'compact' : 'comfortable';
   }
-  root.setAttribute('data-density', density);
-  if (animations === 'false') root.setAttribute('data-motion', 'reduced');
+
+  function applyEarlyTheme(saved) {
+    var theme = resolveTheme(saved.theme);
+    var root = document.documentElement;
+    root.setAttribute('data-theme', theme);
+    root.setAttribute('data-scheme', THEMES[theme][0]);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', THEMES[theme][1]);
+    if (Object.prototype.hasOwnProperty.call(ACCENTS, saved.accent)) {
+      root.setAttribute('data-accent', saved.accent);
+    }
+    root.setAttribute('data-density', resolveDensity(saved.density));
+    if (saved.animations === 'false') root.setAttribute('data-motion', 'reduced');
+  }
+
+  applyEarlyTheme(readSaved());
 })();
