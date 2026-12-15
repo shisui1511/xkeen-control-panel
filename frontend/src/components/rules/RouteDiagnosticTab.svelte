@@ -60,9 +60,9 @@
 
   function getActionBadgeClass(action: string): string {
     const act = (action || '').toUpperCase();
-    if (act === 'DIRECT') return 'badge-direct';
+    if (act === 'DIRECT') return 'badge-success';
     if (act === 'REJECT') return 'badge-reject';
-    return 'badge-proxy';
+    return 'badge-info';
   }
 
   function getSourceBadge(source: string): { label: string; className: string } {
@@ -87,7 +87,7 @@
       <div class="input-wrapper">
         <input
           type="text"
-          class="input font-mono diagnostic-input"
+          class="input input-mono diagnostic-input"
           placeholder={$t('rules.diagnostic_input_placeholder')}
           bind:value={inputTarget}
           disabled={testing}
@@ -121,7 +121,7 @@
 
   <!-- Error Alert -->
   {#if error}
-    <div class="alert alert-danger" role="alert">
+    <div class="alert alert-error" role="alert">
       <Icon name="warning" size={16} />
       <span>{error}</span>
     </div>
@@ -391,12 +391,6 @@
     font-size: var(--font-size-sm);
   }
 
-  .alert-danger {
-    background: color-mix(in srgb, var(--danger) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
-    color: var(--danger);
-  }
-
   .result-card {
     background: var(--bg-card);
     border: 1px solid var(--border);
@@ -548,22 +542,10 @@
     border: 1px solid var(--border);
   }
 
-  .badge-direct {
-    background: color-mix(in srgb, var(--success) 15%, transparent);
-    color: var(--success);
-    border: 1px solid color-mix(in srgb, var(--success) 30%, transparent);
-  }
-
   .badge-reject {
     background: color-mix(in srgb, var(--danger) 15%, transparent);
     color: var(--danger);
     border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
-  }
-
-  .badge-proxy {
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
-    color: var(--accent);
-    border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
   }
 
   .proxy-type-badge {
