@@ -32,7 +32,8 @@
     shellTelemetry,
     fetchLiveStatus,
     fetchSystemStats,
-    fetchVersion
+    fetchVersion,
+    resetShellTelemetry
   } from '../../lib/shellTelemetry.svelte';
   import DashboardPage from '../../DashboardPage.svelte';
   import Sidebar from '../Sidebar.svelte';
@@ -388,7 +389,8 @@
   onMount(() => {
     // Мастер первого запуска (фаза 149.1): статус шагов для карточки «Настроить VPN»
     startWizard();
-    void fetchVersion();
+    const versionAbort = new AbortController();
+    void fetchVersion(versionAbort.signal);
 
     applyLegacyRedirect();
     currentHash = window.location.hash;
@@ -407,11 +409,13 @@
     };
     mobileMql.addEventListener('change', handleMobileMqlChange);
 
-    usePoller((signal) => fetchLiveStatus(signal), 10000);
-    usePoller((signal) => fetchSystemStats(signal), 5000);
-    usePoller((signal) => fetchCapabilities(signal), 10000);
-    // Результат фоновой проверки обновлений: бэкенд проверяет раз в 6 ч
-    usePoller((signal) => refreshUpdateState(signal), 30 * 60 * 1000);
+    const pollers = [
+      usePoller((signal) => fetchLiveStatus(signal), 10000),
+      usePoller((signal) => fetchSystemStats(signal), 5000),
+      usePoller((signal) => fetchCapabilities(signal), 10000),
+      // Результат фоновой проверки обновлений: бэкенд проверяет раз в 6 ч
+      usePoller((signal) => refreshUpdateState(signal), 30 * 60 * 1000)
+    ];
 
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
@@ -429,6 +433,11 @@
     window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
+      versionAbort.abort();
+      for (const poller of pollers) {
+        poller.stop();
+      }
+      resetShellTelemetry();
       stopWizard();
       window.removeEventListener('hashchange', handleHashChange);
       mobileMql.removeEventListener('change', handleMobileMqlChange);

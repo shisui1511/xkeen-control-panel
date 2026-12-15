@@ -65,6 +65,8 @@ export interface SystemStats {
   boot_time: string;
 }
 
+export type VersionStatus = 'loading' | 'ready' | 'error';
+
 export interface PreflightCacheEntry {
   kernel: 'xray' | 'mihomo';
   ready: boolean | null;
@@ -92,16 +94,24 @@ const PREFLIGHT_TTL_MS = 60_000;
 const PREFLIGHT_RETRY_MS = 10_000;
 const LOAD_HISTORY_LIMIT = 16;
 
-const state = $state({
-  version: get(t)('app.loading'),
-  panelVersion: get(t)('app.loading'),
-  serviceStatus: {
+let sessionController = new AbortController();
+let restartRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+function createInitialServiceStatus(): ServiceStatus {
+  return {
     xkeen: 'loading',
     xray: 'loading',
     mihomo: 'loading',
     xrayVersion: '',
     mihomoVersion: ''
-  } as ServiceStatus,
+  };
+}
+
+const state = $state({
+  versionStatus: 'loading' as VersionStatus,
+  version: '',
+  panelVersion: '',
+  serviceStatus: createInitialServiceStatus(),
   statusError: false,
   statusLoading: true,
   svcSnapshot: null as ServiceStatusData | null,
@@ -115,6 +125,9 @@ const state = $state({
 });
 
 export const shellTelemetry = {
+  get versionStatus(): VersionStatus {
+    return state.versionStatus;
+  },
   get version(): string {
     return state.version;
   },
@@ -181,6 +194,66 @@ function isAbortOrAuthError(err: unknown): boolean {
 
 function isSupportedKernel(kernel: string): kernel is 'xray' | 'mihomo' {
   return kernel === 'xray' || kernel === 'mihomo';
+}
+
+function linkSessionSignal(external?: AbortSignal): {
+  signal: AbortSignal;
+  release: () => void;
+} {
+  const sessionSignal = sessionController.signal;
+  if (!external) {
+    return { signal: sessionSignal, release: () => {} };
+  }
+  const combined = new AbortController();
+  if (sessionSignal.aborted || external.aborted) {
+    combined.abort();
+    return { signal: combined.signal, release: () => {} };
+  }
+  const onAbort = () => combined.abort();
+  sessionSignal.addEventListener('abort', onAbort, { once: true });
+  external.addEventListener('abort', onAbort, { once: true });
+  return {
+    signal: combined.signal,
+    release: () => {
+      sessionSignal.removeEventListener('abort', onAbort);
+      external.removeEventListener('abort', onAbort);
+    }
+  };
+}
+
+export function clearScheduledStatusRefresh(): void {
+  if (restartRefreshTimer !== null) {
+    clearTimeout(restartRefreshTimer);
+    restartRefreshTimer = null;
+  }
+}
+
+export function scheduleLiveStatusRefresh(delayMs = 3000): void {
+  clearScheduledStatusRefresh();
+  restartRefreshTimer = setTimeout(() => {
+    restartRefreshTimer = null;
+    void fetchLiveStatus();
+  }, delayMs);
+}
+
+export function resetShellTelemetry(): void {
+  clearScheduledStatusRefresh();
+  sessionController.abort();
+  sessionController = new AbortController();
+  state.versionStatus = 'loading';
+  state.version = '';
+  state.panelVersion = '';
+  state.serviceStatus = createInitialServiceStatus();
+  state.statusError = false;
+  state.statusLoading = true;
+  state.svcSnapshot = null;
+  state.watchdogStatus = null;
+  state.isResettingWatchdog = false;
+  state.isRefreshing = false;
+  state.systemStats = null;
+  state.loadHistory = [];
+  state.statsLastFetched = '';
+  state.preflightCache = null;
 }
 
 // WR-04: a plain "running"/"запущен" substring match also matches its own
@@ -295,37 +368,53 @@ export async function refreshPreflight(
   const existing = state.preflightCache?.kernel === kernel ? state.preflightCache : undefined;
   if (!force && isPreflightCacheFresh(existing, now)) return;
 
+  const { signal: reqSignal, release } = linkSessionSignal(signal);
   // Метка времени ставится до ответа: параллельные опросы не дублируют запрос.
   state.preflightCache = { kernel, ready: existing?.ready ?? null, at: now };
   let ready: boolean | null = null;
   try {
-    ready = await fetchPreflightReady(kernel, signal);
+    ready = await fetchPreflightReady(kernel, reqSignal);
   } catch (e: unknown) {
-    if (isAbortError(e)) return;
+    if (reqSignal.aborted || isAbortOrAuthError(e)) return;
+  } finally {
+    release();
   }
+  if (reqSignal.aborted) return;
   state.preflightCache = { kernel, ready, at: now };
 }
 
+function maybeRefreshPreflight(currentXkeenState: XKeenState, signal?: AbortSignal): void {
+  if (currentXkeenState === 'stopped' && anyKernelInstalled(get(capabilities)) === true) {
+    void refreshPreflight(get(activeKernelName), false, signal);
+  }
+}
+
 export async function fetchLiveStatus(signal?: AbortSignal): Promise<void> {
-  state.statusError = false;
+  const { signal: reqSignal, release } = linkSessionSignal(signal);
+  let settled = false;
   try {
     const [svcRes, kernelsRes] = await Promise.allSettled([
-      apiFetch('/api/service/status', { signal }),
-      fetchKernelsSnapshot(signal)
+      apiFetch('/api/service/status', { signal: reqSignal }),
+      fetchKernelsSnapshot(reqSignal)
     ]);
+    if (reqSignal.aborted) return;
     if (svcRes.status === 'rejected' && isAbortOrAuthError(svcRes.reason)) return;
     const parsed = await parseLiveServiceResponse(svcRes);
+    if (reqSignal.aborted) return;
     const currentXkeenState = applyServiceSnapshot(parsed);
     applyKernelSnapshot(kernelsRes.status === 'fulfilled' ? kernelsRes.value : null);
-    if (currentXkeenState === 'stopped' && anyKernelInstalled(get(capabilities)) === true) {
-      void refreshPreflight(get(activeKernelName), false, signal);
-    }
+    settled = true;
+    maybeRefreshPreflight(currentXkeenState, signal);
   } catch (e: unknown) {
-    if (isAbortOrAuthError(e)) return;
+    if (reqSignal.aborted || isAbortOrAuthError(e)) return;
     state.statusError = true;
     state.serviceStatus = { ...state.serviceStatus, xray: 'error', mihomo: 'error' };
+    settled = true;
   } finally {
-    state.statusLoading = false;
+    release();
+    if (settled) {
+      state.statusLoading = false;
+    }
   }
 }
 
@@ -346,48 +435,61 @@ function formatStatsTimestamp(nowMs: number): string {
 }
 
 export async function fetchSystemStats(signal?: AbortSignal): Promise<void> {
+  const { signal: reqSignal, release } = linkSessionSignal(signal);
   try {
-    const res = await apiFetch('/api/system/stats', { signal });
-    if (!res.ok) return;
+    const res = await apiFetch('/api/system/stats', { signal: reqSignal });
+    if (reqSignal.aborted || !res.ok) return;
     const next = await res.json();
+    if (reqSignal.aborted) return;
     // Неполный или чужой по форме ответ не затирает прежние данные и не роняет виджеты
     if (!isPlainObject(next) || !Array.isArray(next.load)) return;
     state.systemStats = next as unknown as SystemStats;
     state.loadHistory = [...state.loadHistory, next.load[0]].slice(-LOAD_HISTORY_LIMIT);
     state.statsLastFetched = formatStatsTimestamp(Date.now());
   } catch (e: unknown) {
-    if (isAbortOrAuthError(e)) return;
+    if (reqSignal.aborted || isAbortOrAuthError(e)) return;
+  } finally {
+    release();
   }
 }
 
 export async function fetchVersion(signal?: AbortSignal): Promise<void> {
+  const { signal: reqSignal, release } = linkSessionSignal(signal);
   const tr = get(t);
   try {
     const data = await apiFetchJSON<{ version: string; panel_version: string }>('/api/version', {
-      signal
+      signal: reqSignal
     });
+    if (reqSignal.aborted) return;
     state.version = data.version;
     state.panelVersion = data.panel_version;
+    state.versionStatus = 'ready';
     rememberPanelVersion(data.panel_version);
     const updatedTo = detectPanelUpdate(data.panel_version);
     if (updatedTo) {
       showToast('success', tr('dash.panel_updated', { version: updatedTo }), 8000);
     }
   } catch (e: unknown) {
-    if (isAbortOrAuthError(e)) return;
-    state.version = tr('app.error');
-    state.panelVersion = tr('app.error');
+    if (reqSignal.aborted || isAbortOrAuthError(e)) return;
+    state.version = '';
+    state.panelVersion = '';
+    state.versionStatus = 'error';
+  } finally {
+    release();
   }
 }
 
 async function extractResponseError(res: Response): Promise<string> {
-  try {
-    const errData = await res.json();
-    return errData?.error || errData?.message || res.statusText;
-  } catch {
-    const text = await res.text().catch(() => '');
-    return text || res.statusText;
+  const raw = await res.text().catch(() => '');
+  if (raw) {
+    try {
+      const errData = JSON.parse(raw) as { error?: string; message?: string } | null;
+      return errData?.error || errData?.message || raw;
+    } catch {
+      return raw;
+    }
   }
+  return res.statusText;
 }
 
 export async function handleResetWatchdog(): Promise<void> {

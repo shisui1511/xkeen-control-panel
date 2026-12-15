@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { pageIn } from './lib/motion.svelte';
   import { t, currentLang } from './i18n';
   import { capabilities, showToast, isMihomo, activeKernelName } from './stores';
@@ -14,7 +15,9 @@
     shellTelemetry,
     fetchLiveStatus,
     handleRefresh,
-    handleResetWatchdog
+    handleResetWatchdog,
+    scheduleLiveStatusRefresh,
+    clearScheduledStatusRefresh
   } from './lib/shellTelemetry.svelte';
   import Button from './components/Button.svelte';
   import Icon from './lib/components/Icon.svelte';
@@ -142,9 +145,19 @@
   });
 
   const resolvedXkeenVersion = $derived(
-    shellTelemetry.version !== $t('app.loading') && shellTelemetry.version !== $t('app.error')
+    shellTelemetry.versionStatus === 'ready' ? shellTelemetry.version : ''
+  );
+
+  const displayVersion = $derived(
+    shellTelemetry.versionStatus === 'ready'
       ? shellTelemetry.version
-      : ''
+      : $t(shellTelemetry.versionStatus === 'error' ? 'app.error' : 'app.loading')
+  );
+
+  const displayPanelVersion = $derived(
+    shellTelemetry.versionStatus === 'ready'
+      ? shellTelemetry.panelVersion
+      : $t(shellTelemetry.versionStatus === 'error' ? 'app.error' : 'app.loading')
   );
 
   function buildSparklinePath(values: number[]): { line: string; fill: string } | null {
@@ -203,15 +216,17 @@
     try {
       await serviceAction('restart');
       showToast('success', $t('app.restart') + ' XKeen...');
-      setTimeout(() => {
-        void fetchLiveStatus();
-      }, 3000);
+      scheduleLiveStatusRefresh(3000);
     } catch (e: unknown) {
       const err = e as { status?: number; message?: string } | null;
       if (err?.status === 401) return;
       showToast('error', err?.message || $t('app.error'));
     }
   }
+
+  onDestroy(() => {
+    clearScheduledStatusRefresh();
+  });
 </script>
 
 <div
@@ -329,8 +344,8 @@
         <div class="dash-section">
           <SystemInfoWidget
             systemStats={shellTelemetry.systemStats}
-            version={shellTelemetry.version}
-            panelVersion={shellTelemetry.panelVersion}
+            version={displayVersion}
+            panelVersion={displayPanelVersion}
             statsLastFetched={shellTelemetry.statsLastFetched}
             xkeenState={xkeenStateValue}
             onOpenAbout={() => (showAboutModal = true)}
@@ -345,7 +360,7 @@
   open={showAboutModal}
   onclose={() => (showAboutModal = false)}
   systemStats={shellTelemetry.systemStats}
-  panelVersion={shellTelemetry.panelVersion}
+  panelVersion={displayPanelVersion}
 />
 
 <style>
