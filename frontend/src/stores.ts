@@ -383,37 +383,57 @@ export async function setDevMode(enabled: boolean): Promise<void> {
   }
 }
 
-// --- Theme density store (DENS-01) ---
+// --- Theme density store (DENS-01 / DS3-02) ---
+// Контракт совпадает с public/theme-init.js: ключ 'theme_density', строгий белый список
+// 'comfortable' | 'compact' и брейкпоинт '(max-width: 1024px)' для режима auto без CLS.
+// Режим compact сжимает только отступы карточек/сеток и шаг таблиц; сенсорный пол >= 44px
+// для --btn-h/--input-h гарантирован глобально в styles/tokens.css.
+
+const DENSITY_STORAGE_KEY = 'theme_density';
+const DENSITY_COMPACT_MEDIA = '(max-width: 1024px)';
 
 export type ThemeDensity = 'auto' | 'comfortable' | 'compact';
+
+function isExplicitDensity(value: unknown): value is 'comfortable' | 'compact' {
+  return value === 'comfortable' || value === 'compact';
+}
+
+function syncDensityAttr(next: 'comfortable' | 'compact'): void {
+  if (typeof document === 'undefined') return;
+  if (document.documentElement.getAttribute('data-density') !== next) {
+    document.documentElement.setAttribute('data-density', next);
+  }
+}
 
 export function resolveDensityAttr(mode?: ThemeDensity): 'comfortable' | 'compact' {
   let densityMode = mode;
   if (!densityMode) {
     try {
-      const saved = localStorage.getItem('theme_density');
-      if (saved === 'comfortable' || saved === 'compact') {
+      const saved = localStorage.getItem(DENSITY_STORAGE_KEY);
+      if (isExplicitDensity(saved)) {
         densityMode = saved;
       }
-    } catch (_) {}
+    } catch {
+      // localStorage unavailable
+    }
   }
-  if (densityMode === 'compact' || densityMode === 'comfortable') {
+  if (isExplicitDensity(densityMode)) {
     return densityMode;
   }
   const isMobile =
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&
-    window.matchMedia('(max-width: 1024px)').matches;
+    window.matchMedia(DENSITY_COMPACT_MEDIA).matches;
   return isMobile ? 'compact' : 'comfortable';
 }
 
 function readInitialDensity(): ThemeDensity {
   try {
-    const saved = localStorage.getItem('theme_density');
-    if (saved === 'comfortable' || saved === 'compact') {
+    const saved = localStorage.getItem(DENSITY_STORAGE_KEY);
+    if (isExplicitDensity(saved)) {
       return saved;
     }
-  } catch (e) {
+  } catch {
     // localStorage unavailable
   }
   return 'auto';
@@ -422,36 +442,30 @@ function readInitialDensity(): ThemeDensity {
 export const themeDensity = writable<ThemeDensity>(readInitialDensity());
 
 export function applyDensity(mode: ThemeDensity): void {
+  const normalized: ThemeDensity = isExplicitDensity(mode) ? mode : 'auto';
   try {
-    if (mode === 'auto') {
-      localStorage.removeItem('theme_density');
+    if (normalized === 'auto') {
+      localStorage.removeItem(DENSITY_STORAGE_KEY);
     } else {
-      localStorage.setItem('theme_density', mode);
+      localStorage.setItem(DENSITY_STORAGE_KEY, normalized);
     }
-    if (typeof document !== 'undefined') {
-      document.documentElement.setAttribute('data-density', resolveDensityAttr(mode));
-    }
-  } catch (e) {
-    // localStorage or DOM unavailable
+  } catch {
+    // localStorage unavailable
   }
-  themeDensity.set(mode);
+  syncDensityAttr(resolveDensityAttr(normalized));
+  themeDensity.set(normalized);
 }
 
 let densityMql: MediaQueryList | null = null;
 let handleDensityMediaChange: ((e: MediaQueryListEvent) => void) | null = null;
 
 export function initDensity(): () => void {
-  if (typeof document !== 'undefined') {
-    document.documentElement.setAttribute('data-density', resolveDensityAttr());
-  }
+  syncDensityAttr(resolveDensityAttr());
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && !densityMql) {
-    densityMql = window.matchMedia('(max-width: 1024px)');
+    densityMql = window.matchMedia(DENSITY_COMPACT_MEDIA);
     handleDensityMediaChange = (e: MediaQueryListEvent) => {
-      if (get(themeDensity) === 'auto' && typeof document !== 'undefined') {
-        document.documentElement.setAttribute(
-          'data-density',
-          e.matches ? 'compact' : 'comfortable'
-        );
+      if (get(themeDensity) === 'auto') {
+        syncDensityAttr(e.matches ? 'compact' : 'comfortable');
       }
     };
     densityMql.addEventListener('change', handleDensityMediaChange);
