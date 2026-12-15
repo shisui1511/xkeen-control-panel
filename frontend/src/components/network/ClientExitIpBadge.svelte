@@ -134,9 +134,9 @@
         {/if}
         {#if route}
           <span
-            class="routing-badge"
-            class:badge-proxy={route === 'proxy'}
-            class:badge-direct={route === 'direct'}
+            class="badge routing-badge"
+            class:badge-success={route === 'proxy'}
+            class:badge-info={route === 'direct'}
             class:badge-other={route === 'other'}
           >
             <span class="dot" aria-hidden="true"></span>
@@ -404,16 +404,6 @@
     border-radius: var(--radius-full);
     font-size: var(--font-size-2xs);
     font-weight: 600;
-  }
-
-  .badge-proxy {
-    background: color-mix(in srgb, var(--success) 14%, transparent);
-    color: var(--success);
-  }
-
-  .badge-direct {
-    background: color-mix(in srgb, var(--accent) 10%, transparent);
-    color: var(--accent-hover);
   }
 
   .badge-other,

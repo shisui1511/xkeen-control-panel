@@ -117,39 +117,40 @@
 
   const digest = $derived.by(() => {
     const highlights: string[] = [];
-    const seenHighlight = new Set<string>();
-    const groups = new Map<NoteKind, { items: NoteItem[]; more: number }>();
-    const seenItem = new Set<string>();
+    const seenHighlight: Record<string, true> = Object.create(null);
+    const groups: Partial<Record<NoteKind, { items: NoteItem[]; more: number }>> =
+      Object.create(null);
+    const seenItem: Record<string, true> = Object.create(null);
     for (const note of notes) {
       for (const line of note.summary) {
         const text = capitalize(line);
         const key = text.toLocaleLowerCase();
-        if (seenHighlight.has(key)) continue;
-        seenHighlight.add(key);
+        if (seenHighlight[key]) continue;
+        seenHighlight[key] = true;
         highlights.push(text);
       }
       for (const section of note.sections) {
-        const group = groups.get(section.kind) ?? { items: [], more: 0 };
-        groups.set(section.kind, group);
+        const group = groups[section.kind] ?? { items: [], more: 0 };
+        groups[section.kind] = group;
         group.more += section.more;
         for (const item of section.items) {
           const key = item.text.toLocaleLowerCase();
-          if (seenItem.has(key)) continue;
-          seenItem.add(key);
+          if (seenItem[key]) continue;
+          seenItem[key] = true;
           group.items.push({ ...item, text: capitalize(item.text) });
         }
       }
     }
     // Пункт, повторяющий главное слово в слово, в главном и остаётся
-    const onlyItems = [...groups.values()].flatMap((g) => g.items);
+    const onlyItems = Object.values(groups).flatMap((g) => g.items);
     const shownHighlights =
       onlyItems.length === highlights.length &&
-      onlyItems.every((it) => seenHighlight.has(capitalize(it.text).toLocaleLowerCase()))
+      onlyItems.every((it) => Boolean(seenHighlight[capitalize(it.text).toLocaleLowerCase()]))
         ? []
         : highlights;
     return {
       highlights: shownHighlights,
-      groups: KIND_ORDER.filter((k) => groups.has(k)).map((k) => ({ kind: k, ...groups.get(k)! }))
+      groups: KIND_ORDER.filter((k) => Boolean(groups[k])).map((k) => ({ kind: k, ...groups[k]! }))
     };
   });
 
@@ -493,7 +494,7 @@
       </div>
 
       {#if status && status.status !== 'idle' && (busy || status.status === 'failed')}
-        <div class="update-progress" class:failed={status.status === 'failed'} aria-live="polite">
+        <div class={['update-progress', { failed: status.status === 'failed' }]} aria-live="polite">
           <div class="progress-head">
             <span class="progress-stage">{stageLabel(status.status)}</span>
             {#if status.status === 'downloading' && status.total}
@@ -508,8 +509,7 @@
           {#if status.status !== 'failed'}
             <div class="progress-bar">
               <div
-                class="progress-fill"
-                class:progress-pulse={reconnecting}
+                class={['progress-fill', { 'progress-pulse': reconnecting }]}
                 style:width="{reconnecting ? 100 : status.progress}%"
               ></div>
             </div>
@@ -852,7 +852,7 @@
 
 <style>
   .mono {
-    font-family: var(--font-mono);
+    font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
   }
 

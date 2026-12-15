@@ -1,0 +1,1530 @@
+/* ============================================================
+   Дизайн-система 3.0 — каркас приложения, навигация, шапки,
+   редактор, брейкпоинты и системные индикаторы.
+   ============================================================ */
+
+/* ------------ Section stack / list card -------------
+   Редизайн «без карточек в карточках»: страница — стопка секций
+   (components/Section.svelte), заголовок секции стоит над поверхностью.
+   .card-rows — карточка-список: без внутренних отступов, строки
+   (.field-row / .list-row) идут на всю ширину и делятся тонкой линией,
+   кнопки формы — в подвале .card-footer. */
+.page-sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--section-gap);
+  min-width: 0;
+}
+
+.page-sections-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: var(--spacing-8) var(--spacing-6);
+  align-items: start;
+}
+
+/* ------------ Layout ------------- */
+.dashboard-layout {
+  display: flex;
+  min-height: 100vh;
+  background: var(--bg-page);
+}
+
+.container {
+  max-width: min(100%, 2400px);
+  margin: 0 auto;
+  padding: clamp(var(--spacing-4), 1.8vw, var(--spacing-8))
+    clamp(var(--spacing-4), 2.2vw, var(--spacing-10)) var(--spacing-16);
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.center-container {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: var(--spacing-6);
+  background: var(--bg-page);
+}
+
+/* ------------ Sidebar ------------- */
+.sidebar {
+  /* Вырез iPhone в альбомной ориентации (viewport-fit=cover): меню шире на
+     его размер, а пункты стоят правее него */
+  width: calc(var(--sidebar-w) + env(safe-area-inset-left));
+  height: 100vh;
+  height: 100dvh;
+  position: fixed;
+  left: 0;
+  top: 0;
+  background: var(--bg-card);
+  /* Цвет границы из темы: жёсткий #03101e давал чёрную черту на светлой теме */
+  border-right: 1px solid var(--border);
+  /* Строка состояния, вырез и полоска «домой» не перекрывают пункты меню */
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+  /* CR-01: `overflow-x: visible` next to `overflow-y: auto` is a no-op —
+     per the CSS Overflow spec, when one axis is `auto`/`scroll` and the
+     other is explicitly `visible`, the `visible` one is recomputed to
+     `auto`. Removed rather than left as a misleading dead declaration;
+     see the rail-tooltip comment below for the real fix. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: var(--z-sidebar);
+  transition: transform var(--transition-move);
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar::-webkit-scrollbar {
+  width: 8px;
+}
+
+.sidebar::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: var(--radius);
+}
+
+/* Brand block at top of sidebar — Netcraze‑style: bold accented name +
+   muted supporting subtitle ("HOPPER 4G+" treatment). */
+.sidebar-logo {
+  padding: var(--spacing-4) var(--spacing-5);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 6%, transparent),
+    transparent 90%
+  );
+}
+
+/* Плитка знака: цвета берутся из акцента, знак — цветом текста на акцентной
+   кнопке, поэтому контраст держится при любой теме и любом акценте (раньше
+   тёмный знак терялся на графитовой плитке, а свечение оставалось голубым). */
+.sidebar-logo .brand-mark {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-lg);
+  display: grid;
+  place-items: center;
+  background: linear-gradient(
+    135deg,
+    var(--accent) 0%,
+    var(--accent-2) 60%,
+    color-mix(in srgb, var(--accent-2) 70%, black) 100%
+  );
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent),
+    0 8px 18px -8px color-mix(in srgb, var(--accent) 60%, transparent);
+  color: var(--btn-primary-text);
+  flex: 0 0 38px;
+}
+
+.sidebar-logo .brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+  gap: var(--spacing-1);
+}
+
+.sidebar-logo .brand-text .b1 {
+  font-size: var(--font-size-xl);
+  font-weight: 700;
+  letter-spacing: -0.005em;
+  color: var(--fg-primary);
+}
+
+.sidebar-logo .brand-text .b1 > span.x {
+  color: var(--accent);
+  font-weight: 800;
+  text-shadow: 0 0 14px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+/* The subtitle — muted gray, uppercase tracking, mimics how Netcraze pairs
+   the brand wordmark with a lighter model identifier (“HOPPER 4G+”). */
+.sidebar-logo .brand-text .b2 {
+  font-size: var(--font-size-2xs);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+  font-weight: 600;
+}
+
+/* Section group — Netcraze‑style: chunky icon + uppercase accent text */
+.nav-group {
+  border: 0;
+  margin: var(--spacing-1-5) 0 0;
+}
+
+.nav-group summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--spacing-3-5) var(--spacing-5) var(--spacing-2);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  /* Без капса и разрядки: «Прокси и подписки» / «Proxies & Subscriptions»
+     помещаются в ширину меню целиком, а не обрезаются многоточием. */
+  letter-spacing: 0.01em;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.nav-group summary::-webkit-details-marker {
+  display: none;
+}
+
+.nav-group summary:hover {
+  color: var(--fg-primary);
+}
+
+.nav-group summary > .group-ttl {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2-5);
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-group summary > .group-ttl svg {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+  flex: 0 0 16px;
+}
+
+.nav-group-arrow {
+  flex: 0 0 auto;
+  display: inline-flex;
+  margin-left: var(--spacing-2);
+  transition: transform var(--transition-move);
+  color: var(--fg-dim);
+}
+
+.nav-group summary:hover .nav-group-arrow {
+  color: var(--fg-secondary);
+}
+
+.nav-group[open] .nav-group-arrow {
+  transform: rotate(90deg);
+}
+
+/* Nav item — Netcraze style: right‑side cyan tab on active, very subtle bg */
+.nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: var(--spacing-2) var(--spacing-5) var(--spacing-2)
+    calc(var(--spacing-6) + var(--spacing-1));
+  color: var(--fg-secondary);
+  text-decoration: none;
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  font-family: inherit;
+  font-size: var(--font-size-base);
+  font-weight: 500;
+  text-align: left;
+  gap: var(--spacing-2-5);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-item:hover {
+  /* От цвета текста темы: белая подложка не видна на светлой теме */
+  background: color-mix(in srgb, var(--fg-primary) 5%, transparent);
+  color: var(--fg-primary);
+}
+
+.nav-item[aria-current='page'] {
+  color: var(--fg-primary);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.nav-item[aria-current='page']::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--accent);
+  box-shadow:
+    -2px 0 12px var(--accent),
+    -6px 0 18px color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: var(--radius-xs) 0 0 var(--radius-xs);
+}
+
+.nav-item svg {
+  flex: 0 0 15px;
+  color: currentColor;
+  opacity: 0.6;
+}
+
+.nav-item:hover svg {
+  opacity: 0.85;
+}
+
+.nav-item[aria-current='page'] svg {
+  color: var(--accent);
+  opacity: 1;
+}
+
+.nav-item .lbl,
+.nav-group summary > .group-ttl .lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Icon-rail collapse (desktop-only, D-12) — mobile off-canvas drawer
+   (max-width: 768px) must never be affected, so every rail rule is
+   scoped inside this media query to keep the two collapse mechanisms
+   from colliding (adjacency). */
+@media (min-width: 769px) {
+  .sidebar {
+    transition:
+      width var(--transition-move),
+      padding var(--transition-move),
+      gap var(--transition-move);
+  }
+
+  .sidebar.rail {
+    width: calc(var(--rail-w) + env(safe-area-inset-left));
+  }
+
+  .sidebar.rail .sidebar-logo {
+    justify-content: center;
+    padding: var(--spacing-4) 0;
+  }
+
+  .sidebar.rail .sidebar-logo .brand-text {
+    display: none;
+  }
+
+  .sidebar.rail .nav-group summary > .group-ttl {
+    gap: 0;
+  }
+
+  .sidebar.rail .nav-group-arrow {
+    display: none;
+  }
+
+  .sidebar.rail .nav-item {
+    justify-content: center;
+    padding: var(--spacing-2) 0;
+    gap: 0;
+  }
+
+  .sidebar.rail .lbl {
+    display: none;
+  }
+
+  /* CR-03: in rail mode the group header carries no label (just an icon +
+     hidden arrow), so it reads as one more page-link icon — indistinguishable
+     from the real nav-item icons below it, even though clicking it actually
+     toggles the native <details> open state. Worse, a group collapsed while
+     the sidebar was expanded stays collapsed in rail mode too, so its pages
+     silently vanish from the icon rail with no visual trace they ever
+     existed. Hiding the (now purely decorative, unlabeled) summary and
+     forcing every item to render regardless of the group's stored open
+     state fixes both: rail always shows the full page set, and grouping is
+     conveyed by spacing instead of an ambiguous toggle control. */
+  .sidebar.rail .nav-group summary {
+    display: none;
+  }
+
+  .sidebar.rail .nav-group > .nav-item {
+    display: flex !important;
+  }
+
+  /* Chromium wraps non-summary <details> content in an internal
+     ::details-content box and hides THAT (content-visibility: hidden +
+     block-size: 0) when the details is closed — not the children
+     directly. Overriding display/content-visibility on the .nav-item
+     children (above) does nothing while their ancestor box is collapsed;
+     the ancestor itself has to be forced open. */
+  .sidebar.rail .nav-group::details-content {
+    content-visibility: visible !important;
+    block-size: auto !important;
+    overflow: visible !important;
+  }
+
+  .sidebar.rail .nav-group {
+    margin-top: 0;
+  }
+
+  .sidebar.rail .nav-group + .nav-group {
+    margin-top: var(--spacing-2-5);
+    padding-top: var(--spacing-2-5);
+    border-top: 1px solid var(--border);
+  }
+
+  /* CR-01: the floating rail-item tooltip used to live here as a CSS-only
+     .nav-item::after with position: absolute. It never actually painted —
+     .sidebar's overflow-y: auto forces overflow-x to compute to auto too
+     (CSS Overflow spec), which clips any overflowing absolutely-positioned
+     descendant regardless of an explicit `overflow-x: visible` override
+     (that combination is the trigger for the quirk, not an escape from it).
+     The tooltip is now a JS-managed element portaled to <body> in
+     Sidebar.svelte (see `.rail-tooltip` in its <style> block), which lives
+     outside .sidebar's clipping box entirely. */
+
+  .main-content.rail {
+    margin-left: calc(var(--rail-w) + env(safe-area-inset-left));
+  }
+
+  /* .nav-item already sets position: relative (base rule above), so the
+     absolutely-positioned badge below anchors to it. Without this override,
+     .nav-badge-warn's margin-left: auto consumes all free space before
+     justify-content: center can act, pushing the icon to the rail's left
+     edge (WR-05). */
+  .sidebar.rail .nav-badge-warn,
+  .sidebar.rail .nav-badge-update {
+    margin-left: 0;
+    position: absolute;
+    top: 4px;
+    right: 8px;
+  }
+}
+
+/* Main content */
+.main-content {
+  flex: 1;
+  margin-left: calc(var(--sidebar-w) + env(safe-area-inset-left));
+  padding-right: env(safe-area-inset-right);
+  min-width: 0;
+  background: var(--bg-page);
+}
+
+/* ------------ Mobile header ------------- */
+.mobile-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  font-weight: 600;
+  font-size: var(--font-size-lg);
+}
+
+.mobile-brand .brand-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius);
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+  color: var(--btn-primary-text);
+}
+
+.mobile-header {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--spacing-3) var(--spacing-4);
+  padding-top: calc(var(--spacing-3) + env(safe-area-inset-top));
+  background: var(--bg-deep);
+  border-bottom: 1px solid var(--on-deep-line);
+  position: sticky;
+  top: 0;
+  z-index: var(--z-header);
+  color: var(--on-deep);
+}
+
+.burger-btn {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: var(--spacing-1-5);
+  min-width: 44px;
+  min-height: 44px;
+  color: currentColor;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  transition: background var(--transition-fast);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.burger-btn:hover {
+  background: var(--on-deep-line);
+}
+
+.burger-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.sidebar-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: color-mix(in srgb, var(--bg-deep) 65%, transparent);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  z-index: calc(var(--z-sidebar) - 1);
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity var(--transition-normal);
+}
+
+.sidebar-overlay:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* Scroll-lock contract for the off-canvas drawer (consumed by plan 68-02's JS) */
+body.drawer-locked {
+  position: fixed;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* ------------ Status badges row (Dashboard) ------------- */
+.status-badges-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 0;
+  margin: calc(-1 * var(--spacing-4)) calc(-1 * var(--card-pad)) calc(-1 * var(--card-pad));
+  border-top: 1px solid var(--border);
+}
+
+[data-density='compact'] .status-badges-row {
+  margin-top: calc(-1 * var(--spacing-3));
+}
+
+.status-badge-item {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2-5);
+  padding: var(--spacing-3-5) var(--spacing-5);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--font-size-sm);
+}
+
+.status-badge-item:last-child {
+  border-right: 0;
+}
+
+.status-badge-label {
+  font-weight: 700;
+  color: var(--fg-primary);
+}
+
+.status-badge-value {
+  color: var(--fg-secondary);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  margin-left: auto;
+}
+
+.status-success {
+  color: var(--success);
+}
+
+.status-error {
+  color: var(--danger);
+}
+
+.status-warning {
+  color: var(--warning);
+}
+
+.version-badge {
+  font-size: var(--font-size-xs);
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: var(--spacing-0-5) var(--spacing-1-5);
+  font-family: var(--font-family-mono);
+  color: var(--fg-secondary);
+  letter-spacing: 0.02em;
+}
+
+.status-error-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  color: var(--danger);
+  padding: var(--spacing-2) 0;
+}
+
+/* ------------ Stats grid (system resources) ------------- */
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0;
+  margin: calc(-1 * var(--spacing-4)) calc(-1 * var(--card-pad)) calc(-1 * var(--card-pad));
+  border-top: 1px solid var(--border);
+}
+
+[data-density='compact'] .stats-grid {
+  margin-top: calc(-1 * var(--spacing-3));
+}
+
+.stat-box {
+  background: transparent;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  padding: var(--spacing-5);
+  position: relative;
+}
+
+.stat-box:last-child {
+  border-right: 0;
+}
+
+.stat-label {
+  font-size: var(--font-size-xs);
+  color: var(--fg-secondary);
+  letter-spacing: 0.01em;
+  font-weight: 600;
+  margin-bottom: var(--spacing-3);
+}
+
+.stat-value {
+  font-size: var(--font-size-2xl);
+  font-weight: 600;
+  font-family: var(--font-family-mono);
+  color: var(--fg-primary);
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+
+.res-sub {
+  color: var(--fg-dim);
+  font-size: var(--font-size-xs);
+  margin-top: var(--spacing-2);
+  font-family: var(--font-family-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-bar {
+  margin-top: var(--spacing-3-5);
+  height: 4px;
+  background: var(--border);
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+}
+
+.stat-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--accent-hover));
+  border-radius: var(--radius-xs);
+  transition: width var(--duration-slow) var(--ease-out);
+  box-shadow: 0 0 8px var(--accent-line);
+}
+
+/* Полоса расхода лимита (вкладка «Лимиты», блок «Лимит» группы): сплошной токен состояния,
+   без градиента, тени и верхнего отступа. Заливка ограничена 100 % ширины. */
+.stat-bar--meter {
+  margin-top: 0;
+  height: 8px;
+  border-radius: var(--radius-full);
+}
+
+.stat-bar--meter .stat-bar-fill {
+  max-width: 100%;
+  border-radius: var(--radius-full);
+  box-shadow: none;
+}
+
+.stat-bar--meter .stat-bar-fill--ok {
+  background: var(--accent);
+}
+
+.stat-bar--meter .stat-bar-fill--warn {
+  background: var(--warning);
+}
+
+.stat-bar--meter .stat-bar-fill--danger {
+  background: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stat-bar--meter .stat-bar-fill {
+    transition: none;
+  }
+}
+
+:root[data-motion='reduced'] .stat-bar--meter .stat-bar-fill {
+  transition: none;
+}
+
+/* Quick actions row */
+.quick-actions {
+  display: flex;
+  gap: var(--spacing-2-5);
+  flex-wrap: wrap;
+}
+
+/* ============================================================
+   Shared page patterns — added so every tab inherits the look
+   without bespoke scoped CSS.
+   ============================================================ */
+
+/* ----- Page header (PageHeader.svelte) ----- */
+.page-header {
+  margin-bottom: var(--spacing-6);
+}
+
+.page-header-content {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: var(--spacing-4);
+  flex-wrap: wrap;
+}
+
+.page-header-subtitle {
+  margin: var(--spacing-1-5) 0 0;
+}
+
+.page-header-actions {
+  display: flex;
+  gap: var(--spacing-2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+/* ----- Toolbar (Proxies, Rules, Connections, Logs, Editor) ----- */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2-5);
+  padding: var(--spacing-3) var(--spacing-3-5);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  flex-wrap: wrap;
+}
+
+.toolbar-left,
+.toolbar-right {
+  display: flex;
+  gap: var(--spacing-2);
+  align-items: center;
+}
+
+.toolbar-right,
+.toolbar-actions {
+  margin-left: auto;
+}
+
+.toolbar h2 {
+  margin: 0;
+  font-size: var(--font-size-base);
+}
+
+/* ----- Filters strip ----- */
+.filters {
+  display: flex;
+  gap: var(--spacing-2);
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+/* ----- Inline stat chips (Rules, Connections) ----- */
+.stats {
+  display: flex;
+  gap: var(--spacing-2);
+  flex-wrap: wrap;
+}
+
+/* ----- Sub-grid for stat-cards used by Traffic ----- */
+.stat-card {
+  position: relative;
+}
+
+.stat-session {
+  font-size: var(--font-size-xs);
+  color: var(--fg-dim);
+  margin-top: var(--spacing-1-5);
+  font-family: var(--font-family-mono);
+}
+
+/* ----- File-list (дерево файлов редактора) ----- */
+.file-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2-5);
+  padding: var(--spacing-2-5) var(--spacing-3-5);
+  border: none;
+  border-bottom: 1px solid var(--border-light);
+  background: var(--bg-card);
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+  color: var(--fg-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.file-row:last-child {
+  border-bottom: 0;
+}
+
+.file-row:hover {
+  background: var(--hover);
+  color: var(--fg-primary);
+}
+
+.file-row.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-left: 3px solid var(--accent);
+  padding-left: var(--spacing-3);
+}
+
+.file-row .fr-name {
+  flex: 1;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+}
+
+.file-row .fr-meta {
+  color: var(--fg-dim);
+  font-size: var(--font-size-xs);
+  font-family: var(--font-family-mono);
+}
+
+/* ============================================================
+   API connectivity banner — shown ONLY when API is unreachable.
+   Distinct from generic .alert: this is a system state, not a notification.
+   ============================================================ */
+.api-offline {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-4);
+  padding: var(--spacing-3) var(--spacing-5);
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--danger) 10%, transparent),
+      color-mix(in srgb, var(--danger) 0%, transparent) 40%
+    ),
+    linear-gradient(180deg, var(--surface-overlay-from), var(--surface-overlay-to));
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: var(--radius-md);
+  position: relative;
+  font-size: var(--font-size-sm);
+  color: var(--fg-primary);
+  /* Ширина — по обёртке страницы: отрицательные поля выпускали плашку за окно на 20 px */
+  margin: 0;
+  box-sizing: border-box;
+  z-index: 10;
+}
+
+.api-offline::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+  background: var(--danger);
+  box-shadow:
+    0 0 12px var(--danger),
+    0 0 24px color-mix(in srgb, var(--danger) 40%, transparent);
+}
+
+.api-offline-led {
+  position: relative;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--danger);
+  flex: 0 0 10px;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--danger) 15%, transparent),
+    0 0 10px var(--danger);
+  animation: apiLedPulse 1.6s ease-in-out infinite;
+}
+
+.api-offline-led::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  animation: apiLedRing 1.6s ease-out infinite;
+}
+
+@keyframes apiLedPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--danger) 15%, transparent),
+      0 0 10px var(--danger);
+  }
+
+  50% {
+    box-shadow:
+      0 0 0 5px color-mix(in srgb, var(--danger) 8%, transparent),
+      0 0 18px var(--danger);
+  }
+}
+
+@keyframes apiLedRing {
+  0% {
+    transform: scale(0.8);
+    opacity: 0.8;
+  }
+
+  100% {
+    transform: scale(2);
+    opacity: 0;
+  }
+}
+
+.api-offline-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+
+.api-offline-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  font-weight: 600;
+  font-size: var(--font-size-sm);
+  letter-spacing: 0.04em;
+  color: var(--danger);
+}
+
+.api-offline-desc {
+  font-size: var(--font-size-sm);
+  color: var(--fg-secondary);
+  overflow-wrap: anywhere;
+}
+
+.api-offline-action {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+@media (max-width: 1024px) {
+  .api-offline {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  /* Индикатор и текст — в одной строке, кнопки — под текстом */
+  .api-offline-led {
+    margin-top: var(--spacing-1);
+  }
+
+  .api-offline-body {
+    flex: 1 1 0;
+  }
+}
+
+/* ------------ Mobile breakpoint ------------- */
+@media (max-width: 768px) {
+  .dashboard-layout {
+    flex-direction: column;
+  }
+
+  .sidebar {
+    width: 280px;
+    max-width: 85vw;
+    height: 100vh;
+    height: 100dvh;
+    position: fixed;
+    top: 0;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transform: translateX(-100%);
+  }
+
+  .sidebar.sidebar-open {
+    transform: translateX(0);
+    box-shadow: var(--shadow-md);
+  }
+
+  .sidebar-nav {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .sidebar-footer {
+    flex-shrink: 0;
+    border-top: 1px solid var(--border);
+    background: var(--bg-card);
+    padding: var(--spacing-1-5) 0;
+  }
+
+  .sidebar-overlay {
+    display: block;
+  }
+
+  .sidebar-overlay.hidden {
+    display: none;
+  }
+
+  .mobile-header {
+    display: flex;
+    width: 100%;
+  }
+
+  .main-content {
+    margin-left: 0;
+  }
+
+  body {
+    overflow-x: hidden;
+  }
+
+  .container {
+    padding: var(--spacing-4) var(--spacing-4) var(--spacing-10);
+  }
+
+  .status-badges-row,
+  .stats-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .qa-grid-mini {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .input,
+  .filter-input,
+  .source-select,
+  select.input,
+  input,
+  textarea {
+    font-size: var(--font-size-lg);
+    min-width: 0;
+  }
+
+  /* 72-REVIEW WR-02: icon-rail collapse only exists on desktop (.sidebar.rail
+     is scoped to the desktop breakpoint below); the toggle is a dead control
+     inside the mobile drawer and must not be shown there. */
+  .sidebar-collapse-toggle {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .container {
+    padding: var(--spacing-3) var(--spacing-2-5) var(--spacing-8);
+  }
+
+  .card {
+    padding: var(--card-pad);
+    border-radius: var(--radius-xl);
+    margin-bottom: var(--spacing-3);
+  }
+
+  .card .card-title,
+  h2.card-title {
+    margin: calc(-1 * var(--card-pad)) calc(-1 * var(--card-pad)) var(--spacing-3);
+    padding: var(--spacing-3) var(--spacing-3-5) var(--spacing-2-5);
+    font-size: var(--font-size-xs);
+    letter-spacing: 0.01em;
+  }
+
+  .card-label {
+    font-size: var(--font-size-xs);
+    letter-spacing: 0.05em;
+  }
+
+  .filters,
+  .btn-group,
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-1-5) var(--spacing-2);
+  }
+
+  .form-group {
+    margin-bottom: var(--spacing-3);
+  }
+}
+
+/* Fullscreen CodeMirror Editor */
+.editor-cm-wrapper.is-fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: var(--z-fullscreen) !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  border-radius: 0 !important;
+  border: none !important;
+  margin: 0 !important;
+  background: var(--cm-bg) !important;
+}
+
+.editor-cm-toolbar {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  opacity: 0.65;
+  transition: opacity var(--transition-fast);
+  background: var(--bg-card);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  padding: var(--spacing-1);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
+
+.editor-cm-wrapper:hover .editor-cm-toolbar,
+.editor-cm-toolbar:hover,
+.editor-cm-toolbar.is-fullscreen {
+  opacity: 1;
+}
+
+.editor-cm-toolbar.is-fullscreen {
+  position: fixed !important;
+  top: 12px !important;
+  right: 16px !important;
+  z-index: calc(var(--z-fullscreen) + 10) !important;
+  box-shadow: var(--shadow-md);
+}
+
+.editor-cm-tool-btn {
+  background: transparent;
+  border: none;
+  color: var(--fg-secondary);
+  padding: var(--spacing-1) var(--spacing-1-5);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-xs);
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.editor-cm-tool-btn:hover {
+  background: var(--hover);
+  color: var(--fg-primary);
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .editor-cm-toolbar:not(.is-fullscreen) {
+    top: 6px;
+    right: 6px;
+  }
+}
+
+.editor-main-card > .editor-tab-strip,
+.editor-main-card > .editor-breadcrumbs,
+.editor-main-card > .editor-toolbar,
+.editor-main-card > .editor-statusbar {
+  flex: 0 0 auto !important;
+}
+
+.editor-cm-wrapper {
+  flex: 1 !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  position: relative !important;
+}
+
+.cm-editor {
+  flex: 1 !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+}
+
+.cm-scroller {
+  flex: 1 !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  overflow: auto !important;
+}
+
+/* ============================================================
+   Phase 85: Floating Progress Bar, Latency History & Stale Status
+   ============================================================ */
+
+.floating-progress-bar {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-overlay);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-4);
+  padding: var(--spacing-3) var(--spacing-5);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  box-shadow:
+    var(--shadow-lg),
+    0 0 0 1px rgba(var(--accent-rgb), 0.15);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  min-width: 320px;
+  max-width: 90vw;
+  animation: floatSlideUp var(--duration-enter) var(--ease-out) forwards;
+}
+
+.floating-progress-bar .progress-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-2xl);
+  flex-shrink: 0;
+}
+
+.floating-progress-bar .progress-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1-5);
+  flex: 1;
+  min-width: 0;
+}
+
+.floating-progress-bar .progress-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  color: var(--fg-primary);
+  white-space: nowrap;
+}
+
+.floating-progress-bar .progress-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+.floating-progress-bar .progress-track {
+  width: 100%;
+  height: 4px;
+  background: var(--border);
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+}
+
+.floating-progress-bar .progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: var(--radius-xs);
+  transition: width var(--transition-fast);
+}
+
+.floating-progress-bar .progress-retry-badge {
+  font-size: var(--font-size-xs);
+  color: var(--warning);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+.floating-progress-bar .btn-cancel {
+  flex-shrink: 0;
+  padding: var(--spacing-1-5) var(--spacing-3);
+  font-size: var(--font-size-xs);
+  color: var(--danger);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.floating-progress-bar .btn-cancel:hover {
+  background: var(--danger);
+  color: var(--on-danger);
+  border-color: var(--danger);
+}
+
+@media (max-width: 768px) {
+  :root {
+    --dock-space: calc(var(--dock-h) + env(safe-area-inset-bottom));
+  }
+
+  /* Экранная клавиатура: панель прячется, чтобы не подниматься над клавиатурой
+     и не отнимать высоту у поля ввода, редактора и терминала */
+  :root:has(
+    :is(
+      input:not(
+        [type='checkbox'],
+        [type='radio'],
+        [type='range'],
+        [type='button'],
+        [type='submit'],
+        [type='color'],
+        [type='file']
+      ),
+      textarea,
+      [contenteditable='true']
+    ):focus
+  ) {
+    --dock-space: 0px;
+  }
+
+  :root:has(
+      :is(
+        input:not(
+          [type='checkbox'],
+          [type='radio'],
+          [type='range'],
+          [type='button'],
+          [type='submit'],
+          [type='color'],
+          [type='file']
+        ),
+        textarea,
+        [contenteditable='true']
+      ):focus
+    )
+    .bottom-dock-slot {
+    display: none;
+  }
+
+  .main-content {
+    padding-bottom: var(--dock-space);
+  }
+
+  /* Фокус с клавиатуры и прокрутка к элементу не оставляют его под липкой
+     шапкой или нижней панелью (WCAG 2.4.11) */
+  html {
+    scroll-padding-top: calc(var(--mhdr-h) + env(safe-area-inset-top));
+    scroll-padding-bottom: var(--dock-space);
+  }
+
+  .floating-progress-bar {
+    bottom: calc(16px + var(--dock-space));
+    max-width: calc(100vw - 24px);
+  }
+
+  .page-header {
+    margin-bottom: var(--spacing-4);
+  }
+
+  .page-header h1 {
+    font-size: var(--font-size-2xl);
+    line-height: 1.2;
+  }
+
+  .page-header-subtitle {
+    font-size: var(--font-size-sm);
+  }
+}
+
+/* Плашка «API недоступен» на телефоне: индикатор и причина в одной строке, причина
+   переносится целиком; действие — под текстом, цель касания не меньше 44 px */
+@media (max-width: 768px) {
+  .api-offline {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: var(--spacing-2) var(--spacing-3);
+    padding: var(--spacing-3);
+  }
+
+  .api-offline .api-offline-led {
+    grid-column: 1;
+    grid-row: 1;
+    margin-top: 0;
+  }
+
+  .api-offline .api-offline-body {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+  }
+
+  .api-offline .api-offline-action {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: start;
+    margin-left: 0;
+    min-height: 44px;
+  }
+}
+
+/* ------------ Телефон: доводка оболочки ------------------------------------
+   Шапка — тёмное «стекло», как и нижняя панель (BottomDock.svelte): контент
+   уходит под неё и просвечивает, как в системных панелях iOS и Android. Без
+   поддержки backdrop-filter остаётся сплошной --bg-deep. */
+@media (max-width: 768px) {
+  .mobile-header {
+    padding-left: max(var(--spacing-4), env(safe-area-inset-left));
+    padding-right: max(var(--spacing-4), env(safe-area-inset-right));
+  }
+
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .mobile-header {
+      background: color-mix(in srgb, var(--bg-deep) 88%, transparent);
+      -webkit-backdrop-filter: blur(18px) saturate(1.6);
+      backdrop-filter: blur(18px) saturate(1.6);
+    }
+  }
+
+  /* Вырез в альбомной ориентации не наезжает на карточки */
+  .container {
+    padding-left: max(var(--spacing-4), env(safe-area-inset-left));
+    padding-right: max(var(--spacing-4), env(safe-area-inset-right));
+  }
+
+  /* Кнопки шапки страницы — одной высоты: в ряду не пляшут пилюли и кнопки */
+  .page-header-actions > :is(.btn, button, a) {
+    min-height: var(--btn-h);
+  }
+
+  /* Разделы конструкторов Xray и Mihomo: пункты под палец, края полосы
+     растворяются, пока за ними есть разделы */
+  .sec-tabs .sec-tab {
+    min-height: 36px;
+  }
+
+  /* Чипы пресетов и кнопки добавления в конструкторах стоят рядами впритык:
+     прозрачная зона перекрыла бы соседний ряд, поэтому растёт сама кнопка */
+  .scenario-chip,
+  .add-btn {
+    min-height: 36px;
+  }
+
+  @supports (animation-timeline: scroll()) {
+    .sec-tabs {
+      mask-image: linear-gradient(
+        to right,
+        transparent 0,
+        black var(--tabs-fade-l),
+        black calc(100% - var(--tabs-fade-r)),
+        transparent 100%
+      );
+      animation: scroll-edge-fade linear both;
+      animation-timeline: scroll(self inline);
+    }
+  }
+}
+
+@keyframes scroll-edge-fade {
+  0% {
+    --tabs-fade-l: 0px;
+    --tabs-fade-r: 28px;
+  }
+  8%,
+  92% {
+    --tabs-fade-l: 28px;
+    --tabs-fade-r: 28px;
+  }
+  100% {
+    --tabs-fade-l: 28px;
+    --tabs-fade-r: 0px;
+  }
+}
+
+/* Телефон боком: по высоте всего ~340 px, и шапка с панелью съедали треть.
+   Шапка тоньше, панель ниже, подписи встают рядом со значками. */
+@media (max-width: 768px) and (max-height: 480px) {
+  :root {
+    --dock-h: 44px;
+    --mhdr-h: 53px;
+  }
+
+  .mobile-header {
+    padding-top: calc(var(--spacing-1) + env(safe-area-inset-top));
+    padding-bottom: var(--spacing-1);
+  }
+
+  .page-header {
+    margin-bottom: var(--spacing-3);
+  }
+
+  .page-header-subtitle {
+    display: none;
+  }
+}
+
+/* Индикатор обновления потягиванием (lib/gestures.ts, pullToRefresh) */
+.ptr-indicator {
+  position: fixed;
+  top: calc(var(--mhdr-h) + env(safe-area-inset-top) - 18px);
+  left: 50%;
+  z-index: calc(var(--z-header) - 5);
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  color: var(--fg-secondary);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ptr-indicator.is-armed {
+  color: var(--accent);
+}
+
+.ptr-indicator.is-spinning svg {
+  animation: spin var(--duration-spin) linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ptr-indicator.is-spinning svg {
+    animation: none;
+  }
+}
+
+/* ------------ Телефон: иерархия поверхностей -------------------------------
+   На узком экране карточки идут столбиком, и одинаковая тень под каждой
+   сливается в серый шум. Уровни различаются так: блоки страницы (.card,
+   карточки групп прокси) — плоские, с тонкой рамкой; тень остаётся только
+   у того, что лежит над страницей: пульт дашборда, листы, меню, тосты. */
+@media (max-width: 768px) {
+  .card {
+    box-shadow: none;
+  }
+}

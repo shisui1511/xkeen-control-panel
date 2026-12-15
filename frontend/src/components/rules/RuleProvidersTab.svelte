@@ -257,12 +257,12 @@
             </div>
 
             {#if d?.url}
-              <span class="provider-url font-mono" class:url-full={!!offline} title={d.url}>
+              <span class="provider-url mono" class:url-full={!!offline} title={d.url}>
                 {d.url}
               </span>
             {/if}
             {#if offline && d?.proxy}
-              <span class="provider-via font-mono">
+              <span class="provider-via mono">
                 {$t('rules.provider_via_proxy', { proxy: d.proxy })}
               </span>
             {/if}

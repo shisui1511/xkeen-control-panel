@@ -280,7 +280,7 @@
     position: absolute;
     left: 0;
     top: calc(100% + 4px);
-    z-index: 50;
+    z-index: var(--z-dropdown);
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);

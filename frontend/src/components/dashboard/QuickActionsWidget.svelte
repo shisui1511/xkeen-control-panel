@@ -427,7 +427,7 @@
   .qa-chevron {
     display: flex;
     flex-shrink: 0;
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     transition:
       color var(--transition-fast),
       transform var(--transition-fast);

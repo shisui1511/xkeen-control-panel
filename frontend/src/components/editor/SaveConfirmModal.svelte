@@ -26,11 +26,11 @@
 
 <Modal open={isOpen} title={$t('editor.confirm_save_title')} maxWidth="700px" onclose={onClose}>
   <!-- Diff Preview -->
-  <div class="diff-preview" style="margin-top: 12px;">
+  <div class="diff-preview">
     <div class="diff-preview-title">
       {$t('editor.diff_preview')}
     </div>
-    <div class="diff-preview-body" style="max-height: 40vh; overflow-y: auto;">
+    <div class="diff-preview-body">
       {#each diffGroups as group, gi (gi)}
         {#if group.type === 'added'}
           {#each group.lines as line, li (li)}
@@ -51,7 +51,7 @@
     </div>
   </div>
 
-  <div class="confirm-modal-actions" style="margin-top: 16px;">
+  <div class="confirm-modal-actions">
     <button onclick={onClose} class="btn btn-secondary">
       {$t('app.cancel')}
     </button>
@@ -63,6 +63,7 @@
 
 <style>
   .diff-preview {
+    margin-top: var(--spacing-3);
     flex: 1;
     overflow: hidden;
     display: flex;
@@ -80,6 +81,7 @@
 
   .diff-preview-body {
     flex: 1;
+    max-height: 40vh;
     overflow-y: auto;
     background: var(--cm-bg);
     border: 1px solid var(--border);
@@ -106,11 +108,15 @@
   }
 
   .diff-line-collapsed {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     font-style: italic;
   }
 
   .diff-line-unchanged {
     color: var(--fg-secondary);
+  }
+
+  .confirm-modal-actions {
+    margin-top: var(--spacing-4);
   }
 </style>

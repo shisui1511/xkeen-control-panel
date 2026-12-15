@@ -138,7 +138,6 @@
 
   @media (pointer: coarse), (max-width: 768px) {
     .confirm-actions {
-      --btn-h: 44px;
       flex-wrap: wrap;
     }
   }

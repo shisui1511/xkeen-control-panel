@@ -1355,10 +1355,10 @@
                           <tr data-testid="xray-stats-row">
                             <td>
                               <span
-                                class="badge badge--tag badge-tag"
-                                class:badge-proxy={activeXrayTab === 'outbounds'}
-                                class:badge-direct={activeXrayTab === 'inbounds'}
-                                class:badge-secondary={activeXrayTab === 'users'}
+                                class="badge badge--tag"
+                                class:badge-info={activeXrayTab === 'outbounds'}
+                                class:badge-success={activeXrayTab === 'inbounds'}
+                                class:badge-neutral={activeXrayTab === 'users'}
                                 data-testid="xray-stats-tag"
                               >
                                 {item.tag}
@@ -1979,7 +1979,7 @@
   }
 
   .client-meta-sub .sep {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
   }
 
   .share-label {

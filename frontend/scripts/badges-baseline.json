@@ -1,5 +1,5 @@
 {
-  "Connections.svelte": 7,
+  "Connections.svelte": 6,
   "Dashboard.svelte": 1,
   "Logs.svelte": 12,
   "Services.svelte": 2,
@@ -29,10 +29,10 @@
   "components/editor/CodeMirrorEditor.svelte": 8,
   "components/editor/EditorStatusBar.svelte": 7,
   "components/editor/FileTree.svelte": 1,
-  "components/network/ClientExitIpBadge.svelte": 16,
+  "components/network/ClientExitIpBadge.svelte": 14,
   "components/proxies/ProxyGroupCard.svelte": 20,
   "components/rules/AllKernelRulesTab.svelte": 8,
-  "components/rules/RouteDiagnosticTab.svelte": 6,
+  "components/rules/RouteDiagnosticTab.svelte": 4,
   "components/rules/RuleProvidersTab.svelte": 4,
   "components/status/SystemQuickMenu.svelte": 1,
   "components/xkeen/XKeenSettingsCard.svelte": 1

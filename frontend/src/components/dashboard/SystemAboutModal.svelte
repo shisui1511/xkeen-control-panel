@@ -197,7 +197,7 @@
   }
 
   .diag-item {
-    background: rgba(0, 0, 0, 0.2);
+    background: var(--surface-tint);
     border: 1px solid var(--border-light);
     border-radius: var(--radius-sm);
     padding: var(--spacing-2) var(--spacing-3);

@@ -9,6 +9,25 @@
   let error = $state('');
   let result = $state<RouteTraceResult | null>(null);
 
+  function parseDiagnosticTarget(raw: string): { target: string; port?: number } {
+    const clean = raw.replace(/^[^:]+:\/\//, '').split(/[/?#]/)[0];
+    if (clean.startsWith('[')) {
+      const closeIdx = clean.indexOf(']:');
+      if (closeIdx !== -1) {
+        return {
+          target: clean.slice(1, closeIdx),
+          port: parseInt(clean.slice(closeIdx + 2), 10) || undefined
+        };
+      }
+      return { target: clean.endsWith(']') ? clean.slice(1, -1) : clean };
+    }
+    if (!clean.includes('::') && clean.includes(':')) {
+      const [host, portStr] = clean.split(':');
+      return { target: host, port: parseInt(portStr, 10) || undefined };
+    }
+    return { target: clean };
+  }
+
   async function handleTest(e?: Event) {
     if (e) e.preventDefault();
     const cleanTarget = inputTarget.trim();
@@ -19,38 +38,8 @@
     result = null;
 
     try {
-      let clean = cleanTarget;
-      if (clean.includes('://')) {
-        clean = clean.split('://')[1];
-      }
-      if (clean.includes('/')) {
-        clean = clean.split('/')[0];
-      }
-      if (clean.includes('?')) {
-        clean = clean.split('?')[0];
-      }
-      if (clean.includes('#')) {
-        clean = clean.split('#')[0];
-      }
-
-      let target = clean;
-      let port: number | undefined;
-
-      // Handle IPv6 [::1]:port or host:port
-      if (clean.startsWith('[') && clean.includes(']:')) {
-        const parts = clean.split(']:');
-        target = parts[0].replace('[', '');
-        port = parseInt(parts[1], 10) || undefined;
-      } else if (clean.startsWith('[') && clean.endsWith(']')) {
-        target = clean.slice(1, -1);
-      } else if (!clean.includes('::') && clean.includes(':')) {
-        const parts = clean.split(':');
-        target = parts[0];
-        port = parseInt(parts[1], 10) || undefined;
-      }
-
-      const res = await testRoute(target, port);
-      result = res;
+      const { target, port } = parseDiagnosticTarget(cleanTarget);
+      result = await testRoute(target, port);
     } catch (err: any) {
       error = err.message || $t('rules.diagnostic_error');
     } finally {
@@ -60,9 +49,9 @@
 
   function getActionBadgeClass(action: string): string {
     const act = (action || '').toUpperCase();
-    if (act === 'DIRECT') return 'badge-direct';
+    if (act === 'DIRECT') return 'badge-success';
     if (act === 'REJECT') return 'badge-reject';
-    return 'badge-proxy';
+    return 'badge-info';
   }
 
   function getSourceBadge(source: string): { label: string; className: string } {
@@ -87,7 +76,7 @@
       <div class="input-wrapper">
         <input
           type="text"
-          class="input font-mono diagnostic-input"
+          class="input input-mono diagnostic-input"
           placeholder={$t('rules.diagnostic_input_placeholder')}
           bind:value={inputTarget}
           disabled={testing}
@@ -121,7 +110,7 @@
 
   <!-- Error Alert -->
   {#if error}
-    <div class="alert alert-danger" role="alert">
+    <div class="alert alert-error" role="alert">
       <Icon name="warning" size={16} />
       <span>{error}</span>
     </div>
@@ -391,12 +380,6 @@
     font-size: var(--font-size-sm);
   }
 
-  .alert-danger {
-    background: color-mix(in srgb, var(--danger) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
-    color: var(--danger);
-  }
-
   .result-card {
     background: var(--bg-card);
     border: 1px solid var(--border);
@@ -548,22 +531,10 @@
     border: 1px solid var(--border);
   }
 
-  .badge-direct {
-    background: color-mix(in srgb, var(--success) 15%, transparent);
-    color: var(--success);
-    border: 1px solid color-mix(in srgb, var(--success) 30%, transparent);
-  }
-
   .badge-reject {
     background: color-mix(in srgb, var(--danger) 15%, transparent);
     color: var(--danger);
     border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
-  }
-
-  .badge-proxy {
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
-    color: var(--accent);
-    border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
   }
 
   .proxy-type-badge {

@@ -1,0 +1,190 @@
+/* ============================================================
+   Дизайн-система 3.0 — системные шкалы и независимые от цвета токены.
+   Типографика, отступы, радиусы, слои z-index, движение,
+   размеры оболочки, плотность и сенсорный пол >= 44px.
+   ============================================================ */
+
+:root {
+  /* Type */
+  --font-family-sans:
+    'Manrope', 'TwemojiMozilla', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-family-mono:
+    'JetBrains Mono', 'TwemojiMozilla', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-size-2xs: 0.6875rem;
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.8125rem;
+  --font-size-base: 0.875rem;
+  --font-size-lg: 1rem;
+  --font-size-xl: 1.125rem;
+  --font-size-2xl: 1.375rem;
+  --font-size-3xl: 1.5rem;
+
+  /* Отступы (padding, margin, gap). Шаг 4px: номер × 4px, полушаги — через дефис
+     (--spacing-1-5 = 6px). Литералы в обход шкалы ловит scripts/check-scales.cjs;
+     разрешены 0 и 1px (оптическая подгонка). */
+  --spacing-0-5: 0.125rem; /* 2px */
+  --spacing-1: 0.25rem; /* 4px */
+  --spacing-1-5: 0.375rem; /* 6px */
+  --spacing-2: 0.5rem; /* 8px */
+  --spacing-2-5: 0.625rem; /* 10px */
+  --spacing-3: 0.75rem; /* 12px */
+  --spacing-3-5: 0.875rem; /* 14px */
+  --spacing-4: 1rem; /* 16px */
+  --spacing-5: 1.25rem; /* 20px */
+  --spacing-6: 1.5rem; /* 24px */
+  --spacing-8: 2rem; /* 32px */
+  --spacing-10: 2.5rem; /* 40px */
+  --spacing-12: 3rem; /* 48px */
+  --spacing-16: 4rem; /* 64px */
+
+  /* Радиусы: xs 3 · sm 4 · md 6 · (--radius) 8 · lg 10 · xl 12 · full — пилюля.
+     Круг — литерал 50%. Тема Amber сжимает всю шкалу (острые углы). */
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-full: 9999px;
+
+  /* Слои z-index. Внутри компонента допустимы литералы -1…10 (локальный порядок);
+     всё, что выше, — только эти слои (scripts/check-scales.cjs). Соседство — через
+     calc(var(--z-…) ± n). */
+  --z-sticky: 20; /* закреплённая полоса внутри области прокрутки */
+  --z-sticky-banner: 40; /* липкие системные полосы страницы (DraftBar, DnsConfirmBanner) */
+  --z-dock: 90; /* нижняя панель телефона (под мобильным drawer .sidebar) */
+  --z-dropdown: 100; /* выпадающие меню, привязанные к кнопке */
+  --z-header: 110; /* мобильная шапка (.ptr-indicator = calc(--z-header - 5)) */
+  --z-drawer: 150; /* боковая шторка и её подложка */
+  --z-sidebar: 200; /* боковое меню (.sidebar-overlay = calc(--z-sidebar - 1)) */
+  --z-modal: 1000; /* модальные окна, контекстные меню, плавающий прогресс */
+  --z-overlay: var(--z-modal); /* алиас обратной совместимости */
+  --z-popover: 1100; /* подсказки и поповеры поверх окон */
+  --z-fullscreen: 2000; /* полноэкранный терминал и редактор (ниже тостов) */
+  --z-toast: 9999; /* уведомления — всегда поверх полноэкранных режимов */
+
+  /* Движение. Шкала длительностей одна на всю панель (зеркало — DURATION в
+     src/lib/motion.svelte.ts; сырые длительности в transition ловит scripts/check-motion.cjs):
+       --duration-fast  140 — отклик на наведение и нажатие (цвет, рамка, тень);
+       --duration-exit  160 — уход: исчезает быстрее, чем появляется;
+       --duration-enter 200 — появление меню, подсказки, строки;
+       --duration-move  260 — перемещение и смена размера (индикатор, полоса, шторка);
+       --duration-slow  400 — заполнение шкал прогресса, где важно увидеть изменение;
+       --duration-spin  800 — один оборот спиннера.
+     --transition-* — длительность вместе с easing: пишется как `opacity var(--transition-fast)`,
+     без второго easing (иначе объявление невалидно). --ease-standard — смена состояния на месте,
+     --ease-out — появления и перемещения, --ease-in — уходы, --ease-spring — мелкие «посадки». */
+  --duration-fast: 140ms;
+  --duration-exit: 160ms;
+  --duration-enter: 200ms;
+  --duration-move: 260ms;
+  --duration-slow: 400ms;
+  --duration-spin: 800ms;
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --transition-fast: var(--duration-fast) var(--ease-standard);
+  --transition-normal: 250ms var(--ease-standard);
+  --transition-move: var(--duration-move) var(--ease-out);
+
+  /* Layout */
+  --sidebar-w: 252px;
+  --rail-w: 64px;
+  /* Высота панели без системной полосы жестов; --dock-space — сколько места
+     она реально занимает снизу (0 там, где панели нет) */
+  --dock-h: 58px;
+  --dock-space: 0px;
+  /* Высота мобильной шапки без строки состояния: 12 + 44 (кнопка меню) + 12 + 1 */
+  --mhdr-h: 69px;
+
+  /* Density Tokens — Default (Comfortable) */
+  --card-pad: 20px;
+  --grid-gap: 16px;
+  --section-gap: var(--spacing-8);
+  --table-row-h: 44px;
+  --font-size-table: 0.8125rem;
+  --btn-h-base: 38px;
+  --input-h-base: 38px;
+  --btn-h: var(--btn-h-base);
+  --input-h: var(--input-h-base);
+}
+
+/* ------------ Density Modes (Theme-agnostic: applies orthogonally to dark and light themes) ------------- */
+[data-density='comfortable'] {
+  --card-pad: 20px;
+  --grid-gap: 16px;
+  --section-gap: var(--spacing-8);
+  --table-row-h: 44px;
+  --font-size-table: 0.8125rem;
+  --btn-h-base: 38px;
+  --input-h-base: 38px;
+  --btn-h: var(--btn-h-base);
+  --input-h: var(--input-h-base);
+}
+
+/* Компактность управляет только отступами и шагом таблиц, не сжимая высоту контролов до 32px */
+[data-density='compact'] {
+  --card-pad: 14px;
+  --grid-gap: 10px;
+  --section-gap: var(--spacing-6);
+  --table-row-h: 36px;
+  --font-size-table: 0.78125rem;
+}
+
+/* WCAG 2.5.5: на узких экранах и сенсорном вводе пол высоты контролов >= 44px независимо от data-density */
+@media (max-width: 768px), (pointer: coarse) {
+  :root,
+  [data-density='compact'],
+  [data-density='comfortable'] {
+    --btn-h: max(var(--btn-h-base), 44px);
+    --input-h: max(var(--input-h-base), 44px);
+  }
+}
+
+@property --tabs-fade-l {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --tabs-fade-r {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* Движение выключено системой (prefers-reduced-motion) или переключателем «Анимации»
+   в настройках (data-motion="reduced", src/lib/motion.svelte.ts). Псевдоэлементы
+   перечислены явно: `*` их не выбирает, а на них живут индикаторы вкладок и сегментов.
+   Переходы Svelte сюда не попадают (Web Animations API) — их гасят обёртки из motion. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Смена темы перекрашивает всё сразу, без переходов (src/lib/theme.ts). */
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition: none !important;
+}
+
+:root[data-motion='reduced'] *,
+:root[data-motion='reduced'] *::before,
+:root[data-motion='reduced'] *::after {
+  animation-duration: 1ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}

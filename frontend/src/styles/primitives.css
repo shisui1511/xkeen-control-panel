@@ -1,0 +1,1516 @@
+/* ============================================================
+   Дизайн-система 3.0 — базовые примитивы (reset, типографика,
+   карточки, кнопки, поля форм, уведомления, бейджи, таблицы).
+   ============================================================ */
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: var(--radius-md);
+  transition: background var(--transition-fast);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+body {
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-base);
+  line-height: 1.5;
+  color: var(--fg-primary);
+  background: var(--bg-page);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+:is(button, a, input, select, textarea, [tabindex]:not([tabindex='-1'])):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+:is(button, a, input, select, textarea, [tabindex]:not([tabindex='-1'])):focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* ------------ Typography ------------- */
+h1 {
+  font-size: var(--font-size-2xl);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin-bottom: var(--spacing-1);
+  color: var(--fg-primary);
+}
+
+h2 {
+  font-size: var(--font-size-xl);
+  font-weight: 600;
+  margin-bottom: var(--spacing-3);
+  color: var(--fg-primary);
+}
+
+h3 {
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  margin-bottom: var(--spacing-2);
+  color: var(--fg-primary);
+  letter-spacing: 0.01em;
+}
+
+p {
+  margin-bottom: var(--spacing-4);
+  color: var(--fg-secondary);
+}
+
+/* ------------ Card ------------- */
+.card {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.012), transparent 60%), var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  padding: var(--card-pad);
+  box-shadow: var(--shadow);
+}
+
+.card.card-flat {
+  box-shadow: none;
+}
+
+.card.card-flush {
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Card title — Netcraze‑style: uppercase muted, small letter‑spacing,
+   no heavy bottom border. Drag‑handle / settings sit on the right via
+   the optional .ct-actions span (just put one inside .card-title). */
+.card .card-title,
+h2.card-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: calc(-1 * var(--card-pad)) calc(-1 * var(--card-pad)) var(--spacing-4);
+  padding: var(--spacing-4) var(--spacing-5) var(--spacing-3);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--fg-secondary);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  border-bottom: 0;
+}
+
+.card-actions {
+  display: flex;
+  gap: var(--spacing-2);
+  align-items: center;
+}
+
+[data-density='compact'] .card .card-title,
+[data-density='compact'] h2.card-title {
+  padding: var(--spacing-2-5) var(--spacing-3-5) var(--spacing-2);
+  margin-bottom: var(--spacing-3);
+}
+
+.card .card-title .ct-actions {
+  display: inline-flex;
+  gap: var(--spacing-0-5);
+  align-items: center;
+  color: var(--fg-dim);
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  font-size: var(--font-size-xs);
+}
+
+.card .card-title .ct-actions > button,
+.card .card-title .ct-actions > .ct-btn {
+  background: transparent;
+  border: 0;
+  padding: var(--spacing-1);
+  color: inherit;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.card .card-title .ct-actions > button:hover,
+.card .card-title .ct-actions > .ct-btn:hover {
+  color: var(--accent);
+  background: var(--surface-tint);
+}
+
+.card .card-title .ct-actions svg {
+  width: 14px;
+  height: 14px;
+}
+
+.card.card-rows {
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Группа в карточке-списке — просто контейнер строк: отступы у самих строк. */
+.card.card-rows .field-group {
+  padding: 0;
+  border-bottom: 0;
+}
+
+.card.card-rows .field-row,
+.card.card-rows .list-row {
+  padding: var(--spacing-3-5) var(--card-pad);
+  border-bottom: 1px solid var(--border);
+}
+
+.card.card-rows .field-row:last-child,
+.card.card-rows .list-row:last-child {
+  border-bottom: 0;
+}
+
+.card.card-rows .card-note {
+  margin: 0;
+  padding: var(--spacing-3) var(--card-pad);
+  font-size: var(--font-size-sm);
+  color: var(--fg-secondary);
+}
+
+/* Смежные блоки карточки-списка делятся той же линией, что и строки. */
+.card.card-rows
+  > :is(.field-group, .card-note, .card-empty, .card-block)
+  + :is(.field-group, .card-note, .card-empty, .card-block) {
+  border-top: 1px solid var(--border);
+}
+
+.card.card-rows .card-block {
+  padding: var(--spacing-4) var(--card-pad);
+}
+
+.card.card-rows .card-empty {
+  padding: var(--spacing-6) var(--card-pad);
+  text-align: center;
+  font-size: var(--font-size-sm);
+  color: var(--fg-secondary);
+}
+
+.card.card-rows .card-footer,
+.card .card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3) var(--card-pad);
+  border-top: 1px solid var(--border);
+  background: var(--surface-tint);
+}
+
+[data-density='compact'] .card.card-rows .field-row,
+[data-density='compact'] .card.card-rows .list-row {
+  padding-top: var(--spacing-2-5);
+  padding-bottom: var(--spacing-2-5);
+}
+
+/* ------------ Button ------------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-2);
+  min-height: var(--btn-h);
+  height: var(--btn-h);
+  padding: 0 var(--spacing-3-5);
+  border-radius: var(--radius-md);
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    opacity var(--transition-fast);
+  border: 1px solid transparent;
+  text-decoration: none;
+  color: var(--fg-primary);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* Кнопка, которая не нажимается, но остаётся в порядке фокуса и держит подсказку title
+   (aria-disabled): выглядит как .btn:disabled, но без pointer-events: none */
+.btn[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-secondary.btn[aria-disabled='true']:hover {
+  border-color: var(--border);
+  color: var(--fg-primary);
+  background: var(--surface-tint);
+}
+
+.btn-primary.btn[aria-disabled='true']:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: var(--btn-primary-text);
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.btn-secondary {
+  background: var(--surface-tint);
+  border-color: var(--border);
+  color: var(--fg-primary);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  color: var(--accent-text);
+  background: var(--hover);
+}
+
+.btn-danger {
+  background: var(--danger);
+  color: var(--on-danger);
+  border-color: transparent;
+}
+
+.btn-danger:hover:not(:disabled) {
+  opacity: 0.92;
+  color: var(--on-danger);
+}
+
+/* Удаление в строке или карточке: опасное действие видно, но не спорит с основной кнопкой.
+   Сплошная .btn-danger остаётся для подтверждения в диалоге */
+.btn-danger-soft {
+  /* 9 %, а не --danger-soft (14 %): текст --danger держит 4.5:1 во всех тёмных темах */
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 32%, transparent);
+}
+
+.btn-danger-soft:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.btn-sm {
+  padding: 0 var(--spacing-3);
+  font-size: var(--font-size-xs);
+}
+
+/* Размеры: md (по умолчанию, --btn-h) · sm — мельче текст и поля, высота та же ·
+   xs — компактная кнопка в строке таблицы или плашке (28px) */
+.btn-xs {
+  --btn-h: 28px;
+  gap: var(--spacing-1-5);
+  padding: 0 var(--spacing-2-5);
+  font-size: var(--font-size-xs);
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .btn-xs {
+    position: relative;
+  }
+
+  .btn-xs::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    min-width: 44px;
+    min-height: 44px;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* Кнопка-иконка без подписи: квадрат по высоте кнопки; aria-label обязателен */
+.btn-icon-only {
+  width: var(--btn-h);
+  padding: 0;
+}
+
+.btn-warning {
+  background: var(--warning);
+  color: var(--btn-primary-text);
+  border-color: transparent;
+}
+
+.btn-warning:hover:not(:disabled) {
+  opacity: 0.92;
+  color: var(--btn-primary-text);
+}
+
+/* Третьестепенное действие: без рамки и подложки, видно при наведении */
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg-secondary);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg-primary);
+}
+
+/* Спиннер загрузки внутри кнопки — цвета текста кнопки */
+.btn > .spinner {
+  --spinner-size: 13px;
+}
+
+/* Шеврон раскрытия: один значок поворачивается, а не подменяется — видно, что открылось.
+   Ставится на значок внутри кнопки с aria-expanded */
+.chevron-turn {
+  flex-shrink: 0;
+  transition: transform var(--transition-move);
+}
+
+[aria-expanded='true'] .chevron-turn {
+  transform: rotate(90deg);
+}
+
+/* ------------ Spinner ------------- */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Спиннер цвета окружающего текста: в кнопке, бейдже, строке статуса */
+.spinner-current,
+.btn > .spinner {
+  --spinner-track: color-mix(in srgb, currentColor 30%, transparent);
+  --spinner-color: currentColor;
+}
+
+.spinner {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+  width: var(--spinner-size, 16px);
+  height: var(--spinner-size, 16px);
+  border: var(--spinner-w, 2px) solid var(--spinner-track, var(--border));
+  border-top-color: var(--spinner-color, var(--accent));
+  border-radius: 50%;
+  animation: spin var(--duration-spin) linear infinite;
+}
+
+/* ------------ Input ------------- */
+.input {
+  width: 100%;
+  min-height: var(--input-h);
+  height: var(--input-h);
+  padding: 0 var(--spacing-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-sm);
+  color: var(--fg-primary);
+  background: var(--bg-elevated);
+  box-sizing: border-box;
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+  font-family: inherit;
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.input::placeholder {
+  color: var(--fg-dim);
+}
+
+/* Многострочное поле: высота по строкам (rows), а не фиксированная */
+textarea.input {
+  height: auto;
+  min-height: calc(var(--input-h) * 2);
+  padding: var(--spacing-2) var(--spacing-2-5);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+/* Значения конфигурации (адреса, теги, ключи) — моноширинным */
+.input-mono {
+  font-family: var(--font-family-mono);
+}
+
+/* Плотные формы конструкторов: поле ниже и уже по полям */
+.input-sm {
+  --input-h: 30px;
+  padding: 0 var(--spacing-2-5);
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .input-sm {
+    --input-h: 44px;
+  }
+}
+
+/* Флажок с подписью (Checkbox.svelte): нативный input, цвет акцента */
+.checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  font-size: var(--font-size-sm);
+  color: var(--fg-primary);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.checkbox input[type='checkbox'] {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.checkbox:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Hide spin buttons globally for input[type="number"] */
+input::-webkit-outer-spin-button,
+input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  appearance: none;
+  margin: 0;
+}
+
+input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.form-group {
+  margin-bottom: var(--spacing-4);
+}
+
+.input-error {
+  border-color: var(--danger) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent) !important;
+}
+
+.input-warning {
+  border-color: var(--warning) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent) !important;
+}
+
+.error-text {
+  display: block;
+  margin-top: var(--spacing-1-5);
+  font-size: var(--font-size-xs);
+  color: var(--danger);
+}
+
+.form-hint {
+  display: block;
+  margin-top: var(--spacing-1-5);
+  font-size: var(--font-size-xs);
+  color: var(--fg-secondary);
+}
+
+.warning-text {
+  display: block;
+  margin-top: var(--spacing-1-5);
+  font-size: var(--font-size-xs);
+  color: var(--warning);
+}
+
+.form-label {
+  display: block;
+  margin-bottom: var(--spacing-1-5);
+  font-weight: 600;
+  font-size: var(--font-size-xs);
+  letter-spacing: 0;
+  color: var(--fg-secondary);
+}
+
+/* ------------ Alert ------------- */
+.alert {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-2-5);
+  padding: var(--spacing-3) var(--spacing-4);
+  border-radius: var(--radius-md);
+  margin-bottom: var(--spacing-4);
+  border: 1px solid;
+  border-left: 3px solid;
+  font-size: var(--font-size-sm);
+}
+
+/* Иконка рядом с переносимым текстом в строке flex-start: высота — одна
+   строка текста, глиф центрируется по первой строке без подгоночных отступов
+   (svg — через viewBox, flex-обёртка — через align-items). */
+.icon-first-line {
+  align-items: center;
+  flex-shrink: 0;
+  height: 1lh;
+}
+
+.alert-info {
+  background: color-mix(in srgb, var(--accent-text) 8%, transparent);
+  border-color: color-mix(in srgb, var(--accent-text) 35%, transparent);
+  color: var(--accent-text);
+}
+
+.alert-success {
+  background: color-mix(in srgb, var(--success) 8%, transparent);
+  border-color: color-mix(in srgb, var(--success) 35%, transparent);
+  color: var(--success);
+}
+
+.alert-error {
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  color: var(--danger);
+}
+
+.alert-warning {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--warning) 12%, transparent),
+    color-mix(in srgb, var(--warning) 4%, transparent)
+  );
+  border-color: color-mix(in srgb, var(--warning) 40%, transparent);
+  color: var(--warning);
+}
+
+.alert strong {
+  color: var(--warning);
+}
+
+.alert-info strong {
+  color: var(--accent-text);
+}
+
+.alert-success strong {
+  color: var(--success);
+}
+
+.alert-error strong {
+  color: var(--danger);
+}
+
+.alert-dismissible {
+  position: relative;
+  padding-right: var(--spacing-10);
+  /* отступ для кнопки закрытия */
+}
+
+.alert-close-btn {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  background: transparent;
+  border: 0;
+  color: currentColor;
+  opacity: 0.65;
+  cursor: pointer;
+  padding: var(--spacing-1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-lg);
+  line-height: 1;
+  transition:
+    opacity var(--transition-fast),
+    background-color var(--transition-fast);
+}
+
+.alert-close-btn:hover {
+  opacity: 1;
+  background-color: var(--surface-tint);
+}
+
+/* ------------ Modal actions ------------- */
+.confirm-modal-actions {
+  display: flex;
+  gap: var(--spacing-3);
+  justify-content: flex-end;
+}
+
+/* ------------ Status dot (LED) ------------- */
+.status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: var(--spacing-2);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bg-deep) 35%, transparent);
+  position: relative;
+}
+
+.status-dot::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  box-shadow: 0 0 10px 1px currentColor;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.status-dot.success {
+  background: var(--success);
+  color: var(--success);
+  animation: ledPulse 2.4s infinite;
+}
+
+.status-dot.error {
+  background: var(--danger);
+  color: var(--danger);
+}
+
+.status-dot.warning {
+  background: var(--warning);
+  color: var(--warning);
+}
+
+.status-dot.neutral {
+  background: var(--fg-dim);
+  color: var(--fg-dim);
+}
+
+@keyframes ledPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* ------------ Utilities ------------- */
+.text-center {
+  text-align: center;
+}
+
+.text-secondary {
+  color: var(--fg-secondary);
+}
+
+.mb-1 {
+  margin-bottom: var(--spacing-2);
+}
+
+.mb-2 {
+  margin-bottom: var(--spacing-4);
+}
+
+.mb-3 {
+  margin-bottom: var(--spacing-6);
+}
+
+.mt-2 {
+  margin-top: var(--spacing-4);
+}
+
+.filter-input,
+.source-select,
+select.input {
+  min-height: var(--input-h);
+  height: var(--input-h);
+  padding: 0 var(--spacing-3);
+  box-sizing: border-box;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  color: var(--fg-primary);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  min-width: 140px;
+  outline: none;
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.filter-input:focus,
+.source-select:focus,
+select.input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.filter-input::placeholder {
+  color: var(--fg-dim);
+}
+
+.stats .stat,
+.stat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  padding: var(--spacing-1) var(--spacing-2-5);
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-xs);
+  color: var(--fg-secondary);
+  font-family: var(--font-family-mono);
+  letter-spacing: 0.02em;
+}
+
+.stats .stat b,
+.stat-chip b {
+  color: var(--accent);
+  font-weight: 600;
+  margin-right: var(--spacing-1);
+}
+
+/* ----- Tables (Rules, Connections, SmartProxy) ----- */
+.table-container {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.table-container table,
+table.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-table);
+}
+
+.table-container thead th,
+table.data-table thead th {
+  background: var(--surface-tint);
+  text-align: left;
+  padding: var(--spacing-2-5) var(--spacing-3-5);
+  font-size: var(--font-size-xs);
+  letter-spacing: 0;
+  font-weight: 700;
+  color: var(--fg-secondary);
+  border-bottom: 1px solid var(--border);
+}
+
+.table-container tbody td,
+table.data-table tbody td {
+  padding: calc(max(var(--spacing-1), (var(--table-row-h) - var(--spacing-5)) / 2))
+    var(--spacing-3-5);
+  min-height: var(--table-row-h);
+  border-bottom: 1px solid var(--border-light);
+  color: var(--fg-primary);
+  vertical-align: middle;
+}
+
+.table-container tbody tr:last-child td,
+table.data-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.table-container tbody tr:hover,
+table.data-table tbody tr:hover {
+  background: var(--hover);
+}
+
+.empty-cell {
+  text-align: center;
+  padding: var(--spacing-8) !important;
+  color: var(--fg-dim);
+  font-style: italic;
+}
+
+td.mono,
+.mono {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
+}
+
+/* ----- Badge: одна система бейджей (компонент Badge.svelte) -----
+   Тон задаёт одна переменная --badge-color, форма — модификатор:
+     .badge                 soft — метка, фильтр, счётчик (по умолчанию);
+     .badge.badge--tag      tag — тип или версия: моноширинный, прописными;
+     .badge.badge--status   status — состояние сервиса или процесса, с точкой .badge-dot.
+   Тоны: .badge-neutral (по умолчанию), -emphasis, -info, -success, -warning, -danger.
+   Доля подложки и рамки (--badge-bg-mix / --badge-line-mix) своя у каждой формы.
+   Свои классы *-badge / *-chip / *-pill в компонентах не заводим (scripts/check-badges.cjs). */
+.badge {
+  --badge-color: var(--fg-secondary);
+  --badge-bg-mix: 8%;
+  --badge-line-mix: 20%;
+  --badge-surface: var(--surface-tint);
+  --badge-padding: 3px var(--spacing-2);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  padding: var(--badge-padding);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  vertical-align: middle;
+  border: 1px solid var(--border);
+  background: var(--badge-surface);
+  color: var(--badge-color);
+  transition:
+    color var(--transition-fast),
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    opacity var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.badge-neutral {
+  --badge-color: var(--fg-secondary);
+}
+
+.badge-success {
+  --badge-color: var(--success);
+}
+
+.badge-warning {
+  --badge-color: var(--warning);
+}
+
+.badge-danger {
+  --badge-color: var(--danger);
+}
+
+.badge-info {
+  --badge-color: var(--accent-text);
+}
+
+.badge-success,
+.badge-warning,
+.badge-danger,
+.badge-info {
+  background: color-mix(in srgb, var(--badge-color) var(--badge-bg-mix), transparent);
+  border-color: color-mix(in srgb, var(--badge-color) var(--badge-line-mix), transparent);
+}
+
+.badge-emphasis {
+  --badge-color: var(--fg-primary);
+  --badge-surface: var(--bg-elevated);
+}
+
+/* Кликабельный бейдж */
+a.badge {
+  text-decoration: none;
+  cursor: pointer;
+}
+
+a.badge:hover {
+  background: var(--surface-tint-strong);
+  color: var(--fg-primary);
+  border-color: var(--accent);
+}
+
+/* С точкой (LED) */
+.badge--dot::before,
+.badge-dot {
+  content: '';
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.badge--dot::before {
+  box-shadow: 0 0 6px currentColor;
+}
+
+.badge-dot--pulse {
+  animation: badge-pulse 1.2s infinite;
+}
+
+@keyframes badge-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .badge-dot--pulse {
+    animation: none;
+  }
+}
+
+/* С иконкой */
+.badge--icon svg {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  color: currentColor;
+}
+
+/* tag — тип, версия, канал: моноширинный, прописными. Высота строки и перенос — как у
+   окружающего текста (бейдж стоит в строке таблицы или заголовка). */
+.badge--tag {
+  --badge-line-mix: 40%;
+  gap: var(--spacing-1);
+  padding: var(--spacing-0-5) var(--spacing-2);
+  border-radius: var(--radius-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-family: var(--font-family-mono);
+  line-height: inherit;
+  white-space: inherit;
+  vertical-align: baseline;
+}
+
+.badge--tag.badge-info {
+  --badge-bg-mix: 14%;
+  --badge-line-mix: 42%;
+}
+
+/* status — состояние сервиса, ядра, файла (StatusBadge.svelte) */
+.badge--status {
+  --badge-bg-mix: 10%;
+  --badge-line-mix: 45%;
+  --badge-surface: var(--bg-elevated);
+  padding: var(--spacing-1) var(--spacing-2-5);
+  border-radius: var(--radius-sm);
+  line-height: inherit;
+  white-space: inherit;
+  vertical-align: baseline;
+}
+
+.badge--status .badge-dot {
+  width: 7px;
+  height: 7px;
+}
+
+.badge--status.badge-success {
+  --badge-bg-mix: 6%;
+}
+
+/* Подложка 10% красного поднимает фон, и чистый --danger в тёмной теме проседает до 4.1:1 */
+.badge--status.badge-danger {
+  color: color-mix(in srgb, var(--danger) 80%, var(--fg-primary));
+}
+
+.badge--status.badge-info {
+  --badge-color: var(--accent);
+}
+
+/* Светлая тема: при 10% подложки контраст акцентного текста 4.4:1 — ниже порога AA */
+[data-scheme='light'] .badge--status.badge-info {
+  --badge-bg-mix: 5%;
+}
+
+/* emphasis в статусе — «нет данных / не запущено»: яркий текст на нейтральной подложке */
+.badge--status.badge-emphasis {
+  --badge-surface: color-mix(in srgb, var(--fg-secondary) 10%, transparent);
+  border-color: color-mix(in srgb, var(--fg-secondary) 45%, transparent);
+}
+
+/* version chip */
+.version-tag {
+  font-size: var(--font-size-xs);
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: var(--spacing-0-5) var(--spacing-1-5);
+  font-family: var(--font-family-mono);
+  color: var(--fg-secondary);
+  letter-spacing: 0.02em;
+  margin-left: var(--spacing-1-5);
+}
+
+/* ----- Status indicator (Logs connected dot) ----- */
+.status-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  padding: var(--spacing-1) var(--spacing-2-5);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  border: 1px solid var(--border);
+  color: var(--fg-secondary);
+}
+
+.status-indicator::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bg-deep) 40%, transparent);
+}
+
+.status-indicator.connected {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 45%, transparent);
+  background: color-mix(in srgb, var(--success) 6%, transparent);
+}
+
+.status-indicator.connected::before {
+  background: var(--success);
+  box-shadow: 0 0 8px var(--success);
+  animation: ledPulse 2.4s infinite;
+}
+
+/* ----- Toggle (switch) ----- */
+.toggle-switch {
+  position: relative;
+  display: inline-block;
+  width: 34px;
+  height: 18px;
+  touch-action: manipulation;
+}
+
+/* Сенсорная зона 44x44px для переключателей */
+.toggle-switch::after {
+  content: '';
+  position: absolute;
+  inset: -13px -5px;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.toggle-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.toggle-slider {
+  position: absolute;
+  cursor: pointer;
+  inset: 0;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  transition: var(--transition-fast);
+  z-index: 1;
+}
+
+.toggle-slider::before {
+  position: absolute;
+  content: '';
+  width: 12px;
+  height: 12px;
+  left: 2px;
+  top: 2px;
+  background: var(--fg-dim);
+  border-radius: 50%;
+  /* Бегунок «доезжает» с лёгким перелётом — понятно, что переключатель сработал */
+  transition:
+    transform var(--duration-enter) var(--ease-spring),
+    background-color var(--transition-fast);
+}
+
+.toggle-switch input:checked + .toggle-slider {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.toggle-switch input:checked + .toggle-slider::before {
+  background: var(--accent);
+  transform: translateX(16px);
+  box-shadow: 0 0 6px var(--accent);
+}
+
+.toggle-switch:has(input:focus-visible) .toggle-slider {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.toggle-switch:has(input:disabled) {
+  opacity: 0.55;
+}
+
+.toggle-switch:has(input:disabled) .toggle-slider {
+  cursor: not-allowed;
+}
+
+/* Идёт сохранение: переключатель занят и мерцает */
+.toggle-switch.is-loading {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.toggle-switch.is-loading .toggle-slider {
+  animation: toggle-pulse 1.2s infinite ease-in-out;
+}
+
+@keyframes toggle-pulse {
+  0%,
+  100% {
+    background: var(--bg-elevated);
+  }
+  50% {
+    background: var(--accent-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle-switch.is-loading .toggle-slider {
+    animation: none;
+  }
+}
+
+.toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  font-size: var(--font-size-xs);
+  color: var(--fg-secondary);
+  cursor: pointer;
+  min-height: 44px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ----- Code block / terminal output ----- */
+.code-block,
+pre.code-output {
+  background: var(--bg-terminal);
+  color: var(--fg-terminal);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+  line-height: 1.55;
+  padding: var(--spacing-4) var(--spacing-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.code-block .ln {
+  color: var(--fg-terminal-dim);
+  user-select: none;
+  margin-right: var(--spacing-3-5);
+}
+
+.code-block .log-info {
+  color: var(--fg-terminal-info);
+}
+
+.code-block .log-warn {
+  color: var(--fg-terminal-warn);
+}
+
+.code-block .log-error {
+  color: var(--fg-terminal-error);
+}
+
+.code-block .log-success {
+  color: var(--fg-terminal-success);
+}
+
+.code-block .log-source {
+  color: var(--fg-terminal-dim);
+}
+
+/* ----- Forms / settings groups ----- */
+.field-group {
+  padding: var(--spacing-4) var(--spacing-5);
+  border-bottom: 1px solid var(--border);
+}
+
+.field-group:last-child {
+  border-bottom: 0;
+}
+
+.field-group-head {
+  font-size: var(--font-size-xs);
+  letter-spacing: 0.01em;
+  font-weight: 600;
+  color: var(--fg-dim);
+  margin-bottom: var(--spacing-3);
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: 1.1fr 2fr;
+  gap: var(--spacing-4);
+  align-items: start;
+  padding: var(--spacing-3) 0;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.field-row:last-child {
+  border-bottom: 0;
+}
+
+.field-row .lbl {
+  color: var(--fg-primary);
+  font-weight: 600;
+  font-size: var(--font-size-sm);
+}
+
+.field-row .desc {
+  color: var(--fg-dim);
+  font-size: var(--font-size-xs);
+  margin-top: var(--spacing-1);
+}
+
+.field-row .ctrl {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2-5);
+}
+
+@media (max-width: 768px) {
+  .field-row {
+    grid-template-columns: 1fr;
+    gap: var(--spacing-2);
+  }
+}
+
+/* ----- Empty state (component-scoped overrides handled in EmptyState.svelte) ----- */
+
+/* ----- Loading row ----- */
+.loading {
+  padding: var(--spacing-8);
+  text-align: center;
+  color: var(--fg-dim);
+  font-style: italic;
+}
+
+.card.card-tight {
+  padding: 0;
+  overflow: hidden;
+}
+
+.card.card-tight .card-title {
+  margin: 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+/* Accessibility screen-reader only utility */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* зона нажатия 44×44 без изменения визуального размера (§7 D-23) */
+@media (max-width: 768px), (pointer: coarse) {
+  .tap-zone-44 {
+    position: relative;
+  }
+
+  .tap-zone-44::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* Появление выпадающих меню и поповеров: короткое проявление со сдвигом от
+   кнопки-источника. Только вход: закрытие меню должно быть мгновенным. */
+@keyframes menuPop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+@keyframes menuPopUp {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+
+/* Шторка снизу на телефоне выезжает из-за края экрана. */
+@keyframes sheetUp {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes floatSlideUp {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 16px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+/* Stale Latency Indication */
+.latency-stale {
+  color: var(--fg-dim) !important;
+  opacity: 0.75;
+  cursor: help;
+}
+
+/* Mini Latency Spinner */
+.lat-spinner {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 2px solid rgba(var(--accent-rgb), 0.25);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin var(--duration-spin) linear infinite;
+  vertical-align: middle;
+}
+
+/* Country Flag Icon */
+.flag-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'TwemojiMozilla', var(--font-family-sans);
+  font-size: 1.15em;
+  line-height: 1;
+  vertical-align: -0.1em;
+  margin-right: var(--spacing-1-5);
+  flex-shrink: 0;
+  user-select: none;
+}
+
+/* ------------ Сенсорный ввод: зоны нажатия мелких элементов -------------
+   Плотные чипы, переключатели и значки остаются того же видимого размера,
+   а прозрачная зона вокруг дотягивает их до 44 px по высоте (WCAG 2.5.5).
+   Классы — из компонентов страниц; position у них не задан, поэтому
+   relative отсюда не спорит с их собственной раскладкой. Крестик общего
+   Modal (.modal-close-btn: 40 px на телефоне, 28 px при касании на десктопе)
+   получает только зону — она выступает внутрь отступов шапки. */
+@media (max-width: 768px), (pointer: coarse) {
+  :is(
+    .about-link,
+    .pill-main,
+    .refresh-icon-btn,
+    .source-pill,
+    .qs-type-btn,
+    .accent-swatch,
+    .key-btn,
+    .info-banner-close,
+    .manual-create-btn,
+    .install-link,
+    .gc-pin-btn,
+    .gc-ping-btn,
+    .gc-chevron-btn,
+    .gc-lat-box,
+    .modal-close-btn,
+    .card .card-title .ct-actions > button,
+    .card .card-title .ct-actions > .ct-btn,
+    .editor-cm-tool-btn
+  ) {
+    position: relative;
+  }
+
+  :is(
+    .about-link,
+    .pill-main,
+    .refresh-icon-btn,
+    .source-pill,
+    .qs-type-btn,
+    .accent-swatch,
+    .key-btn,
+    .info-banner-close,
+    .manual-create-btn,
+    .install-link,
+    .gc-pin-btn,
+    .gc-ping-btn,
+    .gc-chevron-btn,
+    .gc-lat-box,
+    .modal-close-btn,
+    .card .card-title .ct-actions > button,
+    .card .card-title .ct-actions > .ct-btn,
+    .editor-cm-tool-btn,
+    /* × уведомления — только зона: у кнопки свой position: absolute в .alert-dismissible */
+    .alert-close-btn
+  )::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+
+  /* Значки в шапке карточки группы стоят плотно (8 px): зона растёт в высоту,
+     а в ширину — только до середины промежутка, чтобы не перекрывать соседа */
+  :is(.gc-pin-btn, .gc-ping-btn, .gc-chevron-btn, .gc-lat-box)::after {
+    width: calc(100% + 8px);
+  }
+}
+
+@media (max-width: 768px) {
+  /* Отклик на касание: кнопка чуть проседает под пальцем — видно, что нажатие
+     принято, ещё до ответа роутера */
+  .btn {
+    transition-property: background-color, border-color, color, box-shadow, opacity, transform;
+  }
+
+  .btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+:root[data-motion='reduced'] .btn:active:not(:disabled) {
+  transform: none;
+}

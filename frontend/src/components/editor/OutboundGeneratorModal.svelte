@@ -186,7 +186,7 @@
     </div>
   {/if}
 
-  <div class="confirm-modal-actions" style="margin-top: 16px;">
+  <div class="confirm-modal-actions">
     <button onclick={onClose} class="btn btn-secondary">
       {$t('app.cancel')}
     </button>
@@ -207,6 +207,10 @@
   .gen-form-grid-half {
     margin-bottom: var(--spacing-4);
     grid-template-columns: 1fr 1fr;
+  }
+
+  .confirm-modal-actions {
+    margin-top: var(--spacing-4);
   }
 
   @media (max-width: 480px) {

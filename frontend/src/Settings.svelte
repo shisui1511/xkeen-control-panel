@@ -1263,7 +1263,7 @@
                       {$t('settings.backup_restore_btn')}
                     </button>
                     <button
-                      class="btn btn-danger btn-sm"
+                      class="btn btn-danger-soft btn-sm"
                       onclick={() => deleteBackup(backup)}
                       title={$t('app.delete')}
                     >
@@ -1353,7 +1353,7 @@
                             {/if}
                           </button>
                           <button
-                            class="btn btn-danger btn-sm"
+                            class="btn btn-danger-soft btn-sm"
                             onclick={() => deleteSnapshot(snap.id)}
                             disabled={creatingSnapshot || uploading || restoringSnapshot !== ''}
                           >
@@ -2174,12 +2174,12 @@
   }
 
   .field-row-val.mono {
-    font-family: var(--font-mono);
+    font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
   }
 
   .mono {
-    font-family: var(--font-mono);
+    font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
   }
 
@@ -2190,7 +2190,7 @@
     border-radius: var(--radius-md);
     background: var(--bg-card);
     color: var(--fg-primary);
-    font-family: var(--font-mono);
+    font-family: var(--font-family-mono);
     display: inline-flex;
     align-items: center;
   }

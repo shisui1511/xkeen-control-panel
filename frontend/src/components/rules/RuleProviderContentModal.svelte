@@ -78,7 +78,7 @@
     </label>
     <input
       id="provider-content-search"
-      class="input font-mono"
+      class="input input-mono"
       type="search"
       placeholder={$t('rules.provider_content_search')}
       value={query}
@@ -111,7 +111,7 @@
     {:else}
       <ol class="content-list" start={1}>
         {#each entries as entry, i (i)}
-          <li class="font-mono">{entry}</li>
+          <li class="mono">{entry}</li>
         {/each}
       </ol>
     {/if}
@@ -171,7 +171,7 @@
   }
 
   .content-list li::marker {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
   }
 
   .content-footer {
