@@ -16,6 +16,18 @@ export interface APIResponse<T = unknown> {
   error?: string;
 }
 
+export const DEFAULT_API_TIMEOUT_MS = 30_000;
+
+export interface ApiError extends Error {
+  status?: number;
+  code?: string;
+  detail?: string;
+  params?: Record<string, unknown>;
+  data?: unknown;
+  required?: string;
+  active?: string;
+}
+
 /**
  * ApiFetchOptions — RequestInit plus apiFetch-specific control fields.
  *
@@ -24,9 +36,13 @@ export interface APIResponse<T = unknown> {
  * App.svelte's checkAuth() against /api/auth/me). The function still throws
  * an Error with status === 401 in both branches — only the side effects are
  * suppressed.
+ *
+ * timeoutMs: request timeout in milliseconds. Undefined uses
+ * DEFAULT_API_TIMEOUT_MS (30s); 0 disables the timeout.
  */
 export interface ApiFetchOptions extends RequestInit {
   skip401Redirect?: boolean;
+  timeoutMs?: number;
 }
 
 /**
@@ -70,50 +86,118 @@ function handleUnauthorized(reason?: string): void {
   markLoggedOut();
 }
 
+interface ComposedFetchSignal {
+  signal?: AbortSignal;
+  isTimedOut: () => boolean;
+  cleanup: () => void;
+}
+
+/**
+ * Объединяет внешний AbortSignal и локальный таймаут запроса без утечек слушателей.
+ * При timeoutMs <= 0 и отсутствии внешнего сигнала не создаёт AbortController.
+ */
+function composeFetchSignal(
+  externalSignal?: AbortSignal | null,
+  timeoutMs = DEFAULT_API_TIMEOUT_MS
+): ComposedFetchSignal {
+  const hasTimeout = timeoutMs > 0;
+  if (!hasTimeout) {
+    return {
+      signal: externalSignal ?? undefined,
+      isTimedOut: () => false,
+      cleanup: () => {}
+    };
+  }
+  const controller = new AbortController();
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const onExternalAbort = () => controller.abort(externalSignal?.reason);
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  if (!controller.signal.aborted) {
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort(new DOMException('Request timeout', 'TimeoutError'));
+    }, timeoutMs);
+  }
+
+  return {
+    signal: controller.signal,
+    isTimedOut: () => timedOut,
+    cleanup: () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    }
+  };
+}
+
+function createTimeoutError(): ApiError {
+  const err: ApiError = new Error('Request timeout');
+  err.name = 'TimeoutError';
+  err.code = 'timeout';
+  return err;
+}
+
+async function handleApi401(res: Response, skip401Redirect?: boolean): Promise<never> {
+  if (!skip401Redirect && claimUnauthorized()) {
+    let reason: string | undefined;
+    try {
+      const payload = await res.clone().json();
+      reason = payload?.reason;
+    } catch {
+      // non-JSON or empty 401 body: fall back to the default reason
+    }
+    handleUnauthorized(reason);
+  }
+  const err: ApiError = new Error('Unauthorized');
+  err.status = 401;
+  throw err;
+}
+
 /**
  * apiFetch — drop-in wrapper for fetch() that automatically injects
  * the X-CSRF-Token header from localStorage and centrally handles session
  * expiry (401) via logout + toast + redirect (D-01), with an opt-out via
- * skip401Redirect (D-02).
- *
- * Scope note: this file provides infrastructure for new code (US5+).
- * Migrating existing fetch() calls in other components is a separate task.
+ * skip401Redirect (D-02) and a configurable default timeout.
  */
 export async function apiFetch(url: string, options: ApiFetchOptions = {}): Promise<Response> {
-  const { skip401Redirect, ...init } = options;
+  const { skip401Redirect, timeoutMs, signal: externalSignal, ...init } = options;
   const csrfToken =
     typeof localStorage !== 'undefined' ? (localStorage.getItem('csrf_token') ?? '') : '';
   const headers = new Headers(init.headers);
   if (csrfToken) {
     headers.set('X-CSRF-Token', csrfToken);
   }
+  const { signal, isTimedOut, cleanup } = composeFetchSignal(externalSignal, timeoutMs);
   let res: Response;
   try {
-    res = await fetch(url, { ...init, headers });
+    res = await fetch(url, { ...init, headers, signal });
   } catch (e: any) {
+    if (isTimedOut()) {
+      throw createTimeoutError();
+    }
     // A rejected fetch() (TypeError, connection refused/reset) means the
     // panel process itself is unreachable — the restart/update/deploy case
-    // D-20 targets. An aborted request (component unmount, poller backoff
-    // cancellation) is not an outage and must not trigger the banner.
-    if (e?.name !== 'AbortError') {
+    // D-20 targets. An aborted or timed-out request is not an outage and must
+    // not trigger the banner.
+    if (e?.name !== 'AbortError' && e?.name !== 'TimeoutError') {
       reportPanelUnreachable();
     }
     throw e;
+  } finally {
+    cleanup();
   }
   if (res.status === 401) {
-    if (!skip401Redirect && claimUnauthorized()) {
-      let reason: string | undefined;
-      try {
-        const payload = await res.clone().json();
-        reason = payload?.reason;
-      } catch {
-        // non-JSON or empty 401 body: fall back to the default reason
-      }
-      handleUnauthorized(reason);
-    }
-    const err: any = new Error('Unauthorized');
-    err.status = 401;
-    throw err;
+    await handleApi401(res, skip401Redirect);
   }
   return res;
 }
@@ -148,6 +232,28 @@ async function throwIfKernelGate(res: Response): Promise<void> {
   throw err;
 }
 
+function buildHttpError(res: Response, body: any): ApiError {
+  const errorMsg =
+    body && typeof body === 'object' && body.error ? String(body.error) : `HTTP ${res.status}`;
+  const err: ApiError = new Error(errorMsg);
+  err.status = res.status;
+  attachErrorMeta(err, body);
+  const gate = kernelGateMessage(err, get(t));
+  if (gate) err.message = gate;
+  return err;
+}
+
+async function parseResponseJSON(res: Response): Promise<any> {
+  try {
+    return await res.json();
+  } catch {
+    if (!res.ok) {
+      throw buildHttpError(res, null);
+    }
+    throw new Error('Invalid JSON response');
+  }
+}
+
 /**
  * apiFetchJSON — like apiFetch but automatically parses the JSON envelope.
  * Returns envelope.data on success, throws with envelope.error message on failure.
@@ -158,37 +264,15 @@ export async function apiFetchJSON<T = unknown>(
   options: ApiFetchOptions = {}
 ): Promise<T> {
   const res = await apiFetch(url, options);
-  let payload: any;
-  try {
-    payload = await res.json();
-  } catch {
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    throw new Error('Invalid JSON response');
-  }
+  const payload = await parseResponseJSON(res);
 
   if (!res.ok) {
-    const errorMsg =
-      payload && typeof payload === 'object' && payload.error
-        ? payload.error
-        : `HTTP ${res.status}`;
-    const err: any = new Error(errorMsg);
-    err.status = res.status;
-    attachErrorMeta(err, payload);
-    const gate = kernelGateMessage(err, get(t));
-    if (gate) err.message = gate;
-    throw err;
+    throw buildHttpError(res, payload);
   }
 
   if (payload && typeof payload === 'object' && 'success' in payload) {
     if (!payload.success) {
-      const err: any = new Error(payload.error ?? `HTTP ${res.status}`);
-      err.status = res.status;
-      attachErrorMeta(err, payload);
-      const gate = kernelGateMessage(err, get(t));
-      if (gate) err.message = gate;
-      throw err;
+      throw buildHttpError(res, payload);
     }
     return (payload.data !== undefined ? payload.data : payload) as T;
   }
@@ -227,7 +311,8 @@ export async function testRoute(target: string, port?: number): Promise<RouteTra
   return apiFetchJSON<RouteTraceResult>('/api/rules/test', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ target, port })
+    body: JSON.stringify({ target, port }),
+    timeoutMs: 60_000
   });
 }
 
@@ -264,7 +349,8 @@ export async function fetchRuleProviders(): Promise<RuleProvider[]> {
 
 export async function updateRuleProvider(name: string): Promise<void> {
   const res = await apiFetch(`/api/mihomo/proxy/providers/rules/${encodeURIComponent(name)}`, {
-    method: 'PUT'
+    method: 'PUT',
+    timeoutMs: 60_000
   });
   if (!res.ok) {
     await throwIfKernelGate(res);
@@ -353,6 +439,6 @@ export async function fetchRuleProviderContent(
 export async function checkRuleProviderURL(name: string): Promise<RuleProviderURLCheck> {
   return apiFetchJSON<RuleProviderURLCheck>(
     `/api/rule-providers/check-url?name=${encodeURIComponent(name)}`,
-    { method: 'POST' }
+    { method: 'POST', timeoutMs: 60_000 }
   );
 }
