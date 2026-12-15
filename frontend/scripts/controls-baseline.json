@@ -2,7 +2,7 @@
   "button": {
     "App.svelte": 1,
     "Connections.svelte": 3,
-    "Console.svelte": 4,
+    "Console.svelte": 2,
     "Dashboard.svelte": 1,
     "Editor.svelte": 2,
     "Login.svelte": 1,
@@ -12,7 +12,6 @@
     "Traffic.svelte": 3,
     "components/PingTargetQuickMenu.svelte": 1,
     "components/Terminal.svelte": 4,
-    "components/Toast.svelte": 1,
     "components/config/groups/GroupCard.svelte": 2,
     "components/config/groups/GroupEditModal.svelte": 6,
     "components/config/groups/ProbeSettingsCard.svelte": 1,
@@ -39,7 +38,7 @@
     "components/editor/OutboundGeneratorModal.svelte": 3,
     "components/editor/SaveConfirmModal.svelte": 2,
     "components/network/ClientExitIpBadge.svelte": 1,
-    "components/settings/UpdatesPanel.svelte": 5
+    "components/settings/UpdatesPanel.svelte": 3
   },
   "input": {
     "Connections.svelte": 1,
@@ -76,7 +75,6 @@
     "components/rules/RuleProviderContentModal.svelte": 1
   },
   "checkbox": {
-    "Login.svelte": 1,
     "components/config/groups/GroupEditModal.svelte": 3,
     "components/config/lists/SourceGroup.svelte": 1,
     "components/config/lists/StandardSetsGroup.svelte": 1,
@@ -137,9 +135,7 @@
     "Traffic.svelte": 4,
     "components/ApiOffline.svelte": 1,
     "components/BottomDock.svelte": 1,
-    "components/ConfirmDialog.svelte": 1,
     "components/DraftRestoreBanner.svelte": 1,
-    "components/Modal.svelte": 1,
     "components/PingTargetQuickMenu.svelte": 1,
     "components/ResponsiveSidebarPanel.svelte": 1,
     "components/Sidebar.svelte": 4,

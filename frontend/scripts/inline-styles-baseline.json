@@ -1,7 +1,7 @@
 {
   "App.svelte": 1,
   "Connections.svelte": 3,
-  "Console.svelte": 8,
+  "Console.svelte": 6,
   "Editor.svelte": 2,
   "Proxies.svelte": 1,
   "Traffic.svelte": 2,
