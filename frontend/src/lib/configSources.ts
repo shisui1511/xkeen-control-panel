@@ -310,12 +310,18 @@ export interface AddResult extends DraftAck {
 
 const BASE = '/api/configlayer/sources';
 
-function postJSON<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+function postJSON<T>(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+  timeoutMs?: number
+): Promise<T> {
   return apiFetchJSON<T>(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-    signal
+    signal,
+    timeoutMs
   });
 }
 
@@ -340,7 +346,7 @@ export function previewInput(
   files: PreviewFile[],
   signal?: AbortSignal
 ): Promise<PreviewView> {
-  return postJSON<PreviewView>(`${BASE}/preview`, { text, files }, signal);
+  return postJSON<PreviewView>(`${BASE}/preview`, { text, files }, signal, 90_000);
 }
 
 /** «Добавить»: кладёт результат предпросмотра в черновик. */
@@ -358,7 +364,7 @@ export function deleteSource(id: string): Promise<DraftAck> {
 
 /** Ручное обновление подписки; ответ приходит после запроса к провайдеру. */
 export function refreshSource(id: string): Promise<RefreshOutcome> {
-  return post<RefreshOutcome>(`${BASE}/refresh`, { id });
+  return post<RefreshOutcome>(`${BASE}/refresh`, { id }, { timeoutMs: 90_000 });
 }
 
 /** Полный адрес подписки по явному действию «показать». */
@@ -380,7 +386,7 @@ export function previewNode(
   signal?: AbortSignal
 ): Promise<PreviewView> {
   const body = entryId ? { text, entry_id: entryId } : { text };
-  return postJSON<PreviewView>(`${BASE}/nodes/preview`, body, signal);
+  return postJSON<PreviewView>(`${BASE}/nodes/preview`, body, signal, 90_000);
 }
 
 /** Исходный текст узла целиком (секреты открыты — только по явному действию). */

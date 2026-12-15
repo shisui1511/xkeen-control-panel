@@ -183,7 +183,8 @@
 
       const res = await apiFetch('/api/snapshots/upload', {
         method: 'POST',
-        body: formData
+        body: formData,
+        timeoutMs: 180_000
       });
 
       if (res.ok) {
@@ -230,7 +231,7 @@
   async function downloadDiagnostics() {
     downloadingDiagnostics = true;
     try {
-      const res = await apiFetch('/api/system/diagnostics');
+      const res = await apiFetch('/api/system/diagnostics', { timeoutMs: 180_000 });
       if (!res.ok) {
         showToast('error', await res.text());
         return;
@@ -432,7 +433,8 @@
         headers: {
           'Content-Type': 'application/json'
         },
-        body: data
+        body: data,
+        timeoutMs: 90_000
       });
       if (saveRes.ok) {
         showToast('success', $t('settings.backup_restore_success'));
@@ -490,7 +492,8 @@
         headers: {
           'Content-Type': 'application/json'
         },
-        body: data
+        body: data,
+        timeoutMs: 90_000
       });
       if (saveRes.ok) {
         showToast('success', $t('settings.backup_created'));
