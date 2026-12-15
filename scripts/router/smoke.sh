@@ -57,7 +57,7 @@
 #   log-repeat:<префикс> сообщение, повторившееся не менее 3 раз и чаще раза в минуту
 #                        (строки «[dedup] previous message repeated N time(s)» учтены;
 #                        вход и выход самого смоука в счёт не идут; успешные GET /api/...
-#                        и опросы Mihomo при ядре Xray — GET /api/traffic/stats|alerts
+#                        и опросы Mihomo при ядре Xray — GET /api/traffic/limits/alerts
 #                        с ответом 409 и отладочная строка ProxyProviders о недоступном
 #                        Clash API — не повтор: обход страниц идёт параллельно окну)
 #

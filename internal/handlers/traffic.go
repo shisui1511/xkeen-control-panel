@@ -8,18 +8,6 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-func (a *API) TrafficStats(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		a.errorResponse(w, a.t(r, "error.method_not_allowed"), http.StatusMethodNotAllowed)
-		return
-	}
-	if a.trafficQuotaSvc == nil {
-		a.errorResponse(w, "Traffic Quota service unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	a.jsonResponse(w, a.trafficQuotaSvc.GetStats())
-}
-
 // ConnectionsWebSocket транслирует снимки активных подключений Mihomo
 // через WebSocket к браузеру. Данные берутся из fan-out TrafficQuotaService,
 // который уже держит одно соединение с Mihomo /connections.

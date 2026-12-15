@@ -107,9 +107,8 @@ func main() {
 	//
 	// 96 MiB (not a tighter 45 MiB) leaves headroom for existing code paths
 	// that already buffer multi-MB payloads fully in memory in a single
-	// allocation — kernel binary downloads (KernelService.FetchBinary), DAT
-	// geodata updates, and diagnostics snapshot .tar.gz creation — so a
-	// single such operation doesn't push the soft limit into continuous-GC
+	// allocation — DAT geodata updates and diagnostics snapshot .tar.gz
+	// creation — so a single such operation doesn't push the soft limit into continuous-GC
 	// territory (SetMemoryLimit trades memory for CPU once resident heap
 	// approaches it; on low-power router CPUs that trade can itself produce
 	// the sluggishness this phase is meant to prevent). GOGC=50 is a milder
@@ -369,7 +368,6 @@ func main() {
 	srv.HandleProtected("/api/service/status", api.ServiceStatus)
 	srv.HandleProtected("/api/service/control", api.ServiceControl)
 	srv.HandleProtected("/api/service/restart-log", api.ServiceRestartLog)
-	srv.HandleProtected("/api/service/watchdog/status", api.WatchdogStatus)
 	srv.HandleProtected("/api/service/watchdog/reset", api.WatchdogReset)
 	srv.HandleProtected("/api/logs/ws", api.LogsWebSocket)
 	srv.HandleProtected("/api/logs/history", api.LogsHistory)
@@ -381,8 +379,6 @@ func main() {
 	srv.HandleProtected("/api/mihomo/dns/query", api.MihomoDNSQuery)
 	srv.HandleProtected("/api/mihomo/cache/fakeip/flush", api.MihomoFlushFakeIP)
 	srv.HandleProtected("/api/mihomo/proxy/", api.MihomoProxy)
-	srv.HandleProtected("/api/xray/reality/keygen", api.XrayRealityKeygen)
-	srv.HandleProtected("/api/xray/uuid", api.XrayUUID)
 	srv.HandleProtected("/api/xray/stats", api.XrayStats)
 	srv.HandleProtected("/api/xray/grpc/monitoring", api.XrayGRPCMonitoring)
 	srv.HandleProtected("/api/xray/test-route", api.XrayTestRoute)
@@ -394,7 +390,6 @@ func main() {
 
 	// Update endpoints
 	srv.HandleProtected("/api/update/check", api.UpdateCheck)
-	srv.HandleProtected("/api/update/changelog", api.UpdateChangelog)
 	srv.HandleProtected("/api/update/install", api.UpdateInstall)
 	srv.HandleProtected("/api/update/rollback", api.UpdateRollback)
 	srv.HandleProtected("/api/update/backups", api.UpdateBackups)
@@ -408,7 +403,6 @@ func main() {
 	srv.HandleProtected("/api/network/ip", api.NetworkIP)
 
 	// Статистика и потоки трафика
-	srv.HandleProtected("/api/traffic/stats", api.TrafficStats)
 	srv.HandleProtected("/api/traffic/ws", api.TrafficWebSocket)
 	srv.HandleProtected("/api/traffic/reset", api.TrafficReset)
 	// Лимиты трафика: служба нейтральна к ядру, маршруты работают при любом ядре.
@@ -542,14 +536,12 @@ func main() {
 
 	// Kernels
 	srv.HandleProtected("/api/kernels", api.KernelList)
-	srv.HandleProtected("/api/kernels/debug", api.KernelDebug)
 	srv.HandleProtected("/api/kernels/{name}/check", api.KernelCheck)
 	srv.HandleProtected("/api/kernels/{name}/install", api.KernelInstall)
 	srv.HandleProtected("/api/kernels/{name}/status", api.KernelStatus)
 	srv.HandleProtected("/api/kernels/{name}/channel", api.KernelChannel)
 	srv.HandleProtected("/api/kernels/{name}/rollback", api.KernelRollback)
 	srv.HandleProtected("/api/kernels/{name}/upload", api.KernelUpload)
-	srv.HandleProtected("/api/kernels/{name}/download", api.KernelDownload)
 
 	// Остатки временных пачек пинга прошлого запуска (каталоги с учётными данными
 	// узлов, живой xcp-pingcore) убираются до создания слоя и маршрутизации: и
