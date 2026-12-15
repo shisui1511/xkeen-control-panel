@@ -314,6 +314,8 @@ export interface ConfirmRequest {
   confirmLabel?: string;
   cancelLabel?: string;
   variant?: 'danger' | 'warning' | 'primary';
+  /** Опциональный data-testid корневого модального окна диалога подтверждения. */
+  testid?: string;
   /** Необязательный блок между последствием и кнопками: компонент сам грузит данные и не блокирует действие. */
   extra?: {
     component: Component<any>;
