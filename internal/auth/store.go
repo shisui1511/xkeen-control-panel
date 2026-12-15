@@ -72,13 +72,18 @@ type persistedAttempt struct {
 // паттерн, что уже применяют kernel.go/snapshots.go для собственных путей
 // панели внутри DataDir.
 type fileStore struct {
-	dir    string
-	mu     sync.Mutex
-	closed atomic.Bool
+	dir string
+	mu  sync.Mutex
+	// renameMu сериализует только финальный os.Rename (без fsync внутри),
+	// исключая гонку, когда запоздавший фоновый fsync переименовывает
+	// устаревший снимок поверх свежего или финального noSync-снимка.
+	renameMu sync.Mutex
+	closed   atomic.Bool
 	// sessionsSeq — номер последнего записанного снимка сессий (атомарный,
 	// чтобы неблокирующая финальная запись WR-02 сохраняла монотонность).
-	sessionsSeq atomic.Uint64
-	writes      atomic.Int64
+	sessionsSeq  atomic.Uint64
+	rateLimitSeq atomic.Uint64
+	writes       atomic.Int64
 	// noSync — записи без fsync (finalWrites, остановка панели).
 	noSync atomic.Bool
 }
@@ -106,12 +111,26 @@ func (s *fileStore) finalWrites() {
 }
 
 // writeFile атомарно пишет файл хранилища с правами 0600: с fsync, пока не
-// вызван finalWrites.
-func (s *fileStore) writeFile(path string, data []byte) error {
-	if s.noSync.Load() {
-		return utils.AtomicWriteFileNoSync(path, data, 0600)
-	}
-	return utils.AtomicWriteFile(path, data, 0600)
+// вызван finalWrites. Перед переименованием под renameMu проверяет allowRename:
+// устаревший фоновый снимок удаляет свой временный файл и не перезаписывает свежий.
+func (s *fileStore) writeFile(path string, data []byte, wasFinal bool, allowRename func() bool) (bool, error) {
+	renamed := false
+	err := utils.AtomicWriteFileWithCommit(path, data, 0600, !wasFinal, func(tmpPath, targetPath string) error {
+		s.renameMu.Lock()
+		defer s.renameMu.Unlock()
+		if s.closed.Load() || (!wasFinal && s.noSync.Load()) {
+			return nil
+		}
+		if allowRename != nil && !allowRename() {
+			return nil
+		}
+		if err := os.Rename(tmpPath, targetPath); err != nil {
+			return err
+		}
+		renamed = true
+		return nil
+	})
+	return renamed, err
 }
 
 func (s *fileStore) path() string {
@@ -161,7 +180,8 @@ func (s *fileStore) saveRateLimit(attempts map[string]LoginAttempts) error {
 	if s == nil {
 		return nil
 	}
-	if s.noSync.Load() {
+	wasFinal := s.noSync.Load()
+	if wasFinal {
 		if s.mu.TryLock() {
 			defer s.mu.Unlock()
 		}
@@ -172,6 +192,7 @@ func (s *fileStore) saveRateLimit(attempts map[string]LoginAttempts) error {
 	if s.closed.Load() {
 		return nil
 	}
+	mySeq := s.rateLimitSeq.Add(1)
 
 	rf := rateLimitFile{
 		SchemaVersion: storeSchemaVersion,
@@ -190,10 +211,15 @@ func (s *fileStore) saveRateLimit(attempts map[string]LoginAttempts) error {
 	if err != nil {
 		return err
 	}
-	if err := s.writeFile(s.rateLimitPath(), data); err != nil {
+	renamed, err := s.writeFile(s.rateLimitPath(), data, wasFinal, func() bool {
+		return s.rateLimitSeq.Load() == mySeq
+	})
+	if err != nil {
 		return err
 	}
-	s.writes.Add(1)
+	if renamed {
+		s.writes.Add(1)
+	}
 	return nil
 }
 
@@ -294,7 +320,8 @@ func (s *fileStore) saveSessions(fingerprint string, sessions []*Session, seq ui
 	if s == nil {
 		return nil
 	}
-	if s.noSync.Load() {
+	wasFinal := s.noSync.Load()
+	if wasFinal {
 		if s.mu.TryLock() {
 			defer s.mu.Unlock()
 		}
@@ -310,10 +337,15 @@ func (s *fileStore) saveSessions(fingerprint string, sessions []*Session, seq ui
 	if err != nil {
 		return err
 	}
-	if err := s.writeFile(s.path(), data); err != nil {
+	renamed, err := s.writeFile(s.path(), data, wasFinal, func() bool {
+		return seq == 0 || s.sessionsSeq.Load() <= seq
+	})
+	if err != nil {
 		return err
 	}
-	s.writes.Add(1)
+	if renamed {
+		s.writes.Add(1)
+	}
 	return nil
 }
 
