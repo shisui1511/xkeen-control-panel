@@ -6,6 +6,8 @@
   import Button from '../../Button.svelte';
   import Input from '../../Input.svelte';
   import Select from '../../Select.svelte';
+  import Disclosure from '../../Disclosure.svelte';
+  import FormField from '../../FormField.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import { handleLayerError, refetchLayerState } from '../../../lib/configLayer';
   import {
@@ -249,20 +251,21 @@
       <p class="ss-hint">{$t('cfg.nodes.settings_exclude_hint')}</p>
     </div>
 
-    <div class="ss-field">
-      <label class="form-label" for="{uid}-interval">{$t('cfg.nodes.settings_interval')}</label>
-      <Select
-        id="{uid}-interval"
-        bind:value={interval}
-        {options}
-        class="ss-interval-select"
-        title={options.find((o) => o.value === interval)?.label ?? ''}
-        data-testid="nodes-settings-interval"
-      />
-    </div>
+    <FormField id="{uid}-interval" label={$t('cfg.nodes.settings_interval')}>
+      {#snippet children(field)}
+        <Select
+          id={field.id}
+          name={field.name}
+          bind:value={interval}
+          {options}
+          class="ss-interval-select"
+          ariaDescribedby={field.describedBy}
+          data-testid="nodes-settings-interval"
+        />
+      {/snippet}
+    </FormField>
 
-    <details class="ss-advanced" data-testid="nodes-settings-advanced">
-      <summary>{$t('cfg.nodes.advanced')}</summary>
+    <Disclosure summary={$t('cfg.nodes.advanced')} testid="nodes-settings-advanced">
       <div class="ss-advanced-body">
         <div class="ss-hwid">
           <Input
@@ -294,7 +297,7 @@
           </div>
         {/if}
       </div>
-    </details>
+    </Disclosure>
 
     {#if saveError}
       <div class="alert alert-error ss-alert" role="alert" data-testid="nodes-settings-error">
@@ -392,20 +395,6 @@
     white-space: pre-wrap;
   }
 
-  .ss-advanced {
-    min-width: 0;
-  }
-
-  .ss-advanced summary {
-    cursor: pointer;
-    min-height: 32px;
-    display: flex;
-    align-items: center;
-    font-size: var(--font-size-xs);
-    font-weight: 600;
-    color: var(--fg-secondary);
-  }
-
   .ss-advanced-body {
     display: flex;
     flex-direction: column;
@@ -438,7 +427,6 @@
   }
 
   @media (pointer: coarse), (max-width: 768px) {
-    .ss-advanced summary,
     .ss-footer :global(.btn) {
       min-height: 44px;
     }

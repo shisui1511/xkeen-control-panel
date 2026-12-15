@@ -1,6 +1,7 @@
 <script lang="ts">
   import { toastStore, type ToastItem } from '../stores';
   import Icon from '../lib/components/Icon.svelte';
+  import Button from './Button.svelte';
   import { t } from '../i18n';
   import { fly, flip, easeOut, DURATION } from '../lib/motion.svelte';
 
@@ -40,16 +41,17 @@
       </span>
       <span class="toast__message">{toast.message}</span>
       {#if toast.action}
-        <button
-          type="button"
-          class="btn btn-secondary toast__action"
+        <Button
+          variant="secondary"
+          size="sm"
+          class="toast__action"
           onclick={() => {
             toast.action?.onClick();
             dismiss(toast.id);
           }}
         >
           {toast.action.label}
-        </button>
+        </Button>
       {/if}
       <button
         type="button"
@@ -57,7 +59,7 @@
         onclick={() => dismiss(toast.id)}
         aria-label={$t('app.dismiss')}
       >
-        ×
+        <Icon name="close" size={14} />
       </button>
     </div>
   {/each}
@@ -84,7 +86,7 @@
     background: linear-gradient(180deg, var(--surface-overlay-from), var(--surface-overlay-to));
     color: var(--fg-primary);
     border: 1px solid var(--border);
-    box-shadow: 0 20px 36px -16px rgba(0, 0, 0, 0.6);
+    box-shadow: var(--shadow-lg);
     pointer-events: all;
     font-family: var(--font-family-sans);
     font-size: var(--font-size-sm);
@@ -93,25 +95,25 @@
   .toast--success {
     border-left-color: var(--success);
     box-shadow:
-      0 20px 36px -16px rgba(0, 0, 0, 0.6),
+      var(--shadow-lg),
       0 0 24px -4px color-mix(in srgb, var(--success) 25%, transparent);
   }
   .toast--error {
     border-left-color: var(--danger);
     box-shadow:
-      0 20px 36px -16px rgba(0, 0, 0, 0.6),
+      var(--shadow-lg),
       0 0 24px -4px color-mix(in srgb, var(--danger) 25%, transparent);
   }
   .toast--warning {
     border-left-color: var(--warning);
     box-shadow:
-      0 20px 36px -16px rgba(0, 0, 0, 0.6),
+      var(--shadow-lg),
       0 0 24px -4px color-mix(in srgb, var(--warning) 25%, transparent);
   }
   .toast--info {
     border-left-color: var(--accent);
     box-shadow:
-      0 20px 36px -16px rgba(0, 0, 0, 0.6),
+      var(--shadow-lg),
       0 0 24px -4px var(--accent-soft);
   }
   .toast__icon {
@@ -138,20 +140,20 @@
     line-height: 1.4;
     word-break: break-word;
   }
-  .toast__action {
+  .toast :global(.toast__action) {
     flex-shrink: 0;
-    padding: var(--spacing-1) var(--spacing-2-5);
-    font-size: var(--font-size-xs);
   }
   .toast__close {
     flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     background: transparent;
     border: 0;
     cursor: pointer;
     color: var(--fg-dim);
-    font-size: var(--font-size-xl);
     line-height: 1;
-    padding: 0 0 0 var(--spacing-1-5);
+    padding: var(--spacing-0-5) 0 var(--spacing-0-5) var(--spacing-1-5);
     transition: color var(--transition-fast);
   }
   .toast__close:hover {
@@ -172,10 +174,15 @@
       align-items: center;
       padding: var(--spacing-3) var(--spacing-2) var(--spacing-3) var(--spacing-3-5);
     }
+  }
 
+  @media (max-width: 768px), (pointer: coarse) {
     .toast__close {
-      min-width: 36px;
-      min-height: 36px;
+      min-width: 44px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       padding: 0;
     }
   }

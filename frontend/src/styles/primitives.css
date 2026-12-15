@@ -40,12 +40,14 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-:is(button, a, input, select, textarea, [tabindex]:not([tabindex='-1'])):focus-visible {
+:is(button, a, input, select, textarea, summary, [tabindex]:not([tabindex='-1'])):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-:is(button, a, input, select, textarea, [tabindex]:not([tabindex='-1'])):focus:not(:focus-visible) {
+:is(button, a, input, select, textarea, summary, [tabindex]:not([tabindex='-1'])):focus:not(
+    :focus-visible
+  ) {
   outline: none;
 }
 
@@ -126,6 +128,14 @@ h2.card-title {
   margin-bottom: var(--spacing-3);
 }
 
+.card.card-rows > .card-title,
+.card.card-flush > .card-title,
+[data-density='compact'] .card.card-rows > .card-title,
+[data-density='compact'] .card.card-flush > .card-title {
+  margin: 0;
+  border-bottom: 1px solid var(--border);
+}
+
 .card .card-title .ct-actions {
   display: inline-flex;
   gap: var(--spacing-0-5);
@@ -175,13 +185,15 @@ h2.card-title {
 }
 
 .card.card-rows .field-row,
-.card.card-rows .list-row {
+.card.card-rows .list-row,
+.card.card-rows .card-row {
   padding: var(--spacing-3-5) var(--card-pad);
   border-bottom: 1px solid var(--border);
 }
 
 .card.card-rows .field-row:last-child,
-.card.card-rows .list-row:last-child {
+.card.card-rows .list-row:last-child,
+.card.card-rows .card-row:last-child {
   border-bottom: 0;
 }
 
@@ -194,8 +206,20 @@ h2.card-title {
 
 /* Смежные блоки карточки-списка делятся той же линией, что и строки. */
 .card.card-rows
-  > :is(.field-group, .card-note, .card-empty, .card-block)
-  + :is(.field-group, .card-note, .card-empty, .card-block) {
+  > :is(.field-group, .card-note, .card-empty, .card-block, .card-section)
+  + :is(.field-group, .card-note, .card-empty, .card-block, .card-section) {
+  border-top: 1px solid var(--border);
+}
+
+/* Защита от «матрёшки»: вложенная карточка в card-rows не дублирует рамку и тень. */
+.card.card-rows > .card {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.card.card-rows > .card + .card {
   border-top: 1px solid var(--border);
 }
 
@@ -221,8 +245,18 @@ h2.card-title {
   background: var(--surface-tint);
 }
 
+.card:not(.card-rows):not(.card-flush) > .card-footer {
+  margin: var(--spacing-4) calc(-1 * var(--card-pad)) calc(-1 * var(--card-pad));
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+[data-density='compact'] .card:not(.card-rows):not(.card-flush) > .card-footer {
+  margin-top: var(--spacing-3);
+}
+
 [data-density='compact'] .card.card-rows .field-row,
-[data-density='compact'] .card.card-rows .list-row {
+[data-density='compact'] .card.card-rows .list-row,
+[data-density='compact'] .card.card-rows .card-row {
   padding-top: var(--spacing-2-5);
   padding-bottom: var(--spacing-2-5);
 }
@@ -400,7 +434,8 @@ h2.card-title {
   transition: transform var(--transition-move);
 }
 
-[aria-expanded='true'] .chevron-turn {
+[aria-expanded='true'] .chevron-turn,
+details[open] > summary .chevron-turn {
   transform: rotate(90deg);
 }
 
@@ -458,6 +493,11 @@ h2.card-title {
   color: var(--fg-dim);
 }
 
+input[type='search'].input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 /* Многострочное поле: высота по строкам (rows), а не фиксированная */
 textarea.input {
   height: auto;
@@ -508,6 +548,18 @@ textarea.input {
 .checkbox:has(input:disabled) {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .checkbox {
+    min-height: 44px;
+    min-width: 44px;
+    align-items: center;
+  }
+
+  .checkbox:has(> input[type='checkbox']:only-child) {
+    justify-content: center;
+  }
 }
 
 /* Hide spin buttons globally for input[type="number"] */
@@ -1450,7 +1502,8 @@ pre.code-output {
     .modal-close-btn,
     .card .card-title .ct-actions > button,
     .card .card-title .ct-actions > .ct-btn,
-    .editor-cm-tool-btn
+    .editor-cm-tool-btn,
+    .btn-more
   ) {
     position: relative;
   }
@@ -1474,6 +1527,7 @@ pre.code-output {
     .card .card-title .ct-actions > button,
     .card .card-title .ct-actions > .ct-btn,
     .editor-cm-tool-btn,
+    .btn-more,
     /* × уведомления — только зона: у кнопки свой position: absolute в .alert-dismissible */
     .alert-close-btn
   )::after {
@@ -1484,6 +1538,11 @@ pre.code-output {
     width: max(100%, 44px);
     height: max(100%, 44px);
     transform: translate(-50%, -50%);
+  }
+
+  .dropdown-menu button,
+  .dropdown-menu [role='menuitem'] {
+    min-height: 44px;
   }
 
   /* Значки в шапке карточки группы стоят плотно (8 px): зона растёт в высоту,

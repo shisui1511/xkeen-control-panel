@@ -6,6 +6,7 @@
   // Используется на входе, в setup и в форме смены пароля.
   interface Props {
     id: string;
+    name?: string;
     value?: string;
     placeholder?: string;
     autocomplete: 'current-password' | 'new-password';
@@ -19,6 +20,7 @@
 
   let {
     id,
+    name,
     value = $bindable(''),
     placeholder,
     autocomplete,
@@ -40,6 +42,7 @@
 <div class="password-field">
   <input
     {id}
+    {name}
     type={visible ? 'text' : 'password'}
     class={inputClass}
     bind:value
@@ -76,7 +79,7 @@
   .password-toggle {
     position: absolute;
     top: 50%;
-    right: 6px;
+    right: var(--spacing-1-5);
     transform: translateY(-50%);
     display: inline-flex;
     align-items: center;
@@ -94,5 +97,19 @@
 
   .password-toggle:hover {
     color: var(--fg-primary);
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .password-field :global(input) {
+      padding-right: var(--spacing-12);
+    }
+
+    .password-toggle {
+      right: 0;
+      width: 44px;
+      height: 44px;
+      min-width: 44px;
+      min-height: 44px;
+    }
   }
 </style>

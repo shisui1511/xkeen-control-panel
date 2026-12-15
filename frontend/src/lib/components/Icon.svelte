@@ -43,6 +43,7 @@
   import ArrowRight from './icons/ArrowRight.svelte';
   import Folder from './icons/Folder.svelte';
   import Gauge from './icons/Gauge.svelte';
+  import Search from './icons/Search.svelte';
 
   let {
     name,
@@ -143,4 +144,6 @@
   <Folder {size} {color} class={className} />
 {:else if name === 'gauge'}
   <Gauge {size} {color} class={className} />
+{:else if name === 'search'}
+  <Search {size} {color} class={className} />
 {/if}

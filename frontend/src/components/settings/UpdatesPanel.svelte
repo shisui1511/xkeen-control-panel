@@ -15,7 +15,6 @@
   } from '../../lib/releaseNotes';
   import Icon from '../../lib/components/Icon.svelte';
   import SegmentedControl, { type SegmentItem } from '../SegmentedControl.svelte';
-  import Modal from '../Modal.svelte';
   import Section from '../Section.svelte';
   import Select from '../Select.svelte';
   import { updateState, refreshUpdateState, type UpdateCheckState } from '../../lib/updateNotify';
@@ -69,7 +68,6 @@
   const failure = $derived(status ? failureView(status) : null);
   let installing = $state(false);
   let backups = $state<Backup[]>([]);
-  let showConfirmInstall = $state(false);
 
   let sseSource: EventSource | null = null;
   let reconnecting = $state(false);
@@ -403,8 +401,26 @@
     };
   }
 
+  async function confirmInstallUpdate() {
+    const versionLabel = info?.latest_version ?? '';
+    const sizeLabel = info?.download_size ? formatBytes(info.download_size) : '—';
+    const ok = await showConfirm({
+      title: $t('settings.update_confirm_title'),
+      objectName: versionLabel,
+      objectMono: true,
+      message: $t('settings.update_confirm_text', {
+        version: versionLabel,
+        size: sizeLabel
+      }),
+      confirmLabel: $t('settings.update_install_btn'),
+      cancelLabel: $t('settings.update_confirm_cancel'),
+      variant: 'primary'
+    });
+    if (!ok) return;
+    await installUpdate();
+  }
+
   async function installUpdate() {
-    showConfirmInstall = false;
     installing = true;
     try {
       await apiFetchJSON(`/api/update/install?channel=${channel}`, { method: 'POST' });
@@ -576,7 +592,7 @@
                 {$t(availableView.key, availableView.params)}
               </div>
             {/if}
-            <button class="btn btn-primary" onclick={() => (showConfirmInstall = true)}>
+            <button class="btn btn-primary" onclick={confirmInstallUpdate}>
               {$t('settings.install_update')}
             </button>
           </div>
@@ -828,27 +844,6 @@
     </div>
   </Section>
 </div>
-
-<Modal
-  open={showConfirmInstall}
-  title={$t('settings.update_confirm_title')}
-  onclose={() => (showConfirmInstall = false)}
->
-  <p class="confirm-text">
-    {$t('settings.update_confirm_text', {
-      version: info?.latest_version ?? '',
-      size: info?.download_size ? formatBytes(info.download_size) : '—'
-    })}
-  </p>
-  <div class="modal-actions">
-    <button class="btn btn-secondary" onclick={() => (showConfirmInstall = false)}>
-      {$t('app.cancel')}
-    </button>
-    <button class="btn btn-primary" onclick={installUpdate}>
-      {$t('settings.update_install_btn')}
-    </button>
-  </div>
-</Modal>
 
 <style>
   .mono {
@@ -1352,20 +1347,6 @@
   .auto-error {
     color: var(--danger);
     word-break: break-word;
-  }
-
-  .confirm-text {
-    margin: 0;
-    font-size: var(--font-size-base);
-    color: var(--fg-secondary);
-    line-height: 1.5;
-  }
-
-  .modal-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--spacing-3);
-    margin-top: var(--spacing-4);
   }
 
   @media (max-width: 480px) {

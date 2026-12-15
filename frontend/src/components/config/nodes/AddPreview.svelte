@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t, tp } from '../../../i18n';
+  import Disclosure from '../../Disclosure.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import type {
     PreviewView,
@@ -125,14 +126,13 @@
   <div class="pv-err-text">
     <strong>{text.title}</strong>
     <span class="pv-hint">{text.hint}</span>
-    <details class="pv-details">
-      <summary>{$t('cfg.nodes.details')}</summary>
+    <Disclosure summary={$t('cfg.nodes.details')} variant="subtle">
       <ul class="pv-detail-list">
         {#each errorDetailLines(e, $t, file) as line (line)}
           <li>{line}</li>
         {/each}
       </ul>
-    </details>
+    </Disclosure>
   </div>
 {/snippet}
 
@@ -493,22 +493,13 @@
     word-break: break-word;
   }
 
-  .pv-details {
-    font-size: var(--font-size-xs);
-    color: var(--fg-secondary);
-  }
-
-  .pv-details summary {
-    cursor: pointer;
-    font-weight: 600;
-    min-height: 24px;
-  }
-
   .pv-detail-list {
     margin: var(--spacing-1) 0 0;
     padding-left: var(--spacing-4);
     font-family: var(--font-family-mono);
+    font-size: var(--font-size-xs);
     font-weight: 400;
+    color: var(--fg-secondary);
     overflow-wrap: anywhere;
     word-break: break-word;
   }
@@ -516,12 +507,6 @@
   @media (pointer: coarse), (max-width: 768px) {
     .pv-toggle {
       min-height: 44px;
-    }
-
-    .pv-details summary {
-      min-height: 44px;
-      display: flex;
-      align-items: center;
     }
   }
 </style>

@@ -464,11 +464,17 @@ for (const lit of [
   'aria-live="polite"',
   'data-testid="nodes-preview"',
   "aria-expanded",
-  "<details",
+  "<Disclosure",
 ]) {
   expect(prev.includes(lit), `AddPreview.svelte: нет ${lit}`);
 }
 expect(!/\{@html/.test(prev), "AddPreview.svelte: {@html} в предпросмотре");
+
+const disclosure = read(`${SRC}/components/Disclosure.svelte`);
+for (const lit of ["<details", "<summary", "chevron-turn"]) {
+  expect(disclosure.includes(lit), `Disclosure.svelte: нет ${lit}`);
+}
+expect(!/\{@html/.test(disclosure), "Disclosure.svelte: {@html} запрещён");
 
 const errTs = read(ERRORS_TS);
 for (const name of ["sourceErrorText", "verdictReason"]) {
@@ -806,7 +812,7 @@ expect(
   "SourceSettingsModal.svelte: sockopt и флажки ядер запрещены (U-03, D-09)",
 );
 expect(
-  /<details[\s\S]*?cfg\.nodes\.advanced[\s\S]*?<\/details>/.test(
+  /<Disclosure[\s\S]*?cfg\.nodes\.advanced[\s\S]*?<\/Disclosure>/.test(
     settingsModal,
   ) && /cfg\.nodes\.hwid_label/.test(settingsModal),
   "SourceSettingsModal.svelte: HWID не в блоке «Дополнительно»",

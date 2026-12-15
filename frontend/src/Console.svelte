@@ -1,11 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import Modal from './components/Modal.svelte';
   import Terminal from './components/Terminal.svelte';
   import { t } from './i18n';
   import PageHeader from './PageHeader.svelte';
   import Tabs, { type TabItem } from './components/Tabs.svelte';
-  import { showToast } from './stores';
+  import { showConfirm, showToast } from './stores';
   import { apiFetch } from './lib/api';
 
   interface Props {
@@ -44,9 +43,6 @@
   let output = $state('');
   let history = $state<{ command: string; output: string; success: boolean }[]>([]);
 
-  // Confirmation modal state
-  let confirmPending = $state<CommandDef | null>(null);
-
   const DIAG_CMD_MAP: Record<string, string> = {
     '__diag:ping': 'ping -c 4 cloudflare.com',
     '__diag:curl': 'curl -s --max-time 5 ifconfig.me',
@@ -62,14 +58,18 @@
     return `xkeen ${cmd}`;
   }
 
+  const DANGER_CMDS = new Set(['-stop', '-xray', '-mihomo']);
+  const SUCCESS_CMDS = new Set(['-start', '-status', '-auto']);
+  const ACCENT_CMDS = new Set(['-diag', '-tp']);
+
   function getCmdClass(cmd: CommandDef): string {
     const c = cmd.command;
-    if (cmd.dangerous || c === '-stop' || c === '-xray' || c === '-mihomo' || c.endsWith('br')) {
+    if (cmd.dangerous || DANGER_CMDS.has(c) || c.endsWith('br')) {
       return 'cmd-tile--danger';
     }
-    if (c === '-start' || c === '-status' || c === '-auto') return 'cmd-tile--success';
+    if (SUCCESS_CMDS.has(c)) return 'cmd-tile--success';
     if (c === '-restart' || c.startsWith('-u')) return 'cmd-tile--warning';
-    if (c === '-diag' || c === '-tp' || c.startsWith('__diag:') || c.endsWith('b')) {
+    if (ACCENT_CMDS.has(c) || c.startsWith('__diag:') || c.endsWith('b')) {
       return 'cmd-tile--accent';
     }
     return '';
@@ -94,7 +94,6 @@
     executing = command;
     output = '';
     error = '';
-    confirmPending = null;
     try {
       const res = await apiFetch('/api/console/execute', {
         method: 'POST',
@@ -120,22 +119,21 @@
     }
   }
 
-  function handleCommandClick(cmd: CommandDef) {
+  async function handleCommandClick(cmd: CommandDef) {
     if (cmd.dangerous) {
-      confirmPending = cmd;
-    } else {
-      executeCommand(cmd.command);
+      const cmdLine = formatCommandLine(cmd.command);
+      const ok = await showConfirm({
+        title: $t('console.confirm_title'),
+        objectName: cmdLine,
+        objectMono: true,
+        message: $t('console.confirm_desc', { name: cmdLine }),
+        confirmLabel: $t('console.confirm_run_action'),
+        cancelLabel: $t('console.confirm_cancel'),
+        variant: 'danger'
+      });
+      if (!ok) return;
     }
-  }
-
-  function cancelConfirm() {
-    confirmPending = null;
-  }
-
-  function confirmExecute() {
-    if (confirmPending) {
-      executeCommand(confirmPending.command);
-    }
+    await executeCommand(cmd.command);
   }
 
   function clearOutput() {
@@ -318,22 +316,6 @@
     </div>
   {/if}
 </div>
-
-<Modal open={!!confirmPending} title={$t('console.confirm_title')} onclose={cancelConfirm}>
-  {#if confirmPending}
-    <p style="margin: 0; line-height: 1.5; color: var(--fg-secondary);">
-      {$t('console.confirm_desc', { name: formatCommandLine(confirmPending.command) })}
-    </p>
-    <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 16px;">
-      <button class="btn btn-secondary" onclick={cancelConfirm} title={$t('app.cancel')}>
-        {$t('app.cancel')}
-      </button>
-      <button class="btn btn-danger" onclick={confirmExecute}>
-        {$t('console.confirm_run')}
-      </button>
-    </div>
-  {/if}
-</Modal>
 
 <style>
   .console-grid {
