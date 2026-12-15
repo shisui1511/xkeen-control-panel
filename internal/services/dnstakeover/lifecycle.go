@@ -568,7 +568,9 @@ var transferSteps = []string{stepValidate, stepSnapshot, stepWrite, stepRestart,
 // собираются заново, адрес резолвера прошивки — свежим чтением по D-01) → проба
 // D-29 → окно kernel_switch 60 с. Сбой прохода или пробы — DNS прошивке, ядро
 // остаётся новым (как откат окна kernel_switch). Перехват не желаем — ничего.
-func (s *Service) TransferToKernel(ctx context.Context, from, to string) {
+// Операция привязана к s.ctx, чтобы Stop() немедленно прерывал перенос и не
+// превышал дедлайн остановки панели (InFlight-снимок откатится при старте).
+func (s *Service) TransferToKernel(_ context.Context, from, to string) {
 	if (to != configlayer.KernelXray && to != configlayer.KernelMihomo) || s.ctx.Err() != nil {
 		return
 	}
@@ -578,7 +580,6 @@ func (s *Service) TransferToKernel(ctx context.Context, from, to string) {
 	if !desired {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
 	s.spawn(func() {
 		if err := s.awaitLifecycle(); err != nil {
 			return
@@ -594,7 +595,7 @@ func (s *Service) TransferToKernel(ctx context.Context, from, to string) {
 		}
 		if prev == to {
 			// Ядро «сменено» на то же: файлы прежние; ждущий перехват возвращается.
-			if err := s.restoreDesired(ctx); err != nil {
+			if err := s.restoreDesired(s.ctx); err != nil {
 				log.Printf("dnstakeover: возврат перехвата после смены ядра на то же: %v", err)
 			}
 			return
@@ -605,7 +606,7 @@ func (s *Service) TransferToKernel(ctx context.Context, from, to string) {
 			}
 		}
 		defer s.endOp()
-		s.runTransfer(ctx, prev, on, to)
+		s.runTransfer(s.ctx, prev, on, to)
 	})
 }
 
@@ -724,6 +725,9 @@ func (s *Service) runTransfer(ctx context.Context, prev string, on bool, to stri
 		if !lockBusy(err) || attempt >= lifecycleAttempts {
 			break
 		}
+	}
+	if s.ctx.Err() != nil {
+		return
 	}
 	if fail := takeoverFailure(view, err, nil); fail != nil {
 		if len(undoErrs) > 0 {
