@@ -133,17 +133,6 @@ function parseColorWithAlpha(value) {
   return parseHexColor(trimmed);
 }
 
-function hexToRgb(hex) {
-  const parsed = parseColorWithAlpha(hex);
-  if (!parsed) return null;
-  if (parsed.alpha < 1) {
-    console.warn(
-      `⚠️ Предупреждение: Получен цвет с прозрачностью (alpha = ${parsed.alpha.toFixed(2)}): ${hex}. Альфа-канал будет проигнорирован при расчете контраста.`
-    );
-  }
-  return parsed.rgb;
-}
-
 function compositeOver(fgRgb, alpha, bgRgb) {
   return fgRgb.map((c, i) => Math.round(alpha * c + (1 - alpha) * bgRgb[i]));
 }
@@ -500,7 +489,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  hexToRgb,
   parseColorWithAlpha,
   compositeOver,
   srgbChannel,
