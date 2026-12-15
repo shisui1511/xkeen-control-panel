@@ -250,8 +250,8 @@ function checkWiring() {
     checker: lineOf("coresSvc.Checker()", created),
     layerStart: lineOf("configLayer.Start()"),
     svcStart: lineOf("coresSvc.Start()"),
-    layerStop: lineOf('stops.addSave("config-layer", configLayer.Stop)'),
-    svcStop: lineOf('stops.addRun("cores", coresSvc.Stop)'),
+    layerStop: lineOf('defer stops.run("config-layer", configLayer.Stop)'),
+    svcStop: lineOf('defer stops.run("cores", coresSvc.Stop)'),
     setSvc: lineOf("api.SetCoresService(coresSvc)"),
   };
   for (const [k, v] of Object.entries(need)) {

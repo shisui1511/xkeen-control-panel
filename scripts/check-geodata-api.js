@@ -169,8 +169,8 @@ const need = {
   layerStart: lineOf("configLayer.Start()"),
   svcStart: lineOf("geoSvc.Start()"),
   setSvc: lineOf("api.SetGeodataService("),
-  routingStop: lineOf('stops.addRun("routing", routingSvc.Stop)'),
-  svcStop: lineOf('stops.addRun("geodata", geoSvc.Stop)'),
+  routingStop: lineOf('defer stops.run("routing", routingSvc.Stop)'),
+  svcStop: lineOf('defer stops.run("geodata", geoSvc.Stop)'),
 };
 for (const [k, v] of Object.entries(need)) {
   if (v === 0) errors.push(`${MAIN}: не найдено «${k}»`);

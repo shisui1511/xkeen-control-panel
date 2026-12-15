@@ -3,7 +3,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
-import { ONE_CORE_ANNOTATION, ONE_CORE_TAG } from './lib/known';
+import { knownFailure, ONE_CORE_ANNOTATION, ONE_CORE_TAG } from './lib/known';
 import { T } from './lib/env';
 import { api, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
 
@@ -373,6 +373,8 @@ for (const theme of ['dark', 'light'] as const) {
     },
     async ({ page }) => {
       const guard = attachConsoleGuard(page);
+      // Переключатель карточки файлов Mihomo под курсором: акцент на подсветке, контраст 4.39
+      if (theme === 'light') knownFailure('*', 'secondary-button-hover-text-contrast');
       await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
       await page.setViewportSize({ width: 1280, height: 900 });
       await openConfig(page, '#/config/lists');

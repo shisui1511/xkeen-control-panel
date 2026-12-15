@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -23,6 +22,12 @@ import (
 const (
 	cleanupJournal = "kernel-clean.json"
 	backupReason   = "legacy_cleanup"
+)
+
+var (
+	errValidation = errors.New("ядро не подтвердило конфигурацию после очистки")
+	errRollback   = errors.New("не удалось восстановить весь набор файлов из копии")
+	errRestart    = errors.New("не удалось применить очищенную конфигурацию")
 )
 
 // Cleanup использует существующий цикл сверки слоя и общий замок применения.
@@ -130,11 +135,11 @@ type kernelEdits struct {
 func (c *Cleanup) run(ctx context.Context, startup bool, restart configlayer.LegacyRestart) error {
 	_, err := withData(c.DataDir, func(data archiveDir) (Result, error) {
 		if err := c.recover(data); err != nil {
-			return Result{}, fmt.Errorf("%w: recover interrupted cleanup", configlayer.ErrLegacyCleanRollback)
+			return Result{}, errRollback
 		}
 		stored, err := readKernelMarker(data)
 		if err != nil || stored != nil && stored.State != complete {
-			return Result{}, fmt.Errorf("%w: archive marker invalid", configlayer.ErrLegacyCleanMarker)
+			return Result{}, errMarker
 		}
 		if startup && stored != nil && stored.KernelCleanupDone {
 			return Result{}, nil
@@ -173,7 +178,7 @@ func (c *Cleanup) run(ctx context.Context, startup bool, restart configlayer.Leg
 		}
 		validation := c.validate(ctx, edits, startup)
 		if startup && validation == nil && len(edits) != 0 && edits[0].hasDependentRules() {
-			validation = fmt.Errorf("%w: dependent rules remain", configlayer.ErrLegacyCleanValidation)
+			validation = errValidation
 		}
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
@@ -182,7 +187,7 @@ func (c *Cleanup) run(ctx context.Context, startup bool, restart configlayer.Leg
 			return Result{}, validation
 		}
 		if !startup && len(edits) == 0 {
-			return Result{}, configlayer.ErrLegacyCleanEmpty
+			return Result{}, nil
 		}
 		return inLegacy(data, true, func(legacy archiveDir) (Result, error) {
 			if stored == nil {
@@ -200,24 +205,12 @@ func (c *Cleanup) run(ctx context.Context, startup bool, restart configlayer.Leg
 			return Result{}, c.apply(ctx, data, legacy, stored, edits, restart)
 		})
 	})
-	return classifyCleanError(err)
-}
-
-func classifyCleanError(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return fmt.Errorf("%w: %w", configlayer.ErrLegacyCleanCanceled, err)
-	case errors.Is(err, configlayer.ErrLegacyCleanValidation),
-		errors.Is(err, configlayer.ErrLegacyCleanRollback),
-		errors.Is(err, configlayer.ErrLegacyCleanRestart),
-		errors.Is(err, configlayer.ErrLegacyCleanEmpty),
-		errors.Is(err, configlayer.ErrLegacyCleanCanceled),
-		errors.Is(err, configlayer.ErrLegacyCleanMarker):
+	case errors.Is(err, errValidation), errors.Is(err, errRollback), errors.Is(err, errRestart),
+		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return err
-	case errors.Is(err, errMarker):
-		return fmt.Errorf("%w: %s", configlayer.ErrLegacyCleanMarker, archiveWarning(err))
 	default:
 		return errors.New(archiveWarning(err))
 	}
@@ -269,7 +262,7 @@ func (c *Cleanup) openTree(kernel string) (*kernelTree, error) {
 	case configlayer.KernelMihomo:
 		return openKernelTree(kernel, c.Roots.Mihomo)
 	default:
-		return nil, fmt.Errorf("%w: unsupported kernel", configlayer.ErrLegacyCleanMarker)
+		return nil, errMarker
 	}
 }
 
@@ -336,7 +329,7 @@ func (c *Cleanup) validate(ctx context.Context, edits []kernelEdits, startup boo
 		}
 		if !result.OK {
 			// Вывод ядра может содержать адреса и параметры конфигурации.
-			return fmt.Errorf("%w: core validation failed", configlayer.ErrLegacyCleanValidation)
+			return errValidation
 		}
 	}
 	return nil
@@ -438,15 +431,15 @@ func (c *Cleanup) apply(ctx context.Context, data, legacy archiveDir, stored *ma
 		if written != 0 {
 			partial := cleanupRecord{Backup: record.Backup, Files: record.Files[:written]}
 			if err := c.restore(data, partial, trees); err != nil {
-				return fmt.Errorf("%w: restore files failed", configlayer.ErrLegacyCleanRollback)
+				return errRollback
 			}
 		}
 		if err := removePrivate(legacy, cleanupJournal); err != nil {
-			return fmt.Errorf("%w: remove cleanup journal failed", configlayer.ErrLegacyCleanRollback)
+			return errRollback
 		}
 		for _, recoverCore := range recoverRuntime {
 			if err := recoverCore(); err != nil {
-				cause = fmt.Errorf("%w: recover core restart failed", configlayer.ErrLegacyCleanRestart)
+				cause = errRestart
 			}
 		}
 		return cause
@@ -472,7 +465,7 @@ func (c *Cleanup) apply(ctx context.Context, data, legacy archiveDir, stored *ma
 				recoverRuntime = append(recoverRuntime, recoverCore)
 			}
 			if err != nil {
-				return rollback(fmt.Errorf("%w: core restart failed", configlayer.ErrLegacyCleanRestart))
+				return rollback(errRestart)
 			}
 		}
 	}
@@ -670,7 +663,7 @@ func (c *Cleanup) recover(data archiveDir) error {
 		defer f.Close()
 		var record cleanupRecord
 		if err := json.NewDecoder(f).Decode(&record); err != nil {
-			return Result{}, fmt.Errorf("%w: invalid cleanup journal", configlayer.ErrLegacyCleanMarker)
+			return Result{}, errMarker
 		}
 		if err := c.restore(data, record, nil); err != nil {
 			return Result{}, err
@@ -686,7 +679,7 @@ func (c *Cleanup) recover(data archiveDir) error {
 func (c *Cleanup) restore(data archiveDir, record cleanupRecord, pinned map[string]*kernelTree) error {
 	if !filepath.IsLocal(record.Backup) || filepath.Base(record.Backup) != record.Backup ||
 		!strings.HasPrefix(record.Backup, "apply-") || len(record.Files) == 0 {
-		return fmt.Errorf("%w: invalid cleanup record", configlayer.ErrLegacyCleanMarker)
+		return errMarker
 	}
 	var failed error
 	for i := len(record.Files) - 1; i >= 0; i-- {
@@ -700,7 +693,7 @@ func (c *Cleanup) restore(data archiveDir, record cleanupRecord, pinned map[stri
 func (c *Cleanup) restoreOne(data archiveDir, backup string, r rollbackFile, tree *kernelTree) error {
 	if !filepath.IsLocal(r.Name) || filepath.Base(r.Name) != r.Name ||
 		!filepath.IsLocal(r.Target) || filepath.Base(r.Target) != r.Target {
-		return fmt.Errorf("%w: invalid rollback path", configlayer.ErrLegacyCleanMarker)
+		return errMarker
 	}
 	if tree == nil {
 		var err error
@@ -771,7 +764,7 @@ func (c *Cleanup) restoreOne(data archiveDir, backup string, r rollbackFile, tre
 	var original []byte
 	err = readBackup(data, []string{"backup", "config-layer", backup, r.Kernel}, r.Target, &original)
 	if err != nil || legacyDigest(original) != r.BeforeHash {
-		return fmt.Errorf("%w: backup digest mismatch", configlayer.ErrLegacyCleanMarker)
+		return errMarker
 	}
 	_, err = replaceKernelFile(tree.Root, r.Target, original, r.Mode.Perm(), r.UID, r.GID, check, absent)
 	return err

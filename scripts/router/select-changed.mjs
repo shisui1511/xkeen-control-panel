@@ -296,13 +296,12 @@ const SHELL_APPLY_CANARY = 'tests/router/config-presets.spec.ts';
 // сборку без обработки: отрисовывается на каждой странице одинаково, как тема (D-32).
 const FRONT_STYLE = [/^src\/styles\//, /^src\/assets\//, /\.css$/, /^src\/lib\/theme\.ts$/, /^public\//];
 // Каркас (D-09): точка входа, корневой компонент, маршрутизация и заголовок страниц — pages со
-// всеми маршрутами и канарейка «правка → Применить». Исторический Dashboard.svelte ещё и страница dashboard.
+// всеми маршрутами и канарейка «правка → Применить». Dashboard.svelte ещё и страница dashboard.
 // index.html — HTML-шаблон точки входа (подключает /theme-init.js и /src/main.ts), как main.ts (D-32).
 const FRONT_FRAME = [
   /^index\.html$/,
   /^src\/App\.svelte$/,
   /^src\/main\.ts$/,
-  /^src\/components\/shell\/AppShell\.svelte$/,
   /^src\/Dashboard\.svelte$/,
   /^src\/lib\/tabFromHash\.ts$/,
   /^src\/PageHeader\.svelte$/

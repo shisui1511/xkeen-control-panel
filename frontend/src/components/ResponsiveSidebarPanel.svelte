@@ -129,7 +129,7 @@
   }
 
   // Поверхности диалогов, которым принадлежит Escape над шторкой
-  const MODAL_SURFACES = '.modal-backdrop';
+  const MODAL_SURFACES = '.modal-backdrop, .confirm-modal-backdrop';
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.key !== 'Escape' || !isOverlay || !show) return;
@@ -508,7 +508,7 @@
     position: fixed;
     top: 0;
     bottom: 0;
-    z-index: calc(var(--z-sidebar) + 50);
+    z-index: 250;
     width: min(85vw, 320px);
     max-width: none;
     height: auto;
@@ -581,7 +581,7 @@
     -webkit-appearance: none;
     position: fixed;
     inset: 0;
-    z-index: calc(var(--z-sidebar) + 49);
+    z-index: 249;
     border: 0;
     padding: 0;
     margin: 0;

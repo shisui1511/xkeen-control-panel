@@ -41,8 +41,7 @@
     {#each $runningKernels as kernel (kernel)}
       <Button
         variant="secondary"
-        size="sm"
-        class="kernel-conflict__action"
+        class="btn-sm"
         title={$t('kernel.conflict_stop_title', { kernel: kernelLabel(kernel) })}
         ariaLabel={$t('kernel.conflict_stop_title', { kernel: kernelLabel(kernel) })}
         data-testid={'kernel-conflict-stop-' + kernel}
@@ -114,8 +113,9 @@
       width: 100%;
     }
 
-    .kernel-conflict__actions :global(.kernel-conflict__action) {
+    .kernel-conflict__actions :global(.btn) {
       width: 100%;
+      min-height: 40px;
     }
   }
 </style>

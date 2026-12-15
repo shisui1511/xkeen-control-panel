@@ -2,9 +2,7 @@
   import type { Snippet } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import { t } from '../i18n';
-  import Icon from '../lib/components/Icon.svelte';
   import { swipeToDismiss } from '../lib/gestures';
-  import { observeVisualViewport } from '../lib/visualViewport';
 
   let {
     open: isOpen = false,
@@ -16,7 +14,6 @@
     closeDisabled = false,
     closeTitle = '',
     onclose,
-    footer,
     children
   }: {
     open: boolean;
@@ -32,7 +29,6 @@
     /** Подсказка неактивного крестика: почему окно сейчас не закрывается. */
     closeTitle?: string;
     onclose: () => void;
-    footer?: Snippet;
     children?: Snippet;
   } = $props();
 
@@ -51,39 +47,14 @@
       );
   }
 
-  function requestClose() {
-    if (!closeDisabled) onclose();
-  }
-
   // Телефон: лист тянут вниз за шапку (с ручкой), чтобы закрыть
-  let containerEl: HTMLDivElement | null = null;
-  const trackContainer: Attachment<HTMLDivElement> = (el) => {
-    containerEl = el;
-    return () => {
-      if (containerEl === el) containerEl = null;
-    };
-  };
+  let containerEl: HTMLDivElement | null = $state(null);
   const sheetSwipe = swipeToDismiss({
     direction: 'down',
-    onDismiss: requestClose,
+    onDismiss: () => onclose(),
     target: () => containerEl,
-    enabled: () => !closeDisabled && window.matchMedia('(max-width: 768px)').matches
+    enabled: () => window.matchMedia('(max-width: 768px)').matches
   });
-
-  // Адаптация высоты мобильного листа под экранную клавиатуру через visualViewport
-  const syncVisualViewport: Attachment<HTMLDivElement> = (backdrop) =>
-    observeVisualViewport((metrics) => {
-      if (metrics && window.matchMedia('(max-width: 768px)').matches) {
-        backdrop.style.setProperty('--modal-vv-h', `${Math.floor(metrics.height)}px`);
-        backdrop.style.setProperty(
-          '--modal-vv-top',
-          `${Math.max(0, Math.floor(metrics.offsetTop))}px`
-        );
-        return;
-      }
-      backdrop.style.removeProperty('--modal-vv-h');
-      backdrop.style.removeProperty('--modal-vv-top');
-    });
 
   // Диалог рендерится только внутри {#if isOpen}, поэтому вложения на его контейнере
   // начинают работу при открытии и снимаются при закрытии.
@@ -150,8 +121,7 @@
   };
 
   function getFocusableElements(dialog: HTMLElement): HTMLElement[] {
-    const selectors =
-      'button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
+    const selectors = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
     // getClientRects() пуст для display:none (на самом элементе или предке) — callers
     // like the dat-drawer variant hide Modal's own header (and its close button) via
     // CSS in favor of a custom in-content header. .focus() on such an element is a
@@ -164,7 +134,7 @@
 
   function handleKeydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
-      requestClose();
+      onclose();
       return;
     }
     if (event.key === 'Tab' && !event.defaultPrevented) {
@@ -189,20 +159,15 @@
 </script>
 
 {#if isOpen}
-  <div
-    class="modal-backdrop"
-    role="presentation"
-    {@attach syncVisualViewport}
-    onclick={requestClose}
-  >
+  <div class="modal-backdrop" role="presentation" onclick={onclose}>
     <div
       class="modal-container {className}"
+      bind:this={containerEl}
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel || undefined}
       aria-labelledby={ariaLabel ? undefined : titleId}
       data-testid={dataTestid || undefined}
-      {@attach trackContainer}
       {@attach manageFocus}
       {@attach trapWindowTab}
       {@attach refocusOnMutation}
@@ -214,24 +179,31 @@
       <header class="modal-header" {@attach sheetSwipe}>
         <h2 id={titleId} class="modal-title">{title}</h2>
         <button
-          type="button"
           class="modal-close-btn"
-          onclick={requestClose}
+          onclick={onclose}
           disabled={closeDisabled}
           aria-label={$t('app.close')}
           title={closeDisabled && closeTitle ? closeTitle : $t('app.close')}
         >
-          <Icon name="close" size={16} />
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
         </button>
       </header>
       <div class="modal-content">
         {@render children?.()}
       </div>
-      {#if footer}
-        <footer class="modal-footer">
-          {@render footer()}
-        </footer>
-      {/if}
     </div>
   </div>
 {/if}
@@ -240,7 +212,7 @@
   .modal-backdrop {
     position: fixed;
     inset: 0;
-    background: var(--scrim);
+    background: rgba(0, 0, 0, 0.65);
     -webkit-backdrop-filter: blur(2px);
     backdrop-filter: blur(2px);
     display: flex;
@@ -254,7 +226,9 @@
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-lg);
+    box-shadow:
+      0 30px 60px -16px rgba(0, 0, 0, 0.7),
+      0 0 0 1px rgba(255, 255, 255, 0.02) inset;
     width: 100%;
     max-width: 520px;
     max-height: 90vh;
@@ -265,13 +239,12 @@
     animation: modal-in var(--duration-move) var(--ease-out);
   }
   .modal-header {
-    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: var(--spacing-3-5) var(--spacing-5);
     border-bottom: 1px solid var(--border);
-    background: linear-gradient(180deg, var(--surface-tint-faint), transparent);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.02), transparent);
   }
   .modal-title {
     font-size: var(--font-size-base);
@@ -306,27 +279,10 @@
     color: var(--fg-primary);
   }
   .modal-content {
-    flex: 1 1 auto;
-    min-height: 0;
     padding: var(--spacing-5);
     overflow-y: auto;
-    overscroll-behavior: contain;
     color: var(--fg-primary);
     font-size: var(--font-size-base);
-  }
-  .modal-footer {
-    flex-shrink: 0;
-    position: sticky;
-    bottom: 0;
-    z-index: 1;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: var(--spacing-2);
-    padding: var(--spacing-3) var(--spacing-5);
-    background: var(--bg-card);
-    border-top: 1px solid var(--border);
   }
 
   /* Телефон: окно — нижний лист во всю ширину. Кнопки действий оказываются
@@ -334,9 +290,6 @@
      учитывает системную полосу жестов */
   @media (max-width: 768px) {
     .modal-backdrop {
-      top: var(--modal-vv-top, 0px);
-      height: var(--modal-vv-h, 100dvh);
-      bottom: auto;
       align-items: flex-end;
       padding: 0;
       padding-top: env(safe-area-inset-top);
@@ -344,21 +297,15 @@
     .modal-container {
       width: 100%;
       max-width: none !important;
-      max-height: min(
-        92dvh,
-        calc(var(--modal-vv-h, 100dvh) - env(safe-area-inset-top) - var(--spacing-2))
-      );
-      border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+      max-height: 92dvh;
+      border-radius: 16px 16px 0 0;
       border-bottom: 0;
       padding-bottom: env(safe-area-inset-bottom);
       animation-name: sheet-in;
     }
-    .modal-container:has(.modal-footer) {
-      padding-bottom: 0;
-    }
     .modal-header {
       position: relative;
-      padding: var(--spacing-5) var(--spacing-2) var(--spacing-2-5) var(--spacing-4);
+      padding: 18px var(--spacing-2) var(--spacing-2-5) var(--spacing-4);
       touch-action: none;
     }
     /* Ручка листа: подсказывает, что лист можно смахнуть вниз */
@@ -369,25 +316,16 @@
       left: 50%;
       width: 36px;
       height: 4px;
-      border-radius: var(--radius-full);
+      border-radius: 2px;
       background: var(--border-strong);
       transform: translateX(-50%);
     }
-    .modal-content {
-      padding: var(--spacing-3-5) var(--spacing-4) var(--spacing-4);
-    }
-    .modal-footer {
-      padding: var(--spacing-3) var(--spacing-4)
-        calc(var(--spacing-3) + env(safe-area-inset-bottom));
-    }
-  }
-
-  @media (max-width: 768px), (pointer: coarse) {
     .modal-close-btn {
-      width: 44px;
-      height: 44px;
-      min-width: 44px;
-      min-height: 44px;
+      width: 40px;
+      height: 40px;
+    }
+    .modal-content {
+      padding: var(--spacing-3-5) var(--spacing-4) 18px;
     }
   }
 

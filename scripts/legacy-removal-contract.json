@@ -131,8 +131,7 @@
       "files": [
         "frontend/src/lib/tabFromHash.ts",
         "frontend/src/lib/editorRoute.ts",
-        "frontend/src/components/shell/AppShell.svelte",
-        "frontend/src/DashboardPage.svelte",
+        "frontend/src/Dashboard.svelte",
         "frontend/src/components/Sidebar.svelte",
         "frontend/src/components/BottomDock.svelte"
       ],
@@ -165,11 +164,11 @@
           "pattern": "#/config/rules"
         },
         {
-          "file": "frontend/src/DashboardPage.svelte",
+          "file": "frontend/src/Dashboard.svelte",
           "pattern": "SetupChecklistCard"
         },
         {
-          "file": "frontend/src/components/shell/AppShell.svelte",
+          "file": "frontend/src/Dashboard.svelte",
           "pattern": "ProxiesRuntime"
         }
       ],

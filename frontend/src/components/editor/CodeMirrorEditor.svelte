@@ -541,7 +541,7 @@
     overflow: hidden !important;
     -webkit-backdrop-filter: blur(12px) !important;
     backdrop-filter: blur(12px) !important;
-    z-index: var(--z-dropdown) !important;
+    z-index: 100 !important;
   }
 
   /* Tooltip arrow integration */
@@ -886,6 +886,7 @@
     :global(.cm-tooltip) {
       max-width: 90vw !important;
       word-break: break-word !important;
+      z-index: 60;
     }
   }
 

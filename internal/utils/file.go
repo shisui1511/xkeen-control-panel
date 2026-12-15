@@ -59,7 +59,7 @@ func resolveSymlinkTarget(path string) string {
 //
 // If path is an existing symlink, the write goes to its target so the link itself survives.
 func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
-	return atomicWrite(path, data, perm, true, nil)
+	return atomicWrite(path, data, perm, true)
 }
 
 // AtomicWriteFileNoSync — AtomicWriteFile без fsync: вызов не ждёт записи на
@@ -73,18 +73,10 @@ func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 // секунд. Для частых правок, потеря последней из которых при обрыве питания
 // допустима, fsync не нужен.
 func AtomicWriteFileNoSync(path string, data []byte, perm os.FileMode) error {
-	return atomicWrite(path, data, perm, false, nil)
+	return atomicWrite(path, data, perm, false)
 }
 
-// AtomicWriteFileWithCommit performs the same temp-file write (and optional fsync)
-// as AtomicWriteFile, then delegates the final rename step to commit(tmpPath, targetPath)
-// when non-nil. If commit returns nil without renaming, the deferred os.Remove cleans up
-// the temporary file safely.
-func AtomicWriteFileWithCommit(path string, data []byte, perm os.FileMode, sync bool, commit func(tmpPath, targetPath string) error) error {
-	return atomicWrite(path, data, perm, sync, commit)
-}
-
-func atomicWrite(path string, data []byte, perm os.FileMode, sync bool, commit func(tmpPath, targetPath string) error) error {
+func atomicWrite(path string, data []byte, perm os.FileMode, sync bool) error {
 	// Sanitize path to prevent directory traversal (CWE-22).
 	path = filepath.Clean(path)
 	targetPath := resolveSymlinkTarget(path)
@@ -130,9 +122,6 @@ func atomicWrite(path string, data []byte, perm os.FileMode, sync bool, commit f
 	}
 
 	// Atomic rename to resolved target path (preserving symlink if path was a symlink)
-	if commit != nil {
-		return commit(tmpPath, targetPath)
-	}
 	return os.Rename(tmpPath, targetPath)
 }
 

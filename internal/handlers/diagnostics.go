@@ -23,29 +23,7 @@ const maxLogSize = 512 * 1024 // 512 KB
 var sensitiveYAMLKeys = map[string]bool{
 	"password":              true,
 	"secret":                true,
-	"mihomo_secret":         true,
-	"mihomo-secret":         true,
-	"mihomosecret":          true,
 	"uuid":                  true,
-	"url":                   true,
-	"shortid":               true,
-	"short_id":              true,
-	"short-id":              true,
-	"shortids":              true,
-	"short_ids":             true,
-	"short-ids":             true,
-	"obfs-password":         true,
-	"obfs_password":         true,
-	"obfspassword":          true,
-	"auth-str":              true,
-	"auth_str":              true,
-	"authstr":               true,
-	"auth":                  true,
-	"secret-key":            true,
-	"secret_key":            true,
-	"secretkey":             true,
-	"username":              true,
-	"user":                  true,
 	"public-key":            true,
 	"publickey":             true,
 	"private-key":           true,
@@ -67,29 +45,7 @@ var sensitiveYAMLKeys = map[string]bool{
 var sensitiveJSONKeys = map[string]bool{
 	"id":                    true,
 	"secret":                true,
-	"mihomo_secret":         true,
-	"mihomo-secret":         true,
-	"mihomosecret":          true,
 	"password":              true,
-	"url":                   true,
-	"shortid":               true,
-	"short_id":              true,
-	"short-id":              true,
-	"shortids":              true,
-	"short_ids":             true,
-	"short-ids":             true,
-	"obfs-password":         true,
-	"obfs_password":         true,
-	"obfspassword":          true,
-	"auth-str":              true,
-	"auth_str":              true,
-	"authstr":               true,
-	"auth":                  true,
-	"secret-key":            true,
-	"secret_key":            true,
-	"secretkey":             true,
-	"username":              true,
-	"user":                  true,
 	"publickey":             true,
 	"public_key":            true,
 	"public-key":            true,
@@ -109,156 +65,71 @@ var sensitiveJSONKeys = map[string]bool{
 }
 
 // sanitizeYAML parses YAML data, recursively replaces sensitive values with *REDACTED*,
-// redacts string leaves via utils.RedactSensitiveText, and marshals it back.
+// and marshals it back. If parsing fails, it returns the original data without error.
 func sanitizeYAML(data []byte) ([]byte, error) {
 	var root interface{}
 	if err := yaml.Unmarshal(data, &root); err != nil {
-		return nil, err
+		return data, nil
 	}
-	root = sanitizeNode(root)
+	sanitizeNode(root)
 	return yaml.Marshal(root)
 }
 
-func sanitizeNode(v interface{}) interface{} {
+func sanitizeNode(v interface{}) {
 	switch node := v.(type) {
-	case string:
-		return utils.RedactSensitiveText(node)
 	case map[string]interface{}:
 		for k, val := range node {
 			if sensitiveYAMLKeys[strings.ToLower(k)] {
 				node[k] = "*REDACTED*"
 			} else {
-				node[k] = sanitizeNode(val)
+				sanitizeNode(val)
 			}
 		}
-		return node
 	case map[interface{}]interface{}:
-		sanitizeYAMLAnyMap(node)
-		return node
+		for k, val := range node {
+			if strK, ok := k.(string); ok {
+				if sensitiveYAMLKeys[strings.ToLower(strK)] {
+					node[k] = "*REDACTED*"
+				} else {
+					sanitizeNode(val)
+				}
+			} else {
+				sanitizeNode(val)
+			}
+		}
 	case []interface{}:
-		for i, item := range node {
-			node[i] = sanitizeNode(item)
+		for _, item := range node {
+			sanitizeNode(item)
 		}
-		return node
-	default:
-		return v
 	}
 }
 
-func sanitizeYAMLAnyMap(node map[interface{}]interface{}) {
-	for k, val := range node {
-		if strK, ok := k.(string); ok && sensitiveYAMLKeys[strings.ToLower(strK)] {
-			node[k] = "*REDACTED*"
-			continue
-		}
-		node[k] = sanitizeNode(val)
-	}
-}
-
-// sanitizeJSON strips JSONC comments and trailing commas, parses JSON data,
-// recursively replaces sensitive values with *REDACTED*, redacts string leaves
-// via utils.RedactSensitiveText, and marshals it back.
+// sanitizeJSON parses JSON data, recursively replaces sensitive values with *REDACTED*,
+// and marshals it back. If parsing fails, it returns the original data without error.
 func sanitizeJSON(data []byte) ([]byte, error) {
-	stripped := stripJSONTrailingCommas(services.StripJSONComments(string(data)))
 	var root interface{}
-	if err := json.Unmarshal([]byte(stripped), &root); err != nil {
-		return nil, err
+	if err := json.Unmarshal(data, &root); err != nil {
+		return data, nil
 	}
-	root = sanitizeJSONNode(root)
+	sanitizeJSONNode(root)
 	return json.MarshalIndent(root, "", "  ")
 }
 
-// stripJSONTrailingCommas удаляет висячие запятые перед '}' и ']' вне строковых
-// литералов, чтобы Xray JSONC с trailing comma разбирался структурно в sanitizeJSON.
-func stripJSONTrailingCommas(s string) string {
-	var out strings.Builder
-	out.Grow(len(s))
-	inString := false
-	escaped := false
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if inString {
-			out.WriteByte(c)
-			if escaped {
-				escaped = false
-			} else if c == '\\' {
-				escaped = true
-			} else if c == '"' {
-				inString = false
-			}
-			continue
-		}
-		if c == '"' {
-			inString = true
-			out.WriteByte(c)
-			continue
-		}
-		if c == ',' && nextNonSpaceClosesJSON(s, i+1) {
-			continue
-		}
-		out.WriteByte(c)
-	}
-	return out.String()
-}
-
-func nextNonSpaceClosesJSON(s string, start int) bool {
-	for i := start; i < len(s); i++ {
-		switch s[i] {
-		case ' ', '\t', '\r', '\n':
-			continue
-		case '}', ']':
-			return true
-		default:
-			return false
-		}
-	}
-	return false
-}
-
-func sanitizeJSONNode(v interface{}) interface{} {
+func sanitizeJSONNode(v interface{}) {
 	switch node := v.(type) {
-	case string:
-		return utils.RedactSensitiveText(node)
 	case map[string]interface{}:
 		for k, val := range node {
 			if sensitiveJSONKeys[strings.ToLower(k)] {
 				node[k] = "*REDACTED*"
 			} else {
-				node[k] = sanitizeJSONNode(val)
+				sanitizeJSONNode(val)
 			}
 		}
-		return node
 	case []interface{}:
-		for i, item := range node {
-			node[i] = sanitizeJSONNode(item)
+		for _, item := range node {
+			sanitizeJSONNode(item)
 		}
-		return node
-	default:
-		return v
 	}
-}
-
-// sanitizeDiagnosticFile санитизирует файл перед добавлением в архив диагностики.
-// Для JSON/JSONC и YAML применяет структурную очистку, а при любой ошибке разбора
-// или для прочих файлов гарантированно прогоняет содержимое через RedactSensitiveText.
-func sanitizeDiagnosticFile(name string, data []byte) []byte {
-	lower := strings.ToLower(filepath.Base(name))
-	var (
-		sanitized []byte
-		err       error
-	)
-	switch {
-	case strings.Contains(lower, ".json"):
-		sanitized, err = sanitizeJSON(data)
-	case strings.Contains(lower, ".yaml"), strings.Contains(lower, ".yml"):
-		sanitized, err = sanitizeYAML(data)
-	default:
-		return []byte(utils.RedactSensitiveText(string(data)))
-	}
-	if err != nil {
-		return []byte(utils.RedactSensitiveText(string(data)))
-	}
-	return sanitized
 }
 
 // shouldExcludeFromDiagnostics returns true if the path contains a "subscriptions" segment
@@ -361,7 +232,7 @@ func (a *API) DiagnosticsDownload(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		out = []byte("iptables-save unavailable: " + err.Error())
 	}
-	_ = addFileToTar(tw, "iptables-rules.txt", sanitizeDiagnosticFile("iptables-rules.txt", out))
+	_ = addFileToTar(tw, "iptables-rules.txt", out)
 
 	// 3. Config Files
 	walkConfigDir := func(dir string, prefix string) {
@@ -380,8 +251,7 @@ func (a *API) DiagnosticsDownload(w http.ResponseWriter, r *http.Request) {
 			if walkErr != nil {
 				return nil
 			}
-			if utils.IsLegacyArchivePath(a.cfg.DataDir, path) ||
-				utils.IsProtectedPanelDataPath(a.cfg.DataDir, path, a.cfg.XRayConfigDir, a.cfg.MihomoConfigDir) {
+			if utils.IsLegacyArchivePath(a.cfg.DataDir, path) {
 				if d.IsDir() {
 					return filepath.SkipDir
 				}
@@ -392,9 +262,7 @@ func (a *API) DiagnosticsDownload(w http.ResponseWriter, r *http.Request) {
 			}
 
 			cleanPath, valErr := a.pathVal.Validate(path)
-			if valErr != nil ||
-				utils.IsLegacyArchivePath(a.cfg.DataDir, cleanPath) ||
-				utils.IsProtectedPanelDataPath(a.cfg.DataDir, cleanPath, a.cfg.XRayConfigDir, a.cfg.MihomoConfigDir) {
+			if valErr != nil || utils.IsLegacyArchivePath(a.cfg.DataDir, cleanPath) {
 				return nil
 			}
 
@@ -411,7 +279,20 @@ func (a *API) DiagnosticsDownload(w http.ResponseWriter, r *http.Request) {
 				return nil
 			}
 
-			sanitized := sanitizeDiagnosticFile(cleanPath, data)
+			basename := filepath.Base(cleanPath)
+			var sanitized []byte
+			var sanitizeErr error
+			if strings.Contains(basename, ".json") {
+				sanitized, sanitizeErr = sanitizeJSON(data)
+			} else if strings.Contains(basename, ".yaml") || strings.Contains(basename, ".yml") {
+				sanitized, sanitizeErr = sanitizeYAML(data)
+			} else {
+				sanitized = data
+			}
+
+			if sanitizeErr != nil {
+				sanitized = data
+			}
 
 			rel, relErr := filepath.Rel(cleanDir, cleanPath)
 			if relErr != nil {
@@ -430,7 +311,12 @@ func (a *API) DiagnosticsDownload(w http.ResponseWriter, r *http.Request) {
 		if cleanXcpPath, err := a.pathVal.Validate(a.cfg.ConfigPath); err == nil && !utils.IsLegacyArchivePath(a.cfg.DataDir, cleanXcpPath) {
 			if _, statErr := os.Stat(cleanXcpPath); statErr == nil {
 				if xcpData, readErr := os.ReadFile(cleanXcpPath); readErr == nil {
-					_ = addFileToTar(tw, "configs/xcp-config.json", sanitizeDiagnosticFile("xcp-config.json", xcpData))
+					sanitized, sanitizeErr := sanitizeJSON(xcpData)
+					if sanitizeErr == nil {
+						_ = addFileToTar(tw, "configs/xcp-config.json", sanitized)
+					} else {
+						_ = addFileToTar(tw, "configs/xcp-config.json", xcpData)
+					}
 				}
 			}
 		}

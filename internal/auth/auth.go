@@ -763,15 +763,11 @@ func (a *AuthService) ValidateSession(token string) (*Session, error) {
 	return session, nil
 }
 
-// DeleteSession немедленно отзывает сессию в памяти и планирует неблокирующую
-// запись sessions.json в фоне, чтобы выход не зависал на медленном носителе.
-// Инвариант отзыва сохраняется: монотонный sessionsSeq не допускает отката к
-// старому снимку, а при остановке панели Stop() сбросит актуальный снимок.
 func (a *AuthService) DeleteSession(token string) {
 	a.mu.Lock()
 	delete(a.sessions, hashToken(token))
 	a.mu.Unlock()
-	a.requestPersist()
+	a.persistSessions()
 }
 
 // ValidateCSRF сравнивает хеш CSRF-токена из заголовка с сохранённым при
@@ -1414,7 +1410,6 @@ func (a *AuthService) HandleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	a.SetPasswordHash(hash)
 	a.clearSetupCode()
-	a.rateLimiter.ResetAttempts(ip)
 	auditf("setup completed", ip, "")
 
 	w.WriteHeader(http.StatusOK)

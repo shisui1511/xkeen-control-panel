@@ -21,7 +21,6 @@ const (
 	tlsHandshakeByte     = 0x16
 	sniffPeekTimeout     = 5 * time.Second
 	maxPlainRequestBytes = 8 << 10
-	maxConcurrentSniffs  = 64
 )
 
 // hostnamePortPattern/ipv6HostPattern — допустимый заголовок Host: имя/IPv4
@@ -41,7 +40,6 @@ var (
 type sniffListener struct {
 	inner       net.Listener
 	conns       chan net.Conn
-	sem         chan struct{}
 	done        chan struct{}
 	closeOnce   sync.Once
 	peekTimeout time.Duration
@@ -52,7 +50,6 @@ func newSniffListener(inner net.Listener, peekTimeout time.Duration) *sniffListe
 	l := &sniffListener{
 		inner:       inner,
 		conns:       make(chan net.Conn),
-		sem:         make(chan struct{}, maxConcurrentSniffs),
 		done:        make(chan struct{}),
 		peekTimeout: peekTimeout,
 		port:        portFromAddr(inner.Addr()),
@@ -86,15 +83,7 @@ func (l *sniffListener) acceptLoop() {
 				return
 			}
 		}
-		select {
-		case l.sem <- struct{}{}:
-			go func() {
-				defer func() { <-l.sem }()
-				l.classify(conn)
-			}()
-		default:
-			_ = conn.Close()
-		}
+		go l.classify(conn)
 	}
 }
 

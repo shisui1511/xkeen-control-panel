@@ -120,7 +120,7 @@
       <div class="search-field">
         <input
           type="text"
-          class="input search-input filter-input input-mono"
+          class="input search-input filter-input font-mono"
           placeholder={$t('rules.all_rules_search_placeholder')}
           bind:value={searchQuery}
         />

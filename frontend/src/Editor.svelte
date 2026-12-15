@@ -839,8 +839,7 @@
         headers: {
           'Content-Type': 'application/json'
         },
-        body: content,
-        timeoutMs: 90_000
+        body: content
       });
 
       if (!res.ok) {
@@ -899,8 +898,7 @@
         headers: {
           'Content-Type': 'application/json'
         },
-        body: content,
-        timeoutMs: 90_000
+        body: content
       });
 
       if (!saveRes.ok) {
@@ -1841,6 +1839,11 @@
     align-items: center;
     gap: var(--spacing-2);
     min-height: 44px;
+  }
+
+  :global(.page-header-actions .tabs) {
+    margin-bottom: 0;
+    border-bottom: none;
   }
 
   .editor-workspace {

@@ -913,7 +913,7 @@ const RE_ROLLED_BACK =
 // длительность в тексте — длина окна с сервера (total_s), а не зашитые 60 секунд
 const RE_TOAST_TIMEOUT =
   /перехват не подтверждён за \d+ с\.|interception was not confirmed within \d+ s\./;
-const RE_TOAST_OPEN = /^(Открыть настройки DNS|Open DNS settings)$/;
+const RE_TOAST_OPEN = /^(К карточке|To the card)$/;
 const RE_OUTCOME_TIMEOUT =
   /(Откачено: нет подтверждения|Rolled back: no confirmation), \d{2}:\d{2}:\d{2}\./;
 
@@ -1326,7 +1326,7 @@ test.describe('dns-flow', () => {
       // Окно истекает без пользователя: DNS у прошивки, исход timeout (API проверяет Go TestRouterDNSWindowTimeout)
       await waitDnsState(page, ['off'], 120_000);
 
-      // Тост показывается один раз на странице без карточки, с действием «Открыть настройки DNS»
+      // Тост показывается один раз на странице без карточки, с действием «К карточке»
       const toast = page.locator('.toast').filter({ hasText: RE_TOAST_TIMEOUT });
       await expect(toast).toHaveCount(1, { timeout: T.save });
       const open = toast.locator('.toast__action');

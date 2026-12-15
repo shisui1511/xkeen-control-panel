@@ -313,7 +313,9 @@ func (s *Store) scheduleSync() {
 
 // FlushSync дожидается фоновой записи и, если в файле осталась версия старше
 // памяти (запись не удалась или не успела), пишет текущее состояние синхронно, с
-// fsync. Используется для явных синхронных сохранений.
+// fsync. Вызывается при остановке слоя и перед самообновлением панели: процесс
+// завершается без отложенных вызовов, и правка черновика, лежавшая только в
+// памяти, иначе пропала бы.
 func (s *Store) FlushSync() error {
 	s.Flush()
 	s.mu.Lock()
@@ -324,27 +326,6 @@ func (s *Store) FlushSync() error {
 	st, ver := s.st.clone(), s.ver
 	s.mu.Unlock()
 	return s.writeVersion(st, ver, utils.AtomicWriteFile)
-}
-
-// FlushNoSync дожидается фоновой записи и, если в файле осталась версия старше
-// памяти, пишет актуальный снимок без блокирующего fsync
-// (utils.AtomicWriteFileNoSync) и запускает фоновую досинхронизацию
-// (scheduleSync). Используется при остановке панели (WR-01), чтобы запись
-// укладывалась в бюджет shutdownSteps.save на медленном носителе.
-func (s *Store) FlushNoSync() error {
-	s.Flush()
-	s.mu.Lock()
-	if !s.loaded || s.written.Load() >= s.ver {
-		s.mu.Unlock()
-		return nil
-	}
-	st, ver := s.st.clone(), s.ver
-	s.mu.Unlock()
-	if err := s.writeVersion(st, ver, utils.AtomicWriteFileNoSync); err != nil {
-		return err
-	}
-	s.scheduleSync()
-	return nil
 }
 
 // writeVersion пишет st версии ver, если в файле нет версии новее.

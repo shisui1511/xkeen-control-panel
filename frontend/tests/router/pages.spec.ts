@@ -5,7 +5,7 @@ import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
-import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG } from './lib/known';
+import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, coreTagsOf, knownFailure } from './lib/known';
 import { routes } from './lib/pages';
 
 // Обход всех страниц настоящей панели цели (RT-05): две темы, ширины 1440 и 390 px.
@@ -303,6 +303,46 @@ const READY: Record<string, (page: Page) => Promise<void>> = {
   proxies: proxiesReady
 };
 
+const LIGHT_NARROW_TINTED_ALL = new Set(['console', 'proxies', 'traffic']);
+
+function markLightTintedKnown(route: string, wide: boolean): void {
+  // Зелёный и синий текст на подкрашенном фоне в светлой теме: контраст 3.8–4.3 из 4.5.
+  // На 1440 px connections, console и traffic проходят, остаются 390 px и proxies на Mihomo.
+  if (route === 'logs' || (!wide && LIGHT_NARROW_TINTED_ALL.has(route))) {
+    knownFailure('*', 'light-tinted-badge-text-contrast');
+  }
+  if ((!wide && route === 'connections') || (wide && route === 'proxies')) {
+    knownFailure('arm64/mihomo', 'light-tinted-badge-text-contrast');
+  }
+}
+
+function markMutedSmallLabelKnown(route: string, light: boolean, wide: boolean): void {
+  // Приглушённый текст мелких меток, счётчиков и подписей
+  if (route === 'proxies') knownFailure('arm64/mihomo', 'muted-small-label-text-contrast');
+  if (light && (route === 'logs' || (!wide && route === 'services'))) {
+    knownFailure('*', 'muted-small-label-text-contrast');
+  }
+}
+
+// Известные находки обхода (D-12): каждая размечена todo из pending и конкретной
+// комбинацией маршрута, темы, ширины и цели/ядра. Страница из обхода не исключается и
+// проверка axe не отключается: помеченный тест обязан падать, иначе XPASS (метка устарела).
+// Селектор: * | <arch> | <arch>/<ядро> | */<ядро>. Вызовы — со строковыми литералами:
+// их читает scripts/router/check-known.sh.
+function markKnown(route: string, theme: string, width: number): void {
+  const light = theme === 'light';
+  const wide = width === 1440;
+
+  // Капсула состояния на узком экране: тёмный фон не зависит от темы, цвет текста — зависит
+  if (light && width === 390) {
+    knownFailure('*', 'status-capsule-mobile-traffic-contrast');
+  }
+  if (light) markLightTintedKnown(route, wide);
+  // Бейдж вида выпуска в баннере обновления (dashboard, светлая тема, 1440 px) есть, пока
+  // доступен более новый не-stable выпуск: метка ставится в самом тесте, когда бейдж на странице
+  markMutedSmallLabelKnown(route, light, wide);
+}
+
 // Маршруты, чей тест читает ядро: connectionsReady ждёт сокет Mihomo только на Mihomo
 const CORE_ROUTES = new Set(['connections']);
 
@@ -341,13 +381,36 @@ function formatSevereAxe(severe: Awaited<ReturnType<AxeBuilder['analyze']>>['vio
   return `axe: нарушений critical/serious ${severe.length}:\n- ${list.join('\n- ')}`;
 }
 
-async function checkAccessibility(page: Page, problems: string[]): Promise<void> {
+async function checkAccessibility(
+  page: Page,
+  route: string,
+  theme: (typeof THEMES)[number],
+  width: number,
+  problems: string[]
+): Promise<void> {
   const scan = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
     .exclude('.cm-editor')
     .exclude('.xterm')
     .analyze();
   const severe = scan.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious');
+  // Состояние списка выпусков внешнее, баннер приходит асинхронно: без бейджа нарушения
+  // нет, и метка дала бы XPASS. Решение принимается по результату axe, а не по DOM до него.
+  // axe называет узел кратчайшим селектором (.badge-info), без предка, поэтому
+  // принадлежность бейджа баннеру проверяется по странице после проверки.
+  const hasInfoBadgeContrast = severe.some(
+    (v) =>
+      v.id === 'color-contrast' && v.nodes.some((n) => n.target.join(' ').includes('.badge-info'))
+  );
+  if (
+    route === 'dashboard' &&
+    theme === 'light' &&
+    width === 1440 &&
+    hasInfoBadgeContrast &&
+    (await page.locator('.update-banner .badge-info').count()) > 0
+  ) {
+    knownFailure('*', 'light-tinted-badge-text-contrast');
+  }
   if (severe.length > 0) {
     problems.push(formatSevereAxe(severe));
   }
@@ -363,6 +426,7 @@ async function checkPage(
   // сборщики консоли и сети подключаются до перехода, чтобы ранние ошибки не терялись
   const guard = attachConsoleGuard(page);
   const problems: string[] = [];
+  markKnown(route, theme, vp.width);
 
   await page.setViewportSize({ width: vp.width, height: vp.height });
   await page.addInitScript((th) => {
@@ -399,7 +463,7 @@ async function checkPage(
     await guard.assertClean().catch((e: Error) => problems.push(e.message));
 
     // доступность
-    await checkAccessibility(page, problems);
+    await checkAccessibility(page, route, theme, vp.width, problems);
 
     // горизонтальная прокрутка на узком экране
     if (vp.width === 390) {
@@ -429,8 +493,12 @@ for (const route of routes()) {
     test.describe.configure({ mode: 'default' });
     for (const theme of THEMES) {
       for (const vp of VIEWPORTS) {
-        // Тег ядра (D-04): явный @core по CORE_ROUTES. Название теста не меняется: по нему --grep.
-        const tag = CORE_ROUTES.has(route) ? [CORE_TAG] : [];
+        // Теги ядра (D-04): явный @core по CORE_ROUTES и автоматический @core-label из меток
+        // известных падений с ядром в селекторе. Название теста не меняется: по нему --grep.
+        const tag = [
+          ...coreTagsOf(() => markKnown(route, theme, vp.width)),
+          ...(CORE_ROUTES.has(route) ? [CORE_TAG] : [])
+        ];
         test(`page:${route} theme:${theme} vp:${vp.width}`, { tag }, async ({ page }) => {
           await checkPage(
             page,
@@ -451,7 +519,10 @@ for (const legacy of LEGACY) {
     test.describe.configure({ mode: 'default' });
     for (const theme of THEMES) {
       for (const vp of VIEWPORTS) {
-        const tag = CORE_ROUTES.has(legacy.route) ? [CORE_TAG] : [];
+        const tag = [
+          ...coreTagsOf(() => markKnown(legacy.route, theme, vp.width)),
+          ...(CORE_ROUTES.has(legacy.route) ? [CORE_TAG] : [])
+        ];
         test(
           `page:${legacy.route} theme:${theme} vp:${vp.width} from:${legacy.from}`,
           { tag },

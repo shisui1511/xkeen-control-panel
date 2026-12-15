@@ -175,11 +175,7 @@ func (s *PTYService) StartCommand(cols, rows int, argv []string) (*PTYSession, e
 	// Background reaper goroutine to prevent zombie processes
 	go func() {
 		_ = cmd.Wait()
-		if cmd.ProcessState != nil {
-			sess.exitCode = cmd.ProcessState.ExitCode()
-		} else {
-			sess.exitCode = -1
-		}
+		sess.exitCode = cmd.ProcessState.ExitCode()
 		close(sess.exited)
 		// Дать читателю забрать остаток вывода: закрытый раньше времени ptmx
 		// теряет последние строки и сообщение о завершении
@@ -206,11 +202,7 @@ func (s *PTYSession) ExitCode(wait time.Duration) int {
 
 // ptyDrainTimeout — сколько после выхода процесса ждать, пока читатель
 // дочитает вывод, прежде чем закрыть PTY.
-// ptyGracefulTimeout — пауза между SIGTERM и SIGKILL для группы процессов PTY.
-const (
-	ptyDrainTimeout    = 2 * time.Second
-	ptyGracefulTimeout = 200 * time.Millisecond
-)
+const ptyDrainTimeout = 2 * time.Second
 
 // Read reads output from the PTY master device
 func (s *PTYSession) Read(p []byte) (n int, err error) {
@@ -262,41 +254,17 @@ func (s *PTYSession) Close() error {
 		}
 
 		if s.cmd != nil && s.cmd.Process != nil {
-			s.terminateProcess()
+			// Try process group kill, then fallback to direct process kill
+			pgid, err := syscall.Getpgid(s.cmd.Process.Pid)
+			if err == nil {
+				_ = syscall.Kill(-pgid, syscall.SIGTERM)
+			} else {
+				_ = s.cmd.Process.Signal(syscall.SIGTERM)
+			}
+			_ = s.cmd.Process.Kill()
 		}
 	})
 	return nil
-}
-
-// terminateProcess мягко завершает группу процессов (-pgid) по SIGTERM,
-// ждёт до 200 мс выхода процесса и добивает всю группу сигналом SIGKILL.
-func (s *PTYSession) terminateProcess() {
-	select {
-	case <-s.exited:
-		return
-	default:
-	}
-
-	pgid, pgidErr := syscall.Getpgid(s.cmd.Process.Pid)
-	if pgidErr == nil {
-		_ = syscall.Kill(-pgid, syscall.SIGTERM)
-	} else {
-		_ = s.cmd.Process.Signal(syscall.SIGTERM)
-	}
-
-	timer := time.NewTimer(ptyGracefulTimeout)
-	defer timer.Stop()
-	select {
-	case <-s.exited:
-		return
-	case <-timer.C:
-	}
-
-	if pgidErr == nil {
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-	} else {
-		_ = s.cmd.Process.Kill()
-	}
 }
 
 // CloseAll terminates all active PTY sessions

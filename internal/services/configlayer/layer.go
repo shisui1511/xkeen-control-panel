@@ -407,9 +407,8 @@ func (l *Layer) RequestCheck() {
 // истёкший дедлайн не должен выглядеть остановкой панели.
 func (l *Layer) Context() context.Context { return l.ctx }
 
-// Stop останавливает слой: отменяет контекст, дожидается всех горутин,
-// сохраняет остаток правок черновика без блокирующего fsync и закрывает шину.
-// Безопасен при повторном вызове.
+// Stop останавливает слой: отменяет контекст, дожидается всех горутин и
+// фоновой записи черновика и закрывает шину. Безопасен при повторном вызове.
 func (l *Layer) Stop() {
 	l.stopOnce.Do(func() {
 		l.mu.Lock()
@@ -418,23 +417,15 @@ func (l *Layer) Stop() {
 		l.cancel()
 	})
 	l.wg.Wait()
-	l.FlushStateNoSync()
+	l.FlushState()
 	l.broker.Close()
 }
 
 // FlushState дожидается фоновой записи черновика и дописывает остаток синхронно, с
-// fsync (Store.FlushSync). Сохраняется для явных синхронных вызовов.
+// fsync (Store.FlushSync). Stop вызывает её сам; процесс, который завершается
+// через os.Exit (самообновление панели), вызывает её до запуска нового.
 func (l *Layer) FlushState() {
 	if err := l.store.FlushSync(); err != nil {
-		log.Printf("[configlayer] состояние слоя не записано: %v", err)
-	}
-}
-
-// FlushStateNoSync дожидается фоновой записи черновика и дописывает остаток без
-// блокирующего fsync (Store.FlushNoSync). Вызывается при остановке слоя, чтобы
-// укладываться в бюджет shutdownSteps.save на медленном USB-носителе (WR-01).
-func (l *Layer) FlushStateNoSync() {
-	if err := l.store.FlushNoSync(); err != nil {
 		log.Printf("[configlayer] состояние слоя не записано при остановке: %v", err)
 	}
 }

@@ -2,21 +2,11 @@ package services
 
 import (
 	"bytes"
-	"context"
-	"errors"
 	"fmt"
 	"os/exec"
 	"sync"
-	"syscall"
-	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
-)
-
-const (
-	consoleDefaultTimeout = 60 * time.Second
-	consoleLongTimeout    = 180 * time.Second
-	consoleWaitDelay      = 2 * time.Second
 )
 
 // CommandCategory represents a group of related commands
@@ -161,94 +151,45 @@ func (s *ConsoleService) GetCommands() []CommandCategory {
 	}
 }
 
-// consoleCommandTimeout возвращает лимит выполнения консольной команды:
-// для обновлений и диагностики 180 с, для остальных команд 60 с.
-func consoleCommandTimeout(command string) time.Duration {
-	switch command {
-	case "-uk", "-ug", "-ux", "-um", "-diag":
-		return consoleLongTimeout
-	default:
-		return consoleDefaultTimeout
-	}
-}
-
 // Execute runs an XKeen or diagnostic command and returns its output.
 func (s *ConsoleService) Execute(command string) (*CommandResult, error) {
-	return s.ExecuteContext(context.Background(), command)
-}
-
-// ExecuteContext запускает разрешённую команду XKeen или диагностики с учётом
-// контекста и таймаута, изолируя её в собственной группе процессов (-pgid).
-func (s *ConsoleService) ExecuteContext(ctx context.Context, command string) (*CommandResult, error) {
 	if !s.isAllowedCommand(command) {
 		return &CommandResult{
 			Success: false,
 			Error:   fmt.Sprintf("command %q is not allowed", command),
 		}, nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	cmdCtx, cancel := context.WithTimeout(ctx, consoleCommandTimeout(command))
-	defer cancel()
+	var cmd *exec.Cmd
+	if dc, ok := diagnosticCommands[command]; ok {
+		cmd = exec.Command(dc.binary, dc.args...)
+	} else {
+		cmd = exec.Command(s.xkeenPath, command)
+	}
 
-	cmd := s.buildCommand(cmdCtx, command)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
-	return formatCommandResult(stdout.String(), stderr.String(), err, cmdCtx.Err()), nil
-}
-
-func (s *ConsoleService) buildCommand(ctx context.Context, command string) *exec.Cmd {
-	var cmd *exec.Cmd
-	if dc, ok := diagnosticCommands[command]; ok {
-		cmd = exec.CommandContext(ctx, dc.binary, dc.args...)
-	} else {
-		cmd = exec.CommandContext(ctx, s.xkeenPath, command)
-	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.WaitDelay = consoleWaitDelay
-	cmd.Cancel = func() error {
-		if cmd.Process != nil {
-			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		}
-		return nil
-	}
-	return cmd
-}
-
-func formatCommandResult(stdout, stderr string, runErr, ctxErr error) *CommandResult {
 	result := &CommandResult{
-		Output: utils.StripANSI(stdout),
+		Output: utils.StripANSI(stdout.String()),
 	}
-	if runErr == nil {
+
+	if err != nil {
+		result.Success = false
+		result.Error = utils.StripANSI(fmt.Sprintf("%s\n%s", err.Error(), stderr.String()))
+	} else {
 		result.Success = true
-		if stderr != "" {
-			result.Output += "\n" + utils.StripANSI(stderr)
+		if stderr.Len() > 0 {
+			result.Output += "\n" + utils.StripANSI(stderr.String())
 		}
-		return result
 	}
 
-	result.Success = false
-	if errors.Is(ctxErr, context.DeadlineExceeded) {
-		if stderr != "" {
-			if result.Output != "" {
-				result.Output += "\n"
-			}
-			result.Output += utils.StripANSI(stderr)
-		}
-		result.Error = "command timed out"
-		return result
-	}
-
-	result.Error = utils.StripANSI(fmt.Sprintf("%s\n%s", runErr.Error(), stderr))
-	return result
+	return result, nil
 }
 
 // isAllowedCommand checks if a command is in the whitelist

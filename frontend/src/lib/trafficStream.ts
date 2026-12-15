@@ -1,5 +1,5 @@
 import { get, writable, type Readable } from 'svelte/store';
-import { fetchCapabilities, mihomoApiReady } from '../stores';
+import { mihomoApiReady } from '../stores';
 import { isServiceRestarting } from './serviceGrace';
 
 export interface TrafficPeaks {
@@ -62,8 +62,6 @@ export class TrafficStreamManager {
   private readonly RESTART_RETRY_MS = 1500;
   private disconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   private readonly DISCONNECT_GRACE_MS = 5000;
-  private readonly CAP_SYNC_THROTTLE_MS = 3000;
-  private lastCapSyncAt = 0;
 
   // Гейт подключения: пока закрыт (ядро не Mihomo или конфликт ядер), сокет не открывается
   // и не переподключается — иначе сервер заваливает отказами 409.
@@ -94,8 +92,8 @@ export class TrafficStreamManager {
     // Immediately deliver current state to new subscriber
     fn({ ...this.state });
 
-    // Connect if there are subscribers and socket is absent or closed
-    if (this.subscribers.size > 0 && (!this.ws || this.ws.readyState === WebSocket.CLOSED)) {
+    // Connect if this is the first subscriber
+    if (this.subscribers.size === 1 && (!this.ws || this.ws.readyState === WebSocket.CLOSED)) {
       this.connect();
     }
 
@@ -138,7 +136,12 @@ export class TrafficStreamManager {
     // Окно перезапуска или переключения ядра: прежнее ядро уже остановлено, а гейт закроется
     // только по ответу capabilities — подключение сейчас получило бы отказ 409. Ждём конца окна.
     if (get(isServiceRestarting)) {
-      this.scheduleRestartRetry();
+      if (this.subscribers.size > 0) {
+        this.reconnectTimeout = setTimeout(() => {
+          this.reconnectTimeout = null;
+          this.connect();
+        }, this.RESTART_RETRY_MS);
+      }
       return;
     }
 
@@ -154,25 +157,57 @@ export class TrafficStreamManager {
       const host = window.location.host || 'localhost';
       const url = `${protocol}//${host}/api/traffic/ws`;
 
-      const ws = new WebSocket(url);
-      let openedThisAttempt = false;
-      this.ws = ws;
+      this.ws = new WebSocket(url);
 
-      ws.onopen = () => {
-        openedThisAttempt = true;
+      this.ws.onopen = () => {
         this.reconnectDelay = 1000;
         this.updateState({ connected: true });
       };
 
-      ws.onmessage = (event) => {
-        this.handleMessage(event.data);
+      this.ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          const upSpeed = typeof data.up === 'number' ? data.up : 0;
+          const downSpeed = typeof data.down === 'number' ? data.down : 0;
+          const now = Date.now();
+
+          let sessionUp = this.state.sessionUp;
+          let sessionDown = this.state.sessionDown;
+
+          if (this.lastTickTime > 0) {
+            const elapsedSec = Math.min((now - this.lastTickTime) / 1000, 2.5);
+            sessionUp += upSpeed * elapsedSec;
+            sessionDown += downSpeed * elapsedSec;
+          }
+          this.lastTickTime = now;
+
+          this.updateState({
+            up: upSpeed,
+            down: downSpeed,
+            connected: true,
+            totalUp: typeof data.total_up === 'number' ? data.total_up : this.state.totalUp,
+            totalDown: typeof data.total_down === 'number' ? data.total_down : this.state.totalDown,
+            sessionUp,
+            sessionDown,
+            connections: data.connections || 0,
+            tcp_connections: data.tcp_connections || 0,
+            udp_connections: data.udp_connections || 0,
+            peaks: data.peaks || this.state.peaks
+          });
+        } catch {
+          // Ignore invalid packet
+        }
       };
 
-      ws.onclose = () => {
-        this.handleClose(ws, openedThisAttempt);
+      this.ws.onclose = () => {
+        this.lastTickTime = 0;
+        this.updateState({ connected: false });
+        if (this.subscribers.size > 0) {
+          this.scheduleReconnect();
+        }
       };
 
-      ws.onerror = () => {
+      this.ws.onerror = () => {
         this.lastTickTime = 0;
         this.updateState({ connected: false });
       };
@@ -182,65 +217,6 @@ export class TrafficStreamManager {
       if (this.subscribers.size > 0) {
         this.scheduleReconnect();
       }
-    }
-  }
-
-  private scheduleRestartRetry(): void {
-    if (this.subscribers.size === 0) return;
-    this.reconnectTimeout = setTimeout(() => {
-      this.reconnectTimeout = null;
-      this.connect();
-    }, this.RESTART_RETRY_MS);
-  }
-
-  private handleMessage(raw: string): void {
-    try {
-      const data = JSON.parse(raw);
-      const upSpeed = typeof data.up === 'number' ? data.up : 0;
-      const downSpeed = typeof data.down === 'number' ? data.down : 0;
-      const now = Date.now();
-
-      let sessionUp = this.state.sessionUp;
-      let sessionDown = this.state.sessionDown;
-
-      if (this.lastTickTime > 0) {
-        const elapsedSec = Math.min((now - this.lastTickTime) / 1000, 2.5);
-        sessionUp += upSpeed * elapsedSec;
-        sessionDown += downSpeed * elapsedSec;
-      }
-      this.lastTickTime = now;
-
-      this.updateState({
-        up: upSpeed,
-        down: downSpeed,
-        connected: true,
-        totalUp: typeof data.total_up === 'number' ? data.total_up : this.state.totalUp,
-        totalDown: typeof data.total_down === 'number' ? data.total_down : this.state.totalDown,
-        sessionUp,
-        sessionDown,
-        connections: data.connections || 0,
-        tcp_connections: data.tcp_connections || 0,
-        udp_connections: data.udp_connections || 0,
-        peaks: data.peaks || this.state.peaks
-      });
-    } catch {
-      // Ignore invalid packet
-    }
-  }
-
-  private handleClose(ws: WebSocket, opened: boolean): void {
-    if (this.ws !== ws) return;
-    this.lastTickTime = 0;
-    this.updateState({ connected: false });
-    if (!opened) {
-      const now = Date.now();
-      if (now - this.lastCapSyncAt >= this.CAP_SYNC_THROTTLE_MS) {
-        this.lastCapSyncAt = now;
-        void fetchCapabilities();
-      }
-    }
-    if (this.subscribers.size > 0) {
-      this.scheduleReconnect();
     }
   }
 
@@ -289,7 +265,6 @@ export class TrafficStreamManager {
     }
     this.updateState({ connected: false, up: 0, down: 0 });
     this.lastTickTime = 0;
-    this.reconnectDelay = 1000;
   }
 
   private updateState(partial: Partial<TrafficState>): void {

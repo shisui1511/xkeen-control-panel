@@ -5,18 +5,11 @@
   import { authStatus } from './lib/authState';
   import Login from './Login.svelte';
   import Setup from './Setup.svelte';
-  import AppShell from './components/shell/AppShell.svelte';
-  import Button from './components/Button.svelte';
+  import Dashboard from './Dashboard.svelte';
   import Toast from './components/Toast.svelte';
   import './styles/global.css';
 
-  let authErrorKind = $state<'timeout' | 'network' | null>(null);
-  let authErrorRaw = $state('');
-  const authError = $derived.by(() => {
-    if (authErrorKind === 'timeout') return $t('app.request_timeout');
-    if (authErrorKind === 'network') return $t('app.network_error');
-    return authErrorRaw;
-  });
+  let authError = $state('');
 
   async function checkAuth() {
     await i18nReady;
@@ -47,19 +40,9 @@
       } else {
         authStatus.set('login');
       }
-    } catch (e: unknown) {
+    } catch (e: any) {
       authStatus.set('error');
-      const err = e as { name?: string; message?: string } | null;
-      if (err?.name === 'AbortError') {
-        authErrorKind = 'timeout';
-        authErrorRaw = '';
-      } else if (err?.message) {
-        authErrorKind = null;
-        authErrorRaw = err.message;
-      } else {
-        authErrorKind = 'network';
-        authErrorRaw = '';
-      }
+      authError = e.name === 'AbortError' ? 'Request timeout' : e.message || 'Network error';
     }
   }
 
@@ -80,9 +63,13 @@
       <h1 class="text-center">{$t('app.conn_error')}</h1>
       <p class="text-center text-secondary mb-3">{authError}</p>
       <p class="text-center text-secondary">{$t('app.conn_error_desc')}</p>
-      <Button variant="primary" class="auth-reload-btn" onclick={() => location.reload()}>
+      <button
+        class="btn btn-primary"
+        style="width: 100%; margin-top: 1rem;"
+        onclick={() => location.reload()}
+      >
         {$t('app.reload')}
-      </Button>
+      </button>
     </div>
   </div>
 {:else if $authStatus === 'setup'}
@@ -90,14 +77,7 @@
 {:else if $authStatus === 'login'}
   <Login />
 {:else}
-  <AppShell />
+  <Dashboard />
 {/if}
 
 <Toast />
-
-<style>
-  :global(.auth-reload-btn) {
-    width: 100%;
-    margin-top: var(--spacing-4);
-  }
-</style>

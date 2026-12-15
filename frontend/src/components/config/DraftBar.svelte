@@ -231,7 +231,7 @@
     position: sticky;
     /* Под приклеенным баннером окна подтверждения DNS (--dns-banner-h, 0 без окна) */
     top: calc(0px + var(--dns-banner-h, 0px));
-    z-index: var(--z-sticky-banner);
+    z-index: 5;
     display: flex;
     flex-wrap: wrap;
     align-items: center;

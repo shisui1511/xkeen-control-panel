@@ -6,13 +6,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"unicode/utf8"
 )
-
-// maxSymlinkHops ограничивает число переходов по битым симлинкам в resolveExisting
-// для защиты от циклических ссылок (ELOOP).
-const maxSymlinkHops = 16
 
 // LogRoot is the only directory the panel reads core logs from.
 const LogRoot = "/opt/var/log"
@@ -127,9 +122,6 @@ func (v *RootNameValidator) ValidateRootName(name string) (string, error) {
 	switch {
 	case err == nil:
 	case os.IsNotExist(err):
-		if _, lerr := os.Readlink(joined); lerr == nil {
-			return "", errName
-		}
 		resolved = joined
 	default:
 		return "", errName
@@ -163,90 +155,16 @@ func (v *PathValidator) ValidateUnder(path, root string) (string, error) {
 	return clean, nil
 }
 
-// ValidateUnderPath checks that path lies within root and within one of AllowedRoots
-// without restricting filenames to ASCII (allowing Unicode, spaces, parentheses, etc.
-// in router config directories), while rejecting NUL bytes, ".." traversal, and
-// symlink escapes.
-func (v *PathValidator) ValidateUnderPath(path, root string) (string, error) {
-	errDenied := errors.New("path traversal detected or path not allowed")
-	if !isSafePathInput(path) || !isSafePathInput(root) {
-		return "", errDenied
-	}
-	resolvedRoot, err := resolveAbsExisting(root)
-	if err != nil {
-		return "", errDenied
-	}
-	resolvedTarget, err := resolveAbsExisting(path)
-	if err != nil {
-		return "", errDenied
-	}
-	relRoot, err := filepath.Rel(resolvedRoot, resolvedTarget)
-	if err != nil || (relRoot != "." && !filepath.IsLocal(relRoot)) {
-		return "", errDenied
-	}
-	if !v.isWithinAllowedRoots(resolvedTarget) {
-		return "", errDenied
-	}
-	return resolvedTarget, nil
-}
-
-func isSafePathInput(p string) bool {
-	if p == "" || strings.ContainsAny(p, "\x00") || !utf8.ValidString(p) {
-		return false
-	}
-	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if seg == ".." {
-			return false
-		}
-	}
-	return true
-}
-
-func resolveAbsExisting(p string) (string, error) {
-	absPath, err := filepath.Abs(filepath.Clean(p))
-	if err != nil {
-		return "", err
-	}
-	return resolveExisting(absPath)
-}
-
-func (v *PathValidator) isWithinAllowedRoots(resolved string) bool {
-	for _, root := range v.AllowedRoots {
-		resolvedRoot, err := resolveAbsExisting(root)
-		if err != nil {
-			continue
-		}
-		rel, err := filepath.Rel(resolvedRoot, resolved)
-		if err == nil && (rel == "." || filepath.IsLocal(rel)) {
-			return true
-		}
-	}
-	return false
-}
-
 // resolveExisting resolves symlinks of the longest existing prefix of absPath
-// and appends the rest unchanged. Broken symlinks are dereferenced via os.Readlink
-// (up to maxSymlinkHops) so a broken link pointing outside AllowedRoots cannot bypass validation.
+// and appends the rest unchanged.
 func resolveExisting(absPath string) (string, error) {
 	tail := ""
 	cur := absPath
-	hops := 0
 	for {
-		rp, err := filepath.EvalSymlinks(cur)
-		if err == nil {
+		if rp, err := filepath.EvalSymlinks(cur); err == nil {
 			return filepath.Join(rp, tail), nil
-		}
-		if !os.IsNotExist(err) {
+		} else if !os.IsNotExist(err) {
 			return "", err
-		}
-		if link, lerr := os.Readlink(cur); lerr == nil {
-			hops++
-			if hops > maxSymlinkHops {
-				return "", syscall.ELOOP
-			}
-			cur = resolveSymlinkHop(cur, link, tail)
-			tail = ""
-			continue
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
@@ -255,17 +173,6 @@ func resolveExisting(absPath string) (string, error) {
 		tail = filepath.Join(filepath.Base(cur), tail)
 		cur = parent
 	}
-}
-
-func resolveSymlinkHop(cur, link, tail string) string {
-	if !filepath.IsAbs(link) {
-		dir := filepath.Dir(cur)
-		if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil {
-			dir = resolvedDir
-		}
-		link = filepath.Join(dir, link)
-	}
-	return filepath.Clean(filepath.Join(link, tail))
 }
 
 // LegacyArchiveDirectory is the private archive directory in DataDir.
@@ -330,83 +237,4 @@ func resolveArchiveAlias(path string) string {
 func withinDirectory(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && filepath.IsLocal(rel)
-}
-
-// IsProtectedPanelDataPath сообщает, что path (в исходном виде или после
-// разворота симлинков/алиасов) указывает на каталог dataDir панели или любой
-// файл/подкаталог внутри него (включая xcp.env, config.json, sessions.json,
-// dns_takeover.json, traffic-stats.json, speed-xray.json, atomic-*, data/,
-// geodata/, kernels/, subscriptions/, ssl/, snapshots/ и т.д.).
-// Необязательные allowedDirs исключают из запрета только строгие подкаталоги
-// конфигов ядер (XRayConfigDir, MihomoConfigDir), если они размещены внутри
-// dataDir; сам корень dataDir и служебные файлы панели не открываются никогда.
-func IsProtectedPanelDataPath(dataDir, path string, allowedDirs ...string) bool {
-	if dataDir == "" || path == "" {
-		return false
-	}
-	absData, err := filepath.Abs(dataDir)
-	if err != nil {
-		return false
-	}
-	candidate, err := filepath.Abs(path)
-	if err != nil {
-		return false
-	}
-	resolvedCandidate := resolveArchiveAlias(candidate)
-
-	dataRoots := canonicalRoots(absData)
-	if !inAnyRoot(dataRoots, candidate) && !inAnyRoot(dataRoots, resolvedCandidate) {
-		return false
-	}
-	return !allowedUnderDataRoots(dataRoots, candidate, resolvedCandidate, allowedDirs)
-}
-
-func canonicalRoots(absPath string) []string {
-	clean := filepath.Clean(absPath)
-	roots := []string{clean}
-	if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != clean {
-		roots = append(roots, resolved)
-	}
-	return roots
-}
-
-func inAnyRoot(roots []string, p string) bool {
-	for _, root := range roots {
-		if withinDirectory(root, p) {
-			return true
-		}
-	}
-	return false
-}
-
-func allowedUnderDataRoots(dataRoots []string, candidate, resolvedCandidate string, allowedDirs []string) bool {
-	for _, dir := range allowedDirs {
-		if dir == "" {
-			continue
-		}
-		absAllowed, err := filepath.Abs(dir)
-		if err != nil {
-			continue
-		}
-		allowedRoots := canonicalRoots(absAllowed)
-		if !isStrictSubdirOfAny(dataRoots, allowedRoots) {
-			continue
-		}
-		if inAnyRoot(allowedRoots, candidate) && inAnyRoot(allowedRoots, resolvedCandidate) {
-			return true
-		}
-	}
-	return false
-}
-
-func isStrictSubdirOfAny(parents, children []string) bool {
-	for _, parent := range parents {
-		for _, child := range children {
-			rel, err := filepath.Rel(parent, child)
-			if err == nil && rel != "." && filepath.IsLocal(rel) {
-				return true
-			}
-		}
-	}
-	return false
 }

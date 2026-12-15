@@ -5,20 +5,18 @@ import { T } from './env';
 import { settleMotion } from './motion';
 
 // Маршруты страниц панели для обхода (RT-05). Список берётся из
-// frontend/src/components/shell/AppShell.svelte во время прогона: ветви `currentTab === '<маршрут>'`
+// frontend/src/Dashboard.svelte во время прогона: ветви `currentTab === '<маршрут>'`
 // (тот же разбор, что parsePages в scripts/router/import-graph.mjs), поэтому новая
 // страница попадает в обход без правки спека.
 
-const APP_SHELL = fileURLToPath(
-  new URL('../../../src/components/shell/AppShell.svelte', import.meta.url)
-);
+const DASHBOARD = fileURLToPath(new URL('../../../src/Dashboard.svelte', import.meta.url));
 
-/** Страниц в панели сейчас 10; меньше 10 — значит, разбор файла сломан. */
+/** Страниц в панели сейчас 15; меньше 10 — значит, разбор файла сломан. */
 const MIN_ROUTES = 10;
 
 /** Маршруты страниц: отсортированные, без дублей. */
 export function routes(): string[] {
-  const text = readFileSync(APP_SHELL, 'utf8');
+  const text = readFileSync(DASHBOARD, 'utf8');
   const found = new Set<string>();
   for (const m of text.matchAll(/currentTab === '([a-z][\w-]*)'\}/g)) {
     found.add(m[1]);
@@ -26,7 +24,7 @@ export function routes(): string[] {
   const list = [...found].sort();
   if (list.length < MIN_ROUTES) {
     throw new Error(
-      `разбор AppShell.svelte сломан: найдено маршрутов ${list.length} (${list.join(', ')}), ожидалось не меньше ${MIN_ROUTES}`
+      `разбор Dashboard.svelte сломан: найдено маршрутов ${list.length} (${list.join(', ')}), ожидалось не меньше ${MIN_ROUTES}`
     );
   }
   return list;

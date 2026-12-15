@@ -4,7 +4,7 @@
 // отражение. Номер ревизии черновика пользователю не показывается (D-05).
 
 import { writable, derived, get, type Readable } from 'svelte/store';
-import { apiFetchJSON, type ApiFetchOptions } from './api';
+import { apiFetchJSON } from './api';
 import { showToast } from '../stores';
 import { t } from '../i18n';
 
@@ -52,8 +52,7 @@ const LAYER_TRIGGERS = [
   'routing_reclaim',
   'access_log',
   'dns_takeover',
-  'dns_restore',
-  'limit_tail'
+  'dns_restore'
 ] as const;
 
 export type LayerTrigger = (typeof LAYER_TRIGGERS)[number];
@@ -774,15 +773,10 @@ export interface DraftAck {
 }
 
 /** POST с JSON-телом через общий клиент (токен CSRF и разбор конверта ошибок). */
-export function post<T>(path: string, body: unknown, opts?: ApiFetchOptions): Promise<T> {
-  const headers = new Headers(opts?.headers);
-  if (!headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
+export function post<T>(path: string, body: unknown): Promise<T> {
   return apiFetchJSON<T>(path, {
-    ...opts,
     method: 'POST',
-    headers,
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   });
 }

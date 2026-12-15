@@ -61,6 +61,7 @@ var kernelRoutePolicies = map[string]KernelRoutePolicy{
 	"/api/mihomo/cache/fakeip/flush": {"mihomo", GateLive, "сброс кэша fake-ip: " + reasonMihomoClash},
 	"/api/mihomo/connections/ws":     {"mihomo", GateLive, "WebSocket подключений: " + reasonMihomoClash},
 	"/api/traffic/ws":                {"mihomo", GateLive, "WebSocket трафика: " + reasonMihomoCounter},
+	"/api/traffic/stats":             {"mihomo", GateLive, reasonMihomoCounter},
 	"/api/traffic/reset":             {"mihomo", GateLive, "сброс живых счётчиков Mihomo"},
 
 	// Xray, живые маршруты
@@ -79,6 +80,8 @@ var kernelRoutePolicies = map[string]KernelRoutePolicy{
 
 	// Xray, данные
 	"/api/xray/access-log":      {"xray", GateData, reasonXrayFiles},
+	"/api/xray/reality/keygen":  {"xray", GateData, "генерация ключей Reality локально: " + reasonXrayFiles},
+	"/api/xray/uuid":            {"xray", GateData, "генерация UUID локально: " + reasonXrayFiles},
 	"/api/xray/tls-ping":        {"xray", GateData, "TLS-проверка с роутера напрямую: " + reasonXrayFiles},
 	"/api/xray/grpc/monitoring": {"xray", GateData, "настройка мониторинга в конфиге Xray на диске"},
 	"/api/xray/test-route":      {"xray", GateData, "проверка маршрута по конфигурации на диске"},

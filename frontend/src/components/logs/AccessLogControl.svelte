@@ -159,7 +159,7 @@
     <div class="card alc-off" data-testid="xlog-off">
       <EmptyState title={$t('xlog.off_title')} description={$t('xlog.off_desc')} />
       <p class="alc-caption" data-testid="xlog-will-write">
-        {willParts[0]}<span class="alc-path mono">{willWrite}</span>{willParts[1]}
+        {willParts[0]}<span class="alc-path font-mono">{willWrite}</span>{willParts[1]}
       </p>
       {#if owner !== ''}
         <span class="badge badge--tag {ownerClass}" data-testid="xlog-owner">{ownerLabel}</span>
@@ -182,10 +182,10 @@
   {:else}
     <div class="alc-bar">
       <span class="alc-meta">
-        <span class="alc-path mono" title={status.config_file} data-testid="xlog-path">
+        <span class="alc-path font-mono" title={status.config_file} data-testid="xlog-path">
           {status.access_path}
         </span>
-        {#if !pathDenied}<span class="alc-size mono">
+        {#if !pathDenied}<span class="alc-size font-mono">
             · {(status.file_size / 1024).toFixed(0)} KB
           </span>{/if}
         {#if owner !== ''}
@@ -213,7 +213,7 @@
     {#if pathDenied}
       <div class="alert alert-warning alc-alert" role="status" data-testid="xlog-path-denied">
         <span class="alc-alert-text">
-          {deniedParts[0]}<span class="alc-path mono">
+          {deniedParts[0]}<span class="alc-path font-mono">
             {status.access_path}
           </span>{deniedParts[1]}
         </span>

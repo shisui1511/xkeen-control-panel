@@ -6,7 +6,6 @@
   import Button from './components/Button.svelte';
   import AuthLayout from './components/AuthLayout.svelte';
   import PasswordField from './components/PasswordField.svelte';
-  import Checkbox from './components/Checkbox.svelte';
   import Icon from './lib/components/Icon.svelte';
 
   const RESET_PASSWORD_COMMAND = 'xcp --reset-password';
@@ -106,7 +105,10 @@
         autocomplete="current-password"
         autofocus
       />
-      <Checkbox bind:checked={rememberMe} label={$t('auth.remember_me')} class="remember-me" />
+      <label class="remember-me">
+        <input type="checkbox" bind:checked={rememberMe} />
+        {$t('auth.remember_me')}
+      </label>
       {#if error}
         <div id="login-error" class="alert alert-error" role="alert">{error}</div>
       {/if}
@@ -189,9 +191,19 @@
     background: var(--surface-tint);
   }
 
-  .login-form :global(.remember-me) {
+  .remember-me {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-2);
     margin-top: var(--spacing-2);
+    font-size: var(--font-size-sm);
     color: var(--fg-secondary);
+    cursor: pointer;
+  }
+
+  .remember-me input[type='checkbox'] {
+    accent-color: var(--accent);
+    cursor: pointer;
   }
 
   .alert-error {

@@ -99,7 +99,7 @@
       {@render panelApplies()}
     </div>
   {:else}
-    <div class={['drawer-layout', { 'show-diff': mobileScreen === 'diff' }]}>
+    <div class="drawer-layout" class:show-diff={mobileScreen === 'diff'}>
       <!-- Список бэкапов слева -->
       <div class="drawer-sidebar">
         {#if status === 'error'}
@@ -127,7 +127,7 @@
           </div>
         {/if}
         {#each backups as backup (backup)}
-          <div class={['backup-item', { active: selectedBackup === backup }]}>
+          <div class="backup-item" class:active={selectedBackup === backup}>
             <button
               type="button"
               class="backup-select-btn"
@@ -394,7 +394,7 @@
 
   .diff-line-collapsed {
     background: var(--surface-tint-faint);
-    color: var(--fg-dim);
+    color: var(--fg-faint);
     text-align: center;
     font-style: italic;
     padding: var(--spacing-1) 0;
@@ -412,7 +412,7 @@
     display: grid;
     place-items: center;
     height: 100%;
-    color: var(--fg-dim);
+    color: var(--fg-faint);
     font-size: var(--font-size-xs);
   }
 
@@ -422,7 +422,7 @@
       position: absolute;
       inset: 0;
       height: auto;
-      z-index: calc(var(--z-sticky) + 5);
+      z-index: 25;
       display: flex;
       flex-direction: column;
       border-top: none;

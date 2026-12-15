@@ -44,10 +44,7 @@ export const KERNEL_INSTALL_BUSY = 409;
  * ответа (тело не JSON или без поля — «HTTP <код>»).
  */
 export async function requestKernelInstall(name: KernelName): Promise<void> {
-  const res = await apiFetch(`/api/kernels/${name}/install`, {
-    method: 'POST',
-    timeoutMs: 90_000
-  });
+  const res = await apiFetch(`/api/kernels/${name}/install`, { method: 'POST' });
   if (!res.ok) {
     let msg = '';
     try {

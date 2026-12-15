@@ -36,35 +36,7 @@ func (a *API) requireConfigLayer(w http.ResponseWriter, r *http.Request) bool {
 // в остальных обработчиках: по нему пользователь и поддержка видят причину сбоя
 // диска, не заглядывая в журнал. Текст может содержать путь к файлу под каталогами
 // панели; адреса со схемой в нём заменены, других секретов нет, внутренние структуры не раскрываются.
-var legacyCleanErrorMap = []struct {
-	target error
-	status int
-	code   string
-	i18n   string
-}{
-	{configlayer.ErrLegacyCleanValidation, http.StatusUnprocessableEntity, "legacy_clean_validation", "configlayer.legacy_clean_validation"},
-	{configlayer.ErrLegacyCleanRollback, http.StatusInternalServerError, "legacy_clean_rollback", "configlayer.legacy_clean_rollback"},
-	{configlayer.ErrLegacyCleanRestart, http.StatusInternalServerError, "legacy_clean_restart", "configlayer.legacy_clean_restart"},
-	{configlayer.ErrLegacyCleanEmpty, http.StatusConflict, "legacy_clean_empty", "configlayer.legacy_clean_empty"},
-	{configlayer.ErrLegacyCleanCanceled, http.StatusRequestTimeout, "legacy_clean_canceled", "configlayer.legacy_clean_canceled"},
-	{configlayer.ErrLegacyCleanMarker, http.StatusInternalServerError, "legacy_clean_marker", "configlayer.legacy_clean_marker"},
-	{configlayer.ErrLegacyState, http.StatusInternalServerError, "legacy_state_failed", "configlayer.legacy_state_failed"},
-}
-
-func mapLegacyCleanError(err error) (int, string, string, bool) {
-	for _, entry := range legacyCleanErrorMap {
-		if errors.Is(err, entry.target) {
-			return entry.status, entry.code, entry.i18n, true
-		}
-	}
-	return 0, "", "", false
-}
-
 func (a *API) writeLayerError(w http.ResponseWriter, r *http.Request, err error) {
-	if status, code, key, ok := mapLegacyCleanError(err); ok {
-		JSONErrorCode(w, status, code, a.t(r, key))
-		return
-	}
 	switch {
 	case errors.Is(err, configlayer.ErrDraftConflict):
 		JSONErrorCode(w, http.StatusConflict, "draft_conflict", a.t(r, "configlayer.draft_conflict"))

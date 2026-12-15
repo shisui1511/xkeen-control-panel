@@ -108,24 +108,17 @@ type API struct {
 	geodata *geodata.Service
 	// geodataIndex — индекс dat-файлов каталога XKeen для инспектора тегов и поиска.
 	geodataIndex *lists.Index
-
-	// stopAllFunc и logFlushFunc приходят из main.go для упорядоченной остановки
-	// всех фоновых сервисов и сброса AsyncWriter при самообновлении/откате.
-	stopAllFunc  func()
-	logFlushFunc func()
 }
 
 func NewAPI(cfg *config.Config, srv *server.Server) *API {
 	assetsSvc := assets.NewService(cfg.DataDir)
 	pathVal := utils.NewPathValidator(cfg.AllowedRoots)
-	configSvc := services.NewConfigService(cfg.XRayConfigDir, cfg.AllowedRoots, cfg.DataDir)
-	configSvc.SetAllowedConfigDirs(cfg.XRayConfigDir, cfg.MihomoConfigDir)
 	return &API{
 		cfg:            cfg,
 		srv:            srv,
 		xkeenSvc:       services.NewXKeenService(cfg.XKeenBinary, cfg.DataDir),
 		mihomoSvc:      services.NewMihomoService(cfg.MihomoBinary, cfg.XKeenBinary, cfg.MihomoConfigDir),
-		configSvc:      configSvc,
+		configSvc:      services.NewConfigService(cfg.XRayConfigDir, cfg.AllowedRoots, cfg.DataDir),
 		clientResolver: services.NewClientResolver(),
 		assetsSvc:      assetsSvc,
 		pathVal:        pathVal,
@@ -310,30 +303,6 @@ func (a *API) SetDNSTakeoverService(s *dnstakeover.Service) {
 func (a *API) SetGeodataService(s *geodata.Service, ix *lists.Index) {
 	a.geodata = s
 	a.geodataIndex = ix
-}
-
-// SetStopAllFunc задаёт единую идемпотентную функцию остановки всех фоновых
-// сервисов; вызывается в restartProcess строго до запуска нового процесса.
-func (a *API) SetStopAllFunc(fn func()) {
-	a.stopAllFunc = fn
-}
-
-// SetLogFlushFunc задаёт функцию сброса и закрытия AsyncWriter журнала;
-// вызывается перед os.Exit в restartProcess (WR-06).
-func (a *API) SetLogFlushFunc(fn func()) {
-	a.logFlushFunc = fn
-}
-
-func (a *API) stopAll() {
-	if a.stopAllFunc != nil {
-		a.stopAllFunc()
-	}
-}
-
-func (a *API) flushLogs() {
-	if a.logFlushFunc != nil {
-		a.logFlushFunc()
-	}
 }
 
 // LifecycleLock — тот же замок жизненного цикла ядра, что берут обработчики и
