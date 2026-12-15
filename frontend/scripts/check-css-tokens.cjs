@@ -14,6 +14,7 @@ const TOKEN_FILES = [path.join(SRC, 'styles/tokens.css'), path.join(SRC, 'styles
 const TOKEN_FILES_SET = new Set(TOKEN_FILES);
 
 const DEPRECATED = {
+  '--font-mono': '--font-family-mono',
   '--primary': '--accent',
   '--color-primary': '--accent',
   '--fg-muted': '--fg-dim',

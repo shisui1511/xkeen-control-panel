@@ -5,9 +5,6 @@
    ============================================================ */
 
 :root {
-  /* Временный алиас обратной совместимости (удаляется в 157-08 вместе с 5 обращениями) */
-  --font-mono: var(--font-family-mono);
-
   /* Type */
   --font-family-sans:
     'Manrope', 'TwemojiMozilla', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
