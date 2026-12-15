@@ -11,6 +11,7 @@
     searchPlaceholder?: string;
     searchAriaLabel?: string;
     searchTestid?: string;
+    ariaLabel?: string;
     count?: string | number;
     showSearch?: boolean;
     clearLabel?: string;
@@ -29,6 +30,7 @@
     searchPlaceholder = '',
     searchAriaLabel,
     searchTestid,
+    ariaLabel,
     count,
     showSearch = true,
     clearLabel,
@@ -44,6 +46,9 @@
   const autoId = $props.id();
   const resolvedSearchId = $derived(searchId || autoId);
   const hasCount = $derived(count !== undefined && count !== '');
+  const resolvedLandmarkLabel = $derived(
+    ariaLabel || searchAriaLabel || searchPlaceholder || $t('app.search')
+  );
 
   function handleSearchInput(event: Event) {
     const value = (event.currentTarget as HTMLInputElement).value;
@@ -60,7 +65,12 @@
   <span class="ft-count mono" aria-live="polite">{count}</span>
 {/snippet}
 
-<div class={['filter-toolbar', className]} role="search" data-testid={testid || undefined}>
+<div
+  class={['filter-toolbar', className]}
+  role={showSearch ? 'search' : 'region'}
+  aria-label={resolvedLandmarkLabel}
+  data-testid={testid || undefined}
+>
   {#if showSearch}
     <div class="ft-search">
       <Input
@@ -114,7 +124,6 @@
     font-size: var(--font-size-xs);
     color: var(--fg-dim);
     white-space: nowrap;
-    overflow-wrap: anywhere;
     pointer-events: none;
   }
 
