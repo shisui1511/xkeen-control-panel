@@ -330,7 +330,7 @@
   .dns-banner {
     position: sticky;
     top: 0;
-    z-index: 6;
+    z-index: calc(var(--z-sticky-banner) + 5);
     margin: var(--spacing-2) var(--spacing-4) 0;
     padding: var(--spacing-2) var(--spacing-4);
     justify-content: space-between;
