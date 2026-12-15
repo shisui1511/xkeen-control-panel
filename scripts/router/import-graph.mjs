@@ -73,7 +73,7 @@ export function fsReader(frontendDir = FRONTEND_DIR) {
     },
     read(abs) {
       if (!cache.has(abs)) {
-        let text = null;
+        let text;
         try {
           text = readFileSync(abs, 'utf8');
         } catch {
