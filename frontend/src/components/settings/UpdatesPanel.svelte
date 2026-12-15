@@ -117,9 +117,10 @@
 
   const digest = $derived.by(() => {
     const highlights: string[] = [];
-    const seenHighlight: Record<string, true> = {};
-    const groups: Partial<Record<NoteKind, { items: NoteItem[]; more: number }>> = {};
-    const seenItem: Record<string, true> = {};
+    const seenHighlight: Record<string, true> = Object.create(null);
+    const groups: Partial<Record<NoteKind, { items: NoteItem[]; more: number }>> =
+      Object.create(null);
+    const seenItem: Record<string, true> = Object.create(null);
     for (const note of notes) {
       for (const line of note.summary) {
         const text = capitalize(line);
