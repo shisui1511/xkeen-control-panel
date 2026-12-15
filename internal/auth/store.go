@@ -74,9 +74,10 @@ type persistedAttempt struct {
 type fileStore struct {
 	dir    string
 	mu     sync.Mutex
-	closed bool
-	// sessionsSeq — номер последнего записанного снимка сессий (под mu).
-	sessionsSeq uint64
+	closed atomic.Bool
+	// sessionsSeq — номер последнего записанного снимка сессий (атомарный,
+	// чтобы неблокирующая финальная запись WR-02 сохраняла монотонность).
+	sessionsSeq atomic.Uint64
 	writes      atomic.Int64
 	// noSync — записи без fsync (finalWrites, остановка панели).
 	noSync atomic.Bool
@@ -160,10 +161,15 @@ func (s *fileStore) saveRateLimit(attempts map[string]LoginAttempts) error {
 	if s == nil {
 		return nil
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
+	if s.noSync.Load() {
+		if s.mu.TryLock() {
+			defer s.mu.Unlock()
+		}
+	} else {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+	}
+	if s.closed.Load() {
 		return nil
 	}
 
@@ -235,27 +241,24 @@ func (s *fileStore) loadSessions(fingerprint string) []*Session {
 	return sessions
 }
 
-// saveSessions пишет снимок сессий атомарно (tmp+rename) с правами 0600.
-// No-op после close() — не пишет на диск после Stop().
-//
-// seq — номер снимка (AuthService.snapshotSessionsLocked). Фоновая запись при
-// входе может дойти до s.mu позже синхронной записи удаления: снимок с номером не
-// больше уже записанного (sessionsSeq) пропускается, чтобы не вернуть на диск
-// завершённую сессию. seq == 0 — запись без условия.
-func (s *fileStore) saveSessions(fingerprint string, sessions []*Session, seq uint64) error {
-	if s == nil {
-		return nil
+// advanceSeq атомарно поднимает sessionsSeq до seq, если seq строго больше
+// текущего значения. При seq == 0 проверка пропускается (безусловная запись).
+func (s *fileStore) advanceSeq(seq uint64) bool {
+	if seq == 0 {
+		return true
 	}
+	for {
+		cur := s.sessionsSeq.Load()
+		if seq <= cur {
+			return false
+		}
+		if s.sessionsSeq.CompareAndSwap(cur, seq) {
+			return true
+		}
+	}
+}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return nil
-	}
-	if seq != 0 && seq <= s.sessionsSeq {
-		return nil
-	}
-
+func marshalSessions(fingerprint string, sessions []*Session) ([]byte, error) {
 	sf := sessionFile{
 		SchemaVersion:       storeSchemaVersion,
 		PasswordFingerprint: fingerprint,
@@ -273,29 +276,54 @@ func (s *fileStore) saveSessions(fingerprint string, sessions []*Session, seq ui
 			IP:         sess.IP,
 		})
 	}
+	return json.MarshalIndent(sf, "", "  ")
+}
 
-	data, err := json.MarshalIndent(sf, "", "  ")
+// saveSessions пишет снимок сессий атомарно (tmp+rename) с правами 0600.
+// No-op после close() — не пишет на диск после Stop().
+//
+// seq — номер снимка (AuthService.snapshotSessionsLocked). Фоновая запись может
+// дойти позже более нового снимка: снимок с номером не больше уже записанного
+// (sessionsSeq) пропускается, чтобы не вернуть на диск завершённую сессию.
+// seq == 0 — запись без условия.
+//
+// В режиме finalWrites (noSync) при занятом s.mu (фоновая запись застряла в
+// fsync на медленной флешке) финальный снимок пишется напрямую без ожидания
+// s.mu через AtomicWriteFileNoSync с атомарным CAS-обновлением sessionsSeq (WR-02).
+func (s *fileStore) saveSessions(fingerprint string, sessions []*Session, seq uint64) error {
+	if s == nil {
+		return nil
+	}
+	if s.noSync.Load() {
+		if s.mu.TryLock() {
+			defer s.mu.Unlock()
+		}
+	} else {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+	}
+	if s.closed.Load() || !s.advanceSeq(seq) {
+		return nil
+	}
+
+	data, err := marshalSessions(fingerprint, sessions)
 	if err != nil {
 		return err
 	}
 	if err := s.writeFile(s.path(), data); err != nil {
 		return err
 	}
-	if seq != 0 {
-		s.sessionsSeq = seq
-	}
 	s.writes.Add(1)
 	return nil
 }
 
-// close помечает store закрытым: последующие saveSessions становятся no-op.
+// close помечает store закрытым: последующие записи становятся no-op.
+// Не блокируется на s.mu, чтобы остановка не ждала застрявший фоновый fsync.
 func (s *fileStore) close() {
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	s.closed = true
-	s.mu.Unlock()
+	s.closed.Store(true)
 }
 
 // hashToken — hex(sha256(s)); используется и для session-токена, и для
