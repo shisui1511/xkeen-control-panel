@@ -54,8 +54,8 @@
   }
 </script>
 
-{#snippet control(extraClass: string)}
-  <label class="checkbox {extraClass}">
+<div class={['checkbox-field', className]}>
+  <label class="checkbox" for={inputId}>
     <input
       {...rest}
       id={inputId}
@@ -73,26 +73,23 @@
       <span>{label}</span>
     {/if}
   </label>
-{/snippet}
-
-{#if error || hint}
-  <div class="checkbox-field {className}">
-    {@render control('')}
-    {#if error}
-      <span class="error-text" id="{inputId}-error" role="alert">{error}</span>
-    {/if}
-    {#if hint}
-      <span class="form-hint" id="{inputId}-hint">{hint}</span>
-    {/if}
-  </div>
-{:else}
-  {@render control(className)}
-{/if}
+  {#if error}
+    <span class="error-text" id="{inputId}-error" role="alert">{error}</span>
+  {/if}
+  {#if hint}
+    <span class="form-hint" id="{inputId}-hint">{hint}</span>
+  {/if}
+</div>
 
 <style>
   .checkbox-field {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
+    color: var(--fg-primary);
+  }
+
+  .checkbox-field > .checkbox {
+    color: inherit;
   }
 </style>
