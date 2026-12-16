@@ -609,7 +609,14 @@
 
   async function rollbackKernel(name: string) {
     const displayName = name === 'xray' ? 'Xray' : 'Mihomo';
-    if (!confirm($t('svc.rollback_confirm_msg', { name: displayName }))) {
+    const confirmed = await showConfirm({
+      title: $t('settings.rollback_confirm_title'),
+      message: $t('svc.rollback_confirm_msg', { name: displayName }),
+      confirmLabel: $t('settings.rollback'),
+      cancelLabel: $t('app.cancel'),
+      variant: 'warning'
+    });
+    if (!confirmed) {
       return;
     }
     actionLoading[`rollback-${name}`] = true;
