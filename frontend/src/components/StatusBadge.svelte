@@ -7,9 +7,10 @@
     variant: 'running' | 'stopped' | 'warning' | 'idle' | 'info';
     label: string;
     pulse?: boolean;
+    testid?: string;
   }
 
-  let { variant, label, pulse = false }: Props = $props();
+  let { variant, label, pulse = false, testid }: Props = $props();
 
   const TONE: Record<Props['variant'], BadgeTone> = {
     running: 'success',
@@ -20,4 +21,4 @@
   };
 </script>
 
-<Badge variant="status" tone={TONE[variant]} {pulse} data-status={variant}>{label}</Badge>
+<Badge variant="status" tone={TONE[variant]} {pulse} {testid} data-status={variant}>{label}</Badge>

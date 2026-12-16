@@ -7,15 +7,16 @@
   interface Props {
     title: string;
     subtitle?: string;
+    testid?: string;
     actions?: Snippet;
     children?: Snippet;
   }
 
-  let { title, subtitle = '', actions, children }: Props = $props();
+  let { title, subtitle = '', testid, actions, children }: Props = $props();
 </script>
 
-<!-- Styles live in global.css under .page-header / .page-header-content / .page-header-actions -->
-<div class="page-header">
+<!-- Styles live in styles/layout.css under .page-header / .page-header-content / .page-header-actions -->
+<div class="page-header" data-testid={testid}>
   <div class="page-header-content">
     <div>
       <h1>{title}</h1>

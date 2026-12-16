@@ -22,6 +22,7 @@
     ariaDescribedby?: string;
     /** Значение поля неверно: скринридер называет поле ошибочным. */
     ariaInvalid?: boolean;
+    testid?: string;
     'data-testid'?: string;
     onchange?: (event: Event & { currentTarget: HTMLSelectElement }) => void;
     options?: Option[];
@@ -40,7 +41,8 @@
     ariaLabel,
     ariaDescribedby,
     ariaInvalid = false,
-    'data-testid': testId,
+    testid,
+    'data-testid': dataTestid,
     onchange,
     options,
     children
@@ -65,7 +67,7 @@
     aria-label={ariaLabel || title || undefined}
     aria-describedby={ariaDescribedby || undefined}
     aria-invalid={ariaInvalid ? 'true' : undefined}
-    data-testid={testId}
+    data-testid={testid ?? dataTestid}
     bind:value
     {onchange}
   >
@@ -117,7 +119,7 @@
     color: var(--fg-secondary);
   }
 
-  @media (max-width: 768px) {
+  @media (max-width: 768px), (pointer: coarse) {
     .xcp-select select {
       font-size: var(--font-size-lg);
     }
