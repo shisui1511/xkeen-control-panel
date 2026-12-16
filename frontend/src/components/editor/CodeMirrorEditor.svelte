@@ -420,14 +420,13 @@
 <svelte:window onkeydown={handleKeydown} />
 
 <div
-  class="editor-cm-wrapper"
-  class:is-fullscreen={isFullscreen}
+  class={['editor-cm-wrapper', { 'is-fullscreen': isFullscreen }]}
   {@attach mountEditor}
   {@attach syncSchema}
   {@attach syncReadOnly}
   {@attach syncContent}
 >
-  <div class="editor-cm-toolbar" class:is-fullscreen={isFullscreen}>
+  <div class={['editor-cm-toolbar', { 'is-fullscreen': isFullscreen }]}>
     <button
       type="button"
       class="editor-cm-tool-btn tap-zone-44"
@@ -471,7 +470,7 @@
 </div>
 
 <style>
-  /* .editor-cm-wrapper geometry is owned by global.css (unconditional
+  /* .editor-cm-wrapper geometry is owned by layout.css (unconditional
      !important rule) — keeping a second copy here risks silent drift. */
   :global(.cm-editor) {
     flex: 1 !important;
@@ -509,6 +508,8 @@
   }
   :global(.cm-content) {
     font-family: var(--font-family-mono) !important;
+    font-variant-ligatures: none;
+    hyphens: none;
   }
   :global(.cm-scroller::-webkit-scrollbar) {
     width: 6px;
@@ -526,27 +527,30 @@
   }
 
   /* Schema hover tooltip — modern IDE-grade layout matching Keenetic/Netcraze design system */
+  :global(.cm-tooltip) {
+    z-index: var(--z-dropdown);
+    max-width: min(580px, calc(100vw - var(--spacing-8)));
+    overflow-wrap: anywhere;
+  }
+
   :global(.cm-tooltip:has(.cm-schema-tooltip)),
   :global(.cm-tooltip:has(.cm6-json-schema-hover)) {
-    background: var(--bg-surface-elevated) !important;
+    background: var(--bg-elevated) !important;
     border: 1px solid var(--border-strong) !important;
     border-radius: var(--radius-lg) !important;
     box-shadow:
       var(--shadow-md),
       0 0 0 1px var(--border) !important;
     padding: 0 !important;
-    min-width: 320px;
-    max-width: min(580px, calc(100vw - 32px)) !important;
+    min-width: min(320px, calc(100vw - var(--spacing-8)));
+    max-width: min(580px, calc(100vw - var(--spacing-8))) !important;
     max-height: min(480px, 75vh) !important;
     overflow: hidden !important;
-    -webkit-backdrop-filter: blur(12px) !important;
-    backdrop-filter: blur(12px) !important;
-    z-index: 100 !important;
   }
 
   /* Tooltip arrow integration */
   :global(.cm-tooltip.cm-tooltip-above > .cm-tooltip-arrow:after) {
-    border-top-color: var(--bg-surface-elevated) !important;
+    border-top-color: var(--bg-elevated) !important;
   }
   :global(.cm-tooltip.cm-tooltip-below > .cm-tooltip-arrow:after) {
     border-bottom-color: var(--bg-card) !important;
@@ -584,7 +588,7 @@
   :global(.cm-schema-tooltip-name-group) {
     display: flex;
     align-items: baseline;
-    gap: 3px;
+    gap: var(--spacing-1);
     font-family: var(--font-family-mono);
     font-size: var(--font-size-sm);
     min-width: 0;
@@ -609,7 +613,7 @@
     font-family: var(--font-family-mono);
     font-size: var(--font-size-2xs);
     font-weight: 600;
-    padding: 1px 7px;
+    padding: var(--spacing-0-5) var(--spacing-2);
     border-radius: var(--radius-full);
     background: color-mix(in srgb, var(--accent) 15%, transparent);
     color: var(--accent);
@@ -618,7 +622,7 @@
   :global(.cm-schema-badge-required) {
     font-size: var(--font-size-2xs);
     font-weight: 600;
-    padding: 1px var(--spacing-1-5);
+    padding: var(--spacing-0-5) var(--spacing-1-5);
     border-radius: var(--radius-full);
     background: color-mix(in srgb, var(--danger) 15%, transparent);
     color: var(--danger);
@@ -629,9 +633,9 @@
     align-items: center;
     gap: var(--spacing-1);
     font-size: var(--font-size-2xs);
-    padding: 1px 7px;
+    padding: var(--spacing-0-5) var(--spacing-2);
     border-radius: var(--radius-full);
-    background: var(--bg-surface-elevated);
+    background: var(--bg-elevated);
     border: 1px solid var(--border);
     color: var(--fg-secondary);
   }
@@ -676,7 +680,7 @@
     border: 1px solid var(--border);
     font-family: var(--font-family-mono);
     font-size: 0.9em;
-    padding: 1px 5px;
+    padding: var(--spacing-0-5) var(--spacing-1-5);
     border-radius: var(--radius-xs);
   }
 
@@ -703,7 +707,7 @@
   }
   :global(.cm-schema-tooltip-description li:hover) {
     border-color: var(--border-strong);
-    background: var(--bg-surface-elevated);
+    background: var(--bg-elevated);
   }
   :global(.cm-schema-tooltip-description li p) {
     margin: 0;
@@ -713,7 +717,7 @@
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
     background: color-mix(in srgb, var(--accent) 10%, transparent);
-    padding: 1px 5px;
+    padding: var(--spacing-0-5) var(--spacing-1-5);
     border-radius: var(--radius-xs);
     display: inline-block;
     margin-right: var(--spacing-1);
@@ -856,9 +860,6 @@
   }
 
   @media (max-width: 768px) {
-    :global(.cm-editor) {
-      font-size: var(--font-size-lg);
-    }
     :global(.cm-gutters) {
       display: none !important;
     }
@@ -873,27 +874,39 @@
     :global(.cm-panel.cm-search input[name='replace']) {
       width: 100% !important;
       max-width: 100% !important;
-      font-size: var(--font-size-base);
-      height: 32px;
-    }
-    :global(.cm-panel.cm-search button[name='close']) {
-      min-width: 36px;
-      min-height: 36px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
-    :global(.cm-tooltip) {
-      max-width: 90vw !important;
-      word-break: break-word !important;
-      z-index: 60;
     }
   }
 
-  /* Сенсорная раскладка: «На весь экран» не накрывает первые строки, перенос по границам слов (§7 D-28) */
+  /* Сенсорная раскладка: 16px anti-zoom, кнопки поиска >=44px, «На весь экран» не накрывает первые строки (§7 D-28) */
   @media (max-width: 768px), (pointer: coarse) {
+    :global(.cm-editor) {
+      font-size: var(--font-size-lg);
+    }
+
+    :global(.cm-panel.cm-search input[name='search']),
+    :global(.cm-panel.cm-search input[name='replace']) {
+      font-size: var(--font-size-lg);
+      min-height: 44px;
+    }
+
+    :global(.cm-panel.cm-search button) {
+      min-width: 44px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: manipulation;
+    }
+
+    :global(.cm-panel.cm-search label) {
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      gap: var(--spacing-1-5);
+    }
+
     :global(.cm-content > .cm-line:nth-child(-n + 2)) {
-      padding-right: 48px;
+      padding-right: var(--spacing-12);
     }
 
     :global(.cm-content.cm-lineWrapping) {

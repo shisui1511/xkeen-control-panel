@@ -1,6 +1,8 @@
 <script lang="ts">
+  import type { Attachment } from 'svelte/attachments';
   import { t } from '../../i18n';
   import Icon from '../../lib/components/Icon.svelte';
+  import { clampToViewport, observeViewportReposition, portalToBody } from '../../lib/portal';
   import { matchXKeenStoplist } from '../../lib/xkeenStoplist';
   import { filesByPath, type FileState } from '../../lib/configLayer';
   import Badge, { type BadgeTone } from '../Badge.svelte';
@@ -161,8 +163,8 @@
     e.preventDefault();
     ctxMenu = {
       visible: true,
-      x: Math.min(e.clientX, window.innerWidth - 180),
-      y: Math.min(e.clientY, window.innerHeight - 200),
+      x: e.clientX,
+      y: e.clientY,
       file
     };
   }
@@ -170,6 +172,21 @@
   function closeContextMenu() {
     ctxMenu = { visible: false, x: 0, y: 0, file: null };
   }
+
+  // Позиционирование контекстного меню в body с зажимом к краям вьюпорта и rAF-пересчётом при scroll/resize.
+  const positionContextMenu: Attachment<HTMLElement> = (menu) => {
+    const x = ctxMenu.x;
+    const y = ctxMenu.y;
+    const place = () => {
+      const rect = menu.getBoundingClientRect();
+      const width = rect.width || 180;
+      const height = rect.height || 200;
+      const pos = clampToViewport(x, y, width, height, 8);
+      menu.style.left = `${pos.left}px`;
+      menu.style.top = `${pos.top}px`;
+    };
+    return observeViewportReposition(place);
+  };
 </script>
 
 <svelte:window
@@ -217,7 +234,7 @@
     </button>
   </div>
 
-  <div class="file-tree-body" class:scoped>
+  <div class={['file-tree-body', { scoped }]}>
     {#if status === 'loading'}
       <div class="ft-skeleton" aria-busy="true">
         {#each [0, 1, 2, 3, 4, 5] as i (i)}
@@ -310,9 +327,8 @@
   {@const owner = ownerOf(file)}
   {@const fileStatus = statusOf(file)}
   <button
-    class="file-row"
-    class:active={loadingPath ? busy : file.path === selectedFile}
-    class:busy
+    type="button"
+    class={['file-row', { active: loadingPath ? busy : file.path === selectedFile, busy }]}
     aria-busy={busy ? 'true' : undefined}
     data-path={file.path}
     onclick={() => onLoadFile(file.path, true)}
@@ -368,15 +384,17 @@
 {#if ctxMenu.visible && ctxMenu.file}
   {@const f = ctxMenu.file}
   <div
+    {@attach portalToBody}
+    {@attach positionContextMenu}
     class="file-context-menu"
     role="menu"
     tabindex="-1"
-    style="top: {ctxMenu.y}px; left: {ctxMenu.x}px;"
     onclick={(e) => e.stopPropagation()}
     onkeydown={(e) => e.stopPropagation()}
   >
     <div class="ctx-header monospace">{f.name}</div>
     <button
+      type="button"
       class="ctx-item"
       role="menuitem"
       onclick={() => {
@@ -397,6 +415,7 @@
       <span>{$t('editor.rename_file')}</span>
     </button>
     <button
+      type="button"
       class="ctx-item"
       role="menuitem"
       onclick={() => {
@@ -419,6 +438,7 @@
       <span>{$t('editor.duplicate_file')}</span>
     </button>
     <button
+      type="button"
       class="ctx-item"
       role="menuitem"
       onclick={() => {
@@ -441,6 +461,7 @@
       <span>{$t('editor.download_file')}</span>
     </button>
     <button
+      type="button"
       class="ctx-item"
       role="menuitem"
       onclick={() => {
@@ -462,6 +483,7 @@
     </button>
     <div class="ctx-divider"></div>
     <button
+      type="button"
       class="ctx-item ctx-danger"
       role="menuitem"
       onclick={() => {
@@ -515,7 +537,7 @@
 
   .file-search-input {
     width: 100%;
-    padding: 5px var(--spacing-6) 5px var(--spacing-2);
+    padding: var(--spacing-1) var(--spacing-6) var(--spacing-1) var(--spacing-2);
     font-size: var(--font-size-xs);
     height: 28px;
     background: var(--bg-elevated);
@@ -632,7 +654,7 @@
     flex-direction: column;
     align-items: stretch;
     gap: var(--spacing-1);
-    padding: 5px var(--spacing-2);
+    padding: var(--spacing-1-5) var(--spacing-2);
     border-radius: var(--radius-sm);
     border: none;
     background: transparent;
@@ -640,9 +662,10 @@
     font-size: var(--font-size-xs);
     cursor: pointer;
     text-align: left;
+    touch-action: manipulation;
     transition:
       color var(--transition-fast),
-      background var(--transition-fast);
+      background-color var(--transition-fast);
   }
 
   .file-row:hover {
@@ -673,9 +696,15 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .file-row.busy {
+    .file-row.busy,
+    .file-context-menu {
       animation: none;
     }
+  }
+
+  :global(:root[data-motion='reduced']) .file-row.busy,
+  :global(:root[data-motion='reduced']) .file-context-menu {
+    animation: none;
   }
 
   .fr-main {
@@ -793,19 +822,20 @@
   .sb-empty {
     padding: var(--spacing-1-5) var(--spacing-3);
     font-size: var(--font-size-xs);
-    color: var(--fg-faint);
+    color: var(--fg-dim);
   }
 
   /* Context Menu */
   .file-context-menu {
     position: fixed;
-    z-index: var(--z-overlay);
+    z-index: var(--z-popover);
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     box-shadow: var(--shadow-md);
     padding: var(--spacing-1);
     min-width: 170px;
+    max-width: calc(100vw - var(--spacing-4));
     display: flex;
     flex-direction: column;
     gap: 1px;
@@ -834,35 +864,66 @@
     border-radius: var(--radius-xs);
     cursor: pointer;
     text-align: left;
-    transition: background var(--transition-fast);
+    touch-action: manipulation;
+    transition: background-color var(--transition-fast);
   }
 
-  .ctx-item:hover {
-    background: var(--hover);
+  @media (hover: hover) {
+    .ctx-item:hover {
+      background: var(--hover);
+    }
+
+    .ctx-danger:hover {
+      background: color-mix(in srgb, var(--danger) 15%, transparent);
+    }
   }
 
   .ctx-danger {
     color: var(--danger);
   }
 
-  .ctx-danger:hover {
-    background: color-mix(in srgb, var(--danger) 15%, transparent);
-  }
-
   .ctx-divider {
     height: 1px;
     background: var(--border);
-    margin: 3px 0;
+    margin: var(--spacing-1) 0;
   }
 
-  @media (max-width: 768px) {
+  @media (max-width: 768px), (pointer: coarse) {
     .file-row {
-      min-height: 40px;
+      min-height: 44px;
       padding: var(--spacing-2-5) var(--spacing-3);
       gap: var(--spacing-2);
       font-size: var(--font-size-sm);
     }
 
+    .ctx-item {
+      min-height: 44px;
+      font-size: var(--font-size-sm);
+    }
+
+    .file-search-input {
+      min-height: var(--input-h);
+      height: var(--input-h);
+      font-size: var(--font-size-lg);
+      padding-right: var(--spacing-10);
+    }
+
+    .btn-new-file {
+      width: var(--btn-h);
+      height: var(--btn-h);
+    }
+
+    .file-tree-search-clear {
+      right: 0;
+      min-width: 44px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+  }
+
+  @media (max-width: 768px) {
     .fr-name {
       white-space: normal;
       overflow-wrap: anywhere;
@@ -890,24 +951,6 @@
       white-space: normal;
       overflow-wrap: anywhere;
       text-align: right;
-    }
-
-    .file-search-input {
-      height: 36px;
-      font-size: var(--font-size-sm);
-    }
-
-    .btn-new-file {
-      width: 36px;
-      height: 36px;
-    }
-
-    .file-tree-search-clear {
-      width: 28px;
-      height: 28px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
     }
   }
 </style>
