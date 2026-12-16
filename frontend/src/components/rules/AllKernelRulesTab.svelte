@@ -1,5 +1,7 @@
 <script lang="ts">
   import { t } from '../../i18n';
+  import type { Attachment } from 'svelte/attachments';
+  import { clampToViewport, observeViewportReposition, portalToBody } from '../../lib/portal';
   import Select from '../Select.svelte';
   import Spinner from '../Spinner.svelte';
   import EmptyState from '../EmptyState.svelte';
@@ -23,6 +25,9 @@
   let typeFilter = $state('');
   let proxyFilter = $state('');
   let activeDropdownKey = $state<string | null>(null);
+  let dropdownOpensUp = $state(false);
+  let activeAnchorEl: HTMLElement | null = null;
+  let activeMenuEl: HTMLElement | null = null;
 
   // Dynamic filter options
   let availableTypes = $derived.by(() => {
@@ -75,7 +80,7 @@
   }
 
   async function copyPayload(payload: string) {
-    activeDropdownKey = null;
+    closeDropdown();
     try {
       await navigator.clipboard.writeText(payload);
       showToast('success', $t('app.copied'));
@@ -85,7 +90,7 @@
   }
 
   async function copyFullRule(rule: KernelRule) {
-    activeDropdownKey = null;
+    closeDropdown();
     const text = `${rule.type},${rule.payload},${rule.proxy}`;
     try {
       await navigator.clipboard.writeText(text);
@@ -95,14 +100,57 @@
     }
   }
 
-  function toggleDropdown(e: MouseEvent, key: string) {
-    e.stopPropagation();
-    activeDropdownKey = activeDropdownKey === key ? null : key;
+  function closeDropdown() {
+    activeDropdownKey = null;
+    activeAnchorEl = null;
   }
 
-  function handleWindowClick() {
-    activeDropdownKey = null;
+  function toggleDropdown(e: MouseEvent, key: string) {
+    e.stopPropagation();
+    if (activeDropdownKey === key) {
+      closeDropdown();
+    } else {
+      activeAnchorEl = e.currentTarget as HTMLElement;
+      activeDropdownKey = key;
+    }
   }
+
+  function handleWindowClick(e: MouseEvent) {
+    if (!activeDropdownKey) return;
+    if (activeMenuEl?.contains(e.target as Node)) return;
+    closeDropdown();
+  }
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && activeDropdownKey) {
+      closeDropdown();
+    }
+  }
+
+  const positionDropdown: Attachment<HTMLElement> = (menu) => {
+    activeMenuEl = menu;
+    const place = () => {
+      if (!activeAnchorEl) return;
+      const anchor = activeAnchorEl.getBoundingClientRect();
+      const rect = menu.getBoundingClientRect();
+      const width = rect.width || 160;
+      const height = rect.height || 80;
+      let desiredTop = anchor.bottom + 4;
+      const opensUp = desiredTop + height > window.innerHeight - 8 && anchor.top - height - 4 >= 8;
+      if (opensUp) {
+        desiredTop = anchor.top - height - 4;
+      }
+      dropdownOpensUp = opensUp;
+      const pos = clampToViewport(anchor.right - width, desiredTop, width, height, 8);
+      menu.style.left = `${pos.left}px`;
+      menu.style.top = `${pos.top}px`;
+    };
+    const stop = observeViewportReposition(place);
+    return () => {
+      stop();
+      if (activeMenuEl === menu) activeMenuEl = null;
+    };
+  };
 
   function resetFilters() {
     searchQuery = '';
@@ -111,7 +159,7 @@
   }
 </script>
 
-<svelte:window onclick={handleWindowClick} />
+<svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} />
 
 <div class="kernel-rules-container">
   <!-- Filter Toolbar -->
@@ -217,22 +265,32 @@
                 </td>
                 <td class="col-actions">
                   <button
+                    type="button"
                     class="btn-more"
                     onclick={(e) => toggleDropdown(e, 'rule_' + i)}
                     aria-label={$t('rules.actions_col')}
+                    aria-haspopup="menu"
+                    aria-expanded={activeDropdownKey === 'rule_' + i}
                     title={$t('rules.actions_col')}
                   >
                     ⋯
                   </button>
                   {#if activeDropdownKey === 'rule_' + i}
                     <div
+                      {@attach portalToBody}
+                      {@attach positionDropdown}
                       class="dropdown-menu"
-                      class:dropdown-menu-up={i >= nonMatchRules.length - 2}
+                      class:dropdown-menu-up={dropdownOpensUp}
+                      role="menu"
                     >
-                      <button onclick={() => copyPayload(rule.payload)}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => copyPayload(rule.payload)}
+                      >
                         {$t('rules.copy_payload')}
                       </button>
-                      <button onclick={() => copyFullRule(rule)}>
+                      <button type="button" role="menuitem" onclick={() => copyFullRule(rule)}>
                         {$t('rules.copy_rule')}
                       </button>
                     </div>
@@ -256,19 +314,32 @@
                   </td>
                   <td class="col-actions">
                     <button
+                      type="button"
                       class="btn-more"
                       onclick={(e) => toggleDropdown(e, 'match_' + j)}
                       aria-label={$t('rules.actions_col')}
+                      aria-haspopup="menu"
+                      aria-expanded={activeDropdownKey === 'match_' + j}
                       title={$t('rules.actions_col')}
                     >
                       ⋯
                     </button>
                     {#if activeDropdownKey === 'match_' + j}
-                      <div class="dropdown-menu dropdown-menu-up">
-                        <button onclick={() => copyPayload(rule.proxy)}>
+                      <div
+                        {@attach portalToBody}
+                        {@attach positionDropdown}
+                        class="dropdown-menu"
+                        class:dropdown-menu-up={dropdownOpensUp}
+                        role="menu"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onclick={() => copyPayload(rule.proxy)}
+                        >
                           {$t('rules.copy_payload')}
                         </button>
-                        <button onclick={() => copyFullRule(rule)}>
+                        <button type="button" role="menuitem" onclick={() => copyFullRule(rule)}>
                           {$t('rules.copy_rule')}
                         </button>
                       </div>
@@ -497,14 +568,12 @@
   }
 
   .dropdown-menu {
-    position: absolute;
-    right: 4px;
-    top: 32px;
+    position: fixed;
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     box-shadow: var(--shadow-md);
-    z-index: var(--z-dropdown);
+    z-index: var(--z-popover);
     min-width: 160px;
     display: flex;
     flex-direction: column;
@@ -513,8 +582,6 @@
   }
 
   .dropdown-menu-up {
-    top: auto;
-    bottom: 32px;
     animation-name: menuPopUp;
   }
 
@@ -566,7 +633,6 @@
     }
 
     .dropdown-menu {
-      right: 0;
       min-width: 140px;
     }
   }
