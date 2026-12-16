@@ -1,5 +1,6 @@
 <script lang="ts">
   import Modal from '../Modal.svelte';
+  import Input from '../Input.svelte';
   import Select from '../Select.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../i18n';
@@ -32,35 +33,36 @@
   let genSNI = $state('');
   let genFlow = $state('xtls-rprx-vision');
   let genSecurity = $state('reality');
+  let genPublicKey = $state('');
   let genShortId = $state('');
-  let genSpiderDomain = $state('');
 
   function handleGenerate() {
-    let config: any = {};
+    let config: Record<string, unknown> = {};
     if (genProtocol === 'vless') {
+      const flow = genSecurity === 'none' ? '' : genFlow;
+      const sni = genSNI.trim();
       config = {
         protocol: 'vless',
         settings: {
           vnext: [
             {
-              address: genAddress,
+              address: genAddress.trim(),
               port: genPort,
-              users: [{ id: genUUID, encryption: 'none', flow: genFlow }]
+              users: [{ id: genUUID.trim(), encryption: 'none', ...(flow ? { flow } : {}) }]
             }
           ]
         },
         streamSettings: {
           network: 'tcp',
           security: genSecurity,
+          tlsSettings: genSecurity === 'tls' && sni ? { serverName: sni } : undefined,
           realitySettings:
             genSecurity === 'reality'
               ? {
-                  show: false,
-                  dest: genSpiderDomain + ':443',
-                  xver: 0,
-                  serverNames: [genSNI],
-                  privateKey: '', // User must fill
-                  shortIds: [genShortId]
+                  serverName: sni,
+                  fingerprint: 'chrome',
+                  publicKey: genPublicKey.trim(),
+                  shortId: genShortId.trim()
                 }
               : undefined
         }
@@ -171,6 +173,19 @@
         </div>
       {/if}
     </div>
+
+    {#if genSecurity === 'reality'}
+      <div class="form-group gen-group">
+        <label id="gen-publickey-label" for="gen-publickey" class="gen-label">Public Key</label>
+        <Input
+          id="gen-publickey"
+          aria-labelledby="gen-publickey-label"
+          bare
+          mono
+          bind:value={genPublicKey}
+        />
+      </div>
+    {/if}
   {/if}
 
   <div class="confirm-modal-actions gen-actions">
@@ -220,7 +235,6 @@
   }
 
   .gen-form-grid-half {
-    margin-bottom: var(--spacing-4);
     grid-template-columns: 1fr 1fr;
   }
 
