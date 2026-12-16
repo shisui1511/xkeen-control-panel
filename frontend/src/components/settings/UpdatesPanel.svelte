@@ -161,9 +161,10 @@
   const compareUrl = $derived.by(() => {
     const latest = notes[0];
     const from = info?.current_version || version;
-    if (!latest?.url) return '';
-    const m = latest.url.match(/^(https:\/\/github\.com\/[^/]+\/[^/]+)\/releases\/tag\/(.+)$/);
-    if (!m || !from || from === '...' || notes.length < 2) return latest.url;
+    const rawUrl = latest?.url?.trim();
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return '';
+    const m = rawUrl.match(/^(https:\/\/github\.com\/[^/]+\/[^/]+)\/releases\/tag\/(.+)$/);
+    if (!m || !from || from === '...' || notes.length < 2) return rawUrl;
     return `${m[1]}/compare/v${from.replace(/^v/, '')}...${m[2]}`;
   });
 
