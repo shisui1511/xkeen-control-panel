@@ -639,15 +639,4 @@
     background: var(--accent);
     width: 2px;
   }
-
-  /* Шторку и бэкдроп гасит motion.reduced в скрипте; здесь — переходы сплиттера (D-15) */
-  @media (prefers-reduced-motion: reduce) {
-    .editor-splitter::before {
-      transition: none;
-    }
-  }
-
-  :global(:root[data-motion='reduced']) .editor-splitter::before {
-    transition: none;
-  }
 </style>

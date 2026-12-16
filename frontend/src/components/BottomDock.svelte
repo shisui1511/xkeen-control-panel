@@ -212,16 +212,4 @@
     background: var(--on-deep-warning);
     box-shadow: 0 0 0 2px var(--bg-deep);
   }
-
-  @media (prefers-reduced-motion: reduce) {
-    .dock-led,
-    .dock-icon {
-      transition: none;
-    }
-  }
-
-  :global(:root[data-motion='reduced']) .dock-led,
-  :global(:root[data-motion='reduced']) .dock-icon {
-    transition: none;
-  }
 </style>
