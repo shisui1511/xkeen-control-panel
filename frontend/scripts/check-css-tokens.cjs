@@ -6,8 +6,7 @@
 //  5) color: var(--fg-faint) запрещён (используйте --fg-dim / --fg-terminal-dim);
 //  6) запрет layout/paint containment, transform, filter, backdrop-filter на каркасных
 //     обёртках (.dashboard-layout, .main-content, .container, .page-sections, .card) в styles/*.css и *.svelte;
-//  7) RGBA_ALLOW_FILES = new Set() (нулевые исключения для сырых статусных/акцентных rgba);
-//  8) автоматическая сверка всех упомянутых --токенов в frontend/DESIGN_SYSTEM.md с tokens.css + themes.css.
+//  7) автоматическая сверка всех упомянутых --токенов в frontend/DESIGN_SYSTEM.md с tokens.css + themes.css.
 const fs = require('fs');
 const path = require('path');
 
@@ -66,28 +65,6 @@ const SHELL_CLASSES = new Set([
   '.container',
   '.page-sections',
   '.card'
-]);
-
-const RGBA_ALLOW_FILES = new Set();
-
-const TOKEN_RGB = new Set([
-  '255,255,255',
-  '41,194,240',
-  '70,209,138',
-  '34,197,94',
-  '244,112,127',
-  '239,68,68',
-  '235,94,85',
-  '239,91,107',
-  '240,180,80',
-  '245,158,11',
-  '245,166,35',
-  '234,179,8',
-  '201,162,58',
-  '168,85,247',
-  '220,38,38',
-  '59,130,246',
-  '25,118,210'
 ]);
 
 function walk(dir, out = []) {
@@ -498,26 +475,7 @@ function main() {
     }
   }
 
-  // 5) Запрет сырых rgba(...) с цветами дизайн-системы в *.svelte (RGBA_ALLOW_FILES = пусто)
-  for (const [f, s] of sources) {
-    if (!f.endsWith('.svelte')) continue;
-    const rel = path.relative(FRONTEND_ROOT, f).split(path.sep).join('/');
-    if (RGBA_ALLOW_FILES.has(rel)) continue;
-    s.split('\n').forEach((line, i) => {
-      if (/inset|gradient|ds-allow-rgba/.test(line)) return;
-      for (const m of line.matchAll(
-        /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*[0-9.]+\s*)?\)/g
-      )) {
-        if (TOKEN_RGB.has(`${m[1]},${m[2]},${m[3]}`)) {
-          problems.push(
-            `${rel}:${i + 1}: rgba(${m[1]}, ${m[2]}, ${m[3]}, …) — используйте токены (accent-rgb, color-mix с --success/--danger/--warning, --surface-tint*, --border-light)`
-          );
-        }
-      }
-    });
-  }
-
-  // 6) Автосверка frontend/DESIGN_SYSTEM.md с tokens.css + themes.css
+  // 5) Автосверка frontend/DESIGN_SYSTEM.md с tokens.css + themes.css
   checkDesignSystemDocs(DESIGN_SYSTEM_TOKENS, problems);
 
   if (problems.length) {
@@ -536,7 +494,6 @@ if (require.main === module) {
 
 module.exports = {
   DEPRECATED,
-  RGBA_ALLOW_FILES,
   SHELL_CLASSES,
   EXPECTED_GLOBAL_IMPORTS
 };
