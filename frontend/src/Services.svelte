@@ -1500,8 +1500,7 @@
               {:else}
                 {@const busyLabel = stageLabelKey(mihomo)}
                 <button
-                  class="btn btn-sm btn-secondary"
-                  class:btn-icon={!busyLabel}
+                  class={['btn btn-sm btn-secondary', { 'btn-icon-only': !busyLabel }]}
                   onclick={() => installKernel('mihomo')}
                   disabled={mihomo?.status === 'downloading' || mihomo?.status === 'installing'}
                   title={$t(busyLabel ?? 'svc.reinstall_tooltip')}
@@ -1563,7 +1562,7 @@
                 accept=".gz,.zip,application/octet-stream,*"
               />
               <button
-                class="btn btn-sm btn-secondary btn-icon"
+                class="btn btn-sm btn-secondary btn-icon-only"
                 onclick={() => fileInputRefs['mihomo']?.click()}
                 disabled={mihomo?.status === 'downloading' ||
                   mihomo?.status === 'installing' ||
@@ -1654,8 +1653,7 @@
               {:else}
                 {@const busyLabel = stageLabelKey(xray)}
                 <button
-                  class="btn btn-sm btn-secondary"
-                  class:btn-icon={!busyLabel}
+                  class={['btn btn-sm btn-secondary', { 'btn-icon-only': !busyLabel }]}
                   onclick={() => installKernel('xray')}
                   disabled={xray?.status === 'downloading' || xray?.status === 'installing'}
                   title={$t(busyLabel ?? 'svc.reinstall_tooltip')}
@@ -1717,7 +1715,7 @@
                 accept=".gz,.zip,application/octet-stream,*"
               />
               <button
-                class="btn btn-sm btn-secondary btn-icon"
+                class="btn btn-sm btn-secondary btn-icon-only"
                 onclick={() => fileInputRefs['xray']?.click()}
                 disabled={xray?.status === 'downloading' ||
                   xray?.status === 'installing' ||
@@ -1951,12 +1949,12 @@
   .mihomo-no-api-icon {
     display: inline-flex;
     flex-shrink: 0;
-    padding-top: 3px;
+    padding-top: var(--spacing-0-5);
   }
 
   .mihomo-no-api-hint {
     color: var(--fg-dim);
-    padding-left: 18px;
+    padding-left: var(--spacing-5);
   }
 
   .mihomo-api-badge-link {
@@ -2068,7 +2066,7 @@
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    border: 2px solid var(--border-hover);
+    border: 2px solid var(--border-strong);
     position: relative;
     transition: border-color var(--transition-fast);
   }
@@ -2159,12 +2157,6 @@
   /* Hero Actions */
   .hero-actions {
     margin-top: auto;
-  }
-
-  .btn-warning-soft {
-    background: color-mix(in srgb, var(--warning) 15%, transparent);
-    color: var(--warning);
-    border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
   }
 
   /* Updates Card */
@@ -2283,7 +2275,7 @@
 
   /* Restart Log & Entware Section */
   .empty-state {
-    padding: 28px var(--spacing-4);
+    padding: var(--spacing-8) var(--spacing-4);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2336,7 +2328,7 @@
     font-size: var(--font-size-xs);
     color: var(--fg-dim);
     white-space: pre-wrap;
-    word-break: break-all;
+    overflow-wrap: anywhere;
     max-height: 120px;
     overflow-y: auto;
     background: var(--surface-tint);
@@ -2432,6 +2424,13 @@
     .services-top-grid,
     .services-bottom-grid {
       grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 768px) {
+    .channel-row {
+      flex-direction: column;
+      align-items: flex-start;
     }
   }
 
