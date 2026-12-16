@@ -53,9 +53,14 @@
   {#each items as item (item.value)}
     <button
       type="button"
-      class="seg-item {item.class ?? ''}"
-      class:active={item.value === value}
-      class:partial={item.value !== value && partial.includes(item.value)}
+      class={[
+        'seg-item',
+        item.class,
+        {
+          active: item.value === value,
+          partial: item.value !== value && partial.includes(item.value)
+        }
+      ]}
       data-value={item.value}
       data-testid={item.testId}
       aria-pressed={pressedState(item)}
@@ -74,10 +79,14 @@
     position: relative;
     isolation: isolate;
     display: inline-flex;
+    align-items: center;
+    min-height: var(--btn-h);
     border: 1px solid var(--border-control);
     border-radius: var(--radius-md);
     max-width: 100%;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
+    touch-action: manipulation;
     flex-wrap: nowrap;
     padding: var(--spacing-0-5);
     gap: var(--spacing-0-5);
@@ -135,13 +144,16 @@
     color: var(--fg-secondary);
     white-space: nowrap;
     cursor: pointer;
+    touch-action: manipulation;
     transition:
       background var(--transition-fast),
       color var(--transition-fast);
   }
 
-  .seg-item:hover:not(.active):not(.partial) {
-    color: var(--fg-primary);
+  @media (hover: hover) {
+    .seg-item:hover:not(.active):not(.partial) {
+      color: var(--fg-primary);
+    }
   }
 
   .seg-item.active {

@@ -55,19 +55,26 @@
   // смене размеров полосы и вкладок (подписи меняются вместе с items).
   function edgeFade(node: HTMLElement) {
     void items;
+    let rafId = 0;
     const update = () => {
+      rafId = 0;
       const max = node.scrollWidth - node.clientWidth;
       node.toggleAttribute('data-more-start', max > 1 && node.scrollLeft > 1);
       node.toggleAttribute('data-more-end', max > 1 && node.scrollLeft < max - 1);
     };
-    const resize = new ResizeObserver(update);
+    const scheduleUpdate = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(update);
+    };
+    const resize = new ResizeObserver(scheduleUpdate);
     resize.observe(node);
     for (const tab of node.querySelectorAll('.tab-btn')) resize.observe(tab);
-    node.addEventListener('scroll', update, { passive: true });
+    node.addEventListener('scroll', scheduleUpdate, { passive: true });
     update();
     return () => {
+      if (rafId) cancelAnimationFrame(rafId);
       resize.disconnect();
-      node.removeEventListener('scroll', update);
+      node.removeEventListener('scroll', scheduleUpdate);
     };
   }
 
@@ -143,6 +150,7 @@
     border-bottom: 1px solid var(--border);
     overflow-x: auto;
     overflow-y: hidden;
+    overscroll-behavior-x: contain;
     flex-wrap: nowrap;
     scrollbar-width: none;
     -ms-overflow-style: none;
@@ -177,8 +185,8 @@
     background: var(--bg-elevated);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
-    padding: 3px;
-    gap: 3px;
+    padding: var(--spacing-0-5);
+    gap: var(--spacing-0-5);
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
@@ -188,12 +196,13 @@
     flex-shrink: 0;
     background: transparent;
     border: 0;
-    padding: 11px var(--spacing-4);
+    padding: var(--spacing-2-5) var(--spacing-4);
     font-family: inherit;
     font-size: var(--font-size-base);
     font-weight: 600;
     color: var(--fg-secondary);
     cursor: pointer;
+    touch-action: manipulation;
     white-space: nowrap;
     border-bottom: 2px solid transparent;
     margin-bottom: -1px;
@@ -203,15 +212,10 @@
       background var(--transition-fast);
   }
 
-  /* Касание на телефоне и планшете: цель не меньше 44 px */
-  @media (max-width: 768px) and (pointer: coarse) {
-    .tabs-line .tab-btn {
-      min-height: 44px;
+  @media (hover: hover) {
+    .tab-btn:hover:not(:disabled) {
+      color: var(--fg-primary);
     }
-  }
-
-  .tab-btn:hover:not(:disabled) {
-    color: var(--fg-primary);
   }
 
   .tab-btn:disabled {
@@ -229,14 +233,24 @@
     margin-bottom: 0;
     border-radius: var(--radius-sm);
     padding: var(--spacing-1) var(--spacing-3);
-    height: 28px;
+    min-height: 28px;
     display: inline-flex;
     align-items: center;
     font-size: var(--font-size-xs);
   }
 
-  .tabs-pill .tab-btn:hover:not(:disabled):not(.active) {
-    background: var(--hover);
+  @media (hover: hover) {
+    .tabs-pill .tab-btn:hover:not(:disabled):not(.active) {
+      background: var(--hover);
+    }
+  }
+
+  /* Касание на телефоне и планшете: цель не меньше 44 px */
+  @media (max-width: 768px), (pointer: coarse) {
+    .tabs-line .tab-btn,
+    .tabs-pill .tab-btn {
+      min-height: 44px;
+    }
   }
 
   .tabs-pill .tab-btn.active {
