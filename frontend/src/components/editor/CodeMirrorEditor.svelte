@@ -40,7 +40,6 @@
     foldGutter,
     indentOnInput,
     syntaxHighlighting,
-    defaultHighlightStyle,
     HighlightStyle,
     bracketMatching,
     foldKeymap,

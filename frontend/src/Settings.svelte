@@ -2,7 +2,6 @@
   import Toggle from './components/Toggle.svelte';
   import { onMount } from 'svelte';
   import { setAnimationsEnabled } from './lib/motion.svelte';
-  import Modal from './components/Modal.svelte';
   import { t, tp, setLang, currentLang, getAvailableLangs, type Lang } from './i18n';
   import Icon, { type IconName } from './lib/components/Icon.svelte';
   import StorageCard from './lib/components/StorageCard.svelte';

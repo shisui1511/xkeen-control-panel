@@ -3,7 +3,6 @@
   import Icon from '../../lib/components/Icon.svelte';
   import Card from '../Card.svelte';
   import Section from '../Section.svelte';
-  import Skeleton from '../Skeleton.svelte';
   import type { SystemStats } from './SystemResourcesWidget.svelte';
   import { xkeenVersionLabel, type XKeenState } from '../../lib/xkeenState';
 
