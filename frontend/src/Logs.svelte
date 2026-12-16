@@ -1331,10 +1331,6 @@
     padding: 1px;
   }
 
-  .source-pills::-webkit-scrollbar {
-    display: none;
-  }
-
   .source-pill {
     flex-shrink: 0;
     white-space: nowrap;
