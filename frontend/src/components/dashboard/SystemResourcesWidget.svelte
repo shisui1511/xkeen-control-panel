@@ -38,11 +38,9 @@
 
   let {
     systemStats,
-    loadHistory = [],
     sparklineData = null
   }: {
     systemStats: SystemStats | null;
-    loadHistory?: number[];
     sparklineData?: { line: string; fill: string } | null;
   } = $props();
 

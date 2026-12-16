@@ -9,13 +9,11 @@
   let {
     open: isOpen = false,
     onclose: onClose,
-    systemStats,
-    panelVersion
+    systemStats
   }: {
     open: boolean;
     onclose: () => void;
     systemStats: SystemStats | null;
-    panelVersion: string;
   } = $props();
 
   const goRuntime = $derived(systemStats?.go_runtime);

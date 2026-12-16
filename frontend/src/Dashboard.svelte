@@ -1159,7 +1159,7 @@
 
                 <!-- System Resources (DASH-01, DASH-04) -->
                 <div class="dash-section">
-                  <SystemResourcesWidget {systemStats} {loadHistory} {sparklineData} />
+                  <SystemResourcesWidget {systemStats} {sparklineData} />
                 </div>
 
                 <!-- Traffic & Network Telemetry (DASH-01) -->
@@ -1172,7 +1172,7 @@
               <div class="dash-col-right">
                 <!-- Quick Actions (DASH-02) -->
                 <div class="dash-section">
-                  <QuickActionsWidget onSwitchTab={switchTab} />
+                  <QuickActionsWidget />
                 </div>
 
                 <!-- System Info (DASH-04, D-08) -->
@@ -1366,12 +1366,7 @@
 {#if legacyWindowOpen}
   <LegacyResetModal />
 {/if}
-<SystemAboutModal
-  open={showAboutModal}
-  onclose={() => (showAboutModal = false)}
-  {systemStats}
-  {panelVersion}
-/>
+<SystemAboutModal open={showAboutModal} onclose={() => (showAboutModal = false)} {systemStats} />
 
 <style>
   /* Dashboard 60/40 Layout Grid (DASH-01) */

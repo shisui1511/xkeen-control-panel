@@ -6,8 +6,6 @@
   import { clientExitIpStore, fetchClientExitIP, type ClientExitIPInfo } from '../../lib/clientIp';
   import { clampToViewport, observeViewportReposition, portalToBody } from '../../lib/portal';
 
-  let { compact = false }: { compact?: boolean } = $props();
-
   let isOpen = $state(false);
 
   const info = $derived<ClientExitIPInfo>($clientExitIpStore);

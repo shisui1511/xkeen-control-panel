@@ -18,12 +18,6 @@
   import type { RefreshOutcome, SourcesView } from '../../lib/configSources';
   import { refreshToast } from '../../lib/nodesView';
 
-  let {
-    onSwitchTab
-  }: {
-    onSwitchTab?: (tab: string) => void;
-  } = $props();
-
   let isRefreshingSubs = $state(false);
   let isTestingLatency = $state(false);
   let isResettingSessions = $state(false);
