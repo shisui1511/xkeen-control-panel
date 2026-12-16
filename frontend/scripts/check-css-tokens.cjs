@@ -5,7 +5,7 @@
 //  4) var(--x, запасное) для токена из :root (tokens.css + themes.css) запрещено;
 //  5) color: var(--fg-faint) запрещён (используйте --fg-dim / --fg-terminal-dim);
 //  6) запрет layout/paint containment, transform, filter, backdrop-filter на каркасных
-//     обёртках (.dashboard-layout, .main-content, .container, .page-sections, .card) в styles/*.css;
+//     обёртках (.dashboard-layout, .main-content, .container, .page-sections, .card) в styles/*.css и *.svelte;
 //  7) RGBA_ALLOW_FILES = new Set() (нулевые исключения для сырых статусных/акцентных rgba);
 //  8) автоматическая сверка всех упомянутых --токенов в frontend/DESIGN_SYSTEM.md с tokens.css + themes.css.
 const fs = require('fs');
@@ -484,12 +484,18 @@ function main() {
     }
   }
 
-  // 4) Запрет layout/paint containment, transform, filter, backdrop-filter на каркасных обёртках в styles/*.css
+  // 4) Запрет layout/paint containment, transform, filter, backdrop-filter на каркасных обёртках в styles/*.css и *.svelte
   for (const [f, s] of sources) {
-    if (!f.endsWith('.css') || path.dirname(f) !== STYLES_DIR || f === GLOBAL) continue;
     const rel = path.relative(FRONTEND_ROOT, f).split(path.sep).join('/');
-    const clean = stripCssCommentsPreserveLines(s);
-    checkShellContainment(clean, rel, 0, s, problems);
+    if (f.endsWith('.css') && path.dirname(f) === STYLES_DIR && f !== GLOBAL) {
+      const clean = stripCssCommentsPreserveLines(s);
+      checkShellContainment(clean, rel, 0, s, problems);
+    } else if (f.endsWith('.svelte')) {
+      for (const block of extractStyleBlocksWithOffsets(s)) {
+        const clean = stripCssCommentsPreserveLines(block.text);
+        checkShellContainment(clean, rel, block.offset, s, problems);
+      }
+    }
   }
 
   // 5) Запрет сырых rgba(...) с цветами дизайн-системы в *.svelte (RGBA_ALLOW_FILES = пусто)

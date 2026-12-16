@@ -288,6 +288,97 @@ function checkOrphanGlobalKeyframes(globalKeyframes, sources, problems) {
   }
 }
 
+function splitTopLevelSelectors(rawSelector) {
+  const parts = [];
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let start = 0;
+  for (let i = 0; i < rawSelector.length; i++) {
+    const ch = rawSelector[i];
+    if (ch === '(') parenDepth++;
+    else if (ch === ')' && parenDepth > 0) parenDepth--;
+    else if (ch === '[') bracketDepth++;
+    else if (ch === ']' && bracketDepth > 0) bracketDepth--;
+    else if (ch === ',' && parenDepth === 0 && bracketDepth === 0) {
+      const item = rawSelector.slice(start, i).replace(/\s+/g, ' ').trim();
+      if (item) parts.push(item);
+      start = i + 1;
+    }
+  }
+  const tail = rawSelector.slice(start).replace(/\s+/g, ' ').trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function addCount(map, key) {
+  map.set(key, (map.get(key) || 0) + 1);
+}
+
+function collectReducedMotionSelectors(css, inReducedMedia, prmSelectors, dmSelectors) {
+  const len = css.length;
+  let i = 0;
+  let selStart = 0;
+  while (i < len) {
+    const ch = css[i];
+    if (ch === '{') {
+      const rawSel = css.slice(selStart, i).replace(/\s+/g, ' ').trim();
+      const blockStart = i + 1;
+      let depth = 1;
+      let j = blockStart;
+      while (j < len && depth > 0) {
+        if (css[j] === '{') depth++;
+        else if (css[j] === '}') depth--;
+        j++;
+      }
+      const body = css.slice(blockStart, j - 1);
+      if (/^@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)$/i.test(rawSel)) {
+        collectReducedMotionSelectors(body, true, prmSelectors, dmSelectors);
+      } else if (/^@(?:media|supports)\b/i.test(rawSel)) {
+        collectReducedMotionSelectors(body, inReducedMedia, prmSelectors, dmSelectors);
+      } else if (!rawSel.startsWith('@')) {
+        for (const sel of splitTopLevelSelectors(rawSel)) {
+          if (inReducedMedia) {
+            addCount(prmSelectors, sel);
+          } else {
+            const dmPrefixRe =
+              /^(?::global\(\s*)?:root\[data-motion=['"]reduced['"]\](?:\s*\))?\s*/;
+            if (dmPrefixRe.test(sel)) {
+              const target = sel.replace(dmPrefixRe, '').replace(/\s+/g, ' ').trim() || '*';
+              addCount(dmSelectors, target);
+            }
+          }
+        }
+      }
+      i = j;
+      selStart = j;
+      continue;
+    }
+    if (ch === ';') selStart = i + 1;
+    i++;
+  }
+}
+
+function checkReducedMotionSymmetry(cssToCheck, rel, problems) {
+  const prmSelectors = new Map();
+  const dmSelectors = new Map();
+  collectReducedMotionSelectors(cssToCheck, false, prmSelectors, dmSelectors);
+
+  for (const [sel, count] of prmSelectors) {
+    if ((dmSelectors.get(sel) || 0) < count) {
+      problems.push(
+        `${rel}: селектор «${sel}» в @media (prefers-reduced-motion: reduce) не имеет симметричного :root[data-motion='reduced']`
+      );
+    }
+  }
+  for (const [sel, count] of dmSelectors) {
+    if ((prmSelectors.get(sel) || 0) < count) {
+      problems.push(
+        `${rel}: селектор «${sel}» в :root[data-motion='reduced'] не имеет симметричного @media (prefers-reduced-motion: reduce)`
+      );
+    }
+  }
+}
+
 function main() {
   const files = walk(SRC);
   const sources = new Map();
@@ -322,24 +413,14 @@ function main() {
       checkJsMotionRules(text, rel, file, problems);
     }
 
-    // Симметрия @media (prefers-reduced-motion: reduce) <-> :root[data-motion='reduced']
+    // Симметрия @media (prefers-reduced-motion: reduce) <-> :root[data-motion='reduced'] по каждому селектору
     if (file.endsWith('.css') || file.endsWith('.svelte')) {
       const cssToCheck = file.endsWith('.css')
         ? stripCssCommentsPreserveLines(text)
         : extractStyleBlocksWithOffsets(text)
             .map((b) => stripCssCommentsPreserveLines(b.text))
             .join('\n');
-      const hasPrm = /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/.test(cssToCheck);
-      const hasDataMotion = /:root\[data-motion=['"]reduced['"]\]/.test(cssToCheck);
-      if (hasPrm && !hasDataMotion) {
-        problems.push(
-          `${rel}: есть @media (prefers-reduced-motion: reduce), но отсутствует симметричное :root[data-motion='reduced']`
-        );
-      } else if (!hasPrm && hasDataMotion) {
-        problems.push(
-          `${rel}: есть :root[data-motion='reduced'], но отсутствует симметричное @media (prefers-reduced-motion: reduce)`
-        );
-      }
+      checkReducedMotionSymmetry(cssToCheck, rel, problems);
     }
   }
 

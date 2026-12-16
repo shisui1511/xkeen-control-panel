@@ -13,7 +13,7 @@ const path = require('path');
 
 const SRC = path.join(__dirname, '../src');
 const BASELINE = path.join(__dirname, 'inline-styles-baseline.json');
-const STATIC_STYLE = /\sstyle="([^"]*)"/g;
+const STATIC_STYLE = /\sstyle=(["'])([\s\S]*?)\1/g;
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -247,7 +247,7 @@ function main() {
     let m;
     STATIC_STYLE.lastIndex = 0;
     while ((m = STATIC_STYLE.exec(text)) !== null) {
-      if (m[1].includes('{')) continue;
+      if (m[2].includes('{')) continue;
       counts[rel] = (Object.hasOwn(counts, rel) ? counts[rel] : 0) + 1;
       if (!Object.hasOwn(where, rel)) where[rel] = [];
       where[rel].push(text.slice(0, m.index).split('\n').length);

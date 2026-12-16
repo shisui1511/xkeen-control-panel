@@ -15,9 +15,9 @@ const SCANNED_STYLE_LAYERS = new Set([
 
 // Хешевая запись цвета: # + 3/4/6/8 hex-знаков, на границе слова.
 const HEX_VALUE_RE = /#[0-9a-fA-F]{8}\b|#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{4}\b|#[0-9a-fA-F]{3}\b/g;
-// Сырые числовые rgb()/rgba() в не-цветовых слоях (tokens/primitives/layout.css);
-// rgba(var(--accent-rgb), a) использует var(...) и под эту регулярку не попадает.
-const RAW_RGB_RE = /\brgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}[^)]*\)/gi;
+// Сырые числовые rgb()/rgba()/hsl()/hsla()/oklch(); rgba(var(--accent-rgb), a) использует var(...) и пропускается.
+const RAW_RGB_RE = /\brgba?\(\s*\d{1,3}[\s,]+[^)]*\)/gi;
+const RAW_FUNC_COLOR_RE = /\b(?:hsla?|oklch)\(\s*(?!var\()[^)]+\)/gi;
 
 // Декларация CSS "property: value" до ';', '}' или конца строки.
 const DECLARATION_RE = /[a-zA-Z-]+\s*:\s*([^;{}]+)(?=[;}]|$)/g;
@@ -64,6 +64,11 @@ function findColorsInDeclarations(text, includeRawRgb) {
       RAW_RGB_RE.lastIndex = 0;
       while ((rgbMatch = RAW_RGB_RE.exec(value)) !== null) {
         results.push({ value: rgbMatch[0], index: valueStart + rgbMatch.index });
+      }
+      let funcMatch;
+      RAW_FUNC_COLOR_RE.lastIndex = 0;
+      while ((funcMatch = RAW_FUNC_COLOR_RE.exec(value)) !== null) {
+        results.push({ value: funcMatch[0], index: valueStart + funcMatch.index });
       }
     }
   }
@@ -125,7 +130,7 @@ function scanContent(content, relFile) {
   }
 
   for (const block of extractStyleBlocks(content)) {
-    for (const hit of findColorsInDeclarations(block.text, false)) {
+    for (const hit of findColorsInDeclarations(block.text, true)) {
       if (isWhitelisted(relFile, hit.value)) continue;
       findings.push({
         file: relFile,
@@ -136,7 +141,7 @@ function scanContent(content, relFile) {
   }
 
   for (const attr of extractInlineStyleAttrs(content)) {
-    for (const hit of findColorsInDeclarations(attr.text, false)) {
+    for (const hit of findColorsInDeclarations(attr.text, true)) {
       if (isWhitelisted(relFile, hit.value)) continue;
       findings.push({
         file: relFile,
