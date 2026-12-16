@@ -38,6 +38,7 @@ export function swipeToDismiss(opts: SwipeOptions): Attachment<HTMLElement> {
     let moveRaf = 0;
     let snapTimer: ReturnType<typeof setTimeout> | null = null;
     let activeBound = false;
+    let touchedEl: HTMLElement | null = null;
     const moving = () => opts.target?.() ?? node;
 
     function cancelMoveRaf() {
@@ -58,6 +59,7 @@ export function swipeToDismiss(opts: SwipeOptions): Attachment<HTMLElement> {
       moveRaf = 0;
       if (!tracking || !engaged) return;
       const el = moving();
+      touchedEl = el;
       el.style.transition = 'none';
       el.style.transform =
         opts.direction === 'down' ? `translateY(${offset}px)` : `translateX(${-offset}px)`;
@@ -72,6 +74,7 @@ export function swipeToDismiss(opts: SwipeOptions): Attachment<HTMLElement> {
     function snapBack() {
       clearSnapTimer();
       const el = moving();
+      touchedEl = el;
       el.style.transition = motion.reduced
         ? ''
         : `transform var(--duration-enter) var(--ease-standard)`;
@@ -153,10 +156,17 @@ export function swipeToDismiss(opts: SwipeOptions): Attachment<HTMLElement> {
 
     node.addEventListener('touchstart', onStart, { passive: true });
     return () => {
+      const hadPendingSnap = snapTimer !== null;
       node.removeEventListener('touchstart', onStart);
       detachActive();
       cancelMoveRaf();
       clearSnapTimer();
+      if (engaged || hadPendingSnap) {
+        const el = touchedEl ?? moving();
+        el.style.transform = '';
+        el.style.transition = '';
+      }
+      touchedEl = null;
     };
   };
 }
