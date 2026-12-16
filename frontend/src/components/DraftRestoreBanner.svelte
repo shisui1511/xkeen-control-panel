@@ -47,6 +47,7 @@
       stroke-width="2"
       stroke-linecap="round"
       stroke-linejoin="round"
+      aria-hidden="true"
     >
       <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
       <line x1="12" y1="9" x2="12" y2="13" />
@@ -72,12 +73,12 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--spacing-4);
-    padding: var(--spacing-3) 18px;
+    padding: var(--spacing-3) var(--spacing-4);
     background: color-mix(in srgb, var(--warning) 12%, transparent);
     border: 1px solid var(--warning);
     border-radius: var(--radius-md);
     margin-bottom: var(--spacing-4);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+    box-shadow: var(--shadow-sm);
     animation: fadeIn var(--duration-enter) var(--ease-out);
   }
 
@@ -97,6 +98,7 @@
 
   .banner-text {
     line-height: 1.4;
+    overflow-wrap: anywhere;
   }
 
   .banner-actions {
@@ -119,7 +121,7 @@
     }
     :global(.banner-actions .btn) {
       width: 100%;
-      min-height: 38px;
+      min-height: var(--btn-h);
       justify-content: center;
     }
   }
@@ -133,5 +135,15 @@
       opacity: 1;
       transform: translateY(0);
     }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .draft-restore-banner {
+      animation: none;
+    }
+  }
+
+  :global(:root[data-motion='reduced']) .draft-restore-banner {
+    animation: none;
   }
 </style>

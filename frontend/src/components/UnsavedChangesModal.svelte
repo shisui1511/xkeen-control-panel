@@ -40,6 +40,7 @@
           stroke-width="2"
           stroke-linecap="round"
           stroke-linejoin="round"
+          aria-hidden="true"
         >
           <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
           <line x1="12" y1="9" x2="12" y2="13" />
@@ -134,13 +135,14 @@
 
   .source-badge {
     display: inline-block;
-    padding: 3px var(--spacing-2);
+    padding: var(--spacing-1) var(--spacing-2);
     font-size: var(--font-size-xs);
     font-weight: 500;
     border-radius: var(--radius-sm);
-    background: var(--bg-hover);
+    background: var(--hover);
     border: 1px solid var(--border);
     color: var(--fg-primary);
+    overflow-wrap: anywhere;
   }
 
   .modal-actions-3way {

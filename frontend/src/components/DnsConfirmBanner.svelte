@@ -330,8 +330,9 @@
   .dns-banner {
     position: sticky;
     top: 0;
-    z-index: 6;
-    margin: var(--spacing-2) var(--spacing-4) 0;
+    z-index: calc(var(--z-sticky-banner) + 5);
+    margin: var(--spacing-2) max(var(--spacing-4), var(--safe-right)) 0
+      max(var(--spacing-4), var(--safe-left));
     padding: var(--spacing-2) var(--spacing-4);
     justify-content: space-between;
     align-items: flex-start;
@@ -429,7 +430,7 @@
   @media (max-width: 768px) {
     .dns-banner {
       flex-wrap: wrap;
-      top: calc(var(--mhdr-h) + env(safe-area-inset-top));
+      top: var(--mhdr-total);
     }
 
     .dns-banner__main {
