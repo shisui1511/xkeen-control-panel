@@ -46,7 +46,7 @@
 <div class="quick-ping-menu-container" {@attach dismissOnOutside}>
   <button
     type="button"
-    class="btn btn-ghost btn-icon {isOpen ? 'active' : ''}"
+    class="btn btn-ghost btn-icon-only ping-menu-btn {isOpen ? 'active' : ''}"
     onclick={toggleOpen}
     title={$t('settings.ping_target_title')}
     aria-label={$t('settings.ping_target_title')}
@@ -138,14 +138,10 @@
     display: inline-flex;
   }
 
-  .btn-icon {
-    padding: var(--spacing-1-5) var(--spacing-2);
+  .ping-menu-btn {
     color: var(--fg-secondary);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
     background: var(--bg-card);
     transition:
       color var(--transition-fast),
@@ -153,8 +149,8 @@
       border-color var(--transition-fast);
   }
 
-  .btn-icon:hover,
-  .btn-icon.active {
+  .ping-menu-btn:hover,
+  .ping-menu-btn.active {
     color: var(--fg-primary);
     border-color: var(--accent);
     background: var(--hover);
@@ -164,14 +160,12 @@
     position: absolute;
     top: calc(100% + 6px);
     right: 0;
-    z-index: 1050;
+    z-index: var(--z-dropdown);
     width: 220px;
     background: var(--bg-elevated);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-md);
-    box-shadow:
-      0 10px 24px -4px rgba(0, 0, 0, 0.55),
-      0 0 0 1px var(--surface-tint);
+    box-shadow: var(--shadow-lg);
     padding: var(--spacing-2) 0;
     animation: menuSlide var(--duration-fast) var(--ease-out) forwards;
   }
@@ -201,7 +195,7 @@
 
   .section-title {
     font-size: var(--font-size-xs);
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     padding: var(--spacing-0-5) var(--spacing-1-5) var(--spacing-1);
     font-weight: 600;
   }
@@ -276,5 +270,12 @@
     color: var(--btn-primary-text);
     border-color: var(--accent);
     font-weight: 700;
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .dropdown-item,
+    .timeout-chip {
+      min-height: 44px;
+    }
   }
 </style>

@@ -2,6 +2,7 @@
   import type { Attachment } from 'svelte/attachments';
   import { t } from '../i18n';
   import { formatTimeAgo } from '../lib/batchLatencyTester';
+  import { portalToBody, observeViewportReposition, clampToViewport } from '../lib/portal';
 
   interface HistoryItem {
     time: string;
@@ -27,27 +28,23 @@
     const anchorRect = anchorEl.getBoundingClientRect();
     const popoverRect = popoverEl.getBoundingClientRect();
 
-    let newTop = anchorRect.bottom + 8;
-    let newLeft = anchorRect.left + anchorRect.width / 2 - popoverRect.width / 2;
+    let desiredTop = anchorRect.bottom + 8;
+    const desiredLeft = anchorRect.left + anchorRect.width / 2 - popoverRect.width / 2;
 
-    // Viewport overflow bounds checks
-    const padding = 12;
-    if (newLeft < padding) {
-      newLeft = padding;
-    } else if (newLeft + popoverRect.width > window.innerWidth - padding) {
-      newLeft = window.innerWidth - popoverRect.width - padding;
-    }
-
-    if (newTop + popoverRect.height > window.innerHeight - padding) {
+    if (desiredTop + popoverRect.height > window.innerHeight - 8) {
       // Show above anchor if bottom overflows
-      newTop = anchorRect.top - popoverRect.height - 8;
-      if (newTop < padding) {
-        newTop = padding;
-      }
+      desiredTop = anchorRect.top - popoverRect.height - 8;
     }
 
-    top = newTop;
-    left = newLeft;
+    const clamped = clampToViewport(
+      desiredLeft,
+      desiredTop,
+      popoverRect.width,
+      popoverRect.height,
+      8
+    );
+    top = clamped.top;
+    left = clamped.left;
   }
 
   // Позиция и закрытие всплывающего окна: слушатели живут, пока жив элемент;
@@ -68,20 +65,14 @@
       }
     }
 
-    place();
+    const stopReposition = observeViewportReposition(place);
     window.addEventListener('pointerdown', handlePointerDown, true);
     window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('resize', place);
-    window.addEventListener('scroll', place, true);
-    // Initial position
-    const timer = setTimeout(place, 0);
 
     return () => {
-      clearTimeout(timer);
+      stopReposition();
       window.removeEventListener('pointerdown', handlePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('resize', place);
-      window.removeEventListener('scroll', place, true);
     };
   };
 
@@ -106,6 +97,7 @@
 </script>
 
 <div
+  {@attach portalToBody}
   {@attach popover}
   class="latency-history-popover"
   style="top: {top}px; left: {left}px;"
@@ -136,7 +128,9 @@
             style="height: {getBarHeight(item.delay)}%; background-color: {getBarColor(
               item.delay
             )};"
-            title="{item.delay > 0 ? item.delay + ' ms' : 'timeout'} ({formatTimeAgo(
+            title="{item.delay > 0
+              ? `${item.delay} ms`
+              : $t('proxies.rt.status.timeout')} ({formatTimeAgo(
               new Date(item.time).getTime(),
               $t
             )})"
@@ -152,7 +146,7 @@
             {formatTimeAgo(new Date(item.time).getTime(), $t)}
           </span>
           <span class="history-badge {getLatencyBadgeClass(item.delay)}">
-            {item.delay > 0 ? `${item.delay} ms` : 'timeout'}
+            {item.delay > 0 ? `${item.delay} ms` : $t('proxies.rt.status.timeout')}
           </span>
         </div>
       {/each}
@@ -168,9 +162,7 @@
     background: var(--bg-elevated);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-lg);
-    box-shadow:
-      0 12px 32px -4px rgba(0, 0, 0, 0.6),
-      0 0 0 1px var(--surface-tint);
+    box-shadow: var(--shadow-lg);
     padding: var(--spacing-3-5);
     color: var(--fg-primary);
     font-family: var(--font-family-sans);
@@ -261,7 +253,7 @@
   .sparkline-bar {
     flex: 1;
     min-width: 6px;
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
     transition:
       height var(--transition-move),
       opacity var(--transition-fast);

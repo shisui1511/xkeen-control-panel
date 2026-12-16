@@ -205,4 +205,17 @@
   .is-invalid {
     border-color: var(--danger) !important;
   }
+
+  @media (max-width: 768px) {
+    .field-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--spacing-2);
+    }
+
+    .field-row :global(.timeout-select) {
+      width: 100%;
+      min-width: 0;
+    }
+  }
 </style>
