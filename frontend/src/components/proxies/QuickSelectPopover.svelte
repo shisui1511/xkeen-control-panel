@@ -151,7 +151,7 @@
 
   function handlePointerDown(e: PointerEvent) {
     const target = e.target as Node | null;
-    if (popoverEl && !popoverEl.contains(target) && anchorEl && !anchorEl.contains(target)) {
+    if (popoverEl && !popoverEl.contains(target) && (!anchorEl || !anchorEl.contains(target))) {
       onClose();
     }
   }
