@@ -3,7 +3,8 @@
   import type { Attachment } from 'svelte/attachments';
   import { t } from '../../i18n';
   import { getMissingCountryFlag } from '../../lib/countryFlags';
-  import { observeViewportReposition } from '../../lib/portal';
+  import { observeViewportReposition, portalToBody } from '../../lib/portal';
+  import { swipeToDismiss } from '../../lib/gestures';
   import type { LatencyBucket } from '../../lib/proxyClassification';
 
   export interface QuickSelectNode {
@@ -50,44 +51,12 @@
   let left = $state(0);
   let isBottomSheet = $state(false);
 
-  let touchStartY = $state(0);
-  let isDragging = $state(false);
-  let dragTranslateY = $state(0);
-
-  function handleTouchStart(e: TouchEvent) {
-    if (!isBottomSheet || e.touches.length !== 1) return;
-    const target = e.target as HTMLElement | null;
-    if (target?.tagName === 'INPUT') return;
-
-    touchStartY = e.touches[0].clientY;
-    isDragging = true;
-    dragTranslateY = 0;
-  }
-
-  function handleTouchMove(e: TouchEvent) {
-    if (!isDragging || !isBottomSheet || e.touches.length !== 1) return;
-    const currentY = e.touches[0].clientY;
-    const deltaY = currentY - touchStartY;
-
-    if (deltaY > 0) {
-      dragTranslateY = deltaY;
-      if (e.cancelable) {
-        e.preventDefault();
-      }
-    } else {
-      dragTranslateY = 0;
-    }
-  }
-
-  function handleTouchEnd() {
-    if (!isDragging || !isBottomSheet) return;
-    isDragging = false;
-    const threshold = 60;
-    if (dragTranslateY >= threshold) {
-      onClose();
-    }
-    dragTranslateY = 0;
-  }
+  const sheetSwipe = swipeToDismiss({
+    direction: 'down',
+    onDismiss: () => onClose(),
+    target: () => popoverEl,
+    enabled: () => isBottomSheet
+  });
 
   let isSelector = $derived(groupType.toLowerCase() === 'selector');
   let isAuto = $derived(!isSelector);
@@ -140,11 +109,11 @@
     return list;
   });
 
-  let activeOptionId = $derived(
-    sortedNodes.length > 0 && highlightIndex >= 0 && highlightIndex < sortedNodes.length
-      ? `qs-opt-${highlightIndex}`
-      : undefined
+  const clampedIndex = $derived(
+    sortedNodes.length === 0 ? 0 : Math.min(highlightIndex, sortedNodes.length - 1)
   );
+
+  let activeOptionId = $derived(sortedNodes.length > 0 ? `qs-opt-${clampedIndex}` : undefined);
 
   function updatePosition() {
     if (!anchorEl || !popoverEl || isBottomSheet) return;
@@ -174,7 +143,7 @@
 
   function scrollToHighlighted() {
     if (!listEl) return;
-    const itemEl = listEl.querySelector(`#qs-opt-${highlightIndex}`) as HTMLElement | null;
+    const itemEl = listEl.querySelector(`#qs-opt-${clampedIndex}`) as HTMLElement | null;
     if (itemEl) {
       itemEl.scrollIntoView({ block: 'nearest' });
     }
@@ -198,16 +167,16 @@
 
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      highlightIndex = (highlightIndex + 1) % sortedNodes.length;
+      highlightIndex = (clampedIndex + 1) % sortedNodes.length;
       scrollToHighlighted();
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      highlightIndex = (highlightIndex - 1 + sortedNodes.length) % sortedNodes.length;
+      highlightIndex = (clampedIndex - 1 + sortedNodes.length) % sortedNodes.length;
       scrollToHighlighted();
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (isSelector && sortedNodes[highlightIndex]) {
-        onSelect(sortedNodes[highlightIndex].name);
+      if (isSelector && sortedNodes[clampedIndex]) {
+        onSelect(sortedNodes[clampedIndex].name);
       }
     }
   }
@@ -262,33 +231,25 @@
 
 {#if isBottomSheet}
   <!-- Затемнение под листом: касание закрывает лист, как в системных листах -->
-  <div class="qs-scrim" aria-hidden="true" onclick={onClose}></div>
+  <div {@attach portalToBody} class="qs-scrim" aria-hidden="true" onclick={onClose}></div>
 {/if}
 
 <div
+  {@attach portalToBody}
   {@attach popoverPosition}
   class="qs-popover"
   class:qs-bottom-sheet={isBottomSheet}
-  style={isBottomSheet
-    ? `transform: translateY(${dragTranslateY}px); transition: ${isDragging ? 'none' : 'transform var(--transition-move)'};`
-    : `top: ${top}px; left: ${left}px;`}
+  style={isBottomSheet ? undefined : `top: ${top}px; left: ${left}px;`}
   role="dialog"
   aria-modal="false"
   aria-label={$t('proxies.quick_select_title')}
   tabindex="-1"
 >
   {#if isBottomSheet}
-    <div
-      class="qs-drag-handle"
-      aria-hidden="true"
-      ontouchstart={handleTouchStart}
-      ontouchmove={handleTouchMove}
-      ontouchend={handleTouchEnd}
-      ontouchcancel={handleTouchEnd}
-    >
+    <div class="qs-drag-handle" aria-hidden="true" {@attach sheetSwipe}>
       <div class="qs-drag-bar"></div>
     </div>
-    <div class="qs-sheet-head">
+    <div class="qs-sheet-head" {@attach sheetSwipe}>
       <span class="qs-sheet-title">{groupName}</span>
       {#if onTestAll}
         <button type="button" class="qs-test-all" disabled={testing} onclick={() => onTestAll?.()}>
@@ -309,14 +270,7 @@
     </div>
   {/if}
 
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    class="qs-header"
-    ontouchstart={handleTouchStart}
-    ontouchmove={handleTouchMove}
-    ontouchend={handleTouchEnd}
-    ontouchcancel={handleTouchEnd}
-  >
+  <div class="qs-header" {@attach sheetSwipe}>
     <input
       {@attach focusOnMount}
       type="search"
@@ -348,7 +302,7 @@
     {:else}
       {#each sortedNodes as node, index (node.name)}
         {@const isSelected = node.name === currentNode}
-        {@const isHighlighted = index === highlightIndex}
+        {@const isHighlighted = index === clampedIndex}
         {@const flag = getMissingCountryFlag(node.name)}
         <button
           type="button"
