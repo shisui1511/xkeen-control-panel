@@ -231,7 +231,7 @@
     position: sticky;
     /* Под приклеенным баннером окна подтверждения DNS (--dns-banner-h, 0 без окна) */
     top: calc(0px + var(--dns-banner-h, 0px));
-    z-index: 5;
+    z-index: var(--z-sticky-banner);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -239,7 +239,8 @@
     column-gap: var(--spacing-4);
     row-gap: var(--spacing-1);
     min-height: 44px;
-    padding: var(--spacing-3) var(--spacing-4);
+    padding: var(--spacing-3) calc(var(--spacing-4) + var(--safe-right)) var(--spacing-3)
+      calc(var(--spacing-4) + var(--safe-left));
     border: 1px solid var(--border);
     box-shadow: var(--shadow-sm);
     font-size: var(--font-size-base);
@@ -341,9 +342,10 @@
     /* Один ряд: статус слева, кнопки по содержимому справа; высота с правками ≤ 64 px */
     .draft-bar {
       column-gap: var(--spacing-2);
-      padding: var(--spacing-2) var(--spacing-3);
+      padding: var(--spacing-2) calc(var(--spacing-3) + var(--safe-right)) var(--spacing-2)
+        calc(var(--spacing-3) + var(--safe-left));
       /* Липкая мобильная шапка (.mobile-header, 69 px + safe-area) иначе перекрыла бы полосу */
-      top: calc(var(--mhdr-h) + env(safe-area-inset-top) + var(--dns-banner-h, 0px));
+      top: calc(var(--mhdr-total) + var(--dns-banner-h, 0px));
     }
 
     .draft-bar-actions :global(.draft-bar-btn) {

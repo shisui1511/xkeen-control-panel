@@ -82,67 +82,14 @@
     font-size: var(--font-size-xs);
     line-height: 1.4;
     color: var(--fg-dim);
+    overflow-wrap: anywhere;
   }
 
+  /* Оформление контейнера и строк (.diff-body, .diff-line*) наследуется из styles/primitives.css */
   .diff-body {
     max-height: 320px;
     overflow: auto;
-    padding: var(--spacing-2-5) var(--spacing-3-5);
-    background: var(--bg-page);
-    border: 1px solid var(--border-light);
-    border-radius: var(--radius-md);
-    font-family: var(--font-family-mono);
-    font-size: var(--font-size-xs);
-    line-height: 1.5;
-    scrollbar-width: thin;
-  }
-
-  .diff-body::-webkit-scrollbar {
-    width: 4px;
-    height: 4px;
-  }
-  .diff-body::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .diff-body::-webkit-scrollbar-thumb {
-    background: var(--border);
-    border-radius: var(--radius-sm);
-  }
-
-  .diff-line {
-    white-space: pre-wrap;
-    word-break: break-all;
-  }
-
-  .diff-line-added {
-    background: color-mix(in srgb, var(--success) 12%, transparent);
-    /* Чистый --success на подложке 12% в светлой теме даёт 3.96:1; смесь с основным текстом проходит AA */
-    color: color-mix(in srgb, var(--success) 70%, var(--fg-primary));
-    border-left: 3px solid var(--success);
-    padding-left: var(--spacing-1-5);
-  }
-
-  .diff-line-removed {
-    background: color-mix(in srgb, var(--danger) 12%, transparent);
-    color: color-mix(in srgb, var(--danger) 70%, var(--fg-primary));
-    border-left: 3px solid var(--danger);
-    padding-left: var(--spacing-1-5);
-  }
-
-  .diff-line-collapsed {
-    background: color-mix(in srgb, var(--fg-primary) 3%, transparent);
-    /* --fg-faint не проходит контраст для текста; свёрнутая строка — текст */
-    color: var(--fg-dim);
-    text-align: center;
-    font-style: italic;
-    padding: var(--spacing-1) 0;
-    border-top: 1px dashed var(--border);
-    border-bottom: 1px dashed var(--border);
-    margin: var(--spacing-1) 0;
-  }
-
-  .diff-line-unchanged {
-    color: var(--fg-dim);
-    padding-left: 9px;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
   }
 </style>

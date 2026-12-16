@@ -671,12 +671,12 @@
   .ap-footer {
     position: sticky;
     bottom: 0;
-    z-index: 1;
+    z-index: var(--z-sticky);
     display: flex;
     flex-direction: column;
     gap: var(--spacing-2);
     margin: 0 calc(-1 * var(--spacing-6));
-    padding: var(--spacing-4) var(--spacing-6) calc(var(--spacing-4) + env(safe-area-inset-bottom));
+    padding: var(--spacing-4) var(--spacing-6) calc(var(--spacing-4) + var(--safe-bottom));
     background: var(--bg-card);
     border-top: 1px solid var(--border);
   }
