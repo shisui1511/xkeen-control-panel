@@ -33,6 +33,14 @@
 
   let { items, value = $bindable(), variant = 'line', ariaLabel, onchange }: Props = $props();
 
+  const uid = $props.id();
+  const tabId = (item: TabItem) => item.id ?? `${uid}-tab-${item.value}`;
+  const focusableValue = $derived(
+    items.some((i) => !i.disabled && i.value === value)
+      ? value
+      : items.find((i) => !i.disabled)?.value
+  );
+
   // На телефоне вкладки прокручиваются вбок: выбранная (в том числе открытая по адресу)
   // докручивается в видимую часть полосы, а не остаётся за краем.
   function revealActive(node: HTMLElement) {
@@ -87,7 +95,8 @@
 
   function moveFocus(event: KeyboardEvent, item: TabItem) {
     const enabled = items.filter((tab) => !tab.disabled);
-    const index = enabled.indexOf(item);
+    const index = enabled.findIndex((tab) => tab.value === item.value);
+    if (enabled.length === 0 || index === -1) return;
     const last = enabled.length - 1;
     let next: TabItem;
     switch (event.key) {
@@ -107,7 +116,7 @@
         return;
     }
     event.preventDefault();
-    if (next.id) document.getElementById(next.id)?.focus();
+    document.getElementById(tabId(next))?.focus();
     handleClick(next);
   }
 </script>
@@ -125,15 +134,15 @@
       <button
         type="button"
         role="tab"
-        id={item.id}
+        id={tabId(item)}
         aria-controls={item.controls}
         aria-selected={item.value === value}
-        tabindex={item.controls ? (item.value === value ? 0 : -1) : undefined}
+        tabindex={item.value === focusableValue ? 0 : -1}
         class={['tab-btn', { active: item.value === value }]}
         disabled={item.disabled}
         data-testid={item.testId}
         onclick={() => handleClick(item)}
-        onkeydown={item.controls ? (event) => moveFocus(event, item) : undefined}
+        onkeydown={(event) => moveFocus(event, item)}
       >
         {item.label}
       </button>
