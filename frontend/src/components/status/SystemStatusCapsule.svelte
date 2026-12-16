@@ -597,6 +597,8 @@
   @media (forced-colors: active) {
     .capsule-mobile {
       background: Canvas;
+      color: CanvasText;
+      border-color: CanvasText;
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
     }

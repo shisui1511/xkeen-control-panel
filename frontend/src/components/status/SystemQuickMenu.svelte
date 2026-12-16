@@ -332,6 +332,8 @@
   @media (forced-colors: active) {
     .system-quick-menu {
       background: Canvas;
+      color: CanvasText;
+      border-color: CanvasText;
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
     }

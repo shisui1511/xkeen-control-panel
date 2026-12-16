@@ -108,6 +108,8 @@
     @media (forced-colors: active) {
       .bottom-dock {
         background: Canvas;
+        color: CanvasText;
+        border-top: 1px solid CanvasText;
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
       }
