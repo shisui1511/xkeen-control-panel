@@ -191,8 +191,8 @@
   }
 
   .setup-step-toggle:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 3px var(--accent-soft);
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 
   .setup-marker {
