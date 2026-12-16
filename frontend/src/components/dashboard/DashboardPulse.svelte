@@ -271,4 +271,9 @@
       transform: none;
     }
   }
+
+  :global(:root[data-motion='reduced']) .pulse-action:active,
+  :global(:root[data-motion='reduced']) .pulse-problems:active {
+    transform: none;
+  }
 </style>

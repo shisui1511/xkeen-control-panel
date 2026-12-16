@@ -1,4 +1,3 @@
-/* eslint-disable */
 const fs = require('fs');
 const path = require('path');
 
@@ -10,6 +9,10 @@ const LAYOUT_CSS_PATH = path.join(STYLES_DIR, 'layout.css');
 const PAIRS_PATH = path.join(__dirname, 'contrast-pairs.json');
 const TOAST_PATH = path.join(__dirname, '../src/components/Toast.svelte');
 const AUTH_LAYOUT_PATH = path.join(__dirname, '../src/components/AuthLayout.svelte');
+const STATUS_CAPSULE_PATH = path.join(
+  __dirname,
+  '../src/components/status/SystemStatusCapsule.svelte'
+);
 const THEME_TS_PATH = path.join(__dirname, '../src/lib/theme.ts');
 const THEME_INIT_PATH = path.join(__dirname, '../public/theme-init.js');
 const MANIFEST_PATH = path.join(__dirname, '../public/manifest.json');
@@ -903,10 +906,21 @@ function main() {
       }
     }
 
-    // 5. Проверка Toast.svelte (.toast) и AuthLayout.svelte (.login-card)
+    // 5. Проверка Toast.svelte (.toast), AuthLayout.svelte (.login-card) и SystemStatusCapsule.svelte
     const componentChecks = [
       { filePath: TOAST_PATH, label: 'Toast.svelte', selector: '.toast' },
-      { filePath: AUTH_LAYOUT_PATH, label: 'AuthLayout.svelte', selector: '.login-card' }
+      { filePath: AUTH_LAYOUT_PATH, label: 'AuthLayout.svelte', selector: '.login-card' },
+      {
+        filePath: STATUS_CAPSULE_PATH,
+        label: 'SystemStatusCapsule.svelte',
+        selector: '.capsule-mobile'
+      },
+      {
+        filePath: STATUS_CAPSULE_PATH,
+        label: 'SystemStatusCapsule.svelte',
+        selector: '.mobile-traffic',
+        requiredColorToken: '--on-deep-dim'
+      }
     ];
     for (const chk of componentChecks) {
       if (!fs.existsSync(chk.filePath)) {
@@ -921,8 +935,28 @@ function main() {
         failed = true;
         continue;
       }
-      if (checkRawColors(blocks.join('\n'), `${chk.label} (${chk.selector})`)) {
+      const joined = blocks.join('\n');
+      if (checkRawColors(joined, `${chk.label} (${chk.selector})`)) {
         failed = true;
+      }
+      if (chk.requiredColorToken) {
+        const expected = `var(${chk.requiredColorToken})`;
+        const hasExpectedColor = joined.split(';').some((rawDecl) => {
+          const colon = rawDecl.indexOf(':');
+          if (colon === -1) return false;
+          const prop = rawDecl.slice(0, colon).trim().toLowerCase();
+          const val = rawDecl
+            .slice(colon + 1)
+            .replace(/\s+/g, '')
+            .trim();
+          return prop === 'color' && val === expected;
+        });
+        if (!hasExpectedColor) {
+          console.error(
+            `❌ Ошибка [D-13]: Селектор ${chk.selector} в ${chk.label} обязан использовать color: ${expected}`
+          );
+          failed = true;
+        }
       }
     }
 
