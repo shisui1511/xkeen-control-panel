@@ -26,11 +26,11 @@
 
 <Modal open={isOpen} title={$t('editor.confirm_save_title')} maxWidth="700px" onclose={onClose}>
   <!-- Diff Preview -->
-  <div class="diff-preview" style="margin-top: 12px;">
+  <div class="diff-preview">
     <div class="diff-preview-title">
       {$t('editor.diff_preview')}
     </div>
-    <div class="diff-preview-body" style="max-height: 40vh; overflow-y: auto;">
+    <div class="diff-body diff-preview-body">
       {#each diffGroups as group, gi (gi)}
         {#if group.type === 'added'}
           {#each group.lines as line, li (li)}
@@ -51,11 +51,11 @@
     </div>
   </div>
 
-  <div class="confirm-modal-actions" style="margin-top: 16px;">
-    <button onclick={onClose} class="btn btn-secondary">
+  <div class="confirm-modal-actions save-confirm-actions">
+    <button type="button" onclick={onClose} class="btn btn-secondary">
       {$t('app.cancel')}
     </button>
-    <button onclick={onConfirm} class="btn btn-primary" disabled={saving}>
+    <button type="button" onclick={onConfirm} class="btn btn-primary" disabled={saving}>
       {saving ? $t('app.loading') : $t('app.save')}
     </button>
   </div>
@@ -68,6 +68,7 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
+    margin-top: var(--spacing-3);
   }
 
   .diff-preview-title {
@@ -80,37 +81,14 @@
 
   .diff-preview-body {
     flex: 1;
+    max-height: 40vh;
+    max-height: 40dvh;
     overflow-y: auto;
-    background: var(--cm-bg);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    padding: var(--spacing-2-5);
-    font-family: var(--font-family-mono);
-    font-size: var(--font-size-xs);
-    line-height: 1.5;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
   }
 
-  .diff-line {
-    white-space: pre-wrap;
-    word-break: break-all;
-  }
-
-  .diff-line-added {
-    color: var(--success);
-    background: color-mix(in srgb, var(--success) 6%, transparent);
-  }
-
-  .diff-line-removed {
-    color: var(--danger);
-    background: color-mix(in srgb, var(--danger) 6%, transparent);
-  }
-
-  .diff-line-collapsed {
-    color: var(--fg-faint);
-    font-style: italic;
-  }
-
-  .diff-line-unchanged {
-    color: var(--fg-secondary);
+  .save-confirm-actions {
+    margin-top: var(--spacing-4);
   }
 </style>

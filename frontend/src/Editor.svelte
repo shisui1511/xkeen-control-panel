@@ -9,6 +9,7 @@
   import Icon from './lib/components/Icon.svelte';
   import EmptyState from './components/EmptyState.svelte';
   import Button from './components/Button.svelte';
+  import Spinner from './components/Spinner.svelte';
   import EditorIcon from './lib/components/icons/Editor.svelte';
   import { EditorState } from '@codemirror/state';
   import { EditorView } from '@codemirror/view';
@@ -1681,10 +1682,8 @@
         <!-- CodeMirror editor component -->
         <div class="editor-cm-host">
           {#if loading}
-            <div
-              style="display:grid;place-items:center;height:100%;position:absolute;inset:0;background:color-mix(in srgb, var(--bg-card) 75%, transparent);z-index:10;"
-            >
-              <div class="spinner" style="--spinner-size: 24px;"></div>
+            <div class="editor-loading-overlay">
+              <Spinner size={24} />
             </div>
           {/if}
           {#each tabs as tab (tab.path)}
@@ -1880,6 +1879,16 @@
     background: var(--cm-bg);
   }
 
+  .editor-loading-overlay {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    position: absolute;
+    inset: 0;
+    background: color-mix(in srgb, var(--bg-card) 75%, transparent);
+    z-index: 10;
+  }
+
   .editor-cm-host :global(.cm-content) {
     align-self: stretch;
     min-height: 160px;
@@ -1935,7 +1944,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-2);
-    padding: var(--spacing-2) 18px;
+    padding: var(--spacing-2) var(--spacing-4);
     font-size: var(--font-size-sm);
     font-weight: 500;
   }
@@ -1946,7 +1955,7 @@
     justify-content: center;
     gap: var(--spacing-2-5);
     margin-top: var(--spacing-8);
-    padding-top: 18px;
+    padding-top: var(--spacing-4);
     border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
     color: var(--fg-dim);
     font-size: var(--font-size-xs);

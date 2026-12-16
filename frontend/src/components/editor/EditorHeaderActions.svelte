@@ -94,6 +94,7 @@
   {/if}
   {#if selectedFile}
     <button
+      type="button"
       class="btn btn-secondary btn-compact btn-desktop-only"
       onclick={onReloadFile}
       disabled={loading}
@@ -112,6 +113,7 @@
       {$t('editor.reload')}
     </button>
     <button
+      type="button"
       class="btn btn-secondary btn-compact btn-desktop-only"
       onclick={onSaveFile}
       disabled={saving || applyLoading || isSaveDisabled}
@@ -218,6 +220,7 @@
     </div>
 
     <button
+      type="button"
       class={['btn btn-compact btn-save-apply', embedded ? 'btn-secondary' : 'btn-accent']}
       onclick={onSaveAndApply}
       disabled={saving || applyLoading || $isConflict || isSaveDisabled}
@@ -278,9 +281,9 @@
 
   .overflow-dropdown {
     position: absolute;
-    left: 0;
-    top: calc(100% + 4px);
-    z-index: 50;
+    right: 0;
+    top: calc(100% + var(--spacing-1));
+    z-index: var(--z-dropdown);
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
@@ -306,11 +309,19 @@
     font-size: var(--font-size-sm);
     text-align: left;
     cursor: pointer;
-    transition: background var(--transition-fast);
+    touch-action: manipulation;
+    transition: background-color var(--transition-fast);
   }
 
-  .dropdown-item:hover:not(:disabled) {
-    background: var(--hover);
+  @media (hover: hover) {
+    .dropdown-item:hover:not(:disabled) {
+      background: var(--hover);
+    }
+
+    .btn-accent:hover:not(:disabled) {
+      background: var(--accent-hover);
+      box-shadow: 0 0 10px var(--accent-soft);
+    }
   }
 
   .dropdown-item:disabled {
@@ -324,7 +335,7 @@
     height: 30px;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: var(--spacing-1-5);
   }
 
   .btn-accent {
@@ -332,10 +343,6 @@
     border: 1px solid var(--accent);
     color: var(--btn-primary-text);
     font-weight: 600;
-  }
-  .btn-accent:hover:not(:disabled) {
-    background: var(--accent-hover);
-    box-shadow: 0 0 10px var(--accent-soft);
   }
   .btn-accent:disabled {
     opacity: 0.6;
@@ -382,6 +389,29 @@
     display: none;
     width: 100%;
     padding: var(--spacing-0-5) 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .overflow-dropdown,
+    .ks-dot {
+      animation: none;
+    }
+  }
+
+  :global(:root[data-motion='reduced']) .overflow-dropdown,
+  :global(:root[data-motion='reduced']) .ks-dot {
+    animation: none;
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .btn-compact {
+      height: var(--btn-h);
+      min-height: 44px;
+    }
+
+    .dropdown-item {
+      min-height: 44px;
+    }
   }
 
   @media (max-width: 768px) {

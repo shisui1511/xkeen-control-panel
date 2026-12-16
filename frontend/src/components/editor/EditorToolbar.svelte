@@ -70,8 +70,8 @@
 
 <div class="editor-subhead-bar">
   <button
-    class="btn-sidebar-toggle"
-    class:active={showSidebar}
+    type="button"
+    class={['btn-sidebar-toggle', { active: showSidebar }]}
     onclick={() => onToggleSidebar?.()}
     title={showSidebar ? $t('editor.hide_sidebar') : $t('editor.show_sidebar')}
     aria-label={showSidebar ? $t('editor.hide_sidebar') : $t('editor.show_sidebar')}
@@ -109,17 +109,14 @@
   {#if selectedFile}
     <div class="subhead-meta-container">
       {#if hasDraft}
-        <div class="editor-draft-bar" style="display: inline-flex; align-items: center; gap: 4px;">
-          <span
-            class="badge badge--tag badge-warning"
-            style="font-size: var(--font-size-xs); padding: 2px 6px;"
-          >
+        <div class="editor-draft-bar">
+          <span class="badge badge--tag badge-warning">
             {$t('editor.has_draft')}
           </span>
-          <button class="btn btn-xs btn-primary" onclick={() => onRestoreDraft?.()}>
+          <button type="button" class="btn btn-xs btn-primary" onclick={() => onRestoreDraft?.()}>
             {$t('editor.restore_draft')}
           </button>
-          <button class="btn btn-xs btn-secondary" onclick={() => onDiscardDraft?.()}>
+          <button type="button" class="btn btn-xs btn-secondary" onclick={() => onDiscardDraft?.()}>
             {$t('editor.discard_draft')}
           </button>
         </div>
@@ -128,6 +125,7 @@
       <span class="subhead-file-meta">{fileType} • UTF‑8</span>
       <div class="kebab-wrap">
         <button
+          type="button"
           class="btn-kebab tap-zone-44"
           onclick={toggleKebab}
           aria-label={$t('editor.file_actions')}
@@ -150,11 +148,12 @@
         </button>
         {#if showKebabMenu}
           <div class="kebab-dropdown" transition:fade={{ duration: DURATION.fast }}>
-            <button class="kebab-item" onclick={() => onDownloadFile?.()}>
+            <button type="button" class="kebab-item" onclick={() => onDownloadFile?.()}>
               <Icon name="download" size={14} />
               {$t('editor.download_file')}
             </button>
             <button
+              type="button"
               class="kebab-item"
               onclick={() => onRenameFile?.()}
               disabled={managedReadOnly}
@@ -165,6 +164,7 @@
             </button>
             {#if fileType === 'JSON'}
               <button
+                type="button"
                 class="kebab-item"
                 onclick={() => onOpenGenerator?.()}
                 disabled={managedReadOnly}
@@ -175,6 +175,7 @@
               </button>
             {/if}
             <button
+              type="button"
               class="kebab-item"
               onclick={() => onApplyQuickFixes?.()}
               disabled={managedReadOnly}
@@ -185,6 +186,7 @@
             </button>
             <div class="kebab-divider"></div>
             <button
+              type="button"
               class="kebab-item danger"
               onclick={() => onDeleteFile?.()}
               disabled={managedReadOnly}
@@ -225,20 +227,22 @@
     border-right: 1px solid var(--border);
     color: var(--fg-dim);
     cursor: pointer;
+    touch-action: manipulation;
     transition:
       color var(--transition-fast),
-      background var(--transition-fast);
+      background-color var(--transition-fast);
     flex-shrink: 0;
-  }
-
-  .btn-sidebar-toggle:hover {
-    background: var(--hover);
-    color: var(--fg-primary);
   }
 
   .btn-sidebar-toggle.active {
     color: var(--accent);
     background: var(--surface-tint);
+  }
+
+  .editor-draft-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-1);
   }
 
   .subhead-tabs-container {
@@ -284,20 +288,16 @@
     border-radius: var(--radius-sm);
     color: var(--fg-dim);
     cursor: pointer;
+    touch-action: manipulation;
     transition:
       color var(--transition-fast),
-      background var(--transition-fast);
-  }
-
-  .btn-kebab:hover {
-    background: var(--hover);
-    color: var(--fg-primary);
+      background-color var(--transition-fast);
   }
 
   .kebab-dropdown {
     position: absolute;
     right: 0;
-    top: calc(100% + 4px);
+    top: calc(100% + var(--spacing-1));
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -321,11 +321,20 @@
     font-size: var(--font-size-xs);
     color: var(--fg-primary);
     text-align: left;
-    transition: background var(--transition-fast);
+    touch-action: manipulation;
+    transition: background-color var(--transition-fast);
   }
 
-  .kebab-item:hover:not(:disabled) {
-    background: var(--hover);
+  @media (hover: hover) {
+    .btn-sidebar-toggle:hover,
+    .btn-kebab:hover {
+      background: var(--hover);
+      color: var(--fg-primary);
+    }
+
+    .kebab-item:hover:not(:disabled) {
+      background: var(--hover);
+    }
   }
 
   .kebab-item:disabled {
@@ -360,11 +369,22 @@
     }
   }
 
-  /* Сенсорная раскладка: полоса вкладок ≥44 px внутренней высоты, зона «⋮» не обрезается карточкой */
+  /* Сенсорная раскладка: полоса вкладок >=44px, кнопки >=44x44px и пункты меню >=44px */
   @media (max-width: 768px), (pointer: coarse) {
     .editor-subhead-bar {
       min-height: 48px;
       padding-right: var(--spacing-2-5);
+    }
+
+    .btn-sidebar-toggle {
+      width: var(--btn-h);
+      min-width: var(--btn-h);
+      min-height: var(--btn-h);
+    }
+
+    .kebab-item {
+      min-height: 44px;
+      font-size: var(--font-size-sm);
     }
 
     .subhead-meta-container {
