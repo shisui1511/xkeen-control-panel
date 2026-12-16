@@ -47,8 +47,6 @@
     type AccentId
   } from './lib/theme';
 
-  let { onSwitchTab }: { onSwitchTab?: (tab: string) => void } = $props();
-
   let checkingConnection = $state(false);
   let secretVisible = $state(false);
 

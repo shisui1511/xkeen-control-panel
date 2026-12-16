@@ -8,12 +8,6 @@
   import { showToast } from './stores';
   import { apiFetch } from './lib/api';
 
-  interface Props {
-    onSwitchTab?: (tab: string) => void;
-  }
-
-  let { onSwitchTab = () => {} }: Props = $props();
-
   interface CommandDef {
     name: string;
     description: string;

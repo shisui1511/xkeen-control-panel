@@ -12,8 +12,6 @@
   import SegmentedControl from './components/SegmentedControl.svelte';
   import XrayDevicesPanel from './components/logs/XrayDevicesPanel.svelte';
 
-  let { onSwitchTab }: { onSwitchTab?: (tab: string) => void } = $props();
-
   interface LogEntry {
     id: number;
     timestamp: string;

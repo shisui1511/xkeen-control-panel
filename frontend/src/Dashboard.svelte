@@ -1288,7 +1288,7 @@
           <Skeleton type="card" height="60vh" />
         {:then { default: Console }}
           <div in:pageIn>
-            <Console onSwitchTab={switchTab} />
+            <Console />
           </div>
         {:catch err}
           <div {@attach reportChunkErrorAttachment(err)}>
@@ -1322,7 +1322,7 @@
           <Skeleton type="card" height="60vh" />
         {:then { default: Settings }}
           <div in:pageIn>
-            <Settings onSwitchTab={switchTab} />
+            <Settings />
           </div>
         {:catch err}
           <div {@attach reportChunkErrorAttachment(err)}>

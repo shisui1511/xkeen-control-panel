@@ -54,12 +54,6 @@
     week_start: number;
   }
 
-  interface Props {
-    onSwitchTab?: (tab: string) => void;
-  }
-
-  let { onSwitchTab = () => {} }: Props = $props();
-
   // Вкладки страницы (D-17): «Статистика» — прежнее содержимое, «Лимиты» — лимиты трафика.
   // Адрес #/traffic?tab=limits открывает «Лимиты»; любое другое значение tab — «Статистику».
   type PageTab = 'stats' | 'limits';
