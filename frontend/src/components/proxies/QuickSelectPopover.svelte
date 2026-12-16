@@ -49,7 +49,11 @@
   let highlightIndex = $state(0);
   let top = $state(0);
   let left = $state(0);
-  let isBottomSheet = $state(false);
+  let isBottomSheet = $state(
+    typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-width: 768px)').matches
+  );
 
   const sheetSwipe = swipeToDismiss({
     direction: 'down',
@@ -193,9 +197,11 @@
 
   onMount(() => {
     if (typeof window !== 'undefined') {
-      mql = window.matchMedia('(max-width: 768px)');
-      isBottomSheet = mql.matches;
-      mql.addEventListener('change', handleMqlChange);
+      if (typeof window.matchMedia === 'function') {
+        mql = window.matchMedia('(max-width: 768px)');
+        isBottomSheet = mql.matches;
+        mql.addEventListener('change', handleMqlChange);
+      }
 
       stopReposition = observeViewportReposition(updatePosition);
       window.addEventListener('pointerdown', handlePointerDown, { capture: true });
@@ -226,7 +232,7 @@
   // На телефоне поиск не фокусируется сам: клавиатура закрыла бы половину
   // списка, а чаще узел выбирают пальцем, не печатая
   const focusOnMount: Attachment<HTMLInputElement> = (node) => {
-    if (!window.matchMedia('(max-width: 768px)').matches) node.focus();
+    if (!isBottomSheet) node.focus();
   };
 </script>
 
