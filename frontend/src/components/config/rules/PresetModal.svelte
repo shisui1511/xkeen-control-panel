@@ -550,14 +550,19 @@
       {/if}
 
       {#if selectedId !== '' && view !== null}
-        <section class="pm-block" aria-live="polite" data-testid="preset-plan">
+        <section
+          class="pm-block"
+          aria-live="polite"
+          aria-busy={planLoading}
+          data-testid="preset-plan"
+        >
           <h3 class="pm-title">{$t('cfg.preset.plan_title')}</h3>
           {#if planError !== ''}
             <div class="alert alert-error pm-alert" role="alert" data-testid="preset-plan-error">
               <Icon name="warning" size={16} class="pm-alert-icon" />
               <span>{planError}</span>
             </div>
-          {:else if plan === null}
+          {:else if planLoading || plan === null}
             <div class="pm-plan-wait" data-testid="preset-plan-loading">
               <span class="spinner" aria-hidden="true"></span>
               <span>{$t('cfg.preset.plan_title')}…</span>
