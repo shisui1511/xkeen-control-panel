@@ -123,19 +123,19 @@
 
 ### 11-ступенчатая лестница слоёв (`tokens.css`)
 
-| Ступень | Токен               | Значение | Назначение                                                                                 |
-| ------- | ------------------- | -------- | ------------------------------------------------------------------------------------------ |
-| 1       | `--z-sticky`        | 20       | липкие заголовки таблиц/фильтров, тулбар редактора; нижняя шторка = `+5`                   |
-| 2       | `--z-sticky-banner` | 40       | `DraftBar`; `DnsConfirmBanner` = `calc(var(--z-sticky-banner) + 5)`                        |
-| 3       | `--z-dock`          | 90       | `BottomDock`; `.ptr-indicator` = `calc(var(--z-header) - 5)`                               |
-| 4       | `--z-header`        | 100      | `.mobile-header`                                                                           |
-| 5       | `--z-dropdown`      | 120      | выпадающие меню поверх мобильной шапки (`EditorHeaderActions`, `PingTargetQuickMenu`)      |
-| 6       | `--z-sidebar`       | 200      | десктопный `Sidebar`                                                                       |
-| 7       | `--z-drawer`        | 250      | `ResponsiveSidebarPanel`, инспектор `Connections` (подложка = `calc(var(--z-drawer) - 1)`) |
-| 8       | `--z-fullscreen`    | 900      | полноэкранные `CodeMirror` и `Terminal` (строго ниже модальных окон)                       |
-| 9       | `--z-modal`         | 1000     | `Modal`, `ConfirmDialog`, `.floating-progress-bar`                                         |
-| 10      | `--z-popover`       | 1100     | порталируемые поповеры и подсказки (`QuickSelectPopover`, `SystemQuickMenu`, тултипы)      |
-| 11      | `--z-toast`         | 9999     | контейнер уведомлений `Toast`                                                              |
+| Ступень | Токен               | Значение | Назначение                                                                                                   |
+| ------- | ------------------- | -------- | ------------------------------------------------------------------------------------------------------------ |
+| 1       | `--z-sticky`        | 20       | липкие заголовки таблиц/фильтров, тулбар редактора; нижняя шторка = `+5`                                     |
+| 2       | `--z-sticky-banner` | 40       | `DraftBar`; `DnsConfirmBanner` = `calc(var(--z-sticky-banner) + 5)`                                          |
+| 3       | `--z-dock`          | 90       | `BottomDock`; `.ptr-indicator` = `calc(var(--z-header) - 5)`                                                 |
+| 4       | `--z-header`        | 100      | `.mobile-header`                                                                                             |
+| 5       | `--z-dropdown`      | 120      | выпадающие меню и подсказки редактора (`EditorHeaderActions`, `EditorToolbar`, `.cm-tooltip`)                |
+| 6       | `--z-sidebar`       | 200      | десктопный `Sidebar`                                                                                         |
+| 7       | `--z-drawer`        | 250      | `ResponsiveSidebarPanel`, инспектор `Connections` (подложка = `calc(var(--z-drawer) - 1)`)                   |
+| 8       | `--z-fullscreen`    | 900      | полноэкранные `CodeMirror` и `Terminal` (строго ниже модальных окон)                                         |
+| 9       | `--z-modal`         | 1000     | `Modal`, `ConfirmDialog`, `.floating-progress-bar`                                                           |
+| 10      | `--z-popover`       | 1100     | порталируемые поповеры и подсказки (`QuickSelectPopover`, `SystemQuickMenu`, `PingTargetQuickMenu`, тултипы) |
+| 11      | `--z-toast`         | 9999     | контейнер уведомлений `Toast`                                                                                |
 
 Внутри одного компонента допустимы литералы от `-1` до `10`. Любой `z-index > 10` и ненулевой
 `z-index` на `position: sticky|fixed` обязан использовать токен лестницы (`check-scales.cjs`
@@ -244,7 +244,7 @@ passive: true }`, `resize` с `{ passive: true }`, не чаще 1 `requestAnima
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `check-contrast`         | 20 комбинаций (`5 тем × 4 акцента`, включая 15% self-tint и `--border-control >= 3.0`), инвариантный терминал, `AuthLayout`/`Toast`/`SystemStatusCapsule`, паритет 4 файлов тем                                                                                                     |
 | `check-hardcoded-colors` | 0 цветовых литералов в `*.svelte`, `tokens.css`, `primitives.css` и `layout.css` (литералы разрешены только в `themes.css`, `WHITELIST = []`)                                                                                                                                       |
-| `check-css-tokens`       | 4 плоских `@import` в `global.css`, необъявленные и устаревшие токены, запрет `color: var(--fg-faint)`, запрет containment на каркасе, `RGBA_ALLOW_FILES = 0`, сверка `DESIGN_SYSTEM.md`                                                                                            |
+| `check-css-tokens`       | 4 плоских `@import` в `global.css`, необъявленные и устаревшие токены, запрет fallback у `:root`-токенов, запрет `color: var(--fg-faint)`, запрет containment на каркасе, `0 [data-theme/scheme/accent/density]` в `primitives.css` и `layout.css`, сверка `DESIGN_SYSTEM.md`       |
 | `check-font-sizes`       | белый список `font-size` (`var(--font-size-*)`, `em`, `%`) и `font-family`                                                                                                                                                                                                          |
 | `check-breakpoints`      | белый список `@media`-ширин (480/768/769/1024/1440/2401) и высоты (`max-height: 480px`)                                                                                                                                                                                             |
 | `check-motion`           | GPU-композитные `@keyframes` (только `opacity`/`transform`), 0 сиротских `@keyframes`, запрет `transition: all`/`will-change`/`translate3d(0,0,0)`/сырых `cubic-bezier`/`matchMedia`/`svelte/transition`/`behavior: 'smooth'`, симметрия `data-motion='reduced'`, сверка `DURATION` |
