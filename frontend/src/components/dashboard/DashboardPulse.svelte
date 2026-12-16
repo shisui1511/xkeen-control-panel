@@ -212,7 +212,7 @@
   .pulse-metrics dd {
     margin: var(--spacing-0-5) 0 0;
     font-size: var(--font-size-lg);
-    font-weight: 700;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }

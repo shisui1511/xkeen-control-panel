@@ -269,7 +269,7 @@
     background: var(--accent);
     color: var(--btn-primary-text);
     border-color: var(--accent);
-    font-weight: 700;
+    font-weight: 600;
   }
 
   @media (max-width: 768px), (pointer: coarse) {

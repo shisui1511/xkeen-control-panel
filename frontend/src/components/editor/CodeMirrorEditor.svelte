@@ -600,7 +600,7 @@
   }
   :global(.cm-schema-tooltip-name) {
     color: var(--fg-primary);
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: -0.01em;
   }
   :global(.cm-schema-tooltip-badges) {
@@ -797,7 +797,7 @@
   }
   :global(.cm-schema-enum-default-tag) {
     font-size: var(--font-size-2xs);
-    font-weight: 700;
+    font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.04em;
     padding: 0 var(--spacing-1);

@@ -1326,7 +1326,7 @@
     margin-top: var(--spacing-0-5);
   }
   .group-card .gc-head .name {
-    font-weight: 800;
+    font-weight: 600;
     color: var(--fg-primary);
     font-size: var(--font-size-lg);
     letter-spacing: -0.01em;
@@ -1400,7 +1400,7 @@
   .gc-static-out {
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     padding: var(--spacing-0-5) var(--spacing-2);
     border-radius: var(--radius-sm);
     background: var(--surface-tint);
@@ -1412,7 +1412,7 @@
     font-family: var(--font-family-sans);
     font-variant-numeric: tabular-nums;
     font-size: var(--font-size-xs);
-    font-weight: 800;
+    font-weight: 600;
     background: none;
     border: none;
     cursor: pointer;
@@ -1807,7 +1807,7 @@
   .selector-dot {
     font-size: var(--font-size-base);
     color: var(--fg-dim);
-    font-weight: 700;
+    font-weight: 600;
   }
   .selector-dot.active {
     color: var(--accent);

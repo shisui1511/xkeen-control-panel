@@ -532,7 +532,7 @@
   }
 
   .history-status {
-    font-weight: 700;
+    font-weight: 600;
     color: var(--success);
     font-size: var(--font-size-xs);
   }

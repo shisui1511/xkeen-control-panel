@@ -448,7 +448,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--font-size-lg);
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .qs-test-all {
@@ -601,7 +601,7 @@
 
   .qs-check {
     color: var(--success);
-    font-weight: bold;
+    font-weight: 600;
     font-size: var(--font-size-base);
     margin-left: var(--spacing-1);
     flex-shrink: 0;

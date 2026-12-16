@@ -617,7 +617,7 @@
   }
 
   .group-ttl {
-    font-weight: 700;
+    font-weight: 600;
     color: var(--fg-primary);
   }
 
@@ -738,7 +738,7 @@
 
   .fmt-badge {
     font-size: var(--font-size-xs);
-    font-weight: 800;
+    font-weight: 600;
     padding: 1px var(--spacing-1);
     border-radius: var(--radius-xs);
     flex-shrink: 0;

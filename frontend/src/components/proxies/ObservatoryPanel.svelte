@@ -114,7 +114,7 @@
 
   .obs-head .card-title.obs-title {
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: 0;
     text-transform: none;
     color: var(--fg-secondary);
@@ -163,7 +163,7 @@
 
   .obs-stat-box .stat-value {
     font-size: var(--font-size-xl);
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1.15;
     font-family: var(--font-family-sans);
     font-variant-numeric: tabular-nums;

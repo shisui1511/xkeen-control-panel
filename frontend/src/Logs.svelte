@@ -1291,7 +1291,7 @@
     background: var(--danger);
     color: var(--btn-primary-text);
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     padding: 1px var(--spacing-1-5);
     border-radius: var(--radius-sm);
   }
@@ -1448,7 +1448,7 @@
     right: 22px;
     font-size: var(--font-size-xs);
     color: var(--accent);
-    font-weight: 700;
+    font-weight: 600;
     font-family: var(--font-family-mono);
   }
 
@@ -1515,7 +1515,7 @@
   .source-pill.active {
     background: var(--accent);
     color: var(--btn-primary-text);
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .source-pill.error-tab.active {
@@ -1667,7 +1667,7 @@
     vertical-align: middle;
     padding: 1px var(--spacing-1);
     font-size: var(--font-size-xs);
-    font-weight: 800;
+    font-weight: 600;
     border-radius: var(--radius-xs);
     letter-spacing: 0.5px;
   }
@@ -1696,7 +1696,7 @@
     flex-shrink: 0;
     color: var(--fg-terminal-info);
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     margin-right: var(--spacing-2);
   }
 
@@ -1718,7 +1718,7 @@
     color: var(--bg-terminal);
     padding: 0 var(--spacing-0-5);
     border-radius: var(--radius-xs);
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .copy-row-btn {

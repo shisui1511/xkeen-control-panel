@@ -445,7 +445,7 @@
     background: var(--bg-elevated);
     color: var(--fg-secondary);
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     display: flex;
     align-items: center;
     justify-content: center;

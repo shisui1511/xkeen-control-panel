@@ -1,8 +1,10 @@
-// Страж типографических шкал: проверяет белый список значений font-size и font-family
+// Страж типографических шкал: проверяет белый список значений font-size, font-family и font-weight
 // во всех frontend/src/**/*.{svelte,css} (исключая @font-face в src/styles/fonts.css и
 // объявления токенов --font-* в src/styles/tokens.css).
 //   font-size   — только var(--font-size-*), относительные единицы (em, %), inherit и 0.
 //   font-family — только var(--font-family-*), inherit и 'TwemojiMozilla' (или их стек).
+//   font-weight — только 400, 500, 600, normal, inherit или var(--font-weight-*); 700/800
+//                 допускаются исключительно для логотипа (.brand-text / .login-brand).
 const fs = require('fs');
 const path = require('path');
 
@@ -11,6 +13,10 @@ const SRC_ROOT = path.join(__dirname, '../src');
 const ALLOWED_FONT_SIZE = /^(?:var\(\s*--font-size-[a-z0-9-]+\s*\)|\d*\.?\d+(?:em|%)|inherit|0)$/;
 const ALLOWED_FONT_FAMILY_ITEM =
   /^(?:var\(\s*--font-family-[a-z0-9-]+\s*\)|inherit|['"]TwemojiMozilla['"])$/;
+const ALLOWED_FONT_WEIGHT =
+  /^(?:400|500|600|normal|inherit|var\(\s*--font-weight-[a-z0-9-]+\s*\))$/i;
+const ALLOWED_BRAND_FONT_WEIGHT = /^(?:700|800)$/;
+const BRAND_WEIGHT_SELECTOR = /(?:\.brand-text|\.login-brand)\b/;
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -119,21 +125,34 @@ function lineAt(text, idx) {
   return line;
 }
 
+function extractSelectorBefore(css, openBraceIndex) {
+  let start = openBraceIndex - 1;
+  while (start >= 0 && css[start] !== '{' && css[start] !== '}' && css[start] !== ';') {
+    start--;
+  }
+  return css.slice(start + 1, openBraceIndex).trim();
+}
+
 function collectLeafBlocks(css) {
   const blocks = [];
   const stack = [];
   for (let i = 0; i < css.length; i++) {
     if (css[i] === '{') {
       if (stack.length > 0) stack[stack.length - 1].hasChild = true;
-      stack.push({ start: i + 1, hasChild: false });
+      stack.push({ start: i + 1, selector: extractSelectorBefore(css, i), hasChild: false });
     } else if (css[i] === '}') {
       const top = stack.pop();
       if (top && !top.hasChild) {
-        blocks.push({ start: top.start, text: css.slice(top.start, i) });
+        blocks.push({ start: top.start, selector: top.selector, text: css.slice(top.start, i) });
       }
     }
   }
   return blocks;
+}
+
+function isAllowedFontWeight(value, selector) {
+  if (ALLOWED_FONT_WEIGHT.test(value)) return true;
+  return BRAND_WEIGHT_SELECTOR.test(selector) && ALLOWED_BRAND_FONT_WEIGHT.test(value);
 }
 
 function isAllowedFontFamily(value) {
@@ -176,6 +195,9 @@ for (const file of walk(SRC_ROOT)) {
           } else if (prop === 'font-family' && !isAllowedFontFamily(val)) {
             const offset = block.start + start + rawProp.indexOf(prop);
             findings.push(`${rel}:${lineAt(css, offset)}  font-family: ${val}`);
+          } else if (prop === 'font-weight' && !isAllowedFontWeight(val, block.selector)) {
+            const offset = block.start + start + rawProp.indexOf(prop);
+            findings.push(`${rel}:${lineAt(css, offset)}  font-weight: ${val}`);
           }
         }
         start = i + 1;
@@ -186,7 +208,7 @@ for (const file of walk(SRC_ROOT)) {
 
 if (findings.length > 0) {
   console.error(
-    'Нарушение белого списка типографики — используйте var(--font-size-*) / var(--font-family-*):'
+    'Нарушение белого списка типографики — используйте var(--font-size-*) / var(--font-family-*) и рабочие веса 400/500/600:'
   );
   for (const f of findings) console.error('  ' + f);
   process.exit(1);

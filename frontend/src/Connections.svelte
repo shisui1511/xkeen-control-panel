@@ -1414,7 +1414,7 @@
   .match-badge {
     font-size: var(--font-size-xs);
     color: var(--accent);
-    font-weight: 700;
+    font-weight: 600;
     font-family: var(--font-family-mono);
     white-space: nowrap;
   }
@@ -1540,7 +1540,7 @@
 
   .grp-title {
     font-size: var(--font-size-base);
-    font-weight: 700;
+    font-weight: 600;
     color: var(--fg-primary);
   }
 
@@ -1664,7 +1664,7 @@
 
   .badge-process {
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     padding: 1px var(--spacing-1);
     border-radius: var(--radius-xs);
     background: var(--surface-tint);
@@ -1750,7 +1750,7 @@
 
   .net-badge {
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     padding: 1px var(--spacing-1-5);
     border-radius: var(--radius-xs);
   }
@@ -1864,7 +1864,7 @@
   .drawer-title {
     margin: 0;
     font-size: var(--font-size-lg);
-    font-weight: 700;
+    font-weight: 600;
     color: var(--fg-primary);
   }
 

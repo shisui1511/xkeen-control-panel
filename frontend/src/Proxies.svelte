@@ -1115,7 +1115,7 @@
   }
   .proxy-section-title {
     font-size: var(--font-size-sm);
-    font-weight: 700;
+    font-weight: 600;
     color: var(--fg-secondary);
     margin: 0 0 var(--spacing-2-5);
   }

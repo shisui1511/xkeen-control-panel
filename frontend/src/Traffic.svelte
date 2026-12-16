@@ -1628,7 +1628,7 @@
   }
 
   .chart-empty-title {
-    font-weight: 700;
+    font-weight: 600;
     color: var(--fg-primary);
   }
 
@@ -1678,7 +1678,7 @@
 
   .tt-time {
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     color: var(--fg-dim);
     margin-bottom: var(--spacing-1);
     font-family: var(--font-family-mono);
@@ -1705,7 +1705,7 @@
 
   .tt-val {
     font-family: var(--font-family-mono);
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .chart-x {
@@ -1837,7 +1837,7 @@
 
   .peak-val {
     font-size: var(--font-size-base);
-    font-weight: 800;
+    font-weight: 600;
     color: var(--fg-primary);
     margin-top: 1px;
     font-family: var(--font-family-sans);
@@ -1886,7 +1886,7 @@
   }
 
   .client-ip {
-    font-weight: 700;
+    font-weight: 600;
     font-size: var(--font-size-sm);
     color: var(--fg-primary);
   }
@@ -1902,7 +1902,7 @@
 
   .client-bytes {
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     color: var(--fg-primary);
     font-family: var(--font-family-sans);
     font-variant-numeric: tabular-nums;
