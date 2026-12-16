@@ -3,7 +3,7 @@
   import type { HTMLInputAttributes } from 'svelte/elements';
 
   // Флажок с подписью: выбор в форме или списке, применяется вместе с формой.
-  // Мгновенное «вкл/выкл» настройки — это Toggle. Стили — .checkbox в global.css.
+  // Мгновенное «вкл/выкл» настройки — это Toggle. Стили — .checkbox в styles/primitives.css.
   // Подпись — label (текст) или children (разметка); без них нужен ariaLabel.
   interface Props extends Omit<HTMLInputAttributes, 'class' | 'type' | 'checked'> {
     checked?: boolean;
@@ -27,7 +27,7 @@
   }: Props = $props();
 </script>
 
-<label class="checkbox {className}">
+<label class={['checkbox', className]}>
   <input
     {...rest}
     type="checkbox"
