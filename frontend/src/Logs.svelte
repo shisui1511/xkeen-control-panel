@@ -536,7 +536,7 @@
       await navigator.clipboard.writeText(line);
       showToast('success', $t('logs.copied'));
     } catch {
-      showToast('error', 'Failed to copy');
+      showToast('error', $t('rules.clipboard_error'));
     }
   }
 
@@ -1290,7 +1290,7 @@
 
   .flash-alert-tag {
     background: var(--danger);
-    color: var(--btn-primary-text);
+    color: var(--on-danger);
     font-size: var(--font-size-xs);
     font-weight: 600;
     padding: 1px var(--spacing-1-5);
@@ -1521,7 +1521,7 @@
 
   .source-pill.error-tab.active {
     background: var(--danger);
-    color: var(--btn-primary-text);
+    color: var(--on-danger);
   }
 
   /* Log Console Pane — always-dark invariant terminal palette */
