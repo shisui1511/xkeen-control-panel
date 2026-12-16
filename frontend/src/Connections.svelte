@@ -1968,17 +1968,19 @@
       padding: var(--spacing-3) var(--spacing-2) var(--spacing-3) var(--spacing-4);
     }
 
-    .drawer-close {
-      width: 44px;
-      height: 44px;
-    }
-
     .drawer-body {
       padding: var(--spacing-4);
     }
 
     .drawer-footer {
       padding: var(--spacing-3) var(--spacing-4);
+    }
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .drawer-close {
+      width: 44px;
+      height: 44px;
     }
   }
 
