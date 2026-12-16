@@ -206,15 +206,18 @@
       />
       {#if fileSearchQuery}
         <button
+          type="button"
           onclick={() => (fileSearchQuery = '')}
           class="file-tree-search-clear"
           title={$t('app.clear')}
+          aria-label={$t('app.clear')}
         >
           ×
         </button>
       {/if}
     </div>
     <button
+      type="button"
       class="btn-new-file"
       onclick={onCreateFile}
       title={$t('editor.new_file')}
