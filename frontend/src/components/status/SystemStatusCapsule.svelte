@@ -16,7 +16,7 @@
     isXkeenRunning = true,
     onSwitchTab
   }: {
-    variant?: 'sidebar' | 'rail' | 'mobile' | 'desktop';
+    variant?: 'sidebar' | 'rail' | 'mobile';
     systemStats?: any;
     activeKernel?: string;
     isXkeenRunning?: boolean;
@@ -189,7 +189,7 @@
       {onSwitchTab}
     />
   </div>
-{:else if variant === 'sidebar'}
+{:else}
   <div class="sidebar-status-card" role="region" aria-label={$t('capsule.kernel_status')}>
     <!-- Вся строка — кнопка меню быстрых действий; шеврон показывает, что она раскрывается -->
     <button
@@ -257,78 +257,6 @@
         {/if}
       </div>
     {/if}
-
-    <SystemQuickMenu
-      open={isMenuOpen}
-      anchorEl={triggerEl}
-      {activeKernel}
-      {isXkeenRunning}
-      onclose={closeMenu}
-      {onSwitchTab}
-    />
-  </div>
-{:else}
-  <div class="system-status-capsule-container">
-    <div class="system-status-capsule" role="region" aria-label={$t('capsule.kernel_status')}>
-      <!-- Segment 1: Kernel & Quick Actions Trigger -->
-      <button
-        type="button"
-        class="capsule-segment kernel-segment"
-        onclick={toggleMenu}
-        {@attach trackTrigger}
-        aria-label={$t('capsule.quick_actions')}
-        aria-expanded={isMenuOpen}
-      >
-        <span class={['led-dot', ledClass]}></span>
-        <span class="segment-text kernel-name">{kernelDisplayName}</span>
-        <span class={['chevron-icon', isMenuOpen && 'open']}>
-          <Icon name="chevron-down" size={12} />
-        </span>
-      </button>
-
-      <!-- Segment 2: CPU & RAM Resources -->
-      {#if $capsuleConfigStore.showResources}
-        <button
-          type="button"
-          class={['capsule-segment resource-segment', resourceWarningClass]}
-          onclick={() => onSwitchTab('dashboard')}
-          title={cpuLoad && ramStats
-            ? `${$t('capsule.load_avg', { l1: cpuLoad.l1, l2: cpuLoad.l2, l3: cpuLoad.l3 })}\n${$t('capsule.ram_details', { used: ramStats.usedMB + ' MB', total: ramStats.totalMB + ' MB', free: ramStats.freeMB + ' MB' })}`
-            : $t('capsule.cpu')}
-          aria-label={$t('capsule.cpu')}
-        >
-          <span class="res-item">
-            <span class="res-label">CPU</span>
-            <span class="res-value">{cpuLoad ? `${cpuLoad.percent}%` : '—'}</span>
-          </span>
-          <span class="res-divider">·</span>
-          <span class="res-item">
-            <span class="res-label">RAM</span>
-            <span class="res-value">{ramStats ? `${ramStats.usedMB}M` : '—'}</span>
-          </span>
-        </button>
-      {/if}
-
-      <!-- Segment 3: Live Traffic -->
-      {#if $capsuleConfigStore.showTraffic}
-        <button
-          type="button"
-          class="capsule-segment traffic-segment"
-          onclick={() => onSwitchTab('traffic')}
-          aria-label={$t('capsule.nav_traffic')}
-          title={`${$t('capsule.traffic_down')}: ${downSpeedFormatted}\n${$t('capsule.traffic_up')}: ${upSpeedFormatted}`}
-        >
-          <span class="traffic-item down">
-            <span class="traffic-arrow">↓</span>
-            <span class="traffic-val">{downSpeedFormatted}</span>
-          </span>
-          <span class="traffic-item up">
-            <span class="traffic-arrow">↑</span>
-            <span class="traffic-val">{upSpeedFormatted}</span>
-          </span>
-        </button>
-      {/if}
-    </div>
 
     <SystemQuickMenu
       open={isMenuOpen}
@@ -479,10 +407,6 @@
     color: var(--fg-primary);
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  .res-divider {
-    color: var(--fg-dim);
   }
 
   /* ==================== Sidebar Rail Variant ==================== */
@@ -670,99 +594,11 @@
     font-size: var(--font-size-xs);
   }
 
-  /* ==================== Standalone Desktop Pill ==================== */
-  .system-status-capsule-container {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-  }
-
-  .system-status-capsule {
-    display: inline-flex;
-    align-items: stretch;
-    background: var(--bg-deep);
-    border: 1px solid var(--on-deep-line);
-    border-radius: var(--radius-full);
-    box-shadow:
-      var(--shadow-sm),
-      inset 0 1px 0 var(--card-highlight);
-    height: 32px;
-    padding: var(--spacing-0-5);
-    gap: 1px;
-    user-select: none;
-  }
-
-  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-    .system-status-capsule {
-      background: color-mix(in srgb, var(--bg-deep) 88%, transparent);
-      -webkit-backdrop-filter: blur(var(--blur-chrome));
-      backdrop-filter: blur(var(--blur-chrome));
-    }
-  }
-
   @media (forced-colors: active) {
-    .capsule-mobile,
-    .system-status-capsule {
+    .capsule-mobile {
       background: Canvas;
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
     }
-  }
-
-  .capsule-segment {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-1-5);
-    padding: 0 var(--spacing-2-5);
-    background: transparent;
-    border: none;
-    border-radius: var(--radius-full);
-    color: var(--on-deep);
-    font-size: var(--font-size-xs);
-    font-weight: 500;
-    cursor: pointer;
-    touch-action: manipulation;
-    white-space: nowrap;
-  }
-
-  .capsule-segment .kernel-name {
-    color: inherit;
-  }
-
-  @media (hover: hover) {
-    .capsule-segment:hover {
-      background: var(--hover);
-      color: var(--on-deep);
-    }
-  }
-
-  .resource-segment {
-    border-left: 1px solid var(--on-deep-line);
-  }
-
-  .traffic-segment {
-    border-left: 1px solid var(--on-deep-line);
-    gap: var(--spacing-2);
-    font-family: var(--font-family-mono);
-    font-size: var(--font-size-xs);
-  }
-
-  .traffic-item {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-0-5);
-  }
-
-  .traffic-arrow {
-    font-weight: 600;
-    font-size: var(--font-size-xs);
-  }
-
-  .traffic-item.down .traffic-arrow {
-    color: var(--accent-text);
-  }
-
-  .traffic-item.up .traffic-arrow {
-    color: var(--success);
   }
 </style>
