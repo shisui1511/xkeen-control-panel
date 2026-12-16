@@ -1,0 +1,194 @@
+/* ============================================================
+   XKeen Control Panel — Design System 3.0 Tokens Layer
+   Non-color, non-shadow design tokens: typography, spacing,
+   radii, z-index ladder, motion, shell metrics, density,
+   touch floor >=44px and reduced-motion rules.
+   ============================================================ */
+
+:root {
+  /* Typography */
+  --font-family-sans:
+    'Manrope', 'Manrope Fallback', 'TwemojiMozilla', -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    Roboto, sans-serif;
+  --font-family-mono:
+    'JetBrains Mono', 'JetBrains Mono Fallback', 'TwemojiMozilla', ui-monospace, SFMono-Regular,
+    Menlo, monospace;
+  --font-size-2xs: 0.6875rem;
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.8125rem;
+  --font-size-base: 0.875rem;
+  --font-size-lg: 1rem;
+  --font-size-xl: 1.125rem;
+  --font-size-2xl: 1.375rem;
+  --font-size-3xl: 1.5rem;
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --leading-mono: 1.55;
+
+  /* Spacing scale (4px step; half-steps via hyphen) */
+  --spacing-0-5: 0.125rem; /* 2px */
+  --spacing-1: 0.25rem; /* 4px */
+  --spacing-1-5: 0.375rem; /* 6px */
+  --spacing-2: 0.5rem; /* 8px */
+  --spacing-2-5: 0.625rem; /* 10px */
+  --spacing-3: 0.75rem; /* 12px */
+  --spacing-3-5: 0.875rem; /* 14px */
+  --spacing-4: 1rem; /* 16px */
+  --spacing-5: 1.25rem; /* 20px */
+  --spacing-6: 1.5rem; /* 24px */
+  --spacing-8: 2rem; /* 32px */
+  --spacing-10: 2.5rem; /* 40px */
+  --spacing-12: 3rem; /* 48px */
+  --spacing-16: 4rem; /* 64px */
+
+  /* Radii (amber theme tightens radii in themes.css) */
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-full: 9999px;
+
+  /* 11-step z-index ladder (sticky -> toast; fullscreen strictly below modal) */
+  --z-sticky: 20;
+  --z-sticky-banner: 40;
+  --z-dock: 90;
+  --z-header: 100;
+  --z-dropdown: 120;
+  --z-sidebar: 200;
+  --z-drawer: 250;
+  --z-fullscreen: 900;
+  --z-modal: 1000;
+  --z-popover: 1100;
+  --z-toast: 9999;
+
+  /* Motion scale (mirrored in src/lib/motion.svelte.ts DURATION) */
+  --duration-instant: 80ms;
+  --duration-fast: 140ms;
+  --duration-exit: 160ms;
+  --duration-enter: 200ms;
+  --duration-move: 260ms;
+  --duration-slow: 400ms;
+  --duration-spin: 800ms;
+  --duration-pulse: 1600ms;
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --transition-fast: var(--duration-fast) var(--ease-standard);
+  --transition-normal: var(--duration-enter) var(--ease-standard);
+  --transition-move: var(--duration-move) var(--ease-out);
+
+  /* Shell dimensions & safe-area insets */
+  --sidebar-w: 252px;
+  --rail-w: 64px;
+  --dock-h: 58px;
+  --dock-space: 0px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --mhdr-h: 53px;
+  --mhdr-total: calc(var(--mhdr-h) + var(--safe-top));
+  --form-max-w: 880px;
+  --container-max-w: 2400px;
+  --blur-chrome: 12px;
+
+  /* Density contract — default (comfortable)
+     Interactive height (--btn-h-base / --input-h-base) is decoupled from
+     compact spacing and never shrinks below 44px on touch viewports. */
+  --btn-h-base: 38px;
+  --input-h-base: 38px;
+  --btn-h: var(--btn-h-base);
+  --input-h: var(--input-h-base);
+  --table-row-h-base: 44px;
+  --table-row-h: var(--table-row-h-base);
+  --card-pad: 20px;
+  --card-title-pad: var(--spacing-4) var(--spacing-5) var(--spacing-3);
+  --card-row-pad-y: var(--spacing-3);
+  --grid-gap: var(--spacing-4);
+  --section-gap: var(--spacing-8);
+}
+
+/* Compact density tightens padding/gaps and desktop table rows only.
+   Button and input base heights remain untouched. */
+[data-density='compact'] {
+  --card-pad: 14px;
+  --card-title-pad: var(--spacing-2-5) var(--spacing-3-5) var(--spacing-2);
+  --card-row-pad-y: var(--spacing-2);
+  --grid-gap: 10px;
+  --section-gap: var(--spacing-6);
+  --table-row-h-base: 36px;
+}
+
+[data-density='comfortable'] {
+  --card-pad: 20px;
+  --card-title-pad: var(--spacing-4) var(--spacing-5) var(--spacing-3);
+  --card-row-pad-y: var(--spacing-3);
+  --grid-gap: var(--spacing-4);
+  --section-gap: var(--spacing-8);
+  --table-row-h-base: 44px;
+}
+
+/* Global touch floor >= 44px regardless of density mode */
+@media (max-width: 768px), (pointer: coarse) {
+  :root {
+    --btn-h: max(var(--btn-h-base), 44px);
+    --input-h: max(var(--input-h-base), 44px);
+    --table-row-h: max(var(--table-row-h-base), 44px);
+  }
+}
+
+/* Compact phone landscape chrome height while preserving >= 44px touch targets */
+@media (max-width: 768px) and (max-height: 480px) {
+  :root {
+    --dock-h: 44px;
+    --mhdr-h: 53px;
+  }
+}
+
+@property --tabs-fade-l {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --tabs-fade-r {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* Disable transitions while switching theme/accent/density (src/lib/theme.ts) */
+:root[data-theme-switching],
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition: none !important;
+}
+
+/* Symmetrical motion reduction: OS preference and panel toggle */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+:root[data-motion='reduced'] *,
+:root[data-motion='reduced'] *::before,
+:root[data-motion='reduced'] *::after {
+  animation-duration: 1ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}

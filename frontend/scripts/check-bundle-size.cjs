@@ -4,15 +4,23 @@ const path = require('path');
 const zlib = require('zlib');
 
 const DIST_DIR = path.join(__dirname, '../dist');
-const MANIFEST_PATH = path.join(__dirname, '../dist/.vite/manifest.json');
+const DIST_ASSETS_DIR = path.join(DIST_DIR, 'assets');
+const MANIFEST_PATH = path.join(DIST_DIR, '.vite/manifest.json');
 const SRC_INDEX_HTML_PATH = path.join(__dirname, '../index.html');
-const DIST_INDEX_HTML_PATH = path.join(__dirname, '../dist/index.html');
+const DIST_INDEX_HTML_PATH = path.join(DIST_DIR, 'index.html');
 const FONTS_CSS_PATH = path.join(__dirname, '../src/styles/fonts.css');
-const BUDGET_BYTES = 200 * 1024; // 200 KB gzip
+const BUDGET_BYTES = 200 * 1024; // 200 KB gzip JS первого экрана
+const CSS_BUDGET_BYTES = 32 * 1024; // 32 KB gzip критического CSS
+const CSS_ANCHORS = ['@font-face', '--spacing-4', '--bg-card', '.btn', '.sidebar', '.svelte-'];
 
 function findEntryChunk(manifest) {
-  const entry = Object.values(manifest).find((e) => e && e.isEntry === true);
-  return entry || null;
+  const keys = Object.keys(manifest);
+  for (const key of keys) {
+    if (!Object.hasOwn(manifest, key)) continue;
+    const entry = manifest[key];
+    if (entry && entry.isEntry === true) return entry;
+  }
+  return null;
 }
 
 // Чанки первого экрана: entry и его статические импорты (транзитивно) — их
@@ -25,10 +33,33 @@ function collectFirstScreenChunks(manifest, entry) {
     if (!chunk || seen.has(chunk.file)) return;
     seen.add(chunk.file);
     files.push(chunk.file);
-    for (const key of chunk.imports || []) walk(manifest[key]);
+    for (const key of chunk.imports || []) {
+      if (Object.hasOwn(manifest, key)) walk(manifest[key]);
+    }
   };
   walk(entry);
   return files;
+}
+
+function collectFirstScreenCss(manifest, entry) {
+  const cssFiles = [];
+  const seen = new Set();
+  const visited = new Set();
+  const walk = (chunk) => {
+    if (!chunk || visited.has(chunk.file)) return;
+    visited.add(chunk.file);
+    for (const css of chunk.css || []) {
+      if (!seen.has(css)) {
+        seen.add(css);
+        cssFiles.push(css);
+      }
+    }
+    for (const key of chunk.imports || []) {
+      if (Object.hasOwn(manifest, key)) walk(manifest[key]);
+    }
+  };
+  walk(entry);
+  return cssFiles;
 }
 
 function gzipSize(buffer) {
@@ -84,6 +115,7 @@ function checkThemeInitPresent(distDir) {
 }
 
 // Проверка D-05: в @font-face блоках src должен ссылаться только на .woff2.
+// Локальные fallback-объявления `src: local(...)` без `url(...)` разрешены.
 function checkWoff2Only(css) {
   const violations = [];
   const fontFaceRegex = /@font-face\s*\{([^}]*)\}/gi;
@@ -106,11 +138,70 @@ function checkWoff2Only(css) {
   return violations;
 }
 
+function listDistAssetFiles(assetsDir) {
+  if (!fs.existsSync(assetsDir)) return [];
+  const files = [];
+  for (const entry of fs.readdirSync(assetsDir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink() || !entry.isFile()) continue;
+    files.push(entry.name);
+  }
+  return files;
+}
+
+// Проверка D-01 / D-22 / T-157-01: в собранном CSS не должно быть
+// неинлайненных @import, внешних url(http/https/...) и встроенных url(data:...).
+function checkCssContentViolations(css) {
+  const violations = [];
+  if (/@import\b/i.test(css)) {
+    violations.push('обнаружен неинлайненный @import');
+  }
+  const urlRegex = /url\(\s*['"]?([^'")]+)['"]?\s*\)/gi;
+  let m;
+  while ((m = urlRegex.exec(css)) !== null) {
+    const raw = m[1].trim();
+    if (/^(https?:)?\/\//i.test(raw)) {
+      violations.push(`внешний URL: ${raw.slice(0, 80)}`);
+    } else if (/^data:/i.test(raw)) {
+      violations.push(`встроенный data-URI: ${raw.slice(0, 60)}`);
+    }
+  }
+  return violations;
+}
+
+// Проверка D-01: строгий монотонный порядок якорей в dist/assets/index-*.css
+function checkAnchorOrder(css) {
+  const positions = Object.create(null);
+  const errors = [];
+  let prevAnchor = null;
+  let prevPos = -1;
+  for (const anchor of CSS_ANCHORS) {
+    const pos = css.indexOf(anchor);
+    positions[anchor] = pos;
+    if (pos === -1) {
+      errors.push(`якорь «${anchor}» не найден в критическом CSS`);
+    } else if (prevPos !== -1 && pos <= prevPos) {
+      errors.push(`нарушен порядок каскада: «${prevAnchor}» (${prevPos}) >= «${anchor}» (${pos})`);
+    }
+    if (pos !== -1) {
+      prevAnchor = anchor;
+      prevPos = pos;
+    }
+  }
+  return { ok: errors.length === 0, errors, positions };
+}
+
+function checkTwemojiPresent(assetsDir) {
+  const files = listDistAssetFiles(assetsDir);
+  return files.some((name) => /twemojimozilla.*\.woff2$/i.test(name));
+}
+
 function main(argv) {
   try {
     const args = argv || [];
     const reportOnly = args.includes('--report');
     let failed = false;
+    let manifest = null;
+    let entry = null;
 
     // Группа 1: бюджет размера JS первого экрана (entry + статические импорты)
     console.log('🔄 Проверка бюджета размера бандла...');
@@ -118,8 +209,8 @@ function main(argv) {
       console.error('❌ Не найден dist/.vite/manifest.json — сначала выполните npm run build');
       failed = true;
     } else {
-      const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-      const entry = findEntryChunk(manifest);
+      manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+      entry = findEntryChunk(manifest);
       if (!entry) {
         console.error('❌ Не найден entry-чанк в dist/.vite/manifest.json');
         failed = true;
@@ -142,6 +233,68 @@ function main(argv) {
           console.log(`✅ PASS: первый экран = ${kb} KB gzip ≤ ${budgetKb} KB бюджет`);
         }
       }
+    }
+
+    // Группа 1б (D-01, D-22, T-157-01): критический CSS <= 32 KB gzip, порядок якорей,
+    // 0 @import, 0 внешних url(http/https/...) и 0 url(data:...)
+    console.log('🔄 Проверка критического CSS, порядка каскада и чистоты URL...');
+    const assetFiles = listDistAssetFiles(DIST_ASSETS_DIR);
+    const allCssFiles = assetFiles.filter((name) => name.endsWith('.css'));
+    const entryCssRel = manifest && entry ? collectFirstScreenCss(manifest, entry) : [];
+    const indexCssFiles =
+      entryCssRel.length > 0
+        ? entryCssRel
+        : allCssFiles.filter((name) => /^index-.*\.css$/i.test(name)).map((n) => `assets/${n}`);
+
+    let cssOk = true;
+    if (indexCssFiles.length === 0) {
+      console.error('❌ Не найден критический CSS (dist/assets/index-*.css)');
+      cssOk = false;
+    } else {
+      let cssGzipBytes = 0;
+      let combinedEntryCss = '';
+      for (const relCss of indexCssFiles) {
+        const fullCssPath = path.join(DIST_DIR, relCss);
+        if (!fs.existsSync(fullCssPath)) {
+          console.error(`❌ Отсутствует CSS-файл из manifest: ${relCss}`);
+          cssOk = false;
+          continue;
+        }
+        const buf = fs.readFileSync(fullCssPath);
+        const gz = gzipSize(buf);
+        cssGzipBytes += gz;
+        combinedEntryCss += buf.toString('utf8');
+        console.log(`css: ${relCss} — ${formatKb(gz)} KB gzip`);
+      }
+      const cssKb = formatKb(cssGzipBytes);
+      const cssBudgetKb = formatKb(CSS_BUDGET_BYTES);
+      if (cssGzipBytes > CSS_BUDGET_BYTES) {
+        console.error(`❌ FAIL: критический CSS = ${cssKb} KB gzip > ${cssBudgetKb} KB бюджет`);
+        cssOk = false;
+      } else {
+        console.log(`✅ PASS: критический CSS = ${cssKb} KB gzip ≤ ${cssBudgetKb} KB бюджет`);
+      }
+
+      const anchorCheck = checkAnchorOrder(combinedEntryCss);
+      if (!anchorCheck.ok) {
+        for (const err of anchorCheck.errors) {
+          console.error(`❌ Каскад CSS: ${err}`);
+        }
+        cssOk = false;
+      } else {
+        console.log(`✅ PASS: порядок якорей каскада соблюдён (${CSS_ANCHORS.join(' < ')})`);
+      }
+    }
+
+    for (const cssName of allCssFiles) {
+      const content = fs.readFileSync(path.join(DIST_ASSETS_DIR, cssName), 'utf8');
+      for (const v of checkCssContentViolations(content)) {
+        console.error(`❌ dist/assets/${cssName}: ${v}`);
+        cssOk = false;
+      }
+    }
+    if (!cssOk) {
+      failed = true;
     }
 
     // Группа 2 (D-06): index.html и собранный dist/index.html не должны содержать
@@ -191,8 +344,9 @@ function main(argv) {
       failed = true;
     }
 
-    // Группа 3 (D-05): все @font-face в fonts.css ссылаются только на .woff2.
-    console.log('🔄 Проверка woff2-only политики шрифтов (D-05)...');
+    // Группа 3 (D-05, D-22): все @font-face в fonts.css ссылаются только на .woff2,
+    // и шрифт TwemojiMozilla собран в dist/assets/.
+    console.log('🔄 Проверка woff2-only политики шрифтов и TwemojiMozilla...');
     let fontsOk = true;
     if (fs.existsSync(FONTS_CSS_PATH)) {
       const css = fs.readFileSync(FONTS_CSS_PATH, 'utf8');
@@ -201,8 +355,12 @@ function main(argv) {
         fontsOk = false;
       }
     }
+    if (!checkTwemojiPresent(DIST_ASSETS_DIR)) {
+      console.error('❌ В dist/assets/ не найден шрифт TwemojiMozilla (*.woff2)');
+      fontsOk = false;
+    }
     if (fontsOk) {
-      console.log('✅ PASS: все @font-face ссылаются только на .woff2');
+      console.log('✅ PASS: все @font-face используют woff2/local, TwemojiMozilla присутствует');
     } else {
       failed = true;
     }
@@ -231,11 +389,16 @@ if (require.main === module) {
 
 module.exports = {
   BUDGET_BYTES,
+  CSS_BUDGET_BYTES,
+  CSS_ANCHORS,
   findEntryChunk,
   gzipSize,
   formatKb,
   checkNoExternalResources,
   checkNoInlineScripts,
   checkThemeInitPresent,
-  checkWoff2Only
+  checkWoff2Only,
+  checkCssContentViolations,
+  checkAnchorOrder,
+  checkTwemojiPresent
 };

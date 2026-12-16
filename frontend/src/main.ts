@@ -1,5 +1,6 @@
 import { mount } from 'svelte';
 import './styles/fonts.css';
+import './styles/global.css';
 import App from './App.svelte';
 import { initDensity } from './stores';
 import { initTheme } from './lib/theme';

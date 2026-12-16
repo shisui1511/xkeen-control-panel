@@ -7,7 +7,6 @@
   import Setup from './Setup.svelte';
   import Dashboard from './Dashboard.svelte';
   import Toast from './components/Toast.svelte';
-  import './styles/global.css';
 
   let authError = $state('');
 
