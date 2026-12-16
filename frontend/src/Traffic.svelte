@@ -620,9 +620,20 @@
       Math.max(0, Math.round(fraction * (currentPoints.length - 1)))
     );
     if (idx >= 0 && idx < currentPoints.length) {
+      const nextSvgX = (idx / (currentPoints.length - 1)) * 1000;
+      const isRightHalf = nextSvgX > 500;
+      const pad = 8;
+      const measuredW =
+        svg.parentElement?.querySelector<HTMLElement>('.chart-tooltip')?.offsetWidth || 180;
+      const tipW = Math.min(measuredW, Math.max(0, rect.width - pad * 2));
+      const minX = isRightHalf ? pad + 1.1 * tipW : pad - 0.1 * tipW;
+      const maxX = Math.max(
+        minX,
+        isRightHalf ? rect.width - pad + 0.1 * tipW : rect.width - pad - 1.1 * tipW
+      );
       hoveredPoint = currentPoints[idx];
-      crosshairSvgX = (idx / (currentPoints.length - 1)) * 1000;
-      tooltipX = relX;
+      crosshairSvgX = nextSvgX;
+      tooltipX = Math.min(maxX, Math.max(minX, relX));
       tooltipY = Math.max(20, Math.min(rect.height - 70, e.clientY - rect.top));
     }
   }
@@ -1107,7 +1118,7 @@
                 {#if hoveredPoint !== null}
                   <div
                     class="chart-tooltip"
-                    style="left: {tooltipX}px; top: {tooltipY}px; transform: translate({tooltipX >
+                    style="left: {tooltipX}px; top: {tooltipY}px; transform: translate({crosshairSvgX >
                     500
                       ? '-110%'
                       : '10%'}, -50%);"
@@ -1680,6 +1691,7 @@
     box-shadow: var(--shadow-md);
     z-index: var(--z-sticky);
     min-width: 150px;
+    max-width: calc(100% - 2 * var(--spacing-2));
   }
 
   .tt-time {
