@@ -42,7 +42,6 @@
     setThemeChoice,
     readAccent,
     setAccent,
-    suppressTransitions,
     type ThemeChoice,
     type AccentId
   } from './lib/theme';
@@ -576,7 +575,6 @@
 
   function setDensity(d: ThemeDensity) {
     selectedDensity = d;
-    suppressTransitions();
     applyDensity(d);
   }
 
