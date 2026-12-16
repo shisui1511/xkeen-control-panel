@@ -421,12 +421,6 @@
     align-items: center;
   }
 
-  @media (pointer: coarse), (max-width: 768px) {
-    .dns-banner__actions :global(.btn) {
-      min-height: 44px;
-    }
-  }
-
   @media (max-width: 768px) {
     .dns-banner {
       flex-wrap: wrap;

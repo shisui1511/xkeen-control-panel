@@ -632,10 +632,5 @@
     .providers-grid {
       grid-template-columns: 1fr;
     }
-
-    .provider-actions :global(.btn),
-    .tab-header :global(.btn) {
-      min-height: 44px;
-    }
   }
 </style>

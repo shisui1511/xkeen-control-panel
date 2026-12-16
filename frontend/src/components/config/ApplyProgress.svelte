@@ -524,7 +524,6 @@
 
   @media (max-width: 768px) {
     .progress-actions :global(.btn) {
-      min-height: 44px;
       flex: 1;
     }
   }

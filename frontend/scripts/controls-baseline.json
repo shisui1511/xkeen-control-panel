@@ -110,8 +110,8 @@
     "components/config/nodes/AddSourceField.svelte": 1,
     "components/config/nodes/SourceSettingsModal.svelte": 1,
     "components/config/profiles/ProfileRow.svelte": 2,
-    "components/config/rules/ListPickerModal.svelte": 2,
-    "components/config/rules/PresetModal.svelte": 2,
+    "components/config/rules/ListPickerModal.svelte": 1,
+    "components/config/rules/PresetModal.svelte": 1,
     "components/config/rules/RuleEditModal.svelte": 2,
     "components/config/sections/MihomoField.svelte": 1,
     "components/config/sections/forms/MihomoDnsForm.svelte": 1,
@@ -123,7 +123,7 @@
     "components/dashboard/DashboardProblems.svelte": 2,
     "components/dashboard/ServiceCard.svelte": 4,
     "components/logs/XrayDevicesPanel.svelte": 1,
-    "components/rules/RuleProvidersTab.svelte": 2
+    "components/rules/RuleProvidersTab.svelte": 1
   },
   "svg": {
     "Connections.svelte": 4,

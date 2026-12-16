@@ -347,10 +347,6 @@
       /* Липкая мобильная шапка (.mobile-header, 69 px + safe-area) иначе перекрыла бы полосу */
       top: calc(var(--mhdr-total) + var(--dns-banner-h, 0px));
     }
-
-    .draft-bar-actions :global(.draft-bar-btn) {
-      min-height: 44px;
-    }
   }
 
   @media (max-width: 480px) {

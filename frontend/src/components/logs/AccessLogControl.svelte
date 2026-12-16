@@ -310,10 +310,6 @@
   }
 
   @media (pointer: coarse), (max-width: 768px) {
-    .alc :global(.btn) {
-      min-height: 44px;
-    }
-
     .alc-link {
       display: inline-flex;
       align-items: center;

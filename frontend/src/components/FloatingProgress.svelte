@@ -58,10 +58,4 @@
     z-index: var(--z-modal);
     bottom: calc(var(--spacing-3) + max(var(--dock-space), var(--safe-bottom)));
   }
-
-  @media (max-width: 768px), (pointer: coarse) {
-    .floating-progress-bar .btn-cancel {
-      min-height: 44px;
-    }
-  }
 </style>

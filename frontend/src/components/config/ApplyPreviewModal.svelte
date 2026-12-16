@@ -712,7 +712,6 @@
 
     .ap-actions :global(.ap-btn) {
       flex: 1;
-      min-height: 44px;
       white-space: normal;
     }
   }

@@ -568,10 +568,6 @@
   }
 
   @media (pointer: coarse), (max-width: 768px) {
-    .ts-footer :global(.btn) {
-      min-height: 44px;
-    }
-
     .ts-link {
       display: inline-flex;
       align-items: center;
