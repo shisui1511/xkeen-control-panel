@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { t } from '../i18n';
   import { portalToBody } from '../lib/portal';
   import {
@@ -150,6 +151,7 @@
       return;
     }
     e.preventDefault();
+    railTooltip = null;
     isSidebarCollapsed.update((v) => !v);
   }
 
@@ -178,6 +180,12 @@
   // listeners so every `.nav-item` (inside <nav> and in the footer actions
   // below it) gets a working tooltip without per-element handlers.
   let railTooltip = $state<{ label: string; top: number; left: number } | null>(null);
+
+  onMount(() =>
+    isSidebarCollapsed.subscribe((collapsed) => {
+      if (!collapsed) railTooltip = null;
+    })
+  );
 
   function showRailTooltipFor(target: EventTarget | null) {
     if (!$isSidebarCollapsed) {
@@ -590,7 +598,10 @@
   <button
     type="button"
     class="nav-item sidebar-collapse-toggle"
-    onclick={() => isSidebarCollapsed.update((v) => !v)}
+    onclick={() => {
+      railTooltip = null;
+      isSidebarCollapsed.update((v) => !v);
+    }}
     title={$isSidebarCollapsed ? undefined : $t('nav.collapse_sidebar')}
     data-label={$t($isSidebarCollapsed ? 'nav.expand_sidebar' : 'nav.collapse_sidebar')}
   >
@@ -605,7 +616,7 @@
   </button>
 </div>
 
-{#if railTooltip}
+{#if railTooltip && $isSidebarCollapsed}
   <div
     class="rail-tooltip"
     {@attach portalToBody}
