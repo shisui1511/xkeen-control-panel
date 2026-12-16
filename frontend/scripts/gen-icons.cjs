@@ -1,4 +1,3 @@
-/* eslint-disable */
 // Генерирует PNG-иконки PWA из public/favicon.svg (знак XKeen).
 // Запуск вручную после правки знака: `node scripts/gen-icons.cjs`.
 // Нужен Chromium от Playwright (devDependency @playwright/test).

@@ -1,12 +1,13 @@
-/* eslint-disable */
-// Храповик встроенных стилей: оформление живёт в классах (стиль компонента или global.css),
-// а не в атрибуте style="…" разметки. Статичный style="…" (без {выражений}) прячет значения
-// от токенов и стражей дизайн-системы и не переопределяется темой.
+// Храповик встроенных стилей: оформление живёт в классах (<style> компонента или
+// src/styles/primitives.css и src/styles/layout.css), а не в атрибуте style="…" разметки.
+// Статичный style="…" (без {выражений}) прячет значения от токенов и стражей дизайн-системы
+// и не переопределяется темой.
 // Разрешены: style с выражением ({…}) и директивы style:prop — это данные (ширина полосы,
 // позиция), а не оформление.
-// Старый код ещё содержит такие атрибуты: их число по файлам записано в
-// scripts/inline-styles-baseline.json. Число в файле может только уменьшаться; новый файл —
-// ноль. После чистки: node scripts/check-inline-styles.cjs --update (снижает базу).
+// Оставшиеся статичные атрибуты записаны по файлам в scripts/inline-styles-baseline.json.
+// Храповик строгий: устаревшая база (stale > 0), невалидные записи (<= 0) или отсутствие
+// файла без --update завершаются с exit 1.
+// После чистки: node scripts/check-inline-styles.cjs --update (снижает базу).
 const fs = require('fs');
 const path = require('path');
 
@@ -15,10 +16,11 @@ const BASELINE = path.join(__dirname, 'inline-styles-baseline.json');
 const STATIC_STYLE = /\sstyle="([^"]*)"/g;
 
 function walk(dir, out = []) {
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    const f = path.join(dir, e.name);
-    if (e.isDirectory()) walk(f, out);
-    else if (e.name.endsWith('.svelte')) out.push(f);
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(full, out);
+    else if (entry.isFile() && entry.name.endsWith('.svelte')) out.push(full);
   }
   return out;
 }
@@ -148,13 +150,11 @@ function stripTagBlocks(text, tagNames) {
     if (tag) {
       const openEnd = findTagEnd(text, lt + 1 + tag.length);
       if (openEnd === -1) {
-        // Незакрытый открывающий тег до конца файла — вырезаем хвост с сохранением \n
         out.push(text.slice(copyFrom, lt), '\n'.repeat(countNewlines(text.slice(lt))));
         copyFrom = text.length;
         break;
       }
 
-      // Самозакрывающийся тег вида <script ... />
       if (text[openEnd - 1] === '/') {
         out.push(text.slice(copyFrom, lt), '\n'.repeat(countNewlines(text.slice(lt, openEnd + 1))));
         pos = openEnd + 1;
@@ -162,7 +162,6 @@ function stripTagBlocks(text, tagNames) {
         continue;
       }
 
-      // Закрывающий тег </tag ...> в любом регистре, с пробелами/атрибутами перед '>'
       const closePrefix = '</' + tag;
       let searchFrom = openEnd + 1;
       let blockEnd = -1;
@@ -181,7 +180,6 @@ function stripTagBlocks(text, tagNames) {
       }
 
       if (blockEnd === -1) {
-        // Незакрытый блок <script>/<style> до конца файла — вырезаем с сохранением \n
         out.push(text.slice(copyFrom, lt), '\n'.repeat(countNewlines(text.slice(lt))));
         copyFrom = text.length;
         break;
@@ -193,8 +191,6 @@ function stripTagBlocks(text, tagNames) {
       continue;
     }
 
-    // Обычный HTML/Svelte-тег: пропускаем атрибуты целиком (с учётом кавычек и {...}),
-    // чтобы '<!--' или '<script>' внутри значения атрибута не ломали разбор
     if (lt + 1 < text.length && isAsciiLetter(text.charCodeAt(lt + 1))) {
       let nameEnd = lt + 2;
       while (nameEnd < text.length && isTagNameChar(text.charCodeAt(nameEnd))) {
@@ -223,39 +219,62 @@ function markup(text) {
   return stripTagBlocks(text, ['script', 'style']);
 }
 
+function toNullProtoBaseline(raw) {
+  const out = Object.create(null);
+  if (raw && typeof raw === 'object') {
+    for (const [f, n] of Object.entries(raw)) out[f] = n;
+  }
+  return out;
+}
+
 // База читается напрямую без предварительной проверки существования (без TOCTOU):
-// отсутствие файла (ENOENT) даёт пустую базу, прочие ошибки пробрасываются.
-function readBaseline(filePath = BASELINE) {
+// при allowMissing=true отсутствие файла (ENOENT) даёт пустую базу, иначе ошибка пробрасывается.
+function readBaseline(filePath = BASELINE, allowMissing = true) {
   try {
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return toNullProtoBaseline(JSON.parse(fs.readFileSync(filePath, 'utf8')));
   } catch (err) {
-    if (err?.code === 'ENOENT') return {};
+    if (err?.code === 'ENOENT' && allowMissing) return Object.create(null);
     throw err;
   }
 }
 
 function main() {
-  const counts = {};
-  const where = {};
+  const counts = Object.create(null);
+  const where = Object.create(null);
   for (const file of walk(SRC)) {
     const rel = path.relative(SRC, file).split(path.sep).join('/');
     const text = markup(fs.readFileSync(file, 'utf8'));
     let m;
     STATIC_STYLE.lastIndex = 0;
-    while ((m = STATIC_STYLE.exec(text))) {
+    while ((m = STATIC_STYLE.exec(text)) !== null) {
       if (m[1].includes('{')) continue;
-      counts[rel] = (counts[rel] || 0) + 1;
-      (where[rel] ||= []).push(text.slice(0, m.index).split('\n').length);
+      counts[rel] = (Object.hasOwn(counts, rel) ? counts[rel] : 0) + 1;
+      if (!Object.hasOwn(where, rel)) where[rel] = [];
+      where[rel].push(text.slice(0, m.index).split('\n').length);
     }
   }
 
-  const baseline = readBaseline();
+  const isUpdate = process.argv.includes('--update');
+  let baseline;
+  try {
+    baseline = readBaseline(BASELINE, isUpdate);
+  } catch (err) {
+    if (err?.code === 'ENOENT') {
+      console.error(
+        `check-inline-styles: отсутствует файл храповика ${path.relative(process.cwd(), BASELINE)}`
+      );
+      process.exit(1);
+    }
+    throw err;
+  }
 
-  if (process.argv.includes('--update')) {
-    const next = {};
-    for (const [f, n] of Object.entries(counts).sort()) {
+  if (isUpdate) {
+    const next = Object.create(null);
+    for (const f of Object.keys(counts).sort()) {
+      const n = counts[f];
+      const prev = Object.hasOwn(baseline, f) && baseline[f] > 0 ? baseline[f] : n;
       // База только снижается: --update не узаконивает новые атрибуты
-      next[f] = Math.min(n, baseline[f] ?? n);
+      next[f] = Math.min(n, prev);
     }
     fs.writeFileSync(BASELINE, JSON.stringify(next, null, 2) + '\n');
     const total = Object.values(next).reduce((a, b) => a + b, 0);
@@ -264,22 +283,34 @@ function main() {
   }
 
   const problems = [];
+  let stale = 0;
+  for (const [f, n] of Object.entries(baseline)) {
+    if (typeof n !== 'number' || !Number.isInteger(n) || n <= 0) {
+      problems.push(`  inline-styles-baseline.json содержит некорректное значение ${f}: ${n}`);
+      continue;
+    }
+    const actual = Object.hasOwn(counts, f) ? counts[f] : 0;
+    if (actual < n) stale++;
+  }
   for (const [f, n] of Object.entries(counts)) {
-    const allowed = baseline[f] ?? 0;
-    if (n > allowed)
+    const allowed = Object.hasOwn(baseline, f) ? baseline[f] : 0;
+    if (n > allowed) {
       problems.push(`  src/${f}: ${n} (было ${allowed}), строки ${where[f].join(', ')}`);
+    }
   }
   if (problems.length > 0) {
     console.error('check-inline-styles: новый статичный style="…" в разметке — вынесите в класс:');
     for (const p of problems) console.error(p);
     process.exit(1);
   }
+  if (stale > 0) {
+    console.error(
+      `check-inline-styles: храповик устарел — база выше факта в ${stale} файл(ах); выполните node scripts/check-inline-styles.cjs --update`
+    );
+    process.exit(1);
+  }
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
-  const stale = Object.entries(baseline).filter(([f, n]) => (counts[f] ?? 0) < n);
-  console.log(
-    `check-inline-styles: OK (осталось ${total})` +
-      (stale.length ? `; база выше факта в ${stale.length} файл(ах) — обновите --update` : '')
-  );
+  console.log(`check-inline-styles: OK (осталось ${total})`);
 }
 
 if (require.main === module) main();
