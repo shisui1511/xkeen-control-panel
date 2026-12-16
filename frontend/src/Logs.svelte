@@ -1095,167 +1095,6 @@
     background: var(--bg);
   }
 
-  /* Телефон: страница ровно между шапкой (69 px) и нижней панелью, консоль
-     забирает всю оставшуюся высоту. Панель управления сжата: кнопки потока —
-     одной строкой значков (подписи остаются для диктора и в подсказке),
-     поиск и уровень — одной строкой, источники листаются вбок */
-  @media (max-width: 768px) {
-    /* Панель фильтров уезжает, пока листают вниз, и возвращается при движении
-       вверх; с фокусом внутри (идёт поиск) остаётся на месте */
-    .logs-toolbar {
-      max-height: 320px;
-      transition:
-        max-height var(--duration-move) var(--ease-out),
-        opacity var(--transition-fast),
-        padding var(--duration-move) var(--ease-out),
-        margin var(--duration-move) var(--ease-out);
-    }
-
-    .logs-toolbar.tb-collapsed:not(:focus-within) {
-      max-height: 0;
-      padding-top: 0;
-      padding-bottom: 0;
-      margin-bottom: calc(-1 * var(--spacing-2-5));
-      border-width: 0;
-      opacity: 0;
-      overflow: hidden;
-      pointer-events: none;
-    }
-
-    .logs-page {
-      height: calc(100vh - var(--mhdr-total) - max(var(--dock-space), var(--safe-bottom)));
-      height: calc(100dvh - var(--mhdr-total) - max(var(--dock-space), var(--safe-bottom)));
-      padding: var(--spacing-3) max(var(--spacing-3), var(--safe-right)) var(--spacing-2)
-        max(var(--spacing-3), var(--safe-left));
-      gap: var(--spacing-2);
-    }
-
-    .logs-page :global(.page-header-subtitle) {
-      display: none;
-    }
-
-    .logs-toolbar {
-      flex-direction: column;
-      align-items: stretch;
-      gap: var(--spacing-2);
-      padding: var(--spacing-2);
-    }
-
-    .tb-group.tb-stream {
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      scrollbar-width: none;
-      gap: var(--spacing-1-5);
-    }
-
-    .tb-stream::-webkit-scrollbar {
-      display: none;
-    }
-
-    .tb-stream > .btn,
-    .tb-stream .export-split > .btn:first-child {
-      min-width: var(--btn-h);
-      justify-content: center;
-      flex-shrink: 0;
-    }
-
-    .tb-stream > .btn > span,
-    .tb-stream .export-split > .btn:first-child > span {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip: rect(0 0 0 0);
-      white-space: nowrap;
-    }
-
-    .tb-stream .runtime-level-control {
-      margin-left: auto;
-      flex-shrink: 0;
-    }
-
-    .tb-stream .runtime-level-control .ctrl-label {
-      display: none;
-    }
-
-    .tb-group.tb-filters {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: var(--spacing-2);
-    }
-
-    .tb-filters .search-wrap {
-      grid-column: 1;
-      width: 100%;
-    }
-
-    .tb-filters .search-input,
-    .tb-filters .search-input:focus {
-      width: 100%;
-      height: 36px;
-      font-size: var(--font-size-lg);
-    }
-
-    .tb-filters :global(.level-select-wrap) {
-      grid-column: 2;
-      grid-row: 1;
-      min-width: 0;
-    }
-
-    .tb-filters .source-pills {
-      grid-column: 1 / -1;
-      overflow-x: auto;
-    }
-
-    .source-pills .source-pill {
-      padding: var(--spacing-2) var(--spacing-2-5);
-    }
-
-    .logs-console {
-      min-height: 160px;
-    }
-
-    .tb-stream .export-split,
-    .tb-stream .runtime-level-control {
-      flex-shrink: 0;
-    }
-
-    /* Строка лога: меньше места под время и источник — больше под сообщение */
-    .log-row {
-      padding: 0 var(--spacing-1) 0 var(--spacing-2);
-    }
-
-    .log-row .col-ts {
-      width: 62px;
-    }
-
-    .log-row .col-src {
-      width: 44px;
-      margin-right: var(--spacing-1);
-      overflow: hidden;
-    }
-
-    .log-row .col-src .src-tag {
-      max-width: 100%;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      vertical-align: middle;
-    }
-
-    .log-row .col-level {
-      width: 34px;
-      margin-right: var(--spacing-1);
-    }
-  }
-
-  /* Без наведения (сенсорный экран) кнопка копирования строки всегда видна */
-  @media (hover: none) {
-    .copy-row-btn {
-      opacity: 0.55;
-      padding: var(--spacing-1) var(--spacing-2);
-    }
-  }
-
   .flash-health-badge {
     display: inline-flex;
     align-items: center;
@@ -1816,5 +1655,166 @@
 
   .footer-live {
     font-weight: 600;
+  }
+
+  /* Телефон: страница ровно между шапкой (69 px) и нижней панелью, консоль
+     забирает всю оставшуюся высоту. Панель управления сжата: кнопки потока —
+     одной строкой значков (подписи остаются для диктора и в подсказке),
+     поиск и уровень — одной строкой, источники листаются вбок */
+  @media (max-width: 768px) {
+    /* Панель фильтров уезжает, пока листают вниз, и возвращается при движении
+       вверх; с фокусом внутри (идёт поиск) остаётся на месте */
+    .logs-toolbar {
+      max-height: 320px;
+      transition:
+        max-height var(--duration-move) var(--ease-out),
+        opacity var(--transition-fast),
+        padding var(--duration-move) var(--ease-out),
+        margin var(--duration-move) var(--ease-out);
+    }
+
+    .logs-toolbar.tb-collapsed:not(:focus-within) {
+      max-height: 0;
+      padding-top: 0;
+      padding-bottom: 0;
+      margin-bottom: calc(-1 * var(--spacing-2-5));
+      border-width: 0;
+      opacity: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    .logs-page {
+      height: calc(100vh - var(--mhdr-total) - max(var(--dock-space), var(--safe-bottom)));
+      height: calc(100dvh - var(--mhdr-total) - max(var(--dock-space), var(--safe-bottom)));
+      padding: var(--spacing-3) max(var(--spacing-3), var(--safe-right)) var(--spacing-2)
+        max(var(--spacing-3), var(--safe-left));
+      gap: var(--spacing-2);
+    }
+
+    .logs-page :global(.page-header-subtitle) {
+      display: none;
+    }
+
+    .logs-toolbar {
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--spacing-2);
+      padding: var(--spacing-2);
+    }
+
+    .tb-group.tb-stream {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      gap: var(--spacing-1-5);
+    }
+
+    .tb-stream::-webkit-scrollbar {
+      display: none;
+    }
+
+    .tb-stream > .btn,
+    .tb-stream .export-split > .btn:first-child {
+      min-width: var(--btn-h);
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .tb-stream > .btn > span,
+    .tb-stream .export-split > .btn:first-child > span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+
+    .tb-stream .runtime-level-control {
+      margin-left: auto;
+      flex-shrink: 0;
+    }
+
+    .tb-stream .runtime-level-control .ctrl-label {
+      display: none;
+    }
+
+    .tb-group.tb-filters {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: var(--spacing-2);
+    }
+
+    .tb-filters .search-wrap {
+      grid-column: 1;
+      width: 100%;
+    }
+
+    .tb-filters .search-input,
+    .tb-filters .search-input:focus {
+      width: 100%;
+      height: 36px;
+      font-size: var(--font-size-lg);
+    }
+
+    .tb-filters :global(.level-select-wrap) {
+      grid-column: 2;
+      grid-row: 1;
+      min-width: 0;
+    }
+
+    .tb-filters .source-pills {
+      grid-column: 1 / -1;
+      overflow-x: auto;
+    }
+
+    .source-pills .source-pill {
+      padding: var(--spacing-2) var(--spacing-2-5);
+    }
+
+    .logs-console {
+      min-height: 160px;
+    }
+
+    .tb-stream .export-split,
+    .tb-stream .runtime-level-control {
+      flex-shrink: 0;
+    }
+
+    /* Строка лога: меньше места под время и источник — больше под сообщение */
+    .log-row {
+      padding: 0 var(--spacing-1) 0 var(--spacing-2);
+    }
+
+    .log-row .col-ts {
+      width: 62px;
+    }
+
+    .log-row .col-src {
+      width: 44px;
+      margin-right: var(--spacing-1);
+      overflow: hidden;
+    }
+
+    .log-row .col-src .src-tag {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      vertical-align: middle;
+    }
+
+    .log-row .col-level {
+      width: 34px;
+      margin-right: var(--spacing-1);
+    }
+  }
+
+  /* Без наведения (сенсорный экран) кнопка копирования строки всегда видна */
+  @media (hover: none) {
+    .copy-row-btn {
+      opacity: 0.55;
+      padding: var(--spacing-1) var(--spacing-2);
+    }
   }
 </style>
