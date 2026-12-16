@@ -1323,12 +1323,16 @@
     display: inline-flex;
     max-width: 100%;
     overflow-x: auto;
+    overflow-y: hidden;
     scrollbar-width: none;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    overflow: hidden;
     background: var(--bg-elevated);
     padding: 1px;
+  }
+
+  .source-pills::-webkit-scrollbar {
+    display: none;
   }
 
   .source-pill {
@@ -1815,6 +1819,14 @@
     .copy-row-btn {
       opacity: 0.55;
       padding: var(--spacing-1) var(--spacing-2);
+    }
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .source-pill {
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
     }
   }
 </style>
