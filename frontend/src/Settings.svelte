@@ -1,7 +1,7 @@
 <script lang="ts">
   import Toggle from './components/Toggle.svelte';
   import { onMount } from 'svelte';
-  import { setAnimationsEnabled } from './lib/motion.svelte';
+  import { motion, setAnimationsEnabled } from './lib/motion.svelte';
   import { t, tp, setLang, currentLang, getAvailableLangs, type Lang } from './i18n';
   import Icon, { type IconName } from './lib/components/Icon.svelte';
   import StorageCard from './lib/components/StorageCard.svelte';
@@ -13,6 +13,7 @@
     fetchDevMode,
     setDevMode,
     showConfirm,
+    themeDensity,
     type ThemeDensity,
     applyDensity
   } from './stores';
@@ -38,9 +39,9 @@
     THEMES,
     AUTO_THEMES,
     themeInfo,
-    readThemeChoice,
+    currentThemeChoice,
     setThemeChoice,
-    readAccent,
+    currentAccent,
     setAccent,
     type ThemeChoice,
     type AccentId
@@ -505,9 +506,9 @@
   }
 
   // Appearance & Behavior settings (persisted in localStorage)
-  let selectedTheme = $state<ThemeChoice>('auto');
-  let selectedAccent = $state<AccentId>('blue');
-  let selectedDensity = $state<ThemeDensity>('auto');
+  const selectedTheme = $derived($currentThemeChoice);
+  const selectedAccent = $derived($currentAccent);
+  const selectedDensity = $derived($themeDensity);
   let systemTimezone = $state('—');
   type RouterClass = 'strong' | 'medium' | 'weak' | 'minimal';
   interface SystemStats {
@@ -530,7 +531,6 @@
   let systemStats = $state<SystemStats>();
   let loadingSystemStats = $state(true);
   const routerProfile = $derived(systemStats?.router_profile);
-  let animationsEnabled = $state(true);
   let autoRefresh = $state(true);
   let confirmDangerous = $state(true);
   let notificationSound = $state(false);
@@ -551,12 +551,6 @@
 
   function loadAppearanceSettings() {
     try {
-      selectedTheme = readThemeChoice();
-      selectedAccent = readAccent();
-      const savedDensity = localStorage.getItem('theme_density');
-      selectedDensity =
-        savedDensity === 'comfortable' || savedDensity === 'compact' ? savedDensity : 'auto';
-      animationsEnabled = localStorage.getItem('animations') !== 'false';
       autoRefresh = localStorage.getItem('autoRefresh') !== 'false';
       confirmDangerous = localStorage.getItem('confirmDangerous') !== 'false';
       notificationSound = localStorage.getItem('notificationSound') === 'true';
@@ -564,17 +558,14 @@
   }
 
   function setTheme(choice: ThemeChoice) {
-    selectedTheme = choice;
     setThemeChoice(choice);
   }
 
   function selectAccent(a: AccentId) {
-    selectedAccent = a;
     setAccent(a);
   }
 
   function setDensity(d: ThemeDensity) {
-    selectedDensity = d;
     applyDensity(d);
   }
 
@@ -1075,8 +1066,8 @@
               </div>
               <Toggle
                 aria-label={$t('settings.animations')}
-                bind:checked={animationsEnabled}
-                onchange={() => setAnimationsEnabled(animationsEnabled)}
+                checked={motion.enabledBySetting}
+                onchange={(e) => setAnimationsEnabled((e.target as HTMLInputElement).checked)}
               />
             </div>
           </div>

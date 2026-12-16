@@ -132,6 +132,9 @@ function readAppliedTheme(): ThemeId {
 /** Тема, применённая к документу сейчас. */
 export const currentTheme = writable<ThemeId>(readAppliedTheme());
 
+/** Выбранный пользователем режим темы ('auto' или конкретная палитра). */
+export const currentThemeChoice = writable<ThemeChoice>(readThemeChoice());
+
 let switchFrame = 0;
 
 /**
@@ -206,10 +209,12 @@ export function setAccent(accent: AccentId) {
 
 /** Сохраняет выбор и применяет его. */
 export function setThemeChoice(choice: ThemeChoice) {
+  const valid: ThemeChoice = choice === 'auto' || isThemeId(choice) ? choice : 'auto';
   const prev = readAppliedTheme();
-  const next = resolveTheme(choice);
-  storageSet('theme', choice === 'auto' ? null : choice);
+  const next = resolveTheme(valid);
+  storageSet('theme', valid === 'auto' ? null : valid);
   if (next !== prev) storageSet(PREV_KEY, prev);
+  currentThemeChoice.set(valid);
   applyTheme(next);
 }
 
@@ -240,7 +245,9 @@ function isLocalStorageEvent(e: StorageEvent): boolean {
 }
 
 export function initTheme(): () => void {
-  applyTheme(resolveTheme(readThemeChoice()));
+  const initialChoice = readThemeChoice();
+  currentThemeChoice.set(initialChoice);
+  applyTheme(resolveTheme(initialChoice));
 
   if (typeof window !== 'undefined') {
     if (typeof window.matchMedia === 'function' && !schemeMql) {
@@ -258,7 +265,9 @@ export function initTheme(): () => void {
         if (!isLocalStorageEvent(e)) return;
         const key = e.key;
         if (key === null || key === 'theme') {
-          applyTheme(resolveTheme(readThemeChoice()));
+          const nextChoice = readThemeChoice();
+          currentThemeChoice.set(nextChoice);
+          applyTheme(resolveTheme(nextChoice));
         }
         if (key === null || key === 'accent') {
           const next = readAccent();
