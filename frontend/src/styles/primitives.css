@@ -1476,16 +1476,6 @@ pre.code-output {
   background: var(--danger);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .stat-bar--meter .stat-bar-fill {
-    transition: none;
-  }
-}
-
-:root[data-motion='reduced'] .stat-bar--meter .stat-bar-fill {
-  transition: none;
-}
-
 .quick-actions {
   display: flex;
   gap: var(--spacing-2-5);

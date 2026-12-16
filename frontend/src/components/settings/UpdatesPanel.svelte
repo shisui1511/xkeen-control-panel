@@ -1356,11 +1356,6 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .group-head,
-    .group-chevron {
-      transition: none;
-    }
-
     .progress-fill.progress-pulse::after,
     .reconnect-dot {
       animation: none;
@@ -1369,11 +1364,6 @@
     .reconnect-dot {
       opacity: 1;
     }
-  }
-
-  :global(:root[data-motion='reduced']) .group-head,
-  :global(:root[data-motion='reduced']) .group-chevron {
-    transition: none;
   }
 
   :global(:root[data-motion='reduced']) .progress-fill.progress-pulse::after,

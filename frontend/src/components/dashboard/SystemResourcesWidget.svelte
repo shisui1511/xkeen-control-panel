@@ -399,14 +399,4 @@
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-
-  @media (prefers-reduced-motion: reduce) {
-    .res-bar-fill {
-      transition: none;
-    }
-  }
-
-  :global(:root[data-motion='reduced']) .res-bar-fill {
-    transition: none;
-  }
 </style>
