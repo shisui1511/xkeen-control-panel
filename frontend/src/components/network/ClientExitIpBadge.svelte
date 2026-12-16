@@ -4,6 +4,7 @@
   import { t, currentLang } from '../../i18n';
   import { showToast, capabilities } from '../../stores';
   import { clientExitIpStore, fetchClientExitIP, type ClientExitIPInfo } from '../../lib/clientIp';
+  import { clampToViewport, observeViewportReposition, portalToBody } from '../../lib/portal';
 
   let { compact = false }: { compact?: boolean } = $props();
 
@@ -63,25 +64,51 @@
       });
   }
 
-  // Закрытие по клику вне бейджа и по Escape: слушатели живут, пока жив контейнер.
-  const dismissOnOutside: Attachment<HTMLDivElement> = (container) => {
-    function handleClickOutside(event: MouseEvent) {
-      if (isOpen && !container.contains(event.target as Node)) {
+  let wrapperEl: HTMLDivElement | null = null;
+  const trackWrapper: Attachment<HTMLDivElement> = (el) => {
+    wrapperEl = el;
+    return () => {
+      wrapperEl = null;
+    };
+  };
+
+  // Позиционирование поповера поверх оболочки и закрытие по клику вне якоря/поповера или Escape.
+  const positionPopover: Attachment<HTMLElement> = (popover) => {
+    const place = () => {
+      if (!wrapperEl) return;
+      const anchor = wrapperEl.getBoundingClientRect();
+      const rect = popover.getBoundingClientRect();
+      const width = rect.width || 290;
+      const height = rect.height || 220;
+      let desiredTop = anchor.bottom + 6;
+      if (desiredTop + height > window.innerHeight - 8 && anchor.top - height - 6 >= 8) {
+        desiredTop = anchor.top - height - 6;
+      }
+      const pos = clampToViewport(anchor.right - width, desiredTop, width, height, 8);
+      popover.style.left = `${pos.left}px`;
+      popover.style.top = `${pos.top}px`;
+    };
+
+    function handlePointerDown(event: PointerEvent) {
+      const target = event.target as Node | null;
+      if (!popover.contains(target) && !wrapperEl?.contains(target)) {
         isOpen = false;
       }
     }
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && isOpen) {
+      if (event.key === 'Escape') {
         isOpen = false;
       }
     }
 
-    document.addEventListener('click', handleClickOutside);
-    document.addEventListener('keydown', handleKeyDown);
+    const stopReposition = observeViewportReposition(place);
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('click', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
+      stopReposition();
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown);
     };
   };
 
@@ -92,7 +119,7 @@
   });
 </script>
 
-<div class="client-ip-wrapper" {@attach dismissOnOutside}>
+<div class="client-ip-wrapper" {@attach trackWrapper}>
   <div
     class="client-ip-pill"
     class:is-loading={isLoading}
@@ -171,7 +198,13 @@
   </div>
 
   {#if isOpen}
-    <div class="client-ip-popover" role="dialog" aria-label={$t('net.ip_diag_title')}>
+    <div
+      {@attach portalToBody}
+      {@attach positionPopover}
+      class="client-ip-popover"
+      role="dialog"
+      aria-label={$t('net.ip_diag_title')}
+    >
       <div class="popover-header">
         <div class="popover-title-row">
           <span class="popover-title">{$t('net.ip_diag_title')}</span>
@@ -440,15 +473,14 @@
 
   /* Popover */
   .client-ip-popover {
-    position: absolute;
-    top: calc(100% + 6px);
-    right: 0;
+    position: fixed;
     width: 290px;
+    max-width: calc(100vw - var(--spacing-4) - var(--safe-left) - var(--safe-right));
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-lg);
-    z-index: var(--z-dropdown);
+    z-index: var(--z-popover);
     animation: popoverFadeIn var(--duration-fast) var(--ease-out);
     overflow: hidden;
   }
@@ -635,9 +667,7 @@
     }
 
     .client-ip-popover {
-      right: auto;
-      left: 0;
-      width: calc(100vw - var(--spacing-8) - var(--safe-left) - var(--safe-right));
+      width: calc(100vw - var(--spacing-4) - var(--safe-left) - var(--safe-right));
       max-width: 320px;
     }
   }
