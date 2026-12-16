@@ -4,7 +4,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
-import { knownFailure, ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
+import { ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 import {
   addToDraft,
   api,
@@ -915,8 +915,6 @@ for (const theme of ['dark', 'light'] as const) {
     },
     async ({ page }) => {
       const guard = attachConsoleGuard(page);
-      // Кнопка-переключатель карточки проб под курсором: акцент на подсветке, контраст 4.39
-      if (theme === 'light') knownFailure('*', 'secondary-button-hover-text-contrast');
       await page.addInitScript((th) => localStorage.setItem('theme', th), theme);
       await startPage(page);
       await resetDraft(page);
