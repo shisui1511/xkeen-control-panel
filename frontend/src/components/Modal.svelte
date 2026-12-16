@@ -55,11 +55,16 @@
       containerEl = null;
     };
   };
+  function requestClose() {
+    if (closeDisabled) return;
+    onclose();
+  }
+
   const sheetSwipe = swipeToDismiss({
     direction: 'down',
-    onDismiss: () => onclose(),
+    onDismiss: requestClose,
     target: () => containerEl,
-    enabled: () => window.matchMedia('(max-width: 768px)').matches
+    enabled: () => !closeDisabled && window.matchMedia('(max-width: 768px)').matches
   });
 
   // Диалог рендерится только внутри {#if isOpen}, поэтому вложения на его контейнере
@@ -140,7 +145,7 @@
 
   function handleKeydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
-      onclose();
+      requestClose();
       return;
     }
     if (event.key === 'Tab' && !event.defaultPrevented) {
@@ -165,7 +170,7 @@
 </script>
 
 {#if isOpen}
-  <div class="modal-backdrop" role="presentation" onclick={onclose}>
+  <div class="modal-backdrop" role="presentation" onclick={requestClose}>
     <div
       class={['modal-container', className]}
       {@attach trackContainer}
@@ -187,7 +192,7 @@
         <button
           type="button"
           class="modal-close-btn"
-          onclick={onclose}
+          onclick={requestClose}
           disabled={closeDisabled}
           aria-label={$t('app.close')}
           title={closeDisabled && closeTitle ? closeTitle : $t('app.close')}
