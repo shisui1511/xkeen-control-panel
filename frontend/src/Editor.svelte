@@ -4,14 +4,13 @@
   import { t, currentLang } from './i18n';
   import { showToast, activeKernelName, showConfirm, editorOpenRequest } from './stores';
   import { filesByPath, handleLayerError, layerSnapshot } from './lib/configLayer';
-  import { apiFetch, apiFetchJSON } from './lib/api';
+  import { apiFetch } from './lib/api';
   import { parseValidationError } from './lib/errorParser';
   import Icon from './lib/components/Icon.svelte';
   import EmptyState from './components/EmptyState.svelte';
   import Button from './components/Button.svelte';
   import Spinner from './components/Spinner.svelte';
   import EditorIcon from './lib/components/icons/Editor.svelte';
-  import { EditorState } from '@codemirror/state';
   import { EditorView } from '@codemirror/view';
 
   import { buildPathAtCursor, type PathSegment } from './lib/editor-utils';
@@ -50,7 +49,6 @@
     deleteConfigFile,
     renameConfigFile,
     listConfigFilesScoped,
-    formatBytes,
     ConfigOpError,
     nextDuplicateName,
     type ConfigFileInfo,
@@ -96,7 +94,6 @@
   let editorView = $state<EditorView | null>(null);
 
   // States using runes
-  let files = $state<ConfigFileInfo[]>([]);
   let selectedFile = $state('');
 
   // Слой «Конфигурация» (D-12): файл панели под управлением правится только после
@@ -177,7 +174,6 @@
   // Directory management
   const xrayDir = '/opt/etc/xray/configs';
   const mihomoDir = '/opt/etc/mihomo';
-  let currentDir = $state(xrayDir);
 
   // Dual-panel sidebar file lists
   let xrayFiles = $state<ConfigFileInfo[]>([]);
@@ -352,11 +348,6 @@
     }
   }
 
-  function checkDirty(): boolean {
-    const currentTab = tabs.find((t) => t.path === activeTabPath);
-    return currentTab ? currentTab.isDirty : false;
-  }
-
   async function confirmUnsaved(): Promise<boolean> {
     return await showConfirm({
       title: $t('editor.unsaved_changes_title'),
@@ -402,21 +393,8 @@
     }
   }
 
-  async function loadFiles(dir?: string) {
-    if (dir) currentDir = dir;
+  async function loadFiles() {
     await loadScopedFiles();
-  }
-
-  function switchDir(dir: string) {
-    currentDir = dir;
-    selectedFile = '';
-    backups = [];
-    backupsPath = '';
-    backupsStatus = 'idle';
-    backupsStatusPath = '';
-    originalContent = '';
-    isDirty = false;
-    loadFiles();
   }
 
   function pinTab(path: string) {
@@ -1362,7 +1340,6 @@
   }
 
   // Reactive file info using $derived
-  let fileSize = $derived(formatBytes(originalContent ? new Blob([originalContent]).size : 0));
   let fileType = $derived(
     selectedFile
       ? selectedFile.endsWith('.yaml') || selectedFile.endsWith('.yml')
@@ -1370,7 +1347,6 @@
         : 'JSON'
       : ''
   );
-  let fileLineEndings = $derived(originalContent?.includes('\r\n') ? 'CRLF' : 'LF');
 
   let detectedDraft = $state<DraftRecord | null>(null);
   let unregisterDirty: (() => void) | null = null;
@@ -1413,7 +1389,6 @@
   /** Открывает файл, который попросила другая страница, и сбрасывает запрос. */
   function consumeOpenRequest(requested: string) {
     editorOpenRequest.set(null);
-    if (requested.startsWith(mihomoDir + '/')) currentDir = mihomoDir;
     void loadFile(requested, false);
   }
 

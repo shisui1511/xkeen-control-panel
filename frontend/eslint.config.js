@@ -162,6 +162,7 @@ export default defineConfig(
   {
     files: ['src/**/*.svelte'],
     rules: {
+      '@typescript-eslint/no-unused-vars': unusedVarsRule,
       'no-restricted-syntax': ['error', ...baseSrcRestrictions, ...cyrillicRestrictions]
     }
   },

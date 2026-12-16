@@ -3,14 +3,13 @@
   import type { Attachment } from 'svelte/attachments';
   import { get } from 'svelte/store';
   import { motion, pageIn } from './lib/motion.svelte';
-  import { t, currentLang, pluralize } from './i18n';
+  import { t, currentLang } from './i18n';
   import {
     isSidebarOpen,
     isSidebarCollapsed,
     capabilities,
     fetchCapabilities,
     showToast,
-    mihomoApiState,
     mihomoOfflineReason,
     panelUnreachable,
     conflictVisible,
@@ -71,12 +70,7 @@
   import SetupChecklistCard from './components/dashboard/SetupChecklistCard.svelte';
   import { startWizard, stopWizard, wizardView } from './lib/configWizard';
   import { currentTheme, schemeOf, toggleThemeScheme } from './lib/theme';
-  import {
-    isAnySourceDirty,
-    getDirtySources,
-    saveAllDirtySources,
-    hasUnsavedChanges
-  } from './lib/dirtyRegistry';
+  import { isAnySourceDirty, getDirtySources, saveAllDirtySources } from './lib/dirtyRegistry';
 
   let version = $state($t('app.loading'));
   let panelVersion = $state($t('app.loading'));
@@ -831,14 +825,6 @@
     }
   }
 
-  function statusColor(status: string): string {
-    if (status === 'running') return 'success';
-    if (status === 'stopped' || status === 'not_installed') return 'error';
-    if (status === 'error') return 'error';
-    if (status === 'loading') return 'warning';
-    return 'warning'; // unknown
-  }
-
   // Слой «Конфигурация» (D-02, D-06): одно SSE-соединение на вкладку на всё время работы
   // оболочки
   onMount(() => {
@@ -1237,7 +1223,7 @@
           <Skeleton type="card" height="60vh" />
         {:then { default: Rules }}
           <div in:pageIn>
-            <Rules onSwitchTab={switchTab} />
+            <Rules />
           </div>
         {:catch err}
           <div {@attach reportChunkErrorAttachment(err)}>
@@ -1305,7 +1291,7 @@
           <Skeleton type="card" height="60vh" />
         {:then { default: Config }}
           <div in:pageIn>
-            <Config onSwitchTab={switchTab} />
+            <Config />
           </div>
         {:catch err}
           <div {@attach reportChunkErrorAttachment(err)}>

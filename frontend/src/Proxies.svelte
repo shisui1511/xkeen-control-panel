@@ -1,7 +1,7 @@
 <script lang="ts">
   import { pullToRefresh } from './lib/gestures';
   import { motion } from './lib/motion.svelte';
-  import { onMount, onDestroy, tick, type Snippet } from 'svelte';
+  import { onMount, onDestroy, type Snippet } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { t, tp, currentLang } from './i18n';
   import { usePoller } from './lib/poller';
@@ -9,7 +9,6 @@
     capabilities,
     fetchCapabilities,
     showToast,
-    showConfirm,
     mihomoApiReady,
     mihomoApiState,
     isMihomo
@@ -17,7 +16,6 @@
   import { canLaunchMihomo, mihomoOfflineDesc } from './lib/mihomoOffline';
   import { apiFetch, apiFetchJSON } from './lib/api';
   import { switchKernel, notifySwitchOutcome } from './lib/serviceControl';
-  import { parseValidationError } from './lib/errorParser';
   import Skeleton from './components/Skeleton.svelte';
   import EmptyState from './components/EmptyState.svelte';
   import PlayIcon from './lib/components/icons/Play.svelte';
@@ -106,7 +104,6 @@
   let proxies = $state<Record<string, Proxy>>({});
   let loading = $state(false);
   let error = $state('');
-  let loadTimedOut = $state(false);
   // Потрековое состояние тестируемых групп (D-16, G-90-7): SvelteSet мутируется на
   // месте, чтения в шаблоне и в derived остаются реактивными.
   const testingGroupNames = new SvelteSet<string>();
@@ -346,12 +343,10 @@
       loading = true;
     }
     error = '';
-    loadTimedOut = false;
     if (loadTimeoutId) clearTimeout(loadTimeoutId);
     loadTimeoutId = setTimeout(() => {
       if (loading) {
         loading = false;
-        loadTimedOut = true;
         error = $t('ds.empty.load_timeout');
       }
     }, 10000);

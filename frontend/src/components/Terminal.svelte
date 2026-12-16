@@ -212,7 +212,7 @@
           }
         }
       }
-    } catch (e) {
+    } catch {
       // Ignored
     }
   }

@@ -90,7 +90,6 @@
     raw: ''
   });
 
-  let xkeenStatus = $state('');
   // Возраст кэша статуса XKeen (null — свежий или неизвестен) и «холодный» кэш,
   // когда состояние ещё не определено: не выдаём его за «остановлено»
   let statusAgeSeconds = $state<number | null>(null);
@@ -288,20 +287,6 @@
               binaryPath: d.binary_path || '',
               raw: d.raw || ''
             };
-
-            const lower = xkeenInfo.raw.toLowerCase();
-            if (statusCold && !d.is_running) {
-              xkeenStatus = $t('kernel.status.unknown');
-            } else if (
-              /[\u043D][\u0435]\s*[\u0437][\u0430][\u043F][\u0443][\u0449][\u0435][\u043D]/.test(
-                lower
-              ) ||
-              lower.includes('not running')
-            ) {
-              xkeenStatus = $t('svc.kernel_not_selected');
-            } else {
-              xkeenStatus = xkeenInfo.raw;
-            }
           } else {
             parseRawText(text);
           }
@@ -310,7 +295,6 @@
         }
       } else {
         statusPollError = true;
-        xkeenStatus = $t('app.error');
         xkeenInfo = {
           isRunning: false,
           pid: 0,
@@ -323,7 +307,6 @@
       if (e?.name === 'AbortError') return;
       if (e?.status === 401) return;
       statusPollError = true;
-      xkeenStatus = $t('app.unavailable');
       xkeenInfo = {
         isRunning: false,
         pid: 0,
@@ -349,14 +332,6 @@
       binaryPath: '',
       raw: text
     };
-    if (
-      /[\u043D][\u0435]\s*[\u0437][\u0430][\u043F][\u0443][\u0449][\u0435][\u043D]/.test(lower) ||
-      lower.includes('not running')
-    ) {
-      xkeenStatus = $t('svc.kernel_not_selected');
-    } else {
-      xkeenStatus = text;
-    }
   }
 
   async function fetchKernels(signal?: AbortSignal) {

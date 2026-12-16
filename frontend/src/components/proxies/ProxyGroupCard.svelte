@@ -5,7 +5,7 @@
   import HealthBar from './HealthBar.svelte';
   import { getMissingCountryFlag } from '../../lib/countryFlags';
   import { isSystemProxy, type GroupRole } from '../../lib/proxyClassification';
-  import { isProxyAlive, computeGroupHealthStats } from '../../lib/proxyStats';
+  import { computeGroupHealthStats } from '../../lib/proxyStats';
   import type { ProxiesViewMode } from '../../lib/proxyViewPrefs';
   import Button from '../Button.svelte';
   import Spinner from '../Spinner.svelte';
@@ -995,7 +995,6 @@
 
           {#snippet chainPill(item: ChainItem)}
             {@const itemFlag = !item.isGroup ? getMissingCountryFlag(item.name) : null}
-            {@const itemLatencyText = getLatencyText(item.name)}
             {@const itemLatencyClass = getLatencyClass(item.name)}
             {#if item.isGroup}
               <button

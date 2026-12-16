@@ -14,7 +14,6 @@
 
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
-  import { t } from '../../../i18n';
   import Icon from '../../../lib/components/Icon.svelte';
   import Spinner from '../../Spinner.svelte';
   import { motion } from '../../../lib/motion.svelte';

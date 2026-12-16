@@ -114,7 +114,7 @@
           if (parsed.tools === true) state.system = true;
         }
       }
-    } catch (e) {
+    } catch {
       // localStorage unavailable or corrupted state — fail-closed to defaults (all open)
     }
     return state;
@@ -132,7 +132,7 @@
     };
     try {
       localStorage.setItem('sidebar_group_state', JSON.stringify(snapshot));
-    } catch (e) {
+    } catch {
       // localStorage may be unavailable
     }
   });

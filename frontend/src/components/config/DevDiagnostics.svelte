@@ -4,7 +4,7 @@
   import { devMode, fetchDevMode } from '../../stores';
   import Button from '../Button.svelte';
   import Section from '../Section.svelte';
-  import { layerSnapshot, applyRunning, diagAction, handleLayerError } from '../../lib/configLayer';
+  import { applyRunning, diagAction, handleLayerError } from '../../lib/configLayer';
 
   type DiagAction = Parameters<typeof diagAction>[0];
 

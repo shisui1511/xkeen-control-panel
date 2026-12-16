@@ -36,8 +36,6 @@
     type ConfigSubTab
   } from './lib/configSubTab';
 
-  let { onSwitchTab = () => {} }: { onSwitchTab?: (tab: string) => void } = $props();
-
   // Вкладка раздела берётся из хэша (#/config/<вкладка>); состояние страницы,
   // черновик и полоса DraftBar при смене вкладки не пересоздаются
   let subTab = $state<ConfigSubTab>(configSubTab(window.location.hash));

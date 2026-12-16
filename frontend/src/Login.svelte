@@ -35,7 +35,7 @@
         let payload: any = null;
         try {
           payload = await res.json();
-        } catch (e) {
+        } catch {
           // response body wasn't JSON
         }
 

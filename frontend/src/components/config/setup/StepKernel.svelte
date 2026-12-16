@@ -15,7 +15,7 @@
   import { runKernelInstall } from '../../../lib/kernelInstall';
   import { KERNEL_NAMES, kernelLabel, type KernelName } from '../../../lib/kernelState';
   import { failureMessage } from '../../../lib/kernelView';
-  import { loadWizard, type WizardKernels, type WizardStep } from '../../../lib/configWizard';
+  import { loadWizard, type WizardKernels } from '../../../lib/configWizard';
   import { VALUE_MARK, valueParts } from './valueParts';
 
   // Тело шага 1 «Ядро и XKeen» (D-14, 149 D-23 шаг 1, B2, B4): XKeen ставится встроенным
@@ -26,13 +26,12 @@
   // ядро уже стоит — шаг выполнен, второе не навязывается: ссылка на «Службы».
 
   interface Props {
-    step: WizardStep | undefined;
     kernels: WizardKernels;
     /** Ход шага для статуса строки. */
     phase?: KernelPhase;
   }
 
-  let { step, kernels, phase = $bindable('idle') }: Props = $props();
+  let { kernels, phase = $bindable('idle') }: Props = $props();
 
   const installed = $derived(KERNEL_NAMES.filter((k) => kernels[k]));
 
