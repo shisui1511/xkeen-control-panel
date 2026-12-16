@@ -131,7 +131,7 @@
   }
 
   // Поверхности диалогов, которым принадлежит Escape над шторкой
-  const MODAL_SURFACES = '.modal-backdrop, .confirm-modal-backdrop';
+  const MODAL_SURFACES = '.modal-backdrop';
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.key !== 'Escape' || !isOverlay || !show) return;
