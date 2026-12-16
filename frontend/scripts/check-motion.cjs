@@ -1,13 +1,14 @@
 // Страж шкалы движения и GPU-композитинга (D-20, D-22):
-//  1) длительности transition/transition-duration/animation только из --duration-*/--transition-*
-//     (объявления токенов разрешены в src/styles/tokens.css);
+//  1) длительности transition/transition-duration/animation/animation-duration только из
+//     --duration-*/--transition-* (объявления токенов разрешены в src/styles/tokens.css);
 //  2) внутри всех @keyframes по всему frontend/src/ разрешены только GPU-композитные
 //     свойства opacity и transform (плюс зарегистрированные @property-переменные из tokens.css);
 //  3) запрещены transition: all, безымянный transition: var(--transition-*), will-change,
 //     translateZ(0)/translate3d(0,0,0)/backface-visibility: hidden, сырой cubic-bezier
 //     вне tokens.css;
-//  4) запрещены прямой matchMedia('(prefers-reduced-motion' и прямой импорт svelte/transition
-//     вне src/lib/motion.svelte.ts, а также незащищённый behavior: 'smooth' (без motion.reduced);
+//  4) запрещены прямой matchMedia('(prefers-reduced-motion' и прямой импорт
+//     svelte/(transition|animate|motion) вне src/lib/motion.svelte.ts, а также незащищённый
+//     behavior: 'smooth' (без motion.reduced);
 //  5) 0 сиротских глобальных @keyframes в styles/*.css;
 //  6) симметрия @media (prefers-reduced-motion: reduce) <-> :root[data-motion='reduced'];
 //  7) автосверка DURATION в src/lib/motion.svelte.ts с --duration-* в styles/tokens.css.
@@ -21,7 +22,8 @@ const TOKENS_CSS = path.join(STYLES_DIR, 'tokens.css');
 const MOTION_TS = path.join(SRC, 'lib/motion.svelte.ts');
 
 const DUR = /(?<![\w-])(\d*\.?\d+)(ms|s)\b/g;
-const DECL = /(?<![\w-])(transition|transition-duration|animation)\s*:([^;{}]*);/g;
+const DECL =
+  /(?<![\w-])(transition|transition-duration|animation|animation-duration)\s*:([^;{}]*)(?=[;}]|$)/g;
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -68,6 +70,21 @@ function extractStyleBlocksWithOffsets(content) {
     pos = close + 8;
   }
   return blocks;
+}
+
+function extractInlineStyleAttrsWithOffsets(content) {
+  const attrs = [];
+  const re = /\bstyle\s*=\s*(["'])/g;
+  let m;
+  while ((m = re.exec(content)) !== null) {
+    const quote = m[1];
+    const start = m.index + m[0].length;
+    const end = content.indexOf(quote, start);
+    if (end === -1) break;
+    attrs.push({ text: content.slice(start, end), offset: start });
+    re.lastIndex = end + 1;
+  }
+  return attrs;
 }
 
 function lineAt(text, idx) {
@@ -169,6 +186,10 @@ function checkCssMotionRules(cssRaw, rel, file, baseOffset, fullText, allowedKfP
     if (file === TOKENS_CSS) {
       const lineStart = css.lastIndexOf('\n', m.index) + 1;
       if (/^\s*--/.test(css.slice(lineStart, m.index))) continue;
+      // Глобальный сброс reduced-motion в tokens.css использует 1ms, чтобы не ломать animationend.
+      if (prop === 'animation-duration' && /^0?\.?0*1ms\s+!important$/i.test(trimmedVal)) {
+        continue;
+      }
     }
     problems.push(
       `${rel}:${line}: длительность числом вместо токена шкалы движения (${prop}: ${trimmedVal})`
@@ -218,9 +239,12 @@ function checkJsMotionRules(text, rel, file, problems) {
         `${rel}:${idx + 1}: прямой matchMedia('(prefers-reduced-motion') запрещён — используйте motion.reduced из lib/motion.svelte.ts`
       );
     }
-    if (!isMotionModule && /from\s+['"]svelte\/transition['"]/.test(line)) {
+    if (
+      !isMotionModule &&
+      /(?:from\s+|\bimport\s*\(\s*)['"]svelte\/(transition|animate|motion)['"]/.test(line)
+    ) {
       problems.push(
-        `${rel}:${idx + 1}: прямой импорт svelte/transition запрещён — используйте обёртки из lib/motion.svelte.ts`
+        `${rel}:${idx + 1}: прямой импорт svelte/(transition|animate|motion) запрещён — используйте обёртки из lib/motion.svelte.ts`
       );
     }
     if (/\bbehavior\s*:\s*['"]smooth['"]/.test(line)) {
@@ -407,6 +431,9 @@ function main() {
       for (const block of extractStyleBlocksWithOffsets(text)) {
         checkCssMotionRules(block.text, rel, file, block.offset, text, allowedKfProps, problems);
       }
+      for (const attr of extractInlineStyleAttrsWithOffsets(text)) {
+        checkCssMotionRules(attr.text, rel, file, attr.offset, text, allowedKfProps, problems);
+      }
       checkJsMotionRules(text, rel, file, problems);
     } else if (file.endsWith('.ts')) {
       checkJsMotionRules(text, rel, file, problems);
@@ -442,5 +469,7 @@ if (require.main === module) {
 
 module.exports = {
   extractKeyframes,
-  parseRegisteredProperties
+  parseRegisteredProperties,
+  checkCssMotionRules,
+  checkJsMotionRules
 };
