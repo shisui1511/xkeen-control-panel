@@ -325,7 +325,7 @@
 
   @media (forced-colors: active) {
     .system-quick-menu {
-      background: var(--bg-card);
+      background: Canvas;
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
     }

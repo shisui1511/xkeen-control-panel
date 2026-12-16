@@ -152,7 +152,7 @@
             id="gen-shortid"
             type="text"
             bind:value={genShortId}
-            placeholder="hex string"
+            placeholder="a1b2c3d4"
             class="input"
           />
         </div>

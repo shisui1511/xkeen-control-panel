@@ -1721,10 +1721,10 @@ td.mono,
   .input,
   .filter-input,
   .source-select,
-  input,
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
   select,
   textarea {
-    font-size: var(--font-size-lg);
+    font-size: var(--font-size-lg) !important;
     min-width: 0;
   }
 

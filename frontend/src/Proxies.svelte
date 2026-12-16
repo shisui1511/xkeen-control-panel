@@ -541,7 +541,7 @@
     const parts: string[] = [];
 
     if (delay !== undefined) {
-      parts.push(delay === 0 ? $t('proxies.timeout') : `${delay} ms`);
+      parts.push(delay === 0 ? $t('proxies.timeout') : `${delay} ${$t('app.ms')}`);
     } else {
       parts.push($t('proxies.not_tested'));
     }

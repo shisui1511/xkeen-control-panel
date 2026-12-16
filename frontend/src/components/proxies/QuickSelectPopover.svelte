@@ -457,7 +457,7 @@
     align-items: center;
     gap: var(--spacing-1-5);
     flex-shrink: 0;
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 var(--spacing-3);
     border: 1px solid var(--border);
     border-radius: var(--radius-full);
@@ -467,6 +467,7 @@
     font-size: var(--font-size-sm);
     font-weight: 600;
     cursor: pointer;
+    touch-action: manipulation;
   }
 
   .qs-test-all:disabled {
@@ -558,7 +559,7 @@
     color: inherit;
   }
 
-  @media (max-width: 768px) {
+  @media (max-width: 768px), (pointer: coarse) {
     .qs-item {
       min-height: 44px;
       padding: var(--spacing-2) var(--spacing-3);
