@@ -121,6 +121,7 @@ summary::-webkit-details-marker {
 
 /* First-line icon alignment with fallback for engines without `lh` */
 .icon-first-line {
+  display: inline-flex;
   align-items: center;
   flex-shrink: 0;
   height: 1.5em;
@@ -1129,7 +1130,6 @@ a.badge {
 }
 
 .badge-dot {
-  content: '';
   display: inline-block;
   flex: 0 0 auto;
   width: 6px;

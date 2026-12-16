@@ -651,14 +651,6 @@
     height: 28px;
   }
 
-  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-    .capsule-mobile {
-      background: color-mix(in srgb, var(--bg-deep) 88%, transparent);
-      -webkit-backdrop-filter: blur(var(--blur-chrome));
-      backdrop-filter: blur(var(--blur-chrome));
-    }
-  }
-
   .mobile-kernel {
     max-width: 70px;
     overflow: hidden;
@@ -711,7 +703,7 @@
   @media (forced-colors: active) {
     .capsule-mobile,
     .system-status-capsule {
-      background: var(--bg-deep);
+      background: Canvas;
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
     }

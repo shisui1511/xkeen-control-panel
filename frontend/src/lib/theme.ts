@@ -31,21 +31,21 @@ export const THEMES: readonly ThemeInfo[] = [
     scheme: 'dark',
     themeColor: '#07182a',
     labelKey: 'settings.theme_dark_btn',
-    preview: { bg: '#0c2237', card: '#102a44', accent: '#29c2f0', text: '#d9e7f4' }
+    preview: { bg: '#0c2237', card: '#102a44', accent: '#39caf5', text: '#d9e7f4' }
   },
   {
     id: 'charcoal',
     scheme: 'dark',
     themeColor: '#000000',
     labelKey: 'settings.theme_charcoal_btn',
-    preview: { bg: '#121416', card: '#181b1e', accent: '#29c2f0', text: '#e3e6e9' }
+    preview: { bg: '#121416', card: '#181b1e', accent: '#39caf5', text: '#e3e6e9' }
   },
   {
     id: 'dusk',
     scheme: 'dark',
     themeColor: '#171b21',
     labelKey: 'settings.theme_dusk_btn',
-    preview: { bg: '#1f242c', card: '#272d36', accent: '#6db3d6', text: '#c6d0dc' }
+    preview: { bg: '#1f242c', card: '#272d36', accent: '#88c8e6', text: '#ced8e3' }
   },
   {
     id: 'amber',
@@ -61,7 +61,7 @@ export const THEMES: readonly ThemeInfo[] = [
     scheme: 'light',
     themeColor: '#22303d',
     labelKey: 'settings.theme_fog_btn',
-    preview: { bg: '#e2e7ec', card: '#eef1f4', accent: '#1b6a8e', text: '#1c2834' }
+    preview: { bg: '#e2e7ec', card: '#eef1f4', accent: '#0f5675', text: '#1c2834' }
   }
 ];
 

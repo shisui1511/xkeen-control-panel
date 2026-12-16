@@ -545,10 +545,19 @@ function parseThemeTsData(source) {
   const blockMatch = /export const THEMES\s*:[^=]+=\s*\[([\s\S]*?)\n\];/.exec(source);
   if (blockMatch) {
     const entries = blockMatch[1].matchAll(
-      /id:\s*'(\w+)'[\s\S]*?scheme:\s*'(light|dark)'[\s\S]*?themeColor:\s*'(#[0-9a-fA-F]{6})'/g
+      /id:\s*'(\w+)'[\s\S]*?scheme:\s*'(light|dark)'[\s\S]*?themeColor:\s*'(#[0-9a-fA-F]{6})'[\s\S]*?preview:\s*\{\s*bg:\s*'(#[0-9a-fA-F]{6})',\s*card:\s*'(#[0-9a-fA-F]{6})',\s*accent:\s*'(#[0-9a-fA-F]{6})',\s*text:\s*'(#[0-9a-fA-F]{6})'\s*\}/g
     );
     for (const m of entries) {
-      themes.set(m[1], { scheme: m[2], themeColor: m[3].toLowerCase() });
+      themes.set(m[1], {
+        scheme: m[2],
+        themeColor: m[3].toLowerCase(),
+        preview: {
+          bg: m[4].toLowerCase(),
+          card: m[5].toLowerCase(),
+          accent: m[6].toLowerCase(),
+          text: m[7].toLowerCase()
+        }
+      });
     }
   }
   const accents = new Set();
@@ -655,6 +664,24 @@ function verifyParity(themesCss, themeTokenMap, themeTsSrc, themeInitSrc, manife
         errors.push(
           `themeColor темы '${id}' (${tsInfo.themeColor}) не совпадает с --bg-deep в themes.css (${deepHex})`
         );
+      }
+    }
+    if (tokens && tsInfo.preview) {
+      const previewTokenPairs = [
+        ['bg', '--bg-page'],
+        ['card', '--bg-card'],
+        ['accent', '--accent'],
+        ['text', '--fg-primary']
+      ];
+      for (const [field, tokenName] of previewTokenPairs) {
+        if (!Object.hasOwn(tokens, tokenName)) continue;
+        const expectedHex = resolve(tokens[tokenName], tokens).toLowerCase();
+        const actualHex = tsInfo.preview[field];
+        if (actualHex !== expectedHex) {
+          errors.push(
+            `preview.${field} темы '${id}' в lib/theme.ts (${actualHex}) не совпадает с ${tokenName} в themes.css (${expectedHex})`
+          );
+        }
       }
     }
   }

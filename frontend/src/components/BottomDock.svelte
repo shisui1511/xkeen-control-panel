@@ -107,7 +107,7 @@
 
     @media (forced-colors: active) {
       .bottom-dock {
-        background: var(--bg-deep);
+        background: Canvas;
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
       }
