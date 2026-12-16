@@ -24,21 +24,25 @@
 
 <style>
   .skeleton {
-    background:
-      linear-gradient(
-        90deg,
-        rgba(255, 255, 255, 0) 0%,
-        rgba(var(--accent-rgb), 0.08) 50%,
-        rgba(255, 255, 255, 0) 100%
-      ),
-      var(--bg-elevated);
-    background-size:
-      200px 100%,
-      auto;
-    background-repeat: no-repeat;
-    animation: shimmer 1.4s infinite linear;
+    position: relative;
+    overflow: hidden;
+    background: var(--bg-elevated);
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-light);
+  }
+  .skeleton::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      color-mix(in srgb, var(--accent) 8%, transparent) 50%,
+      transparent 100%
+    );
+    transform: translateX(-100%);
+    animation: shimmer var(--duration-pulse) infinite linear;
   }
   .skeleton-text-line {
     height: 14px;
@@ -62,21 +66,26 @@
 
   @keyframes shimmer {
     0% {
-      background-position:
-        -200px 0,
-        0 0;
+      transform: translateX(-100%);
     }
     100% {
-      background-position:
-        calc(200px + 100%) 0,
-        0 0;
+      transform: translateX(100%);
     }
   }
   @media (prefers-reduced-motion: reduce) {
+    .skeleton::after {
+      animation: none;
+      display: none;
+    }
     .skeleton {
-      animation: none !important;
-      background-image: none !important;
       opacity: 0.7;
     }
+  }
+  :global(:root[data-motion='reduced']) .skeleton::after {
+    animation: none;
+    display: none;
+  }
+  :global(:root[data-motion='reduced']) .skeleton {
+    opacity: 0.7;
   }
 </style>
