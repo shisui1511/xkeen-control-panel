@@ -268,18 +268,6 @@
     }
   }
 
-  /* Телефон: сетка 2×2 остаётся, ячейки плотнее */
-  @container sysres (max-width: 440px) {
-    .res-cell {
-      min-height: 0;
-      padding: var(--spacing-3) var(--spacing-4);
-    }
-
-    .res-value {
-      font-size: var(--font-size-xl);
-    }
-  }
-
   @container sysres (min-width: 820px) {
     .res-grid {
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -398,5 +386,17 @@
     stroke-width: 1.5;
     stroke-linecap: round;
     stroke-linejoin: round;
+  }
+
+  /* Телефон: сетка 2×2 остаётся, ячейки плотнее */
+  @container sysres (max-width: 440px) {
+    .res-cell {
+      min-height: 0;
+      padding: var(--spacing-3) var(--spacing-4);
+    }
+
+    .res-value {
+      font-size: var(--font-size-xl);
+    }
   }
 </style>
