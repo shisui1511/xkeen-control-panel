@@ -99,7 +99,7 @@
     color = 'currentColor',
     class: className = ''
   }: {
-    name: IconName | (string & {});
+    name: IconName;
     size?: number;
     color?: string;
     class?: string;

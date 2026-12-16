@@ -78,7 +78,7 @@ function detectLanguage(): Lang {
     if (typeof localStorage !== 'undefined') {
       saved = localStorage.getItem('lang') as Lang;
     }
-  } catch (e) {
+  } catch {
     // localStorage may be unavailable
   }
   if (saved && (saved === 'ru' || saved === 'en')) return saved;
@@ -189,7 +189,7 @@ export async function setLang(lang: Lang) {
   }
   try {
     localStorage.setItem('lang', lang);
-  } catch (e) {
+  } catch {
     // localStorage may be unavailable
   }
 }

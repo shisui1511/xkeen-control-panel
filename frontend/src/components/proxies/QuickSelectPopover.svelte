@@ -261,7 +261,6 @@
 
 {#if isBottomSheet}
   <!-- Затемнение под листом: касание закрывает лист, как в системных листах -->
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="qs-scrim" aria-hidden="true" onclick={onClose}></div>
 {/if}
 

@@ -21,7 +21,7 @@ function removeLegacyServiceWorker() {
         .then((keys) => keys.filter((k) => k.startsWith('xcp-v')).forEach((k) => caches.delete(k)))
         .catch(() => {});
     }
-  } catch (e) {
+  } catch {
     // Service worker и Cache Storage могут быть недоступны (приватный режим, небезопасный контекст)
   }
 }

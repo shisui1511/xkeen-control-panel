@@ -244,7 +244,7 @@ function readInitialCollapsed(): boolean {
   try {
     const saved = localStorage.getItem('sidebar_collapsed');
     return saved === 'true';
-  } catch (e) {
+  } catch {
     // localStorage unavailable or corrupted — fail-closed to expanded (false)
     return false;
   }
@@ -255,7 +255,7 @@ export const isSidebarCollapsed = writable<boolean>(readInitialCollapsed());
 isSidebarCollapsed.subscribe((v) => {
   try {
     localStorage.setItem('sidebar_collapsed', String(v));
-  } catch (e) {
+  } catch {
     // localStorage may be unavailable
   }
 });
@@ -414,7 +414,7 @@ function readInitialDensity(): ThemeDensity {
     if (saved === 'comfortable' || saved === 'compact') {
       return saved;
     }
-  } catch (e) {
+  } catch {
     // localStorage unavailable
   }
   return 'auto';
@@ -438,7 +438,7 @@ export function applyDensity(mode: ThemeDensity): void {
       localStorage.setItem('theme_density', mode);
     }
     setDensityAttr(resolveDensityAttr(mode), true);
-  } catch (e) {
+  } catch {
     // localStorage or DOM unavailable
   }
   themeDensity.set(mode);

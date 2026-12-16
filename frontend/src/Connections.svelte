@@ -1094,7 +1094,6 @@
   {@const speed = connectionSpeeds.get(conn.id)}
   {@const client = getClientForConn(conn)}
   {@const nodes = getChainNodes(conn)}
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <tr
     class="conn-row"
     class:selected={selectedConnectionId === conn.id}
