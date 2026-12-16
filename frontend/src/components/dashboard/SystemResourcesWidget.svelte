@@ -359,7 +359,7 @@
     height: 4px;
     margin-top: auto;
     border-radius: var(--radius-full);
-    background: var(--surface-tint-strong);
+    background: var(--border);
     overflow: hidden;
   }
 
@@ -406,5 +406,9 @@
     .res-bar-fill {
       transition: none;
     }
+  }
+
+  :global(:root[data-motion='reduced']) .res-bar-fill {
+    transition: none;
   }
 </style>

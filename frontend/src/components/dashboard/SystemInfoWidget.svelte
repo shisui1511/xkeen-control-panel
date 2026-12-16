@@ -207,7 +207,7 @@
   }
 
   .config-path {
-    word-break: break-all;
+    overflow-wrap: anywhere;
   }
 
   /* D-08: Soft muted pill badge */
@@ -215,7 +215,7 @@
     display: inline-block;
     font-size: var(--font-size-xs);
     font-weight: 600;
-    padding: var(--spacing-0-5) 7px;
+    padding: var(--spacing-0-5) var(--spacing-2);
     border-radius: var(--radius-sm);
     font-family: var(--font-family-mono);
     letter-spacing: 0.02em;

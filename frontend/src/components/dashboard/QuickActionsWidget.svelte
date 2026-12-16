@@ -11,6 +11,7 @@
   import Icon from '../../lib/components/Icon.svelte';
   import Card from '../Card.svelte';
   import Section from '../Section.svelte';
+  import Spinner from '../Spinner.svelte';
   import { summarizeGroupDelay } from '../../lib/groupDelay';
   import { handleLayerError, post } from '../../lib/configLayer';
   // Только типы: клиент источников с его сторами подключает раздел «Конфигурация»
@@ -228,7 +229,7 @@
         >
           <div class="qa-icon-wrap" class:is-loading={isRefreshingSubs}>
             {#if isRefreshingSubs}
-              <span class="spinner" aria-hidden="true"></span>
+              <Spinner size={14} tone="current" />
             {:else}
               <Icon name="subscriptions" size={16} color="var(--accent)" />
             {/if}
@@ -250,7 +251,7 @@
         >
           <div class="qa-icon-wrap" class:is-loading={isTestingLatency}>
             {#if isTestingLatency}
-              <span class="spinner" aria-hidden="true"></span>
+              <Spinner size={14} tone="current" />
             {:else}
               <Icon name="traffic" size={16} color="var(--accent)" />
             {/if}
@@ -276,7 +277,7 @@
         >
           <div class="qa-icon-wrap icon-wrap-danger" class:is-loading={isResettingSessions}>
             {#if isResettingSessions}
-              <span class="spinner" aria-hidden="true"></span>
+              <Spinner size={14} tone="current" />
             {:else}
               <Icon name="stop" size={16} color="var(--danger)" />
             {/if}
@@ -302,7 +303,7 @@
         >
           <div class="qa-icon-wrap" class:is-loading={isCreatingBackup}>
             {#if isCreatingBackup}
-              <span class="spinner" aria-hidden="true"></span>
+              <Spinner size={14} tone="current" />
             {:else}
               <Icon name="download" size={16} color="var(--accent)" />
             {/if}
@@ -427,7 +428,7 @@
   .qa-chevron {
     display: flex;
     flex-shrink: 0;
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     transition:
       color var(--transition-fast),
       transform var(--transition-fast);
@@ -436,14 +437,5 @@
   .qa-btn:hover:not(:disabled) .qa-chevron {
     color: var(--fg-secondary);
     transform: translateX(2px);
-  }
-
-  .spinner {
-    width: 14px;
-    height: 14px;
-    border: 2px solid currentColor;
-    border-top-color: transparent;
-    border-radius: 50%;
-    animation: spin var(--duration-spin) linear infinite;
   }
 </style>
