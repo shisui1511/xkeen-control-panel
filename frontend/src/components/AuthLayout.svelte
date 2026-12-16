@@ -51,11 +51,13 @@
   /* Full-page centred layout */
   .login-screen {
     min-height: 100vh;
+    min-height: 100svh;
     display: flex;
     align-items: center;
     justify-content: center;
     /* Поля по краям: на телефоне карточка не прилипает к краям экрана */
-    padding: var(--spacing-6) var(--spacing-4);
+    padding: max(var(--spacing-6), var(--safe-top)) max(var(--spacing-4), var(--safe-right))
+      max(var(--spacing-6), var(--safe-bottom)) max(var(--spacing-4), var(--safe-left));
     background: var(--bg-page);
   }
 
@@ -66,24 +68,17 @@
     background: linear-gradient(180deg, var(--surface-overlay-from), var(--surface-overlay-to));
     border: 1px solid rgba(var(--accent-rgb), 0.14);
     border-radius: var(--radius-lg);
-    padding: 38px 36px var(--spacing-8);
+    padding: var(--spacing-10) var(--spacing-8) var(--spacing-8);
     box-shadow:
-      0 48px 80px -32px rgba(0, 0, 0, 0.75),
-      0 0 0 1px rgba(255, 255, 255, 0.025) inset,
+      var(--shadow-xl),
+      0 0 0 1px var(--card-highlight) inset,
       0 0 40px -20px rgba(var(--accent-rgb), 0.15);
   }
 
   @media (max-width: 480px) {
     .login-card {
-      padding: 28px var(--spacing-5) var(--spacing-6);
+      padding: var(--spacing-6) var(--spacing-5) var(--spacing-6);
     }
-  }
-
-  /* Тень для тёмного фона на светлой теме ложилась грязным серым пятном */
-  :global([data-scheme='light']) .login-card {
-    box-shadow:
-      0 24px 48px -28px rgba(12, 34, 55, 0.28),
-      0 0 0 1px rgba(255, 255, 255, 0.6) inset;
   }
 
   /* Brand block */
@@ -92,20 +87,20 @@
     flex-direction: column;
     align-items: center;
     gap: var(--spacing-4);
-    margin-bottom: 30px;
+    margin-bottom: var(--spacing-8);
   }
 
   .login-brand .brand-mark {
     width: 58px;
     height: 58px;
-    border-radius: 13px;
+    border-radius: var(--radius-xl);
     display: grid;
     place-items: center;
     background: linear-gradient(
       135deg,
       var(--accent) 0%,
       var(--accent-2) 60%,
-      color-mix(in srgb, var(--accent-2) 70%, black) 100%
+      color-mix(in srgb, var(--accent-2) 70%, var(--bg-deep)) 100%
     );
     box-shadow:
       0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent),
@@ -150,7 +145,7 @@
     color: var(--fg-dim);
     font-family: var(--font-family-mono);
     margin-top: var(--spacing-5);
-    padding-top: 18px;
+    padding-top: var(--spacing-4);
     border-top: 1px solid var(--border);
   }
 </style>

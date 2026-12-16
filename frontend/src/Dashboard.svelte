@@ -2,7 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import { get } from 'svelte/store';
-  import { pageIn } from './lib/motion.svelte';
+  import { motion, pageIn } from './lib/motion.svelte';
   import { t, currentLang, pluralize } from './i18n';
   import {
     isSidebarOpen,
@@ -786,7 +786,9 @@
   );
 
   function scrollToProblems() {
-    document.querySelector('.dash-alerts')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document
+      .querySelector('.dash-alerts')
+      ?.scrollIntoView({ behavior: motion.reduced ? 'auto' : 'smooth', block: 'start' });
   }
 
   // Телефон: открытое меню смахивается влево, как системные выдвижные панели
