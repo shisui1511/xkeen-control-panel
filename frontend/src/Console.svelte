@@ -41,6 +41,7 @@
   let loading = $state(true);
   let error = $state('');
   let executing = $state('');
+  let displayedCommand = $state('');
   let output = $state('');
   let history = $state<{ command: string; output: string; success: boolean }[]>([]);
 
@@ -92,6 +93,7 @@
 
   async function executeCommand(command: string) {
     executing = command;
+    displayedCommand = command;
     output = '';
     error = '';
     confirmPending = null;
@@ -140,6 +142,7 @@
 
   function clearOutput() {
     output = '';
+    displayedCommand = '';
   }
 
   function fallbackCopyText(text: string): boolean {
@@ -312,7 +315,7 @@
             <span class="term-running">{$t('app.loading')}</span>
           {:else if output}
             <span class="prompt">
-              root@xkeen:~# {formatCommandLine(history[0]?.command || '')}
+              root@xkeen:~# {formatCommandLine(displayedCommand || history[0]?.command || '')}
             </span><br />
             {output}
           {:else}
@@ -327,14 +330,16 @@
           <div class="history-list">
             {#each history as entry, i (i)}
               <button
+                type="button"
                 class={['history-item', { error: !entry.success }]}
                 onclick={() => {
+                  displayedCommand = entry.command;
                   output = entry.output;
                 }}
                 title={entry.command}
               >
                 <span class="history-cmd">{formatCommandLine(entry.command)}</span>
-                <span class={['history-status', { 'error-text': !entry.success }]}>
+                <span class={['history-status', { 'is-error': !entry.success }]}>
                   {#if entry.success}
                     {$t('app.success')}
                   {:else}
@@ -568,7 +573,7 @@
     font-size: var(--font-size-xs);
   }
 
-  .history-status.error-text {
+  .history-status.is-error {
     color: var(--danger);
   }
 
@@ -583,6 +588,12 @@
     justify-content: flex-end;
     gap: var(--spacing-3);
     margin-top: var(--spacing-4);
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .history-item {
+      min-height: 44px;
+    }
   }
 
   @media (max-width: 768px) {
