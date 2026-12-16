@@ -52,10 +52,3 @@
     {$t('proxies.cancel_test')}
   </button>
 </div>
-
-<style>
-  .floating-progress-bar {
-    z-index: var(--z-modal);
-    bottom: calc(var(--spacing-3) + max(var(--dock-space), var(--safe-bottom)));
-  }
-</style>
