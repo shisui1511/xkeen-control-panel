@@ -4,9 +4,11 @@
 //  3) все удалённые фантомные и устаревшие токены (DEPRECATED + --code-*) запрещены;
 //  4) var(--x, запасное) для токена из :root (tokens.css + themes.css) запрещено;
 //  5) color: var(--fg-faint) запрещён (используйте --fg-dim / --fg-terminal-dim);
-//  6) запрет layout/paint containment, transform, filter, backdrop-filter на каркасных
-//     обёртках (.dashboard-layout, .main-content, .container, .page-sections, .card) в styles/*.css и *.svelte;
-//  7) автоматическая сверка всех упомянутых --токенов в frontend/DESIGN_SYSTEM.md с tokens.css + themes.css.
+//  6) запрет layout/paint containment (включая шорткат container), transform/translate/scale/rotate,
+//     filter, backdrop-filter на каркасных обёртках (.dashboard-layout, .main-content, .container,
+//     .page-sections, .card) в styles/*.css и *.svelte;
+//  7) запрет селекторов [data-theme/scheme/accent/density] в styles/primitives.css и styles/layout.css;
+//  8) автоматическая сверка всех упомянутых --токенов в frontend/DESIGN_SYSTEM.md с tokens.css + themes.css.
 const fs = require('fs');
 const path = require('path');
 
@@ -407,14 +409,23 @@ function checkShellContainment(css, rel, baseOffset, fullText, problems) {
                 .toLowerCase();
               const valClean = val.replace(/\s*!important\s*$/, '').trim();
               let reason = null;
-              if (prop === 'container-type' && /\b(inline-size|size)\b/.test(valClean)) {
-                reason = `container-type: ${val}`;
+              if (
+                (prop === 'container-type' || prop === 'container') &&
+                /\b(inline-size|size)\b/.test(valClean)
+              ) {
+                reason = `${prop}: ${val}`;
               } else if (prop === 'content-visibility' && valClean === 'auto') {
                 reason = `content-visibility: ${val}`;
               } else if (prop === 'contain' && /\b(layout|paint|strict|content)\b/.test(valClean)) {
                 reason = `contain: ${val}`;
-              } else if (prop === 'transform' && valClean !== 'none') {
-                reason = `transform: ${val}`;
+              } else if (
+                (prop === 'transform' ||
+                  prop === 'translate' ||
+                  prop === 'scale' ||
+                  prop === 'rotate') &&
+                valClean !== 'none'
+              ) {
+                reason = `${prop}: ${val}`;
               } else if (prop === 'filter' && valClean !== 'none') {
                 reason = `filter: ${val}`;
               } else if (
@@ -602,7 +613,19 @@ function main() {
     }
   }
 
-  // 5) Автосверка frontend/DESIGN_SYSTEM.md с tokens.css + themes.css
+  // 5) Запрет селекторов [data-theme/scheme/accent/density] в primitives.css и layout.css
+  for (const layerName of ['primitives.css', 'layout.css']) {
+    const layerPath = path.join(STYLES_DIR, layerName);
+    const raw = sources.get(layerPath) ?? fs.readFileSync(layerPath, 'utf8');
+    const clean = stripCssCommentsPreserveLines(raw);
+    for (const m of clean.matchAll(/\[data-(?:theme|scheme|accent|density)\b[^\]]*\]/gi)) {
+      problems.push(
+        `src/styles/${layerName}:${lineAt(raw, m.index)}: селектор ${m[0]} запрещён в ${layerName} (допустим только в tokens.css / themes.css)`
+      );
+    }
+  }
+
+  // 6) Автосверка frontend/DESIGN_SYSTEM.md с tokens.css + themes.css
   checkDesignSystemDocs(DESIGN_SYSTEM_TOKENS, problems);
 
   if (problems.length) {
