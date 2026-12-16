@@ -2177,7 +2177,8 @@
     .search-field,
     .search-input {
       width: 100%;
-      height: 38px;
+      min-height: var(--input-h);
+      height: auto;
       font-size: var(--font-size-lg);
     }
 
