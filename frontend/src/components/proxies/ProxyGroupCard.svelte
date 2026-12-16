@@ -1440,8 +1440,8 @@
   }
   .gc-lat-box.lat.dim {
     color: var(--fg-dim);
-    background: color-mix(in srgb, var(--fg-dim) 15%, transparent);
-    border: 1px solid color-mix(in srgb, var(--fg-dim) 35%, transparent);
+    background: var(--badge-surface);
+    border: 1px solid var(--border);
   }
   .gc-ping-btn {
     background: none;
@@ -1785,7 +1785,6 @@
   }
   .filter-chip .filter-count {
     font-size: var(--font-size-xs);
-    opacity: 0.7;
   }
   .group-actions-spacer {
     flex: 1;
@@ -1872,7 +1871,7 @@
   }
   .lat.dim {
     color: var(--fg-dim);
-    background: color-mix(in srgb, var(--fg-dim) 10%, transparent);
+    background: var(--badge-surface);
   }
   .lat-spinner {
     display: inline-block;

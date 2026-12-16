@@ -580,8 +580,8 @@
     cursor: default;
   }
 
-  .qs-item.qs-item-dim {
-    opacity: 0.6;
+  .qs-item.qs-item-dim .qs-name {
+    color: var(--fg-dim);
   }
 
   .qs-flag {

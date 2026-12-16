@@ -122,7 +122,7 @@
     font-size: 0.85em;
     padding: 1px var(--spacing-1);
     border-radius: var(--radius-xs);
-    background: color-mix(in srgb, var(--warning) 18%, transparent);
+    background: var(--badge-surface);
     color: var(--warning);
   }
 </style>

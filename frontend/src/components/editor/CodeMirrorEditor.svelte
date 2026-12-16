@@ -596,7 +596,6 @@
   :global(.cm-schema-tooltip-path) {
     color: var(--fg-dim);
     font-size: var(--font-size-xs);
-    opacity: 0.8;
   }
   :global(.cm-schema-tooltip-name) {
     color: var(--fg-primary);
@@ -802,8 +801,8 @@
     letter-spacing: 0.04em;
     padding: 0 var(--spacing-1);
     border-radius: var(--radius-xs);
-    background: color-mix(in srgb, var(--accent) 25%, transparent);
-    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--bg-card));
+    color: var(--accent-text);
   }
 
   /* 4. Footer Constraints */

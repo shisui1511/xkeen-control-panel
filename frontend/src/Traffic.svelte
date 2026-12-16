@@ -1584,8 +1584,12 @@
   }
 
   .key-btn.key-inactive {
-    opacity: 0.35;
+    color: var(--fg-dim);
     text-decoration: line-through;
+  }
+
+  .key-btn.key-inactive .sw {
+    opacity: 0.35;
   }
 
   .sw {
