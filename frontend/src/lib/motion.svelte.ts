@@ -154,6 +154,7 @@ export function slidingIndicator(activeSelector: string): Attachment<HTMLElement
   return (el) => {
     let raf = 0;
     let armRaf = 0;
+    let destroyed = false;
     let firstPaint = true;
     let lastX = Number.NaN;
     let lastY = Number.NaN;
@@ -168,6 +169,7 @@ export function slidingIndicator(activeSelector: string): Attachment<HTMLElement
     };
 
     const measure = () => {
+      if (destroyed) return;
       const active = el.querySelector<HTMLElement>(activeSelector);
       if (!active || active.offsetWidth === 0) {
         if (el.hasAttribute('data-indicator')) el.removeAttribute('data-indicator');
@@ -211,6 +213,7 @@ export function slidingIndicator(activeSelector: string): Attachment<HTMLElement
     };
 
     const scheduled = () => {
+      if (destroyed) return;
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(measure);
     };
@@ -243,6 +246,7 @@ export function slidingIndicator(activeSelector: string): Attachment<HTMLElement
     document.fonts?.ready.then(scheduled).catch(() => {});
 
     return () => {
+      destroyed = true;
       cancelAnimationFrame(raf);
       cancelAnimationFrame(armRaf);
       mutationObserver.disconnect();
