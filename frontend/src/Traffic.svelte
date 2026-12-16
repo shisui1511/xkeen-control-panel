@@ -502,7 +502,7 @@
       }
     } catch (e: any) {
       if (e?.status === 401) return;
-      xrayStatsError = e?.message || 'Connection lost';
+      xrayStatsError = e?.message || $t('traffic.connection_lost');
     }
   }
 

@@ -172,7 +172,7 @@
   async function uploadBackup(file: File) {
     if (!file) return;
     if (!file.name.endsWith('.tar.gz')) {
-      showToast('error', 'Invalid file format, only .tar.gz is allowed');
+      showToast('error', $t('settings.snapshot_invalid_format'));
       return;
     }
     uploading = true;

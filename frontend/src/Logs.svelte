@@ -350,10 +350,10 @@
         showToast('success', $t('logs.level_updated', { level: newLevel.toUpperCase() }));
       } else {
         const err = await res.json();
-        showToast('error', err?.error || 'Failed to update level');
+        showToast('error', err?.error || $t('logs.level_update_error'));
       }
     } catch (e: any) {
-      showToast('error', e?.message || 'Failed to change log level');
+      showToast('error', e?.message || $t('logs.level_update_error'));
     } finally {
       isUpdatingLevel = false;
     }
