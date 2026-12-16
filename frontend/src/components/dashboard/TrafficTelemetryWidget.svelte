@@ -146,7 +146,7 @@
   .live-dot-active {
     background-color: var(--success);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 22%, transparent);
-    animation: livePulse 2s infinite;
+    animation: livePulse var(--duration-pulse) infinite;
   }
 
   @keyframes livePulse {

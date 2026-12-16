@@ -120,7 +120,7 @@
   .led-amber-pulse {
     background-color: var(--warning);
     box-shadow: 0 0 7px color-mix(in srgb, var(--warning) 65%, transparent);
-    animation: pulse-amber 1.2s infinite ease-in-out;
+    animation: pulse-amber var(--duration-pulse) infinite ease-in-out;
   }
 
   .led-gray {

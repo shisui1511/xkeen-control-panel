@@ -46,6 +46,26 @@ function stripCssComments(text) {
   return out;
 }
 
+function findColorsInValue(value, valueStart, includeRawRgb, results) {
+  let hexMatch;
+  HEX_VALUE_RE.lastIndex = 0;
+  while ((hexMatch = HEX_VALUE_RE.exec(value)) !== null) {
+    results.push({ value: hexMatch[0], index: valueStart + hexMatch.index });
+  }
+  if (includeRawRgb) {
+    let rgbMatch;
+    RAW_RGB_RE.lastIndex = 0;
+    while ((rgbMatch = RAW_RGB_RE.exec(value)) !== null) {
+      results.push({ value: rgbMatch[0], index: valueStart + rgbMatch.index });
+    }
+    let funcMatch;
+    RAW_FUNC_COLOR_RE.lastIndex = 0;
+    while ((funcMatch = RAW_FUNC_COLOR_RE.exec(value)) !== null) {
+      results.push({ value: funcMatch[0], index: valueStart + funcMatch.index });
+    }
+  }
+}
+
 function findColorsInDeclarations(text, includeRawRgb) {
   const results = [];
   const stripped = stripCssComments(text);
@@ -54,23 +74,7 @@ function findColorsInDeclarations(text, includeRawRgb) {
   while ((declMatch = DECLARATION_RE.exec(stripped)) !== null) {
     const value = declMatch[1];
     const valueStart = declMatch.index + declMatch[0].length - value.length;
-    let hexMatch;
-    HEX_VALUE_RE.lastIndex = 0;
-    while ((hexMatch = HEX_VALUE_RE.exec(value)) !== null) {
-      results.push({ value: hexMatch[0], index: valueStart + hexMatch.index });
-    }
-    if (includeRawRgb) {
-      let rgbMatch;
-      RAW_RGB_RE.lastIndex = 0;
-      while ((rgbMatch = RAW_RGB_RE.exec(value)) !== null) {
-        results.push({ value: rgbMatch[0], index: valueStart + rgbMatch.index });
-      }
-      let funcMatch;
-      RAW_FUNC_COLOR_RE.lastIndex = 0;
-      while ((funcMatch = RAW_FUNC_COLOR_RE.exec(value)) !== null) {
-        results.push({ value: funcMatch[0], index: valueStart + funcMatch.index });
-      }
-    }
+    findColorsInValue(value, valueStart, includeRawRgb, results);
   }
   return results;
 }
@@ -107,6 +111,45 @@ function extractInlineStyleAttrs(content) {
     re.lastIndex = end + 1;
   }
   return attrs;
+}
+
+// Извлечение значений директив Svelte style:prop="..." / '...' / {...} (включая |important).
+function extractStyleDirectives(content) {
+  const directives = [];
+  const re = /\bstyle:[a-zA-Z0-9_-]+(?:\|[a-zA-Z]+)?\s*=\s*(["'{])/g;
+  let m;
+  while ((m = re.exec(content)) !== null) {
+    const open = m[1];
+    const start = m.index + m[0].length;
+    let end = -1;
+    if (open === '{') {
+      let depth = 1;
+      let quote = '';
+      for (let i = start; i < content.length; i++) {
+        const ch = content[i];
+        if (quote) {
+          if (ch === '\\') i++;
+          else if (ch === quote) quote = '';
+        } else if (ch === '"' || ch === "'" || ch === '`') {
+          quote = ch;
+        } else if (ch === '{') {
+          depth++;
+        } else if (ch === '}') {
+          depth--;
+          if (depth === 0) {
+            end = i;
+            break;
+          }
+        }
+      }
+    } else {
+      end = content.indexOf(open, start);
+    }
+    if (end === -1) break;
+    directives.push({ text: content.slice(start, end), start });
+    re.lastIndex = end + 1;
+  }
+  return directives;
 }
 
 function isWhitelisted(file, value) {
@@ -146,6 +189,19 @@ function scanContent(content, relFile) {
       findings.push({
         file: relFile,
         line: lineAt(content, attr.start + hit.index),
+        value: hit.value
+      });
+    }
+  }
+
+  for (const dir of extractStyleDirectives(content)) {
+    const hits = [];
+    findColorsInValue(stripCssComments(dir.text), 0, true, hits);
+    for (const hit of hits) {
+      if (isWhitelisted(relFile, hit.value)) continue;
+      findings.push({
+        file: relFile,
+        line: lineAt(content, dir.start + hit.index),
         value: hit.value
       });
     }

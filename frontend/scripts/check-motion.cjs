@@ -164,7 +164,6 @@ function checkCssMotionRules(cssRaw, rel, file, baseOffset, fullText, allowedKfP
       }
     }
 
-    if (prop === 'animation' && /\binfinite\b/.test(value)) continue;
     const raw = [...value.matchAll(DUR)].filter((d) => Number(d[1]) !== 0);
     if (raw.length === 0) continue;
     if (file === TOKENS_CSS) {

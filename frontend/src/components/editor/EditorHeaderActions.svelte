@@ -360,7 +360,7 @@
     height: 6px;
     background-color: currentColor;
     border-radius: 50%;
-    animation: ks-dot-bounce 1.4s infinite ease-in-out both;
+    animation: ks-dot-bounce var(--duration-pulse) infinite ease-in-out both;
   }
   .ks-dot:nth-child(1) {
     animation-delay: -0.32s;

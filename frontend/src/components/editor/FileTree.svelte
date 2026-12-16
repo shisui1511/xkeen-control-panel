@@ -686,7 +686,8 @@
      быстрое чтение не мигает; раскладка строки не меняется (G-142-4-WR02) */
   .file-row.busy {
     cursor: progress;
-    animation: fr-busy-pulse 0.9s ease-in-out 0.15s infinite alternate;
+    animation: fr-busy-pulse var(--duration-pulse) ease-in-out var(--duration-fast) infinite
+      alternate;
   }
 
   @keyframes fr-busy-pulse {
