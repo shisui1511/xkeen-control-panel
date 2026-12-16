@@ -210,9 +210,10 @@
       </div>
     </div>
 
-    <div class="menu-section">
+    <div class="menu-section" role="group">
       <button
         type="button"
+        role="menuitem"
         class="menu-item action-btn"
         onclick={handleRestartKernel}
         disabled={isRestartingKernel || $isConflict}
@@ -228,6 +229,7 @@
 
       <button
         type="button"
+        role="menuitem"
         class="menu-item action-btn"
         onclick={handleRestartXkeen}
         disabled={isRestartingXkeen || $isConflict}
@@ -241,6 +243,7 @@
 
       <button
         type="button"
+        role="menuitem"
         class={['menu-item action-btn', isXkeenRunning ? 'danger-btn' : 'success-btn']}
         onclick={handleToggleService}
         disabled={isTogglingService || !!startBlockedReason}
@@ -259,11 +262,12 @@
       </button>
     </div>
 
-    <div class="menu-divider"></div>
+    <div class="menu-divider" role="separator"></div>
 
-    <div class="menu-section nav-section">
+    <div class="menu-section nav-section" role="group">
       <button
         type="button"
+        role="menuitem"
         class="menu-item nav-btn"
         onclick={() => {
           onSwitchTab('logs');
@@ -276,6 +280,7 @@
 
       <button
         type="button"
+        role="menuitem"
         class="menu-item nav-btn"
         onclick={() => {
           onSwitchTab('services');
@@ -288,6 +293,7 @@
 
       <button
         type="button"
+        role="menuitem"
         class="menu-item nav-btn"
         onclick={() => {
           onSwitchTab('traffic');

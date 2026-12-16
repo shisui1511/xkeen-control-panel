@@ -71,55 +71,67 @@
   </button>
 
   {#if isOpen}
-    <div class="quick-ping-dropdown" role="menu">
+    <div class="quick-ping-dropdown" role="menu" aria-label={$t('settings.ping_target_title')}>
       <div class="dropdown-header">
         {$t('settings.ping_target_title')}
       </div>
 
-      <div class="dropdown-section">
+      <div class="dropdown-section" role="group" aria-label={$t('settings.ping_preset_label')}>
         <div class="section-title">{$t('settings.ping_preset_label')}</div>
         <button
           type="button"
+          role="menuitemradio"
+          aria-checked={config.preset === 'google'}
           class="dropdown-item {config.preset === 'google' ? 'selected' : ''}"
           onclick={() => handlePresetSelect('google')}
         >
           <span>{$t('settings.ping_preset_google')}</span>
-          {#if config.preset === 'google'}<span class="check-mark">✓</span>{/if}
+          {#if config.preset === 'google'}<span class="check-mark" aria-hidden="true">✓</span>{/if}
         </button>
         <button
           type="button"
+          role="menuitemradio"
+          aria-checked={config.preset === 'cloudflare'}
           class="dropdown-item {config.preset === 'cloudflare' ? 'selected' : ''}"
           onclick={() => handlePresetSelect('cloudflare')}
         >
           <span>{$t('settings.ping_preset_cloudflare')}</span>
-          {#if config.preset === 'cloudflare'}<span class="check-mark">✓</span>{/if}
+          {#if config.preset === 'cloudflare'}
+            <span class="check-mark" aria-hidden="true">✓</span>
+          {/if}
         </button>
         <button
           type="button"
+          role="menuitemradio"
+          aria-checked={config.preset === 'yandex'}
           class="dropdown-item {config.preset === 'yandex' ? 'selected' : ''}"
           onclick={() => handlePresetSelect('yandex')}
         >
           <span>{$t('settings.ping_preset_yandex')}</span>
-          {#if config.preset === 'yandex'}<span class="check-mark">✓</span>{/if}
+          {#if config.preset === 'yandex'}<span class="check-mark" aria-hidden="true">✓</span>{/if}
         </button>
         <button
           type="button"
+          role="menuitemradio"
+          aria-checked={config.preset === 'custom'}
           class="dropdown-item {config.preset === 'custom' ? 'selected' : ''}"
           onclick={() => handlePresetSelect('custom')}
         >
           <span>{$t('settings.ping_preset_custom')}</span>
-          {#if config.preset === 'custom'}<span class="check-mark">✓</span>{/if}
+          {#if config.preset === 'custom'}<span class="check-mark" aria-hidden="true">✓</span>{/if}
         </button>
       </div>
 
-      <div class="dropdown-divider"></div>
+      <div class="dropdown-divider" role="separator"></div>
 
-      <div class="dropdown-section">
+      <div class="dropdown-section" role="group" aria-label={$t('settings.ping_timeout_label')}>
         <div class="section-title">{$t('settings.ping_timeout_label')}</div>
         <div class="timeout-chips">
           {#each [2000, 5000, 8000, 10000] as to (to)}
             <button
               type="button"
+              role="menuitemradio"
+              aria-checked={config.timeoutMs === to}
               class="timeout-chip {config.timeoutMs === to ? 'selected' : ''}"
               onclick={() => handleTimeoutSelect(to)}
             >

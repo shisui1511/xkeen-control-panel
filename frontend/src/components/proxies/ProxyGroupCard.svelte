@@ -220,13 +220,6 @@
     onToggleCollapse?.(group.name);
   }
 
-  function handleHeadKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      onToggleCollapse?.(group.name);
-    }
-  }
-
   // --- Режим «панель» (D-13): группа панели, выбор кликом по плитке ---
 
   const MODE_KEYS: Record<RuntimeGroup['mode'], string> = {
@@ -783,15 +776,8 @@
     data-role={role}
     bind:this={cardEl}
   >
-    <div
-      class="gc-head"
-      class:collapsible={!isMini}
-      role="button"
-      tabindex={isMini ? -1 : 0}
-      aria-expanded={isMini ? undefined : !isCollapsed}
-      onclick={isMini ? undefined : handleHeadClick}
-      onkeydown={isMini ? undefined : handleHeadKeydown}
-    >
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="gc-head" class:collapsible={!isMini} onclick={isMini ? undefined : handleHeadClick}>
       <div class="gc-head-row1">
         {#if group.icon}
           <span class="group-icon-wrap" aria-hidden="true">
@@ -808,7 +794,22 @@
             />
           </span>
         {/if}
-        <span class="name">{group.name}</span>
+        {#if isMini}
+          <span class="name">{group.name}</span>
+        {:else}
+          <button
+            type="button"
+            class="pc-toggle"
+            aria-expanded={!isCollapsed}
+            data-stop-head-click
+            onclick={(e) => {
+              e.stopPropagation();
+              onToggleCollapse?.(group.name);
+            }}
+          >
+            <span class="name">{group.name}</span>
+          </button>
+        {/if}
         <span class="type-badge" title={getGroupTypeLabel(group.type)}>
           <span class="type-badge-icon" aria-hidden="true">
             {#if groupTypeKey === 'selector'}
