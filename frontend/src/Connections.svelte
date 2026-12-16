@@ -254,6 +254,7 @@
           if (!liveIds.has(id)) connectionSpeeds.delete(id);
         }
         connections = rawConnections;
+        if (error) error = '';
         loading = false;
       } catch (_) {}
     };
@@ -295,14 +296,13 @@
         method: 'DELETE'
       });
 
-      if (!res.ok) throw new Error('Failed to close connection');
+      if (!res.ok) throw new Error($t('conn.close_error'));
       connections = connections.filter((c) => c.id !== id);
       if (selectedConnectionId === id) selectedConnectionId = null;
       showToast('success', $t('conn.close_success'));
     } catch (e: any) {
       if (e?.status === 401) return;
       showToast('error', e instanceof Error ? e.message : String(e));
-      error = e.message;
     }
   }
 
@@ -320,14 +320,13 @@
         method: 'DELETE'
       });
 
-      if (!res.ok) throw new Error('Failed to close all connections');
+      if (!res.ok) throw new Error($t('conn.close_all_error'));
       connections = [];
       selectedConnectionId = null;
       showToast('success', $t('conn.close_all_success'));
     } catch (e: any) {
       if (e?.status === 401) return;
       showToast('error', e instanceof Error ? e.message : String(e));
-      error = e.message;
     }
   }
 
@@ -732,7 +731,11 @@
       description={error}
       icon={WarningIcon}
       ctaText={$t('app.refresh')}
-      oncta={connectWS}
+      oncta={() => {
+        error = '';
+        disconnectWS();
+        connectWS();
+      }}
     />
   {:else}
     <!-- Monolithic Smart Toolbar (CONN-02) -->
