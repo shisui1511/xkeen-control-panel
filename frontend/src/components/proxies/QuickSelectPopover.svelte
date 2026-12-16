@@ -150,7 +150,8 @@
   }
 
   function handlePointerDown(e: PointerEvent) {
-    const target = e.target as Node | null;
+    const target = e.target as HTMLElement | null;
+    if (target?.classList?.contains('qs-scrim')) return;
     if (popoverEl && !popoverEl.contains(target) && (!anchorEl || !anchorEl.contains(target))) {
       onClose();
     }
@@ -275,6 +276,12 @@
       {@attach focusOnMount}
       type="search"
       class="qs-search"
+      role="combobox"
+      aria-label={$t('proxies.quick_select_search')}
+      aria-expanded="true"
+      aria-controls="qs-listbox"
+      aria-activedescendant={activeOptionId}
+      aria-autocomplete="list"
       placeholder={$t('proxies.quick_select_search')}
       bind:value={query}
       oninput={() => (highlightIndex = 0)}
@@ -289,6 +296,7 @@
 
   <div
     bind:this={listEl}
+    id="qs-listbox"
     class="qs-list"
     role="listbox"
     tabindex="0"
