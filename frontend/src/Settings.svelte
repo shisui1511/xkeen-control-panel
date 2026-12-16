@@ -1899,7 +1899,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-0-5);
-    min-height: 40px;
+    min-height: 44px;
     margin-left: calc(-1 * var(--spacing-2));
     padding: 0 var(--spacing-2-5) 0 var(--spacing-1);
     border: 0;

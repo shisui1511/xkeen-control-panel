@@ -877,7 +877,8 @@
                 {filteredLogs.length}/{logs.length}
               </span>
               <button
-                class="clear-search-btn"
+                type="button"
+                class="clear-search-btn tap-zone-44"
                 onclick={() => (filter = '')}
                 title={$t('logs.clear_search')}
                 aria-label={$t('logs.clear_search')}

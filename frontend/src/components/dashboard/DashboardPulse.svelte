@@ -247,7 +247,7 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-2);
-    min-height: 40px;
+    min-height: 44px;
     margin: calc(-1 * var(--spacing-1)) calc(-1 * var(--spacing-1-5)) calc(-1 * var(--spacing-1-5));
     padding: 0 var(--spacing-1-5);
     border: 0;

@@ -999,7 +999,7 @@
             {#if item.isGroup}
               <button
                 type="button"
-                class="gc-now-pill gc-now-pill-link"
+                class="gc-now-pill gc-now-pill-link tap-zone-44"
                 class:lat-ok={itemLatencyClass === 'lat ok'}
                 class:lat-mid={itemLatencyClass === 'lat mid'}
                 class:lat-bad={itemLatencyClass === 'lat bad'}
@@ -1023,7 +1023,7 @@
             {:else}
               <button
                 type="button"
-                class="gc-now-pill is-leaf gc-now-pill-trigger"
+                class="gc-now-pill is-leaf gc-now-pill-trigger tap-zone-44"
                 class:lat-ok={itemLatencyClass === 'lat ok'}
                 class:lat-mid={itemLatencyClass === 'lat mid'}
                 class:lat-bad={itemLatencyClass === 'lat bad'}
@@ -1176,7 +1176,7 @@
                     {:else}
                       <button
                         type="button"
-                        class="lat {healthClass}"
+                        class="lat {healthClass} tap-zone-44"
                         title={getLatencyTitle(proxyName)}
                         onmouseenter={(e) => onBadgeMouseEnter?.(e, proxyName)}
                         onmouseleave={() => onBadgeMouseLeave?.()}
@@ -1196,7 +1196,7 @@
                       {#if !isSystemProxy(proxyName, proxy?.type)}
                         <button
                           type="button"
-                          class="btn-latency-test"
+                          class="btn-latency-test tap-zone-44"
                           onclick={() => onTestProxyLatency?.(proxyName)}
                           disabled={testingProxy === proxyName}
                           title={$t('proxies.test_single')}
@@ -2290,6 +2290,13 @@
       min-width: 44px;
       min-height: 44px;
       justify-content: center;
+    }
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .filter-chip,
+    .proxy-grid-more {
+      min-height: 44px;
     }
   }
 </style>

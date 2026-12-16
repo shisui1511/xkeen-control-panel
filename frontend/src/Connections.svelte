@@ -760,7 +760,8 @@
           />
           {#if searchQuery}
             <button
-              class="clear-search-btn"
+              type="button"
+              class="clear-search-btn tap-zone-44"
               onclick={() => (searchQuery = '')}
               aria-label={$t('app.clear')}
             >

@@ -1739,6 +1739,10 @@ td.mono,
     min-height: 44px;
   }
 
+  .floating-progress-bar .btn-cancel {
+    min-height: 44px;
+  }
+
   .tap-zone-44,
   .btn-xs,
   .card .card-title :is(.ct-actions, .card-actions) > :is(button, .ct-btn),
