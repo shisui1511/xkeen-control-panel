@@ -824,7 +824,7 @@
       if (!res.ok) {
         const text = await res.text();
         const parsedErr = parseValidationError(text, ru ? 'ru' : 'en');
-        throw new Error(parsedErr || 'Failed to save file');
+        throw new Error(parsedErr || $t('editor.file_save_error'));
       }
 
       const saveJson = await res.json().catch(() => null);
@@ -854,7 +854,13 @@
       saveError = true;
       // 409 file_managed: файл под управлением слоя, вкладка об этом не знала
       if (e?.code === 'file_managed') handleLayerError(e);
-      else showToast('error', $t('editor.save_error') + ': ' + e.message);
+      else
+        showToast(
+          'error',
+          e.message === $t('editor.file_save_error')
+            ? e.message
+            : $t('editor.save_error') + ': ' + e.message
+        );
     } finally {
       saving = false;
     }
@@ -883,7 +889,7 @@
       if (!saveRes.ok) {
         const text = await saveRes.text();
         const parsedErr = parseValidationError(text, ru ? 'ru' : 'en');
-        throw new Error(parsedErr || 'Failed to save file');
+        throw new Error(parsedErr || $t('editor.file_save_error'));
       }
 
       const saveJson = await saveRes.json().catch(() => null);
@@ -950,7 +956,13 @@
       console.error('handleSaveAndApply error:', e);
       saveError = true;
       if (e?.code === 'file_managed') handleLayerError(e);
-      else showToast('error', $t('editor.save_error') + ': ' + e.message);
+      else
+        showToast(
+          'error',
+          e.message === $t('editor.file_save_error')
+            ? e.message
+            : $t('editor.save_error') + ': ' + e.message
+        );
       applyLoading = false;
       backgroundStatusText = '';
     }
@@ -1264,7 +1276,7 @@
       await loadFile(outcome);
     } catch (e: any) {
       if (e?.status === 401) return;
-      showToast('error', e?.message || 'Failed to duplicate file');
+      showToast('error', e?.message || $t('editor.duplicate_error'));
     }
   }
 
@@ -1276,7 +1288,7 @@
     try {
       await downloadConfigFile(file);
     } catch (err: any) {
-      showToast('error', err?.message || 'Download failed');
+      showToast('error', err?.message || $t('editor.download_error'));
     }
   }
 

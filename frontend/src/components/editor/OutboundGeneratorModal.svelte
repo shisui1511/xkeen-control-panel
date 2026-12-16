@@ -123,7 +123,7 @@
 
   <div class="form-group gen-group">
     <label for="gen-uuid" class="gen-label">
-      {genProtocol === 'vless' ? 'UUID' : 'Password'}
+      {genProtocol === 'vless' ? 'UUID' : $t('editor.gen_password')}
     </label>
     <div class="input-group gen-input-group">
       <input id="gen-uuid" type="text" bind:value={genUUID} class="input gen-uuid-input" />
@@ -153,16 +153,16 @@
 
     <div class="gen-form-grid gen-form-grid-half">
       <div class="form-group">
-        <label for="gen-security" class="gen-label">Security</label>
+        <label for="gen-security" class="gen-label">{$t('editor.gen_security')}</label>
         <Select id="gen-security" class="input" bind:value={genSecurity}>
           <option value="reality">Reality</option>
           <option value="tls">TLS</option>
-          <option value="none">None</option>
+          <option value="none">{$t('editor.gen_security_none')}</option>
         </Select>
       </div>
       {#if genSecurity === 'reality'}
         <div class="form-group">
-          <label for="gen-shortid" class="gen-label">Short ID</label>
+          <label for="gen-shortid" class="gen-label">{$t('editor.gen_short_id')}</label>
           <input
             id="gen-shortid"
             type="text"
@@ -176,7 +176,9 @@
 
     {#if genSecurity === 'reality'}
       <div class="form-group gen-group">
-        <label id="gen-publickey-label" for="gen-publickey" class="gen-label">Public Key</label>
+        <label id="gen-publickey-label" for="gen-publickey" class="gen-label">
+          {$t('editor.gen_public_key')}
+        </label>
         <Input
           id="gen-publickey"
           aria-labelledby="gen-publickey-label"

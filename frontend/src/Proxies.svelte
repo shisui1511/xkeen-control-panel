@@ -664,7 +664,7 @@
       });
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
-        showToast('error', err?.message || 'Error testing group');
+        showToast('error', err?.message || $t('proxies.test_group_error'));
       }
     } finally {
       unmarkGroupTesting(group.name);
