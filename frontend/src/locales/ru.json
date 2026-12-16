@@ -866,7 +866,7 @@
   "settings.sessions_terminate_all_confirm_title": "Завершить все другие сессии?",
   "settings.sessions_terminate_all_message": "Все устройства, кроме текущего, будут разлогинены.",
   "settings.sessions_terminate_all_consequence": "Действие нельзя отменить.",
-  "settings.sessions_terminate_all_confirm": "Завершить все",
+  "settings.sessions_terminate_all_confirm": "Завершить все сессии",
   "settings.sessions_terminated": "Сессия завершена",
   "settings.sessions_terminated_all": "Все другие сессии завершены",
   "settings.password_change_side_effect": "После смены пароля все остальные сессии будут завершены",
@@ -3731,7 +3731,7 @@
   "cfg.dns.issue.dns_self_server": "Сервер «{server}» в DNS-секции Mihomo — адрес самого роутера: при перехвате запрос замкнулся бы на слушатель. Уберите его или замените внешним.",
   "cfg.dns.issue.dns_zone_dup": "Зона «{zone}» уже есть среди встроенных или своих.",
   "cfg.dns.issue.dns_zone_invalid": "Локальная зона «{zone}» — не доменное имя.",
-  "console.confirm_run": "Выполнить",
+  "console.confirm_run": "Выполнить команду",
   "logs.clear_confirm_title": "Очистить логи?",
   "editor.discard_changes": "Не сохранять",
   "dash.qa_backup_progress": "Создание резервной копии…"

@@ -868,7 +868,7 @@
   "settings.sessions_terminate_all_confirm_title": "Terminate all other sessions?",
   "settings.sessions_terminate_all_message": "All devices except this one will be signed out.",
   "settings.sessions_terminate_all_consequence": "This cannot be undone.",
-  "settings.sessions_terminate_all_confirm": "Terminate all",
+  "settings.sessions_terminate_all_confirm": "Terminate all sessions",
   "settings.sessions_terminated": "Session terminated",
   "settings.sessions_terminated_all": "All other sessions terminated",
   "settings.password_change_side_effect": "Changing your password will sign out all other sessions",
@@ -3731,7 +3731,7 @@
   "cfg.dns.issue.dns_self_server": "The server “{server}” in the Mihomo DNS section is the router itself: with interception on, the query would loop back to the listener. Remove it or replace it with an external one.",
   "cfg.dns.issue.dns_zone_dup": "Zone “{zone}” is already among the built-in or custom zones.",
   "cfg.dns.issue.dns_zone_invalid": "Local zone “{zone}” is not a domain name.",
-  "console.confirm_run": "Run",
+  "console.confirm_run": "Run command",
   "logs.clear_confirm_title": "Clear logs?",
   "editor.discard_changes": "Discard changes",
   "dash.qa_backup_progress": "Creating backup…"

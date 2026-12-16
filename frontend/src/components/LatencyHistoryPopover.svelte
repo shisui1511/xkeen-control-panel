@@ -129,7 +129,7 @@
               item.delay
             )};"
             title="{item.delay > 0
-              ? `${item.delay} ms`
+              ? `${item.delay} ${$t('app.ms')}`
               : $t('proxies.rt.status.timeout')} ({formatTimeAgo(
               new Date(item.time).getTime(),
               $t
@@ -146,7 +146,7 @@
             {formatTimeAgo(new Date(item.time).getTime(), $t)}
           </span>
           <span class="history-badge {getLatencyBadgeClass(item.delay)}">
-            {item.delay > 0 ? `${item.delay} ms` : $t('proxies.rt.status.timeout')}
+            {item.delay > 0 ? `${item.delay} ${$t('app.ms')}` : $t('proxies.rt.status.timeout')}
           </span>
         </div>
       {/each}
@@ -207,6 +207,10 @@
     font-size: var(--font-size-xl);
     line-height: 1;
     cursor: pointer;
+    touch-action: manipulation;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     padding: 0 var(--spacing-1);
     border-radius: var(--radius-sm);
     transition: color var(--transition-fast);
@@ -214,6 +218,13 @@
 
   .popover-close-btn:hover {
     color: var(--fg-primary);
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .popover-close-btn {
+      min-width: 44px;
+      min-height: 44px;
+    }
   }
 
   .popover-empty {

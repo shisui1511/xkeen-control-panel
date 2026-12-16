@@ -3,6 +3,7 @@
   import type { Attachment } from 'svelte/attachments';
   import { t } from '../../i18n';
   import { getMissingCountryFlag } from '../../lib/countryFlags';
+  import { observeViewportReposition } from '../../lib/portal';
   import type { LatencyBucket } from '../../lib/proxyClassification';
 
   export interface QuickSelectNode {
@@ -212,6 +213,7 @@
   }
 
   let mql: MediaQueryList | null = null;
+  let stopReposition: (() => void) | null = null;
   function handleMqlChange(e: MediaQueryListEvent) {
     isBottomSheet = e.matches;
     if (!isBottomSheet) {
@@ -225,8 +227,7 @@
       isBottomSheet = mql.matches;
       mql.addEventListener('change', handleMqlChange);
 
-      window.addEventListener('resize', updatePosition);
-      window.addEventListener('scroll', updatePosition, { capture: true, passive: true });
+      stopReposition = observeViewportReposition(updatePosition);
       window.addEventListener('pointerdown', handlePointerDown, { capture: true });
       window.addEventListener('keydown', handleKeyDown);
     }
@@ -235,8 +236,8 @@
   onDestroy(() => {
     if (typeof window !== 'undefined') {
       if (mql) mql.removeEventListener('change', handleMqlChange);
-      window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('scroll', updatePosition, { capture: true });
+      stopReposition?.();
+      stopReposition = null;
       window.removeEventListener('pointerdown', handlePointerDown, { capture: true });
       window.removeEventListener('keydown', handleKeyDown);
     }

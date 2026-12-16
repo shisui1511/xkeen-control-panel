@@ -1784,7 +1784,7 @@ td.mono,
   }
 
   :is(.gc-pin-btn, .gc-ping-btn, .gc-chevron-btn, .gc-lat-box)::after {
-    width: calc(100% + var(--spacing-2));
+    width: max(calc(100% + var(--spacing-2)), 44px);
   }
 }
 

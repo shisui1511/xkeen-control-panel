@@ -11,6 +11,7 @@
   import { formatTimeAgo } from '../../lib/batchLatencyTester';
   import { ageTick } from '../../lib/clockTick';
   import { LATENCY_FAST_MS, LATENCY_DEGRADED_MS } from '../../lib/proxyClassification';
+  import { portalToBody, observeViewportReposition, clampToViewport } from '../../lib/portal';
   import type { ResultView } from '../../lib/proxyRuntimeAdapter';
 
   interface Props {
@@ -139,8 +140,6 @@
   // за их край. Позиция пересчитывается при прокрутке и смене размера окна; Esc и клик
   // вне окна закрывают его, фокус возвращается на статус.
   const popover: Attachment<HTMLElement> = (node) => {
-    document.body.appendChild(node);
-
     function place() {
       if (!statusEl) return;
       const anchor = statusEl.getBoundingClientRect();
@@ -148,10 +147,9 @@
       const pad = 8;
       let y = anchor.bottom + pad / 2;
       if (y + box.height > window.innerHeight - pad) y = anchor.top - box.height - pad / 2;
-      let x = anchor.left;
-      if (x + box.width > window.innerWidth - pad) x = window.innerWidth - box.width - pad;
-      top = Math.max(pad, y);
-      left = Math.max(pad, x);
+      const clamped = clampToViewport(anchor.left, y, box.width, box.height, pad);
+      top = clamped.top;
+      left = clamped.left;
     }
 
     function onPointerDown(e: PointerEvent) {
@@ -191,20 +189,16 @@
 
     // statusEl читается без отслеживания: смена якоря не перезапускает вложение
     // (перенос узла и перехват фокуса)
-    untrack(place);
+    const stopReposition = untrack(() => observeViewportReposition(place));
     node.querySelector<HTMLElement>('button')?.focus();
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('resize', place);
-    window.addEventListener('scroll', place, true);
 
     return () => {
+      stopReposition();
       node.removeEventListener('focusout', onFocusOut);
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('resize', place);
-      window.removeEventListener('scroll', place, true);
-      node.remove();
     };
   };
 </script>
@@ -278,6 +272,7 @@
 
 {#if open}
   <div
+    {@attach portalToBody}
     {@attach popover}
     class="pns-pop"
     tabindex="-1"
