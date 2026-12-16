@@ -113,22 +113,40 @@ function checkThemeInitPresent(distDir) {
   return fs.readFileSync(htmlPath, 'utf8').includes('theme-init.js');
 }
 
+function stripCssComments(css) {
+  let out = '';
+  let i = 0;
+  const len = css.length;
+  while (i < len) {
+    if (css[i] === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2);
+      i = end === -1 ? len : end + 2;
+      out += ' ';
+    } else {
+      out += css[i++];
+    }
+  }
+  return out;
+}
+
 // Проверка D-05: в @font-face блоках src должен ссылаться только на .woff2.
 // Локальные fallback-объявления `src: local(...)` без `url(...)` разрешены.
 function checkWoff2Only(css) {
   const violations = [];
+  const cleanCss = stripCssComments(css);
   const fontFaceRegex = /@font-face\s*\{([^}]*)\}/gi;
   let faceMatch;
-  while ((faceMatch = fontFaceRegex.exec(css)) !== null) {
+  while ((faceMatch = fontFaceRegex.exec(cleanCss)) !== null) {
     const block = faceMatch[1];
-    const srcRegex = /src\s*:\s*([^;]+);/gi;
+    const srcRegex = /(?<![\w-])src\s*:\s*([^;}]+)/gi;
     let srcMatch;
     while ((srcMatch = srcRegex.exec(block)) !== null) {
       const urlRegex = /url\(\s*['"]?([^'")]+)['"]?\s*\)/gi;
       let urlMatch;
       while ((urlMatch = urlRegex.exec(srcMatch[1])) !== null) {
-        const value = urlMatch[1];
-        if (!value.toLowerCase().endsWith('.woff2')) {
+        const value = urlMatch[1].trim();
+        const cleanPath = value.split(/[?#]/)[0].trim().toLowerCase();
+        if (!cleanPath.endsWith('.woff2')) {
           violations.push(value);
         }
       }
