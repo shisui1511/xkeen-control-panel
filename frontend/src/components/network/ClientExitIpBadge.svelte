@@ -49,17 +49,42 @@
     fetchClientExitIP(true, $currentLang);
   }
 
-  function handleCopy(text: string, e?: MouseEvent) {
+  function fallbackCopyText(text: string): boolean {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.pointerEvents = 'none';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  async function handleCopy(text: string, e?: MouseEvent) {
     if (e) e.stopPropagation();
     if (!text) return;
-    navigator.clipboard
-      .writeText(text)
-      .then(() => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
         showToast('success', $t('app.copied'));
-      })
-      .catch((err) => {
-        console.warn('Clipboard write rejected:', err);
-      });
+        return;
+      }
+    } catch {
+      // Переходим на резервный путь для LAN HTTP / отказа доступа
+    }
+    if (fallbackCopyText(text)) {
+      showToast('success', $t('app.copied'));
+    } else {
+      showToast('error', $t('rules.clipboard_error'));
+    }
   }
 
   let wrapperEl: HTMLDivElement | null = null;

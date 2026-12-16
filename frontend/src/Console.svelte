@@ -142,9 +142,40 @@
     output = '';
   }
 
-  function copyOutput() {
-    if (output) {
-      navigator.clipboard.writeText(output);
+  function fallbackCopyText(text: string): boolean {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.pointerEvents = 'none';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  async function copyOutput() {
+    if (!output) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(output);
+        showToast('success', $t('app.copied'));
+        return;
+      }
+    } catch {
+      // Переходим на резервный путь для LAN HTTP / отказа доступа
+    }
+    if (fallbackCopyText(output)) {
+      showToast('success', $t('app.copied'));
+    } else {
+      showToast('error', $t('rules.clipboard_error'));
     }
   }
 
