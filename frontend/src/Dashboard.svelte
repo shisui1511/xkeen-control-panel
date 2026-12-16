@@ -362,18 +362,11 @@
   async function fetchLiveStatus(signal?: AbortSignal) {
     statusError = false;
     try {
-      const [svcRes, mihomoRes] = await Promise.allSettled([
-        apiFetch('/api/service/status', { signal }),
-        apiFetch('/api/mihomo/status', { signal })
-      ]);
-      // WR-03: allSettled never rejects, so a total outage must be derived
-      // explicitly here rather than relying on the outer catch below (which
-      // every individually-shielded fetch in this function makes unreachable).
-      statusError = svcRes.status === 'rejected' && mihomoRes.status === 'rejected';
+      const svcRes = await apiFetch('/api/service/status', { signal });
 
       let svcData: ServiceStatusData | null = null;
-      if (svcRes.status === 'fulfilled' && svcRes.value.ok) {
-        const text = await svcRes.value.text();
+      if (svcRes.ok) {
+        const text = await svcRes.text();
         try {
           svcData = parseServiceStatus(JSON.parse(text));
         } catch (_) {
@@ -392,9 +385,6 @@
       }
       svcSnapshot = svcData;
       const currentXkeenState = xkeenState($capabilities, svcData);
-
-      const mihomoText =
-        mihomoRes.status === 'fulfilled' && mihomoRes.value.ok ? await mihomoRes.value.text() : '';
 
       // Get kernel versions and process_status from /api/kernels
       let xrayVer = '';
@@ -419,7 +409,7 @@
           mihomoProcessStatus = 'error';
         }
       } catch (e: any) {
-        if (e?.status === 401) return;
+        if (e?.name === 'AbortError' || e?.status === 401) return;
         xrayProcessStatus = 'error';
         mihomoProcessStatus = 'error';
       }
