@@ -4,7 +4,7 @@
   import { setAnimationsEnabled } from './lib/motion.svelte';
   import Modal from './components/Modal.svelte';
   import { t, tp, setLang, currentLang, getAvailableLangs, type Lang } from './i18n';
-  import Icon from './lib/components/Icon.svelte';
+  import Icon, { type IconName } from './lib/components/Icon.svelte';
   import StorageCard from './lib/components/StorageCard.svelte';
   import {
     capabilities,
@@ -41,8 +41,11 @@
     themeInfo,
     readThemeChoice,
     setThemeChoice,
+    readAccent,
+    setAccent,
     suppressTransitions,
-    type ThemeChoice
+    type ThemeChoice,
+    type AccentId
   } from './lib/theme';
 
   let { onSwitchTab }: { onSwitchTab?: (tab: string) => void } = $props();
@@ -90,7 +93,7 @@
   let showSectionList = $state(!hasTabInHash());
   const listMode = $derived(phone.current && showSectionList);
 
-  const SECTION_ICONS: Record<SettingsTab, string> = {
+  const SECTION_ICONS: Record<SettingsTab, IconName | 'lock'> = {
     general: 'settings',
     updates: 'download',
     security: 'lock',
@@ -136,8 +139,7 @@
     light: themeInfo(AUTO_THEMES.light).preview
   };
 
-  type AccentChoice = 'blue' | 'indigo' | 'steel' | 'graphite';
-  const accentItems: { value: AccentChoice; labelKey: string }[] = [
+  const accentItems: { value: AccentId; labelKey: string }[] = [
     { value: 'blue', labelKey: 'settings.accent_blue_btn' },
     { value: 'indigo', labelKey: 'settings.accent_indigo_btn' },
     { value: 'steel', labelKey: 'settings.accent_steel_btn' },
@@ -506,7 +508,7 @@
 
   // Appearance & Behavior settings (persisted in localStorage)
   let selectedTheme = $state<ThemeChoice>('auto');
-  let selectedAccent = $state<AccentChoice>('blue');
+  let selectedAccent = $state<AccentId>('blue');
   let selectedDensity = $state<ThemeDensity>('auto');
   let systemTimezone = $state('—');
   type RouterClass = 'strong' | 'medium' | 'weak' | 'minimal';
@@ -552,11 +554,7 @@
   function loadAppearanceSettings() {
     try {
       selectedTheme = readThemeChoice();
-      const savedAccent = localStorage.getItem('accent') || '';
-      selectedAccent =
-        savedAccent === 'indigo' || savedAccent === 'steel' || savedAccent === 'graphite'
-          ? savedAccent
-          : 'blue';
+      selectedAccent = readAccent();
       const savedDensity = localStorage.getItem('theme_density');
       selectedDensity =
         savedDensity === 'comfortable' || savedDensity === 'compact' ? savedDensity : 'auto';
@@ -572,18 +570,9 @@
     setThemeChoice(choice);
   }
 
-  function setAccent(a: AccentChoice) {
+  function selectAccent(a: AccentId) {
     selectedAccent = a;
-    try {
-      suppressTransitions();
-      if (a === 'blue') {
-        localStorage.removeItem('accent');
-        document.documentElement.removeAttribute('data-accent');
-      } else {
-        localStorage.setItem('accent', a);
-        document.documentElement.setAttribute('data-accent', a);
-      }
-    } catch {}
+    setAccent(a);
   }
 
   function setDensity(d: ThemeDensity) {
@@ -888,13 +877,14 @@
   {#if listMode}
     <nav class="settings-list" aria-label={$t('settings.h1')}>
       {#each settingsTabItems as item (item.value)}
+        {@const sectionIcon = SECTION_ICONS[item.value as SettingsTab]}
         <button
           type="button"
           class="settings-list-item"
           onclick={() => openSection(item.value as SettingsTab)}
         >
           <span class="sli-icon" aria-hidden="true">
-            {#if SECTION_ICONS[item.value as SettingsTab] === 'lock'}
+            {#if sectionIcon === 'lock'}
               <svg
                 width="18"
                 height="18"
@@ -908,7 +898,7 @@
                 />
               </svg>
             {:else}
-              <Icon name={SECTION_ICONS[item.value as SettingsTab]} size={18} />
+              <Icon name={sectionIcon} size={18} />
             {/if}
           </span>
           <span class="sli-text">
@@ -1060,7 +1050,7 @@
                     ]}
                     aria-pressed={selectedAccent === item.value}
                     title={$t(item.labelKey)}
-                    onclick={() => setAccent(item.value)}
+                    onclick={() => selectAccent(item.value)}
                   >
                     {#if selectedAccent === item.value}
                       <Icon name="check" size={13} />
@@ -1263,7 +1253,7 @@
                       {$t('settings.backup_restore_btn')}
                     </button>
                     <button
-                      class="btn btn-danger btn-sm"
+                      class="btn btn-danger-soft btn-sm"
                       onclick={() => deleteBackup(backup)}
                       title={$t('app.delete')}
                     >
@@ -1297,7 +1287,7 @@
                 <span class="spinner btn-spinner"></span>
                 <span>{$t('app.loading')}</span>
               {:else}
-                <Icon name="plus" size={16} />
+                <Icon name="add" size={16} />
                 <span>{$t('settings.snapshot_create_btn')}</span>
               {/if}
             </button>
@@ -1305,7 +1295,7 @@
 
           {#if snapshots.length === 0}
             <div class="snapshot-empty">
-              <Icon name="database" size={28} color="var(--fg-dim)" />
+              <Icon name="dat" size={28} color="var(--fg-dim)" />
               <div class="snapshot-empty-title">{$t('settings.snapshots_empty')}</div>
               <div class="field-row-desc">{$t('settings.snapshots_empty_desc')}</div>
             </div>
@@ -1353,7 +1343,7 @@
                             {/if}
                           </button>
                           <button
-                            class="btn btn-danger btn-sm"
+                            class="btn btn-danger-soft btn-sm"
                             onclick={() => deleteSnapshot(snap.id)}
                             disabled={creatingSnapshot || uploading || restoringSnapshot !== ''}
                           >
@@ -1434,7 +1424,7 @@
                     )})
                   </span>
                   <button
-                    class="btn btn-warning btn-sm"
+                    class="btn btn-warning-soft btn-sm"
                     onclick={() => (window.location.hash = constructorHash())}
                   >
                     {$t('mihomo.migrate_btn')}
@@ -1702,7 +1692,7 @@
           </div>
           <div class="card-footer">
             <button
-              class="btn btn-danger"
+              class="btn btn-danger-soft"
               onclick={terminateOtherSessions}
               disabled={sessions.length <= 1 || terminatingOthers || sessionsLoading}
             >
@@ -2069,7 +2059,7 @@
     display: grid;
     align-content: start;
     gap: var(--spacing-1);
-    padding: 7px 5px;
+    padding: var(--spacing-1-5) var(--spacing-1);
     background: var(--pv-card);
   }
 
@@ -2077,7 +2067,7 @@
   .pv-card i {
     display: block;
     height: 4px;
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
     background: var(--pv-text);
     opacity: 0.35;
   }
@@ -2091,8 +2081,8 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     align-content: start;
-    gap: 5px;
-    padding: 7px var(--spacing-1-5);
+    gap: var(--spacing-1);
+    padding: var(--spacing-1-5);
     min-width: 0;
   }
 
@@ -2104,7 +2094,7 @@
     display: grid;
     gap: var(--spacing-1);
     align-content: start;
-    padding: 5px;
+    padding: var(--spacing-1);
     height: 26px;
     border-radius: var(--radius-xs);
     background: var(--pv-card);
@@ -2174,23 +2164,23 @@
   }
 
   .field-row-val.mono {
-    font-family: var(--font-mono);
+    font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
   }
 
   .mono {
-    font-family: var(--font-mono);
+    font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
   }
 
   .field-value-badge {
     font-size: var(--font-size-sm);
-    padding: 5px var(--spacing-2-5);
+    padding: var(--spacing-1) var(--spacing-2-5);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     background: var(--bg-card);
     color: var(--fg-primary);
-    font-family: var(--font-mono);
+    font-family: var(--font-family-mono);
     display: inline-flex;
     align-items: center;
   }
@@ -2278,7 +2268,7 @@
     flex-direction: column;
     align-items: center;
     gap: var(--spacing-1-5);
-    padding: 28px var(--card-pad);
+    padding: var(--spacing-8) var(--card-pad);
     text-align: center;
   }
 
@@ -2451,7 +2441,7 @@
 
   /* На телефоне узкий элемент (переключатель, цвета) остаётся справа от подписи,
      широкий (выбор темы, поле) переносится под неё, а не обрезается краем карточки */
-  @media (max-width: 480px) {
+  @media (max-width: 768px) {
     .field-row {
       flex-wrap: wrap;
     }
@@ -2472,10 +2462,8 @@
     .theme-picker {
       grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
     }
-  }
 
-  /* На узком экране подпись над полем: иначе ширина поля зависит от длины подписи */
-  @media (max-width: 480px) {
+    /* На узком экране подпись над полем: иначе ширина поля зависит от длины подписи */
     .password-row {
       flex-direction: column;
       align-items: stretch;

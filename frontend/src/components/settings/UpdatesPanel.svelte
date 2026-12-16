@@ -1,6 +1,7 @@
 <script lang="ts">
   import Toggle from '../Toggle.svelte';
   import { onMount, onDestroy } from 'svelte';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { t, tp, currentLang } from '../../i18n';
   import { apiFetch, apiFetchJSON } from '../../lib/api';
   import { showToast, showConfirm } from '../../stores';
@@ -117,9 +118,9 @@
 
   const digest = $derived.by(() => {
     const highlights: string[] = [];
-    const seenHighlight = new Set<string>();
-    const groups = new Map<NoteKind, { items: NoteItem[]; more: number }>();
-    const seenItem = new Set<string>();
+    const seenHighlight = new SvelteSet<string>();
+    const groups = new SvelteMap<NoteKind, { items: NoteItem[]; more: number }>();
+    const seenItem = new SvelteSet<string>();
     for (const note of notes) {
       for (const line of note.summary) {
         const text = capitalize(line);
@@ -154,7 +155,7 @@
   });
 
   let showAllHighlights = $state(false);
-  let expandedGroups = $state<Record<string, boolean>>({});
+  const expandedGroups = new SvelteMap<NoteKind, boolean>();
 
   // Полный список — сравнение версий на GitHub; ссылка строится от страницы новейшего выпуска
   const compareUrl = $derived.by(() => {
@@ -493,7 +494,7 @@
       </div>
 
       {#if status && status.status !== 'idle' && (busy || status.status === 'failed')}
-        <div class="update-progress" class:failed={status.status === 'failed'} aria-live="polite">
+        <div class={['update-progress', { failed: status.status === 'failed' }]} aria-live="polite">
           <div class="progress-head">
             <span class="progress-stage">{stageLabel(status.status)}</span>
             {#if status.status === 'downloading' && status.total}
@@ -508,8 +509,7 @@
           {#if status.status !== 'failed'}
             <div class="progress-bar">
               <div
-                class="progress-fill"
-                class:progress-pulse={reconnecting}
+                class={['progress-fill', { 'progress-pulse': reconnecting }]}
                 style:width="{reconnecting ? 100 : status.progress}%"
               ></div>
             </div>
@@ -532,7 +532,11 @@
           <div class="spinner reconnect-spinner"></div>
           <div class="reconnect-text">
             <span>{$t('settings.update_reconnecting')}</span>
-            <span class="reconnect-dots"></span>
+            <span class="reconnect-dots" aria-hidden="true">
+              <span class="reconnect-dot">.</span>
+              <span class="reconnect-dot">.</span>
+              <span class="reconnect-dot">.</span>
+            </span>
           </div>
           <div class="reconnect-sub">{$t('settings.update_reconnecting_sub')}</div>
         </div>
@@ -729,7 +733,7 @@
         {:else}
           {#each digest.groups as group (group.kind)}
             {@const total = group.items.length + group.more}
-            {@const expanded = !!expandedGroups[group.kind]}
+            {@const expanded = expandedGroups.get(group.kind) === true}
             <details
               class="digest-block digest-group kind-{group.kind}"
               open={group.kind !== 'other'}
@@ -768,7 +772,7 @@
                   type="button"
                   class="digest-more"
                   aria-expanded={expanded}
-                  onclick={() => (expandedGroups[group.kind] = !expanded)}
+                  onclick={() => expandedGroups.set(group.kind, !expanded)}
                 >
                   {expanded
                     ? $t('settings.update_show_less')
@@ -852,7 +856,7 @@
 
 <style>
   .mono {
-    font-family: var(--font-mono);
+    font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
   }
 
@@ -1023,29 +1027,34 @@
   }
 
   .progress-fill {
+    position: relative;
+    overflow: hidden;
     height: 100%;
     background: var(--accent);
     border-radius: var(--radius-sm);
     transition: width var(--duration-slow) var(--ease-out);
   }
 
-  .progress-fill.progress-pulse {
-    animation: progress-shimmer 1.5s ease-in-out infinite;
+  .progress-fill.progress-pulse::after {
+    content: '';
+    position: absolute;
+    inset: 0;
     background: linear-gradient(
       90deg,
-      var(--accent) 0%,
-      color-mix(in srgb, var(--accent) 60%, var(--bg-card)) 50%,
-      var(--accent) 100%
+      transparent 0%,
+      color-mix(in srgb, var(--bg-card) 40%, transparent) 50%,
+      transparent 100%
     );
-    background-size: 200% 100%;
+    transform: translateX(-100%);
+    animation: progress-shimmer var(--duration-pulse) var(--ease-standard) infinite;
   }
 
   @keyframes progress-shimmer {
     0% {
-      background-position: 200% 0;
+      transform: translateX(-100%);
     }
     100% {
-      background-position: -200% 0;
+      transform: translateX(100%);
     }
   }
 
@@ -1069,7 +1078,7 @@
     flex-direction: column;
     align-items: center;
     gap: var(--spacing-2-5);
-    padding: 18px var(--spacing-4);
+    padding: var(--spacing-5) var(--spacing-4);
     margin-top: var(--spacing-3-5);
     background: color-mix(in srgb, var(--accent) 8%, var(--bg-card));
     border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
@@ -1091,26 +1100,34 @@
     color: var(--fg-primary);
   }
 
-  .reconnect-dots::after {
-    content: '';
-    animation: dots 1.5s steps(4, end) infinite;
+  .reconnect-dots {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .reconnect-dot {
+    opacity: 0.25;
+    animation: dots var(--duration-pulse) var(--ease-standard) infinite;
+  }
+
+  .reconnect-dot:nth-child(2) {
+    animation-delay: 200ms;
+  }
+
+  .reconnect-dot:nth-child(3) {
+    animation-delay: 400ms;
   }
 
   @keyframes dots {
-    0% {
-      content: '';
-    }
-    25% {
-      content: '.';
-    }
-    50% {
-      content: '..';
-    }
-    75% {
-      content: '...';
-    }
+    0%,
+    80%,
     100% {
-      content: '';
+      opacity: 0.25;
+      transform: translateY(0);
+    }
+    40% {
+      opacity: 1;
+      transform: translateY(-2px);
     }
   }
 
@@ -1123,7 +1140,7 @@
   /* «Что нового»: сводка обновления. Главное — крупным текстом, ниже группы по типу
      изменений; цвет типа — только точка у заголовка и линия вдоль списка. */
   .digest-block {
-    padding: 18px var(--card-pad);
+    padding: var(--spacing-5) var(--card-pad);
   }
 
   .digest-block + .digest-block,
@@ -1150,7 +1167,7 @@
   .highlight-list li {
     position: relative;
     max-width: 68ch;
-    padding-left: 18px;
+    padding-left: var(--spacing-5);
     font-size: var(--font-size-lg);
     line-height: 1.45;
     color: var(--fg-primary);
@@ -1202,7 +1219,7 @@
   }
 
   .group-head:focus-visible {
-    outline: 2px solid var(--border-focus);
+    outline: 2px solid var(--accent);
     outline-offset: -2px;
   }
 
@@ -1239,8 +1256,8 @@
   }
 
   .change-list {
-    margin: var(--spacing-3-5) 0 0 3px;
-    padding: 0 0 0 17px;
+    margin: var(--spacing-3-5) 0 0 var(--spacing-1);
+    padding: 0 0 0 var(--spacing-4);
     list-style: none;
     display: flex;
     flex-direction: column;
@@ -1267,7 +1284,7 @@
   .whats-new code {
     font-family: var(--font-family-mono);
     font-size: 0.92em;
-    padding: 1px 5px;
+    padding: 1px var(--spacing-1-5);
     border-radius: var(--radius-xs);
     background: var(--surface-tint);
   }
@@ -1305,11 +1322,11 @@
   }
 
   .digest-highlights .digest-more {
-    margin-left: 18px;
+    margin-left: var(--spacing-5);
   }
 
   .digest-more:focus-visible {
-    outline: 2px solid var(--border-focus);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
     border-radius: var(--radius-xs);
   }
@@ -1342,6 +1359,29 @@
     .group-chevron {
       transition: none;
     }
+
+    .progress-fill.progress-pulse::after,
+    .reconnect-dot {
+      animation: none;
+    }
+
+    .reconnect-dot {
+      opacity: 1;
+    }
+  }
+
+  :global(:root[data-motion='reduced']) .group-head,
+  :global(:root[data-motion='reduced']) .group-chevron {
+    transition: none;
+  }
+
+  :global(:root[data-motion='reduced']) .progress-fill.progress-pulse::after,
+  :global(:root[data-motion='reduced']) .reconnect-dot {
+    animation: none;
+  }
+
+  :global(:root[data-motion='reduced']) .reconnect-dot {
+    opacity: 1;
   }
 
   .auto-checked {
@@ -1368,7 +1408,7 @@
     margin-top: var(--spacing-4);
   }
 
-  @media (max-width: 480px) {
+  @media (max-width: 768px) {
     .channel-row {
       flex-direction: column;
       align-items: flex-start;
@@ -1377,7 +1417,9 @@
     .channel-row .field-row-val {
       text-align: left;
     }
+  }
 
+  @media (max-width: 480px) {
     /* Хэши коммитов на телефоне — шум; полный список с ними — по ссылке на GitHub */
     .commit-link {
       display: none;
