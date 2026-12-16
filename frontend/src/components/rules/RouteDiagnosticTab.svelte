@@ -372,7 +372,7 @@
   }
 
   .diagnostic-input:focus {
-    outline: none;
+    outline: 2px solid transparent;
     border-color: var(--accent);
     box-shadow: 0 0 0 2px var(--accent-soft);
   }

@@ -1728,6 +1728,13 @@ td.mono,
     min-width: 0;
   }
 
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='hidden']):not(
+      [type='file']
+    ),
+  select {
+    min-height: var(--input-h);
+  }
+
   .page-header-actions > :is(.btn, button, a) {
     min-height: 44px;
   }

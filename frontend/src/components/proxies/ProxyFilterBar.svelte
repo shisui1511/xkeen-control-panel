@@ -137,7 +137,7 @@
 
   .group-search:focus {
     border-color: var(--accent);
-    outline: none;
+    outline: 2px solid transparent;
   }
 
   /* Телефон: поиск — отдельной строкой, остальное — одной строкой значков
