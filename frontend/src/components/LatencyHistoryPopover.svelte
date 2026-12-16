@@ -18,6 +18,9 @@
 
   let { proxyName, history = [], anchorEl, onclose: onClose }: Props = $props();
 
+  const uid = $props.id();
+  const titleId = `${uid}-title`;
+
   let top = $state(0);
   let left = $state(0);
 
@@ -103,10 +106,11 @@
   style="top: {top}px; left: {left}px;"
   role="dialog"
   aria-modal="false"
+  aria-labelledby={titleId}
   tabindex="-1"
 >
   <div class="popover-header">
-    <div class="popover-title" title={proxyName}>
+    <div class="popover-title" id={titleId} title={proxyName}>
       {$t('proxies.history_title', { nodeName: proxyName })}
     </div>
     <button type="button" class="popover-close-btn" onclick={onClose} aria-label={$t('app.close')}>
