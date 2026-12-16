@@ -1736,25 +1736,13 @@ td.mono,
   .tap-zone-44,
   .btn-xs,
   .card .card-title :is(.ct-actions, .card-actions) > :is(button, .ct-btn),
-  .editor-cm-tool-btn,
-  .capsule-mobile,
-  :is(
-    .about-link,
-    .source-pill,
-    .accent-swatch,
-    .key-btn,
-    .install-link,
-    .gc-lat-box,
-    .modal-close-btn
-  ) {
+  :is(.about-link, .source-pill, .accent-swatch, .key-btn, .install-link, .gc-lat-box) {
     position: relative;
   }
 
   .tap-zone-44::after,
   .btn-xs::after,
   .card .card-title :is(.ct-actions, .card-actions) > :is(button, .ct-btn)::after,
-  .editor-cm-tool-btn::after,
-  .capsule-mobile::after,
   :is(
     .about-link,
     .source-pill,
@@ -1762,7 +1750,6 @@ td.mono,
     .key-btn,
     .install-link,
     .gc-lat-box,
-    .modal-close-btn,
     .alert-close-btn
   )::after {
     content: '';
