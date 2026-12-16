@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
   import { t } from '../../i18n';
   import { isServiceRestarting } from '../../lib/serviceGrace';
   import { isConflict } from '../../stores';
@@ -25,6 +26,13 @@
   let isMenuOpen = $state(false);
   let triggerEl = $state<HTMLElement | null>(null);
   let trafficState = $state<TrafficState>(trafficStream.getState());
+
+  const trackTrigger: Attachment<HTMLElement> = (node) => {
+    triggerEl = node;
+    return () => {
+      if (triggerEl === node) triggerEl = null;
+    };
+  };
 
   let unsubTraffic: (() => void) | null = null;
 
@@ -128,13 +136,13 @@
   <div class="capsule-mobile-wrapper">
     <button
       type="button"
-      class="capsule-mobile"
+      class="capsule-mobile tap-zone-44"
       onclick={toggleMenu}
-      bind:this={triggerEl}
+      {@attach trackTrigger}
       aria-expanded={isMenuOpen}
     >
-      <span class="led-dot {ledClass}"></span>
-      <span class="mobile-kernel" class:is-wide={!activeKernel || activeKernel === 'none'}>
+      <span class={['led-dot', ledClass]}></span>
+      <span class={['mobile-kernel', (!activeKernel || activeKernel === 'none') && 'is-wide']}>
         {kernelDisplayName}
       </span>
       <!-- Без ядра трафик всегда «0 B/s»: место в узкой шапке отдаём подписи состояния -->
@@ -160,13 +168,13 @@
       type="button"
       class="rail-status-btn nav-item"
       onclick={toggleMenu}
-      bind:this={triggerEl}
+      {@attach trackTrigger}
       data-label="{$t('capsule.kernel_status')}: {kernelDisplayName}"
       aria-label={$t('capsule.quick_actions')}
       aria-expanded={isMenuOpen}
       title={$t('capsule.quick_actions')}
     >
-      <span class="led-dot {ledClass}"></span>
+      <span class={['led-dot', ledClass]}></span>
       <span class="rail-code">
         {$isConflict ? 'X+M' : activeKernel ? activeKernel.slice(0, 3).toUpperCase() : 'OFF'}
       </span>
@@ -188,20 +196,20 @@
       type="button"
       class="sidebar-kernel-row"
       onclick={toggleMenu}
-      bind:this={triggerEl}
+      {@attach trackTrigger}
       aria-expanded={isMenuOpen}
       aria-haspopup="menu"
       title={$t('capsule.quick_actions')}
     >
-      <span class="led-dot {ledClass}" aria-hidden="true"></span>
+      <span class={['led-dot', ledClass]} aria-hidden="true"></span>
       <span class="kernel-text">
         <span class="kernel-name">{kernelDisplayName}</span>
         {#if stateLabel}
-          <span class="kernel-state" class:is-down={!isXkeenRunning}>{stateLabel}</span>
+          <span class={['kernel-state', !isXkeenRunning && 'is-down']}>{stateLabel}</span>
         {/if}
       </span>
       <span class="sr-only">{$t('capsule.quick_actions')}</span>
-      <span class="chevron-icon" class:open={isMenuOpen} aria-hidden="true">
+      <span class={['chevron-icon', isMenuOpen && 'open']} aria-hidden="true">
         <Icon name="chevron-down" size={14} />
       </span>
     </button>
@@ -211,7 +219,7 @@
         {#if $capsuleConfigStore.showResources}
           <button
             type="button"
-            class="sidebar-metric-row {resourceWarningClass}"
+            class={['sidebar-metric-row', resourceWarningClass]}
             onclick={() => onSwitchTab('dashboard')}
             title={cpuLoad && ramStats
               ? `${$t('capsule.load_avg', { l1: cpuLoad.l1, l2: cpuLoad.l2, l3: cpuLoad.l3 })}\n${$t('capsule.ram_details', { used: ramStats.usedMB + ' MB', total: ramStats.totalMB + ' MB', free: ramStats.freeMB + ' MB' })}`
@@ -267,13 +275,13 @@
         type="button"
         class="capsule-segment kernel-segment"
         onclick={toggleMenu}
-        bind:this={triggerEl}
+        {@attach trackTrigger}
         aria-label={$t('capsule.quick_actions')}
         aria-expanded={isMenuOpen}
       >
-        <span class="led-dot {ledClass}"></span>
+        <span class={['led-dot', ledClass]}></span>
         <span class="segment-text kernel-name">{kernelDisplayName}</span>
-        <span class="chevron-icon" class:open={isMenuOpen}>
+        <span class={['chevron-icon', isMenuOpen && 'open']}>
           <Icon name="chevron-down" size={12} />
         </span>
       </button>
@@ -282,7 +290,7 @@
       {#if $capsuleConfigStore.showResources}
         <button
           type="button"
-          class="capsule-segment resource-segment {resourceWarningClass}"
+          class={['capsule-segment resource-segment', resourceWarningClass]}
           onclick={() => onSwitchTab('dashboard')}
           title={cpuLoad && ramStats
             ? `${$t('capsule.load_avg', { l1: cpuLoad.l1, l2: cpuLoad.l2, l3: cpuLoad.l3 })}\n${$t('capsule.ram_details', { used: ramStats.usedMB + ' MB', total: ramStats.totalMB + ' MB', free: ramStats.freeMB + ' MB' })}`
@@ -360,7 +368,6 @@
     transition: background var(--transition-fast);
   }
 
-  .sidebar-kernel-row:hover,
   .sidebar-kernel-row[aria-expanded='true'] {
     background: color-mix(in srgb, var(--fg-primary) 6%, transparent);
   }
@@ -375,7 +382,7 @@
 
   .kernel-name {
     font-size: var(--font-size-sm);
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--fg-primary);
     overflow: hidden;
@@ -394,10 +401,6 @@
 
   .sidebar-kernel-row .chevron-icon {
     color: var(--fg-dim);
-  }
-
-  .sidebar-kernel-row:hover .chevron-icon {
-    color: var(--fg-primary);
   }
 
   .sidebar-metrics-block {
@@ -422,26 +425,37 @@
     font-size: var(--font-size-xs);
     text-align: left;
     cursor: pointer;
+    touch-action: manipulation;
     transition:
-      background var(--transition-fast),
+      background-color var(--transition-fast),
       color var(--transition-fast);
   }
 
-  .sidebar-metric-row:hover {
-    background: color-mix(in srgb, var(--fg-primary) 6%, transparent);
-    color: var(--fg-primary);
+  @media (hover: hover) {
+    .sidebar-kernel-row:hover {
+      background: color-mix(in srgb, var(--fg-primary) 6%, transparent);
+    }
+
+    .sidebar-kernel-row:hover .chevron-icon {
+      color: var(--fg-primary);
+    }
+
+    .sidebar-metric-row:hover {
+      background: color-mix(in srgb, var(--fg-primary) 6%, transparent);
+      color: var(--fg-primary);
+    }
   }
 
   .traffic-speed .arr {
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .traffic-speed.down .arr {
-    color: var(--accent);
+    color: var(--accent-text);
   }
 
   .traffic-speed.up .arr {
-    color: var(--purple);
+    color: var(--success);
   }
 
   .res-item {
@@ -468,7 +482,7 @@
   }
 
   .res-divider {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
   }
 
   /* ==================== Sidebar Rail Variant ==================== */
@@ -485,26 +499,29 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
+    gap: var(--spacing-0-5);
     background: var(--bg-elevated);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     cursor: pointer;
     padding: 0;
     color: var(--fg-primary);
+    touch-action: manipulation;
     transition:
-      background var(--transition-fast),
+      background-color var(--transition-fast),
       border-color var(--transition-fast);
   }
 
-  .rail-status-btn:hover {
-    background: color-mix(in srgb, var(--accent) 10%, transparent);
-    border-color: var(--accent);
+  @media (hover: hover) {
+    .rail-status-btn:hover {
+      background: color-mix(in srgb, var(--accent) 10%, transparent);
+      border-color: var(--accent);
+    }
   }
 
   .rail-code {
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: 0.05em;
     font-family: var(--font-family-mono);
     color: var(--fg-secondary);
@@ -529,7 +546,7 @@
   .led-amber-pulse {
     background-color: var(--warning);
     box-shadow: 0 0 8px color-mix(in srgb, var(--warning) 80%, transparent);
-    animation: pulse-amber 1.2s infinite ease-in-out;
+    animation: pulse-amber var(--duration-pulse) infinite ease-in-out;
   }
 
   .led-red {
@@ -569,18 +586,43 @@
   }
 
   .danger-pulse {
+    position: relative;
     color: var(--danger) !important;
     border-color: color-mix(in srgb, var(--danger) 40%, transparent) !important;
-    animation: resource-danger 1.5s infinite alternate;
+  }
+
+  .danger-pulse::after {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    border: 1px solid color-mix(in srgb, var(--danger) 60%, transparent);
+    box-shadow: inset 0 0 10px color-mix(in srgb, var(--danger) 55%, transparent);
+    pointer-events: none;
+    animation: resource-danger var(--duration-pulse) infinite alternate ease-in-out;
   }
 
   @keyframes resource-danger {
     0% {
-      box-shadow: inset 0 0 4px color-mix(in srgb, var(--danger) 30%, transparent);
+      opacity: 0.35;
+      transform: scale(0.99);
     }
     100% {
-      box-shadow: inset 0 0 10px color-mix(in srgb, var(--danger) 60%, transparent);
+      opacity: 1;
+      transform: scale(1);
     }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .led-amber-pulse,
+    .danger-pulse::after {
+      animation: none;
+    }
+  }
+
+  :global(:root[data-motion='reduced']) .led-amber-pulse,
+  :global(:root[data-motion='reduced']) .danger-pulse::after {
+    animation: none;
   }
 
   /* ==================== Mobile Header Pill ==================== */
@@ -591,23 +633,30 @@
   }
 
   .capsule-mobile {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-1-5);
-    padding: 3px var(--spacing-2-5);
-    background: rgba(18, 28, 40, 0.72);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    border: 1px solid var(--border);
+    padding: var(--spacing-1) var(--spacing-2-5);
+    background: var(--bg-deep);
+    border: 1px solid var(--on-deep-line);
     border-radius: var(--radius-full);
-    /* Pill background stays a fixed dark glass regardless of site theme
-       (matches the always-dark mobile header), so its text stays fixed
-       light too instead of flipping with theme tokens. */
-    color: var(--fg-terminal);
+    /* Пилюля всегда поверх тёмной мобильной шапки (--bg-deep),
+       поэтому текст и трафик используют чернила --on-deep / --on-deep-dim. */
+    color: var(--on-deep);
     font-size: var(--font-size-xs);
     font-weight: 600;
     cursor: pointer;
+    touch-action: manipulation;
     height: 28px;
+  }
+
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .capsule-mobile {
+      background: color-mix(in srgb, var(--bg-deep) 88%, transparent);
+      -webkit-backdrop-filter: blur(var(--blur-chrome));
+      backdrop-filter: blur(var(--blur-chrome));
+    }
   }
 
   .mobile-kernel {
@@ -625,7 +674,7 @@
   .mobile-traffic {
     font-family: var(--font-family-sans);
     font-variant-numeric: tabular-nums;
-    color: var(--fg-secondary);
+    color: var(--on-deep-dim);
     font-size: var(--font-size-xs);
   }
 
@@ -639,18 +688,33 @@
   .system-status-capsule {
     display: inline-flex;
     align-items: stretch;
-    background: rgba(18, 28, 40, 0.72);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid var(--border);
+    background: var(--bg-deep);
+    border: 1px solid var(--on-deep-line);
     border-radius: var(--radius-full);
     box-shadow:
-      0 2px 8px rgba(0, 0, 0, 0.25),
-      inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      var(--shadow-sm),
+      inset 0 1px 0 var(--card-highlight);
     height: 32px;
     padding: var(--spacing-0-5);
     gap: 1px;
     user-select: none;
+  }
+
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .system-status-capsule {
+      background: color-mix(in srgb, var(--bg-deep) 88%, transparent);
+      -webkit-backdrop-filter: blur(var(--blur-chrome));
+      backdrop-filter: blur(var(--blur-chrome));
+    }
+  }
+
+  @media (forced-colors: active) {
+    .capsule-mobile,
+    .system-status-capsule {
+      background: var(--bg-deep);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
   }
 
   .capsule-segment {
@@ -661,24 +725,31 @@
     background: transparent;
     border: none;
     border-radius: var(--radius-full);
-    color: var(--fg-primary);
+    color: var(--on-deep);
     font-size: var(--font-size-xs);
     font-weight: 500;
     cursor: pointer;
+    touch-action: manipulation;
     white-space: nowrap;
   }
 
-  .capsule-segment:hover {
-    background: var(--bg-hover);
-    color: var(--fg-primary);
+  .capsule-segment .kernel-name {
+    color: inherit;
+  }
+
+  @media (hover: hover) {
+    .capsule-segment:hover {
+      background: var(--hover);
+      color: var(--on-deep);
+    }
   }
 
   .resource-segment {
-    border-left: 1px solid var(--border-light);
+    border-left: 1px solid var(--on-deep-line);
   }
 
   .traffic-segment {
-    border-left: 1px solid var(--border-light);
+    border-left: 1px solid var(--on-deep-line);
     gap: var(--spacing-2);
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
@@ -687,19 +758,19 @@
   .traffic-item {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: var(--spacing-0-5);
   }
 
   .traffic-arrow {
-    font-weight: 700;
+    font-weight: 600;
     font-size: var(--font-size-xs);
   }
 
   .traffic-item.down .traffic-arrow {
-    color: var(--accent);
+    color: var(--accent-text);
   }
 
   .traffic-item.up .traffic-arrow {
-    color: var(--purple);
+    color: var(--success);
   }
 </style>
