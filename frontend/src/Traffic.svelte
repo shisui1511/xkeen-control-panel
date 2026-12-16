@@ -14,10 +14,12 @@
   import { apiFetch, apiFetchJSON } from './lib/api';
   import { notifyApplyOutcome, type ApplyResult } from './lib/serviceApply';
   import PageHeader from './PageHeader.svelte';
+  import Badge from './components/Badge.svelte';
   import SegmentedControl from './components/SegmentedControl.svelte';
   import Tabs, { type TabItem } from './components/Tabs.svelte';
   import Section from './components/Section.svelte';
   import EmptyState from './components/EmptyState.svelte';
+  import Icon from './lib/components/Icon.svelte';
   import TrafficLimitsTab from './components/traffic/TrafficLimitsTab.svelte';
 
   interface TrafficPoint {
@@ -762,13 +764,11 @@
 <div class="container">
   <PageHeader title={$t('traffic.title')} subtitle={$t('traffic.realtime')}>
     {#if activeTab === 'stats' && !$isXray}
-      <span
-        class="badge-live-indicator"
-        class:is-live={connected && !coreOffline && !isPaused}
-        class:is-paused={isPaused}
-        class:is-offline={!connected || coreOffline}
+      <Badge
+        variant="status"
+        tone={!connected || coreOffline ? 'neutral' : isPaused ? 'warning' : 'success'}
+        pulse={connected && !coreOffline && !isPaused}
       >
-        <span class="live-dot"></span>
         {#if !connected || coreOffline}
           {$t('traffic.offline_badge')}
         {:else if isPaused}
@@ -776,7 +776,7 @@
         {:else}
           {$t('traffic.live_badge')}
         {/if}
-      </span>
+      </Badge>
 
       <button
         type="button"
@@ -823,11 +823,12 @@
       {#if $isXray}
         <!-- Под Xray живого потока Mihomo нет: график, пики, топ клиентов и соединения скрыты -->
         <div class="alert alert-info" data-testid="traffic-xray-mihomo-only">
-          {$t('traffic.xray_mihomo_only')}
+          <Icon name="info" size={16} class="icon-first-line" />
+          <span>{$t('traffic.xray_mihomo_only')}</span>
         </div>
       {:else}
         <!-- Standard Order KPI Grid: 1. Download (Left), 2. Upload (Center), 3. Connections (Right) -->
-        <div class="card card-tight traffic-stats-grid">
+        <div class="card card-flush traffic-stats-grid">
           <!-- Download Card (TRAF-01: First from left) -->
           <div class="stat-cell stat-card-spark">
             <div class="stat-card-content">
@@ -855,7 +856,13 @@
                   </linearGradient>
                 </defs>
                 <path d={sparklines.dArea} fill="url(#sg-download)" />
-                <path d={sparklines.dLine} fill="none" stroke="var(--accent)" stroke-width="1.5" />
+                <path
+                  d={sparklines.dLine}
+                  fill="none"
+                  stroke="var(--accent)"
+                  stroke-width="1.5"
+                  vector-effect="non-scaling-stroke"
+                />
               </svg>
             {/if}
           </div>
@@ -887,7 +894,13 @@
                   </linearGradient>
                 </defs>
                 <path d={sparklines.uArea} fill="url(#sg-upload)" />
-                <path d={sparklines.uLine} fill="none" stroke="var(--success)" stroke-width="1.5" />
+                <path
+                  d={sparklines.uLine}
+                  fill="none"
+                  stroke="var(--success)"
+                  stroke-width="1.5"
+                  vector-effect="non-scaling-stroke"
+                />
               </svg>
             {/if}
           </div>
@@ -1005,6 +1018,7 @@
                     stroke="var(--border)"
                     opacity="0.4"
                     stroke-dasharray="4"
+                    vector-effect="non-scaling-stroke"
                   />
                   <line
                     x1="0"
@@ -1014,6 +1028,7 @@
                     stroke="var(--border)"
                     opacity="0.4"
                     stroke-dasharray="4"
+                    vector-effect="non-scaling-stroke"
                   />
                   <line
                     x1="0"
@@ -1023,12 +1038,19 @@
                     stroke="var(--border)"
                     opacity="0.4"
                     stroke-dasharray="4"
+                    vector-effect="non-scaling-stroke"
                   />
 
                   <!-- Download Path (TRAF-01 & TRAF-03) -->
                   {#if showDownload}
                     <path d={chartData.dArea} fill="url(#cg-download-main)" />
-                    <path d={chartData.dLine} fill="none" stroke="var(--accent)" stroke-width="2" />
+                    <path
+                      d={chartData.dLine}
+                      fill="none"
+                      stroke="var(--accent)"
+                      stroke-width="2"
+                      vector-effect="non-scaling-stroke"
+                    />
                   {/if}
 
                   <!-- Upload Path (TRAF-01 & TRAF-03) -->
@@ -1039,6 +1061,7 @@
                       fill="none"
                       stroke="var(--success)"
                       stroke-width="2"
+                      vector-effect="non-scaling-stroke"
                     />
                   {/if}
 
@@ -1053,6 +1076,7 @@
                       stroke-width="1.5"
                       stroke-dasharray="3 3"
                       opacity="0.75"
+                      vector-effect="non-scaling-stroke"
                     />
                     {#if showDownload}
                       <circle
@@ -1114,7 +1138,7 @@
         {#if !$isXray}
           <!-- Peak Load Cards (TRAF-05: timestamps & separated rows) -->
           <Section title={$t('traffic.peak_load')} description={$t('traffic.peak_load_desc')}>
-            <div class="card card-tight analytics-section-card">
+            <div class="card card-flush analytics-section-card">
               <div class="peak-cards-grid">
                 <!-- Hour Peak -->
                 <div class="peak-period-card">
@@ -1184,7 +1208,7 @@
 
           <!-- Top LAN Devices (TRAF-06) -->
           <Section title={$t('traffic.top_clients')} description={$t('traffic.top_clients_desc')}>
-            <div class="card card-tight analytics-section-card clients-card">
+            <div class="card card-flush analytics-section-card clients-card">
               {#if topClients.length === 0}
                 <EmptyState
                   title={$t('traffic.top_clients_empty_title')}
@@ -1276,26 +1300,10 @@
               >
                 {#if xrayStatsError && $capabilities?.xray?.grpc_ready}
                   <div
-                    class="alert alert-warning"
+                    class="alert alert-warning xray-stats-error-alert"
                     data-testid="xray-stats-error-alert"
-                    style="margin-bottom: 12px; display: flex; align-items: center; gap: 8px;"
                   >
-                    <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      style="flex-shrink: 0;"
-                      aria-hidden="true"
-                    >
-                      <path
-                        d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
-                      />
-                      <line x1="12" y1="9" x2="12" y2="13" />
-                      <line x1="12" y1="17" x2="12.01" y2="17" />
-                    </svg>
+                    <Icon name="warning" size={16} class="icon-first-line" />
                     <span>{$t('traffic.xray.connection_lost')} ({xrayStatsError})</span>
                   </div>
                 {/if}
@@ -1327,7 +1335,8 @@
 
                 {#if !$capabilities?.xray?.grpc_ready}
                   <div class="alert alert-info" data-testid="xray-stats-disabled-hint">
-                    {$t('traffic.xray.unavailable')}
+                    <Icon name="info" size={16} class="icon-first-line" />
+                    <span>{$t('traffic.xray.unavailable')}</span>
                   </div>
                 {:else if currentXrayList.length === 0}
                   <div class="text-muted xray-stats-empty" data-testid="xray-stats-empty">
@@ -1355,10 +1364,10 @@
                           <tr data-testid="xray-stats-row">
                             <td>
                               <span
-                                class="badge badge--tag badge-tag"
-                                class:badge-proxy={activeXrayTab === 'outbounds'}
-                                class:badge-direct={activeXrayTab === 'inbounds'}
-                                class:badge-secondary={activeXrayTab === 'users'}
+                                class="badge badge--tag"
+                                class:badge-info={activeXrayTab === 'outbounds'}
+                                class:badge-success={activeXrayTab === 'inbounds'}
+                                class:badge-neutral={activeXrayTab === 'users'}
                                 data-testid="xray-stats-tag"
                               >
                                 {item.tag}
@@ -1407,69 +1416,13 @@
     overflow-x: auto;
   }
 
+  .xray-stats-error-alert {
+    margin-bottom: var(--spacing-3);
+    align-items: center;
+  }
+
   .text-muted {
     color: var(--fg-secondary);
-  }
-
-  .badge-live-indicator {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-1-5);
-    padding: var(--spacing-1) var(--spacing-2-5);
-    border-radius: var(--radius-full);
-    font-size: var(--font-size-xs);
-    font-weight: 600;
-    border: 1px solid transparent;
-  }
-
-  .badge-live-indicator .live-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-  }
-
-  .badge-live-indicator.is-live {
-    background: color-mix(in srgb, var(--success) 12%, transparent);
-    color: var(--success);
-    border-color: color-mix(in srgb, var(--success) 25%, transparent);
-  }
-
-  .badge-live-indicator.is-live .live-dot {
-    background: var(--success);
-    box-shadow: 0 0 6px var(--success);
-    animation: livePulse 2s infinite ease-in-out;
-  }
-
-  .badge-live-indicator.is-paused {
-    background: color-mix(in srgb, var(--warning) 12%, transparent);
-    color: var(--warning);
-    border-color: color-mix(in srgb, var(--warning) 25%, transparent);
-  }
-
-  .badge-live-indicator.is-paused .live-dot {
-    background: var(--warning);
-  }
-
-  .badge-live-indicator.is-offline {
-    background: color-mix(in srgb, var(--fg-dim) 12%, transparent);
-    color: var(--fg-secondary);
-    border-color: color-mix(in srgb, var(--fg-dim) 20%, transparent);
-  }
-
-  .badge-live-indicator.is-offline .live-dot {
-    background: var(--fg-dim);
-  }
-
-  @keyframes livePulse {
-    0%,
-    100% {
-      opacity: 1;
-      transform: scale(1);
-    }
-    50% {
-      opacity: 0.4;
-      transform: scale(0.85);
-    }
   }
 
   .btn-reset {
@@ -1506,7 +1459,7 @@
 
   .stat-card-spark,
   .stat-card-normal {
-    padding: 18px var(--card-pad);
+    padding: var(--spacing-4) var(--card-pad);
     position: relative;
     min-height: 130px;
     display: flex;
@@ -1518,7 +1471,7 @@
 
   .stat-card-content {
     padding: 0;
-    z-index: 2;
+    z-index: var(--z-sticky);
   }
 
   .stat-label {
@@ -1627,7 +1580,7 @@
   }
 
   .key-btn:hover {
-    background: var(--bg-card-hover);
+    background: var(--bg-elevated);
   }
 
   .key-btn.key-inactive {
@@ -1639,7 +1592,7 @@
     display: inline-block;
     width: 10px;
     height: 10px;
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
   }
 
   .download-bg {
@@ -1652,7 +1605,7 @@
 
   .timeframe-picker {
     display: inline-flex;
-    background: var(--bg-card-hover);
+    background: var(--bg-elevated);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     padding: var(--spacing-0-5);
@@ -1719,7 +1672,7 @@
     border-radius: var(--radius-md);
     padding: var(--spacing-2) var(--spacing-3);
     box-shadow: var(--shadow-md);
-    z-index: 10;
+    z-index: var(--z-sticky);
     min-width: 150px;
   }
 
@@ -1730,7 +1683,7 @@
     margin-bottom: var(--spacing-1);
     font-family: var(--font-family-mono);
     border-bottom: 1px solid var(--border);
-    padding-bottom: 3px;
+    padding-bottom: var(--spacing-1);
   }
 
   .tt-row {
@@ -1739,7 +1692,7 @@
     align-items: center;
     font-size: var(--font-size-xs);
     gap: var(--spacing-2);
-    margin-top: 3px;
+    margin-top: var(--spacing-1);
   }
 
   .tt-down {
@@ -1758,7 +1711,7 @@
   .chart-x {
     display: flex;
     justify-content: space-between;
-    padding: var(--spacing-2) 0 0 77px;
+    padding: var(--spacing-2) 0 0 calc(var(--spacing-16) + var(--spacing-3));
     font-size: var(--font-size-xs);
     color: var(--fg-dim);
     font-family: var(--font-family-mono);
@@ -1959,14 +1912,14 @@
     width: 100%;
     height: 4px;
     background: var(--surface-tint);
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
     overflow: hidden;
   }
 
   .client-progress-bar {
     height: 100%;
     background: linear-gradient(90deg, var(--accent), var(--success));
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
     transition: width var(--duration-slow) var(--ease-out);
   }
 
@@ -1979,7 +1932,7 @@
   }
 
   .client-meta-sub .sep {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
   }
 
   .share-label {

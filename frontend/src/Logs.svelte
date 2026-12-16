@@ -4,6 +4,7 @@
   import { showToast, showConfirm, isXray } from './stores';
   import { apiFetch } from './lib/api';
   import { formatBytes } from './lib/format';
+  import { motion } from './lib/motion.svelte';
   import PageHeader from './PageHeader.svelte';
   import Button from './components/Button.svelte';
   import Select from './components/Select.svelte';
@@ -204,7 +205,12 @@
     autoScroll = true;
     toolbarHidden = false;
     jumping = true;
-    if (logContainer) logContainer.scrollTo({ top: logContainer.scrollHeight, behavior: 'smooth' });
+    if (logContainer) {
+      logContainer.scrollTo({
+        top: logContainer.scrollHeight,
+        behavior: motion.reduced ? 'auto' : 'smooth'
+      });
+    }
   }
 
   function updateSources() {
@@ -777,7 +783,8 @@
               <span>{$t('logs.export_filtered')}</span>
             </button>
             <button
-              class="btn btn-secondary btn-sm btn-icon"
+              type="button"
+              class="btn btn-secondary btn-sm btn-icon-only"
               onclick={exportFull}
               title={$t('logs.export_full')}
               aria-label={$t('logs.export_full')}
@@ -1079,8 +1086,10 @@
     display: flex;
     flex-direction: column;
     height: 100vh;
+    height: 100dvh;
     box-sizing: border-box;
-    padding: var(--spacing-6) var(--spacing-8) var(--spacing-4);
+    padding: var(--spacing-6) max(var(--spacing-8), var(--safe-right))
+      max(var(--spacing-4), var(--safe-bottom)) max(var(--spacing-8), var(--safe-left));
     gap: var(--spacing-3-5);
     background: var(--bg);
   }
@@ -1113,8 +1122,10 @@
     }
 
     .logs-page {
-      height: calc(100dvh - var(--mhdr-h) - env(safe-area-inset-top) - var(--dock-space));
-      padding: var(--spacing-3) var(--spacing-3) var(--spacing-2);
+      height: calc(100vh - var(--mhdr-total) - max(var(--dock-space), var(--safe-bottom)));
+      height: calc(100dvh - var(--mhdr-total) - max(var(--dock-space), var(--safe-bottom)));
+      padding: var(--spacing-3) max(var(--spacing-3), var(--safe-right)) var(--spacing-2)
+        max(var(--spacing-3), var(--safe-left));
       gap: var(--spacing-2);
     }
 
@@ -1142,8 +1153,7 @@
 
     .tb-stream > .btn,
     .tb-stream .export-split > .btn:first-child {
-      min-width: 40px;
-      min-height: 36px;
+      min-width: var(--btn-h);
       justify-content: center;
       flex-shrink: 0;
     }
@@ -1156,10 +1166,6 @@
       overflow: hidden;
       clip: rect(0 0 0 0);
       white-space: nowrap;
-    }
-
-    .tb-stream .export-split .btn-icon {
-      min-height: 36px;
     }
 
     .tb-stream .runtime-level-control {
@@ -1201,7 +1207,7 @@
     }
 
     .source-pills .source-pill {
-      padding: 7px var(--spacing-2-5);
+      padding: var(--spacing-2) var(--spacing-2-5);
     }
 
     .logs-console {
@@ -1286,7 +1292,7 @@
     color: var(--btn-primary-text);
     font-size: var(--font-size-xs);
     font-weight: 700;
-    padding: 1px 5px;
+    padding: 1px var(--spacing-1-5);
     border-radius: var(--radius-sm);
   }
 
@@ -1418,7 +1424,7 @@
 
   .search-input {
     height: 30px;
-    padding: 0 54px 0 28px;
+    padding: 0 var(--spacing-16) 0 var(--spacing-8);
     font-size: var(--font-size-xs);
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
@@ -1488,7 +1494,7 @@
   .source-pill {
     flex-shrink: 0;
     white-space: nowrap;
-    padding: 3px var(--spacing-2);
+    padding: var(--spacing-1) var(--spacing-2);
     font-size: var(--font-size-xs);
     font-weight: 600;
     color: var(--fg-secondary);
@@ -1503,7 +1509,7 @@
 
   .source-pill:hover {
     color: var(--fg-primary);
-    background: var(--bg-hover);
+    background: var(--hover);
   }
 
   .source-pill.active {
@@ -1517,11 +1523,14 @@
     color: var(--btn-primary-text);
   }
 
-  /* Log Console Pane */
+  /* Log Console Pane — always-dark invariant terminal palette */
   .logs-console {
     position: relative;
     flex: 1;
     min-height: 200px;
+    color-scheme: dark;
+    contain: content;
+    overscroll-behavior: contain;
     background: var(--bg-terminal);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
@@ -1529,10 +1538,29 @@
     overflow-x: hidden;
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
+    font-variant-ligatures: none;
+    hyphens: none;
     line-height: 28px;
     color: var(--fg-terminal);
     scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
+    scrollbar-color: var(--scrollbar-terminal-thumb) var(--scrollbar-terminal-track);
+  }
+
+  .logs-console ::selection {
+    background: var(--fg-terminal-selection);
+    color: var(--fg-terminal);
+  }
+
+  .logs-console::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-terminal-thumb);
+  }
+
+  .logs-console::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-terminal-thumb-hover);
+  }
+
+  .logs-console::-webkit-scrollbar-track {
+    background: var(--scrollbar-terminal-track);
   }
 
   .logs-console.wrap-mode {
@@ -1555,7 +1583,7 @@
     padding: 0 var(--spacing-3);
     box-sizing: border-box;
     white-space: nowrap;
-    border-bottom: 1px solid var(--border-light);
+    border-bottom: 1px solid color-mix(in srgb, var(--fg-terminal) 8%, transparent);
     transition: background var(--transition-fast);
   }
 
@@ -1566,7 +1594,7 @@
   }
 
   .log-row:hover {
-    background: var(--hover);
+    background: color-mix(in srgb, var(--fg-terminal-info) 10%, transparent);
   }
 
   .log-row:hover .copy-row-btn {
@@ -1575,33 +1603,33 @@
 
   /* Полоса слева — ошибку и предупреждение видно краем глаза при быстрой прокрутке */
   .row-error {
-    box-shadow: inset 3px 0 0 var(--danger);
-    background: color-mix(in srgb, var(--danger) 9%, transparent);
-    color: var(--danger);
+    box-shadow: inset 3px 0 0 var(--fg-terminal-danger);
+    background: color-mix(in srgb, var(--fg-terminal-danger) 10%, transparent);
+    color: var(--fg-terminal-danger);
   }
 
   .row-error:hover {
-    background: color-mix(in srgb, var(--danger) 15%, transparent);
+    background: color-mix(in srgb, var(--fg-terminal-danger) 16%, transparent);
   }
 
   .row-warning {
-    background: color-mix(in srgb, var(--warning) 8%, transparent);
-    color: var(--warning);
-    box-shadow: inset 3px 0 0 var(--warning);
+    background: color-mix(in srgb, var(--fg-terminal-warning) 9%, transparent);
+    color: var(--fg-terminal-warning);
+    box-shadow: inset 3px 0 0 var(--fg-terminal-warning);
   }
 
   .row-warning:hover {
-    background: color-mix(in srgb, var(--warning) 14%, transparent);
+    background: color-mix(in srgb, var(--fg-terminal-warning) 15%, transparent);
   }
 
   .row-debug {
-    color: var(--fg-dim);
+    color: var(--fg-terminal-dim);
   }
 
   .col-ts {
     flex-shrink: 0;
     width: 70px;
-    color: var(--fg-dim);
+    color: var(--fg-terminal-dim);
     font-size: var(--font-size-xs);
   }
 
@@ -1613,12 +1641,12 @@
 
   .src-tag {
     display: inline-block;
-    padding: 1px 5px;
+    padding: 1px var(--spacing-1-5);
     font-size: var(--font-size-xs);
     font-weight: 600;
     border-radius: var(--radius-xs);
-    background: var(--surface-tint);
-    color: var(--fg-dim);
+    background: color-mix(in srgb, var(--fg-terminal) 8%, transparent);
+    color: var(--fg-terminal-dim);
     line-height: 18px;
     vertical-align: middle;
     max-width: 70px;
@@ -1645,28 +1673,28 @@
   }
 
   .lvl-error {
-    background: var(--danger);
-    color: var(--btn-primary-text);
+    background: var(--fg-terminal-danger);
+    color: var(--bg-terminal);
   }
 
   .lvl-warn {
-    background: var(--warning);
-    color: var(--btn-primary-text);
+    background: var(--fg-terminal-warning);
+    color: var(--bg-terminal);
   }
 
   .lvl-info {
-    background: color-mix(in srgb, var(--accent) 20%, transparent);
-    color: var(--accent);
+    background: color-mix(in srgb, var(--fg-terminal-info) 20%, transparent);
+    color: var(--fg-terminal-info);
   }
 
   .lvl-debug {
-    background: color-mix(in srgb, var(--fg-dim) 20%, transparent);
-    color: var(--fg-dim);
+    background: color-mix(in srgb, var(--fg-terminal-dim) 20%, transparent);
+    color: var(--fg-terminal-dim);
   }
 
   .col-subsystem {
     flex-shrink: 0;
-    color: var(--accent);
+    color: var(--fg-terminal-info);
     font-size: var(--font-size-xs);
     font-weight: 700;
     margin-right: var(--spacing-2);
@@ -1682,14 +1710,14 @@
   .wrap-mode .col-msg {
     overflow: visible;
     text-overflow: clip;
-    word-break: break-word;
+    overflow-wrap: anywhere;
   }
 
   :global(.log-mark) {
-    background: var(--warning);
-    color: var(--btn-primary-text);
+    background: var(--fg-terminal-warning);
+    color: var(--bg-terminal);
     padding: 0 var(--spacing-0-5);
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
     font-weight: 700;
   }
 
@@ -1697,7 +1725,7 @@
     opacity: 0;
     background: transparent;
     border: none;
-    color: var(--fg-dim);
+    color: var(--fg-terminal-dim);
     cursor: pointer;
     padding: var(--spacing-0-5) var(--spacing-1);
     border-radius: var(--radius-xs);
@@ -1710,7 +1738,7 @@
 
   .copy-row-btn:hover {
     color: var(--fg-terminal);
-    background: var(--surface-tint);
+    background: color-mix(in srgb, var(--fg-terminal) 10%, transparent);
   }
 
   /* Empty State */
@@ -1721,7 +1749,7 @@
     justify-content: center;
     height: 100%;
     min-height: 180px;
-    color: var(--fg-dim);
+    color: var(--fg-terminal-dim);
     text-align: center;
     gap: var(--spacing-2);
   }
@@ -1734,8 +1762,7 @@
 
   .empty-desc {
     font-size: var(--font-size-xs);
-    color: var(--fg-terminal);
-    opacity: 0.75;
+    color: var(--fg-terminal-dim);
   }
 
   /* Floating Pause Banner */
@@ -1745,7 +1772,7 @@
     left: 50%;
     transform: translateX(-50%);
     background: var(--bg-terminal);
-    border: 1px solid var(--accent);
+    border: 1px solid var(--fg-terminal-info);
     box-shadow: var(--shadow-md);
     border-radius: var(--radius-full);
     padding: var(--spacing-1-5) var(--spacing-3-5);
@@ -1754,7 +1781,7 @@
     gap: var(--spacing-2-5);
     font-size: var(--font-size-xs);
     color: var(--fg-terminal);
-    z-index: 10;
+    z-index: var(--z-sticky);
     animation: fadeIn var(--duration-enter) var(--ease-out);
   }
 
