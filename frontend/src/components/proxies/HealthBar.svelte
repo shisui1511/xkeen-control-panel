@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onMount, onDestroy, tick } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
   import { t } from '../../i18n';
+  import { portalToBody, observeViewportReposition, clampToViewport } from '../../lib/portal';
   import type { GroupHealthStats } from '../../lib/proxyStats';
 
   interface Props {
@@ -11,7 +12,6 @@
   let { stats, compact = false }: Props = $props();
 
   let barEl: HTMLElement | null = $state(null);
-  let tooltipEl: HTMLElement | null = $state(null);
   let isHovered = $state(false);
   let tooltipTop = $state(0);
   let tooltipLeft = $state(0);
@@ -66,56 +66,51 @@
       $t('proxies.health_unchecked')
   );
 
-  async function updatePosition() {
-    if (!barEl) return;
-    await tick();
-    const barRect = barEl.getBoundingClientRect();
-    const tooltipRect = tooltipEl ? tooltipEl.getBoundingClientRect() : { width: 180, height: 60 };
-
-    let newTop = barRect.top - tooltipRect.height - 8;
-    let newLeft = barRect.left + barRect.width / 2 - tooltipRect.width / 2;
-
-    const padding = 10;
-    if (newLeft < padding) {
-      newLeft = padding;
-    } else if (newLeft + tooltipRect.width > window.innerWidth - padding) {
-      newLeft = window.innerWidth - tooltipRect.width - padding;
-    }
-
-    if (newTop < padding) {
-      newTop = barRect.bottom + 8;
-    }
-
-    tooltipTop = newTop;
-    tooltipLeft = newLeft;
-  }
-
   function showTooltip() {
     isHovered = true;
-    updatePosition();
   }
 
   function hideTooltip() {
     isHovered = false;
   }
 
-  function handleKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && isHovered) {
-      hideTooltip();
-    }
-  }
+  const tooltipPosition: Attachment<HTMLElement> = (node) => {
+    const place = () => {
+      if (!barEl) return;
+      const barRect = barEl.getBoundingClientRect();
+      const tooltipRect = node.getBoundingClientRect();
 
-  onMount(() => {
-    window.addEventListener('resize', updatePosition);
-    window.addEventListener('scroll', updatePosition, { capture: true, passive: true });
+      let desiredTop = barRect.top - tooltipRect.height - 8;
+      const desiredLeft = barRect.left + barRect.width / 2 - tooltipRect.width / 2;
+
+      if (desiredTop < 8) {
+        desiredTop = barRect.bottom + 8;
+      }
+
+      const clamped = clampToViewport(
+        desiredLeft,
+        desiredTop,
+        tooltipRect.width,
+        tooltipRect.height,
+        8
+      );
+      tooltipTop = clamped.top;
+      tooltipLeft = clamped.left;
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        hideTooltip();
+      }
+    };
+
+    const stopReposition = observeViewportReposition(place);
     window.addEventListener('keydown', handleKeyDown);
-  });
-
-  onDestroy(() => {
-    window.removeEventListener('resize', updatePosition);
-    window.removeEventListener('scroll', updatePosition, { capture: true });
-    window.removeEventListener('keydown', handleKeyDown);
-  });
+    return () => {
+      stopReposition();
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  };
 </script>
 
 <button
@@ -148,7 +143,8 @@
 
 {#if isHovered && rows.length > 0}
   <div
-    bind:this={tooltipEl}
+    {@attach portalToBody}
+    {@attach tooltipPosition}
     class="health-tooltip"
     style="top: {tooltipTop}px; left: {tooltipLeft}px;"
   >
@@ -166,8 +162,8 @@
 <style>
   .health-bar {
     display: flex;
-    width: calc(100% - 36px);
-    margin: var(--spacing-1-5) 18px var(--spacing-2-5);
+    width: calc(100% - var(--spacing-8));
+    margin: var(--spacing-1-5) var(--spacing-4) var(--spacing-2-5);
     border-radius: var(--radius-sm);
     height: 4px;
     overflow: hidden;
@@ -218,7 +214,7 @@
   }
 
   .health-segment.system {
-    background-color: var(--fg-faint);
+    background-color: var(--border-strong);
   }
 
   .health-tooltip {
@@ -269,7 +265,7 @@
   }
 
   .ht-dot.color-system {
-    background: var(--fg-faint);
+    background: var(--border-strong);
   }
 
   .ht-label {

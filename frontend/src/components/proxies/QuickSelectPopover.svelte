@@ -387,7 +387,7 @@
     z-index: var(--z-popover);
     width: 280px;
     max-height: 320px;
-    background: var(--bg-elevated);
+    background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-md);
@@ -405,6 +405,8 @@
     top: auto !important;
     width: 100% !important;
     max-height: 72dvh !important;
+    padding-left: var(--safe-left);
+    padding-right: var(--safe-right);
     border-radius: var(--radius-lg) var(--radius-lg) 0 0 !important;
     border-left: 0;
     border-right: 0;
@@ -415,14 +417,14 @@
   /* В листе список занимает всю высоту листа, низ — над полоской «домой» */
   .qs-bottom-sheet .qs-list {
     max-height: none;
-    padding-bottom: calc(var(--spacing-1) + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--spacing-1) + var(--safe-bottom));
   }
 
   .qs-scrim {
     position: fixed;
     inset: 0;
-    z-index: 999;
-    background: rgba(3, 16, 30, 0.45);
+    z-index: calc(var(--z-popover) - 1);
+    background: var(--scrim);
     animation: qsFade var(--duration-move) var(--ease-out);
   }
 
@@ -438,7 +440,7 @@
     justify-content: space-between;
     gap: var(--spacing-3);
     padding: var(--spacing-1) var(--spacing-3-5) var(--spacing-2);
-    background: var(--bg-elevated);
+    background: var(--bg-card);
   }
 
   .qs-sheet-title {
@@ -480,20 +482,20 @@
     align-items: center;
     cursor: grab;
     touch-action: none;
-    background: var(--bg-elevated);
+    background: var(--bg-card);
   }
 
   .qs-drag-bar {
     width: 36px;
     height: 4px;
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
     background: var(--border-strong);
   }
 
   .qs-header {
     padding: var(--spacing-2) var(--spacing-2-5);
     border-bottom: 1px solid var(--border);
-    background: var(--bg-elevated);
+    background: var(--bg-card);
   }
 
   .qs-search {
@@ -502,7 +504,7 @@
     font-size: var(--font-size-sm);
     border-radius: var(--radius-md);
     border: 1px solid var(--border);
-    background: var(--bg-input);
+    background: var(--bg-elevated);
     color: var(--fg-primary);
     box-sizing: border-box;
   }

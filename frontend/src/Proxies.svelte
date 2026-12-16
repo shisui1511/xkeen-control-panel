@@ -1,5 +1,6 @@
 <script lang="ts">
   import { pullToRefresh } from './lib/gestures';
+  import { motion } from './lib/motion.svelte';
   import { onMount, onDestroy, tick, type Snippet } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { t, tp, currentLang } from './i18n';
@@ -288,7 +289,7 @@
   function focusGroupCard(name: string) {
     const el = groupCardEls[name];
     if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.scrollIntoView({ behavior: motion.reduced ? 'auto' : 'smooth', block: 'center' });
     el.classList.add('flash-highlight');
     safeTimeout(() => {
       el.classList.remove('flash-highlight');
@@ -944,7 +945,7 @@
           <div class="group-card skeleton-card">
             <div class="gc-head">
               <Skeleton width="120px" height="18px" />
-              <Skeleton width="60px" height="14px" style="margin-left: auto;" />
+              <Skeleton width="60px" height="14px" />
             </div>
             <div class="proxy-grid">
               {#each Array(3) as _, j (j)}
@@ -1106,7 +1107,7 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
     gap: var(--grid-gap);
-    margin-bottom: 30px;
+    margin-bottom: var(--spacing-8);
     align-items: start;
   }
   .proxy-section {
@@ -1121,7 +1122,7 @@
   .proxy-section-count {
     margin-left: var(--spacing-2);
     font-weight: 500;
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     font-size: var(--font-size-xs);
   }
   .search-empty-state {
@@ -1153,9 +1154,10 @@
     overflow: hidden;
   }
   .skeleton-card .gc-head {
-    padding: var(--spacing-3-5) 18px;
+    padding: var(--spacing-3-5) var(--spacing-4);
     display: flex;
     align-items: center;
+    justify-content: space-between;
     border-bottom: 1px solid var(--border-strong);
   }
   .skeleton-card .proxy-grid {

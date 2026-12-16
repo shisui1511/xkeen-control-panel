@@ -57,13 +57,13 @@
     ariaLabel={$t('proxies.expand_all')}
   >
     <svg
+      class="fb-icon"
       width="14"
       height="14"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
       stroke-width="2"
-      style="margin-right: 6px;"
     >
       <polyline points="6 9 12 15 18 9" />
       <polyline points="6 4 12 10 18 4" />
@@ -77,13 +77,13 @@
     ariaLabel={$t('proxies.collapse_all')}
   >
     <svg
+      class="fb-icon"
       width="14"
       height="14"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
       stroke-width="2"
-      style="margin-right: 6px;"
     >
       <polyline points="18 15 12 9 6 15" />
       <polyline points="18 20 12 14 6 20" />
@@ -120,10 +120,14 @@
     flex-wrap: wrap;
   }
 
+  .fb-icon {
+    margin-right: var(--spacing-1-5);
+  }
+
   .group-search {
     padding: var(--spacing-1-5) var(--spacing-3);
     border: 1px solid var(--border);
-    background: var(--bg-input);
+    background: var(--bg-elevated);
     color: var(--fg-primary);
     border-radius: var(--radius-sm);
     font-size: var(--font-size-sm);
@@ -155,8 +159,9 @@
       white-space: nowrap;
     }
 
+    .fb-icon,
     .proxy-filter-bar :global(svg) {
-      margin-right: 0 !important;
+      margin-right: 0;
     }
   }
 </style>

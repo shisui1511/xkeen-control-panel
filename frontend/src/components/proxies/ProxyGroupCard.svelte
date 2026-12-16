@@ -929,10 +929,7 @@
               }}
             >
               {#if testingGroup}
-                <span
-                  class="spinner"
-                  style="--spinner-size: 12px; --spinner-track: currentColor; --spinner-color: transparent;"
-                ></span>
+                <span class="spinner gc-inline-spinner"></span>
               {:else}
                 <svg
                   width="12"
@@ -1066,7 +1063,7 @@
               {@render chainPill(item)}
             {/each}
           {:else}
-            <span style="color:var(--fg-dim)" aria-label={$t('proxies.not_tested')}>—</span>
+            <span class="gc-not-tested" aria-label={$t('proxies.not_tested')}>—</span>
           {/if}
         </div>
       {/if}
@@ -1123,11 +1120,11 @@
                 title={$t('proxies.test_group')}
               >
                 <svg
+                  class="group-test-icon"
                   width="11"
                   height="11"
                   viewBox="0 0 24 24"
                   fill="currentColor"
-                  style="margin-right: 4px;"
                 >
                   <polygon points="5 3 19 12 5 21 5 3"></polygon>
                 </svg>
@@ -1205,19 +1202,16 @@
                           title={$t('proxies.test_single')}
                         >
                           {#if testingProxy === proxyName}
-                            <span
-                              class="spinner"
-                              style="--spinner-size: 12px; --spinner-track: currentColor; --spinner-color: transparent;"
-                            ></span>
+                            <span class="spinner gc-inline-spinner"></span>
                           {:else}
                             <svg
+                              class="latency-test-icon"
                               width="12"
                               height="12"
                               viewBox="0 0 24 24"
                               fill="none"
                               stroke="currentColor"
                               stroke-width="2"
-                              style="opacity: 0.6;"
                             >
                               <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
                             </svg>
@@ -1276,13 +1270,11 @@
     grid-column: 1 / -1;
   }
   .group-card:hover {
-    box-shadow:
-      0 4px 20px rgba(0, 0, 0, 0.35),
-      0 0 0 1px color-mix(in srgb, var(--accent) 15%, transparent);
+    box-shadow: var(--shadow-md);
   }
   .group-card .gc-head {
     background: linear-gradient(135deg, var(--bg-group-head-from), var(--bg-group-head-to));
-    padding: var(--spacing-3-5) 18px;
+    padding: var(--spacing-3-5) var(--spacing-4);
     display: flex;
     flex-direction: column;
     gap: var(--spacing-2);
@@ -1379,9 +1371,9 @@
   .gc-pin-btn {
     background: none;
     border: none;
-    padding: 3px;
+    padding: var(--spacing-1);
     cursor: pointer;
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     border-radius: var(--radius-sm);
     display: inline-flex;
     align-items: center;
@@ -1415,8 +1407,8 @@
     color: var(--fg-secondary);
   }
   .gc-lat-box {
-    padding: 3px var(--spacing-2-5);
-    border-radius: 99px;
+    padding: var(--spacing-1) var(--spacing-2-5);
+    border-radius: var(--radius-full);
     font-family: var(--font-family-sans);
     font-variant-numeric: tabular-nums;
     font-size: var(--font-size-xs);
@@ -1456,7 +1448,7 @@
     border: none;
     padding: var(--spacing-0-5) var(--spacing-1);
     cursor: pointer;
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     border-radius: var(--radius-sm);
     display: inline-flex;
     align-items: center;
@@ -1502,31 +1494,43 @@
   .gc-provider-badge {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: var(--spacing-1);
     font-size: var(--font-size-2xs);
     color: var(--accent);
     background: color-mix(in srgb, var(--accent) 8%, transparent);
-    padding: 1px var(--spacing-1-5);
+    padding: var(--spacing-0-5) var(--spacing-1-5);
     border-radius: var(--radius-sm);
   }
   .gc-separator {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
   }
   .gc-active-label {
     color: var(--fg-secondary);
     font-size: var(--font-size-xs);
   }
   .gc-arrow {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     margin: 0 var(--spacing-0-5);
   }
-  .gc-chain-ellipsis {
+  .gc-chain-ellipsis,
+  .gc-not-tested {
     color: var(--fg-dim);
+  }
+  .gc-inline-spinner {
+    --spinner-size: 12px;
+    --spinner-track: currentColor;
+    --spinner-color: transparent;
+  }
+  .group-test-icon {
+    margin-right: var(--spacing-1);
+  }
+  .latency-test-icon {
+    opacity: 0.6;
   }
   .gc-now-pill {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: var(--spacing-1-5);
     padding: var(--spacing-0-5) var(--spacing-2-5);
     border-radius: var(--radius-lg);
     background: var(--surface-tint);
@@ -1687,7 +1691,7 @@
     font-weight: 600;
     color: var(--fg-primary);
     font-size: var(--font-size-sm);
-    word-break: break-all;
+    overflow-wrap: anywhere;
   }
   .flag-icon {
     display: inline-flex;
@@ -1756,7 +1760,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-1-5);
-    padding: 3px var(--spacing-2-5);
+    padding: var(--spacing-1) var(--spacing-2-5);
     border-radius: var(--radius-full);
     font-size: var(--font-size-xs);
     font-weight: 500;
@@ -1900,7 +1904,7 @@
       border-color var(--transition-fast);
   }
   .proxy-grid-more:hover {
-    background: var(--bg-card-hover);
+    background: var(--bg-elevated);
     border-color: var(--accent);
   }
   .rendered-nodes-hint {
