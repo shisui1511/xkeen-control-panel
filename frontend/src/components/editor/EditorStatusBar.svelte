@@ -53,6 +53,7 @@
       class:active={schemaEnabled}
       onclick={onToggleSchema}
       type="button"
+      aria-pressed={schemaEnabled}
       title={$t(schemaEnabled ? 'editor.schema_on' : 'editor.schema_off')}
       aria-label={$t(schemaEnabled ? 'editor.schema_on' : 'editor.schema_off')}
     >
@@ -64,6 +65,7 @@
       class:active={expertMode}
       onclick={onToggleExpertMode}
       type="button"
+      aria-pressed={expertMode}
       title={$t(expertMode ? 'editor.expert_on' : 'editor.expert_off')}
       aria-label={$t(expertMode ? 'editor.expert_on' : 'editor.expert_off')}
     >
@@ -92,7 +94,12 @@
         {$t('editor.backups_status_error')}
       </button>
     {:else if hasApplies || (backupsStatus === 'ready' && backupCount > 0)}
-      <button class="backups-toggle-btn tap-zone-44" onclick={() => onToggleDrawer?.()}>
+      <button
+        type="button"
+        class="backups-toggle-btn tap-zone-44"
+        aria-expanded={drawerOpen}
+        onclick={() => onToggleDrawer?.()}
+      >
         <svg
           width="10"
           height="10"

@@ -937,6 +937,7 @@
                 type="button"
                 class="key-btn"
                 class:key-inactive={!showDownload}
+                aria-pressed={showDownload}
                 onclick={() => (showDownload = !showDownload)}
                 title={$t('traffic.download')}
               >
@@ -947,6 +948,7 @@
                 type="button"
                 class="key-btn"
                 class:key-inactive={!showUpload}
+                aria-pressed={showUpload}
                 onclick={() => (showUpload = !showUpload)}
                 title={$t('traffic.upload')}
               >
