@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fade, DURATION } from '../../lib/motion.svelte';
+  import type { Attachment } from 'svelte/attachments';
   import { t } from '../../i18n';
   import Icon from '../../lib/components/Icon.svelte';
   import EditorTabs, { type EditorTab } from './EditorTabs.svelte';
@@ -58,14 +59,28 @@
   function toggleKebab(e: MouseEvent) {
     e.stopPropagation();
     showKebabMenu = !showKebabMenu;
-    if (showKebabMenu) {
-      const close = () => {
-        showKebabMenu = false;
-        window.removeEventListener('click', close);
-      };
-      setTimeout(() => window.addEventListener('click', close), 0);
-    }
   }
+
+  function runKebabAction(action?: () => void) {
+    showKebabMenu = false;
+    action?.();
+  }
+
+  const dismissKebab: Attachment<HTMLElement> = (menu) => {
+    const wrap = menu.parentElement;
+    const onKeydown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') showKebabMenu = false;
+    };
+    const onClickOutside = (e: MouseEvent) => {
+      if (wrap && !wrap.contains(e.target as Node)) showKebabMenu = false;
+    };
+    window.addEventListener('keydown', onKeydown);
+    window.addEventListener('click', onClickOutside);
+    return () => {
+      window.removeEventListener('keydown', onKeydown);
+      window.removeEventListener('click', onClickOutside);
+    };
+  };
 </script>
 
 <div class="editor-subhead-bar">
@@ -129,6 +144,8 @@
           class="btn-kebab tap-zone-44"
           onclick={toggleKebab}
           aria-label={$t('editor.file_actions')}
+          aria-haspopup="true"
+          aria-expanded={showKebabMenu}
           title={$t('editor.file_actions')}
         >
           <svg
@@ -147,15 +164,26 @@
           </svg>
         </button>
         {#if showKebabMenu}
-          <div class="kebab-dropdown" transition:fade={{ duration: DURATION.fast }}>
-            <button type="button" class="kebab-item" onclick={() => onDownloadFile?.()}>
+          <div
+            class="kebab-dropdown"
+            role="menu"
+            {@attach dismissKebab}
+            transition:fade={{ duration: DURATION.fast }}
+          >
+            <button
+              type="button"
+              class="kebab-item"
+              role="menuitem"
+              onclick={() => runKebabAction(onDownloadFile)}
+            >
               <Icon name="download" size={14} />
               {$t('editor.download_file')}
             </button>
             <button
               type="button"
               class="kebab-item"
-              onclick={() => onRenameFile?.()}
+              role="menuitem"
+              onclick={() => runKebabAction(onRenameFile)}
               disabled={managedReadOnly}
               title={readOnlyHint}
             >
@@ -166,7 +194,8 @@
               <button
                 type="button"
                 class="kebab-item"
-                onclick={() => onOpenGenerator?.()}
+                role="menuitem"
+                onclick={() => runKebabAction(onOpenGenerator)}
                 disabled={managedReadOnly}
                 title={readOnlyHint}
               >
@@ -177,7 +206,8 @@
             <button
               type="button"
               class="kebab-item"
-              onclick={() => onApplyQuickFixes?.()}
+              role="menuitem"
+              onclick={() => runKebabAction(onApplyQuickFixes)}
               disabled={managedReadOnly}
               title={readOnlyHint}
             >
@@ -188,7 +218,8 @@
             <button
               type="button"
               class="kebab-item danger"
-              onclick={() => onDeleteFile?.()}
+              role="menuitem"
+              onclick={() => runKebabAction(onDeleteFile)}
               disabled={managedReadOnly}
               title={readOnlyHint}
             >
