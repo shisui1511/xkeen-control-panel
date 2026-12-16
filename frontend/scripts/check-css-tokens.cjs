@@ -224,22 +224,150 @@ function checkGlobalImports(globalSrc, problems) {
   }
 }
 
+function splitTopLevel(input, delimiterRe) {
+  const out = [];
+  let paren = 0;
+  let bracket = 0;
+  let quote = '';
+  let start = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(') paren++;
+    else if (ch === ')' && paren > 0) paren--;
+    else if (ch === '[') bracket++;
+    else if (ch === ']' && bracket > 0) bracket--;
+    else if (paren === 0 && bracket === 0 && delimiterRe.test(ch)) {
+      const seg = input.slice(start, i).trim();
+      if (seg) out.push(seg);
+      start = i + 1;
+    }
+  }
+  const tail = input.slice(start).trim();
+  if (tail) out.push(tail);
+  return out;
+}
+
+function unwrapGlobalPseudo(sel) {
+  let out = '';
+  let i = 0;
+  while (i < sel.length) {
+    if (sel.startsWith(':global(', i)) {
+      i += ':global('.length;
+      let depth = 1;
+      let quote = '';
+      const start = i;
+      while (i < sel.length && depth > 0) {
+        const ch = sel[i];
+        if (quote) {
+          if (ch === '\\') i++;
+          else if (ch === quote) quote = '';
+        } else if (ch === '"' || ch === "'") {
+          quote = ch;
+        } else if (ch === '(') {
+          depth++;
+        } else if (ch === ')') {
+          depth--;
+        }
+        i++;
+      }
+      out += unwrapGlobalPseudo(sel.slice(start, depth === 0 ? i - 1 : i));
+    } else {
+      out += sel[i++];
+    }
+  }
+  return out;
+}
+
 // Проверяет, относится ли одиночный CSS-селектор напрямую к каркасной обёртке
-// (а не к вложенному потомку вида `.card .btn` или дочернему `.card-title`).
+// (а не к вложенному потомку вида `.card .btn`, отрицанию `:not(.card)` или дочернему `.card-title`).
 function selectorTargetsShellWrapper(singleSelector) {
-  const trimmed = singleSelector.trim();
-  if (!trimmed || trimmed.startsWith('@')) return null;
-  // Разбиваем по комбинаторам: проверяем только последний (субъектный) сегмент селектора.
-  const parts = trimmed.split(/[\s>+~]+/).filter(Boolean);
+  const unwrapped = unwrapGlobalPseudo(singleSelector).trim();
+  if (!unwrapped || unwrapped.startsWith('@')) return null;
+  // Разбиваем по комбинаторам только на верхнем уровне скобок: проверяем субъектный сегмент.
+  const parts = splitTopLevel(unwrapped, /[\s>+~]/);
   if (parts.length === 0) return null;
   const subject = parts[parts.length - 1];
-  // Не ловим псевдоэлементы (::before/::after)
-  if (subject.includes('::')) return null;
-  // Извлекаем все имена классов из субъекта: `.card.card-flush` -> ['.card', '.card-flush']
-  const classes = subject.match(/\.[a-zA-Z0-9_-]+/g) || [];
+
+  // Отделяем аргументы функциональных псевдоклассов и атрибутных селекторов субъекта:
+  // :is()/:where() проверяем рекурсивно по веткам, а :not()/:has()/[attr] исключаем.
+  const forgivingArgs = [];
+  let strippedSubject = '';
+  let i = 0;
+  while (i < subject.length) {
+    const forgivingMatch = /^:(?:is|where|matches|-webkit-any)\(/i.exec(subject.slice(i));
+    if (forgivingMatch) {
+      strippedSubject += forgivingMatch[0].slice(0, -1);
+      i += forgivingMatch[0].length;
+      const argStart = i;
+      let depth = 1;
+      let quote = '';
+      while (i < subject.length && depth > 0) {
+        const ch = subject[i];
+        if (quote) {
+          if (ch === '\\') i++;
+          else if (ch === quote) quote = '';
+        } else if (ch === '"' || ch === "'") {
+          quote = ch;
+        } else if (ch === '(') {
+          depth++;
+        } else if (ch === ')') {
+          depth--;
+        }
+        i++;
+      }
+      forgivingArgs.push(subject.slice(argStart, depth === 0 ? i - 1 : i));
+    } else if (subject[i] === '(' || subject[i] === '[') {
+      const open = subject[i];
+      const close = open === '(' ? ')' : ']';
+      let depth = 1;
+      let quote = '';
+      i++;
+      while (i < subject.length && depth > 0) {
+        const ch = subject[i];
+        if (quote) {
+          if (ch === '\\') i++;
+          else if (ch === quote) quote = '';
+        } else if (ch === '"' || ch === "'") {
+          quote = ch;
+        } else if (ch === open) {
+          depth++;
+        } else if (ch === close) {
+          depth--;
+        }
+        i++;
+      }
+    } else {
+      strippedSubject += subject[i++];
+    }
+  }
+
+  // Не ловим псевдоэлементы (::before/::after) на самом субъекте.
+  if (
+    strippedSubject.includes('::') ||
+    /:(?:before|after|first-line|first-letter)\b/i.test(strippedSubject)
+  ) {
+    return null;
+  }
+
+  // Извлекаем все имена классов из очищенного субъекта: `.card.card-flush` -> ['.card', '.card-flush']
+  const classes = strippedSubject.match(/\.[a-zA-Z0-9_-]+/g) || [];
   for (const cls of classes) {
     if (SHELL_CLASSES.has(cls)) return cls;
   }
+
+  for (const arg of forgivingArgs) {
+    for (const branch of splitTopLevel(arg, /,/)) {
+      const hit = selectorTargetsShellWrapper(branch);
+      if (hit) return hit;
+    }
+  }
+
   return null;
 }
 
@@ -263,8 +391,7 @@ function checkShellContainment(css, rel, baseOffset, fullText, problems) {
       if (rawSel.startsWith('@media') || rawSel.startsWith('@supports')) {
         checkShellContainment(body, rel, baseOffset + blockStart, fullText, problems);
       } else if (!rawSel.startsWith('@')) {
-        const matchedShell = rawSel
-          .split(',')
+        const matchedShell = splitTopLevel(rawSel, /,/)
           .map((s) => selectorTargetsShellWrapper(s))
           .find(Boolean);
         if (matchedShell) {
@@ -495,5 +622,7 @@ if (require.main === module) {
 module.exports = {
   DEPRECATED,
   SHELL_CLASSES,
-  EXPECTED_GLOBAL_IMPORTS
+  EXPECTED_GLOBAL_IMPORTS,
+  splitTopLevel,
+  selectorTargetsShellWrapper
 };
