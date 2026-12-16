@@ -3,9 +3,10 @@
 //     --duration-*/--transition-* (объявления токенов разрешены в src/styles/tokens.css);
 //  2) внутри всех @keyframes по всему frontend/src/ разрешены только GPU-композитные
 //     свойства opacity и transform (плюс зарегистрированные @property-переменные из tokens.css);
-//  3) запрещены transition: all, безымянный transition: var(--transition-*), will-change,
-//     translateZ(0)/translate3d(0,0,0)/backface-visibility: hidden, сырой cubic-bezier
-//     вне tokens.css;
+//  3) запрещены transition: all, transition-property: all, безымянный
+//     transition: var(--transition-*), will-change, translateZ(0)/translate3d(0,0,0)/
+//     backface-visibility: hidden, сырой cubic-bezier вне tokens.css (включая inline
+//     style="..." и Svelte-директивы style:<prop>);
 //  4) запрещены прямой matchMedia('(prefers-reduced-motion' и прямой импорт
 //     svelte/(transition|animate|motion) вне src/lib/motion.svelte.ts, а также незащищённый
 //     behavior: 'smooth' (без motion.reduced);
@@ -85,6 +86,161 @@ function extractInlineStyleAttrsWithOffsets(content) {
     re.lastIndex = end + 1;
   }
   return attrs;
+}
+
+function preserveNewlines(text, start, end) {
+  let out = '';
+  for (let i = start; i < end; i++) {
+    out += text[i] === '\n' ? '\n' : ' ';
+  }
+  return out;
+}
+
+function stripHtmlCommentsPreserveLines(text) {
+  let out = '';
+  let pos = 0;
+  while (pos < text.length) {
+    const start = text.indexOf('<!--', pos);
+    if (start === -1) {
+      out += text.slice(pos);
+      break;
+    }
+    const end = text.indexOf('-->', start + 4);
+    const stop = end === -1 ? text.length : end + 3;
+    out += text.slice(pos, start) + preserveNewlines(text, start, stop);
+    pos = stop;
+  }
+  return out;
+}
+
+function stripTagBlockPreserveLines(text, tagName) {
+  const lower = text.toLowerCase();
+  const openToken = '<' + tagName;
+  const closeToken = '</' + tagName;
+  let out = '';
+  let pos = 0;
+  while (pos < text.length) {
+    const open = lower.indexOf(openToken, pos);
+    if (open === -1) {
+      out += text.slice(pos);
+      break;
+    }
+    const after = lower[open + openToken.length];
+    if (after && !/>|\s|\//.test(after)) {
+      out += text.slice(pos, open + openToken.length);
+      pos = open + openToken.length;
+      continue;
+    }
+    const gt = text.indexOf('>', open + openToken.length);
+    if (gt === -1) {
+      out += text.slice(pos, open) + preserveNewlines(text, open, text.length);
+      break;
+    }
+    const close = lower.indexOf(closeToken, gt + 1);
+    if (close === -1) {
+      out += text.slice(pos, open) + preserveNewlines(text, open, text.length);
+      break;
+    }
+    const closeGt = text.indexOf('>', close + closeToken.length);
+    const stop = closeGt === -1 ? text.length : closeGt + 1;
+    out += text.slice(pos, open) + preserveNewlines(text, open, stop);
+    pos = stop;
+  }
+  return out;
+}
+
+function stripSvelteMarkupOnly(text) {
+  let res = stripHtmlCommentsPreserveLines(text);
+  res = stripTagBlockPreserveLines(res, 'script');
+  res = stripTagBlockPreserveLines(res, 'style');
+  return res;
+}
+
+function extractStringLiteralsFromExpr(expr) {
+  const literals = [];
+  let i = 0;
+  while (i < expr.length) {
+    const ch = expr[i];
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const quote = ch;
+      let j = i + 1;
+      let val = '';
+      while (j < expr.length) {
+        if (expr[j] === '\\') {
+          val += expr.slice(j, j + 2);
+          j += 2;
+          continue;
+        }
+        if (expr[j] === quote) break;
+        val += expr[j];
+        j++;
+      }
+      literals.push(val);
+      i = j + 1;
+    } else {
+      i++;
+    }
+  }
+  return literals;
+}
+
+// Извлекает Svelte-директивы style:prop="..." / '...' / {...} / shorthand (включая |important).
+function extractStyleDirectives(content) {
+  const markup = stripSvelteMarkupOnly(content);
+  const directives = [];
+  const re = /(?<![\w-])style:([a-zA-Z0-9_-]+)(?:\|[a-zA-Z]+)?(?:\s*=\s*(["'{]))?/g;
+  let m;
+  while ((m = re.exec(markup)) !== null) {
+    const prop = m[1].toLowerCase();
+    const open = m[2];
+    const line = lineAt(content, m.index);
+    if (!open) {
+      directives.push({ cssDecl: `${prop}: initial`, line });
+      continue;
+    }
+    const start = m.index + m[0].length;
+    let end = -1;
+    if (open === '{') {
+      let depth = 1;
+      let quote = '';
+      for (let i = start; i < markup.length; i++) {
+        const ch = markup[i];
+        if (quote) {
+          if (ch === '\\') i++;
+          else if (ch === quote) quote = '';
+        } else if (ch === '"' || ch === "'" || ch === '`') {
+          quote = ch;
+        } else if (ch === '{') {
+          depth++;
+        } else if (ch === '}') {
+          depth--;
+          if (depth === 0) {
+            end = i;
+            break;
+          }
+        }
+      }
+      if (end === -1) break;
+      const expr = markup.slice(start, end);
+      const literals = extractStringLiteralsFromExpr(expr);
+      if (literals.length === 0) {
+        directives.push({ cssDecl: `${prop}: initial`, line });
+      } else {
+        for (const lit of literals) {
+          const cleanVal = lit.replace(/[\r\n;{}]/g, ' ');
+          directives.push({ cssDecl: `${prop}: ${cleanVal}`, line });
+        }
+      }
+      re.lastIndex = end + 1;
+    } else {
+      end = markup.indexOf(open, start);
+      if (end === -1) break;
+      const cleanVal = markup.slice(start, end).replace(/[\r\n;{}]/g, ' ');
+      directives.push({ cssDecl: `${prop}: ${cleanVal}`, line });
+      re.lastIndex = end + 1;
+    }
+  }
+  return directives;
 }
 
 function lineAt(text, idx) {
@@ -169,7 +325,7 @@ function checkCssMotionRules(cssRaw, rel, file, baseOffset, fullText, allowedKfP
     const line = lineAt(fullText, baseOffset + m.index);
 
     if (prop === 'transition') {
-      if (/(^|,)\s*all\b/i.test(trimmedVal)) {
+      if (/(^|,)\s*all(?![\w-])/i.test(trimmedVal)) {
         problems.push(
           `${rel}:${line}: запрещено transition: all — перечислите конкретные свойства`
         );
@@ -194,6 +350,17 @@ function checkCssMotionRules(cssRaw, rel, file, baseOffset, fullText, allowedKfP
     problems.push(
       `${rel}:${line}: длительность числом вместо токена шкалы движения (${prop}: ${trimmedVal})`
     );
+  }
+
+  // 1b) Запрет transition-property: all
+  for (const hit of css.matchAll(/(?<![\w-])transition-property\s*:\s*([^;{}]+)(?=[;}]|$)/gi)) {
+    const propVal = hit[1].replace(/\s*!important\s*$/i, '').trim();
+    if (/(^|,)\s*all(?![\w-])/i.test(propVal)) {
+      const line = lineAt(fullText, baseOffset + hit.index);
+      problems.push(
+        `${rel}:${line}: запрещено transition-property: all — перечислите конкретные свойства`
+      );
+    }
   }
 
   // 2) GPU-композитные @keyframes
@@ -434,6 +601,10 @@ function main() {
       for (const attr of extractInlineStyleAttrsWithOffsets(text)) {
         checkCssMotionRules(attr.text, rel, file, attr.offset, text, allowedKfProps, problems);
       }
+      for (const dir of extractStyleDirectives(text)) {
+        const padded = '\n'.repeat(dir.line - 1) + dir.cssDecl;
+        checkCssMotionRules(dir.cssDecl, rel, file, 0, padded, allowedKfProps, problems);
+      }
       checkJsMotionRules(text, rel, file, problems);
     } else if (file.endsWith('.ts')) {
       checkJsMotionRules(text, rel, file, problems);
@@ -469,6 +640,7 @@ if (require.main === module) {
 
 module.exports = {
   extractKeyframes,
+  extractStyleDirectives,
   parseRegisteredProperties,
   checkCssMotionRules,
   checkJsMotionRules
