@@ -19,8 +19,8 @@ const HEX_VALUE_RE = /#[0-9a-fA-F]{8}\b|#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{4}\b|#[0-
 const RAW_RGB_RE = /\brgba?\(\s*\d{1,3}[\s,]+[^)]*\)/gi;
 const RAW_FUNC_COLOR_RE = /\b(?:hsla?|oklch)\(\s*(?!var\()[^)]+\)/gi;
 
-// Декларация CSS "property: value" до ';', '}' или конца строки.
-const DECLARATION_RE = /[a-zA-Z-]+\s*:\s*([^;{}]+)(?=[;}]|$)/g;
+// Декларация CSS "property: value" (включая --custom-prop_1) до ';', '}' или конца строки.
+const DECLARATION_RE = /(?:--[a-zA-Z0-9_-]+|[a-zA-Z-]+)\s*:\s*([^;{}]+)(?=[;}]|$)/g;
 
 // Нулевой белый список (D-14, D-22): любые цветовые литералы вне themes.css запрещены.
 const WHITELIST = [];
