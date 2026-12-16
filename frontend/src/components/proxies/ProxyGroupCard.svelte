@@ -2126,14 +2126,10 @@
     }
   }
   @media (pointer: coarse), (max-width: 768px) {
-    .pc-card .gc-chevron-btn,
     .pc-now-link,
     .pc-link {
       min-height: 44px;
       min-width: 44px;
-    }
-    .pc-now-link,
-    .pc-link {
       display: inline-flex;
       align-items: center;
     }
@@ -2281,23 +2277,22 @@
     }
   }
 
-  @media (max-width: 768px) {
-    :global(.group-list) .gc-head {
-      height: 44px;
-    }
-    :global(.group-list) .gc-chevron-btn,
-    :global(.group-list) .gc-ping-btn,
-    :global(.group-list) .gc-pin-btn {
-      min-width: 44px;
-      min-height: 44px;
-      justify-content: center;
-    }
-  }
-
   @media (max-width: 768px), (pointer: coarse) {
     .filter-chip,
     .proxy-grid-more {
       min-height: 44px;
+    }
+
+    :global(.group-list) .gc-head {
+      height: 44px;
+    }
+
+    .gc-chevron-btn,
+    .gc-ping-btn,
+    .gc-pin-btn {
+      min-width: 44px;
+      min-height: 44px;
+      justify-content: center;
     }
   }
 </style>

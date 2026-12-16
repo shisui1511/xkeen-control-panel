@@ -410,6 +410,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-1-5);
+    min-width: 44px;
     height: 100%;
     padding: 0 var(--spacing-1-5) 0 var(--spacing-2-5);
     background: transparent;
@@ -679,6 +680,16 @@
   }
 
   @media (max-width: 768px), (pointer: coarse) {
+    .client-ip-pill {
+      height: 44px;
+      padding-right: 0;
+    }
+
+    .refresh-icon-btn {
+      width: 44px;
+      height: 44px;
+    }
+
     .popover-refresh-btn {
       --btn-h: max(var(--btn-h-base), 44px);
     }

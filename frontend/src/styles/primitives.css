@@ -1740,15 +1740,10 @@ td.mono,
   .capsule-mobile,
   :is(
     .about-link,
-    .pill-main,
-    .refresh-icon-btn,
     .source-pill,
     .accent-swatch,
     .key-btn,
     .install-link,
-    .gc-pin-btn,
-    .gc-ping-btn,
-    .gc-chevron-btn,
     .gc-lat-box,
     .modal-close-btn
   ) {
@@ -1762,15 +1757,10 @@ td.mono,
   .capsule-mobile::after,
   :is(
     .about-link,
-    .pill-main,
-    .refresh-icon-btn,
     .source-pill,
     .accent-swatch,
     .key-btn,
     .install-link,
-    .gc-pin-btn,
-    .gc-ping-btn,
-    .gc-chevron-btn,
     .gc-lat-box,
     .modal-close-btn,
     .alert-close-btn
@@ -1782,10 +1772,6 @@ td.mono,
     width: max(100%, 44px);
     height: max(100%, 44px);
     transform: translate(-50%, -50%);
-  }
-
-  :is(.gc-pin-btn, .gc-ping-btn, .gc-chevron-btn, .gc-lat-box)::after {
-    width: max(calc(100% + var(--spacing-2)), 44px);
   }
 }
 
