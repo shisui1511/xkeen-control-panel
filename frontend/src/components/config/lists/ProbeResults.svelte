@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from '../../../i18n';
   import { formatBytes } from '../../../lib/format';
-  import Icon from '../../../lib/components/Icon.svelte';
+  import Icon, { type IconName } from '../../../lib/components/Icon.svelte';
   import type { ProbeCheck, ProbeResult } from '../../../lib/configGeodata';
 
   // Результат проверки источника: строки «иконка + текст» по кодам сервера. Цвет не единственный
@@ -39,7 +39,7 @@
     return s === key ? route : s;
   }
 
-  const ICONS: Record<string, string> = { ok: 'check', warn: 'warning', block: 'close' };
+  const ICONS: Record<string, IconName> = { ok: 'check', warn: 'warning', block: 'close' };
 
   const checks = $derived(result?.checks ?? []);
   // Подсказка про блок «Загрузка»: GitHub недоступен этим путём или адрес не ответил без прокси

@@ -325,7 +325,7 @@
   }
 
   .apply-row-btn:hover {
-    background: var(--bg-hover);
+    background: var(--hover);
   }
 
   /* Строка обрезает содержимое по скруглению (overflow: hidden), поэтому кольцо фокуса

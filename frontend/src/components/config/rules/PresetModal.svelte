@@ -686,7 +686,7 @@
   }
 
   .pm-card:hover:not(.pm-disabled) {
-    background: var(--bg-hover);
+    background: var(--hover);
   }
 
   .pm-card.pm-selected {
@@ -779,7 +779,7 @@
 
   .pm-check input {
     flex-shrink: 0;
-    margin-top: 3px;
+    margin-top: var(--spacing-0-5);
     accent-color: var(--accent);
   }
 
@@ -863,7 +863,7 @@
 
   .pm-alert :global(.pm-alert-icon) {
     flex-shrink: 0;
-    margin-top: 3px;
+    margin-top: var(--spacing-0-5);
   }
 
   .pm-footer {

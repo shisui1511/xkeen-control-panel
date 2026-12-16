@@ -400,7 +400,7 @@
           <Icon name="warning" size={16} class="ts-alert-icon" />
           <div class="ts-fail">
             <span>{takeFailure.before}</span>
-            <pre class="ts-pre font-mono" data-testid="xlog-take-output">{takeFailure.output}</pre>
+            <pre class="ts-pre mono" data-testid="xlog-take-output">{takeFailure.output}</pre>
             <span>{takeFailure.after}</span>
           </div>
         </div>

@@ -327,6 +327,10 @@
     }
   }
 
+  :global(:root[data-motion='reduced']) .setup-step-body {
+    animation: none;
+  }
+
   @keyframes setup-step-in {
     from {
       opacity: 0;
