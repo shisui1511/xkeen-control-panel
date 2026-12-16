@@ -1,7 +1,9 @@
 /* ============================================================
    XKeen Control Panel — self-hosted fonts
-   Manrope (400–800) + JetBrains Mono (400–600)
+   Manrope (400–800) + JetBrains Mono (400–600) + Twemoji Flags
    Self-hosted to work on routers without internet access.
+   Local metric-matched fallback @font-face rules minimize FOUT
+   layout shift before WOFF2 faces finish swapping.
    ============================================================ */
 
 /* --- Manrope --- */
@@ -41,6 +43,18 @@
   src: url('../assets/fonts/manrope-latin-800.woff2') format('woff2');
 }
 
+/* Metric-matched local fallback for Manrope */
+@font-face {
+  font-family: 'Manrope Fallback';
+  font-style: normal;
+  font-weight: 400 800;
+  src: local('Segoe UI'), local('Roboto'), local('Helvetica Neue'), local('Arial');
+  size-adjust: 105.5%;
+  ascent-override: 101%;
+  descent-override: 28.4%;
+  line-gap-override: 0%;
+}
+
 /* --- JetBrains Mono --- */
 @font-face {
   font-family: 'JetBrains Mono';
@@ -62,6 +76,18 @@
   font-weight: 600;
   font-display: swap;
   src: url('../assets/fonts/jetbrains-mono-600.woff2') format('woff2');
+}
+
+/* Metric-matched local fallback for JetBrains Mono */
+@font-face {
+  font-family: 'JetBrains Mono Fallback';
+  font-style: normal;
+  font-weight: 400 600;
+  src: local('Consolas'), local('Liberation Mono'), local('DejaVu Sans Mono');
+  size-adjust: 104%;
+  ascent-override: 98.1%;
+  descent-override: 28.8%;
+  line-gap-override: 0%;
 }
 
 /* --- Twemoji Flags (Regional Indicator Symbols) --- */
