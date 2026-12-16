@@ -9,7 +9,7 @@
     "check:contrast": "node scripts/check-contrast.cjs && node scripts/check-hardcoded-colors.cjs && node scripts/check-css-tokens.cjs && node scripts/check-font-sizes.cjs && node scripts/check-breakpoints.cjs && node scripts/check-motion.cjs && node scripts/check-inline-styles.cjs && node scripts/check-scales.cjs && node scripts/check-badges.cjs && node scripts/check-controls.cjs",
     "check:bundle-size": "node scripts/check-bundle-size.cjs",
     "check:i18n": "node scripts/check-i18n.cjs",
-    "lint": "svelte-check --tsconfig ./tsconfig.json && eslint .",
+    "lint": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && tsc --noEmit -p ./tsconfig.test.json && eslint . --max-warnings 0 && npm run check:contrast && npm run check:i18n",
     "format:check": "prettier --check ."
   },
   "devDependencies": {
