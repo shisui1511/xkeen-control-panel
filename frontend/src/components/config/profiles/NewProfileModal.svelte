@@ -217,6 +217,7 @@
   title={$t('cfg.prof.modal_title')}
   maxWidth="640px"
   testid="new-profile-modal"
+  closeDisabled={busy}
   onclose={close}
 >
   <div class="np-body">

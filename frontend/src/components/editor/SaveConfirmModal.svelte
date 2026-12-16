@@ -24,7 +24,13 @@
   let diffGroups = $derived(getDiffGroups(originalContent, currentContent));
 </script>
 
-<Modal open={isOpen} title={$t('editor.confirm_save_title')} maxWidth="700px" onclose={onClose}>
+<Modal
+  open={isOpen}
+  title={$t('editor.confirm_save_title')}
+  maxWidth="700px"
+  closeDisabled={saving}
+  onclose={onClose}
+>
   <!-- Diff Preview -->
   <div class="diff-preview">
     <div class="diff-preview-title">
@@ -52,7 +58,7 @@
   </div>
 
   <div class="confirm-modal-actions save-confirm-actions">
-    <button type="button" onclick={onClose} class="btn btn-secondary">
+    <button type="button" onclick={onClose} class="btn btn-secondary" disabled={saving}>
       {$t('app.cancel')}
     </button>
     <button type="button" onclick={onConfirm} class="btn btn-primary" disabled={saving}>

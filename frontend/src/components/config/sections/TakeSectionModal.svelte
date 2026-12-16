@@ -257,6 +257,7 @@
   {title}
   maxWidth="640px"
   testid={then === undefined ? 'take-section-modal' : 'xlog-take-modal'}
+  closeDisabled={busy}
   onclose={close}
 >
   <div class="ts-body" data-mode={mode}>

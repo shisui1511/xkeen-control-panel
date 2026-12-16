@@ -24,6 +24,7 @@
   open={isOpen}
   title={$t('nav.unsaved_title')}
   maxWidth="500px"
+  closeDisabled={isSaving}
   onclose={onStay}
   testid="unsaved-changes-modal"
 >

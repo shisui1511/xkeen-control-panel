@@ -409,6 +409,7 @@
   title={$t('cfg.preset.title')}
   maxWidth="720px"
   testid="preset-modal"
+  closeDisabled={busy}
   onclose={() => void close()}
 >
   <div class="pm-body" data-mode={mode}>
