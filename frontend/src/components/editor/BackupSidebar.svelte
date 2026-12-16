@@ -326,8 +326,23 @@
   }
 
   .backup-item:hover .restore-inline-btn,
+  .backup-item:focus-within .restore-inline-btn,
+  .restore-inline-btn:focus-visible,
   .backup-item.active .restore-inline-btn {
     opacity: 1;
+  }
+
+  @media (pointer: coarse) {
+    .restore-inline-btn {
+      opacity: 1;
+      min-height: 44px;
+    }
+
+    .backup-select-btn {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+    }
   }
 
   .drawer-main {
