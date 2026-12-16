@@ -10,6 +10,8 @@ const baseTranslations: Record<Lang, Record<string, string>> = {
     'app.loading': 'Загрузка...',
     'app.conn_error': 'Ошибка подключения',
     'app.conn_error_desc': 'Проверьте подключение к сети или обновите страницу.',
+    'app.request_timeout': 'Превышено время ожидания запроса',
+    'app.network_error': 'Ошибка сети',
     'app.reload': 'Обновить',
     'auth.login': 'Вход в панель управления',
     'auth.password': 'Пароль',
@@ -37,6 +39,8 @@ const baseTranslations: Record<Lang, Record<string, string>> = {
     'app.loading': 'Loading...',
     'app.conn_error': 'Connection error',
     'app.conn_error_desc': 'Check your network connection or refresh the page.',
+    'app.request_timeout': 'Request timeout',
+    'app.network_error': 'Network error',
     'app.reload': 'Reload',
     'auth.login': 'Control Panel Login',
     'auth.password': 'Password',
@@ -188,6 +192,16 @@ export async function setLang(lang: Lang) {
   } catch (e) {
     // localStorage may be unavailable
   }
+}
+
+// Sync language after cross-tab storage event without writing back to localStorage
+export async function syncLangFromStorage(): Promise<void> {
+  const next = detectLanguage();
+  if (typeof document !== 'undefined' && document.documentElement.lang !== next) {
+    document.documentElement.lang = next;
+  }
+  await loadLanguage(next);
+  currentLang.set(next);
 }
 
 // Get available languages

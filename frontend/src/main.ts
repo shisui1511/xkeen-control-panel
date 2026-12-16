@@ -3,22 +3,8 @@ import './styles/fonts.css';
 import './styles/global.css';
 import App from './App.svelte';
 import { initDensity } from './stores';
-import { initTheme } from './lib/theme';
+import { initTheme, initAccent } from './lib/theme';
 import { initMotion } from './lib/motion.svelte';
-
-function initAccent() {
-  let saved = '';
-  try {
-    saved = localStorage.getItem('accent') || '';
-  } catch (e) {
-    // localStorage may be unavailable in private mode or with blocked cookies
-  }
-  if (saved === 'indigo' || saved === 'steel' || saved === 'graphite') {
-    document.documentElement.setAttribute('data-accent', saved);
-  } else {
-    document.documentElement.removeAttribute('data-accent');
-  }
-}
 
 // Service worker больше не регистрируется: на самоподписанном сертификате браузер
 // отклоняет его скрипт и пишет SSL-ошибку в консоль, а выигрыша от него нет.

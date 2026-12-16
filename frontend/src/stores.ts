@@ -9,6 +9,7 @@ import {
 import { NAV_CAPS_KEY, parseNavCaps, toNavCaps, mergeNavCaps, type NavCaps } from './lib/navCaps';
 import { kernelStateOf, kernelNameOf, runningKernelsOf } from './lib/kernelState';
 import { humanizeError } from './lib/errorText';
+import { suppressTransitions } from './lib/theme';
 
 // --- Capabilities store ---
 
@@ -421,6 +422,14 @@ function readInitialDensity(): ThemeDensity {
 
 export const themeDensity = writable<ThemeDensity>(readInitialDensity());
 
+function setDensityAttr(next: 'comfortable' | 'compact', suppress: boolean): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  if (root.getAttribute('data-density') === next) return;
+  if (suppress) suppressTransitions(root);
+  root.setAttribute('data-density', next);
+}
+
 export function applyDensity(mode: ThemeDensity): void {
   try {
     if (mode === 'auto') {
@@ -428,30 +437,29 @@ export function applyDensity(mode: ThemeDensity): void {
     } else {
       localStorage.setItem('theme_density', mode);
     }
-    if (typeof document !== 'undefined') {
-      document.documentElement.setAttribute('data-density', resolveDensityAttr(mode));
-    }
+    setDensityAttr(resolveDensityAttr(mode), true);
   } catch (e) {
     // localStorage or DOM unavailable
   }
   themeDensity.set(mode);
 }
 
+export function syncDensityFromStorage(): void {
+  const nextMode = readInitialDensity();
+  themeDensity.set(nextMode);
+  setDensityAttr(resolveDensityAttr(nextMode), true);
+}
+
 let densityMql: MediaQueryList | null = null;
 let handleDensityMediaChange: ((e: MediaQueryListEvent) => void) | null = null;
 
 export function initDensity(): () => void {
-  if (typeof document !== 'undefined') {
-    document.documentElement.setAttribute('data-density', resolveDensityAttr());
-  }
+  setDensityAttr(resolveDensityAttr(), false);
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && !densityMql) {
     densityMql = window.matchMedia('(max-width: 1024px)');
     handleDensityMediaChange = (e: MediaQueryListEvent) => {
-      if (get(themeDensity) === 'auto' && typeof document !== 'undefined') {
-        document.documentElement.setAttribute(
-          'data-density',
-          e.matches ? 'compact' : 'comfortable'
-        );
+      if (get(themeDensity) === 'auto') {
+        setDensityAttr(e.matches ? 'compact' : 'comfortable', true);
       }
     };
     densityMql.addEventListener('change', handleDensityMediaChange);

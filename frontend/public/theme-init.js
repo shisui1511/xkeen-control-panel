@@ -1,9 +1,7 @@
-// Блокирующий скрипт первого кадра: ставит data-theme, data-scheme и data-accent до отрисовки.
+// Блокирующий скрипт первого кадра: ставит data-theme, data-scheme, data-accent,
+// data-density, data-motion и lang до отрисовки (без CLS).
 // Внешний файл, потому что CSP запрещает inline-скрипты (script-src 'self').
-// Список тем совпадает с THEMES в src/lib/theme.ts; источник правды
-// при монтировании приложения — initTheme()/initAccent() в src/main.ts.
-// Плотность (theme_density) не трогается. data-motion="reduced" — выключенные в настройках
-// анимации (src/lib/motion.svelte.ts), чтобы первый кадр не успел ничего проиграть.
+// Списки тем и акцентов совпадают с THEMES/ACCENTS в src/lib/theme.ts и styles/themes.css.
 (function () {
   // id -> [схема, цвет строки браузера]
   var THEMES = {
@@ -13,30 +11,75 @@
     amber: ['dark', '#0a0704'],
     light: ['light', '#22303d'] // «Туман»
   };
-  var theme = '';
-  var accent = '';
-  var animations = '';
+  var ACCENTS = ['blue', 'indigo', 'steel', 'graphite'];
+
+  function readLS(key) {
+    try {
+      return localStorage.getItem(key) || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function matchesMedia(query) {
+    try {
+      return typeof window.matchMedia === 'function' && window.matchMedia(query).matches;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function resolveTheme(raw) {
+    var id = raw === 'fog' ? 'light' : raw;
+    if (Object.prototype.hasOwnProperty.call(THEMES, id)) return id;
+    return matchesMedia('(prefers-color-scheme: dark)') ? 'charcoal' : 'light';
+  }
+
+  function resolveAccent(raw) {
+    if (raw && raw !== 'blue' && ACCENTS.indexOf(raw) !== -1) return raw;
+    return '';
+  }
+
+  function resolveDensity(raw) {
+    if (raw === 'comfortable' || raw === 'compact') return raw;
+    return matchesMedia('(max-width: 1024px)') ? 'compact' : 'comfortable';
+  }
+
+  function readBrowserLang() {
+    try {
+      var lang = navigator.language;
+      return lang ? lang.split('-')[0] : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function resolveLang(raw) {
+    if (raw === 'ru' || raw === 'en') return raw;
+    return readBrowserLang() === 'ru' ? 'ru' : 'en';
+  }
+
+  function applyRootAttrs(root, cfg) {
+    var info = THEMES[cfg.theme];
+    root.setAttribute('data-theme', cfg.theme);
+    root.setAttribute('data-scheme', info[0]);
+    root.setAttribute('data-density', cfg.density);
+    root.lang = cfg.lang;
+    if (cfg.accent) root.setAttribute('data-accent', cfg.accent);
+    if (cfg.reducedMotion) root.setAttribute('data-motion', 'reduced');
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', info[1]);
+  }
+
   try {
-    theme = localStorage.getItem('theme') || '';
-    accent = localStorage.getItem('accent') || '';
-    animations = localStorage.getItem('animations') || '';
+    applyRootAttrs(document.documentElement, {
+      theme: resolveTheme(readLS('theme')),
+      accent: resolveAccent(readLS('accent')),
+      density: resolveDensity(readLS('theme_density')),
+      lang: resolveLang(readLS('lang')),
+      reducedMotion: readLS('animations') === 'false'
+    });
   } catch (e) {
-    // localStorage недоступен (приватный режим, заблокированные cookies) — системная тема
+    // тихий фолбэк при недоступном DOM или хранилище
   }
-  if (theme === 'fog') theme = 'light'; // устаревший id «Тумана»
-  var root = document.documentElement;
-  if (!Object.prototype.hasOwnProperty.call(THEMES, theme)) {
-    var prefersDark =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-color-scheme: dark)').matches;
-    theme = prefersDark ? 'charcoal' : 'light'; // AUTO_THEMES
-  }
-  root.setAttribute('data-theme', theme);
-  root.setAttribute('data-scheme', THEMES[theme][0]);
-  var meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', THEMES[theme][1]);
-  if (accent === 'indigo' || accent === 'steel' || accent === 'graphite') {
-    root.setAttribute('data-accent', accent);
-  }
-  if (animations === 'false') root.setAttribute('data-motion', 'reduced');
 })();

@@ -1,13 +1,19 @@
 import { writable } from 'svelte/store';
+import { syncDensityFromStorage } from '../stores';
+import { initMotion } from './motion.svelte';
+import { syncLangFromStorage } from '../i18n';
 
 // Темы оформления. `id` пишется в localStorage('theme') и в data-theme на <html>;
 // `scheme` — в data-scheme: по нему CSS выбирает светлые/тёмные варианты акцентов
 // и прочие правила «для светлой темы», не перечисляя каждую палитру.
 // Список дублируется в public/theme-init.js (CSP запрещает inline-скрипты) —
-// при добавлении темы правьте оба места и блок токенов в styles/global.css.
+// при добавлении темы правьте оба места и блок токенов в styles/themes.css.
 export type ThemeScheme = 'light' | 'dark';
 export type ThemeId = 'dark' | 'charcoal' | 'dusk' | 'amber' | 'light';
 export type ThemeChoice = ThemeId | 'auto';
+
+export const ACCENTS = ['blue', 'indigo', 'steel', 'graphite'] as const;
+export type AccentId = (typeof ACCENTS)[number];
 
 export interface ThemeInfo {
   id: ThemeId;
@@ -145,12 +151,57 @@ export function suppressTransitions(root: HTMLElement = document.documentElement
 
 export function applyTheme(id: ThemeId) {
   const info = themeInfo(id);
-  const root = document.documentElement;
-  if (root.getAttribute('data-theme') !== info.id) suppressTransitions(root);
-  root.setAttribute('data-theme', info.id);
-  root.setAttribute('data-scheme', info.scheme);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', info.themeColor);
+  if (typeof document !== 'undefined') {
+    const root = document.documentElement;
+    const themeChanged = root.getAttribute('data-theme') !== info.id;
+    const schemeChanged = root.getAttribute('data-scheme') !== info.scheme;
+    if (themeChanged || schemeChanged) {
+      suppressTransitions(root);
+      if (themeChanged) root.setAttribute('data-theme', info.id);
+      if (schemeChanged) root.setAttribute('data-scheme', info.scheme);
+    }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta && meta.getAttribute('content') !== info.themeColor) {
+      meta.setAttribute('content', info.themeColor);
+    }
+  }
   currentTheme.set(info.id);
+}
+
+export function isAccentId(v: unknown): v is AccentId {
+  return typeof v === 'string' && (ACCENTS as readonly string[]).includes(v);
+}
+
+export function readAccent(): AccentId {
+  const saved = storageGet('accent');
+  return isAccentId(saved) ? saved : 'blue';
+}
+
+function applyAccentAttr(accent: AccentId, suppress: boolean) {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  const nextAttr = accent === 'blue' ? null : accent;
+  if (root.getAttribute('data-accent') === nextAttr) return;
+  if (suppress) suppressTransitions(root);
+  if (nextAttr === null) root.removeAttribute('data-accent');
+  else root.setAttribute('data-accent', nextAttr);
+}
+
+/** Текущий акцент оформления. */
+export const currentAccent = writable<AccentId>(readAccent());
+
+export function initAccent() {
+  const accent = readAccent();
+  applyAccentAttr(accent, false);
+  currentAccent.set(accent);
+}
+
+/** Сохраняет акцент и применяет его к документу. */
+export function setAccent(accent: AccentId) {
+  const valid: AccentId = isAccentId(accent) ? accent : 'blue';
+  storageSet('accent', valid === 'blue' ? null : valid);
+  applyAccentAttr(valid, true);
+  currentAccent.set(valid);
 }
 
 /** Сохраняет выбор и применяет его. */
@@ -176,6 +227,67 @@ export function toggleThemeScheme() {
   setThemeChoice(target);
 }
 
-export function initTheme() {
+let schemeMql: MediaQueryList | null = null;
+let handleSchemeChange: (() => void) | null = null;
+let handleStorageSync: ((e: StorageEvent) => void) | null = null;
+
+function isLocalStorageEvent(e: StorageEvent): boolean {
+  try {
+    return !e.storageArea || e.storageArea === window.localStorage;
+  } catch {
+    return false;
+  }
+}
+
+export function initTheme(): () => void {
   applyTheme(resolveTheme(readThemeChoice()));
+
+  if (typeof window !== 'undefined') {
+    if (typeof window.matchMedia === 'function' && !schemeMql) {
+      schemeMql = window.matchMedia('(prefers-color-scheme: dark)');
+      handleSchemeChange = () => {
+        if (readThemeChoice() === 'auto') {
+          applyTheme(resolveTheme('auto'));
+        }
+      };
+      schemeMql.addEventListener('change', handleSchemeChange);
+    }
+
+    if (!handleStorageSync) {
+      handleStorageSync = (e: StorageEvent) => {
+        if (!isLocalStorageEvent(e)) return;
+        const key = e.key;
+        if (key === null || key === 'theme') {
+          applyTheme(resolveTheme(readThemeChoice()));
+        }
+        if (key === null || key === 'accent') {
+          const next = readAccent();
+          applyAccentAttr(next, true);
+          currentAccent.set(next);
+        }
+        if (key === null || key === 'theme_density') {
+          syncDensityFromStorage();
+        }
+        if (key === null || key === 'animations') {
+          initMotion();
+        }
+        if (key === null || key === 'lang') {
+          void syncLangFromStorage();
+        }
+      };
+      window.addEventListener('storage', handleStorageSync);
+    }
+  }
+
+  return () => {
+    if (schemeMql && handleSchemeChange) {
+      schemeMql.removeEventListener('change', handleSchemeChange);
+      schemeMql = null;
+      handleSchemeChange = null;
+    }
+    if (typeof window !== 'undefined' && handleStorageSync) {
+      window.removeEventListener('storage', handleStorageSync);
+      handleStorageSync = null;
+    }
+  };
 }
