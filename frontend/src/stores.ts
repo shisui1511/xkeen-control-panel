@@ -437,10 +437,10 @@ export function applyDensity(mode: ThemeDensity): void {
     } else {
       localStorage.setItem('theme_density', mode);
     }
-    setDensityAttr(resolveDensityAttr(mode), true);
   } catch {
-    // localStorage or DOM unavailable
+    // localStorage unavailable
   }
+  setDensityAttr(resolveDensityAttr(mode), true);
   themeDensity.set(mode);
 }
 
