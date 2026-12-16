@@ -163,5 +163,10 @@
     .proxy-filter-bar :global(svg) {
       margin-right: 0;
     }
+
+    .proxy-filter-bar > :global(button) {
+      min-width: var(--btn-h);
+      justify-content: center;
+    }
   }
 </style>

@@ -1201,6 +1201,7 @@
                           onclick={() => onTestProxyLatency?.(proxyName)}
                           disabled={testingProxy === proxyName}
                           title={$t('proxies.test_single')}
+                          aria-label={$t('proxies.test_single')}
                         >
                           {#if testingProxy === proxyName}
                             <span class="spinner gc-inline-spinner"></span>

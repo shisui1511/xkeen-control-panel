@@ -381,6 +381,7 @@
           class="btn btn-sm btn-primary"
           onclick={runXKeen}
           title={$t('console.terminal_run_xkeen')}
+          aria-label={$t('console.terminal_run_xkeen')}
           disabled={status !== 'connected'}
         >
           <Icon name="play" size={12} />
@@ -393,6 +394,7 @@
         class="btn btn-sm btn-secondary"
         onclick={clearTerminal}
         title={$t('console.terminal_clear')}
+        aria-label={$t('console.terminal_clear')}
       >
         <Icon name="trash" size={12} />
         <span>{$t('console.terminal_clear')}</span>
@@ -405,6 +407,7 @@
           class="btn btn-sm btn-secondary"
           onclick={connect}
           title={$t('console.terminal_reconnect')}
+          aria-label={$t('console.terminal_reconnect')}
         >
           <Icon name="refresh" size={12} />
           <span>{$t('console.terminal_reconnect')}</span>
@@ -416,6 +419,9 @@
         class="btn btn-sm btn-secondary"
         onclick={toggleFullscreen}
         title={isFullscreen
+          ? $t('console.terminal_exit_fullscreen')
+          : $t('console.terminal_fullscreen')}
+        aria-label={isFullscreen
           ? $t('console.terminal_exit_fullscreen')
           : $t('console.terminal_fullscreen')}
       >
@@ -752,8 +758,17 @@
       height: calc(100dvh - var(--mhdr-total) - var(--dock-space) - 150px);
       min-height: 260px;
     }
+    .header-right > button {
+      min-width: var(--btn-h);
+      justify-content: center;
+    }
     .header-right :global(.btn span) {
-      display: none;
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
     }
     .footer-hints {
       gap: var(--spacing-2);

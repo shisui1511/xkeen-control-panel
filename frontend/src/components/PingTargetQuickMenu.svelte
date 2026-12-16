@@ -2,6 +2,7 @@
   import type { Attachment } from 'svelte/attachments';
   import { t } from '../i18n';
   import { pingTargetStore, setPingTargetConfig, type PingPreset } from '../lib/pingTargetStore';
+  import { clampToViewport, observeViewportReposition, portalToBody } from '../lib/portal';
 
   let isOpen = $state(false);
 
@@ -19,31 +20,56 @@
     setPingTargetConfig({ timeoutMs });
   }
 
-  // Контейнер держит и кнопку, и выпадающее меню: клик вне него закрывает меню.
-  const dismissOnOutside: Attachment<HTMLElement> = (container) => {
+  let containerEl: HTMLDivElement | null = null;
+  const trackContainer: Attachment<HTMLDivElement> = (el) => {
+    containerEl = el;
+    return () => {
+      containerEl = null;
+    };
+  };
+
+  // Выпадающее меню порталируется в body и зажимается в границах вьюпорта.
+  const positionDropdown: Attachment<HTMLElement> = (dropdown) => {
+    const place = () => {
+      if (!containerEl) return;
+      const anchor = containerEl.getBoundingClientRect();
+      const rect = dropdown.getBoundingClientRect();
+      const width = rect.width || 220;
+      const height = rect.height || 260;
+      let desiredTop = anchor.bottom + 6;
+      if (desiredTop + height > window.innerHeight - 8 && anchor.top - height - 6 >= 8) {
+        desiredTop = anchor.top - height - 6;
+      }
+      const pos = clampToViewport(anchor.right - width, desiredTop, width, height, 8);
+      dropdown.style.left = `${pos.left}px`;
+      dropdown.style.top = `${pos.top}px`;
+    };
+
     function handlePointerDown(e: PointerEvent) {
       const target = e.target as Node | null;
-      if (isOpen && !container.contains(target)) {
+      if (!dropdown.contains(target) && !containerEl?.contains(target)) {
         isOpen = false;
       }
     }
 
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape' && isOpen) {
+      if (e.key === 'Escape') {
         isOpen = false;
       }
     }
 
+    const stopReposition = observeViewportReposition(place);
     window.addEventListener('pointerdown', handlePointerDown, true);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
+      stopReposition();
       window.removeEventListener('pointerdown', handlePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown);
     };
   };
 </script>
 
-<div class="quick-ping-menu-container" {@attach dismissOnOutside}>
+<div class="quick-ping-menu-container" {@attach trackContainer}>
   <button
     type="button"
     class="btn btn-ghost btn-icon-only ping-menu-btn {isOpen ? 'active' : ''}"
@@ -71,7 +97,13 @@
   </button>
 
   {#if isOpen}
-    <div class="quick-ping-dropdown" role="menu" aria-label={$t('settings.ping_target_title')}>
+    <div
+      {@attach portalToBody}
+      {@attach positionDropdown}
+      class="quick-ping-dropdown"
+      role="menu"
+      aria-label={$t('settings.ping_target_title')}
+    >
       <div class="dropdown-header">
         {$t('settings.ping_target_title')}
       </div>
@@ -169,10 +201,8 @@
   }
 
   .quick-ping-dropdown {
-    position: absolute;
-    top: calc(100% + 6px);
-    right: 0;
-    z-index: var(--z-dropdown);
+    position: fixed;
+    z-index: var(--z-popover);
     width: 220px;
     background: var(--bg-elevated);
     border: 1px solid var(--border-strong);
