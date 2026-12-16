@@ -64,9 +64,7 @@
   const applyHint = $derived(applyGateHint($applyGate, $t));
   const checkHint = $derived(applyCheckHint($applyGate, $t));
   const showReasons = $derived(
-    shown &&
-      dirty &&
-      ($applyGate.blockedByConflict || blockedByDrift || checkCount > 0 || holderHint !== '')
+    shown && dirty && ($applyGate.blockedByConflict || blockedByDrift || checkCount > 0)
   );
 
   // «Применить» при группах или правилах в черновике, пока маршрутизацией управляет XKeen:
