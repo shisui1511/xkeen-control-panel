@@ -645,6 +645,12 @@
     text-align: left;
   }
 
+  @media (max-width: 768px), (pointer: coarse) {
+    .ap-file-btn {
+      min-height: 44px;
+    }
+  }
+
   .ap-path {
     min-width: 0;
     font-family: var(--font-family-mono);

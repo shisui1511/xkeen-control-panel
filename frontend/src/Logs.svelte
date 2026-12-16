@@ -1784,7 +1784,8 @@
     .tb-filters .search-input,
     .tb-filters .search-input:focus {
       width: 100%;
-      height: 36px;
+      min-height: var(--input-h);
+      height: auto;
       font-size: var(--font-size-lg);
     }
 
@@ -1853,6 +1854,10 @@
       min-height: 44px;
       display: inline-flex;
       align-items: center;
+    }
+
+    .jump-latest {
+      min-height: 44px;
     }
   }
 </style>

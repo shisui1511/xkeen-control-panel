@@ -334,7 +334,7 @@
     outline-offset: -2px;
   }
 
-  @media (max-width: 768px) {
+  @media (max-width: 768px), (pointer: coarse) {
     .apply-row-btn {
       min-height: 44px;
     }
