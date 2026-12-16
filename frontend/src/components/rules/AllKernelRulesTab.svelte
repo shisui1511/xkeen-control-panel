@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from '../../i18n';
   import Select from '../Select.svelte';
+  import Spinner from '../Spinner.svelte';
   import EmptyState from '../EmptyState.svelte';
   import RulesIcon from '../../lib/components/icons/Rules.svelte';
   import { showToast } from '../../stores';
@@ -60,18 +61,17 @@
 
   function getRuleBadgeClass(type: string): string {
     const tLower = (type || '').toLowerCase();
-    if (tLower.includes('domain')) return 'rule-badge-accent';
-    if (tLower.includes('geo')) return 'rule-badge-success';
-    if (tLower.includes('ip') || tLower.includes('cidr')) return 'rule-badge-warning';
-    if (tLower === 'match') return 'rule-badge-dim';
-    return 'rule-badge-neutral';
+    if (tLower.includes('domain')) return 'badge-info';
+    if (tLower.includes('geo')) return 'badge-success';
+    if (tLower.includes('ip') || tLower.includes('cidr')) return 'badge-warning';
+    return 'badge-neutral';
   }
 
   function getTargetBadgeClass(target: string): string {
     const tUpper = (target || '').toUpperCase();
-    if (tUpper === 'DIRECT') return 'target-badge-direct';
-    if (tUpper === 'REJECT') return 'target-badge-reject';
-    return 'target-badge-proxy';
+    if (tUpper === 'DIRECT') return 'badge-success';
+    if (tUpper === 'REJECT') return 'badge-danger';
+    return 'badge-info';
   }
 
   async function copyPayload(payload: string) {
@@ -120,13 +120,14 @@
       <div class="search-field">
         <input
           type="text"
-          class="input search-input filter-input font-mono"
+          class="input search-input filter-input input-mono"
           placeholder={$t('rules.all_rules_search_placeholder')}
           bind:value={searchQuery}
         />
         {#if searchQuery}
           <button
-            class="clear-search-btn"
+            type="button"
+            class="clear-search-btn tap-zone-44"
             onclick={() => (searchQuery = '')}
             aria-label={$t('app.clear')}
             title={$t('app.clear')}
@@ -170,7 +171,7 @@
   <!-- Loading State -->
   {#if loading}
     <div class="card loading-card">
-      <div class="spinner"></div>
+      <Spinner size={28} />
       <span>{$t('app.loading')}</span>
     </div>
   {:else if rules.length === 0}
@@ -317,7 +318,7 @@
 
   .search-input {
     width: 100%;
-    padding: var(--spacing-2) 28px var(--spacing-2) var(--spacing-3);
+    padding: var(--spacing-2) var(--spacing-8) var(--spacing-2) var(--spacing-3);
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
@@ -380,21 +381,12 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 48px;
+    padding: var(--spacing-12);
     gap: var(--spacing-3);
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     color: var(--fg-secondary);
-  }
-
-  .spinner {
-    width: 28px;
-    height: 28px;
-    border: 2px solid var(--border);
-    border-top-color: var(--accent);
-    border-radius: 50%;
-    animation: spin var(--duration-spin) linear infinite;
   }
 
   .table-card {
@@ -427,7 +419,7 @@
   }
 
   td {
-    padding: 9px var(--spacing-3-5);
+    padding: var(--spacing-2-5) var(--spacing-3-5);
     border-bottom: 1px solid var(--border-light);
     color: var(--fg-primary);
     vertical-align: middle;
@@ -472,70 +464,12 @@
   }
 
   .text-break {
-    word-break: break-all;
+    overflow-wrap: anywhere;
   }
 
   .match-payload {
     color: var(--fg-dim);
     font-style: italic;
-  }
-
-  .badge {
-    display: inline-block;
-    font-size: var(--font-size-xs);
-    font-weight: 600;
-    padding: var(--spacing-0-5) 7px;
-    border-radius: var(--radius-sm);
-    letter-spacing: 0.02em;
-    white-space: nowrap;
-  }
-
-  .rule-badge-accent {
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
-    color: var(--accent);
-    border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
-  }
-
-  .rule-badge-success {
-    background: color-mix(in srgb, var(--success) 12%, transparent);
-    color: var(--success);
-    border: 1px solid color-mix(in srgb, var(--success) 25%, transparent);
-  }
-
-  .rule-badge-warning {
-    background: color-mix(in srgb, var(--warning) 12%, transparent);
-    color: var(--warning);
-    border: 1px solid color-mix(in srgb, var(--warning) 25%, transparent);
-  }
-
-  .rule-badge-dim {
-    background: color-mix(in srgb, var(--fg-dim) 12%, transparent);
-    color: var(--fg-secondary);
-    border: 1px solid color-mix(in srgb, var(--fg-dim) 22%, transparent);
-  }
-
-  .rule-badge-neutral {
-    background: var(--bg-elevated);
-    color: var(--fg-secondary);
-    border: 1px solid var(--border);
-  }
-
-  .target-badge-direct {
-    background: color-mix(in srgb, var(--success) 14%, transparent);
-    color: var(--success);
-    border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
-  }
-
-  .target-badge-reject {
-    background: color-mix(in srgb, var(--danger) 14%, transparent);
-    color: var(--danger);
-    border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
-  }
-
-  .target-badge-proxy {
-    background: color-mix(in srgb, var(--accent) 14%, transparent);
-    color: var(--accent);
-    border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
   }
 
   .btn-more {
@@ -634,6 +568,17 @@
     .dropdown-menu {
       right: 0;
       min-width: 140px;
+    }
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .btn-more {
+      min-width: 44px;
+      min-height: 44px;
+    }
+
+    .dropdown-menu button {
+      min-height: 44px;
     }
   }
 </style>

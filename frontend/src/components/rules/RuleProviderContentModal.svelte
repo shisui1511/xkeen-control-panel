@@ -78,7 +78,7 @@
     </label>
     <input
       id="provider-content-search"
-      class="input font-mono"
+      class="input input-mono"
       type="search"
       placeholder={$t('rules.provider_content_search')}
       value={query}
@@ -111,7 +111,7 @@
     {:else}
       <ol class="content-list" start={1}>
         {#each entries as entry, i (i)}
-          <li class="font-mono">{entry}</li>
+          <li class="mono">{entry}</li>
         {/each}
       </ol>
     {/if}
@@ -155,10 +155,12 @@
     margin: 0;
     padding: var(--spacing-2) var(--spacing-3) var(--spacing-2) 3.5em;
     max-height: 55vh;
+    max-height: 55dvh;
     overflow-y: auto;
+    overscroll-behavior: contain;
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
-    background: var(--bg-input);
+    background: var(--bg-elevated);
     font-size: var(--font-size-sm);
     color: var(--fg-primary);
     scrollbar-width: thin;
@@ -166,12 +168,12 @@
   }
 
   .content-list li {
-    padding: 1px 0;
-    word-break: break-all;
+    padding: var(--spacing-0-5) 0;
+    overflow-wrap: anywhere;
   }
 
   .content-list li::marker {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
   }
 
   .content-footer {

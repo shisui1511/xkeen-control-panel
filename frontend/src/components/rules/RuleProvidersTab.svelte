@@ -11,6 +11,7 @@
   import RuleProviderContentModal from './RuleProviderContentModal.svelte';
   import ProviderUrlResult from './ProviderUrlResult.svelte';
   import Icon from '../../lib/components/Icon.svelte';
+  import Spinner from '../Spinner.svelte';
   import EmptyState from '../EmptyState.svelte';
   import StatusBadge from '../StatusBadge.svelte';
   import Button from '../Button.svelte';
@@ -188,7 +189,7 @@
           stroke-width="2"
           stroke-linecap="round"
           stroke-linejoin="round"
-          class="btn-icon"
+          class="provider-btn-icon"
           class:spinning={updatingAll}
         >
           <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
@@ -207,7 +208,7 @@
 
   {#if loading}
     <div class="loading-state">
-      <span class="spinner"></span>
+      <Spinner size={28} />
     </div>
   {:else if providers.length === 0}
     <EmptyState
@@ -257,12 +258,12 @@
             </div>
 
             {#if d?.url}
-              <span class="provider-url font-mono" class:url-full={!!offline} title={d.url}>
+              <span class="provider-url mono" class:url-full={!!offline} title={d.url}>
                 {d.url}
               </span>
             {/if}
             {#if offline && d?.proxy}
-              <span class="provider-via font-mono">
+              <span class="provider-via mono">
                 {$t('rules.provider_via_proxy', { proxy: d.proxy })}
               </span>
             {/if}
@@ -373,7 +374,7 @@
                 stroke-width="2"
                 stroke-linecap="round"
                 stroke-linejoin="round"
-                class="btn-icon"
+                class="provider-btn-icon"
                 class:spinning={updatingProvider === provider.name}
               >
                 <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
@@ -501,16 +502,7 @@
     display: flex;
     justify-content: center;
     align-items: center;
-    padding: 48px;
-  }
-
-  .spinner {
-    width: 28px;
-    height: 28px;
-    border: 2px solid var(--border);
-    border-top-color: var(--accent);
-    border-radius: 50%;
-    animation: spin var(--duration-spin) linear infinite;
+    padding: var(--spacing-12);
   }
 
   .providers-grid {
@@ -532,7 +524,7 @@
   }
 
   .provider-card:hover {
-    border-color: var(--border-hover);
+    border-color: var(--border-strong);
   }
 
   .provider-body {
@@ -622,7 +614,7 @@
     flex: 1 1 auto;
   }
 
-  .btn-icon {
+  .provider-btn-icon {
     margin-right: var(--spacing-1);
     flex-shrink: 0;
   }
