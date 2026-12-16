@@ -390,7 +390,10 @@
     role="menu"
     tabindex="-1"
     onclick={(e) => e.stopPropagation()}
-    onkeydown={(e) => e.stopPropagation()}
+    onkeydown={(e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') closeContextMenu();
+    }}
   >
     <div class="ctx-header monospace">{f.name}</div>
     <button
