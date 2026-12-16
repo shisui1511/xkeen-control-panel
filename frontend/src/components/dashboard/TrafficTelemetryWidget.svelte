@@ -165,18 +165,6 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  /* Телефон: три колонки остаются, ячейки плотнее */
-  @container telemetry (max-width: 480px) {
-    .telemetry-box {
-      min-height: 0;
-      padding: var(--spacing-3);
-    }
-
-    .box-value {
-      font-size: var(--font-size-xl);
-    }
-  }
-
   .telemetry-box {
     display: flex;
     flex-direction: column;
@@ -239,5 +227,17 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  /* Телефон: три колонки остаются, ячейки плотнее */
+  @container telemetry (max-width: 480px) {
+    .telemetry-box {
+      min-height: 0;
+      padding: var(--spacing-3);
+    }
+
+    .box-value {
+      font-size: var(--font-size-xl);
+    }
   }
 </style>
