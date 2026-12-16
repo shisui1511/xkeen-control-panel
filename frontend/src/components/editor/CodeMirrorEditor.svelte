@@ -171,9 +171,10 @@
 
     const isYaml = filePath.endsWith('.yaml') || filePath.endsWith('.yml');
     const isJson = filePath.endsWith('.json');
+    const isXray = filePath.includes('xray');
 
     let schema: any = null;
-    if (filePath.includes('xray') || filePath.includes('/opt/etc/xray')) {
+    if (isXray) {
       schema = xraySchema;
     } else if (filePath.includes('mihomo') || filePath.includes('config.yaml')) {
       schema = mihomoSchema;
@@ -182,7 +183,6 @@
     if (!schema) return [];
     schema = localizeSchema(schema, lang);
 
-    const isXray = filePath.includes('xray') || filePath.includes('/opt/etc/xray');
     const snippetSource = isXray ? xraySnippetSource : mihomoSnippetSource;
 
     const hoverOpts = createSchemaHoverOptions(lang);

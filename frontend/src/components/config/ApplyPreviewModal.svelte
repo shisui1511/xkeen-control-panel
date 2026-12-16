@@ -189,13 +189,7 @@
 
   // Ошибка обновления: прежний список мог устареть, подтверждать его нельзя (D-08)
   const canConfirm = $derived(
-    preview !== null &&
-      !loading &&
-      !failed &&
-      !confirming &&
-      rows.length > 0 &&
-      blockedText === '' &&
-      !$conflictVisible
+    preview !== null && !loading && !failed && !confirming && rows.length > 0 && blockedText === ''
   );
 
   function close() {
@@ -204,11 +198,12 @@
   }
 
   async function confirm() {
-    if (!canConfirm || preview === null || $conflictVisible) return;
+    if (!canConfirm) return;
+    const draftRevision = preview!.draft_revision;
     confirming = true;
     applyFailed = false;
     try {
-      await onconfirm(preview.draft_revision);
+      await onconfirm(draftRevision);
     } catch (err) {
       confirming = false;
       if ((err as { code?: string } | null)?.code === 'draft_conflict') {
