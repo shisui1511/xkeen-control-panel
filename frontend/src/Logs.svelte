@@ -530,12 +530,42 @@
     }
   }
 
-  async function copyRow(entry: LogEntry) {
+  function fallbackCopyText(text: string): boolean {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.pointerEvents = 'none';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
     try {
-      const line = `[${entry.timestamp}] [${entry.source}] [${entry.level.toUpperCase()}] ${entry.subsystem ? `[${entry.subsystem}] ` : ''}${entry.message}`;
-      await navigator.clipboard.writeText(line);
-      showToast('success', $t('logs.copied'));
+      ok = document.execCommand('copy');
     } catch {
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  async function writeClipboard(text: string): Promise<boolean> {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Резервный путь для LAN HTTP / отказа доступа
+    }
+    return fallbackCopyText(text);
+  }
+
+  async function copyRow(entry: LogEntry) {
+    const line = `[${entry.timestamp}] [${entry.source}] [${entry.level.toUpperCase()}] ${entry.subsystem ? `[${entry.subsystem}] ` : ''}${entry.message}`;
+    if (await writeClipboard(line)) {
+      showToast('success', $t('logs.copied'));
+    } else {
       showToast('error', $t('rules.clipboard_error'));
     }
   }

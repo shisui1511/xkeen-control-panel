@@ -79,12 +79,42 @@
     return 'badge-info';
   }
 
+  function fallbackCopyText(text: string): boolean {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.pointerEvents = 'none';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  async function writeClipboard(text: string): Promise<boolean> {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Резервный путь для LAN HTTP / отказа доступа
+    }
+    return fallbackCopyText(text);
+  }
+
   async function copyPayload(payload: string) {
     closeDropdown();
-    try {
-      await navigator.clipboard.writeText(payload);
+    if (await writeClipboard(payload)) {
       showToast('success', $t('app.copied'));
-    } catch {
+    } else {
       showToast('error', $t('rules.clipboard_error'));
     }
   }
@@ -92,10 +122,9 @@
   async function copyFullRule(rule: KernelRule) {
     closeDropdown();
     const text = `${rule.type},${rule.payload},${rule.proxy}`;
-    try {
-      await navigator.clipboard.writeText(text);
+    if (await writeClipboard(text)) {
       showToast('success', $t('app.copied'));
-    } catch {
+    } else {
       showToast('error', $t('rules.clipboard_error'));
     }
   }
