@@ -529,9 +529,6 @@
   let systemStats = $state<SystemStats>();
   let loadingSystemStats = $state(true);
   const routerProfile = $derived(systemStats?.router_profile);
-  let autoRefresh = $state(true);
-  let confirmDangerous = $state(true);
-  let notificationSound = $state(false);
 
   async function loadSystemStats() {
     loadingSystemStats = true;
@@ -547,14 +544,6 @@
     }
   }
 
-  function loadAppearanceSettings() {
-    try {
-      autoRefresh = localStorage.getItem('autoRefresh') !== 'false';
-      confirmDangerous = localStorage.getItem('confirmDangerous') !== 'false';
-      notificationSound = localStorage.getItem('notificationSound') === 'true';
-    } catch {}
-  }
-
   function setTheme(choice: ThemeChoice) {
     setThemeChoice(choice);
   }
@@ -565,12 +554,6 @@
 
   function setDensity(d: ThemeDensity) {
     applyDensity(d);
-  }
-
-  function saveSetting(key: string, value: string) {
-    try {
-      localStorage.setItem(key, value);
-    } catch {}
   }
 
   // Change password
@@ -849,7 +832,6 @@
     fetchVersion();
     fetchCapabilities();
     fetchDevMode();
-    loadAppearanceSettings();
     loadSystemStats();
     loadTabData(activeTab);
   });
@@ -1122,39 +1104,6 @@
       <Section title={$t('settings.section_behavior')}>
         <div class="card card-rows">
           <div class="field-group">
-            <div class="field-row">
-              <div>
-                <span class="field-row-name">{$t('settings.auto_refresh')}</span>
-                <div class="field-row-desc">{$t('settings.auto_refresh_desc')}</div>
-              </div>
-              <Toggle
-                aria-label={$t('settings.auto_refresh')}
-                bind:checked={autoRefresh}
-                onchange={() => saveSetting('autoRefresh', String(autoRefresh))}
-              />
-            </div>
-            <div class="field-row">
-              <div>
-                <span class="field-row-name">{$t('settings.confirm_dangerous')}</span>
-                <div class="field-row-desc">{$t('settings.confirm_dangerous_desc')}</div>
-              </div>
-              <Toggle
-                aria-label={$t('settings.confirm_dangerous')}
-                bind:checked={confirmDangerous}
-                onchange={() => saveSetting('confirmDangerous', String(confirmDangerous))}
-              />
-            </div>
-            <div class="field-row">
-              <div>
-                <span class="field-row-name">{$t('settings.notification_sound')}</span>
-                <div class="field-row-desc">{$t('settings.notification_sound_desc')}</div>
-              </div>
-              <Toggle
-                aria-label={$t('settings.notification_sound')}
-                bind:checked={notificationSound}
-                onchange={() => saveSetting('notificationSound', String(notificationSound))}
-              />
-            </div>
             <div class="field-row">
               <div>
                 <span class="field-row-name">{$t('settings.dev_mode')}</span>
