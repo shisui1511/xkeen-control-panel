@@ -149,6 +149,14 @@
     outline-offset: 1px;
   }
 
+  @media (max-width: 768px), (pointer: coarse) {
+    .about-link {
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+    }
+  }
+
   .info-rows {
     display: grid;
     grid-template-columns: 1fr;

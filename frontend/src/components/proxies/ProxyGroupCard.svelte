@@ -2259,7 +2259,22 @@
     }
 
     :global(.group-list) .gc-head {
-      height: 44px;
+      height: auto;
+      min-height: 44px;
+    }
+
+    .pc-toggle {
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .gc-lat-box {
+      min-width: 44px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
     }
 
     .gc-chevron-btn,
