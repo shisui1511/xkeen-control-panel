@@ -84,7 +84,7 @@
       class="alert alert-warning geo-cron-alert"
       data-testid={kind === 'two' ? 'geo-two-schedules' : undefined}
     >
-      <Icon name="warning" size={16} class="icon-first-line" />
+      <Icon name="warning" size={16} firstLine />
       <div class="geo-cron-body">
         {#if kind === 'resume'}
           <p class="geo-cron-text">{$t('cfg.geo.cron_resume_text')}</p>

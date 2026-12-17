@@ -121,7 +121,7 @@
     justify-content: flex-end;
   }
 
-  @media (max-width: 768px), (pointer: coarse) {
+  @media (max-width: 768px) {
     .confirm-actions {
       flex-wrap: wrap;
     }

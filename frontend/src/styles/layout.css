@@ -652,20 +652,11 @@ body.drawer-locked {
   z-index: var(--z-sticky);
   display: flex;
   align-items: center;
-  gap: var(--spacing-1-5);
-  opacity: 0.72;
-  transition: opacity var(--transition-fast);
+  gap: var(--spacing-2);
   background: var(--bg-card);
   padding: var(--spacing-1);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-}
-
-@media (hover: hover) {
-  .editor-cm-wrapper:hover .editor-cm-toolbar,
-  .editor-cm-toolbar:hover {
-    opacity: 1;
-  }
+  border: 1px solid var(--border-control);
 }
 
 .editor-cm-toolbar.is-fullscreen {
@@ -673,7 +664,6 @@ body.drawer-locked {
   top: calc(var(--spacing-3) + var(--safe-top)) !important;
   right: calc(var(--spacing-4) + var(--safe-right)) !important;
   z-index: calc(var(--z-fullscreen) + 10) !important;
-  opacity: 1;
   box-shadow: var(--shadow-md);
 }
 

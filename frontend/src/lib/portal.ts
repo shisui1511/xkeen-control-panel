@@ -37,7 +37,8 @@ export const portalToBody: Attachment<HTMLElement> = (node) => {
  * - при закрытии возвращает фокус на триггер, не перехватывая фокус у открывшихся модалок.
  */
 export function portalFocus(
-  getTrigger?: () => HTMLElement | null | undefined
+  getTrigger?: () => HTMLElement | null | undefined,
+  options?: { initialFocus?: 'first' | 'container' }
 ): Attachment<HTMLElement> {
   return (node) => {
     if (typeof document === 'undefined') return;
@@ -48,6 +49,13 @@ export function portalFocus(
 
     const raf = requestAnimationFrame(() => {
       if (!node.isConnected) return;
+      if (options?.initialFocus === 'container') {
+        if (!node.hasAttribute('tabindex')) {
+          node.setAttribute('tabindex', '-1');
+        }
+        node.focus({ preventScroll: true });
+        return;
+      }
       const first = node.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
       if (first) {
         first.focus({ preventScroll: true });

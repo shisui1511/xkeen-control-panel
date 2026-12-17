@@ -167,7 +167,7 @@
       </div>
     {:else if previewFailure !== ''}
       <div class="alert alert-error gf-alert" role="alert" data-testid="geo-finish-preview-error">
-        <Icon name="warning" size={16} class="icon-first-line" />
+        <Icon name="warning" size={16} firstLine />
         <span>{previewFailure}</span>
       </div>
     {:else if preview}
@@ -183,7 +183,7 @@
 
     {#if writeFailure !== ''}
       <div class="alert alert-error gf-alert" role="alert" data-testid="geo-finish-error">
-        <Icon name="warning" size={16} class="icon-first-line" />
+        <Icon name="warning" size={16} firstLine />
         <span>{writeFailure}</span>
       </div>
     {/if}

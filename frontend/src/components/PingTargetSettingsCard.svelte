@@ -153,7 +153,7 @@
 
   .preset-name {
     font-size: var(--font-size-base);
-    font-weight: 500;
+    font-weight: 400;
     color: var(--fg-primary);
   }
 
@@ -177,7 +177,7 @@
 
   .field-row-name {
     font-size: var(--font-size-base);
-    font-weight: 500;
+    font-weight: 600;
     color: var(--fg-primary);
   }
 

@@ -551,7 +551,7 @@ h2.card-title {
   padding: 0 var(--spacing-3);
   border: 1px solid var(--border-control);
   border-radius: var(--radius-md);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-base);
   color: var(--fg-primary);
   background: var(--bg-elevated);
   box-sizing: border-box;
@@ -595,6 +595,7 @@ textarea.input {
 .input-sm {
   --input-h: 32px;
   padding: 0 var(--spacing-2-5);
+  font-size: var(--font-size-xs);
 }
 
 .checkbox {

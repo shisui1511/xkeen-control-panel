@@ -7,6 +7,7 @@
     description,
     icon: IconComponent = undefined,
     ctaText = '',
+    ctaAriaLabel = '',
     ctaLoading = false,
     ctaVariant = 'primary',
     ctaHref = '',
@@ -18,6 +19,7 @@
     description: string;
     icon?: Component<any>;
     ctaText?: string;
+    ctaAriaLabel?: string;
     ctaLoading?: boolean;
     /** secondary — когда основная кнопка того же действия уже стоит на панели над пустым состоянием. */
     ctaVariant?: 'primary' | 'secondary';
@@ -56,7 +58,11 @@
   <h2 class="empty-state__title">{title}</h2>
   <p class="empty-state__description">{description}</p>
   {#if ctaText && safeHref}
-    <a class={['btn', `btn-${ctaVariant}`, 'empty-state__cta', 'tap-zone-44']} href={safeHref}>
+    <a
+      class={['btn', `btn-${ctaVariant}`, 'empty-state__cta', 'tap-zone-44']}
+      href={safeHref}
+      aria-label={ctaAriaLabel || undefined}
+    >
       {ctaText}
     </a>
   {:else if ctaText && oncta}
@@ -65,6 +71,7 @@
       class="empty-state__cta tap-zone-44"
       loading={ctaLoading}
       title={ctaText}
+      ariaLabel={ctaAriaLabel || undefined}
       onclick={oncta}
     >
       {ctaText}

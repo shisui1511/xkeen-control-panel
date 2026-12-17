@@ -284,8 +284,10 @@
     transition: background-color var(--transition-fast);
   }
 
-  .service-row:hover {
-    background: var(--surface-tint-faint);
+  @media (hover: hover) {
+    .service-row:hover {
+      background: var(--surface-tint-faint);
+    }
   }
 
   /* Активное ядро: акцентная полоса у левого края вместо обводки всей плитки */
@@ -417,8 +419,10 @@
     transition: background-color var(--transition-fast);
   }
 
-  .install-link:hover {
-    background: var(--hover);
+  @media (hover: hover) {
+    .install-link:hover {
+      background: var(--hover);
+    }
   }
 
   /* Узкая строка (мобильный, узкая колонка): действия уходят под имя на всю ширину */
@@ -463,7 +467,7 @@
       width: var(--btn-h);
       height: var(--btn-h);
       touch-action: manipulation;
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-control);
       border-radius: var(--radius-md);
       background: var(--bg-elevated);
       color: var(--fg-secondary);
