@@ -407,6 +407,7 @@
   }
 
   .client-ip-pill {
+    --btn-h: 28px;
     display: inline-flex;
     align-items: center;
     height: 30px;
@@ -429,6 +430,7 @@
     align-items: center;
     gap: var(--spacing-1-5);
     min-width: 44px;
+    min-height: var(--btn-h);
     height: 100%;
     padding: 0 var(--spacing-1-5) 0 var(--spacing-2-5);
     background: transparent;
@@ -705,13 +707,10 @@
 
   @media (max-width: 768px), (pointer: coarse) {
     .client-ip-pill {
+      --btn-h: 44px;
       height: auto;
-      min-height: calc(var(--btn-h) + 2px);
+      min-height: 46px;
       padding-right: 0;
-    }
-
-    .pill-main {
-      min-height: 44px;
     }
 
     .refresh-icon-btn {
