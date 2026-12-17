@@ -4,7 +4,12 @@
   import { t, currentLang } from '../../i18n';
   import { showToast, capabilities } from '../../stores';
   import { clientExitIpStore, fetchClientExitIP, type ClientExitIPInfo } from '../../lib/clientIp';
-  import { clampToViewport, observeViewportReposition, portalToBody } from '../../lib/portal';
+  import {
+    clampToViewport,
+    observeViewportReposition,
+    portalFocus,
+    portalToBody
+  } from '../../lib/portal';
 
   let isOpen = $state(false);
 
@@ -213,6 +218,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2.5"
+        aria-hidden="true"
       >
         <path d="M21.5 2v6h-6M2.5 22v-6h6" />
         <path d="M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2" />
@@ -224,8 +230,10 @@
     <div
       {@attach portalToBody}
       {@attach positionPopover}
+      {@attach portalFocus(() => wrapperEl?.querySelector<HTMLElement>('.pill-main'))}
       class="client-ip-popover"
       role="dialog"
+      tabindex="-1"
       aria-label={$t('net.ip_diag_title')}
     >
       <div class="popover-header">
@@ -267,6 +275,7 @@
                     fill="none"
                     stroke="currentColor"
                     stroke-width="2"
+                    aria-hidden="true"
                   >
                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -325,6 +334,7 @@
                   fill="none"
                   stroke="currentColor"
                   stroke-width="2"
+                  aria-hidden="true"
                 >
                   <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                   <path d="m9 12 2 2 4-4" />
@@ -337,6 +347,7 @@
                   fill="none"
                   stroke="currentColor"
                   stroke-width="2"
+                  aria-hidden="true"
                 >
                   <circle cx="12" cy="12" r="10" />
                   <line x1="12" y1="8" x2="12" y2="12" />
@@ -350,8 +361,14 @@
           </div>
         {/if}
 
-        {#if info.error}
-          <div class="error-msg">{info.error}</div>
+        {#if info.error || info.errorCode}
+          <div class="error-msg">
+            {info.errorCode === 'ip_detect_unavailable'
+              ? $t('net.ip_detect_unavailable')
+              : info.errorCode === 'ip_detect_failed'
+                ? $t('net.ip_detect_failed')
+                : info.error}
+          </div>
         {/if}
       </div>
 
@@ -370,6 +387,7 @@
             fill="none"
             stroke="currentColor"
             stroke-width="2.5"
+            aria-hidden="true"
           >
             <path d="M21.5 2v6h-6M2.5 22v-6h6" />
             <path d="M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2" />
@@ -420,9 +438,11 @@
     cursor: pointer;
   }
 
-  .client-ip-pill:hover {
-    border-color: var(--accent);
-    background: var(--bg-elevated);
+  @media (hover: hover) {
+    .client-ip-pill:hover {
+      border-color: var(--accent);
+      background: var(--bg-elevated);
+    }
   }
 
   .client-ip-pill.is-open {
@@ -486,9 +506,11 @@
       transform var(--transition-fast);
   }
 
-  .refresh-icon-btn:hover {
-    color: var(--fg-primary);
-    background: var(--hover);
+  @media (hover: hover) {
+    .refresh-icon-btn:hover {
+      color: var(--fg-primary);
+      background: var(--hover);
+    }
   }
 
   .spinning {
@@ -619,9 +641,11 @@
       background var(--transition-fast);
   }
 
-  .btn-copy-val:hover {
-    color: var(--fg-primary);
-    background: var(--hover);
+  @media (hover: hover) {
+    .btn-copy-val:hover {
+      color: var(--fg-primary);
+      background: var(--hover);
+    }
   }
 
   .routing-explainer {

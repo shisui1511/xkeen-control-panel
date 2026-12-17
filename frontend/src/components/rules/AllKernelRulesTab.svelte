@@ -1,7 +1,12 @@
 <script lang="ts">
   import { t } from '../../i18n';
   import type { Attachment } from 'svelte/attachments';
-  import { clampToViewport, observeViewportReposition, portalToBody } from '../../lib/portal';
+  import {
+    clampToViewport,
+    observeViewportReposition,
+    portalFocus,
+    portalToBody
+  } from '../../lib/portal';
   import Select from '../Select.svelte';
   import Spinner from '../Spinner.svelte';
   import EmptyState from '../EmptyState.svelte';
@@ -308,9 +313,11 @@
                     <div
                       {@attach portalToBody}
                       {@attach positionDropdown}
+                      {@attach portalFocus(() => activeAnchorEl)}
                       class="dropdown-menu"
                       class:dropdown-menu-up={dropdownOpensUp}
                       role="menu"
+                      tabindex="-1"
                     >
                       <button
                         type="button"

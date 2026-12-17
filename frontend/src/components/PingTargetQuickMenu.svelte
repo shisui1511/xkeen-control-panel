@@ -2,7 +2,12 @@
   import type { Attachment } from 'svelte/attachments';
   import { t } from '../i18n';
   import { pingTargetStore, setPingTargetConfig, type PingPreset } from '../lib/pingTargetStore';
-  import { clampToViewport, observeViewportReposition, portalToBody } from '../lib/portal';
+  import {
+    clampToViewport,
+    observeViewportReposition,
+    portalFocus,
+    portalToBody
+  } from '../lib/portal';
 
   let isOpen = $state(false);
 
@@ -18,6 +23,21 @@
 
   function handleTimeoutSelect(timeoutMs: number) {
     setPingTargetConfig({ timeoutMs });
+  }
+
+  function getTimeoutLabel(ms: number): string {
+    switch (ms) {
+      case 2000:
+        return $t('settings.ping_timeout_2s');
+      case 5000:
+        return $t('settings.ping_timeout_5s');
+      case 8000:
+        return $t('settings.ping_timeout_8s');
+      case 10000:
+        return $t('settings.ping_timeout_10s');
+      default:
+        return $t('settings.ping_timeout_chip', { sec: ms / 1000 });
+    }
   }
 
   let containerEl: HTMLDivElement | null = null;
@@ -88,6 +108,7 @@
       stroke-width="2"
       stroke-linecap="round"
       stroke-linejoin="round"
+      aria-hidden="true"
     >
       <circle cx="12" cy="12" r="3"></circle>
       <path
@@ -100,8 +121,10 @@
     <div
       {@attach portalToBody}
       {@attach positionDropdown}
+      {@attach portalFocus(() => containerEl?.querySelector<HTMLElement>('.ping-menu-btn'))}
       class="quick-ping-dropdown"
       role="menu"
+      tabindex="-1"
       aria-label={$t('settings.ping_target_title')}
     >
       <div class="dropdown-header">
@@ -164,10 +187,12 @@
               type="button"
               role="menuitemradio"
               aria-checked={config.timeoutMs === to}
+              title={getTimeoutLabel(to)}
+              aria-label={getTimeoutLabel(to)}
               class="timeout-chip {config.timeoutMs === to ? 'selected' : ''}"
               onclick={() => handleTimeoutSelect(to)}
             >
-              {to / 1000}s
+              {$t('settings.ping_timeout_chip', { sec: to / 1000 })}
             </button>
           {/each}
         </div>
@@ -193,11 +218,18 @@
       border-color var(--transition-fast);
   }
 
-  .ping-menu-btn:hover,
   .ping-menu-btn.active {
     color: var(--fg-primary);
     border-color: var(--accent);
     background: var(--hover);
+  }
+
+  @media (hover: hover) {
+    .ping-menu-btn:hover {
+      color: var(--fg-primary);
+      border-color: var(--accent);
+      background: var(--hover);
+    }
   }
 
   .quick-ping-dropdown {
@@ -258,8 +290,10 @@
     transition: background var(--transition-fast);
   }
 
-  .dropdown-item:hover {
-    background: var(--hover);
+  @media (hover: hover) {
+    .dropdown-item:hover {
+      background: var(--hover);
+    }
   }
 
   .dropdown-item.selected {
@@ -302,9 +336,11 @@
       border-color var(--transition-fast);
   }
 
-  .timeout-chip:hover {
-    border-color: var(--border-strong);
-    color: var(--fg-primary);
+  @media (hover: hover) {
+    .timeout-chip:hover {
+      border-color: var(--border-strong);
+      color: var(--fg-primary);
+    }
   }
 
   .timeout-chip.selected {

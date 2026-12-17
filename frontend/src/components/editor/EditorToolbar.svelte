@@ -1,6 +1,12 @@
 <script lang="ts">
   import { fade, DURATION } from '../../lib/motion.svelte';
   import type { Attachment } from 'svelte/attachments';
+  import {
+    clampToViewport,
+    observeViewportReposition,
+    portalFocus,
+    portalToBody
+  } from '../../lib/portal';
   import { t } from '../../i18n';
   import Icon from '../../lib/components/Icon.svelte';
   import EditorTabs, { type EditorTab } from './EditorTabs.svelte';
@@ -55,6 +61,14 @@
   const readOnlyHint = $derived(managedReadOnly ? $t('editor.managed_readonly_hint') : undefined);
 
   let showKebabMenu = $state(false);
+  let kebabBtnEl: HTMLButtonElement | null = null;
+
+  const trackKebabBtn: Attachment<HTMLButtonElement> = (el) => {
+    kebabBtnEl = el;
+    return () => {
+      if (kebabBtnEl === el) kebabBtnEl = null;
+    };
+  };
 
   function toggleKebab(e: MouseEvent) {
     e.stopPropagation();
@@ -66,19 +80,43 @@
     action?.();
   }
 
-  const dismissKebab: Attachment<HTMLElement> = (menu) => {
-    const wrap = menu.parentElement;
+  const positionKebab: Attachment<HTMLElement> = (menu) => {
+    const place = () => {
+      if (!kebabBtnEl) return;
+      const anchor = kebabBtnEl.getBoundingClientRect();
+      const rect = menu.getBoundingClientRect();
+      const width = rect.width || 190;
+      const height = rect.height || 220;
+      let desiredTop = anchor.bottom + 4;
+      if (desiredTop + height > window.innerHeight - 8 && anchor.top - height - 4 >= 8) {
+        desiredTop = anchor.top - height - 4;
+      }
+      const pos = clampToViewport(anchor.right - width, desiredTop, width, height, 8);
+      menu.style.left = `${pos.left}px`;
+      menu.style.top = `${pos.top}px`;
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!menu.contains(target) && !kebabBtnEl?.contains(target)) {
+        showKebabMenu = false;
+      }
+    };
+
     const onKeydown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') showKebabMenu = false;
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        showKebabMenu = false;
+      }
     };
-    const onClickOutside = (e: MouseEvent) => {
-      if (wrap && !wrap.contains(e.target as Node)) showKebabMenu = false;
-    };
+
+    const stopReposition = observeViewportReposition(place);
+    window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKeydown);
-    window.addEventListener('click', onClickOutside);
     return () => {
+      stopReposition();
+      window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('keydown', onKeydown);
-      window.removeEventListener('click', onClickOutside);
     };
   };
 </script>
@@ -100,6 +138,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2"
+        aria-hidden="true"
       >
         <polyline points="15 18 9 12 15 6" />
       </svg>
@@ -111,6 +150,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2"
+        aria-hidden="true"
       >
         <polyline points="9 18 15 12 9 6" />
       </svg>
@@ -140,6 +180,7 @@
       <span class="subhead-file-meta">{fileType} • UTF‑8</span>
       <div class="kebab-wrap">
         <button
+          {@attach trackKebabBtn}
           type="button"
           class="btn-kebab tap-zone-44"
           onclick={toggleKebab}
@@ -155,6 +196,7 @@
             fill="none"
             stroke="currentColor"
             stroke-width="2"
+            aria-hidden="true"
           >
             <circle cx="12" cy="12" r="1" /><circle cx="12" cy="5" r="1" /><circle
               cx="12"
@@ -165,9 +207,12 @@
         </button>
         {#if showKebabMenu}
           <div
+            {@attach portalToBody}
+            {@attach positionKebab}
+            {@attach portalFocus(() => kebabBtnEl)}
             class="kebab-dropdown"
             role="menu"
-            {@attach dismissKebab}
+            tabindex="-1"
             transition:fade={{ duration: DURATION.fast }}
           >
             <button
@@ -273,7 +318,7 @@
   .editor-draft-bar {
     display: inline-flex;
     align-items: center;
-    gap: var(--spacing-1);
+    gap: var(--spacing-2);
   }
 
   .subhead-tabs-container {
@@ -326,16 +371,17 @@
   }
 
   .kebab-dropdown {
-    position: absolute;
-    right: 0;
-    top: calc(100% + var(--spacing-1));
+    position: fixed;
+    z-index: var(--z-popover);
+    max-height: calc(100vh - var(--spacing-4));
+    max-height: calc(100dvh - var(--spacing-4));
+    overflow-y: auto;
+    overscroll-behavior: contain;
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     box-shadow: var(--shadow-md);
     min-width: 180px;
-    z-index: var(--z-dropdown);
-    overflow: hidden;
     padding: var(--spacing-1);
   }
 
@@ -396,7 +442,7 @@
 
     .subhead-meta-container {
       margin-left: var(--spacing-1-5);
-      gap: var(--spacing-1-5);
+      gap: var(--spacing-3);
     }
   }
 

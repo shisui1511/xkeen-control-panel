@@ -1,7 +1,12 @@
 <script lang="ts">
   import type { Attachment } from 'svelte/attachments';
   import { fade, DURATION } from '../../lib/motion.svelte';
-  import { clampToViewport, observeViewportReposition, portalToBody } from '../../lib/portal';
+  import {
+    clampToViewport,
+    observeViewportReposition,
+    portalFocus,
+    portalToBody
+  } from '../../lib/portal';
   import { t } from '../../i18n';
   import {
     showToast,
@@ -44,6 +49,8 @@
             : null
   );
 
+  const hasNamedKernel = $derived(Boolean(activeKernel && activeKernel !== 'none'));
+
   let isRestartingKernel = $state(false);
   let isRestartingXkeen = $state(false);
   let isTogglingService = $state(false);
@@ -80,8 +87,12 @@
     if (isRestartingKernel || $isConflict) return;
     isRestartingKernel = true;
 
-    const kernelName = activeKernel || 'Core';
-    showToast('info', $t('capsule.toast_restarting_kernel', { kernel: kernelName }));
+    showToast(
+      'info',
+      hasNamedKernel
+        ? $t('capsule.toast_restarting_kernel', { kernel: activeKernel })
+        : $t('capsule.toast_restarting_kernel_generic')
+    );
     onClose();
 
     try {
@@ -193,6 +204,7 @@
     {@attach portalToBody}
     {@attach positionMenu}
     {@attach dismissMenu}
+    {@attach portalFocus(() => anchorEl)}
     class="system-quick-menu"
     role="menu"
     aria-label={$t('capsule.quick_actions')}
@@ -223,7 +235,9 @@
           <Icon name="refresh" size={15} />
         </span>
         <span class="item-label">
-          {$t('capsule.restart_kernel', { kernel: activeKernel || 'Core' })}
+          {hasNamedKernel
+            ? $t('capsule.restart_kernel', { kernel: activeKernel })
+            : $t('capsule.restart_kernel_generic')}
         </span>
       </button>
 

@@ -2,7 +2,12 @@
   import type { Attachment } from 'svelte/attachments';
   import { t } from '../../i18n';
   import Icon from '../../lib/components/Icon.svelte';
-  import { clampToViewport, observeViewportReposition, portalToBody } from '../../lib/portal';
+  import {
+    clampToViewport,
+    observeViewportReposition,
+    portalFocus,
+    portalToBody
+  } from '../../lib/portal';
   import { matchXKeenStoplist } from '../../lib/xkeenStoplist';
   import { filesByPath, type FileState } from '../../lib/configLayer';
   import Badge, { type BadgeTone } from '../Badge.svelte';
@@ -158,9 +163,11 @@
     file: ConfigFileInfo | null;
   }
   let ctxMenu = $state<ContextMenuState>({ visible: false, x: 0, y: 0, file: null });
+  let ctxTriggerEl: HTMLElement | null = null;
 
   function handleContextMenu(e: MouseEvent, file: ConfigFileInfo) {
     e.preventDefault();
+    ctxTriggerEl = e.currentTarget instanceof HTMLElement ? e.currentTarget : null;
     ctxMenu = {
       visible: true,
       x: e.clientX,
@@ -230,6 +237,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2.5"
+        aria-hidden="true"
       >
         <line x1="12" y1="5" x2="12" y2="19" />
         <line x1="5" y1="12" x2="19" y2="12" />
@@ -389,6 +397,7 @@
   <div
     {@attach portalToBody}
     {@attach positionContextMenu}
+    {@attach portalFocus(() => ctxTriggerEl)}
     class="file-context-menu"
     role="menu"
     tabindex="-1"
@@ -415,6 +424,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2"
+        aria-hidden="true"
       >
         <path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
       </svg>
@@ -436,6 +446,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2"
+        aria-hidden="true"
       >
         <rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path
           d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
@@ -459,6 +470,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2"
+        aria-hidden="true"
       >
         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline
           points="7 10 12 15 17 10"
@@ -482,6 +494,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2"
+        aria-hidden="true"
       >
         <circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" />
       </svg>
@@ -504,6 +517,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2"
+        aria-hidden="true"
       >
         <polyline points="3 6 5 6 21 6" /><path
           d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
