@@ -276,15 +276,15 @@ func (s *MihomoProfileService) listLocked(panelManaged bool) (*MihomoProfilesSta
 		// Прочие файлы с префиксом xcp- — сироты панели (FND-03), не профили
 		// пользователя: в список не попадают. Если xcp-main.yaml осиротел при
 		// пустом состоянии слоя (!panelManaged): неактивный скрывается, а
-		// активный получает profileOwnerUser синхронно с cores.Service.viewMihomo.
+		// активный остаётся в слоте панели (profileOwnerPanel), чтобы не
+		// дублировать строку xcp-main в карточке профилей.
 		owner := profileOwnerUser
 		isActive := state.Managed && base == active
 		if base == panelProfileName {
-			if panelManaged {
-				owner = profileOwnerPanel
-			} else if !isActive {
+			if !panelManaged && !isActive {
 				continue
 			}
+			owner = profileOwnerPanel
 		} else if isReservedProfileName(base) {
 			continue
 		}
