@@ -41,22 +41,24 @@
     return [before, after];
   });
 
-  // Имя файла в плашке: при активном Mihomo — профиль Mihomo, иначе первый файл routing Xray
-  // (или config.yaml, если Xray не установлен)
+  // Имя файла в плашке: при активном Mihomo (не на своём профиле) — профиль Mihomo,
+  // иначе первый файл routing Xray (или config.yaml, если Xray не установлен)
   let file = $state('');
   let loadSeq = 0;
-  const preferMihomo = $derived($activeKernelName === 'mihomo' && $ownerState.mihomoInstalled);
+  const preferMihomo = $derived(
+    $activeKernelName === 'mihomo' && $ownerState.mihomoInstalled && ownProfile === ''
+  );
   const fallbackFile = $derived(
     preferMihomo ? 'config.yaml' : $ownerState.xrayInstalled ? '05_routing.json' : 'config.yaml'
   );
 
-  async function loadFile(kernel: string) {
+  async function loadFile(prefer: boolean) {
     const seq = ++loadSeq;
     try {
       const p = await fetchTakeover();
       if (seq !== loadSeq) return;
-      if (kernel === 'mihomo' && p.mihomo) {
-        file = p.mihomo.prev_profile ?? '';
+      if (prefer && p.mihomo?.prev_profile) {
+        file = p.mihomo.prev_profile;
       } else if (p.xray) {
         file = p.xray.move[0] ?? p.xray.left[0] ?? '';
       } else {
@@ -68,9 +70,9 @@
   }
 
   $effect(() => {
-    const kernel = $activeKernelName;
+    const prefer = preferMihomo;
     if (showMain && (kind === 'xkeen' || kind === 'pending')) {
-      untrack(() => void loadFile(kernel));
+      untrack(() => void loadFile(prefer));
     }
   });
 
