@@ -702,7 +702,14 @@
     flex-shrink: 0;
   }
 
-  @media (max-width: 768px), (pointer: coarse) {
+  @media (pointer: coarse) {
+    :global(.nav-group summary),
+    :global(.nav-item) {
+      min-height: 44px;
+    }
+  }
+
+  @media (max-width: 768px) {
     :global(.nav-group summary) {
       padding: var(--spacing-2) var(--spacing-3-5) var(--spacing-1-5);
       min-height: 44px;
