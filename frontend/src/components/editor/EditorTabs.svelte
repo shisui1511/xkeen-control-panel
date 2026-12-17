@@ -193,7 +193,6 @@
 
   .editor-tab.preview .tab-name {
     font-style: italic;
-    opacity: 0.8;
   }
 
   .tab-dirty-dot {

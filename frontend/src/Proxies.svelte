@@ -808,7 +808,7 @@
     const alive = isProxyAlive(proxy);
     const bucket = classifyLatency(delay, alive);
     if (bucket === 'unchecked') return '—';
-    if (bucket === 'bad') return 'timeout';
+    if (bucket === 'bad') return $t('proxies.rt.status.timeout');
     const prefix = isLatencyStale(proxyName) ? '~' : '';
     return `${prefix}${delay} ${$t('app.ms')}`;
   }

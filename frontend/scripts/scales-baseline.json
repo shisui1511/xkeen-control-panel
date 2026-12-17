@@ -11,8 +11,7 @@
     "components/dashboard/ServiceCard.svelte": 1,
     "components/dashboard/ServiceStatusGroup.svelte": 1,
     "components/editor/EditorStatusBar.svelte": 3,
-    "components/editor/EditorTabs.svelte": 1,
-    "components/proxies/ProxyGroupCard.svelte": 1
+    "components/editor/EditorTabs.svelte": 1
   },
   "radius": {},
   "z-index": {},

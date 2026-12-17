@@ -1206,7 +1206,6 @@
                             <span class="spinner gc-inline-spinner"></span>
                           {:else}
                             <svg
-                              class="latency-test-icon"
                               width="12"
                               height="12"
                               viewBox="0 0 24 24"
@@ -1383,16 +1382,13 @@
       color var(--transition-fast),
       background var(--transition-fast),
       opacity var(--transition-fast);
-    opacity: 0.6;
   }
   .gc-pin-btn:hover:not(:disabled) {
-    opacity: 1;
     color: var(--accent);
     background: var(--hover);
   }
   .gc-pin-btn[aria-pressed='true'] {
     color: var(--accent);
-    opacity: 1;
   }
   .gc-pin-btn:disabled {
     opacity: 0.3;
@@ -1524,9 +1520,6 @@
   }
   .group-test-icon {
     margin-right: var(--spacing-1);
-  }
-  .latency-test-icon {
-    opacity: 0.6;
   }
   .gc-now-pill {
     display: inline-flex;
@@ -1693,18 +1686,6 @@
     color: var(--fg-primary);
     font-size: var(--font-size-sm);
     overflow-wrap: anywhere;
-  }
-  .flag-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-family: 'TwemojiMozilla', var(--font-family-sans);
-    font-size: 1.15em;
-    line-height: 1;
-    vertical-align: -0.1em;
-    margin-right: 0.35rem;
-    flex-shrink: 0;
-    user-select: none;
   }
   .proxy-card .p-type {
     color: var(--fg-dim);
@@ -1873,15 +1854,6 @@
   .lat.dim {
     color: var(--fg-dim);
     background: var(--badge-surface);
-  }
-  .lat-spinner {
-    display: inline-block;
-    width: 8px;
-    height: 8px;
-    border: 2px solid currentColor;
-    border-right-color: transparent;
-    border-radius: 50%;
-    animation: spin var(--duration-spin) linear infinite;
   }
   .proxy-grid-footer {
     display: flex;
