@@ -4,6 +4,7 @@
   import { markAuthenticated } from './lib/authState';
   import { showToast } from './stores';
   import Button from './components/Button.svelte';
+  import Checkbox from './components/Checkbox.svelte';
   import AuthLayout from './components/AuthLayout.svelte';
   import PasswordField from './components/PasswordField.svelte';
   import Icon from './lib/components/Icon.svelte';
@@ -92,7 +93,8 @@
 </script>
 
 <AuthLayout>
-  <form class="login-form" onsubmit={handleSubmit} novalidate>
+  <form class="login-form" aria-label={$t('auth.login')} onsubmit={handleSubmit} novalidate>
+    <h1 class="login-title">{$t('auth.login')}</h1>
     <div class="form-group">
       <label class="form-label" for="password">{$t('auth.password')}</label>
       <PasswordField
@@ -105,10 +107,12 @@
         autocomplete="current-password"
         autofocus
       />
-      <label class="remember-me">
-        <input type="checkbox" bind:checked={rememberMe} />
-        {$t('auth.remember_me')}
-      </label>
+      <Checkbox
+        bind:checked={rememberMe}
+        label={$t('auth.remember_me')}
+        ariaLabel={$t('auth.remember_me')}
+        class="remember-me"
+      />
       {#if error}
         <div id="login-error" class="alert alert-error" role="alert">{error}</div>
       {/if}
@@ -138,6 +142,15 @@
 </AuthLayout>
 
 <style>
+  .login-title {
+    margin: 0 0 var(--spacing-4);
+    font-size: var(--font-size-2xl);
+    font-weight: 600;
+    line-height: 1.2;
+    text-align: center;
+    color: var(--fg-primary);
+  }
+
   .forgot-password {
     margin-top: var(--spacing-4);
     text-align: center;
@@ -191,23 +204,21 @@
     background: var(--surface-tint);
   }
 
-  .remember-me {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-2);
+  .login-form :global(.remember-me) {
     margin-top: var(--spacing-2);
-    font-size: var(--font-size-sm);
     color: var(--fg-secondary);
-    cursor: pointer;
-  }
-
-  .remember-me input[type='checkbox'] {
-    accent-color: var(--accent);
-    cursor: pointer;
   }
 
   .alert-error {
     margin-top: var(--spacing-2-5);
     margin-bottom: 0;
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .forgot-password summary {
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+    }
   }
 </style>

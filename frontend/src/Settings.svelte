@@ -956,6 +956,7 @@
                     type="radio"
                     name="theme-choice"
                     value="auto"
+                    aria-label={$t('settings.theme_auto_btn')}
                     checked={selectedTheme === 'auto'}
                     onchange={() => setTheme('auto')}
                   />
@@ -981,6 +982,7 @@
                       type="radio"
                       name="theme-choice"
                       value={th.id}
+                      aria-label={$t(th.labelKey)}
                       checked={selectedTheme === th.id}
                       onchange={() => setTheme(th.id)}
                     />
@@ -2085,9 +2087,15 @@
   }
 
   @media (max-width: 768px), (pointer: coarse) {
+    .accent-picker {
+      gap: var(--spacing-2);
+    }
+
     .accent-swatch {
-      width: 36px;
-      height: 36px;
+      width: 44px;
+      height: 44px;
+      min-width: 44px;
+      min-height: 44px;
     }
   }
 
