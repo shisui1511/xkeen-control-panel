@@ -1003,6 +1003,12 @@ func (s *TrafficQuotaService) initialTrafficSnapshot() []byte {
 	if !s.kernelAlive() {
 		return nil
 	}
+	s.wsLinksMu.Lock()
+	connected := s.wsLinkLocked("traffic").connected
+	s.wsLinksMu.Unlock()
+	if !connected {
+		return nil
+	}
 	s.mu.RLock()
 	if s.asleep {
 		s.mu.RUnlock()
