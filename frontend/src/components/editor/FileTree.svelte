@@ -553,6 +553,7 @@
   .search-input-wrapper {
     position: relative;
     flex: 1;
+    min-width: 0;
   }
 
   .file-search-input {
@@ -615,6 +616,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: var(--spacing-2);
     cursor: pointer;
     user-select: none;
     font-size: var(--font-size-xs);
@@ -634,6 +636,7 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-1);
+    flex-shrink: 0;
   }
 
   .group-ttl {
@@ -650,12 +653,17 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-1);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: var(--font-size-xs);
     color: var(--fg-dim);
   }
 
   .group-path {
     max-width: 140px;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -912,14 +920,10 @@
   @media (max-width: 768px), (pointer: coarse) {
     .file-row {
       min-height: 44px;
-      padding: var(--spacing-2-5) var(--spacing-3);
-      gap: var(--spacing-2);
-      font-size: var(--font-size-sm);
     }
 
     .ctx-item {
       min-height: 44px;
-      font-size: var(--font-size-sm);
     }
 
     .file-search-input {
@@ -945,6 +949,16 @@
   }
 
   @media (max-width: 768px) {
+    .file-row {
+      padding: var(--spacing-2-5) var(--spacing-3);
+      gap: var(--spacing-2);
+      font-size: var(--font-size-sm);
+    }
+
+    .ctx-item {
+      font-size: var(--font-size-sm);
+    }
+
     .fr-name {
       white-space: normal;
       overflow-wrap: anywhere;

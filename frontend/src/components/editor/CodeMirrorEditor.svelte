@@ -863,9 +863,29 @@
     :global(.cm-gutters) {
       display: none !important;
     }
+
+    :global(.cm-panel.cm-search) {
+      flex-wrap: wrap;
+    }
+
+    :global(.cm-panel.cm-search input[name='search']),
+    :global(.cm-panel.cm-search input[name='replace']) {
+      width: 100% !important;
+      max-width: 100% !important;
+    }
+
+    :global(.cm-content > .cm-line:nth-child(-n + 2)) {
+      padding-right: var(--spacing-12);
+    }
+
+    :global(.cm-content.cm-lineWrapping) {
+      white-space: break-spaces;
+      word-break: normal;
+      overflow-wrap: anywhere;
+    }
   }
 
-  /* Сенсорная раскладка: 16px anti-zoom, кнопки поиска >=44px, «На весь экран» не накрывает первые строки (§7 D-28) */
+  /* Сенсорные метрики: 16px anti-zoom и кнопки/поля поиска >=44px без мобильной перестройки раскладки */
   @media (max-width: 768px), (pointer: coarse) {
     :global(.cm-editor) {
       font-size: var(--font-size-lg);
@@ -874,15 +894,12 @@
     :global(.cm-panel.cm-search) {
       padding: var(--spacing-2);
       gap: var(--spacing-2);
-      flex-wrap: wrap;
       background: var(--bg-card);
       border-bottom: 1px solid var(--border);
     }
 
     :global(.cm-panel.cm-search input[name='search']),
     :global(.cm-panel.cm-search input[name='replace']) {
-      width: 100% !important;
-      max-width: 100% !important;
       font-size: var(--font-size-lg);
       min-height: 44px;
     }
@@ -901,16 +918,6 @@
       display: inline-flex;
       align-items: center;
       gap: var(--spacing-1-5);
-    }
-
-    :global(.cm-content > .cm-line:nth-child(-n + 2)) {
-      padding-right: var(--spacing-12);
-    }
-
-    :global(.cm-content.cm-lineWrapping) {
-      white-space: break-spaces;
-      word-break: normal;
-      overflow-wrap: anywhere;
     }
   }
 </style>

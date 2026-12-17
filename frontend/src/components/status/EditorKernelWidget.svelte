@@ -72,13 +72,13 @@
   </div>
   <button
     type="button"
-    class="widget-restart-btn tap-zone-44"
+    class="widget-restart-btn"
     onclick={handleQuickRestart}
     disabled={isRestarting || $isServiceRestarting || $isConflict}
     title={$isConflict ? $t('kernel.conflict_blocked') : undefined}
     aria-label={$isConflict ? `${restartLabel}: ${$t('kernel.conflict_blocked')}` : restartLabel}
   >
-    <span class="icon-wrap" class:spinning={isRestarting || $isServiceRestarting}>
+    <span class={['icon-wrap', { spinning: isRestarting || $isServiceRestarting }]}>
       <Icon name="refresh" size={13} />
     </span>
   </button>
@@ -186,5 +186,21 @@
 
   .spinning {
     animation: spin var(--duration-spin) linear infinite;
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .editor-kernel-widget {
+      min-height: var(--btn-h);
+      height: auto;
+      padding: 0 0 0 var(--spacing-2);
+      gap: var(--spacing-2);
+    }
+
+    .widget-restart-btn {
+      min-width: 44px;
+      min-height: 44px;
+      width: 44px;
+      height: 44px;
+    }
   }
 </style>
