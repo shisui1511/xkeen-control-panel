@@ -705,11 +705,18 @@
 
   @media (max-width: 768px), (pointer: coarse) {
     .client-ip-pill {
-      height: 44px;
+      height: auto;
+      min-height: calc(var(--btn-h) + 2px);
       padding-right: 0;
     }
 
+    .pill-main {
+      min-height: 44px;
+    }
+
     .refresh-icon-btn {
+      min-width: 44px;
+      min-height: 44px;
       width: 44px;
       height: 44px;
     }
@@ -720,7 +727,7 @@
   }
 
   @media (max-width: 768px) {
-    .badge-text {
+    .routing-badge {
       display: none;
     }
 
