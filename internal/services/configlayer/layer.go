@@ -330,6 +330,8 @@ func (l *Layer) Start() {
 			l.legacyStartup()
 			if loaded && hasStartupState(l.store.Snapshot(), l.devMode()) {
 				l.runStartup(req)
+			} else if loaded && hasOrphanedStartupArtifacts(l.opts.Roots, l.store.Snapshot()) {
+				l.runOrphanStartup(req)
 			}
 			l.loop()
 		})
@@ -347,6 +349,67 @@ func hasStartupState(st State, devMode bool) bool {
 		st.Routing.Xray != nil ||
 		st.Routing.Mihomo != nil ||
 		!st.Cores.isEmpty()
+}
+
+// hasOrphanedStartupArtifacts сообщает, остались ли на диске при чистом старте
+// (с пустым State/Manifest) осиротевший симлинк config.yaml -> profiles/xcp-main.yaml
+// или файлы панели xcp-*, отсутствующие в манифесте.
+func hasOrphanedStartupArtifacts(roots Roots, st State) bool {
+	if roots.Mihomo != "" && st.Routing.Mihomo == nil && mihomoPointsToPanel(roots.Mihomo) {
+		return true
+	}
+	orphans, err := ScanOrphans(roots, st.Manifest)
+	return err == nil && len(orphans) > 0
+}
+
+// runOrphanStartup безопасно согласует и убирает осиротевшие артефакты панели
+// xcp-* при чистом старте с пустым состоянием под общим замком применения.
+// Если config.yaml указывает на profiles/xcp-main.yaml, сначала пробует откатить
+// его на profiles/config-xkeen*.yaml; при отсутствии валидного резервного
+// профиля сужает уборку до KernelXray, чтобы не разорвать активный симлинк Mihomo
+// и не заблокировать уборку сирот Xray.
+func (l *Layer) runOrphanStartup(req ApplyRequest) {
+	release, err := l.pipeline.TryBegin(l.ctx, false)
+	if err != nil {
+		if l.ctx.Err() == nil {
+			log.Printf("[configlayer] уборка сиротских файлов на старте не запущена: %v", err)
+		}
+		return
+	}
+	defer release()
+
+	snap := l.store.Snapshot()
+	if hasStartupState(snap, l.devMode()) {
+		return
+	}
+
+	reconcileOrphanedMihomoProfile(l.opts.Roots, snap, l.binaries().Mihomo)
+	if l.opts.Roots.Mihomo != "" && mihomoPointsToPanel(l.opts.Roots.Mihomo) {
+		req.Kernel = KernelXray
+	}
+
+	orphans, err := ScanOrphans(l.opts.Roots, snap.Manifest)
+	if err != nil {
+		log.Printf("[configlayer] поиск сиротских файлов на старте: %v", err)
+		release()
+		l.RequestCheck()
+		return
+	}
+	orphans = orphansOfScope(orphans, l.installed(), req.Kernel)
+	if len(orphans) == 0 {
+		release()
+		l.RequestCheck()
+		return
+	}
+
+	view := l.runPipeline(req)
+	release()
+	if view.Result != nil && !view.Result.OK {
+		log.Printf("[configlayer] уборка сиротских файлов на старте не удалась: %s", view.Result.Code)
+	}
+	l.afterRun()
+	l.fireAfterApply(req, view)
+	l.RequestCheck()
 }
 
 // legacyStartup — восстановление прерванной очистки и однократное решение

@@ -2,6 +2,7 @@ package configlayer
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -76,6 +77,55 @@ func FreeProfileRel(root, base string) string {
 		}
 	}
 	return ""
+}
+
+// findXKeenFallbackProfile возвращает первый существующий обычный файл
+// резервной копии XKeen profiles/config-xkeen[-N].yaml внутри корня Mihomo.
+func findXKeenFallbackProfile(root string) string {
+	for n := 1; n <= maxFreeProfileSuffix; n++ {
+		name := XKeenProfileBase
+		if n > 1 {
+			name = fmt.Sprintf("%s-%d", XKeenProfileBase, n)
+		}
+		rel := "profiles/" + name + ".yaml"
+		abs := filepath.Join(root, filepath.FromSlash(rel))
+		fi, err := os.Lstat(abs)
+		if err == nil && fi.Mode().IsRegular() {
+			return rel
+		}
+	}
+	return ""
+}
+
+// reconcileOrphanedMihomoProfile при чистом старте без владения маршрутизацией
+// Mihomo (st.Routing.Mihomo == nil) откатывает осиротевший симлинк
+// config.yaml -> profiles/xcp-main.yaml на сохранённый обычный профиль
+// profiles/config-xkeen[-N].yaml. Если передан mihomoBin, переключённая
+// конфигурация проверяется ядром; при отказе симлинк немедленно возвращается
+// обратно. Возвращает true только если откат успешно выполнен и подтверждён.
+func reconcileOrphanedMihomoProfile(roots Roots, st State, mihomoBin string) bool {
+	if roots.Mihomo == "" || st.Routing.Mihomo != nil || !mihomoPointsToPanel(roots.Mihomo) {
+		return false
+	}
+	fallbackRel := findXKeenFallbackProfile(roots.Mihomo)
+	if fallbackRel == "" {
+		return false
+	}
+	prevLink, err := os.Readlink(filepath.Join(roots.Mihomo, mihomoConfigFile))
+	if err != nil {
+		prevLink = profileLink(roots.Mihomo, PanelMihomoProfile)
+	}
+	if err := setConfigSymlink(roots.Mihomo, profileLink(roots.Mihomo, fallbackRel)); err != nil {
+		return false
+	}
+	if mihomoBin != "" {
+		res := ValidateMihomoTree(context.Background(), mihomoBin, roots.Mihomo, roots.Mihomo)
+		if !res.OK && !res.Skipped {
+			_ = setConfigSymlink(roots.Mihomo, prevLink)
+			return false
+		}
+	}
+	return true
 }
 
 // safeKeptRel — путь сохранённого файла XKeen допустим: profiles/<имя>.yaml с
