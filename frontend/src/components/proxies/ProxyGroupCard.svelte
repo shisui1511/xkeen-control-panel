@@ -1366,7 +1366,6 @@
   }
   .type-badge-icon {
     display: inline-flex;
-    opacity: 0.7;
   }
   .gc-pin-btn {
     background: none;
@@ -1656,13 +1655,15 @@
     transition: opacity var(--transition-fast);
     pointer-events: none;
   }
-  .proxy-card:hover {
-    border-color: var(--border-strong);
-    transform: translateY(-1px);
-    background: var(--hover);
-  }
-  .proxy-card:hover::after {
-    opacity: 1;
+  @media (hover: hover) {
+    .proxy-card:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-1px);
+      background: var(--hover);
+    }
+    .proxy-card:hover::after {
+      opacity: 1;
+    }
   }
   .proxy-card.now {
     background: linear-gradient(
@@ -1832,8 +1833,10 @@
     justify-content: center;
     transition: opacity var(--transition-fast);
   }
-  button.lat:hover {
-    opacity: 0.85;
+  @media (hover: hover) {
+    button.lat:hover {
+      opacity: 0.85;
+    }
   }
   button.lat:focus-visible {
     outline: 2px solid var(--accent);

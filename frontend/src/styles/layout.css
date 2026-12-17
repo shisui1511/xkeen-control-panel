@@ -290,7 +290,7 @@ body.drawer-locked {
   }
 
   .nav-item:hover svg {
-    opacity: 0.85;
+    color: var(--fg-primary);
   }
 }
 
@@ -316,13 +316,11 @@ body.drawer-locked {
 
 .nav-item svg {
   flex: 0 0 15px;
-  color: currentColor;
-  opacity: 0.6;
+  color: var(--fg-dim);
 }
 
 .nav-item[aria-current='page'] svg {
   color: var(--accent);
-  opacity: 1;
 }
 
 .nav-item .lbl,
@@ -633,7 +631,7 @@ body.drawer-locked {
   min-width: 0 !important;
   align-items: center !important;
   justify-content: center !important;
-  padding: var(--spacing-6) !important;
+  padding: var(--spacing-6);
 }
 
 /* Fullscreen CodeMirror editor (below --z-modal so confirm dialogs stay visible) */

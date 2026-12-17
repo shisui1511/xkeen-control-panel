@@ -1001,7 +1001,7 @@
 
                   <button
                     type="button"
-                    class="copy-row-btn"
+                    class="copy-row-btn tap-zone-44"
                     onclick={() => copyRow(item.log)}
                     title={$t('logs.copy_row')}
                     aria-label={$t('logs.copy_row')}
@@ -1013,6 +1013,7 @@
                       fill="none"
                       stroke="currentColor"
                       stroke-width="2"
+                      aria-hidden="true"
                     >
                       <rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path
                         d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
@@ -1033,6 +1034,7 @@
                 fill="none"
                 stroke="currentColor"
                 stroke-width="1.5"
+                aria-hidden="true"
               >
                 <circle cx="12" cy="12" r="10" /><line x1="8" y1="12" x2="16" y2="12" />
               </svg>
@@ -1408,7 +1410,7 @@
     font-size: var(--font-size-xs);
     font-variant-ligatures: none;
     hyphens: none;
-    line-height: 28px;
+    line-height: var(--leading-normal);
     color: var(--fg-terminal);
     scrollbar-width: thin;
     scrollbar-color: var(--scrollbar-terminal-thumb) var(--scrollbar-terminal-track);
@@ -1461,14 +1463,19 @@
     align-items: flex-start;
   }
 
-  .log-row:hover {
-    background: color-mix(in srgb, var(--fg-terminal-info) 10%, transparent);
-  }
-
-  .log-row:hover .copy-row-btn,
   .log-row:focus-within .copy-row-btn,
   .copy-row-btn:focus-visible {
     opacity: 1;
+  }
+
+  @media (hover: hover) {
+    .log-row:hover {
+      background: color-mix(in srgb, var(--fg-terminal-info) 10%, transparent);
+    }
+
+    .log-row:hover .copy-row-btn {
+      opacity: 1;
+    }
   }
 
   /* Полоса слева — ошибку и предупреждение видно краем глаза при быстрой прокрутке */
@@ -1478,18 +1485,20 @@
     color: var(--fg-terminal-danger);
   }
 
-  .row-error:hover {
-    background: color-mix(in srgb, var(--fg-terminal-danger) 16%, transparent);
-  }
-
   .row-warning {
     background: color-mix(in srgb, var(--fg-terminal-warning) 9%, transparent);
     color: var(--fg-terminal-warning);
     box-shadow: inset 3px 0 0 var(--fg-terminal-warning);
   }
 
-  .row-warning:hover {
-    background: color-mix(in srgb, var(--fg-terminal-warning) 15%, transparent);
+  @media (hover: hover) {
+    .row-error:hover {
+      background: color-mix(in srgb, var(--fg-terminal-danger) 16%, transparent);
+    }
+
+    .row-warning:hover {
+      background: color-mix(in srgb, var(--fg-terminal-warning) 15%, transparent);
+    }
   }
 
   .row-debug {
@@ -1517,7 +1526,7 @@
     border-radius: var(--radius-xs);
     background: color-mix(in srgb, var(--fg-terminal) 8%, transparent);
     color: var(--fg-terminal-dim);
-    line-height: 18px;
+    line-height: var(--leading-normal);
     vertical-align: middle;
     max-width: 70px;
     overflow: hidden;
@@ -1533,7 +1542,7 @@
 
   .lvl-badge {
     display: inline-block;
-    line-height: 18px;
+    line-height: var(--leading-normal);
     vertical-align: middle;
     padding: 1px var(--spacing-1);
     font-size: var(--font-size-xs);
@@ -1606,9 +1615,11 @@
     flex-shrink: 0;
   }
 
-  .copy-row-btn:hover {
-    color: var(--fg-terminal);
-    background: color-mix(in srgb, var(--fg-terminal) 10%, transparent);
+  @media (hover: hover) {
+    .copy-row-btn:hover {
+      color: var(--fg-terminal);
+      background: color-mix(in srgb, var(--fg-terminal) 10%, transparent);
+    }
   }
 
   /* Empty State */
@@ -1696,11 +1707,7 @@
        вверх; с фокусом внутри (идёт поиск) остаётся на месте */
     .logs-toolbar {
       max-height: 320px;
-      transition:
-        max-height var(--duration-move) var(--ease-out),
-        opacity var(--transition-fast),
-        padding var(--duration-move) var(--ease-out),
-        margin var(--duration-move) var(--ease-out);
+      transition: opacity var(--transition-fast);
     }
 
     .logs-toolbar.tb-collapsed:not(:focus-within) {
@@ -1844,7 +1851,7 @@
   /* Без наведения (сенсорный экран) кнопка копирования строки всегда видна */
   @media (hover: none), (pointer: coarse) {
     .copy-row-btn {
-      opacity: 0.75;
+      opacity: 1;
       min-width: 44px;
       display: inline-flex;
       align-items: center;

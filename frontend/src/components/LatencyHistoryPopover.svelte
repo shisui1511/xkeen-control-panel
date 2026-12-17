@@ -275,8 +275,10 @@
     cursor: pointer;
   }
 
-  .sparkline-bar:hover {
-    opacity: 0.8;
+  @media (hover: hover) {
+    .sparkline-bar:hover {
+      opacity: 0.8;
+    }
   }
 
   .history-list {

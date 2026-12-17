@@ -129,6 +129,10 @@ summary::-webkit-details-marker {
 }
 
 /* ------------ Typography (3 working weights: 400 / 500 / 600) ------------- */
+:where(strong, b) {
+  font-weight: 600;
+}
+
 h1 {
   font-size: var(--font-size-2xl);
   font-weight: 600;
@@ -1733,16 +1737,19 @@ td.mono,
     min-height: 44px;
   }
 
+  .card .card-title :is(.ct-actions, .card-actions) > :is(button, .ct-btn) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
   .tap-zone-44,
   .btn-xs,
-  .card .card-title :is(.ct-actions, .card-actions) > :is(button, .ct-btn),
   :is(.about-link, .source-pill, .accent-swatch, .key-btn, .install-link, .gc-lat-box) {
     position: relative;
   }
 
   .tap-zone-44::after,
   .btn-xs::after,
-  .card .card-title :is(.ct-actions, .card-actions) > :is(button, .ct-btn)::after,
   :is(
     .about-link,
     .source-pill,

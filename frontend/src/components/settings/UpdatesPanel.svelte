@@ -1284,7 +1284,7 @@
 
   .whats-new code {
     font-family: var(--font-family-mono);
-    font-size: 0.92em;
+    font-size: var(--font-size-xs);
     padding: 1px var(--spacing-1-5);
     border-radius: var(--radius-xs);
     background: var(--surface-tint);

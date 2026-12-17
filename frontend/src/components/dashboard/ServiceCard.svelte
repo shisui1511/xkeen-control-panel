@@ -454,8 +454,9 @@
     .svc-more {
       display: inline-grid;
       place-items: center;
-      width: 40px;
-      height: 40px;
+      width: var(--btn-h);
+      height: var(--btn-h);
+      touch-action: manipulation;
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
       background: var(--bg-elevated);

@@ -1,7 +1,7 @@
 // Страж типографических шкал: проверяет белый список значений font-size, font-family и font-weight
 // во всех frontend/src/**/*.{svelte,css} (исключая @font-face в src/styles/fonts.css и
 // объявления токенов --font-* в src/styles/tokens.css).
-//   font-size   — только var(--font-size-*), относительные единицы (em, %), inherit и 0.
+//   font-size   — только var(--font-size-*), относительные единицы >= 1em / 100%, inherit и 0.
 //   font-family — только var(--font-family-*), inherit и 'TwemojiMozilla' (или их стек).
 //   font-weight — только 400, 500, 600, normal, inherit или var(--font-weight-*); 700/800
 //                 допускаются исключительно для логотипа (.brand-text / .login-brand).
@@ -10,7 +10,8 @@ const path = require('path');
 
 const SRC_ROOT = path.join(__dirname, '../src');
 
-const ALLOWED_FONT_SIZE = /^(?:var\(\s*--font-size-[a-z0-9-]+\s*\)|\d*\.?\d+(?:em|%)|inherit|0)$/;
+const ALLOWED_FONT_SIZE =
+  /^(?:var\(\s*--font-size-[a-z0-9-]+\s*\)|(?:[1-9]\d*(?:\.\d+)?)em|100%|inherit|0)$/;
 const ALLOWED_FONT_FAMILY_ITEM =
   /^(?:var\(\s*--font-family-[a-z0-9-]+\s*\)|inherit|['"]TwemojiMozilla['"])$/;
 const ALLOWED_FONT_WEIGHT =

@@ -123,8 +123,17 @@
     transition: background var(--transition-fast);
   }
 
-  .preset-row:hover {
-    background: var(--hover);
+  @media (hover: hover) {
+    .preset-row:hover {
+      background: var(--hover);
+    }
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .preset-row {
+      min-height: 44px;
+      touch-action: manipulation;
+    }
   }
 
   .preset-row.active {

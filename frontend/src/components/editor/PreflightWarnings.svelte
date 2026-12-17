@@ -119,7 +119,7 @@
 
   .warning-code-token {
     font-family: var(--font-family-mono);
-    font-size: 0.85em;
+    font-size: var(--font-size-xs);
     padding: 1px var(--spacing-1);
     border-radius: var(--radius-xs);
     background: var(--badge-surface);
