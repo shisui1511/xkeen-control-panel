@@ -102,9 +102,9 @@ type kernelFile struct {
 	before, after []byte
 }
 
-// profileLink сообщает, что алиас ведёт в profiles/ своего корня. Профили
-// (в том числе прошедшие adopt) — файлы пользователя: их не читают и не правят.
-func (tree *kernelTree) profileLink(target string) bool {
+// profileRel возвращает нормализованный путь вида "profiles/..." внутри корня
+// Mihomo, если алиас config.yaml ведёт в profiles/ своего корня.
+func (tree *kernelTree) profileRel(target string) (string, bool) {
 	rel := target
 	if filepath.IsAbs(target) {
 		rel = ""
@@ -115,7 +115,14 @@ func (tree *kernelTree) profileLink(target string) bool {
 			}
 		}
 	}
-	return filepath.IsLocal(rel) && strings.HasPrefix(filepath.ToSlash(filepath.Clean(rel)), "profiles/")
+	if !filepath.IsLocal(rel) {
+		return "", false
+	}
+	slashed := filepath.ToSlash(filepath.Clean(rel))
+	if !strings.HasPrefix(slashed, "profiles/") {
+		return "", false
+	}
+	return slashed, true
 }
 
 // openConfig прослеживает только один относительный алиас верхнего уровня.
@@ -136,7 +143,10 @@ func (tree *kernelTree) openConfig(name string) (*kernelFile, error) {
 			if err != nil {
 				return nil, errUnsafePath
 			}
-			if tree.profileLink(target) {
+			if rel, ok := tree.profileRel(target); ok {
+				if configlayer.IsPanelFileName(configlayer.KernelMihomo, rel) {
+					return nil, errNotOwned
+				}
 				return nil, errPreserved
 			}
 			if !filepath.IsLocal(target) || filepath.Clean(target) != target {

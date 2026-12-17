@@ -166,6 +166,161 @@ func TestRouterCoresScanXray(t *testing.T) {
 	rtCoresXrayTest(t, valid)
 
 	rtCoresScanAllSections(t, filepath.Join(base, "full"), files)
+
+	t.Run("ParseKernelVersion", func(t *testing.T) {
+		cases := []struct {
+			raw    string
+			want   Version
+			status VersionStatus
+		}{
+			{raw: "XKeen 2.2 Stable", want: Version{Major: 2, Minor: 2, Patch: 0}, status: VersionOK},
+			{raw: "Версия XKeen 2.0.1 Beta", want: Version{Major: 2, Minor: 0, Patch: 1}, status: VersionOK},
+			{raw: "alpha-abc", want: Version{}, status: VersionUndetermined},
+		}
+		for _, tc := range cases {
+			got, st := ParseKernelVersion(tc.raw)
+			if st != tc.status || got != tc.want {
+				t.Errorf("ParseKernelVersion(%q) = (%+v, %q), ожидалось (%+v, %q)", tc.raw, got, st, tc.want, tc.status)
+			}
+		}
+		views := KernelVersionViews([]KernelVersionInput{{Name: "xkeen", Installed: true, Version: "XKeen 2.2 Stable"}})
+		if len(views) == 0 || views[0].Name != "xkeen" || views[0].Status != statusOK {
+			t.Errorf("KernelVersionViews(XKeen 2.2 Stable) = %+v, ожидался status=%q", views, statusOK)
+		}
+	})
+
+	t.Run("OrphanStartupAndFileOwner", func(t *testing.T) {
+		xrayBin := rtCoresXrayBin(t)
+		mihomoBin := ""
+		if _, err := os.Stat(rtMhBin); err == nil {
+			mihomoBin = rtMhBin
+		} else if p, err := exec.LookPath("mihomo"); err == nil {
+			mihomoBin = p
+		}
+		if mihomoBin == "" {
+			t.Skip("Mihomo не установлен на устройстве")
+		}
+		work := rtLiveDir(t)
+		dataDir := filepath.Join(work, "data")
+		xrayDir := filepath.Join(work, "xray")
+		mihomoDir := filepath.Join(work, "mihomo")
+		mihomoProfiles := filepath.Join(mihomoDir, "profiles")
+		for _, d := range []string{dataDir, xrayDir, mihomoProfiles} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		xrayOrphan := filepath.Join(xrayDir, "99_xcp-log.json")
+		xrayUser := filepath.Join(xrayDir, "04_outbounds.json")
+		if err := os.WriteFile(xrayOrphan, []byte(`{"log":{"loglevel":"warning"}}`+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(xrayUser, []byte(rtCoresOutboundBody), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		panelProf := filepath.Join(mihomoProfiles, "xcp-main.yaml")
+		panelBody := []byte("mixed-port: 19000\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n")
+		if err := os.WriteFile(panelProf, panelBody, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mihomoCfg := filepath.Join(mihomoDir, "config.yaml")
+		if err := os.Symlink(PanelMihomoProfile, mihomoCfg); err != nil {
+			t.Fatal(err)
+		}
+
+		roots := Roots{Xray: xrayDir, Mihomo: mihomoDir}
+		layer, err := New(Options{
+			DataDir: dataDir,
+			Roots:   roots,
+			Binaries: func() Binaries {
+				return Binaries{Xray: xrayBin, Mihomo: mihomoBin}
+			},
+		})
+		if err != nil {
+			t.Fatalf("New layer: %v", err)
+		}
+		defer layer.Stop()
+
+		if hasStartupState(layer.store.Snapshot(), false) {
+			t.Fatal("ожидалось пустое состояние слоя (!hasStartupState)")
+		}
+
+		// На пустом Store не-отпущенные файлы панели классифицируются как OwnerPanel без TakeSections.
+		idx := layer.FileOwnerIndex()
+		for _, p := range []string{xrayOrphan, panelProf, mihomoCfg} {
+			info := idx.FileOwner(p)
+			if info.Owner != OwnerPanel || info.TakeKernel != "" || len(info.TakeSections) != 0 {
+				t.Errorf("FileOwner(%s) = %+v, ожидался Owner=%q без TakeSections", p, info, OwnerPanel)
+			}
+		}
+
+		// plannedContent видит удаление цели симлинка config.yaml через plan.Orphans.
+		resolvedPanel, err := filepath.EvalSymlinks(panelProf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, deleted := plannedContent(mihomoDir, resolvedPanel, Plan{
+			Orphans: []OrphanFile{{Kernel: KernelMihomo, RelPath: PanelMihomoProfile}},
+		}); !deleted {
+			t.Errorf("plannedContent не сообщил deleted=true для %s в plan.Orphans", PanelMihomoProfile)
+		}
+
+		// Без резервного profiles/config-xkeen*.yaml чистый старт сохраняет валидным
+		// симлинк config.yaml -> profiles/xcp-main.yaml, но убирает сироту Xray (99_xcp-log.json).
+		tmpBase := filepath.Join(dataDir, "tmp")
+		if reconcileOrphanedMihomoProfile(context.Background(), tmpBase, roots, State{}, mihomoBin) {
+			t.Error("reconcileOrphanedMihomoProfile вернул true без резервного profiles/config-xkeen*.yaml")
+		}
+		layer.runOrphanStartup(ApplyRequest{Trigger: TriggerStartup, Source: SourceApplied})
+
+		if _, err := os.Lstat(xrayOrphan); !os.IsNotExist(err) {
+			t.Errorf("сиротский %s не удалён при чистом старте без резервного профиля Mihomo: err=%v", xrayOrphan, err)
+		}
+		if got, err := os.ReadFile(xrayUser); err != nil || string(got) != rtCoresOutboundBody {
+			t.Errorf("пользовательский %s повреждён после runOrphanStartup: err=%v", xrayUser, err)
+		}
+		if target, err := os.Readlink(mihomoCfg); err != nil || target != PanelMihomoProfile {
+			t.Errorf("симлинк config.yaml без fallback изменён на %q (err=%v), ожидался %q", target, err, PanelMihomoProfile)
+		}
+		if got, err := os.ReadFile(panelProf); err != nil || !bytes.Equal(got, panelBody) {
+			t.Errorf("цель активного симлинка %s не сохранена без fallback: err=%v", panelProf, err)
+		}
+
+		// При синтаксически битом резервном profiles/config-xkeen.yaml проверка mihomo -t
+		// отклоняет откат: возвращается false, симлинк config.yaml остаётся на profiles/xcp-main.yaml.
+		xkeenProf := filepath.Join(mihomoProfiles, "config-xkeen.yaml")
+		if err := os.WriteFile(xkeenProf, []byte("mixed-port: [broken\n:\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if reconcileOrphanedMihomoProfile(context.Background(), tmpBase, roots, State{}, mihomoBin) {
+			t.Fatal("reconcileOrphanedMihomoProfile переключил config.yaml на синтаксически битый profiles/config-xkeen.yaml")
+		}
+		if target, err := os.Readlink(mihomoCfg); err != nil || target != PanelMihomoProfile {
+			t.Errorf("симлинк config.yaml после битого fallback изменён на %q (err=%v), ожидался %q", target, err, PanelMihomoProfile)
+		}
+
+		// При валидном резервном profiles/config-xkeen.yaml reconcileOrphanedMihomoProfile
+		// проходит проверку mihomo -t и переключает осиротевший config.yaml -> profiles/xcp-main.yaml на него.
+		if err := os.WriteFile(xkeenProf, panelBody, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if !reconcileOrphanedMihomoProfile(context.Background(), tmpBase, roots, State{}, mihomoBin) {
+			t.Fatal("reconcileOrphanedMihomoProfile не переключил config.yaml на profiles/config-xkeen.yaml")
+		}
+		resolvedCfg, err := filepath.EvalSymlinks(mihomoCfg)
+		if err != nil {
+			t.Fatalf("EvalSymlinks(config.yaml): %v", err)
+		}
+		resolvedFallback, err := filepath.EvalSymlinks(xkeenProf)
+		if err != nil {
+			t.Fatalf("EvalSymlinks(config-xkeen.yaml): %v", err)
+		}
+		if resolvedCfg != resolvedFallback {
+			t.Errorf("config.yaml указывает на %q, ожидался %q", resolvedCfg, resolvedFallback)
+		}
+	})
 }
 
 const (

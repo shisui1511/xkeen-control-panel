@@ -76,7 +76,6 @@
     "components/rules/RuleProviderContentModal.svelte": 1
   },
   "checkbox": {
-    "Login.svelte": 1,
     "components/config/groups/GroupEditModal.svelte": 3,
     "components/config/lists/SourceGroup.svelte": 1,
     "components/config/lists/StandardSetsGroup.svelte": 1,
@@ -107,7 +106,6 @@
     "components/config/lists/FinishModal.svelte": 1,
     "components/config/lists/SourceRow.svelte": 1,
     "components/config/lists/UpdateCard.svelte": 1,
-    "components/config/nodes/AddSourceField.svelte": 1,
     "components/config/nodes/SourceSettingsModal.svelte": 1,
     "components/config/profiles/ProfileRow.svelte": 2,
     "components/config/rules/ListPickerModal.svelte": 1,

@@ -239,7 +239,7 @@
 
     {#if checkFailure !== ''}
       <div class="alert alert-error eu-alert" role="alert" data-testid="geo-url-check-error">
-        <Icon name="warning" size={16} class="icon-first-line" />
+        <Icon name="warning" size={16} firstLine />
         <span>{checkFailure}</span>
       </div>
     {/if}
@@ -253,7 +253,7 @@
       </div>
     {:else if previewFailure !== ''}
       <div class="alert alert-error eu-alert" role="alert" data-testid="geo-url-preview-error">
-        <Icon name="warning" size={16} class="icon-first-line" />
+        <Icon name="warning" size={16} firstLine />
         <span>{previewFailure}</span>
       </div>
     {:else if preview && fresh !== null && !blocked}
@@ -291,7 +291,7 @@
 
     {#if writeFailure !== ''}
       <div class="alert alert-error eu-alert" role="alert" data-testid="geo-url-error">
-        <Icon name="warning" size={16} class="icon-first-line" />
+        <Icon name="warning" size={16} firstLine />
         <span>{writeFailure}</span>
       </div>
     {/if}

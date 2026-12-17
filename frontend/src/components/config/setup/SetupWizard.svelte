@@ -408,6 +408,7 @@
       title={$t('cfg.load_error_title')}
       description={$t('cfg.load_error_body')}
       ctaText={$t('cfg.load_error_retry')}
+      ctaAriaLabel={$t('cfg.setup.load_retry_aria')}
       plain
       oncta={retry}
     />
@@ -527,6 +528,8 @@
   @media (min-width: 1024px) {
     .setup-page {
       max-width: 720px;
+      margin-inline: auto;
+      width: 100%;
     }
   }
 

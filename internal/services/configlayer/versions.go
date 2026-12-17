@@ -127,12 +127,20 @@ const (
 // отсутствующая патч-часть читается как 0 («2.0» → 2.0.0).
 var versionRe = regexp.MustCompile(`^v?(\d+)\.(\d+)(?:\.(\d+))?`)
 
+// xkeenPrefixRe снимает ведущий префикс «XKeen » / «Версия XKeen » / «Version XKeen »
+// из вывода `xkeen -v` (например, «XKeen 2.2 Stable» → «2.2 Stable»).
+var xkeenPrefixRe = regexp.MustCompile(`(?i)^(?:(?:Версия|Version)\s+)?XKeen\s+`)
+
 // ParseKernelVersion разбирает сырую строку версии. Пустая строка, Alpha-сборка
 // Mihomo («alpha-<хэш>») и всё нераспознанное («unknown», «error») дают
 // VersionUndetermined: такая версия не сравнивается с релизными номерами и
 // не должна выключать функции ложно (T-144-05).
 func ParseKernelVersion(raw string) (Version, VersionStatus) {
 	s := strings.TrimSpace(raw)
+	if s == "" || strings.HasPrefix(strings.ToLower(s), "alpha") {
+		return Version{}, VersionUndetermined
+	}
+	s = strings.TrimSpace(xkeenPrefixRe.ReplaceAllString(s, ""))
 	if s == "" || strings.HasPrefix(strings.ToLower(s), "alpha") {
 		return Version{}, VersionUndetermined
 	}

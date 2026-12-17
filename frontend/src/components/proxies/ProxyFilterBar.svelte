@@ -44,8 +44,18 @@
       value={viewMode}
       ariaLabel={$t('proxies.view_mode_label')}
       items={[
-        { value: 'grid', label: $t('proxies.view_mode_grid'), icon: ViewGrid },
-        { value: 'list', label: $t('proxies.view_mode_list'), icon: ViewList }
+        {
+          value: 'grid',
+          label: $t('proxies.view_mode_grid'),
+          ariaLabel: $t('proxies.view_mode_grid'),
+          icon: ViewGrid
+        },
+        {
+          value: 'list',
+          label: $t('proxies.view_mode_list'),
+          ariaLabel: $t('proxies.view_mode_list'),
+          icon: ViewList
+        }
       ]}
       onchange={(mode) => (viewMode = mode as ProxiesViewMode)}
     />
@@ -64,6 +74,7 @@
       fill="none"
       stroke="currentColor"
       stroke-width="2"
+      aria-hidden="true"
     >
       <polyline points="6 9 12 15 18 9" />
       <polyline points="6 4 12 10 18 4" />
@@ -84,6 +95,7 @@
       fill="none"
       stroke="currentColor"
       stroke-width="2"
+      aria-hidden="true"
     >
       <polyline points="18 15 12 9 6 15" />
       <polyline points="18 20 12 14 6 20" />
@@ -104,6 +116,7 @@
       fill="none"
       stroke="currentColor"
       stroke-width="2"
+      aria-hidden="true"
     >
       <path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5" />
     </svg>
@@ -125,19 +138,31 @@
   }
 
   .group-search {
-    padding: var(--spacing-1-5) var(--spacing-3);
-    border: 1px solid var(--border);
+    min-height: var(--input-h);
+    height: var(--input-h);
+    box-sizing: border-box;
+    padding: 0 var(--spacing-3);
+    border: 1px solid var(--border-control);
     background: var(--bg-elevated);
     color: var(--fg-primary);
     border-radius: var(--radius-sm);
-    font-size: var(--font-size-sm);
-    width: 200px;
-    transition: border-color var(--transition-normal);
+    font-size: var(--font-size-base);
+    width: clamp(220px, 20vw, 320px);
+    transition:
+      border-color var(--transition-fast),
+      box-shadow var(--transition-fast);
   }
 
   .group-search:focus {
     border-color: var(--accent);
     outline: 2px solid transparent;
+    box-shadow: var(--shadow-focus);
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .group-search {
+      font-size: var(--font-size-lg);
+    }
   }
 
   /* Телефон: поиск — отдельной строкой, остальное — одной строкой значков
@@ -145,8 +170,6 @@
   @media (max-width: 768px) {
     .group-search {
       width: 100%;
-      font-size: var(--font-size-lg);
-      padding: var(--spacing-2) var(--spacing-3);
     }
 
     .fb-label,

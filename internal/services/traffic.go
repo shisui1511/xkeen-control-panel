@@ -206,6 +206,7 @@ type TrafficQuotaService struct {
 	topClients        []ClientTraffic
 	totalClientsBytes int64 // sum across ALL LAN clients, before topClients is truncated to 5
 	trafficSubs       map[chan []byte]struct{}
+	lastTrafficRaw    []byte // последний JSON-снимок трафика (защищено trafficSubsMu)
 	trafficSubsMu     sync.RWMutex
 
 	mihomoSvc          *MihomoService
@@ -396,6 +397,9 @@ func (s *TrafficQuotaService) streamDown(label string, err error) {
 		l.failing = true
 	}
 	s.wsLinksMu.Unlock()
+	if label == "traffic" {
+		s.clearLastTrafficRaw()
+	}
 	if logIt {
 		log.Printf("TrafficQuota: WS %s недоступен: %v — повторы без записи в журнал до восстановления", label, err)
 	}
@@ -466,7 +470,9 @@ func (s *TrafficQuotaService) handleKernelSleep(label string, stopped bool) {
 		"total_clients_bytes": totalClientsBytesCopy,
 	}
 	if raw, err := json.Marshal(trafficPayload); err == nil {
-		s.broadcastTraffic(raw)
+		s.sendTraffic(raw, false)
+	} else {
+		s.clearLastTrafficRaw()
 	}
 
 	// Broadcast empty connections array to subscribers (D-25).
@@ -660,7 +666,6 @@ func (s *TrafficQuotaService) GetStats() map[string]interface{} {
 
 func (s *TrafficQuotaService) ResetStats() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	s.proxyStats = make(map[string]*ProxyTraffic)
 
@@ -676,7 +681,10 @@ func (s *TrafficQuotaService) ResetStats() error {
 	}
 	s.peaks.WeekStart = time.Date(now.Year(), now.Month(), now.Day()-offset, 0, 0, 0, 0, now.Location()).Unix()
 
-	return s.saveLocked(true)
+	err := s.saveLocked(true)
+	s.mu.Unlock()
+	s.clearLastTrafficRaw()
+	return err
 }
 
 // --- Collector ---
@@ -979,12 +987,92 @@ func (s *TrafficQuotaService) processConnSnapshot(connections []mihomoConn) {
 	}
 }
 
-// SubscribeTraffic регистрирует канал для получения снимков трафика.
+// clearLastTrafficRaw очищает кешированный кадр трафика (при обрыве потока,
+// переходе ядра в сон или сбросе статистики), чтобы новые подписчики не
+// получали устаревшие ненулевые скорости.
+func (s *TrafficQuotaService) clearLastTrafficRaw() {
+	s.trafficSubsMu.Lock()
+	s.lastTrafficRaw = nil
+	s.trafficSubsMu.Unlock()
+}
+
+// initialTrafficSnapshot формирует начальный JSON-снимок трафика с нулевыми
+// скоростями и текущими пиками/клиентами под s.mu, если служба активна.
+// Вызывается строго вне s.trafficSubsMu, чтобы исключить инверсию мьютексов.
+func (s *TrafficQuotaService) initialTrafficSnapshot() []byte {
+	if !s.kernelAlive() {
+		return nil
+	}
+	s.wsLinksMu.Lock()
+	connected := s.wsLinkLocked("traffic").connected
+	s.wsLinksMu.Unlock()
+	if !connected {
+		return nil
+	}
+	s.mu.RLock()
+	if s.asleep {
+		s.mu.RUnlock()
+		return nil
+	}
+	conns := s.activeConnsCount
+	tcp := s.tcpConnsCount
+	udp := s.udpConnsCount
+	peaksCopy := s.peaks
+	topClientsCopy := make([]ClientTraffic, len(s.topClients))
+	copy(topClientsCopy, s.topClients)
+	totalClientsBytesCopy := s.totalClientsBytes
+	s.mu.RUnlock()
+
+	payload := map[string]interface{}{
+		"up":                  int64(0),
+		"down":                int64(0),
+		"connections":         conns,
+		"tcp_connections":     tcp,
+		"udp_connections":     udp,
+		"peaks":               peaksCopy,
+		"top_clients":         topClientsCopy,
+		"total_clients_bytes": totalClientsBytesCopy,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+// SubscribeTraffic регистрирует канал для получения снимков трафика и
+// неблокирующе помещает в него последний кешированный кадр (или начальный
+// снимок при активной службе) для мгновенной отрисовки клиента /api/traffic/ws.
 func (s *TrafficQuotaService) SubscribeTraffic() (ch chan []byte, unsub func()) {
 	ch = make(chan []byte, 4)
+
 	s.trafficSubsMu.Lock()
-	s.trafficSubs[ch] = struct{}{}
-	s.trafficSubsMu.Unlock()
+	if len(s.lastTrafficRaw) > 0 {
+		initial := append([]byte(nil), s.lastTrafficRaw...)
+		s.trafficSubs[ch] = struct{}{}
+		select {
+		case ch <- initial:
+		default:
+		}
+		s.trafficSubsMu.Unlock()
+	} else {
+		s.trafficSubsMu.Unlock()
+		fallback := s.initialTrafficSnapshot()
+		s.trafficSubsMu.Lock()
+		initial := fallback
+		if len(s.lastTrafficRaw) > 0 {
+			initial = append([]byte(nil), s.lastTrafficRaw...)
+		}
+		s.trafficSubs[ch] = struct{}{}
+		if len(initial) > 0 {
+			select {
+			case ch <- initial:
+			default:
+			}
+		}
+		s.trafficSubsMu.Unlock()
+	}
+
 	unsub = func() {
 		s.trafficSubsMu.Lock()
 		delete(s.trafficSubs, ch)
@@ -993,16 +1081,29 @@ func (s *TrafficQuotaService) SubscribeTraffic() (ch chan []byte, unsub func()) 
 	return
 }
 
-// broadcastTraffic рассылает raw JSON-снимок трафика всем подписчикам WebSocket.
-func (s *TrafficQuotaService) broadcastTraffic(raw []byte) {
-	s.trafficSubsMu.RLock()
-	defer s.trafficSubsMu.RUnlock()
+// sendTraffic рассылает raw JSON-снимок трафика всем подписчикам WebSocket.
+// При cache=true сохраняет копию raw в lastTrafficRaw под тем же trafficSubsMu.Lock;
+// при cache=false сбрасывает кеш (переход ядра в сон).
+func (s *TrafficQuotaService) sendTraffic(raw []byte, cache bool) {
+	s.trafficSubsMu.Lock()
+	defer s.trafficSubsMu.Unlock()
+	if cache {
+		s.lastTrafficRaw = append([]byte(nil), raw...)
+	} else {
+		s.lastTrafficRaw = nil
+	}
 	for ch := range s.trafficSubs {
 		select {
 		case ch <- raw:
 		default: // медленный клиент — пропускаем
 		}
 	}
+}
+
+// broadcastTraffic рассылает raw JSON-снимок трафика всем подписчикам WebSocket
+// и кеширует его для немедленной выдачи новым подписчикам.
+func (s *TrafficQuotaService) broadcastTraffic(raw []byte) {
+	s.sendTraffic(raw, true)
 }
 
 func (s *TrafficQuotaService) trafficWSLoop() {
@@ -1020,6 +1121,7 @@ func (s *TrafficQuotaService) streamTraffic(ctx context.Context, info Controller
 		return fmt.Errorf("dial: %w", err)
 	}
 	defer conn.Close()
+	defer s.clearLastTrafficRaw()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	s.streamUp("traffic")

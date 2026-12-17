@@ -246,8 +246,9 @@
   // Следует за запросом при каждом его изменении; переключатель пользователя действует между ними
   let showSidebar = $derived(!narrowQuery.current);
 
-  // Сенсорный экран или узкое окно: подсказки клавиатуры в пустом состоянии не нужны
-  const TOUCH_LAYOUT_QUERY = '(max-width: 768px), (pointer: coarse)';
+  // Узкое окно или устройство без ховера с грубым указателем: подсказки клавиатуры не нужны
+  // (широкоэкранные ноутбуки с тачскрином и мышью сохраняют десктопные подсказки).
+  const TOUCH_LAYOUT_QUERY = '(max-width: 768px), (hover: none) and (pointer: coarse)';
   const touchLayoutQuery = new MediaQuery(TOUCH_LAYOUT_QUERY);
   const isTouchLayout = $derived(touchLayoutQuery.current);
 
@@ -1488,9 +1489,10 @@
 {/snippet}
 
 <div class="editor-embedded">
-  <!-- Шапка «Файлов»: на ≤768 px кнопка «Файлы» открывает лист списка слева (EDT-02) -->
+  <!-- Шапка «Файлов»: на ≤768 px при открытых вкладках кнопка «Файлы» открывает лист списка слева (EDT-02);
+       на пустом экране остаётся единственная CTA «Показать файлы» в .editor-empty-actions -->
   <div class="editor-embedded-head">
-    {#if isNarrow}
+    {#if isNarrow && tabs.length > 0}
       <Button
         variant="secondary"
         size="sm"
@@ -1817,7 +1819,7 @@
 
   .editor-embedded .editor-workspace {
     flex: none;
-    height: clamp(520px, calc(100dvh - 280px), 900px);
+    height: clamp(420px, calc(100dvh - 340px), 860px);
   }
 
   .editor-embedded-head :global(.files-sheet-toggle) {
@@ -1873,7 +1875,7 @@
     position: absolute;
     inset: 0;
     background: color-mix(in srgb, var(--bg-card) 75%, transparent);
-    z-index: 10;
+    z-index: var(--z-sticky-banner);
   }
 
   .editor-cm-host :global(.cm-content) {
@@ -1933,7 +1935,6 @@
     gap: var(--spacing-2);
     padding: var(--spacing-2) var(--spacing-4);
     font-size: var(--font-size-sm);
-    font-weight: 500;
   }
 
   .editor-empty-shortcuts {

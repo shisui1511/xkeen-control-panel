@@ -135,6 +135,7 @@
   const groupSelectId = `${uid}-group`;
   const groupErrorId = `${uid}-group-error`;
   const groupNoneId = `${uid}-group-none`;
+  const groupNotSelectedId = `${uid}-group-not-selected`;
   const groupHintId = `${uid}-group-hint`;
 
   // Порядок блокировок (UI-SPEC «Порядок блокировок»): первая причина идёт первой
@@ -269,6 +270,11 @@
         return $t('cfg.routing.apply_busy_hint');
       case 'section':
         return $t('cfg.dns.block_section', { owner: sectionOwnerText(v.section_owner) });
+      case 'group':
+        if (!v.blocks.includes('routing') && !noGroups && !v.group?.missing) {
+          return $t('cfg.dns.group_not_selected');
+        }
+        return $t('cfg.dns.block_group');
       default:
         return $t(`cfg.dns.block_${b}`);
     }
@@ -391,9 +397,8 @@
   });
 
   // Группа-цель черновика: пустой id — группа по умолчанию (D-09, DEFAULT_DNS_GROUP_NAME).
-  // Группа не найдена среди имеющихся — пустое значение и строка ошибки; групп нет вовсе
-  // (маршрутизацию ведёт не панель) — поле неактивно без ошибки, причину называет строка
-  // блокировки 7
+  // Явно выбранная группа не найдена — ошибка «удалена»; групп нет вовсе (или по умолчанию не
+  // выбрана на конфиге без «Прокси») — нейтральное состояние без ложного «удалена»
   const DEFAULT_GROUP_NAME = DEFAULT_DNS_GROUP_NAME;
   const groupTarget = $derived.by<{ id: string; missing: string }>(() => {
     if (availableGroups.length === 0) return { id: '', missing: '' };
@@ -410,14 +415,26 @@
     const def = availableGroups.find((g) => g.name === DEFAULT_GROUP_NAME);
     if (def) return { id: def.id, missing: '' };
     if (!loaded) return { id: availableGroups[0].id, missing: '' };
-    return { id: '', missing: DEFAULT_GROUP_NAME };
+    return { id: '', missing: '' };
   });
   const selectedGroupId = $derived(groupTarget.id);
   const groupMissing = $derived(groupTarget.missing !== '');
   const noGroups = $derived($routingView !== null && availableGroups.length === 0);
-  // Поле группы связано с ошибкой (или строкой «групп нет») и с постоянной подсказкой
+  const groupNotSelected = $derived(
+    $routingView !== null && !noGroups && !groupMissing && selectedGroupId === ''
+  );
+  // Поле группы связано с ошибкой (или строкой «групп нет» / «не выбрана») и постоянной подсказкой
   const groupDescribedBy = $derived(
-    [groupMissing ? groupErrorId : noGroups ? groupNoneId : '', groupHintId]
+    [
+      groupMissing
+        ? groupErrorId
+        : noGroups
+          ? groupNoneId
+          : groupNotSelected
+            ? groupNotSelectedId
+            : '',
+      groupHintId
+    ]
       .filter(Boolean)
       .join(' ')
   );
@@ -554,10 +571,15 @@
 
   {#if view === null && $dnsLoadError}
     <div class="alert alert-error dns-alert" role="alert" data-testid="dns-load-error">
-      <Icon name="warning" size={16} class="icon-first-line" />
+      <span class="icon-first-line" aria-hidden="true"><Icon name="warning" size={16} /></span>
       <div class="dns-alert-body">
         <span>{$t('cfg.dns.load_error')}</span>
-        <Button variant="secondary" data-testid="dns-load-retry" onclick={() => void loadDns()}>
+        <Button
+          variant="secondary"
+          ariaLabel={$t('cfg.dns.load_retry_aria')}
+          data-testid="dns-load-retry"
+          onclick={() => void loadDns()}
+        >
           {$t('cfg.load_error_retry')}
         </Button>
       </div>
@@ -576,12 +598,13 @@
       data-testid="dns-stale"
     >
       {#if $dnsStale}
-        <Icon name="warning" size={14} class="icon-first-line" />
+        <span class="icon-first-line" aria-hidden="true"><Icon name="warning" size={14} /></span>
         <span>
           {$t('cfg.dns.stale_error')}
           <button
             type="button"
             class="dns-link"
+            aria-label={$t('cfg.dns.stale_retry_aria')}
             data-testid="dns-stale-retry"
             onclick={() => void loadDns()}
           >
@@ -617,7 +640,9 @@
       <ul class="dns-blocks">
         {#each blocks as b (b)}
           <li class="warning-text dns-block" id={blockId(b)} data-testid="dns-block-{b}">
-            <Icon name="warning" size={14} class="icon-first-line" />
+            <span class="icon-first-line" aria-hidden="true">
+              <Icon name="warning" size={14} />
+            </span>
             <span class="dns-block-text">
               {blockText(b, view)}
               {#if b === 'section' && onopenform}
@@ -661,7 +686,7 @@
 
     {#if view.state === 'unavailable'}
       <div class="dns-unavailable" data-testid="dns-unavailable">
-        <Icon name="info" size={16} class="icon-first-line" />
+        <span class="icon-first-line" aria-hidden="true"><Icon name="info" size={16} /></span>
         <div class="dns-unavailable-text">
           <p class="dns-body">{$t('cfg.dns.unavailable_body')}</p>
           {#if view.unavailable_reason}
@@ -695,8 +720,14 @@
                 <span class="warning-text dns-inline-warning">
                   {$t('cfg.dns.group_missing', { name: view.group.name || view.group.id })}
                 </span>
+              {:else if !view.group.id}
+                <span>
+                  {noGroups || view.blocks.includes('routing')
+                    ? $t('cfg.dns.group_none')
+                    : $t('cfg.dns.group_not_selected')}
+                </span>
               {:else}
-                <span class="dns-mono">{view.group.name}</span>
+                <span class="dns-mono">{view.group.name || view.group.id}</span>
               {/if}
               <a class="dns-link" href="#/config/groups">{$t('cfg.dns.open_groups')}</a>
             </dd>
@@ -714,7 +745,7 @@
               {#if upstreamsMore > 0}
                 <p class="dns-caption">{$t('cfg.dns.and_more', { n: upstreamsMore })}</p>
               {/if}
-              {#if view.group && !view.group.missing && (view.group.name || view.group.id)}
+              {#if view.group && !view.group.missing && view.group.id}
                 <p class="dns-caption">
                   {$t('cfg.dns.upstreams_via', { group: view.group.name || view.group.id })}
                 </p>
@@ -769,7 +800,9 @@
         <div class="dns-params-body">
           {#if showEditWindowHint}
             <p class="warning-text dns-params-warn" data-testid="dns-params-window-hint">
-              <Icon name="warning" size={14} class="icon-first-line" />
+              <span class="icon-first-line" aria-hidden="true">
+                <Icon name="warning" size={14} />
+              </span>
               <span>{$t('cfg.dns.edit_window_hint', { seconds: String($dnsWindowSeconds) })}</span>
             </p>
           {/if}
@@ -787,7 +820,7 @@
               onchange={(e) => updateGroup(e.currentTarget.value)}
             >
               {#if selectedGroupId === ''}
-                <option value="" disabled></option>
+                <option value="" disabled>{$t('cfg.dns.group_not_selected')}</option>
               {/if}
               {#each availableGroups as g (g.id)}
                 <option value={g.id}>{g.name}</option>
@@ -805,6 +838,14 @@
             {:else if noGroups}
               <p class="warning-text dns-field-error" id={groupNoneId} data-testid="dns-group-none">
                 {$t('cfg.dns.group_none')}
+              </p>
+            {:else if groupNotSelected}
+              <p
+                class="dns-caption dns-field-error"
+                id={groupNotSelectedId}
+                data-testid="dns-group-not-selected"
+              >
+                {$t('cfg.dns.group_not_selected')}
               </p>
             {/if}
             <p class="dns-caption" id={groupHintId} data-testid="dns-group-hint">
@@ -851,11 +892,11 @@
           </div>
         {/if}
         <p class="dns-note">
-          <Icon name="info" size={14} class="icon-first-line" />
+          <span class="icon-first-line" aria-hidden="true"><Icon name="info" size={14} /></span>
           <span>{$t('cfg.dns.firmware_note')}</span>
         </p>
         <p class="dns-note">
-          <Icon name="info" size={14} class="icon-first-line" />
+          <span class="icon-first-line" aria-hidden="true"><Icon name="info" size={14} /></span>
           <span>{$t('cfg.dns.scope_note')}</span>
         </p>
       </div>
@@ -966,10 +1007,10 @@
     list-style: none;
   }
 
-  .dns-block {
+  .warning-text.dns-block {
     display: flex;
     align-items: flex-start;
-    gap: var(--spacing-1);
+    gap: var(--spacing-2);
     margin: 0;
     line-height: 1.5;
   }
@@ -984,10 +1025,10 @@
     line-height: inherit;
   }
 
-  .dns-stale {
+  .warning-text.dns-stale {
     display: flex;
     align-items: flex-start;
-    gap: var(--spacing-1);
+    gap: var(--spacing-2);
     margin: 0;
     line-height: 1.5;
     min-width: 0;
@@ -1129,10 +1170,10 @@
     min-width: 0;
   }
 
-  .dns-params-warn {
+  .warning-text.dns-params-warn {
     display: flex;
     align-items: flex-start;
-    gap: var(--spacing-1);
+    gap: var(--spacing-2);
     margin: 0;
     line-height: 1.5;
     min-width: 0;
@@ -1184,6 +1225,10 @@
   }
 
   @media (max-width: 768px) {
+    .dns-actions :global(.btn) {
+      flex: 1 1 auto;
+    }
+
     /* одна колонка: подпись → значение остаётся sm 8px, как на широком экране */
     .dns-row {
       grid-template-columns: minmax(0, 1fr);
@@ -1192,7 +1237,6 @@
 
   @media (pointer: coarse), (max-width: 768px) {
     .dns-actions :global(.btn) {
-      flex: 1 1 auto;
       min-height: 44px;
     }
 

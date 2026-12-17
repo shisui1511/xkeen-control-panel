@@ -2,7 +2,12 @@
   import type { Attachment } from 'svelte/attachments';
   import { t } from '../i18n';
   import { formatTimeAgo } from '../lib/batchLatencyTester';
-  import { portalToBody, observeViewportReposition, clampToViewport } from '../lib/portal';
+  import {
+    portalToBody,
+    portalFocus,
+    observeViewportReposition,
+    clampToViewport
+  } from '../lib/portal';
 
   interface HistoryItem {
     time: string;
@@ -101,6 +106,7 @@
 
 <div
   {@attach portalToBody}
+  {@attach portalFocus(() => anchorEl)}
   {@attach popover}
   class="latency-history-popover"
   style="top: {top}px; left: {left}px;"

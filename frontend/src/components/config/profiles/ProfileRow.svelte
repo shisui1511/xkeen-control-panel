@@ -459,7 +459,7 @@
     min-width: 0;
   }
 
-  @media (pointer: coarse), (max-width: 768px) {
+  @media (max-width: 768px) {
     .pr-actions {
       flex: 1 1 100%;
     }

@@ -115,12 +115,16 @@ func (idx *FileOwnerIndex) FileOwner(path string) FileOwnerInfo {
 	}
 	info := FileOwnerInfo{Owner: OwnerUser}
 	// Отпущенный файл манифеста — файл пользователя (144 D-10), даже если его имя
-	// совпадает с шаблоном XKeen.
+	// совпадает с шаблоном XKeen или зарезервированным именем панели.
 	released := idx.released[resolved]
 	dir, name := filepath.Split(resolveDirSymlinks(path))
 	dir = filepath.Clean(dir)
 	switch {
 	case released:
+	case idx.xrayRoot != "" && dir == idx.xrayRoot && IsPanelFileName(KernelXray, name):
+		return FileOwnerInfo{Owner: OwnerPanel}
+	case idx.mihomoRoot != "" && isMihomoPanelPath(idx.mihomoRoot, resolved, path):
+		return FileOwnerInfo{Owner: OwnerPanel}
 	case idx.xrayRoot != "" && dir == idx.xrayRoot && xkeenTemplateFiles[name]:
 		info.Owner = OwnerXKeen
 	case idx.mihomoRoot != "" && dir == idx.mihomoRoot && name == mihomoConfigFile:
@@ -139,4 +143,16 @@ func (idx *FileOwnerIndex) FileOwner(path string) FileOwnerInfo {
 		info.TakeSections = append([]string(nil), idx.mihomoTake...)
 	}
 	return info
+}
+
+// isMihomoPanelPath проверяет, соответствует ли разрешённый или исходный путь
+// файла внутри корня Mihomo зарезервированному имени файла панели.
+func isMihomoPanelPath(mihomoRoot, resolved, orig string) bool {
+	if rel, ok := relInsideRoot(mihomoRoot, resolved); ok && IsPanelFileName(KernelMihomo, rel) {
+		return true
+	}
+	if rel, ok := relInsideRoot(mihomoRoot, resolveDirSymlinks(orig)); ok && IsPanelFileName(KernelMihomo, rel) {
+		return true
+	}
+	return false
 }

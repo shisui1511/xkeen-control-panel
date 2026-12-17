@@ -426,6 +426,11 @@ func plannedContent(root, resolvedConfig string, plan Plan) (data []byte, delete
 				return nil, true
 			}
 		}
+		for _, o := range plan.Orphans {
+			if o.Kernel == KernelMihomo && o.RelPath == rel {
+				return nil, true
+			}
+		}
 	}
 	return nil, false
 }

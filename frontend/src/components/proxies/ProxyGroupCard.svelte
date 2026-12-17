@@ -1382,9 +1382,11 @@
       background var(--transition-fast),
       opacity var(--transition-fast);
   }
-  .gc-pin-btn:hover:not(:disabled) {
-    color: var(--accent);
-    background: var(--hover);
+  @media (hover: hover) {
+    .gc-pin-btn:hover:not(:disabled) {
+      color: var(--accent);
+      background: var(--hover);
+    }
   }
   .gc-pin-btn[aria-pressed='true'] {
     color: var(--accent);
@@ -1746,7 +1748,7 @@
     padding: var(--spacing-1) var(--spacing-2-5);
     border-radius: var(--radius-full);
     font-size: var(--font-size-xs);
-    font-weight: 500;
+    font-weight: 600;
     background: var(--surface-tint);
     border: 1px solid var(--border);
     color: var(--fg-secondary);
@@ -2259,7 +2261,22 @@
     }
 
     :global(.group-list) .gc-head {
-      height: 44px;
+      height: auto;
+      min-height: 44px;
+    }
+
+    .pc-toggle {
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .gc-lat-box {
+      min-width: 44px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
     }
 
     .gc-chevron-btn,

@@ -412,10 +412,24 @@ func (a *API) UpdateChannelSet(w http.ResponseWriter, r *http.Request) {
 	// unlocked here to avoid deadlocking against that RLock.
 	a.cfg.Lock()
 	a.cfg.UpdateChannel = body.Channel
+	dataDir := a.cfg.DataDir
+	cfgPath := a.cfg.ConfigPath
 	a.cfg.Unlock()
-	if err := config.Save(a.cfg.ConfigPath, a.cfg); err != nil {
+	if err := config.Save(cfgPath, a.cfg); err != nil {
 		JSONErrorCodeDetail(w, http.StatusInternalServerError, "update_save_failed", a.t(r, "update.save_failed"), err.Error())
 		return
+	}
+	if dataDir == "" && cfgPath != "" {
+		dataDir = filepath.Dir(cfgPath)
+	}
+	if dataDir != "" {
+		a.cfg.RLock()
+		currentChannel := a.cfg.UpdateChannel
+		a.cfg.RUnlock()
+		channelPath := filepath.Join(dataDir, "channel")
+		if err := utils.AtomicWriteFile(channelPath, []byte(currentChannel+"\n"), 0o644); err != nil {
+			log.Printf("Update: failed to sync channel file %s: %v", channelPath, err)
+		}
 	}
 	JSONSuccess(w, map[string]string{"channel": body.Channel})
 }

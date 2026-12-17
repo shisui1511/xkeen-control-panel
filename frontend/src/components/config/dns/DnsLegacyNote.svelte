@@ -46,7 +46,7 @@
 
 {#if willOff}
   <p class="dns-legacy-note" data-testid="dns-legacy-note">
-    <Icon name="info" size={14} class="icon-first-line" />
+    <Icon name="info" size={14} firstLine />
     <span class="dns-legacy-text">{$t('cfg.dns.legacy_will_off')}</span>
   </p>
 {:else if drift}
@@ -57,7 +57,7 @@
       role={inWindow ? 'status' : 'alert'}
       data-testid="dns-legacy-drift"
     >
-      <Icon name="warning" size={16} class="icon-first-line" />
+      <Icon name="warning" size={16} firstLine />
       <div class="dns-legacy-body">
         <span class="dns-legacy-text">{$t('cfg.dns.legacy_drift')}</span>
         <Button

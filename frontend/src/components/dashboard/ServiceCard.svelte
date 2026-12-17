@@ -284,8 +284,10 @@
     transition: background-color var(--transition-fast);
   }
 
-  .service-row:hover {
-    background: var(--surface-tint-faint);
+  @media (hover: hover) {
+    .service-row:hover {
+      background: var(--surface-tint-faint);
+    }
   }
 
   /* Активное ядро: акцентная полоса у левого края вместо обводки всей плитки */
@@ -388,11 +390,17 @@
   }
 
   .service-row .svc-actions :global(.btn) {
-    height: 32px;
-    min-height: 32px;
+    height: var(--btn-h);
+    min-height: var(--btn-h);
     padding: 0 var(--spacing-3);
     font-size: var(--font-size-sm);
     white-space: nowrap;
+  }
+
+  @media (min-width: 769px) and (pointer: fine) {
+    .svc-actions {
+      --btn-h: 32px;
+    }
   }
 
   /* Не установлено — тихая ссылка вместо третьей большой кнопки: главный призыв
@@ -411,8 +419,10 @@
     transition: background-color var(--transition-fast);
   }
 
-  .install-link:hover {
-    background: var(--hover);
+  @media (hover: hover) {
+    .install-link:hover {
+      background: var(--hover);
+    }
   }
 
   /* Узкая строка (мобильный, узкая колонка): действия уходят под имя на всю ширину */
@@ -457,7 +467,7 @@
       width: var(--btn-h);
       height: var(--btn-h);
       touch-action: manipulation;
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-control);
       border-radius: var(--radius-md);
       background: var(--bg-elevated);
       color: var(--fg-secondary);
@@ -466,6 +476,16 @@
 
     .svc-more:disabled {
       opacity: 0.5;
+    }
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .svc-more {
+      width: var(--btn-h);
+      height: var(--btn-h);
+      min-width: 44px;
+      min-height: 44px;
+      touch-action: manipulation;
     }
   }
 

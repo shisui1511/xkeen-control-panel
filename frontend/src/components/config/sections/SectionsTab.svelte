@@ -336,7 +336,7 @@
     color: var(--success);
   }
 
-  @media (pointer: coarse), (max-width: 768px) {
+  @media (max-width: 768px) {
     .cores-bar :global(.btn) {
       flex: 1 1 auto;
     }

@@ -1,4 +1,4 @@
-// e2e-pages: config/nodes config/groups config/rules config/lists config/cores config/files config/setup proxies
+// e2e-pages: config/nodes config/groups config/rules config/lists config/cores config/files config/setup proxies logs connections
 // e2e-kind: read
 // router-area: ui-shell
 import { test, expect, type Page } from '@playwright/test';
@@ -339,5 +339,162 @@ test(
     await checkTab(page, PROXIES, 'light', 768);
     await checkTab(page, PROXIES, 'dark', 768);
     await checkTab(page, PROXIES, 'light', 1280);
+  }
+);
+
+test(
+  'config-visual ds3-geometry-and-mobile-393',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'непрозрачный DraftBar, вписывание EditorStatusBar в 1080p, кнопка FileTree и 393px тулбары не зависят от активного ядра; covered-by: editor-mobile sheet-close vp:390'
+    }
+  },
+  async ({ page }) => {
+    const guard = attachConsoleGuard(page);
+    try {
+      // 1. 1920×1080 на #/config/files: непрозрачный DraftBar, вписывание EditorStatusBar,
+      // квадратная кнопка .btn-new-file в FileTree с непустым aria-label
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await page.goto('/#/config/files', { timeout: T.page });
+      await expect(page.getByTestId('files-tab')).toBeVisible({ timeout: T.page });
+
+      const draftBg = await page
+        .locator('.draft-bar')
+        .first()
+        .evaluate((el) => {
+          return getComputedStyle(el).backgroundColor;
+        });
+      const rgbaMatch = /^rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([0-9.]+)\s*\)$/.exec(draftBg);
+      const alpha = rgbaMatch ? Number(rgbaMatch[1]) : 1;
+      expect(alpha, `DraftBar фон должен быть непрозрачным (backgroundColor=${draftBg})`).toBe(1);
+
+      const firstFile = page.locator('.file-tree-pane .file-row').first();
+      await expect(firstFile, 'первый файл в FileTree виден').toBeVisible({ timeout: T.page });
+      await firstFile.click();
+
+      const statusBar = page.locator('.editor-statusbar').first();
+      await expect(statusBar, 'EditorStatusBar виден после открытия файла').toBeVisible({
+        timeout: T.page
+      });
+      const sbBox = await statusBar.boundingBox();
+      expect(sbBox, 'EditorStatusBar boundingBox').not.toBeNull();
+      expect(
+        sbBox!.y + sbBox!.height,
+        'EditorStatusBar целиком помещается в высоту 1080p'
+      ).toBeLessThanOrEqual(1080);
+
+      const newFileBtn = page.locator('.btn-new-file:visible').first();
+      await expect(newFileBtn, 'FileTree .btn-new-file видна').toBeVisible({ timeout: T.action });
+      const nfBox = await newFileBtn.boundingBox();
+      expect(nfBox, 'FileTree .btn-new-file boundingBox').not.toBeNull();
+      expect(
+        Math.abs(nfBox!.width - nfBox!.height),
+        `FileTree .btn-new-file квадратная (${nfBox!.width}×${nfBox!.height})`
+      ).toBeLessThanOrEqual(2);
+      const nfAria = (await newFileBtn.getAttribute('aria-label'))?.trim() ?? '';
+      expect(nfAria, 'FileTree .btn-new-file имеет непустой aria-label').not.toBe('');
+
+      // 2. 393px: отсутствие горизонтального вылета в #/logs и #/connections
+      await page.setViewportSize({ width: 393, height: 852 });
+      for (const route of ['logs', 'connections'] as const) {
+        await page.goto(`/#/${route}`, { timeout: T.page });
+        await expect(page.locator('.main-content .page-header h1').first()).toBeVisible({
+          timeout: T.page
+        });
+        const overflow = await page.evaluate(() => {
+          const inner = window.innerWidth;
+          const scroll = document.documentElement.scrollWidth;
+          const toolbarOut: string[] = [];
+          for (const el of document.querySelectorAll<HTMLElement>(
+            '.toolbar-row *, .logs-toolbar *, .conn-toolbar *'
+          )) {
+            const r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) continue;
+            if (r.right > inner + 1) {
+              toolbarOut.push(
+                `${el.tagName}.${el.className}: right=${Math.round(r.right)} > ${inner}`
+              );
+            }
+          }
+          return { scroll, inner, toolbarOut };
+        });
+        expect(overflow.scroll, `${route} на 393px: scrollWidth <= innerWidth`).toBeLessThanOrEqual(
+          overflow.inner + 1
+        );
+        expect(overflow.toolbarOut, `${route} на 393px: элементы тулбара без вылета`).toEqual([]);
+      }
+
+      // 3. 393px: в ClientExitIpBadge скрыт .routing-badge (display === 'none')
+      await page.goto('/#/proxies', { timeout: T.page });
+      await expect(page.getByTestId('proxies-layer-page')).toBeVisible({ timeout: T.page });
+      await expect(
+        page.locator('[data-testid="proxies-layer-page"] [aria-busy="true"]')
+      ).toHaveCount(0, { timeout: T.page });
+      await expect(page.locator('.client-ip-pill.is-loading')).toHaveCount(0, {
+        timeout: T.page
+      });
+      await expect(
+        page.locator('.pill-label').filter({ hasText: /Определение IP|Detecting IP/ })
+      ).toHaveCount(0, { timeout: T.page });
+      const routingCheck = await page.evaluate(() => {
+        const hasPill = document.querySelector('.client-ip-pill') !== null;
+        const hasRoute =
+          document.querySelector('.client-ip-pill.is-proxied, .client-ip-pill.is-direct') !== null;
+        const displays = Array.from(document.querySelectorAll<HTMLElement>('.routing-badge')).map(
+          (el) => getComputedStyle(el).display
+        );
+        const scanRules = (rules: CSSRuleList, insideActiveMedia: boolean): boolean => {
+          for (const rule of Array.from(rules)) {
+            if (rule instanceof CSSMediaRule) {
+              if (window.matchMedia(rule.conditionText).matches && scanRules(rule.cssRules, true)) {
+                return true;
+              }
+            } else if (
+              insideActiveMedia &&
+              rule instanceof CSSStyleRule &&
+              rule.selectorText.includes('.routing-badge') &&
+              rule.style.display === 'none'
+            ) {
+              return true;
+            }
+          }
+          return false;
+        };
+        let hasHideMediaRule = false;
+        for (const sheet of Array.from(document.styleSheets)) {
+          try {
+            if (scanRules(sheet.cssRules, false)) {
+              hasHideMediaRule = true;
+              break;
+            }
+          } catch {
+            // кросс-доменная таблица стилей недоступна для чтения cssRules
+          }
+        }
+        return { hasPill, hasRoute, displays, hasHideMediaRule };
+      });
+      if (routingCheck.hasRoute) {
+        expect(
+          routingCheck.displays.length,
+          'при определённом маршруте ClientExitIpBadge содержит .routing-badge в DOM'
+        ).toBeGreaterThan(0);
+      }
+      if (routingCheck.hasPill) {
+        expect(
+          routingCheck.hasHideMediaRule,
+          'активное CSS медиа-правило скрытия .routing-badge на 393px'
+        ).toBe(true);
+      }
+      for (const display of routingCheck.displays) {
+        expect(display, 'ClientExitIpBadge .routing-badge скрыт на 393px').toBe('none');
+      }
+
+      await guard.assertClean();
+    } finally {
+      await page.goto('about:blank').catch(() => {});
+    }
   }
 );

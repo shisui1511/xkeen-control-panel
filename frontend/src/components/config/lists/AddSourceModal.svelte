@@ -243,7 +243,7 @@
 
     {#if checkFailure !== ''}
       <div class="alert alert-error am-alert" role="alert" data-testid="geo-add-check-error">
-        <Icon name="warning" size={16} class="icon-first-line" />
+        <Icon name="warning" size={16} firstLine />
         <span>{checkFailure}</span>
       </div>
     {/if}
@@ -257,7 +257,7 @@
       </div>
     {:else if previewFailure !== ''}
       <div class="alert alert-error am-alert" role="alert" data-testid="geo-add-preview-error">
-        <Icon name="warning" size={16} class="icon-first-line" />
+        <Icon name="warning" size={16} firstLine />
         <span>{previewFailure}</span>
       </div>
     {:else if preview && fresh !== null && !blocked}
@@ -300,7 +300,7 @@
 
     {#if writeFailure !== ''}
       <div class="alert alert-error am-alert" role="alert" data-testid="geo-add-error">
-        <Icon name="warning" size={16} class="icon-first-line" />
+        <Icon name="warning" size={16} firstLine />
         <span>{writeFailure}</span>
       </div>
     {/if}

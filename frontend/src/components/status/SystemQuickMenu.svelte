@@ -50,6 +50,9 @@
   );
 
   const hasNamedKernel = $derived(Boolean(activeKernel && activeKernel !== 'none'));
+  const kernelName = $derived(
+    hasNamedKernel ? activeKernel.charAt(0).toUpperCase() + activeKernel.slice(1) : activeKernel
+  );
 
   let isRestartingKernel = $state(false);
   let isRestartingXkeen = $state(false);
@@ -61,9 +64,10 @@
       if (!anchorEl) return;
       const rect = anchorEl.getBoundingClientRect();
       const menuRect = menu.getBoundingClientRect();
-      const menuWidth = menuRect.width || 250;
+      const menuWidth = menuRect.width || 256;
       const menuHeight = menuRect.height || 270;
       const vpW = window.innerWidth;
+      const vpH = window.innerHeight;
 
       let x = rect.right + 8;
       let y = rect.top;
@@ -71,8 +75,16 @@
       if (vpW <= 768) {
         x = (vpW - menuWidth) / 2;
         y = rect.bottom + 8;
-      } else if (x + menuWidth > vpW - 8) {
-        x = rect.left - menuWidth - 8;
+        if (y + menuHeight > vpH - 8 && rect.top - menuHeight - 8 >= 8) {
+          y = rect.top - menuHeight - 8;
+        }
+      } else {
+        if (x + menuWidth > vpW - 8) {
+          x = rect.left - menuWidth - 8;
+        }
+        if (rect.top + menuHeight > vpH - 8) {
+          y = rect.bottom - menuHeight;
+        }
       }
 
       const pos = clampToViewport(x, y, menuWidth, menuHeight, 8);
@@ -90,7 +102,7 @@
     showToast(
       'info',
       hasNamedKernel
-        ? $t('capsule.toast_restarting_kernel', { kernel: activeKernel })
+        ? $t('capsule.toast_restarting_kernel', { kernel: kernelName })
         : $t('capsule.toast_restarting_kernel_generic')
     );
     onClose();
@@ -217,7 +229,7 @@
         {#if $isConflict}
           <span class="badge-kernel">{$t('kernel.state_conflict')}</span>
         {:else if activeKernel}
-          <span class="badge-kernel">{activeKernel}</span>
+          <span class="badge-kernel">{kernelName}</span>
         {/if}
       </div>
     </div>
@@ -236,7 +248,7 @@
         </span>
         <span class="item-label">
           {hasNamedKernel
-            ? $t('capsule.restart_kernel', { kernel: activeKernel })
+            ? $t('capsule.restart_kernel', { kernel: kernelName })
             : $t('capsule.restart_kernel_generic')}
         </span>
       </button>
@@ -324,7 +336,9 @@
 <style>
   .system-quick-menu {
     position: fixed;
-    width: 250px;
+    min-width: 256px;
+    width: max-content;
+    max-width: calc(100vw - var(--spacing-4));
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);

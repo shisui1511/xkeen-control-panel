@@ -335,7 +335,7 @@
     gap: var(--spacing-2);
   }
 
-  @media (pointer: coarse), (max-width: 768px) {
+  @media (max-width: 768px) {
     .so-actions :global(.btn) {
       flex: 1 1 auto;
       min-height: 44px;

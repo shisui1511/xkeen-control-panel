@@ -3,7 +3,7 @@
   import type { Attachment } from 'svelte/attachments';
   import { t } from '../../i18n';
   import { getMissingCountryFlag } from '../../lib/countryFlags';
-  import { observeViewportReposition, portalToBody } from '../../lib/portal';
+  import { observeViewportReposition, portalFocus, portalToBody } from '../../lib/portal';
   import { swipeToDismiss } from '../../lib/gestures';
   import type { LatencyBucket } from '../../lib/proxyClassification';
 
@@ -243,6 +243,7 @@
 
 <div
   {@attach portalToBody}
+  {@attach portalFocus(() => anchorEl, { initialFocus: isBottomSheet ? 'container' : 'first' })}
   {@attach popoverPosition}
   class="qs-popover"
   class:qs-bottom-sheet={isBottomSheet}

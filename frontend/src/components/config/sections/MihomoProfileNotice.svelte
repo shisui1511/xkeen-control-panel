@@ -250,7 +250,7 @@
     color: var(--success);
   }
 
-  @media (pointer: coarse), (max-width: 768px) {
+  @media (max-width: 768px) {
     .mpn-actions :global(.btn),
     .mpn-row :global(.mpn-btn) {
       flex: 1 1 auto;

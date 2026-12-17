@@ -5,6 +5,8 @@
     value: string;
     label: string;
     icon?: Component<{ size?: number }>;
+    /** Локализованное доступное имя для иконочных сегментов без видимого текста. */
+    ariaLabel?: string;
     class?: string;
     /** data-testid кнопки сегмента. */
     testId?: string;
@@ -63,13 +65,17 @@
       ]}
       data-value={item.value}
       data-testid={item.testId}
+      aria-label={item.ariaLabel || undefined}
+      title={item.ariaLabel || undefined}
       aria-pressed={pressedState(item)}
       onclick={() => handleClick(item)}
     >
       {#if item.icon}
         <item.icon size={14} />
       {/if}
-      <span class="seg-label">{item.label}</span>
+      {#if item.label}
+        <span class="seg-label">{item.label}</span>
+      {/if}
     </button>
   {/each}
 </div>
@@ -132,7 +138,9 @@
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: var(--spacing-1-5);
+    min-width: var(--btn-h);
     height: var(--btn-h);
     padding: 0 var(--spacing-3);
     background: transparent;

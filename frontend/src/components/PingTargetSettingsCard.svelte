@@ -55,11 +55,12 @@
   <div class="card card-rows ping-target-card">
     <div class="field-group" role="radiogroup" aria-label={$t('settings.ping_target_title')}>
       {#each presets as p (p.value)}
-        <label class="list-row preset-row" class:active={config.preset === p.value}>
+        <label class={['list-row preset-row', { active: config.preset === p.value }]}>
           <input
             type="radio"
             name="ping_preset"
             value={p.value}
+            aria-label={$t(p.labelKey)}
             checked={config.preset === p.value}
             onchange={() => handlePresetChange(p.value)}
           />
@@ -100,6 +101,7 @@
           id="ping_timeout"
           class="input select"
           wrapperClass="timeout-select"
+          ariaLabel={$t('settings.ping_timeout_label')}
           value={String(config.timeoutMs)}
           onchange={handleTimeoutChange}
         >
@@ -151,7 +153,7 @@
 
   .preset-name {
     font-size: var(--font-size-base);
-    font-weight: 500;
+    font-weight: 400;
     color: var(--fg-primary);
   }
 
@@ -175,7 +177,7 @@
 
   .field-row-name {
     font-size: var(--font-size-base);
-    font-weight: 500;
+    font-weight: 600;
     color: var(--fg-primary);
   }
 

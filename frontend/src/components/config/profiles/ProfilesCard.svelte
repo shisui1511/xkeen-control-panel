@@ -99,10 +99,12 @@
 
   const routing = $derived($layerSnapshot?.routing ?? null);
   const panelEntry = $derived(profiles?.profiles.find((p) => p.owner === 'panel'));
-  const userProfiles = $derived(profiles?.profiles.filter((p) => p.owner === 'user') ?? []);
+  const userProfiles = $derived(
+    profiles?.profiles.filter((p) => p.owner === 'user' && p.name !== PANEL_NAME) ?? []
+  );
   const plainConfig = $derived(profiles?.plain_config ?? null);
   const mihomoTaken = $derived(routing?.mihomo?.taken === true);
-  const panelOwns = $derived(mihomoTaken || panelEntry?.active === true);
+  const panelOwns = $derived(mihomoTaken);
   // Взятие записано в черновик, файлы ещё не переключены
   const panelPending = $derived(!mihomoTaken && routing?.desired_mihomo === true);
   // Значения секций Mihomo сохранены при прошлом отпускании: «Управлять в панели» — возврат
@@ -542,13 +544,14 @@
     text-decoration: underline;
   }
 
-  @media (pointer: coarse), (max-width: 768px) {
+  @media (max-width: 768px) {
     .pc-head :global(.pc-new),
     .pc-alert :global(.btn) {
       flex: 1 1 100%;
-      min-height: 44px;
     }
+  }
 
+  @media (pointer: coarse), (max-width: 768px) {
     .pc-link {
       min-height: 44px;
     }

@@ -81,10 +81,11 @@
       <div class="card-block geo-dl-proxy-block">
         <div class="geo-dl-proxy">
           <div class="geo-dl-input" data-testid="geo-ghproxy">
-            <Input id="{uid}-proxy" label={$t('cfg.geo.ghproxy_label')} bind:value={proxy} />
+            <Input id="{uid}-proxy" label={$t('cfg.geo.ghproxy_label')} mono bind:value={proxy} />
           </div>
           <Button
             variant="secondary"
+            class="geo-dl-save"
             disabled={!proxyDirty || writeReason !== ''}
             title={writeReason !== '' ? writeReason : undefined}
             data-testid="geo-ghproxy-save"
@@ -107,7 +108,7 @@
           </p>
         {:else}
           <div class="geo-dl-alert">
-            <Icon name="warning" size={16} class="icon-first-line geo-dl-alert-icon" />
+            <Icon name="warning" size={16} firstLine class="geo-dl-alert-icon" />
             <div class="geo-dl-alert-body">
               <p class="geo-dl-alert-text">{$t('cfg.geo.nojq')}</p>
               <div class="geo-dl-jq-actions">
@@ -156,7 +157,7 @@
           </p>
         {:else}
           <div class="geo-dl-alert">
-            <Icon name="warning" size={16} class="icon-first-line geo-dl-alert-icon" />
+            <Icon name="warning" size={16} firstLine class="geo-dl-alert-icon" />
             <div class="geo-dl-alert-body">
               <p class="geo-dl-alert-text">{$t('cfg.geo.update_off')}</p>
               <div>
@@ -217,8 +218,14 @@
   .geo-dl-input :global(.input) {
     width: 100%;
     min-width: 0;
-    font-family: var(--font-family-mono);
+    height: var(--input-h);
+    min-height: var(--input-h);
     overflow-wrap: anywhere;
+  }
+
+  .geo-dl-proxy :global(.geo-dl-save) {
+    height: var(--input-h);
+    min-height: var(--input-h);
   }
 
   .geo-hint {

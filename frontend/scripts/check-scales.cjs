@@ -9,8 +9,9 @@
 //   z-index — число вне -1…10 вместо var(--z-…), а также любой ненулевой z-index без
 //             var(--z-*) в правилах с position: sticky|fixed. Необратимый ZERO_TOLERANCE.
 //   shadow  — box-shadow с цветом-литералом (rgba(0,0,0,…), #hex, black/white) вместо
-//             var(--shadow-…) или цвета из токена (rgba(var(--accent-rgb), …)).
-//             Необратимый ZERO_TOLERANCE.
+//             var(--shadow-…) или цвета из токена (rgba(var(--accent-rgb), …)), а в
+//             styles/primitives.css и styles/layout.css — любой box-shadow вне none,
+//             inherit, var(--shadow) и var(--shadow-*). Необратимый ZERO_TOLERANCE.
 // Запасное значение внутри var(--x, …) не проверяется. Объявления самих токенов (--x: …)
 // не проверяются. Оставшиеся литералы spacing записаны в scripts/scales-baseline.json.
 // Храповик строгий: устаревшая база (stale > 0), невалидные записи (<= 0) или отсутствие
@@ -202,8 +203,10 @@ const SPACING_PROP =
   /^(padding|margin)(-(top|right|bottom|left|inline|block)(-(start|end))?)?$|^(row-|column-)?gap$/;
 const RADIUS_PROP = /^border(-(top|bottom|start|end)-(left|right|start|end))?-radius$/;
 const LITERAL_COLOR = /rgba?\(\s*[\d.]|hsla?\(\s*[\d.]|#[0-9a-f]{3,8}\b|\b(black|white)\b/i;
+const SHADOW_TOKEN = /^var\(\s*--shadow(?:-[a-z0-9-]+)?\s*\)$/;
+const STRICT_SHADOW_FILES = new Set(['styles/primitives.css', 'styles/layout.css']);
 
-function violation(prop, raw, isStickyOrFixed) {
+function violation(prop, raw, isStickyOrFixed, rel) {
   const value = stripFallbacks(raw.replace(/!important/i, '').trim());
   if (SPACING_PROP.test(prop)) {
     for (const [, n, unit] of value.matchAll(LENGTH)) {
@@ -223,7 +226,13 @@ function violation(prop, raw, isStickyOrFixed) {
     }
     if (/^-?\d+$/.test(value) && (+value < -1 || +value > 10)) return 'z-index';
   } else if (prop === 'box-shadow') {
-    if (LITERAL_COLOR.test(value)) return 'shadow';
+    if (STRICT_SHADOW_FILES.has(rel)) {
+      if (value !== 'none' && value !== 'inherit' && !SHADOW_TOKEN.test(value)) {
+        return 'shadow';
+      }
+    } else if (LITERAL_COLOR.test(value)) {
+      return 'shadow';
+    }
   }
   return null;
 }
@@ -248,7 +257,7 @@ for (const file of walk(SRC)) {
         /^(sticky|fixed)$/i.test(d.rawValue.replace(/!important/i, '').trim())
     );
     for (const d of decls) {
-      const kind = violation(d.prop, d.rawValue, isStickyOrFixed);
+      const kind = violation(d.prop, d.rawValue, isStickyOrFixed, rel);
       if (!kind) continue;
       const bucket = counts[kind];
       bucket[rel] = (Object.hasOwn(bucket, rel) ? bucket[rel] : 0) + 1;
@@ -295,7 +304,8 @@ const HINT = Object.assign(Object.create(null), {
   spacing: 'var(--spacing-…)',
   radius: 'var(--radius-…) или 50% для круга',
   'z-index': 'var(--z-…) (обязательно для position: sticky|fixed и слоёв вне -1…10)',
-  shadow: 'var(--shadow-…) или цвет из токена'
+  shadow:
+    'var(--shadow) / var(--shadow-…) (в styles/primitives.css и styles/layout.css только токены)'
 });
 
 const hardProblems = [];

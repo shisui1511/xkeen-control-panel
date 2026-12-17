@@ -101,6 +101,21 @@
   --shadow-md: 0 6px 20px -8px rgba(0, 0, 0, 0.4);
   --shadow-lg: 0 12px 32px -8px rgba(0, 0, 0, 0.55);
   --shadow-xl: 0 20px 36px -16px rgba(0, 0, 0, 0.65);
+  --shadow-autofill: 0 0 0 1000px var(--bg-elevated) inset;
+  --shadow-focus: 0 0 0 3px var(--accent-soft);
+  --shadow-focus-danger: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent);
+  --shadow-focus-warning: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent);
+  --shadow-glow-success: 0 0 8px var(--success);
+  --shadow-glow-accent: 0 0 8px var(--accent-line);
+  --shadow-brand-mark:
+    0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent),
+    0 8px 18px -8px color-mix(in srgb, var(--accent) 60%, transparent);
+  --shadow-nav-active:
+    -2px 0 12px var(--accent), -6px 0 18px color-mix(in srgb, var(--accent) 35%, transparent);
+  --shadow-offline-bar:
+    0 0 12px var(--danger), 0 0 24px color-mix(in srgb, var(--danger) 40%, transparent);
+  --shadow-offline-led:
+    0 0 0 3px color-mix(in srgb, var(--danger) 15%, transparent), 0 0 10px var(--danger);
   --toast-glow-success: 0 0 24px -4px color-mix(in srgb, var(--success) 25%, transparent);
   --toast-glow-error: 0 0 24px -4px color-mix(in srgb, var(--danger) 25%, transparent);
   --toast-glow-warning: 0 0 24px -4px color-mix(in srgb, var(--warning) 25%, transparent);
@@ -195,15 +210,15 @@
 
   /* CodeMirror tokens */
   --cm-bg: #f5f7f9;
-  --cm-keyword: #10506e;
-  --cm-string: #185a32;
-  --cm-number: #694603;
+  --cm-keyword: #6d28d9;
+  --cm-string: #156938;
+  --cm-number: #8a4b00;
   --cm-comment: #4a5966;
-  --cm-property: #1c2834;
+  --cm-property: #0f4c81;
   --cm-variable: #1c2834;
-  --cm-operator: #10506e;
-  --cm-boolean: #694603;
-  --cm-null: #93202c;
+  --cm-operator: #0b5a6e;
+  --cm-boolean: #8a4b00;
+  --cm-null: #a81c2c;
   --cm-bracket: #1c2834;
   --cm-active-line: #e8ecf0;
   --cm-border: #cbd3dc;

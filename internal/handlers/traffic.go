@@ -65,40 +65,41 @@ func (a *API) streamTrafficQuotaWS(w http.ResponseWriter, r *http.Request, subsc
 	ch, unsub := subscribe()
 	defer unsub()
 
-	// Ping-горутина
-	stopPing := make(chan struct{})
-	go func() {
-		ticker := time.NewTicker(wsPingInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err != nil {
-					return
-				}
-			case <-stopPing:
-				return
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	defer close(stopPing)
-
 	// Читаем входящие фреймы (close/ping) — необходимо для корректной работы pong handler
 	go func() {
 		for {
 			if _, _, err := conn.ReadMessage(); err != nil {
-				conn.Close() // Гарантирует прерывание цикла записи в основном потоке
+				cancel()
+				_ = conn.Close() // Гарантирует прерывание цикла записи в основном потоке
 				return
 			}
 		}
 	}()
+
+	// Немедленно отправляем предзаполненный в subscribe() начальный снимок,
+	// не дожидаясь следующего тика потока Mihomo.
+	select {
+	case raw, ok := <-ch:
+		if !ok {
+			return
+		}
+		if err := conn.WriteMessage(websocket.TextMessage, raw); err != nil {
+			return
+		}
+	default:
+	}
+
+	ticker := time.NewTicker(wsPingInterval)
+	defer ticker.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-ticker.C:
+			if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err != nil {
+				return
+			}
 		case raw, ok := <-ch:
 			if !ok {
 				return

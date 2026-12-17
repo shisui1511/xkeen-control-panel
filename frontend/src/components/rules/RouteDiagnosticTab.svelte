@@ -122,7 +122,7 @@
   <!-- Error Alert -->
   {#if error}
     <div class="alert alert-error" role="alert">
-      <Icon name="warning" size={16} class="icon-first-line" />
+      <Icon name="warning" size={16} firstLine />
       <span>{error}</span>
     </div>
   {/if}

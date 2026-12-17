@@ -553,6 +553,7 @@
   .search-input-wrapper {
     position: relative;
     flex: 1;
+    min-width: 0;
   }
 
   .file-search-input {
@@ -561,14 +562,23 @@
     font-size: var(--font-size-xs);
     height: 28px;
     background: var(--bg-elevated);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     border-radius: var(--radius-sm);
     color: var(--fg-primary);
+    transition:
+      border-color var(--transition-fast),
+      box-shadow var(--transition-fast);
+  }
+
+  .file-search-input:focus {
+    outline: 2px solid transparent;
+    border-color: var(--accent);
+    box-shadow: var(--shadow-focus);
   }
 
   .file-tree-search-clear {
     position: absolute;
-    right: 6px;
+    right: var(--spacing-2);
     top: 50%;
     transform: translateY(-50%);
     background: none;
@@ -595,8 +605,10 @@
     transition: opacity var(--transition-fast);
   }
 
-  .btn-new-file:hover {
-    opacity: 0.9;
+  @media (hover: hover) {
+    .btn-new-file:hover {
+      opacity: 0.9;
+    }
   }
 
   .file-tree-body {
@@ -615,6 +627,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: var(--spacing-2);
     cursor: pointer;
     user-select: none;
     font-size: var(--font-size-xs);
@@ -626,14 +639,17 @@
     transition: background var(--transition-fast);
   }
 
-  .editor-files-head:hover {
-    background: var(--hover);
+  @media (hover: hover) {
+    .editor-files-head:hover {
+      background: var(--hover);
+    }
   }
 
   .group-ttl-wrap {
     display: flex;
     align-items: center;
     gap: var(--spacing-1);
+    flex-shrink: 0;
   }
 
   .group-ttl {
@@ -650,12 +666,17 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-1);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: var(--font-size-xs);
     color: var(--fg-dim);
   }
 
   .group-path {
     max-width: 140px;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -688,9 +709,11 @@
       background-color var(--transition-fast);
   }
 
-  .file-row:hover {
-    background: var(--hover);
-    color: var(--fg-primary);
+  @media (hover: hover) {
+    .file-row:hover {
+      background: var(--hover);
+      color: var(--fg-primary);
+    }
   }
 
   .file-row.active {
@@ -791,7 +814,7 @@
     height: 6px;
     border-radius: 50%;
     background: var(--success);
-    box-shadow: 0 0 5px color-mix(in srgb, var(--success) 80%, transparent);
+    box-shadow: var(--shadow-glow-success);
     flex-shrink: 0;
   }
 
@@ -912,14 +935,10 @@
   @media (max-width: 768px), (pointer: coarse) {
     .file-row {
       min-height: 44px;
-      padding: var(--spacing-2-5) var(--spacing-3);
-      gap: var(--spacing-2);
-      font-size: var(--font-size-sm);
     }
 
     .ctx-item {
       min-height: 44px;
-      font-size: var(--font-size-sm);
     }
 
     .file-search-input {
@@ -945,6 +964,16 @@
   }
 
   @media (max-width: 768px) {
+    .file-row {
+      padding: var(--spacing-2-5) var(--spacing-3);
+      gap: var(--spacing-2);
+      font-size: var(--font-size-sm);
+    }
+
+    .ctx-item {
+      font-size: var(--font-size-sm);
+    }
+
     .fr-name {
       white-space: normal;
       overflow-wrap: anywhere;

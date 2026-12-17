@@ -73,13 +73,13 @@
     data-testid="dns-outcome"
     data-kind={outcome.kind}
   >
-    <Icon name="warning" size={16} class="icon-first-line" />
+    <Icon name="warning" size={16} firstLine />
     <span class="dns-outcome-text">{text}</span>
   </div>
 {/if}
 {#if state === 'waiting' && waitingReason !== 'disable_failed'}
   <p class="dns-outcome-wait" role="status" data-testid="dns-outcome-waiting">
-    <Icon name="info" size={14} class="icon-first-line" />
+    <Icon name="info" size={14} firstLine />
     <span class="dns-outcome-text">{$t('cfg.dns.outcome_waiting')}</span>
   </p>
 {/if}

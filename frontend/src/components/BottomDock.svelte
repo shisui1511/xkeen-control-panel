@@ -94,6 +94,7 @@
       background: var(--bg-deep);
       border-top: 1px solid var(--on-deep-line);
       color: var(--on-deep-dim);
+      overflow: hidden;
     }
 
     /* Тёмное стекло, как у шапки: список, уходящий под панель, просвечивает */
@@ -154,7 +155,7 @@
   /* Светодиод: в покое — тусклая метка порта, у активного раздела — горит акцентом */
   .dock-led {
     position: absolute;
-    top: -1px;
+    top: 0;
     left: 50%;
     width: 12px;
     height: 3px;

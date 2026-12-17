@@ -478,6 +478,27 @@ async function expectWizardShell(page: Page): Promise<void> {
   const step1 = page.getByTestId('setup-step-1-body');
   await expect(step1.locator('.card'), 'setup-step-1-body: .card').toHaveCount(0);
   await expect(step1.locator('h2'), 'setup-step-1-body: h2').toHaveCount(0);
+  // Согласованный подзаголовок под 6 шагов (без устаревшего «Семь» / «Seven»)
+  const header = page.locator('[data-testid="config-setup"] > .page-header');
+  await expect(header, 'подзаголовок SetupWizard не упоминает «Семь» / «Seven»').not.toContainText(
+    /\b(Семь|Seven)\b/i
+  );
+  // На десктопе >=1024px колонка .setup-page отцентрирована внутри родителя
+  const vp = page.viewportSize();
+  if (vp && vp.width >= 1024) {
+    const margins = await page.getByTestId('config-setup').evaluate((el) => {
+      const parent = el.parentElement;
+      if (!parent) return null;
+      const pr = parent.getBoundingClientRect();
+      const er = el.getBoundingClientRect();
+      return { left: er.left - pr.left, right: pr.right - er.right };
+    });
+    expect(margins, 'границы .setup-page для проверки центровки').not.toBeNull();
+    expect(
+      Math.abs(margins!.left - margins!.right),
+      `.setup-page отцентрирована на >=1024px (left=${margins!.left}, right=${margins!.right})`
+    ).toBeLessThanOrEqual(4);
+  }
   await expectAlertBodies(page);
 }
 
@@ -954,6 +975,19 @@ test(
       await page.getByTestId('setup-card-continue').click();
       await expect(page).toHaveURL(/#\/config\/setup$/, { timeout: T.action });
       await expect(page.getByTestId('config-setup')).toBeVisible({ timeout: T.page });
+      await expect(
+        page.locator('[data-testid="config-setup"] > .page-header'),
+        'подзаголовок SetupWizard согласован с 6 шагами (без «Семь» / «Seven»)'
+      ).not.toContainText(/\b(Семь|Seven)\b/i);
+      const setupCenter = await page.getByTestId('config-setup').evaluate((el) => {
+        const parent = el.parentElement;
+        if (!parent) return null;
+        const pr = parent.getBoundingClientRect();
+        const er = el.getBoundingClientRect();
+        return { left: er.left - pr.left, right: pr.right - er.right };
+      });
+      expect(setupCenter, 'центровка .setup-page на 1280px').not.toBeNull();
+      expect(Math.abs(setupCenter!.left - setupCenter!.right)).toBeLessThanOrEqual(4);
       const current = (await wizard(page)).current;
       expect(current, 'current ответа мастера при открытом черновике').toBeGreaterThan(0);
       await expect(page.getByTestId(`setup-step-${current}`)).toHaveAttribute(

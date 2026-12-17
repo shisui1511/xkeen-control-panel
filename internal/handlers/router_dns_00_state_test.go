@@ -172,6 +172,24 @@ func TestRouterDNSStateView(t *testing.T) {
 		if owner := e.rtDNSCoresOwner(tg.Core); owner != "panel" && !blocks["section"] {
 			t.Errorf("DNS-секцию %s ведёт %q, а блокировки section нет", tg.Core, owner)
 		}
+		// Контракт group и блокировки "group" (DS3FIX-04): при отсутствии разрешённой
+		// целевой группы (id == "") missing == false, name == "" (без подстановки
+		// несуществующей группы) и в blocks обязательно присутствует "group";
+		// при разрешённой группе (id != "" && !missing) блокировки "group" нет.
+		grp, _ := view["group"].(map[string]any)
+		grpID, _ := grp["id"].(string)
+		grpName, _ := grp["name"].(string)
+		grpMissing, _ := grp["missing"].(bool)
+		if grpID == "" {
+			if !blocks["group"] {
+				t.Errorf("при пустом group.id блокировка \"group\" отсутствует: group=%v blocks=%v", grp, blocks)
+			}
+			if !grpMissing && grpName != "" {
+				t.Errorf("при невыбранной отсутствующей группе (id=\"\", missing=false) group.name=%q, ожидалась пустая строка", grpName)
+			}
+		} else if !grpMissing && blocks["group"] {
+			t.Errorf("при разрешённой целевой группе (id=%q, missing=false) в blocks осталась блокировка \"group\"", grpID)
+		}
 	})
 }
 

@@ -67,7 +67,9 @@
 
   const panelPresent = $derived(profiles?.profiles.some((p) => p.owner === 'panel') === true);
   const userNames = $derived(
-    (profiles?.profiles ?? []).filter((p) => p.owner === 'user').map((p) => p.name)
+    (profiles?.profiles ?? [])
+      .filter((p) => p.owner === 'user' && p.name !== PANEL_NAME)
+      .map((p) => p.name)
   );
   const plainPresent = $derived(profiles?.plain_config != null);
 

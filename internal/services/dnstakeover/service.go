@@ -490,7 +490,7 @@ func (s *Service) blocks(v View, active services.ActiveKernelState, routingFree,
 		{BlockStopped, !v.KernelRunning},
 		{BlockSection, v.SectionOwner != "" && v.SectionOwner != SectionOwnerPanel},
 		{BlockRouting, routingFree},
-		{BlockGroup, v.Group == nil || v.Group.Missing},
+		{BlockGroup, v.Group == nil || v.Group.Missing || v.Group.ID == ""},
 	}
 	out := []string{}
 	for _, b := range ordered {
@@ -511,7 +511,14 @@ func (s *Service) fillParams(v *View, st configlayer.StateView) {
 	p := appliedParams(st)
 	v.Zones = append([]string{}, p.Zones...)
 	id, name, ok := targetGroup(st.Applied, p)
-	v.Group = &GroupRef{ID: id, Name: name, Missing: !ok}
+	switch {
+	case ok:
+		v.Group = &GroupRef{ID: id, Name: name, Missing: false}
+	case p.Group != "":
+		v.Group = &GroupRef{ID: p.Group, Name: "", Missing: true}
+	default:
+		v.Group = &GroupRef{ID: "", Name: "", Missing: false}
+	}
 
 	key := configlayer.SectionDNSTakeover
 	dp, err := configlayer.ParseDNSTakeoverParams(st.Draft[key])

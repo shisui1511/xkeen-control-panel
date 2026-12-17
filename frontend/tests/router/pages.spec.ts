@@ -502,3 +502,325 @@ for (const legacy of LEGACY) {
     }
   });
 }
+
+// ── Регрессионные проверки DS3FIX-01..04 (read-only) ────────────────────────
+
+test(
+  'page:login a11y-and-touch vp:390',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'доступность формы входа и сенсорная зона чекбокса не зависят от активного ядра; covered-by: editor-mobile sheet-close vp:390'
+    }
+  },
+  async ({ browser, baseURL }) => {
+    const ctx = await browser.newContext({
+      baseURL: baseURL ?? RT.url,
+      storageState: { cookies: [], origins: [] },
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      ignoreHTTPSErrors: true
+    });
+    const loginPage = await ctx.newPage();
+    const guard = attachConsoleGuard(loginPage);
+    try {
+      await loginPage.goto('/#/login', { timeout: T.page });
+      const title = loginPage.locator('h1.login-title');
+      await expect(title).toBeVisible({ timeout: T.page });
+      await expect(title).not.toBeEmpty();
+
+      const rememberWrap = loginPage.locator('.remember-me').first();
+      await expect(rememberWrap).toBeVisible({ timeout: T.action });
+      const rememberInput = rememberWrap.locator('input[type="checkbox"]').first();
+      await expect(rememberInput).toBeAttached();
+
+      const accessibleName = await rememberInput.evaluate((el) => {
+        const aria = el.getAttribute('aria-label')?.trim() ?? '';
+        if (aria) return aria;
+        const label = el.closest('label')?.textContent?.trim() ?? '';
+        return label;
+      });
+      expect(accessibleName, 'локализованное accessible name чекбокса «Запомнить меня»').not.toBe(
+        ''
+      );
+      expect(accessibleName.toLowerCase(), 'чекбокс не отдаёт сырое "on"').not.toBe('on');
+
+      const box = await rememberWrap.boundingBox();
+      expect(box, 'рамка чекбокса «Запомнить меня»').not.toBeNull();
+      expect(
+        box!.height,
+        'высота зоны чекбокса на мобильном вьюпорте >= 44px'
+      ).toBeGreaterThanOrEqual(44);
+
+      await guard.assertClean();
+    } finally {
+      await loginPage.goto('about:blank').catch(() => {});
+      await ctx.close();
+    }
+  }
+);
+
+test(
+  'page:desktop-coarse-and-traffic vp:1920',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'изоляция (pointer: coarse) на 1920px, терминал, поля поиска и график трафика не зависят от активного ядра; covered-by: editor-mobile sheet-close vp:390'
+    }
+  },
+  async ({ page, browser, baseURL }) => {
+    const guard = attachConsoleGuard(page);
+    try {
+      await page.setViewportSize({ width: 1920, height: 1080 });
+
+      // 1. #/console при десктопном hover: hover — .touch-keys скрыта, .xterm-viewport без overflow-x
+      await page.goto('/#/console', { timeout: T.page });
+      await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
+      const terminalCheck = await page.evaluate(() => {
+        const touchKeys = document.querySelector<HTMLElement>('.touch-keys');
+        const viewport = document.querySelector<HTMLElement>('.xterm-viewport');
+        return {
+          touchKeysDisplay: touchKeys ? getComputedStyle(touchKeys).display : 'none',
+          xtermOverflowX: viewport ? getComputedStyle(viewport).overflowX : null
+        };
+      });
+      expect(terminalCheck.touchKeysDisplay, 'Terminal .touch-keys скрыта при hover: hover').toBe(
+        'none'
+      );
+      if (terminalCheck.xtermOverflowX !== null) {
+        expect(terminalCheck.xtermOverflowX, '.xterm-viewport overflow-x').toBe('hidden');
+      }
+
+      // 2. Поля поиска в #/connections (на Mihomo) и #/logs на 1920px имеют ширину >= 260px
+      const searchRoutes =
+        RT.core === 'mihomo' ? (['connections', 'logs'] as const) : (['logs'] as const);
+      for (const route of searchRoutes) {
+        await page.goto(`/#/${route}`, { timeout: T.page });
+        await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
+        const search = page.locator('.search-input:visible').first();
+        await expect(search, `${route}: поле поиска видимо`).toBeVisible({ timeout: T.action });
+        const box = await search.boundingBox();
+        expect(box, `${route}: рамка поля поиска`).not.toBeNull();
+        expect(box!.width, `${route}: ширина поля поиска >= 260px`).toBeGreaterThanOrEqual(260);
+      }
+
+      // 3. #/traffic на 1920px отрисовывает SVG-график на Mihomo либо плашку режима Xray
+      await page.goto('/#/traffic', { timeout: T.page });
+      await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
+      if (RT.core === 'mihomo') {
+        await expect(page.locator('.chart-svg-container svg').first()).toBeVisible({
+          timeout: T.page
+        });
+      } else {
+        await expect(page.getByTestId('traffic-xray-mihomo-only')).toBeVisible({
+          timeout: T.page
+        });
+      }
+
+      await guard.assertClean();
+    } finally {
+      await page.goto('about:blank').catch(() => {});
+    }
+
+    // 4. Десктоп 1920×1080 с pointer: coarse (hasTouch: true): кнопки в карточках #/config/cores
+    // не растягиваются на всю ширину контейнера (width < containerWidth * 0.8)
+    const storageState = await page.context().storageState();
+    const coarseCtx = await browser.newContext({
+      baseURL: baseURL ?? RT.url,
+      storageState,
+      viewport: { width: 1920, height: 1080 },
+      hasTouch: true,
+      ignoreHTTPSErrors: true
+    });
+    const coarsePage = await coarseCtx.newPage();
+    const coarseGuard = attachConsoleGuard(coarsePage);
+    try {
+      await coarsePage.goto('/#/config/cores', { timeout: T.page });
+      await expect(coarsePage.getByTestId('cores-tab')).toBeVisible({ timeout: T.page });
+      const stretched = await coarsePage.evaluate(() => {
+        const bad: string[] = [];
+        for (const btn of document.querySelectorAll<HTMLElement>('.card .btn')) {
+          const rect = btn.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) continue;
+          const card = btn.closest<HTMLElement>('.card');
+          if (!card) continue;
+          const cardRect = card.getBoundingClientRect();
+          if (cardRect.width >= 400 && rect.width >= cardRect.width * 0.8) {
+            bad.push(
+              `${btn.className}: ${Math.round(rect.width)}px / ${Math.round(cardRect.width)}px`
+            );
+          }
+        }
+        return bad;
+      });
+      expect(
+        stretched,
+        '#/config/cores при 1920px pointer: coarse — кнопки карточек не растянуты на всю ширину'
+      ).toEqual([]);
+      await coarseGuard.assertClean();
+    } finally {
+      await coarsePage.goto('about:blank').catch(() => {});
+      await coarseCtx.close();
+    }
+  }
+);
+
+test(
+  'page:mobile-touch-targets vp:393',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'сенсорные размеры >=44px и локализованные aria-label на 393px не зависят от активного ядра; covered-by: editor-mobile sheet-close vp:390'
+    }
+  },
+  async ({ page, browser, baseURL }) => {
+    const storageState = await page.context().storageState();
+    const ctx = await browser.newContext({
+      baseURL: baseURL ?? RT.url,
+      storageState,
+      viewport: { width: 393, height: 852 },
+      hasTouch: true,
+      ignoreHTTPSErrors: true
+    });
+    const mPage = await ctx.newPage();
+    const guard = attachConsoleGuard(mPage);
+    try {
+      await mPage.addInitScript(() => {
+        localStorage.setItem('density', 'compact');
+      });
+
+      // 1. Dashboard: data-density=compact, BottomDock overflow: hidden, ServiceCard и SystemInfoWidget >=44px
+      await mPage.goto('/#/dashboard', { timeout: T.page });
+      await expect(mPage.locator(HEADING).first()).toBeVisible({ timeout: T.page });
+      const dashChecks = await mPage.evaluate(() => {
+        const problems: string[] = [];
+        const density = document.documentElement.getAttribute('data-density');
+        if (density !== 'compact') problems.push(`data-density=${density}, ожидался compact`);
+        const dock = document.querySelector<HTMLElement>('.bottom-dock');
+        if (dock && getComputedStyle(dock).overflow !== 'hidden') {
+          problems.push(`.bottom-dock overflow=${getComputedStyle(dock).overflow}, нужен hidden`);
+        }
+        for (const el of document.querySelectorAll<HTMLElement>('.svc-actions .btn, .svc-more')) {
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          if (r.height < 43.5 || r.width < 43.5) {
+            problems.push(
+              `ServiceCard ${el.className}: ${Math.round(r.width)}x${Math.round(r.height)}px < 44x44px`
+            );
+          }
+        }
+        for (const el of document.querySelectorAll<HTMLElement>('.about-link')) {
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          if (r.height < 43.5) {
+            problems.push(`SystemInfoWidget .about-link: height ${Math.round(r.height)}px < 44px`);
+          }
+        }
+        return problems;
+      });
+      expect(dashChecks, 'Dashboard 393px touch targets').toEqual([]);
+
+      // 2. Settings: открываем раздел general (на <=768px #/settings без tab оставляет список разделов hidden={listMode})
+      await mPage.goto('/#/settings?tab=general', { timeout: T.page });
+      await expect(mPage.locator(HEADING).first()).toBeVisible({ timeout: T.page });
+      await expect(mPage.locator('.accent-swatch').first()).toBeVisible({ timeout: T.page });
+      const rawTokens = [
+        'auto',
+        'dark',
+        'light',
+        'charcoal',
+        'dusk',
+        'amber',
+        'custom',
+        '5000',
+        'on'
+      ];
+      const settingsChecks = await mPage.evaluate((rawList) => {
+        const raw = new Set(rawList);
+        const problems: string[] = [];
+        let swatchCount = 0;
+        for (const sw of document.querySelectorAll<HTMLElement>('.accent-swatch')) {
+          const r = sw.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          swatchCount++;
+          if (r.width < 43.5 || r.height < 43.5) {
+            problems.push(
+              `.accent-swatch: ${Math.round(r.width)}x${Math.round(r.height)}px < 44x44px`
+            );
+          }
+        }
+        if (swatchCount === 0) {
+          problems.push('.accent-swatch: не найдено ни одного видимого элемента');
+        }
+        let segCount = 0;
+        for (const seg of document.querySelectorAll<HTMLElement>('.seg-item')) {
+          const r = seg.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          segCount++;
+          if (r.width < 43.5 || r.height < 43.5) {
+            problems.push(
+              `Settings .seg-item: ${Math.round(r.width)}x${Math.round(r.height)}px < 44x44px`
+            );
+          }
+        }
+        if (segCount === 0) {
+          problems.push('Settings .seg-item: не найдено ни одного видимого сегмента');
+        }
+        let radioCount = 0;
+        for (const radio of document.querySelectorAll<HTMLInputElement>('input[type="radio"]')) {
+          radioCount++;
+          const aria = radio.getAttribute('aria-label')?.trim() ?? '';
+          if (!aria || raw.has(aria) || /^[a-z0-9_.-]+$/.test(aria)) {
+            problems.push(
+              `radio[name=${radio.name}][value=${radio.value}]: некорректный aria-label=${JSON.stringify(aria)}`
+            );
+          }
+        }
+        if (radioCount === 0) {
+          problems.push('input[type="radio"]: не найдено ни одной радиокнопки');
+        }
+        return problems;
+      }, rawTokens);
+      expect(settingsChecks, 'Settings 393px swatches & radio aria-label').toEqual([]);
+
+      // 3. Proxies: дождаться загрузки данных страницы перед замером SegmentedControl и ProxyGroupCard >=44px
+      await mPage.goto('/#/proxies', { timeout: T.page });
+      await expect(mPage.getByTestId('proxies-layer-page')).toBeVisible({ timeout: T.page });
+      await proxiesReady(mPage);
+      const proxiesChecks = await mPage.evaluate(() => {
+        const problems: string[] = [];
+        for (const seg of document.querySelectorAll<HTMLElement>('.seg-item')) {
+          const r = seg.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          if (r.width < 43.5 || r.height < 43.5) {
+            problems.push(
+              `SegmentedControl .seg-item: ${Math.round(r.width)}x${Math.round(r.height)}px < 44x44px`
+            );
+          }
+        }
+        for (const el of document.querySelectorAll<HTMLElement>('.pc-toggle, .gc-lat-box')) {
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          if (r.height < 43.5) {
+            problems.push(
+              `ProxyGroupCard ${el.className}: height ${Math.round(r.height)}px < 44px`
+            );
+          }
+        }
+        return problems;
+      });
+      expect(proxiesChecks, 'Proxies 393px touch targets').toEqual([]);
+
+      await guard.assertClean();
+    } finally {
+      await mPage.goto('about:blank').catch(() => {});
+      await ctx.close();
+    }
+  }
+);

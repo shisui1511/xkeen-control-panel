@@ -12,6 +12,10 @@
     kernelKnown
   } from './stores';
   import { apiFetch, apiFetchJSON } from './lib/api';
+  import {
+    formatBytes as formatBytesLocalized,
+    formatSpeed as formatSpeedLocalized
+  } from './lib/format';
   import { notifyApplyOutcome, type ApplyResult } from './lib/serviceApply';
   import PageHeader from './PageHeader.svelte';
   import Badge from './components/Badge.svelte';
@@ -194,22 +198,11 @@
   });
 
   function formatSpeed(bytesPerSecond: number): string {
-    if (!bytesPerSecond || bytesPerSecond <= 0) return '0 B/s';
-    const k = 1024;
-    const sizes = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'];
-    const i = Math.max(
-      0,
-      Math.min(sizes.length - 1, Math.floor(Math.log(bytesPerSecond) / Math.log(k)))
-    );
-    return parseFloat((bytesPerSecond / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+    return formatSpeedLocalized(bytesPerSecond, 1, $t);
   }
 
   function formatBytes(bytes: number): string {
-    if (!bytes || bytes <= 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.max(0, Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k))));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    return formatBytesLocalized(bytes, 2, $t);
   }
 
   function formatTime(ts?: number): string {
@@ -604,17 +597,22 @@
 
   function handlePointerMove(e: PointerEvent) {
     const currentPoints = frozenPoints || visibleTrafficData;
-    if (currentPoints.length < 2) return;
+    if (currentPoints.length < 1) return;
     const svg = e.currentTarget as SVGSVGElement;
     const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0) return;
     const relX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
     const fraction = relX / rect.width;
-    const idx = Math.min(
-      currentPoints.length - 1,
-      Math.max(0, Math.round(fraction * (currentPoints.length - 1)))
-    );
+    const idx =
+      currentPoints.length === 1
+        ? 0
+        : Math.min(
+            currentPoints.length - 1,
+            Math.max(0, Math.round(fraction * (currentPoints.length - 1)))
+          );
     if (idx >= 0 && idx < currentPoints.length) {
-      const nextSvgX = (idx / (currentPoints.length - 1)) * 1000;
+      const nextSvgX =
+        currentPoints.length === 1 ? fraction * 1000 : (idx / (currentPoints.length - 1)) * 1000;
       const isRightHalf = nextSvgX > 500;
       const pad = 8;
       const measuredW =
@@ -664,29 +662,49 @@
   // SVG Chart path generator
   let chartData = $derived.by(() => {
     const points = frozenPoints || visibleTrafficData;
-    if (points.length < 2) {
+    const width = 1000;
+    const height = 240;
+    const count = points.length;
+    if (count < 1) {
       return {
-        dLine: '',
+        dLine: `M 0 ${height} L ${width} ${height}`,
         dArea: '',
-        uLine: '',
+        uLine: `M 0 ${height - 1.5} L ${width} ${height - 1.5}`,
         uArea: '',
-        maxSpeed: '0 B/s',
+        maxSpeed: formatSpeed(1024),
         maxVal: 1024,
         pointsCount: 0
       };
     }
 
     const maxVal = Math.max(...points.map((p) => Math.max(p.up, p.down))) || 1024;
-    const width = 1000;
-    const height = 240;
-    const count = points.length;
-    const step = width / (count - 1);
 
     const getDownloadY = (val: number) => height - (val / maxVal) * (height - 24);
     const getUploadY = (valUp: number, valDown: number) => {
       const y = height - (valUp / maxVal) * (height - 24);
       return valUp === valDown ? y - 1.5 : y;
     };
+
+    if (count === 1) {
+      // Одиночная точка первого кадра WS: горизонтальный отрезок без деления на (count - 1)
+      const dy = getDownloadY(points[0].down);
+      const uy = getUploadY(points[0].up, points[0].down);
+      const dLinePath = `M 0 ${dy} L ${width} ${dy}`;
+      const dAreaPath = `${dLinePath} L ${width} ${height} L 0 ${height} Z`;
+      const uLinePath = `M 0 ${uy} L ${width} ${uy}`;
+      const uAreaPath = `${uLinePath} L ${width} ${height} L 0 ${height} Z`;
+      return {
+        dLine: dLinePath,
+        dArea: dAreaPath,
+        uLine: uLinePath,
+        uArea: uAreaPath,
+        maxSpeed: formatSpeed(maxVal),
+        maxVal,
+        pointsCount: 1
+      };
+    }
+
+    const step = width / (count - 1);
 
     // Download path
     let dLinePath = `M 0 ${getDownloadY(points[0].down)}`;
@@ -766,7 +784,7 @@
   });
 </script>
 
-<div class="container">
+<div class="container traffic-page">
   <PageHeader title={$t('traffic.title')} subtitle={$t('traffic.realtime')}>
     {#if activeTab === 'stats' && !$isXray}
       <Badge
@@ -791,12 +809,12 @@
         aria-label={isPaused ? $t('traffic.resume_action') : $t('traffic.pause_action')}
       >
         {#if isPaused}
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
             <polygon points="5 3 19 12 5 21 5 3" />
           </svg>
           {$t('traffic.resume_action')}
         {:else}
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
             <rect x="6" y="4" width="4" height="16" />
             <rect x="14" y="4" width="4" height="16" />
           </svg>
@@ -828,7 +846,7 @@
       {#if $isXray}
         <!-- Под Xray живого потока Mihomo нет: график, пики, топ клиентов и соединения скрыты -->
         <div class="alert alert-info" data-testid="traffic-xray-mihomo-only">
-          <Icon name="info" size={16} class="icon-first-line" />
+          <Icon name="info" size={16} firstLine />
           <span>{$t('traffic.xray_mihomo_only')}</span>
         </div>
       {:else}
@@ -966,6 +984,7 @@
             <div class="timeframe-picker">
               <SegmentedControl
                 bind:value={activeTimeframe}
+                ariaLabel={$t('traffic.timeframe_aria')}
                 items={[
                   { value: '1m', label: $t('traffic.timeframe_1m'), class: 'tf-pill' },
                   { value: '5m', label: $t('traffic.timeframe_5m'), class: 'tf-pill' },
@@ -977,12 +996,12 @@
           </div>
 
           <div class="chart-area-wrapper">
-            {#if chartData.pointsCount < 2 && coreOffline}
+            {#if chartData.pointsCount < 1 && coreOffline}
               <div class="chart-empty">
                 <span class="chart-empty-title">{$t('traffic.core_offline_title')}</span>
                 <p class="chart-empty-sub">{$t('traffic.core_offline_body')}</p>
               </div>
-            {:else if chartData.pointsCount < 2}
+            {:else if chartData.pointsCount < 1 && !connected}
               <div class="chart-empty">
                 <span class="spinner"></span>
                 <span class="chart-empty-title">{$t('traffic.waiting')}</span>
@@ -993,7 +1012,7 @@
                 <span class="y-label">{chartData.maxSpeed}</span>
                 <span class="y-label">{formatSpeed(Math.round(chartData.maxVal * 0.66))}</span>
                 <span class="y-label">{formatSpeed(Math.round(chartData.maxVal * 0.33))}</span>
-                <span class="y-label">0 B/s</span>
+                <span class="y-label">{formatSpeed(0)}</span>
               </div>
               <div class="chart-svg-container">
                 <svg
@@ -1050,7 +1069,9 @@
 
                   <!-- Download Path (TRAF-01 & TRAF-03) -->
                   {#if showDownload}
-                    <path d={chartData.dArea} fill="url(#cg-download-main)" />
+                    {#if chartData.dArea}
+                      <path d={chartData.dArea} fill="url(#cg-download-main)" />
+                    {/if}
                     <path
                       d={chartData.dLine}
                       fill="none"
@@ -1062,7 +1083,9 @@
 
                   <!-- Upload Path (TRAF-01 & TRAF-03) -->
                   {#if showUpload}
-                    <path d={chartData.uArea} fill="url(#cg-upload-main)" />
+                    {#if chartData.uArea}
+                      <path d={chartData.uArea} fill="url(#cg-upload-main)" />
+                    {/if}
                     <path
                       d={chartData.uLine}
                       fill="none"
@@ -1239,6 +1262,7 @@
                               fill="none"
                               stroke="currentColor"
                               stroke-width="2"
+                              aria-hidden="true"
                             >
                               <rect x="2" y="3" width="20" height="14" rx="2" />
                               <line x1="8" y1="21" x2="16" y2="21" />
@@ -1310,7 +1334,7 @@
                     class="alert alert-warning xray-stats-error-alert"
                     data-testid="xray-stats-error-alert"
                   >
-                    <Icon name="warning" size={16} class="icon-first-line" />
+                    <Icon name="warning" size={16} firstLine />
                     <span>{$t('traffic.xray.connection_lost')} ({xrayStatsError})</span>
                   </div>
                 {/if}
@@ -1342,7 +1366,7 @@
 
                 {#if !$capabilities?.xray?.grpc_ready}
                   <div class="alert alert-info" data-testid="xray-stats-disabled-hint">
-                    <Icon name="info" size={16} class="icon-first-line" />
+                    <Icon name="info" size={16} firstLine />
                     <span>{$t('traffic.xray.unavailable')}</span>
                   </div>
                 {:else if currentXrayList.length === 0}
@@ -1409,6 +1433,11 @@
 </div>
 
 <style>
+  .traffic-page :global(.page-header-content),
+  .traffic-page :global(.page-header-actions) {
+    align-items: center;
+  }
+
   /* Xray live-stats slices (Phase 111) */
   .xray-stats-tabs {
     margin-bottom: var(--spacing-3);
@@ -1436,9 +1465,11 @@
     color: var(--danger);
   }
 
-  .btn-reset:hover {
-    background: color-mix(in srgb, var(--danger) 12%, transparent);
-    border-color: var(--danger);
+  @media (hover: hover) {
+    .btn-reset:hover {
+      background: color-mix(in srgb, var(--danger) 12%, transparent);
+      border-color: var(--danger);
+    }
   }
 
   /* KPI — одна полоса метрик с тонкими разделителями (как на дашборде),
@@ -1566,28 +1597,33 @@
   .chart-legend {
     display: flex;
     align-items: center;
-    gap: var(--spacing-3);
+    flex-wrap: wrap;
+    gap: var(--spacing-2);
   }
 
   .key-btn {
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-1-5);
+    min-height: var(--btn-h);
+    height: var(--btn-h);
     font-size: var(--font-size-xs);
     font-weight: 600;
     color: var(--fg-primary);
     background: transparent;
     border: none;
     cursor: pointer;
-    padding: var(--spacing-1) var(--spacing-2);
+    padding: 0 var(--spacing-2);
     border-radius: var(--radius-sm);
     transition:
       opacity var(--transition-normal),
       background var(--transition-normal);
   }
 
-  .key-btn:hover {
-    background: var(--bg-elevated);
+  @media (hover: hover) {
+    .key-btn:hover {
+      background: var(--bg-elevated);
+    }
   }
 
   .key-btn.key-inactive {
@@ -1616,11 +1652,8 @@
 
   .timeframe-picker {
     display: inline-flex;
-    background: var(--bg-elevated);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    padding: var(--spacing-0-5);
-    gap: var(--spacing-0-5);
+    align-items: center;
+    max-width: 100%;
   }
 
   .chart-area-wrapper {

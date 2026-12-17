@@ -21,6 +21,20 @@
 
   const loaded = $derived($layerSnapshot !== null);
 
+  const UNSPECIFIED_VERSION_RE = /^(?:unknown|error|n\/a|none|-+)$/i;
+
+  function versionDisplay(kernel: LayerKernel): { tag: string; showUndetermined: boolean } {
+    if (kernel.status === 'not_installed') return { tag: '', showUndetermined: false };
+    const raw = kernel.version.trim();
+    if (kernel.status !== 'undetermined') {
+      return { tag: raw, showUndetermined: false };
+    }
+    if (!raw || UNSPECIFIED_VERSION_RE.test(raw)) {
+      return { tag: '', showUndetermined: true };
+    }
+    return { tag: raw, showUndetermined: true };
+  }
+
   // Строки есть всегда; ядро, которого сервер не прислал, показывается как не установленное
   const rows = $derived(
     NAMES.map(({ name, label }) => {
@@ -32,7 +46,7 @@
         status: 'not_installed',
         min_version: ''
       };
-      return { label, kernel, note: featureNote(kernel) };
+      return { label, kernel, note: featureNote(kernel), display: versionDisplay(kernel) };
     })
   );
 
@@ -76,12 +90,12 @@
       </div>
     {:else}
       <ul class="kernel-list" role="list">
-        {#each rows as { label, kernel, note } (kernel.name)}
+        {#each rows as { label, kernel, note, display } (kernel.name)}
           <li class="kernel-row" data-kernel={kernel.name} data-status={kernel.status}>
             <span class="kernel-name">{label}</span>
             <span class="kernel-state">
-              {#if kernel.version && kernel.status !== 'not_installed'}
-                <span class="version-tag">{kernel.version}</span>
+              {#if display.tag}
+                <span class="version-tag">{display.tag}</span>
               {/if}
               {#if kernel.status === 'below_min'}
                 <span title={$t('cfg.version.below_min_tooltip')}>
@@ -90,7 +104,7 @@
                     label={$t('cfg.version.below_min', { version: kernel.min_version })}
                   />
                 </span>
-              {:else if kernel.status === 'undetermined'}
+              {:else if display.showUndetermined}
                 <StatusBadge variant="idle" label={$t('cfg.version.undetermined')} />
               {:else if kernel.status === 'not_installed'}
                 <StatusBadge variant="idle" label={$t('cfg.version.not_installed')} />

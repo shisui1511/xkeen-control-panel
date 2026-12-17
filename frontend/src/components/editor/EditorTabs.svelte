@@ -162,7 +162,7 @@
     color: inherit;
     font: inherit;
     font-size: var(--font-size-xs);
-    font-weight: 500;
+    font-weight: 400;
     cursor: pointer;
   }
 
@@ -254,7 +254,7 @@
     }
 
     .editor-tab {
-      padding-right: 15px;
+      padding-right: var(--spacing-4);
     }
   }
 </style>

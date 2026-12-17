@@ -99,21 +99,36 @@
     border: 1px solid var(--border-control);
     background: var(--bg-elevated);
     color: var(--fg-primary);
-    padding: 0 var(--spacing-8) 0 var(--spacing-3);
+    padding: 0 var(--spacing-10) 0 var(--spacing-3);
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
     font-family: var(--font-family-sans);
-    font-size: var(--font-size-sm);
+    font-size: var(--font-size-base);
+    transition:
+      border-color var(--transition-fast),
+      box-shadow var(--transition-fast);
     cursor: pointer;
   }
 
+  .xcp-select select:focus {
+    outline: 2px solid transparent;
+    border-color: var(--accent);
+    box-shadow: var(--shadow-focus);
+  }
+
   .xcp-select select:disabled {
-    opacity: 0.5;
+    background: var(--surface-tint);
+    color: var(--fg-dim);
+    border-color: var(--border);
+    opacity: 0.65;
     cursor: not-allowed;
   }
 
   .xcp-select :global(.xcp-select-arrow) {
     position: absolute;
     top: 50%;
-    right: 10px;
+    right: var(--spacing-3);
     transform: translateY(-50%);
     pointer-events: none;
     color: var(--fg-secondary);

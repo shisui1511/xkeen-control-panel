@@ -97,99 +97,115 @@
     name,
     size = 16,
     color = 'currentColor',
-    class: className = ''
+    class: className = '',
+    firstLine = false
   }: {
     name: IconName;
     size?: number;
     color?: string;
     class?: string;
+    firstLine?: boolean;
   } = $props();
+
+  const tokens = $derived(className.trim() ? className.trim().split(/\s+/) : []);
+  const isFirstLine = $derived(firstLine || tokens.includes('icon-first-line'));
+  const restClass = $derived(tokens.filter((token) => token !== 'icon-first-line').join(' '));
 </script>
 
-{#if name === 'dashboard'}
-  <Dashboard {size} {color} class={className} />
-{:else if name === 'config'}
-  <ConfigIcon {size} {color} class={className} />
-{:else if name === 'services'}
-  <Services {size} {color} class={className} />
-{:else if name === 'editor'}
-  <Editor {size} {color} class={className} />
-{:else if name === 'settings'}
-  <Settings {size} {color} class={className} />
-{:else if name === 'logs'}
-  <Logs {size} {color} class={className} />
-{:else if name === 'connections'}
-  <Connections {size} {color} class={className} />
-{:else if name === 'dat'}
-  <Dat {size} {color} class={className} />
-{:else if name === 'console'}
-  <Console {size} {color} class={className} />
-{:else if name === 'system-chip'}
-  <SystemChip {size} {color} class={className} />
-{:else if name === 'proxies'}
-  <Proxies {size} {color} class={className} />
-{:else if name === 'rules'}
-  <Rules {size} {color} class={className} />
-{:else if name === 'subscriptions'}
-  <Subscriptions {size} {color} class={className} />
-{:else if name === 'traffic'}
-  <Traffic {size} {color} class={className} />
-{:else if name === 'network'}
-  <Network {size} {color} class={className} />
-{:else if name === 'pwa'}
-  <Pwa {size} {color} class={className} />
-{:else if name === 'sun'}
-  <Sun {size} {color} class={className} />
-{:else if name === 'moon'}
-  <Moon {size} {color} class={className} />
-{:else if name === 'logout'}
-  <Logout {size} {color} class={className} />
-{:else if name === 'check'}
-  <Check {size} {color} class={className} />
-{:else if name === 'cross' || name === 'close'}
-  <Cross {size} {color} class={className} />
-{:else if name === 'info'}
-  <Info {size} {color} class={className} />
-{:else if name === 'warning'}
-  <Warning {size} {color} class={className} />
-{:else if name === 'play'}
-  <Play {size} {color} class={className} />
-{:else if name === 'stop'}
-  <Stop {size} {color} class={className} />
-{:else if name === 'refresh' || name === 'restart'}
-  <Refresh {size} {color} class={className} />
-{:else if name === 'add'}
-  <Add {size} {color} class={className} />
-{:else if name === 'delete' || name === 'trash'}
-  <Delete {size} {color} class={className} />
-{:else if name === 'edit'}
-  <Edit {size} {color} class={className} />
-{:else if name === 'chevron-down'}
-  <ChevronDown {size} {color} class={className} />
-{:else if name === 'chevron-right'}
-  <ChevronRight {size} {color} class={className} />
-{:else if name === 'pause'}
-  <Pause {size} {color} class={className} />
-{:else if name === 'download'}
-  <Download {size} {color} class={className} />
-{:else if name === 'arrow-down'}
-  <ArrowDown {size} {color} class={className} />
-{:else if name === 'upload'}
-  <Upload {size} {color} class={className} />
-{:else if name === 'eye'}
-  <Eye {size} {color} class={className} />
-{:else if name === 'eye-off'}
-  <EyeOff {size} {color} class={className} />
-{:else if name === 'copy'}
-  <Copy {size} {color} class={className} />
-{:else if name === 'chevron-up'}
-  <ChevronUp {size} {color} class={className} />
-{:else if name === 'grip'}
-  <Grip {size} {color} class={className} />
-{:else if name === 'arrow-right'}
-  <ArrowRight {size} {color} class={className} />
-{:else if name === 'folder'}
-  <Folder {size} {color} class={className} />
-{:else if name === 'gauge'}
-  <Gauge {size} {color} class={className} />
+{#snippet glyph(svgClass: string)}
+  {#if name === 'dashboard'}
+    <Dashboard {size} {color} class={svgClass} />
+  {:else if name === 'config'}
+    <ConfigIcon {size} {color} class={svgClass} />
+  {:else if name === 'services'}
+    <Services {size} {color} class={svgClass} />
+  {:else if name === 'editor'}
+    <Editor {size} {color} class={svgClass} />
+  {:else if name === 'settings'}
+    <Settings {size} {color} class={svgClass} />
+  {:else if name === 'logs'}
+    <Logs {size} {color} class={svgClass} />
+  {:else if name === 'connections'}
+    <Connections {size} {color} class={svgClass} />
+  {:else if name === 'dat'}
+    <Dat {size} {color} class={svgClass} />
+  {:else if name === 'console'}
+    <Console {size} {color} class={svgClass} />
+  {:else if name === 'system-chip'}
+    <SystemChip {size} {color} class={svgClass} />
+  {:else if name === 'proxies'}
+    <Proxies {size} {color} class={svgClass} />
+  {:else if name === 'rules'}
+    <Rules {size} {color} class={svgClass} />
+  {:else if name === 'subscriptions'}
+    <Subscriptions {size} {color} class={svgClass} />
+  {:else if name === 'traffic'}
+    <Traffic {size} {color} class={svgClass} />
+  {:else if name === 'network'}
+    <Network {size} {color} class={svgClass} />
+  {:else if name === 'pwa'}
+    <Pwa {size} {color} class={svgClass} />
+  {:else if name === 'sun'}
+    <Sun {size} {color} class={svgClass} />
+  {:else if name === 'moon'}
+    <Moon {size} {color} class={svgClass} />
+  {:else if name === 'logout'}
+    <Logout {size} {color} class={svgClass} />
+  {:else if name === 'check'}
+    <Check {size} {color} class={svgClass} />
+  {:else if name === 'cross' || name === 'close'}
+    <Cross {size} {color} class={svgClass} />
+  {:else if name === 'info'}
+    <Info {size} {color} class={svgClass} />
+  {:else if name === 'warning'}
+    <Warning {size} {color} class={svgClass} />
+  {:else if name === 'play'}
+    <Play {size} {color} class={svgClass} />
+  {:else if name === 'stop'}
+    <Stop {size} {color} class={svgClass} />
+  {:else if name === 'refresh' || name === 'restart'}
+    <Refresh {size} {color} class={svgClass} />
+  {:else if name === 'add'}
+    <Add {size} {color} class={svgClass} />
+  {:else if name === 'delete' || name === 'trash'}
+    <Delete {size} {color} class={svgClass} />
+  {:else if name === 'edit'}
+    <Edit {size} {color} class={svgClass} />
+  {:else if name === 'chevron-down'}
+    <ChevronDown {size} {color} class={svgClass} />
+  {:else if name === 'chevron-right'}
+    <ChevronRight {size} {color} class={svgClass} />
+  {:else if name === 'pause'}
+    <Pause {size} {color} class={svgClass} />
+  {:else if name === 'download'}
+    <Download {size} {color} class={svgClass} />
+  {:else if name === 'arrow-down'}
+    <ArrowDown {size} {color} class={svgClass} />
+  {:else if name === 'upload'}
+    <Upload {size} {color} class={svgClass} />
+  {:else if name === 'eye'}
+    <Eye {size} {color} class={svgClass} />
+  {:else if name === 'eye-off'}
+    <EyeOff {size} {color} class={svgClass} />
+  {:else if name === 'copy'}
+    <Copy {size} {color} class={svgClass} />
+  {:else if name === 'chevron-up'}
+    <ChevronUp {size} {color} class={svgClass} />
+  {:else if name === 'grip'}
+    <Grip {size} {color} class={svgClass} />
+  {:else if name === 'arrow-right'}
+    <ArrowRight {size} {color} class={svgClass} />
+  {:else if name === 'folder'}
+    <Folder {size} {color} class={svgClass} />
+  {:else if name === 'gauge'}
+    <Gauge {size} {color} class={svgClass} />
+  {/if}
+{/snippet}
+
+{#if isFirstLine}
+  <span class={['icon-first-line', restClass].filter(Boolean).join(' ')} aria-hidden="true">
+    {@render glyph('')}
+  </span>
+{:else}
+  {@render glyph(className)}
 {/if}
