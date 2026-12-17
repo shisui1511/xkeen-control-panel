@@ -142,6 +142,10 @@ type MihomoProfileService struct {
 	// ReturnTarget — профиль, на который вернётся Mihomo при отпускании, пока им
 	// управляет панель; пусто — не управляет. Читается при каждом вызове.
 	ReturnTarget func() string
+	// PanelManaged сообщает, владеет ли (или планирует владеть) панель
+	// маршрутизацией Mihomo по снимку configlayer. nil сохраняет прежнее
+	// поведение по имени xcp-main.
+	PanelManaged func() bool
 
 	filesMu sync.Mutex
 	mu      sync.Mutex
@@ -194,6 +198,15 @@ func (s *MihomoProfileService) returnTarget() string {
 	return s.ReturnTarget()
 }
 
+// panelManaged читает состояние владения маршрутизацией Mihomo; вызывается до
+// взятия s.mu, чтобы чужой замок слоя не оказывался под замком сервиса.
+func (s *MihomoProfileService) panelManaged() bool {
+	if s.PanelManaged == nil {
+		return true
+	}
+	return s.PanelManaged()
+}
+
 func (s *MihomoProfileService) profilesDir() string { return filepath.Join(s.dir, "profiles") }
 func (s *MihomoProfileService) configPath() string  { return filepath.Join(s.dir, "config.yaml") }
 
@@ -229,9 +242,10 @@ func (s *MihomoProfileService) activeProfile() (string, error) {
 // List returns all profiles and the active one.
 func (s *MihomoProfileService) List() (*MihomoProfilesState, error) {
 	target := s.returnTarget()
+	managed := s.panelManaged()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	state, err := s.listLocked()
+	state, err := s.listLocked(managed)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +253,7 @@ func (s *MihomoProfileService) List() (*MihomoProfilesState, error) {
 	return state, nil
 }
 
-func (s *MihomoProfileService) listLocked() (*MihomoProfilesState, error) {
+func (s *MihomoProfileService) listLocked(panelManaged bool) (*MihomoProfilesState, error) {
 	state := &MihomoProfilesState{Profiles: []MihomoProfile{}}
 	active, err := s.activeProfile()
 	if err == nil {
@@ -260,10 +274,17 @@ func (s *MihomoProfileService) listLocked() (*MihomoProfilesState, error) {
 			continue
 		}
 		// Прочие файлы с префиксом xcp- — сироты панели (FND-03), не профили
-		// пользователя: в список не попадают.
+		// пользователя: в список не попадают. Если xcp-main.yaml осиротел при
+		// пустом состоянии слоя (!panelManaged): неактивный скрывается, а
+		// активный получает profileOwnerUser синхронно с cores.Service.viewMihomo.
 		owner := profileOwnerUser
+		isActive := state.Managed && base == active
 		if base == panelProfileName {
-			owner = profileOwnerPanel
+			if panelManaged {
+				owner = profileOwnerPanel
+			} else if !isActive {
+				continue
+			}
 		} else if isReservedProfileName(base) {
 			continue
 		}
@@ -275,7 +296,7 @@ func (s *MihomoProfileService) listLocked() (*MihomoProfilesState, error) {
 			Name:   base,
 			Size:   info.Size(),
 			Mtime:  info.ModTime().Unix(),
-			Active: state.Managed && base == active,
+			Active: isActive,
 			Owner:  owner,
 		})
 	}

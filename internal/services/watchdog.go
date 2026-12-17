@@ -142,8 +142,11 @@ type WatchdogService struct {
 	// файла); пока идёт, проверки здоровья приостановлены. lastBusyAt — момент
 	// последней замеченной операции (для паузы после неё).
 	kernelBusy func() bool
-	lastBusyAt time.Time
-	busyActive bool
+	// activeKernel возвращает имя активного ядра ("xray" | "mihomo" | "") по
+	// KernelService.ActiveState(); nil означает запуск проверки Xray без фильтра.
+	activeKernel func() string
+	lastBusyAt   time.Time
+	busyActive   bool
 
 	// rearmFn возвращает перехват (перезапуск XKeen); nil — возврат отключён.
 	// rearmPending: в эпизоде аварийное снятие действительно удалило правила
@@ -182,6 +185,15 @@ func NewWatchdogService(xkeenSvc *XKeenService, mihomoDir, xrayDir string) *Watc
 func (w *WatchdogService) SetKernelBusyFunc(fn func() bool) {
 	w.mu.Lock()
 	w.kernelBusy = fn
+	w.mu.Unlock()
+}
+
+// SetActiveKernelFunc подключает источник активного ядра (в main.go —
+// KernelService.ActiveState().Kernel), чтобы проверять ValidateXrayRoutingTags
+// только при активном ядре Xray. До Start(); nil отключает фильтрацию.
+func (w *WatchdogService) SetActiveKernelFunc(fn func() string) {
+	w.mu.Lock()
+	w.activeKernel = fn
 	w.mu.Unlock()
 }
 
@@ -252,7 +264,12 @@ func (w *WatchdogService) runCheck() {
 	if w.stopCtx.Err() != nil {
 		return
 	}
-	w.reportRoutingIssues(ValidateXrayRoutingTags(w.xrayDir))
+	w.mu.Lock()
+	activeKernelFn := w.activeKernel
+	w.mu.Unlock()
+	if activeKernelFn == nil || activeKernelFn() == "xray" {
+		w.reportRoutingIssues(ValidateXrayRoutingTags(w.xrayDir))
+	}
 }
 
 // reportRoutingIssues логирует проблемы маршрутизации Xray только при

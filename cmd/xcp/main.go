@@ -148,6 +148,9 @@ func main() {
 		log.Printf("Failed to load config: %v. Creating default...", err)
 		cfg = config.Default()
 		cfg.ConfigPath = *configPath
+		if os.IsNotExist(err) {
+			config.ApplyChannelFromFile(cfg, *configPath)
+		}
 		if err := os.MkdirAll(filepath.Dir(*configPath), 0755); err == nil {
 			_ = config.Save(*configPath, cfg)
 		}
@@ -474,6 +477,9 @@ func main() {
 	// Пока идёт установка, откат или загрузка ядра, проверки здоровья
 	// приостановлены: замена бинарника под нагрузкой не должна снимать TPROXY (KERN-03).
 	watchdogSvc.SetKernelBusyFunc(kernelSvc.Busy)
+	// Проверять теги 05_routing.json только при активном ядре Xray, чтобы не
+	// писать ложные ошибки Xray в xcp.log при работающем Mihomo.
+	watchdogSvc.SetActiveKernelFunc(func() string { return kernelSvc.ActiveState().Kernel })
 	// Если аварийное снятие удалило правила перехвата, после восстановления ядра
 	// watchdog один раз возвращает их перезапуском XKeen (KERN-03).
 	if xSvc := api.XKeenService(); xSvc != nil {
@@ -901,6 +907,14 @@ func main() {
 				wizSvc.Stop()
 			}
 			wizSvc = nil
+		}
+		mihomoProfileSvc.PanelManaged = func() bool {
+			snap := configLayer.Snapshot()
+			if snap.Routing.Mihomo != nil && snap.Routing.Mihomo.Taken {
+				return true
+			}
+			st, err := configLayer.ReadState()
+			return err == nil && configlayer.DesiredRouting(st.Draft).ManagedFor(configlayer.KernelMihomo)
 		}
 		configLayer.Start()
 		api.SetConfigLayer(configLayer)
