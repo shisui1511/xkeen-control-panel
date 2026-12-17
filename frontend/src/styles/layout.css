@@ -161,9 +161,7 @@ body.drawer-locked {
     var(--accent-2) 60%,
     color-mix(in srgb, var(--accent-2) 70%, var(--bg-deep)) 100%
   );
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent),
-    0 8px 18px -8px color-mix(in srgb, var(--accent) 60%, transparent);
+  box-shadow: var(--shadow-brand-mark);
   color: var(--btn-primary-text);
   flex: 0 0 38px;
 }
@@ -308,9 +306,7 @@ body.drawer-locked {
   bottom: 0;
   width: 3px;
   background: var(--accent);
-  box-shadow:
-    -2px 0 12px var(--accent),
-    -6px 0 18px color-mix(in srgb, var(--accent) 35%, transparent);
+  box-shadow: var(--shadow-nav-active);
   border-radius: var(--radius-xs) 0 0 var(--radius-xs);
 }
 
@@ -516,9 +512,7 @@ body.drawer-locked {
   width: 3px;
   border-radius: var(--radius-md) 0 0 var(--radius-md);
   background: var(--danger);
-  box-shadow:
-    0 0 12px var(--danger),
-    0 0 24px color-mix(in srgb, var(--danger) 40%, transparent);
+  box-shadow: var(--shadow-offline-bar);
 }
 
 .api-offline-led {
@@ -528,9 +522,7 @@ body.drawer-locked {
   border-radius: 50%;
   background: var(--danger);
   flex: 0 0 10px;
-  box-shadow:
-    0 0 0 3px color-mix(in srgb, var(--danger) 15%, transparent),
-    0 0 10px var(--danger);
+  box-shadow: var(--shadow-offline-led);
   animation: apiLedPulse var(--duration-pulse) ease-in-out infinite;
 }
 

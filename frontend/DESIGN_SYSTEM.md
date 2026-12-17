@@ -117,9 +117,13 @@
   `--radius` (8px) · `--radius-lg` (10px) · `--radius-xl` (12px) · `--radius-full` (9999px).
   Круг — литерал `50%`. Тема `amber` сжимает всю шкалу в `themes.css`.
 - **Тени (`themes.css`):** `--shadow-sm` · `--shadow` · `--shadow-md` · `--shadow-lg` ·
-  `--shadow-xl`, плюс свечения уведомлений `--toast-glow-success`, `--toast-glow-error`,
-  `--toast-glow-warning`, `--toast-glow-info`. Кольца фокуса строятся на `--accent-soft` /
-  `--accent`; сырые цвета в `box-shadow` запрещены (`check-scales.cjs` в режиме zero-tolerance).
+  `--shadow-xl`, семантические кольца, свечения и тени хрома `--shadow-autofill`,
+  `--shadow-focus`, `--shadow-focus-danger`, `--shadow-focus-warning`, `--shadow-glow-success`,
+  `--shadow-glow-accent`, `--shadow-brand-mark`, `--shadow-nav-active`, `--shadow-offline-bar`,
+  `--shadow-offline-led`, плюс свечения уведомлений `--toast-glow-success`, `--toast-glow-error`,
+  `--toast-glow-warning`, `--toast-glow-info`. В `styles/primitives.css` и `styles/layout.css`
+  разрешены только `none`, `inherit`, `var(--shadow)` и `var(--shadow-*)`, а сырые цвета в
+  `box-shadow` запрещены везде (`check-scales.cjs` в режиме zero-tolerance).
 
 ### 11-ступенчатая лестница слоёв (`tokens.css`)
 

@@ -98,7 +98,7 @@ input[type='number'] {
 :-webkit-autofill,
 :-webkit-autofill:hover,
 :-webkit-autofill:focus {
-  box-shadow: 0 0 0 1000px var(--bg-elevated) inset;
+  box-shadow: var(--shadow-autofill);
   -webkit-text-fill-color: var(--fg-primary);
   caret-color: var(--fg-primary);
 }
@@ -564,7 +564,7 @@ h2.card-title {
 .input:focus {
   outline: 2px solid transparent;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: var(--shadow-focus);
 }
 
 .input::placeholder {
@@ -621,12 +621,12 @@ textarea.input {
 
 .input-error {
   border-color: var(--danger) !important;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent) !important;
+  box-shadow: var(--shadow-focus-danger) !important;
 }
 
 .input-warning {
   border-color: var(--warning) !important;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent) !important;
+  box-shadow: var(--shadow-focus-warning) !important;
 }
 
 .error-text {
@@ -787,7 +787,6 @@ textarea.input {
 .toggle-switch input:checked + .toggle-slider::before {
   background: var(--accent);
   transform: translateX(16px);
-  box-shadow: 0 0 6px var(--accent);
 }
 
 .toggle-switch:has(input:focus-visible) .toggle-slider {
@@ -904,7 +903,7 @@ textarea.input {
 .source-select:focus {
   outline: 2px solid transparent;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: var(--shadow-focus);
 }
 
 .filter-input::placeholder {
@@ -1022,8 +1021,7 @@ table.data-table thead th {
   letter-spacing: 0;
   font-weight: 600;
   color: var(--fg-secondary);
-  border-bottom: none;
-  box-shadow: inset 0 -1px 0 var(--border);
+  border-bottom: 1px solid var(--border);
 }
 
 .table-container tbody td,
@@ -1270,7 +1268,7 @@ a.badge {
 
 .status-indicator.connected::before {
   background: var(--success);
-  box-shadow: 0 0 8px var(--success);
+  box-shadow: var(--shadow-glow-success);
   animation: ledPulse var(--duration-pulse) infinite;
 }
 
@@ -1453,7 +1451,7 @@ pre.code-output {
   background: linear-gradient(90deg, var(--accent), var(--accent-hover));
   border-radius: var(--radius-xs);
   transition: width var(--duration-slow) var(--ease-out);
-  box-shadow: 0 0 8px var(--accent-line);
+  box-shadow: var(--shadow-glow-accent);
 }
 
 .stat-bar--meter {
