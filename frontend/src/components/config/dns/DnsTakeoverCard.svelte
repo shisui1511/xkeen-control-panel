@@ -270,6 +270,11 @@
         return $t('cfg.routing.apply_busy_hint');
       case 'section':
         return $t('cfg.dns.block_section', { owner: sectionOwnerText(v.section_owner) });
+      case 'group':
+        if (!v.blocks.includes('routing') && !noGroups && !v.group?.missing) {
+          return $t('cfg.dns.group_not_selected');
+        }
+        return $t('cfg.dns.block_group');
       default:
         return $t(`cfg.dns.block_${b}`);
     }
@@ -809,7 +814,7 @@
               onchange={(e) => updateGroup(e.currentTarget.value)}
             >
               {#if selectedGroupId === ''}
-                <option value="" disabled></option>
+                <option value="" disabled>{$t('cfg.dns.group_not_selected')}</option>
               {/if}
               {#each availableGroups as g (g.id)}
                 <option value={g.id}>{g.name}</option>
