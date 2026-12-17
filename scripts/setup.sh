@@ -1092,6 +1092,32 @@ extract_config_json_string() {
   }' "$file"
 }
 
+# Проверка ссылки на файл провайдера панели ($needle) в активном config.yaml
+# или в любом сохранённом пользовательском профиле profiles/*.yaml (включая
+# копии CopyPanelProfile, продолжающие ссылаться на proxy_providers/xcp-*.yaml).
+mihomo_provider_referenced() {
+  local mihomo_root
+  local needle
+  local prof
+
+  mihomo_root="$1"
+  needle="$2"
+  [ -n "$needle" ] || return 1
+  if [ -f "$mihomo_root/config.yaml" ] && grep -Fq -- "$needle" "$mihomo_root/config.yaml" 2>/dev/null; then
+    return 0
+  fi
+  if [ -d "$mihomo_root/profiles" ] && [ ! -L "$mihomo_root/profiles" ]; then
+    for prof in "$mihomo_root/profiles"/*.yaml; do
+      [ -f "$prof" ] && [ ! -L "$prof" ] || continue
+      [ "${prof##*/}" = "xcp-main.yaml" ] && continue
+      if grep -Fq -- "$needle" "$prof" 2>/dev/null; then
+        return 0
+      fi
+    done
+  fi
+  return 1
+}
+
 # Очистка только зарезервированных служебных файлов самой панели (маски IsPanelFileName)
 # в каталогах ядер при --uninstall --purge. Пользовательские конфиги и профили не трогаются.
 # При нестандартном XCP_INSTALL_DIR (изолированный тест) реальные /opt/etc/* никогда не затрагиваются.
@@ -1102,8 +1128,13 @@ purge_panel_kernel_artifacts() {
   local f
   local base
   local link_target
+  local panel_prof
+  local resolved_cfg
+  local resolved_panel
   local points_to_panel
   local fallback_base
+  local n
+  local cand
   local sub
 
   config_file="$INSTALL_DIR/config.json"
@@ -1186,7 +1217,7 @@ purge_panel_kernel_artifacts() {
           [ -f "$f" ] && [ ! -L "$f" ] || continue
           base=${f##*/}
           if printf '%s\n' "$base" | grep -Eq '^xcp-[a-z0-9][a-z0-9-]*\.yaml$'; then
-            if [ ! -f "$mihomo_dir/config.yaml" ] || ! grep -Fq "$base" "$mihomo_dir/config.yaml" 2>/dev/null; then
+            if ! mihomo_provider_referenced "$mihomo_dir" "$base"; then
               rm -f -- "$f"
             fi
           fi
@@ -1198,7 +1229,7 @@ purge_panel_kernel_artifacts() {
           [ -f "$f" ] && [ ! -L "$f" ] || continue
           base=${f##*/}
           if printf '%s\n' "$base" | grep -Eq '^xcp-[a-z0-9][a-z0-9-]*\.(yaml|txt)$'; then
-            if [ ! -f "$mihomo_dir/config.yaml" ] || ! grep -Fq "$base" "$mihomo_dir/config.yaml" 2>/dev/null; then
+            if ! mihomo_provider_referenced "$mihomo_dir" "$base"; then
               rm -f -- "$f"
             fi
           fi
