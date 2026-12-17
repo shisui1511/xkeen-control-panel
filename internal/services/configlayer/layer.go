@@ -383,7 +383,8 @@ func (l *Layer) runOrphanStartup(req ApplyRequest) {
 		return
 	}
 
-	reconcileOrphanedMihomoProfile(l.opts.Roots, snap, l.binaries().Mihomo)
+	tmpBase := filepath.Join(l.opts.DataDir, "tmp")
+	reconcileOrphanedMihomoProfile(l.ctx, tmpBase, l.opts.Roots, snap, l.binaries().Mihomo)
 	if l.opts.Roots.Mihomo != "" && mihomoPointsToPanel(l.opts.Roots.Mihomo) {
 		req.Kernel = KernelXray
 	}

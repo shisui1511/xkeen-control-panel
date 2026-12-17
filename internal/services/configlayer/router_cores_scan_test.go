@@ -260,7 +260,8 @@ func TestRouterCoresScanXray(t *testing.T) {
 
 		// Без резервного profiles/config-xkeen*.yaml чистый старт сохраняет валидным
 		// симлинк config.yaml -> profiles/xcp-main.yaml, но убирает сироту Xray (99_xcp-log.json).
-		if reconcileOrphanedMihomoProfile(roots, State{}, "") {
+		tmpBase := filepath.Join(dataDir, "tmp")
+		if reconcileOrphanedMihomoProfile(context.Background(), tmpBase, roots, State{}, "") {
 			t.Error("reconcileOrphanedMihomoProfile вернул true без резервного profiles/config-xkeen*.yaml")
 		}
 		layer.runOrphanStartup(ApplyRequest{Trigger: TriggerStartup, Source: SourceApplied})
@@ -284,7 +285,7 @@ func TestRouterCoresScanXray(t *testing.T) {
 		if err := os.WriteFile(xkeenProf, panelBody, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if !reconcileOrphanedMihomoProfile(roots, State{}, "") {
+		if !reconcileOrphanedMihomoProfile(context.Background(), tmpBase, roots, State{}, "") {
 			t.Fatal("reconcileOrphanedMihomoProfile не переключил config.yaml на profiles/config-xkeen.yaml")
 		}
 		resolvedCfg, err := filepath.EvalSymlinks(mihomoCfg)

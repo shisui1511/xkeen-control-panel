@@ -100,10 +100,11 @@ func findXKeenFallbackProfile(root string) string {
 // reconcileOrphanedMihomoProfile при чистом старте без владения маршрутизацией
 // Mihomo (st.Routing.Mihomo == nil) откатывает осиротевший симлинк
 // config.yaml -> profiles/xcp-main.yaml на сохранённый обычный профиль
-// profiles/config-xkeen[-N].yaml. Если передан mihomoBin, переключённая
-// конфигурация проверяется ядром; при отказе симлинк немедленно возвращается
-// обратно. Возвращает true только если откат успешно выполнен и подтверждён.
-func reconcileOrphanedMihomoProfile(roots Roots, st State, mihomoBin string) bool {
+// profiles/config-xkeen[-N].yaml. Если передан mihomoBin, резервная
+// конфигурация предварительно проверяется ядром в изолированном зеркале tmp
+// (без сиротских файлов xcp-*) и живой симлинк config.yaml переключается
+// только после успешной валидации.
+func reconcileOrphanedMihomoProfile(ctx context.Context, tmpBase string, roots Roots, st State, mihomoBin string) bool {
 	if roots.Mihomo == "" || st.Routing.Mihomo != nil || !mihomoPointsToPanel(roots.Mihomo) {
 		return false
 	}
@@ -111,21 +112,35 @@ func reconcileOrphanedMihomoProfile(roots Roots, st State, mihomoBin string) boo
 	if fallbackRel == "" {
 		return false
 	}
-	prevLink, err := os.Readlink(filepath.Join(roots.Mihomo, mihomoConfigFile))
-	if err != nil {
-		prevLink = profileLink(roots.Mihomo, PanelMihomoProfile)
-	}
-	if err := setConfigSymlink(roots.Mihomo, profileLink(roots.Mihomo, fallbackRel)); err != nil {
-		return false
-	}
 	if mihomoBin != "" {
-		res := ValidateMihomoTree(context.Background(), mihomoBin, roots.Mihomo, roots.Mihomo)
+		data, err := os.ReadFile(filepath.Join(roots.Mihomo, filepath.FromSlash(fallbackRel)))
+		if err != nil {
+			return false
+		}
+		if tmpBase == "" {
+			tmpBase = os.TempDir()
+		}
+		tmp, err := makeTmp(tmpBase)
+		if err != nil {
+			return false
+		}
+		defer os.RemoveAll(tmp)
+		if err := MirrorMihomo(roots.Mihomo, data, tmp); err != nil {
+			return false
+		}
+		if orphans, err := ScanOrphans(roots, st.Manifest); err == nil {
+			for _, o := range orphans {
+				if o.Kernel == KernelMihomo {
+					_ = os.Remove(filepath.Join(tmp, filepath.FromSlash(o.RelPath)))
+				}
+			}
+		}
+		res := ValidateMihomoTree(ctx, mihomoBin, tmp, roots.Mihomo)
 		if !res.OK && !res.Skipped {
-			_ = setConfigSymlink(roots.Mihomo, prevLink)
 			return false
 		}
 	}
-	return true
+	return setConfigSymlink(roots.Mihomo, profileLink(roots.Mihomo, fallbackRel)) == nil
 }
 
 // safeKeptRel — путь сохранённого файла XKeen допустим: profiles/<имя>.yaml с
