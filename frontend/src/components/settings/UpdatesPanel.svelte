@@ -717,7 +717,7 @@
             {#if digest.highlights.length > HIGHLIGHTS_PREVIEW}
               <button
                 type="button"
-                class="digest-more"
+                class="digest-more tap-zone-44"
                 aria-expanded={showAllHighlights}
                 onclick={() => (showAllHighlights = !showAllHighlights)}
               >
@@ -771,7 +771,7 @@
               {#if group.items.length > GROUP_PREVIEW}
                 <button
                   type="button"
-                  class="digest-more"
+                  class="digest-more tap-zone-44"
                   aria-expanded={expanded}
                   onclick={() => expandedGroups.set(group.kind, !expanded)}
                 >
@@ -933,7 +933,7 @@
     color: var(--danger);
     background: color-mix(in srgb, var(--danger) 8%, transparent);
     border: 1px solid color-mix(in srgb, var(--danger) 25%, transparent);
-    word-break: break-word;
+    overflow-wrap: anywhere;
   }
 
   .state-info {
@@ -1062,7 +1062,7 @@
   .progress-text {
     font-size: var(--font-size-xs);
     color: var(--fg-secondary);
-    word-break: break-word;
+    overflow-wrap: anywhere;
   }
 
   /* Технический текст ошибки Go под переведённой причиной сбоя */
@@ -1332,6 +1332,15 @@
     border-radius: var(--radius-xs);
   }
 
+  @media (max-width: 768px), (pointer: coarse) {
+    .digest-more {
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      touch-action: manipulation;
+    }
+  }
+
   .group-more {
     margin: var(--spacing-2-5) 0 0 var(--spacing-5);
     font-size: var(--font-size-xs);
@@ -1382,7 +1391,7 @@
 
   .auto-error {
     color: var(--danger);
-    word-break: break-word;
+    overflow-wrap: anywhere;
   }
 
   .confirm-text {

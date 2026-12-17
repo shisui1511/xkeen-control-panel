@@ -290,6 +290,7 @@
     border: none;
     padding: var(--spacing-1-5) var(--spacing-2);
     cursor: pointer;
+    touch-action: manipulation;
     color: var(--fg-primary);
     text-align: left;
     border-radius: var(--radius-sm);
@@ -371,6 +372,14 @@
     .sidebar-metric-row:hover {
       background: color-mix(in srgb, var(--fg-primary) 6%, transparent);
       color: var(--fg-primary);
+    }
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .sidebar-kernel-row,
+    .sidebar-metric-row {
+      min-height: 44px;
+      align-items: center;
     }
   }
 

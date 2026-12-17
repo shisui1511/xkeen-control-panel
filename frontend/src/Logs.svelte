@@ -1465,7 +1465,9 @@
     background: color-mix(in srgb, var(--fg-terminal-info) 10%, transparent);
   }
 
-  .log-row:hover .copy-row-btn {
+  .log-row:hover .copy-row-btn,
+  .log-row:focus-within .copy-row-btn,
+  .copy-row-btn:focus-visible {
     opacity: 1;
   }
 
@@ -1840,10 +1842,15 @@
   }
 
   /* Без наведения (сенсорный экран) кнопка копирования строки всегда видна */
-  @media (hover: none) {
+  @media (hover: none), (pointer: coarse) {
     .copy-row-btn {
-      opacity: 0.55;
+      opacity: 0.75;
+      min-width: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       padding: var(--spacing-1) var(--spacing-2);
+      touch-action: manipulation;
     }
   }
 
