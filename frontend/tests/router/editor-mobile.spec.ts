@@ -467,7 +467,7 @@ for (const theme of THEMES) {
         'на пустом мобильном экране нет дубля кнопки Файлы (.files-sheet-toggle)'
       ).toHaveCount(0);
       await expect(
-        page.locator('.editor-empty-actions button'),
+        page.locator(SHOW_FILES),
         'единственная CTA-кнопка открытия файлов в .editor-empty-actions'
       ).toHaveCount(1);
 
