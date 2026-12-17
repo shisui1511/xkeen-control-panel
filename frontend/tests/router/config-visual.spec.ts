@@ -430,12 +430,65 @@ test(
       // 3. 393px: в ClientExitIpBadge скрыт .routing-badge (display === 'none')
       await page.goto('/#/proxies', { timeout: T.page });
       await expect(page.getByTestId('proxies-layer-page')).toBeVisible({ timeout: T.page });
-      const routingBadgeDisplays = await page.evaluate(() =>
-        Array.from(document.querySelectorAll<HTMLElement>('.routing-badge')).map(
+      await expect(
+        page.locator('[data-testid="proxies-layer-page"] [aria-busy="true"]')
+      ).toHaveCount(0, { timeout: T.page });
+      await expect(page.locator('.client-ip-pill.is-loading')).toHaveCount(0, {
+        timeout: T.page
+      });
+      await expect(
+        page.locator('.pill-label').filter({ hasText: /Определение IP|Detecting IP/ })
+      ).toHaveCount(0, { timeout: T.page });
+      const routingCheck = await page.evaluate(() => {
+        const hasPill = document.querySelector('.client-ip-pill') !== null;
+        const hasRoute =
+          document.querySelector('.client-ip-pill.is-proxied, .client-ip-pill.is-direct') !== null;
+        const displays = Array.from(document.querySelectorAll<HTMLElement>('.routing-badge')).map(
           (el) => getComputedStyle(el).display
-        )
-      );
-      for (const display of routingBadgeDisplays) {
+        );
+        const scanRules = (rules: CSSRuleList, insideActiveMedia: boolean): boolean => {
+          for (const rule of Array.from(rules)) {
+            if (rule instanceof CSSMediaRule) {
+              if (window.matchMedia(rule.conditionText).matches && scanRules(rule.cssRules, true)) {
+                return true;
+              }
+            } else if (
+              insideActiveMedia &&
+              rule instanceof CSSStyleRule &&
+              rule.selectorText.includes('.routing-badge') &&
+              rule.style.display === 'none'
+            ) {
+              return true;
+            }
+          }
+          return false;
+        };
+        let hasHideMediaRule = false;
+        for (const sheet of Array.from(document.styleSheets)) {
+          try {
+            if (scanRules(sheet.cssRules, false)) {
+              hasHideMediaRule = true;
+              break;
+            }
+          } catch {
+            // кросс-доменная таблица стилей недоступна для чтения cssRules
+          }
+        }
+        return { hasPill, hasRoute, displays, hasHideMediaRule };
+      });
+      if (routingCheck.hasRoute) {
+        expect(
+          routingCheck.displays.length,
+          'при определённом маршруте ClientExitIpBadge содержит .routing-badge в DOM'
+        ).toBeGreaterThan(0);
+      }
+      if (routingCheck.hasPill) {
+        expect(
+          routingCheck.hasHideMediaRule,
+          'активное CSS медиа-правило скрытия .routing-badge на 393px'
+        ).toBe(true);
+      }
+      for (const display of routingCheck.displays) {
         expect(display, 'ClientExitIpBadge .routing-badge скрыт на 393px').toBe('none');
       }
 
