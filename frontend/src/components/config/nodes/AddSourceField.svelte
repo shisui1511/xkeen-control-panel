@@ -42,7 +42,7 @@
 
   onMount(() => {
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-      isTouch = window.matchMedia('(pointer: coarse)').matches;
+      isTouch = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
     }
   });
   let preview = $state<PreviewView | null>(null);
@@ -448,8 +448,10 @@
     cursor: pointer;
   }
 
-  .add-file-remove:hover {
-    background: var(--surface-tint);
+  @media (hover: hover) {
+    .add-file-remove:hover {
+      background: var(--surface-tint);
+    }
   }
 
   .add-label {
@@ -459,12 +461,13 @@
   }
 
   .add-input {
-    --add-line: 18px;
     height: auto;
-    min-height: calc(var(--add-line) * 3 + 18px);
-    max-height: calc(var(--add-line) * 8 + 18px);
+    min-height: 72px;
+    min-height: calc(3lh + var(--spacing-4));
+    max-height: 180px;
+    max-height: calc(8lh + var(--spacing-4));
     padding: var(--spacing-2) var(--spacing-3);
-    line-height: var(--add-line);
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
     resize: none;
     overflow-y: auto;
@@ -491,11 +494,16 @@
     display: none;
   }
 
-  @media (max-width: 768px) {
+  @media (max-width: 768px), (pointer: coarse) {
     .add-input {
-      --add-line: 24px;
+      min-height: 88px;
+      min-height: calc(3lh + var(--spacing-4));
+      max-height: 208px;
+      max-height: calc(8lh + var(--spacing-4));
     }
+  }
 
+  @media (max-width: 768px) {
     .add-actions :global(.btn),
     .add-files-row :global(.btn) {
       min-height: 44px;

@@ -714,8 +714,8 @@
   @media (max-width: 768px), (hover: none) and (pointer: coarse) {
     .touch-keys {
       display: flex;
-      gap: var(--spacing-1-5);
-      padding: var(--spacing-1-5) var(--spacing-2);
+      gap: var(--spacing-2);
+      padding: var(--spacing-2);
       overflow-x: auto;
       overscroll-behavior-x: contain;
       scrollbar-width: none;

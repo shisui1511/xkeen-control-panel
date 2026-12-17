@@ -410,10 +410,10 @@
     --btn-h: 28px;
     display: inline-flex;
     align-items: center;
-    height: 30px;
+    height: 32px;
     padding: 0 var(--spacing-1) 0 0;
     background: var(--bg-card);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     border-radius: var(--radius-full);
     font-size: var(--font-size-xs);
     color: var(--fg-primary);
@@ -449,7 +449,7 @@
 
   .client-ip-pill.is-open {
     border-color: var(--accent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
+    box-shadow: var(--shadow-focus);
   }
 
   .icon-globe {
@@ -459,7 +459,7 @@
 
   .pill-ip {
     font-family: var(--font-family-mono);
-    font-weight: 500;
+    font-weight: 600;
     font-size: var(--font-size-xs);
     letter-spacing: -0.2px;
   }
@@ -611,7 +611,7 @@
 
   .detail-value {
     font-size: var(--font-size-xs);
-    font-weight: 500;
+    font-weight: 600;
     color: var(--fg-primary);
     display: inline-flex;
     align-items: center;
@@ -709,7 +709,8 @@
     .client-ip-pill {
       --btn-h: 44px;
       height: auto;
-      min-height: 46px;
+      min-height: var(--spacing-12);
+      gap: var(--spacing-2);
       padding-right: 0;
     }
 

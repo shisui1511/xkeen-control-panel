@@ -49,7 +49,7 @@
 
   <div class="sb-right">
     <button
-      class={['chip-toggle tap-zone-44', { active: schemaEnabled }]}
+      class={['chip-toggle', { active: schemaEnabled }]}
       onclick={onToggleSchema}
       type="button"
       aria-pressed={schemaEnabled}
@@ -60,7 +60,7 @@
       <span class="chip-text">{$t(schemaEnabled ? 'editor.schema_on' : 'editor.schema_off')}</span>
     </button>
     <button
-      class={['chip-toggle tap-zone-44', { active: expertMode }]}
+      class={['chip-toggle', { active: expertMode }]}
       onclick={onToggleExpertMode}
       type="button"
       aria-pressed={expertMode}
@@ -83,7 +83,7 @@
     {#if backupsStatus === 'error'}
       <button
         type="button"
-        class="backups-toggle-btn backups-toggle-error tap-zone-44"
+        class="backups-toggle-btn backups-toggle-error"
         data-testid="backups-status-error"
         aria-expanded={drawerOpen}
         onclick={() => onToggleDrawer?.()}
@@ -94,7 +94,7 @@
     {:else if hasApplies || (backupsStatus === 'ready' && backupCount > 0)}
       <button
         type="button"
-        class="backups-toggle-btn tap-zone-44"
+        class="backups-toggle-btn"
         aria-expanded={drawerOpen}
         onclick={() => onToggleDrawer?.()}
       >
@@ -127,7 +127,7 @@
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
     color: var(--fg-secondary);
-    min-height: 26px;
+    min-height: 28px;
     height: 28px;
     box-sizing: border-box;
     overflow: hidden;
@@ -147,7 +147,7 @@
     margin-left: auto;
     display: flex;
     align-items: center;
-    gap: var(--spacing-1-5);
+    gap: var(--spacing-2);
     flex-shrink: 0;
   }
 
@@ -155,7 +155,7 @@
     background: var(--surface-tint);
     border: 1px solid var(--border);
     border-radius: var(--radius-xs);
-    padding: 1px var(--spacing-1);
+    padding: 0 var(--spacing-1);
     font-size: var(--font-size-xs);
     font-family: var(--font-family-mono);
     color: var(--fg-secondary);
@@ -168,9 +168,9 @@
     font-size: var(--font-size-xs);
     font-weight: 600;
     font-family: var(--font-family-mono);
-    padding: var(--spacing-0-5) 7px;
+    padding: var(--spacing-0-5) var(--spacing-2);
     border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     background: var(--surface-tint);
     color: var(--fg-dim);
     cursor: pointer;
@@ -247,17 +247,17 @@
     align-items: center;
     gap: var(--spacing-1-5);
     background: var(--surface-tint);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     border-radius: var(--radius);
     color: var(--fg-secondary);
     font-size: var(--font-size-xs);
-    padding: 3px var(--spacing-2);
+    padding: var(--spacing-0-5) var(--spacing-2);
     cursor: pointer;
     font-family: var(--font-family-mono);
     transition:
       color var(--transition-fast),
       background var(--transition-fast);
-    margin-left: var(--spacing-1-5);
+    margin-left: 0;
   }
 
   .backups-toggle-error {
@@ -281,7 +281,7 @@
 
   @media (max-width: 768px) {
     .editor-statusbar {
-      padding: var(--spacing-0-5) var(--spacing-2);
+      padding: 0 var(--spacing-2);
     }
 
     .status-shortcut-tip {
@@ -292,39 +292,44 @@
       display: none;
     }
 
-    .chip-toggle {
-      padding: 3px var(--spacing-1-5);
-      min-width: 24px;
-      min-height: 24px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      box-sizing: border-box;
-    }
-
-    .backups-toggle-btn {
-      margin-left: 0;
-      padding: var(--spacing-0-5) var(--spacing-1-5);
-      min-width: 24px;
-      min-height: 24px;
-      box-sizing: border-box;
-    }
-
-    .sb-right {
-      gap: var(--spacing-5);
-    }
-
     .status-apply-indicator {
       display: none;
     }
   }
 
-  /* Сенсорные метрики: одна строка 46 px, чтобы зоны 44 px не заходили на код (§7 D-23) */
+  /* Сенсорные метрики: строка 48px (--spacing-12) и физические цели >= 44px с зазором 8px */
   @media (max-width: 768px), (pointer: coarse) {
     .editor-statusbar {
-      height: 46px;
-      min-height: 46px;
+      height: var(--spacing-12);
+      min-height: var(--spacing-12);
+      padding: 0 var(--spacing-2);
       overflow: visible;
+    }
+
+    .sb-right {
+      gap: var(--spacing-2);
+    }
+
+    .chip-toggle {
+      min-width: 44px;
+      min-height: 44px;
+      padding: var(--spacing-1) var(--spacing-2);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box;
+      touch-action: manipulation;
+    }
+
+    .backups-toggle-btn {
+      min-width: 44px;
+      min-height: 44px;
+      padding: var(--spacing-1) var(--spacing-2);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box;
+      touch-action: manipulation;
     }
   }
 </style>

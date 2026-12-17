@@ -256,6 +256,13 @@
     border-color: var(--border-strong);
   }
 
+  @media (hover: hover) {
+    .ro-notice .ro-goto-btn:hover:not(:disabled):not([aria-disabled='true']) {
+      background: var(--bg-elevated);
+      border-color: var(--accent-line);
+    }
+  }
+
   .ro-body {
     display: flex;
     flex-direction: column;

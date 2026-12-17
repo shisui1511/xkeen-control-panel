@@ -885,12 +885,15 @@
     }
   }
 
-  /* Сенсорные метрики: 16px anti-zoom и кнопки/поля поиска >=44px без мобильной перестройки раскладки */
-  @media (max-width: 768px), (pointer: coarse) {
+  /* 16px anti-zoom для полотна кода только на узких экранах и touch-устройствах без мыши */
+  @media (max-width: 768px), (hover: none) and (pointer: coarse) {
     :global(.cm-editor) {
       font-size: var(--font-size-lg);
     }
+  }
 
+  /* Сенсорные метрики: кнопки/поля панели поиска >=44px с зазором >=8px без мобильной перестройки раскладки */
+  @media (max-width: 768px), (pointer: coarse) {
     :global(.cm-panel.cm-search) {
       padding: var(--spacing-2);
       gap: var(--spacing-2);
@@ -917,7 +920,7 @@
       min-height: 44px;
       display: inline-flex;
       align-items: center;
-      gap: var(--spacing-1-5);
+      gap: var(--spacing-2);
     }
   }
 </style>

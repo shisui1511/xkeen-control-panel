@@ -360,7 +360,7 @@
     width: 26px;
     height: 26px;
     background: transparent;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     border-radius: var(--radius-sm);
     color: var(--fg-dim);
     cursor: pointer;

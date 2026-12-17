@@ -1875,7 +1875,7 @@
     position: absolute;
     inset: 0;
     background: color-mix(in srgb, var(--bg-card) 75%, transparent);
-    z-index: 10;
+    z-index: var(--z-sticky-banner);
   }
 
   .editor-cm-host :global(.cm-content) {
@@ -1935,7 +1935,6 @@
     gap: var(--spacing-2);
     padding: var(--spacing-2) var(--spacing-4);
     font-size: var(--font-size-sm);
-    font-weight: 500;
   }
 
   .editor-empty-shortcuts {

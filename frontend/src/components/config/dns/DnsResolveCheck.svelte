@@ -195,7 +195,7 @@
     data-testid="dns-check-transport"
   >
     {#if transportError}
-      <Icon name="warning" size={14} class="icon-first-line" />
+      <Icon name="warning" size={14} firstLine />
       <span>{transportError}</span>
     {/if}
   </p>
@@ -225,7 +225,7 @@
               <p class="dns-check-group-title">{groupTitle(g)}</p>
             {/if}
             <p class={['dns-check-outcome', { 'dns-check-outcome-fail': !g.ok }]}>
-              <Icon name={g.ok ? 'check' : 'warning'} size={14} class="icon-first-line" />
+              <Icon name={g.ok ? 'check' : 'warning'} size={14} firstLine />
               <span data-testid="dns-check-outcome">{outcomeText(g)}</span>
             </p>
             <dl class="dns-check-lines">

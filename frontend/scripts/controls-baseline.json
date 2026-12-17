@@ -106,7 +106,6 @@
     "components/config/lists/FinishModal.svelte": 1,
     "components/config/lists/SourceRow.svelte": 1,
     "components/config/lists/UpdateCard.svelte": 1,
-    "components/config/nodes/AddSourceField.svelte": 1,
     "components/config/nodes/SourceSettingsModal.svelte": 1,
     "components/config/profiles/ProfileRow.svelte": 2,
     "components/config/rules/ListPickerModal.svelte": 1,

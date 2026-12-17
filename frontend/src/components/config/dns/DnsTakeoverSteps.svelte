@@ -56,7 +56,7 @@
 <div class="dns-steps-wrap">
   {#if failure}
     <div class="alert alert-error dns-fail" role="alert" data-testid="dns-fail">
-      <Icon name="warning" size={16} class="icon-first-line" />
+      <Icon name="warning" size={16} firstLine />
       <div class="dns-fail-body">
         <p class="dns-fail-title" data-testid="dns-fail-title">
           {$t(kind === 'enable' ? 'cfg.dns.fail_title' : 'cfg.dns.fail_title_disable')}
