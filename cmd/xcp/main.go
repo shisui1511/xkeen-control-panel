@@ -909,8 +909,7 @@ func main() {
 			wizSvc = nil
 		}
 		mihomoProfileSvc.PanelManaged = func() bool {
-			snap := configLayer.Snapshot()
-			if snap.Routing.Mihomo != nil && snap.Routing.Mihomo.Taken {
+			if configLayer.MihomoTaken() {
 				return true
 			}
 			st, err := configLayer.ReadState()
