@@ -22,7 +22,6 @@
   const loaded = $derived($layerSnapshot !== null);
 
   const UNSPECIFIED_VERSION_RE = /^(?:unknown|error|n\/a|none|-+)$/i;
-  const RECOGNIZED_VERSION_RE = /^(?:(?:[\p{L}]+\s+)?xkeen\s+)?v?\d+\.\d+/iu;
 
   function versionDisplay(kernel: LayerKernel): { tag: string; showUndetermined: boolean } {
     if (kernel.status === 'not_installed') return { tag: '', showUndetermined: false };
@@ -32,11 +31,6 @@
     }
     if (!raw || UNSPECIFIED_VERSION_RE.test(raw)) {
       return { tag: '', showUndetermined: true };
-    }
-    // Исключаем противоречивое соседство распознанной не-alpha версии (например «XKeen 2.2 Stable»)
-    // с бейджем «версия не определена»; rolling-сборки alpha-... сохраняют тег и бейдж
-    if (RECOGNIZED_VERSION_RE.test(raw)) {
-      return { tag: raw, showUndetermined: false };
     }
     return { tag: raw, showUndetermined: true };
   }
