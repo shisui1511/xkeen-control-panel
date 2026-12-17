@@ -1115,29 +1115,35 @@ purge_panel_kernel_artifacts() {
 
   if is_safe_abs_dir_path "$mihomo_dir" && [ -d "$mihomo_dir" ] && [ ! -L "$mihomo_dir" ]; then
     points_to_panel="false"
+    panel_prof="$mihomo_dir/profiles/xcp-main.yaml"
     if [ -L "$mihomo_dir/config.yaml" ]; then
       link_target=$(readlink "$mihomo_dir/config.yaml" 2>/dev/null || true)
-      case "$link_target" in
-        "profiles/xcp-main.yaml"|"./profiles/xcp-main.yaml"|"$mihomo_dir/profiles/xcp-main.yaml")
-          points_to_panel="true"
-          ;;
-      esac
+      resolved_cfg=$(readlink -f "$mihomo_dir/config.yaml" 2>/dev/null || true)
+      resolved_panel=$(readlink -f "$panel_prof" 2>/dev/null || true)
+      if [ "$mihomo_dir/config.yaml" -ef "$panel_prof" ] 2>/dev/null ||
+         { [ -n "$resolved_cfg" ] && [ -n "$resolved_panel" ] && [ "$resolved_cfg" = "$resolved_panel" ]; }; then
+        points_to_panel="true"
+      else
+        case "$link_target" in
+          "profiles/xcp-main.yaml"|"./profiles/xcp-main.yaml"|"$panel_prof"|*/profiles/xcp-main.yaml)
+            points_to_panel="true"
+            ;;
+        esac
+      fi
     fi
 
-    if [ "$points_to_panel" = "true" ]; then
+    if [ "$points_to_panel" = "true" ] && [ -d "$mihomo_dir/profiles" ] && [ ! -L "$mihomo_dir/profiles" ]; then
       fallback_base=""
-      if [ -d "$mihomo_dir/profiles" ] && [ ! -L "$mihomo_dir/profiles" ]; then
-        if [ -f "$mihomo_dir/profiles/config-xkeen.yaml" ] && [ ! -L "$mihomo_dir/profiles/config-xkeen.yaml" ]; then
-          fallback_base="config-xkeen.yaml"
-        else
-          for f in "$mihomo_dir/profiles"/config-xkeen-*.yaml; do
-            if [ -f "$f" ] && [ ! -L "$f" ]; then
-              fallback_base=${f##*/}
-              break
-            fi
-          done
+      n=1
+      while [ "$n" -le 99 ]; do
+        cand="config-xkeen.yaml"
+        [ "$n" -gt 1 ] && cand="config-xkeen-$n.yaml"
+        if [ -f "$mihomo_dir/profiles/$cand" ] && [ ! -L "$mihomo_dir/profiles/$cand" ]; then
+          fallback_base="$cand"
+          break
         fi
-      fi
+        n=$((n + 1))
+      done
       if [ -n "$fallback_base" ]; then
         ln -snf "profiles/$fallback_base" "$mihomo_dir/config.yaml"
         points_to_panel="false"
@@ -1145,8 +1151,8 @@ purge_panel_kernel_artifacts() {
     fi
 
     if [ "$points_to_panel" = "false" ]; then
-      if [ -f "$mihomo_dir/profiles/xcp-main.yaml" ] && [ ! -L "$mihomo_dir/profiles/xcp-main.yaml" ]; then
-        rm -f -- "$mihomo_dir/profiles/xcp-main.yaml"
+      if [ -f "$panel_prof" ] && [ ! -L "$panel_prof" ]; then
+        rm -f -- "$panel_prof"
       fi
       sub="$mihomo_dir/proxy_providers"
       if [ -d "$sub" ] && [ ! -L "$sub" ]; then
@@ -1154,7 +1160,9 @@ purge_panel_kernel_artifacts() {
           [ -f "$f" ] && [ ! -L "$f" ] || continue
           base=${f##*/}
           if printf '%s\n' "$base" | grep -Eq '^xcp-[a-z0-9][a-z0-9-]*\.yaml$'; then
-            rm -f -- "$f"
+            if [ ! -f "$mihomo_dir/config.yaml" ] || ! grep -Fq "$base" "$mihomo_dir/config.yaml" 2>/dev/null; then
+              rm -f -- "$f"
+            fi
           fi
         done
       fi
@@ -1164,7 +1172,9 @@ purge_panel_kernel_artifacts() {
           [ -f "$f" ] && [ ! -L "$f" ] || continue
           base=${f##*/}
           if printf '%s\n' "$base" | grep -Eq '^xcp-[a-z0-9][a-z0-9-]*\.(yaml|txt)$'; then
-            rm -f -- "$f"
+            if [ ! -f "$mihomo_dir/config.yaml" ] || ! grep -Fq "$base" "$mihomo_dir/config.yaml" 2>/dev/null; then
+              rm -f -- "$f"
+            fi
           fi
         done
       fi
