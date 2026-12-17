@@ -423,10 +423,12 @@ func (a *API) UpdateChannelSet(w http.ResponseWriter, r *http.Request) {
 		dataDir = filepath.Dir(cfgPath)
 	}
 	if dataDir != "" {
+		a.cfg.RLock()
+		currentChannel := a.cfg.UpdateChannel
+		a.cfg.RUnlock()
 		channelPath := filepath.Join(dataDir, "channel")
-		tmpPath := channelPath + ".tmp"
-		if err := os.WriteFile(tmpPath, []byte(body.Channel+"\n"), 0o644); err == nil {
-			_ = os.Rename(tmpPath, channelPath)
+		if err := utils.AtomicWriteFile(channelPath, []byte(currentChannel+"\n"), 0o644); err != nil {
+			log.Printf("Update: failed to sync channel file %s: %v", channelPath, err)
 		}
 	}
 	JSONSuccess(w, map[string]string{"channel": body.Channel})
