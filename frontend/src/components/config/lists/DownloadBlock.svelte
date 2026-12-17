@@ -85,6 +85,7 @@
           </div>
           <Button
             variant="secondary"
+            class="geo-dl-save"
             disabled={!proxyDirty || writeReason !== ''}
             title={writeReason !== '' ? writeReason : undefined}
             data-testid="geo-ghproxy-save"
@@ -217,8 +218,15 @@
   .geo-dl-input :global(.input) {
     width: 100%;
     min-width: 0;
+    height: var(--input-h);
+    min-height: var(--input-h);
     font-family: var(--font-family-mono);
     overflow-wrap: anywhere;
+  }
+
+  .geo-dl-proxy :global(.geo-dl-save) {
+    height: var(--input-h);
+    min-height: var(--input-h);
   }
 
   .geo-hint {
