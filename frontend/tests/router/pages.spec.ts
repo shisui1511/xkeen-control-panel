@@ -726,46 +726,73 @@ test(
       });
       expect(dashChecks, 'Dashboard 393px touch targets').toEqual([]);
 
-      // 2. Settings: .accent-swatch >=44×44px и локализованные aria-label радиокнопок тем/пинга
-      await mPage.goto('/#/settings', { timeout: T.page });
+      // 2. Settings: открываем раздел general (на <=768px #/settings без tab оставляет список разделов hidden={listMode})
+      await mPage.goto('/#/settings?tab=general', { timeout: T.page });
       await expect(mPage.locator(HEADING).first()).toBeVisible({ timeout: T.page });
-      const rawTokens = new Set([
+      await expect(mPage.locator('.accent-swatch').first()).toBeVisible({ timeout: T.page });
+      const rawTokens = [
         'auto',
         'dark',
         'light',
-        'google',
-        'cloudflare',
-        'yandex',
+        'charcoal',
+        'dusk',
+        'amber',
+        'custom',
         '5000',
         'on'
-      ]);
+      ];
       const settingsChecks = await mPage.evaluate((rawList) => {
         const raw = new Set(rawList);
         const problems: string[] = [];
+        let swatchCount = 0;
         for (const sw of document.querySelectorAll<HTMLElement>('.accent-swatch')) {
           const r = sw.getBoundingClientRect();
           if (r.width <= 0 || r.height <= 0) continue;
+          swatchCount++;
           if (r.width < 43.5 || r.height < 43.5) {
             problems.push(
               `.accent-swatch: ${Math.round(r.width)}x${Math.round(r.height)}px < 44x44px`
             );
           }
         }
+        if (swatchCount === 0) {
+          problems.push('.accent-swatch: не найдено ни одного видимого элемента');
+        }
+        let segCount = 0;
+        for (const seg of document.querySelectorAll<HTMLElement>('.seg-item')) {
+          const r = seg.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          segCount++;
+          if (r.width < 43.5 || r.height < 43.5) {
+            problems.push(
+              `Settings .seg-item: ${Math.round(r.width)}x${Math.round(r.height)}px < 44x44px`
+            );
+          }
+        }
+        if (segCount === 0) {
+          problems.push('Settings .seg-item: не найдено ни одного видимого сегмента');
+        }
+        let radioCount = 0;
         for (const radio of document.querySelectorAll<HTMLInputElement>('input[type="radio"]')) {
+          radioCount++;
           const aria = radio.getAttribute('aria-label')?.trim() ?? '';
-          if (!aria || raw.has(aria.toLowerCase())) {
+          if (!aria || raw.has(aria) || /^[a-z0-9_.-]+$/.test(aria)) {
             problems.push(
               `radio[name=${radio.name}][value=${radio.value}]: некорректный aria-label=${JSON.stringify(aria)}`
             );
           }
         }
+        if (radioCount === 0) {
+          problems.push('input[type="radio"]: не найдено ни одной радиокнопки');
+        }
         return problems;
-      }, Array.from(rawTokens));
+      }, rawTokens);
       expect(settingsChecks, 'Settings 393px swatches & radio aria-label').toEqual([]);
 
-      // 3. Proxies: иконочный SegmentedControl (.seg-item) и ProxyGroupCard (.pc-toggle, .gc-lat-box) >=44px
+      // 3. Proxies: дождаться загрузки данных страницы перед замером SegmentedControl и ProxyGroupCard >=44px
       await mPage.goto('/#/proxies', { timeout: T.page });
       await expect(mPage.getByTestId('proxies-layer-page')).toBeVisible({ timeout: T.page });
+      await proxiesReady(mPage);
       const proxiesChecks = await mPage.evaluate(() => {
         const problems: string[] = [];
         for (const seg of document.querySelectorAll<HTMLElement>('.seg-item')) {
