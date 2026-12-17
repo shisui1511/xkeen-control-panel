@@ -293,8 +293,6 @@
   .dns-check-input {
     flex: 1 1 auto;
     min-width: 0;
-    font-family: var(--font-family-mono);
-    font-size: var(--font-size-sm);
   }
 
   .dns-check-row :global(.btn) {

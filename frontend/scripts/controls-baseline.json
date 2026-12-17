@@ -76,7 +76,6 @@
     "components/rules/RuleProviderContentModal.svelte": 1
   },
   "checkbox": {
-    "Login.svelte": 1,
     "components/config/groups/GroupEditModal.svelte": 3,
     "components/config/lists/SourceGroup.svelte": 1,
     "components/config/lists/StandardSetsGroup.svelte": 1,

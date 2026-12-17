@@ -281,8 +281,7 @@
 <!-- Вся карточка — зона перетаскивания файла; клавиатурная замена — кнопка «Выбрать файл» -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <section
-  class="card add-card"
-  class:add-dragging={dragging}
+  class={['card add-card', { 'add-dragging': dragging }]}
   data-testid="nodes-add"
   {@attach registerCard}
   ondragenter={onDragOver}
@@ -465,8 +464,6 @@
     min-height: calc(var(--add-line) * 3 + 18px);
     max-height: calc(var(--add-line) * 8 + 18px);
     padding: var(--spacing-2) var(--spacing-3);
-    font-family: var(--font-family-mono);
-    font-size: var(--font-size-xs);
     line-height: var(--add-line);
     overflow-wrap: anywhere;
     resize: none;
@@ -497,7 +494,6 @@
   @media (max-width: 768px) {
     .add-input {
       --add-line: 24px;
-      font-size: var(--font-size-lg);
     }
 
     .add-actions :global(.btn),
