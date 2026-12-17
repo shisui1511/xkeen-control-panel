@@ -481,18 +481,28 @@ func testLegacyMihomoCleanup(t *testing.T, workDir string) {
 	foreign := "  - 'DOMAIN,elsewhere.invalid,DIRECT' # соседняя строка\r\n  - MATCH,DIRECT\r\n"
 	owned := "  " + beginRules + "\r\n  - DOMAIN,old-rule.invalid,REJECT\r\n  " + endRules + "\r\n"
 	raw := []byte(prefix + owned + foreign)
-	profile := writeArchiveTestFile(t, c.Roots.Mihomo, "profiles/user.yaml", raw)
+	profile := writeArchiveTestFile(t, c.Roots.Mihomo, "profiles/user-custom.yaml", raw)
+	panelProfile := writeArchiveTestFile(t, c.Roots.Mihomo, configlayer.PanelMihomoProfile, raw)
 	config := filepath.Join(c.Roots.Mihomo, mihomoConfig)
-	// Профиль пользователя (и прошедший adopt) не правится и не становится
-	// находкой ни по относительной, ни по абсолютной ссылке, как её пишет панель.
-	for _, link := range []string{"profiles/user.yaml", profile} {
-		if err := os.Symlink(link, config); err != nil || c.Clean(t.Context(), nil) != nil {
-			t.Fatal("не удалось проверить сохранность пользовательского профиля")
+	// Профиль пользователя (profiles/user-custom.yaml) и профиль самой панели
+	// (profiles/xcp-main.yaml) не правятся и не создают ложных находок Finding
+	// ни по относительной, ни по абсолютной ссылке.
+	for _, tc := range []struct {
+		link string
+		path string
+	}{
+		{link: "profiles/user-custom.yaml", path: profile},
+		{link: profile, path: profile},
+		{link: configlayer.PanelMihomoProfile, path: panelProfile},
+		{link: panelProfile, path: panelProfile},
+	} {
+		if err := os.Symlink(tc.link, config); err != nil || c.Clean(t.Context(), nil) != nil {
+			t.Fatalf("не удалось проверить профиль %s", tc.link)
 		}
-		if len(c.Scan()) != 0 {
-			t.Fatal("профиль пользователя попал в находки")
+		if findings := c.Scan(); len(findings) != 0 {
+			t.Fatalf("профиль %s попал в находки: %+v", tc.link, findings)
 		}
-		requireFileBytes(t, profile, raw)
+		requireFileBytes(t, tc.path, raw)
 		if err := os.Remove(config); err != nil {
 			t.Fatal("не удалось сменить тестовый алиас")
 		}

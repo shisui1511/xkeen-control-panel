@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 )
 
 // Файловый API вкладки «Файлы» на настоящей панели устройства (CFG-03): объём
@@ -139,10 +140,17 @@ func TestRouterConfigFilesScope(t *testing.T) {
 			}
 		}
 	}
-	// Файл манифеста в каталоге Xray — владелец panel.
+	// Файл манифеста в каталоге Xray — владелец panel; файлы с зарезервированным
+	// именем панели (IsPanelFileName) без статуса released не помечаются как user.
+	layerFiles := e.rtLayerFiles()
+	releasedNames := map[string]bool{}
 	panelSeen := 0
-	for _, f := range e.rtLayerFiles() {
-		if f.Kernel != "xray" || f.State == "released" || filepath.Dir(f.Path) != rtFilesXrayDir {
+	for _, f := range layerFiles {
+		if f.Kernel != "xray" || filepath.Dir(f.Path) != rtFilesXrayDir {
+			continue
+		}
+		if f.State == "released" {
+			releasedNames[filepath.Base(f.Path)] = true
 			continue
 		}
 		it, ok := byName[filepath.Base(f.Path)]
@@ -152,6 +160,14 @@ func TestRouterConfigFilesScope(t *testing.T) {
 		panelSeen++
 		if it.Owner != "panel" {
 			t.Errorf("файл манифеста %s: owner %q, ожидался panel", it.Name, it.Owner)
+		}
+	}
+	for _, it := range items {
+		if !configlayer.IsPanelFileName(configlayer.KernelXray, it.Name) || releasedNames[it.Name] {
+			continue
+		}
+		if it.Owner != "panel" {
+			t.Errorf("не-отпущенный файл панели %s: owner %q, ожидался panel (не user)", it.Name, it.Owner)
 		}
 	}
 	if panelSeen == 0 {
