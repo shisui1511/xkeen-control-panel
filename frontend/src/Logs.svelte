@@ -896,7 +896,7 @@
             </svg>
             <input
               type="text"
-              class="search-input"
+              class={['search-input', { 'has-value': Boolean(filter) }]}
               placeholder={$t('logs.search_placeholder')}
               bind:value={filter}
             />
@@ -1250,20 +1250,20 @@
 
   .export-split {
     display: inline-flex;
+    align-items: stretch;
     border-radius: var(--radius-md);
-    overflow: hidden;
   }
 
-  .export-split button:first-child {
+  .export-split > button:first-child {
     border-top-right-radius: 0;
     border-bottom-right-radius: 0;
+    border-right: 0;
   }
 
-  .export-split button:last-child {
+  .export-split > button:last-child {
     border-top-left-radius: 0;
     border-bottom-left-radius: 0;
-    border-left: 1px solid var(--border);
-    padding: 0 var(--spacing-1-5);
+    flex-shrink: 0;
   }
 
   .runtime-level-control {
@@ -1293,24 +1293,28 @@
   }
 
   .search-input {
-    height: 30px;
-    padding: 0 var(--spacing-16) 0 var(--spacing-8);
+    min-height: var(--input-h);
+    height: var(--input-h);
+    box-sizing: border-box;
+    padding: 0 var(--spacing-3) 0 var(--spacing-8);
     font-size: var(--font-size-xs);
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--bg-elevated);
     color: var(--fg-primary);
-    width: 200px;
+    width: clamp(260px, 24vw, 380px);
     transition:
       border-color var(--transition-fast),
-      box-shadow var(--transition-fast),
-      width var(--transition-fast);
+      box-shadow var(--transition-fast);
+  }
+
+  .search-input.has-value {
+    padding-right: var(--spacing-16);
   }
 
   .search-input:focus {
     border-color: var(--accent);
     box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.2);
-    width: 240px;
   }
 
   .match-badge {
@@ -1741,14 +1745,8 @@
     }
 
     .tb-group.tb-stream {
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      scrollbar-width: none;
-      gap: var(--spacing-1-5);
-    }
-
-    .tb-stream::-webkit-scrollbar {
-      display: none;
+      flex-wrap: wrap;
+      gap: var(--spacing-2);
     }
 
     .tb-stream > .btn,
@@ -1781,6 +1779,7 @@
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
       gap: var(--spacing-2);
+      min-width: 0;
     }
 
     .tb-filters .search-wrap {
@@ -1804,7 +1803,11 @@
 
     .tb-filters .source-pills {
       grid-column: 1 / -1;
+      width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
       overflow-x: auto;
+      padding-right: var(--spacing-2);
     }
 
     .source-pills .source-pill {
@@ -1853,6 +1856,7 @@
     .copy-row-btn {
       opacity: 1;
       min-width: 44px;
+      min-height: 44px;
       display: inline-flex;
       align-items: center;
       justify-content: center;

@@ -1395,24 +1395,24 @@
   }
 
   .search-input {
-    height: 32px;
+    min-height: var(--input-h);
+    height: var(--input-h);
+    box-sizing: border-box;
     padding: 0 var(--spacing-6) 0 var(--spacing-8);
     font-size: var(--font-size-sm);
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--bg-elevated);
     color: var(--fg-primary);
-    width: 220px;
+    width: clamp(260px, 24vw, 380px);
     transition:
       border-color var(--transition-fast),
-      box-shadow var(--transition-fast),
-      width var(--transition-fast);
+      box-shadow var(--transition-fast);
   }
 
   .search-input:focus {
     border-color: var(--accent);
     box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.2);
-    width: 260px;
   }
 
   .match-badge {
@@ -1437,15 +1437,10 @@
 
   /* Filter Chips */
   .filter-chips {
-    display: inline-flex;
+    display: flex;
     /* Never wider than the screen: the segmented control scrolls instead. */
     max-width: 100%;
     min-width: 0;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    overflow: hidden;
-    background: var(--bg-elevated);
-    padding: 1px;
   }
 
   /* Grouping Control */
