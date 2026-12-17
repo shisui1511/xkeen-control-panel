@@ -595,8 +595,10 @@ test(
         expect(terminalCheck.xtermOverflowX, '.xterm-viewport overflow-x').toBe('hidden');
       }
 
-      // 2. Поля поиска в #/connections и #/logs на 1920px имеют ширину >= 260px
-      for (const route of ['connections', 'logs'] as const) {
+      // 2. Поля поиска в #/connections (на Mihomo) и #/logs на 1920px имеют ширину >= 260px
+      const searchRoutes =
+        RT.core === 'mihomo' ? (['connections', 'logs'] as const) : (['logs'] as const);
+      for (const route of searchRoutes) {
         await page.goto(`/#/${route}`, { timeout: T.page });
         await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
         const search = page.locator('.search-input:visible').first();
@@ -606,12 +608,18 @@ test(
         expect(box!.width, `${route}: ширина поля поиска >= 260px`).toBeGreaterThanOrEqual(260);
       }
 
-      // 3. #/traffic на 1920px отрисовывает SVG-график без зависшего спиннера ожидания
+      // 3. #/traffic на 1920px отрисовывает SVG-график на Mihomo либо плашку режима Xray
       await page.goto('/#/traffic', { timeout: T.page });
       await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
-      await expect(page.locator('.chart-svg-container svg').first()).toBeVisible({
-        timeout: T.page
-      });
+      if (RT.core === 'mihomo') {
+        await expect(page.locator('.chart-svg-container svg').first()).toBeVisible({
+          timeout: T.page
+        });
+      } else {
+        await expect(page.getByTestId('traffic-xray-mihomo-only')).toBeVisible({
+          timeout: T.page
+        });
+      }
 
       await guard.assertClean();
     } finally {
