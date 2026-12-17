@@ -191,6 +191,15 @@ func TestRouterCoresScanXray(t *testing.T) {
 
 	t.Run("OrphanStartupAndFileOwner", func(t *testing.T) {
 		xrayBin := rtCoresXrayBin(t)
+		mihomoBin := ""
+		if _, err := os.Stat(rtMhBin); err == nil {
+			mihomoBin = rtMhBin
+		} else if p, err := exec.LookPath("mihomo"); err == nil {
+			mihomoBin = p
+		}
+		if mihomoBin == "" {
+			t.Skip("Mihomo не установлен на устройстве")
+		}
 		work := rtLiveDir(t)
 		dataDir := filepath.Join(work, "data")
 		xrayDir := filepath.Join(work, "xray")
@@ -226,7 +235,7 @@ func TestRouterCoresScanXray(t *testing.T) {
 			DataDir: dataDir,
 			Roots:   roots,
 			Binaries: func() Binaries {
-				return Binaries{Xray: xrayBin}
+				return Binaries{Xray: xrayBin, Mihomo: mihomoBin}
 			},
 		})
 		if err != nil {
@@ -261,7 +270,7 @@ func TestRouterCoresScanXray(t *testing.T) {
 		// Без резервного profiles/config-xkeen*.yaml чистый старт сохраняет валидным
 		// симлинк config.yaml -> profiles/xcp-main.yaml, но убирает сироту Xray (99_xcp-log.json).
 		tmpBase := filepath.Join(dataDir, "tmp")
-		if reconcileOrphanedMihomoProfile(context.Background(), tmpBase, roots, State{}, "") {
+		if reconcileOrphanedMihomoProfile(context.Background(), tmpBase, roots, State{}, mihomoBin) {
 			t.Error("reconcileOrphanedMihomoProfile вернул true без резервного profiles/config-xkeen*.yaml")
 		}
 		layer.runOrphanStartup(ApplyRequest{Trigger: TriggerStartup, Source: SourceApplied})
@@ -279,13 +288,25 @@ func TestRouterCoresScanXray(t *testing.T) {
 			t.Errorf("цель активного симлинка %s не сохранена без fallback: err=%v", panelProf, err)
 		}
 
-		// При наличии резервного profiles/config-xkeen.yaml reconcileOrphanedMihomoProfile
-		// переключает осиротевший config.yaml -> profiles/xcp-main.yaml на него.
+		// При синтаксически битом резервном profiles/config-xkeen.yaml проверка mihomo -t
+		// отклоняет откат: возвращается false, симлинк config.yaml остаётся на profiles/xcp-main.yaml.
 		xkeenProf := filepath.Join(mihomoProfiles, "config-xkeen.yaml")
+		if err := os.WriteFile(xkeenProf, []byte("mixed-port: [broken\n:\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if reconcileOrphanedMihomoProfile(context.Background(), tmpBase, roots, State{}, mihomoBin) {
+			t.Fatal("reconcileOrphanedMihomoProfile переключил config.yaml на синтаксически битый profiles/config-xkeen.yaml")
+		}
+		if target, err := os.Readlink(mihomoCfg); err != nil || target != PanelMihomoProfile {
+			t.Errorf("симлинк config.yaml после битого fallback изменён на %q (err=%v), ожидался %q", target, err, PanelMihomoProfile)
+		}
+
+		// При валидном резервном profiles/config-xkeen.yaml reconcileOrphanedMihomoProfile
+		// проходит проверку mihomo -t и переключает осиротевший config.yaml -> profiles/xcp-main.yaml на него.
 		if err := os.WriteFile(xkeenProf, panelBody, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if !reconcileOrphanedMihomoProfile(context.Background(), tmpBase, roots, State{}, "") {
+		if !reconcileOrphanedMihomoProfile(context.Background(), tmpBase, roots, State{}, mihomoBin) {
 			t.Fatal("reconcileOrphanedMihomoProfile не переключил config.yaml на profiles/config-xkeen.yaml")
 		}
 		resolvedCfg, err := filepath.EvalSymlinks(mihomoCfg)
