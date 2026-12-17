@@ -460,6 +460,17 @@ for (const theme of THEMES) {
       const guard = attachConsoleGuard(page);
       await gotoEditor(page, VP_PHONE, theme);
 
+      // На пустом мобильном экране #/config/files (0 открытых вкладок) кнопка .files-sheet-toggle
+      // в верхней полосе отсутствует, единственная кнопка открытия списка — CTA в .editor-empty-actions
+      await expect(
+        page.locator('.files-sheet-toggle'),
+        'на пустом мобильном экране нет дубля кнопки Файлы (.files-sheet-toggle)'
+      ).toHaveCount(0);
+      await expect(
+        page.locator('.editor-empty-actions button'),
+        'единственная CTA-кнопка открытия файлов в .editor-empty-actions'
+      ).toHaveCount(1);
+
       await openSheetFromEmpty(page);
       await expectSheetGeometry(page, VP_PHONE);
       await expectNoHorizontalScroll(page, 'шторка открыта');

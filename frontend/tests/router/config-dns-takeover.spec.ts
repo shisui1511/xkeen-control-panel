@@ -63,6 +63,10 @@ type Kernel = (typeof KERNELS)[number];
 // Строка состояния «выключен» в обоих языках панели
 const STATUS_FIRMWARE = /DNS роутера отвечает прошивка\.|Router DNS is served by the firmware\./;
 const RE_CHECK_NONE = /Проверка ещё не выполнялась\.|No check has been run yet\./;
+const RE_GROUP_NEUTRAL =
+  /Групп маршрутизации нет\.|Целевая группа не выбрана\.|There are no routing groups\.|Target group is not selected\./;
+const RE_GROUP_DELETED = /удалена|deleted/i;
+const RE_UPSTREAMS_VIA_PROXY = /Через группу «Прокси»|Via the “Прокси” group|Via group «Прокси»/i;
 
 interface DnsState {
   state: string;
@@ -158,6 +162,21 @@ test(
       await expect(
         page.getByTestId(`cores-panel-${k}`).getByTestId('dns-takeover-card')
       ).toHaveCount(1);
+      // При невыбранной/отсутствующей группе по умолчанию (group.id === '' && !group.missing)
+      // сводка dns-row-group выводит нейтральный статус без ложного «удалена» и без пустого .dns-mono,
+      // а в dns-row-upstreams нет подписи «Через группу «Прокси»».
+      const dnsRes = await api(page, 'GET', '/api/configlayer/dns');
+      expect(dnsRes.status, 'GET /api/configlayer/dns').toBe(200);
+      const grp = (dnsRes.data?.group ?? null) as { id?: string; missing?: boolean } | null;
+      if (grp && !grp.id && !grp.missing) {
+        const rowGroup = page.getByTestId('dns-row-group');
+        await expect(rowGroup).toContainText(RE_GROUP_NEUTRAL);
+        await expect(rowGroup).not.toContainText(RE_GROUP_DELETED);
+        await expect(rowGroup.locator('.dns-mono')).toHaveCount(0);
+        await expect(page.getByTestId('dns-row-upstreams')).not.toContainText(
+          RE_UPSTREAMS_VIA_PROXY
+        );
+      }
       expect(await nextAfterCard(page), `${k}: карточка стоит перед секцией DNS`).toBe(
         `section-card-${k}-dns`
       );
@@ -730,10 +749,18 @@ test(
     const select = page.getByTestId('dns-group-select');
 
     if (groups.length === 0) {
-      // Групп нет (маршрутизацию ведёт не панель): выбор неактивен, причина — постоянной строкой
+      // Групп нет (маршрутизацию ведёт не панель): выбор неактивен, причина — постоянной строкой,
+      // в dns-row-group и dns-params выводится нейтральный статус без ложного «удалена» и без пустого .dns-mono
       await expect(select).toBeDisabled({ timeout: T.action });
       await expect(page.getByTestId('dns-group-none')).toBeVisible();
       await expect(page.getByTestId('dns-group-missing')).toHaveCount(0);
+      await expect(page.getByTestId('dns-params')).toContainText(RE_GROUP_NEUTRAL);
+      await expect(page.getByTestId('dns-params')).not.toContainText(RE_GROUP_DELETED);
+      const rowGroup = page.getByTestId('dns-row-group');
+      await expect(rowGroup).toContainText(RE_GROUP_NEUTRAL);
+      await expect(rowGroup).not.toContainText(RE_GROUP_DELETED);
+      await expect(rowGroup.locator('.dns-mono')).toHaveCount(0);
+      await expect(page.getByTestId('dns-row-upstreams')).not.toContainText(RE_UPSTREAMS_VIA_PROXY);
       await expectDescribedBy(select, page.getByTestId('dns-group-none'));
       await guard.assertClean();
       return;
