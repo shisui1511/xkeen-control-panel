@@ -369,6 +369,27 @@ start_service() {
   fi
 }
 
+# Проверяет, запущен ли процесс службы именно для текущего INSTALL_DIR,
+# чтобы изолированные вызовы с нестандартным XCP_INSTALL_DIR не трогали боевой демон.
+service_uses_install_dir() {
+  pgrep -x "$BINARY" >/dev/null 2>&1 || return 1
+  if [ "$INSTALL_DIR" = "/opt/etc/xcp" ]; then
+    return 0
+  fi
+  local pid
+  local cmdline
+  for pid in $(pgrep -x "$BINARY" 2>/dev/null); do
+    [ -r "/proc/$pid/cmdline" ] || continue
+    cmdline=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)
+    case "$cmdline" in
+      *"$INSTALL_DIR/config.json"*|*"$INSTALL_DIR"*)
+        return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
 # Создание конфига
 create_config() {
   local port
@@ -977,6 +998,8 @@ do_update() {
   log_install "Starting update from $old_version, channel: $CHANNEL"
 
   detect_arch
+  local prev_cfg_channel
+  prev_cfg_channel=$(extract_config_json_string "$INSTALL_DIR/config.json" "update_channel")
   echo "$CHANNEL" > "$INSTALL_DIR/channel"
   sync_config_update_channel
 
@@ -997,6 +1020,9 @@ do_update() {
   
   if [ $install_status -eq 2 ]; then
     rm -f "${BIN_PATH}.bak"
+    if [ -f "$INSTALL_DIR/config.json" ] && [ "$prev_cfg_channel" != "$CHANNEL" ] && service_uses_install_dir; then
+      stop_service && start_service
+    fi
     return 0
   fi
 
@@ -1421,6 +1447,9 @@ switch_channel() {
   mkdir -p "$INSTALL_DIR"
   echo "$CHANNEL" > "$INSTALL_DIR/channel"
   sync_config_update_channel
+  if service_uses_install_dir; then
+    stop_service && start_service
+  fi
 }
 
 status_service() {
@@ -1543,10 +1572,19 @@ CHANNEL="stable"
 ARG_PORT=""
 ARG_PURGE="false"
 
-# Считываем сохраненный канал обновлений, если файл существует
-if [ -f "$INSTALL_DIR/channel" ]; then
-  CHANNEL=$(tr -d '[:space:]' < "$INSTALL_DIR/channel")
-fi
+# Считываем сохраненный канал обновлений: приоритетно из update_channel в config.json,
+# с откатом к файлу channel установщика.
+cfg_channel=$(extract_config_json_string "$INSTALL_DIR/config.json" "update_channel")
+case "$cfg_channel" in
+  stable|beta)
+    CHANNEL="$cfg_channel"
+    ;;
+  *)
+    if [ -f "$INSTALL_DIR/channel" ]; then
+      CHANNEL=$(tr -d '[:space:]' < "$INSTALL_DIR/channel")
+    fi
+    ;;
+esac
 
 # Считываем аргументы
 parse_args "$@"

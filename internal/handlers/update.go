@@ -412,10 +412,22 @@ func (a *API) UpdateChannelSet(w http.ResponseWriter, r *http.Request) {
 	// unlocked here to avoid deadlocking against that RLock.
 	a.cfg.Lock()
 	a.cfg.UpdateChannel = body.Channel
+	dataDir := a.cfg.DataDir
+	cfgPath := a.cfg.ConfigPath
 	a.cfg.Unlock()
-	if err := config.Save(a.cfg.ConfigPath, a.cfg); err != nil {
+	if err := config.Save(cfgPath, a.cfg); err != nil {
 		JSONErrorCodeDetail(w, http.StatusInternalServerError, "update_save_failed", a.t(r, "update.save_failed"), err.Error())
 		return
+	}
+	if dataDir == "" && cfgPath != "" {
+		dataDir = filepath.Dir(cfgPath)
+	}
+	if dataDir != "" {
+		channelPath := filepath.Join(dataDir, "channel")
+		tmpPath := channelPath + ".tmp"
+		if err := os.WriteFile(tmpPath, []byte(body.Channel+"\n"), 0o644); err == nil {
+			_ = os.Rename(tmpPath, channelPath)
+		}
 	}
 	JSONSuccess(w, map[string]string{"channel": body.Channel})
 }
