@@ -22,11 +22,19 @@
     return 'led-gray';
   });
 
+  let hasNamedKernel = $derived(Boolean(activeKernel && activeKernel !== 'none'));
+
   let kernelName = $derived.by(() => {
     if ($isConflict) return $t('kernel.state_conflict');
-    if (!activeKernel || activeKernel === 'none') return 'Core';
+    if (!hasNamedKernel) return $t('capsule.kernel_generic');
     return activeKernel.charAt(0).toUpperCase() + activeKernel.slice(1);
   });
+
+  let restartLabel = $derived(
+    hasNamedKernel
+      ? $t('capsule.restart_kernel', { kernel: kernelName })
+      : $t('capsule.restart_kernel_generic')
+  );
 
   async function handleQuickRestart(e: MouseEvent) {
     e.stopPropagation();
@@ -34,7 +42,12 @@
 
     isRestarting = true;
 
-    showToast('info', $t('capsule.toast_restarting_kernel', { kernel: kernelName }));
+    showToast(
+      'info',
+      hasNamedKernel
+        ? $t('capsule.toast_restarting_kernel', { kernel: kernelName })
+        : $t('capsule.toast_restarting_kernel_generic')
+    );
     if (onRestart) onRestart();
 
     try {
@@ -51,9 +64,7 @@
 
 <div
   class="editor-kernel-widget"
-  title={$isConflict
-    ? $t('kernel.conflict_blocked')
-    : $t('capsule.restart_kernel', { kernel: kernelName })}
+  title={$isConflict ? $t('kernel.conflict_blocked') : restartLabel}
 >
   <div class="widget-status">
     <span class="led-dot {ledClass}"></span>
@@ -61,13 +72,11 @@
   </div>
   <button
     type="button"
-    class="widget-restart-btn"
+    class="widget-restart-btn tap-zone-44"
     onclick={handleQuickRestart}
     disabled={isRestarting || $isServiceRestarting || $isConflict}
     title={$isConflict ? $t('kernel.conflict_blocked') : undefined}
-    aria-label={$isConflict
-      ? `${$t('capsule.restart_kernel', { kernel: kernelName })}: ${$t('kernel.conflict_blocked')}`
-      : $t('capsule.restart_kernel', { kernel: kernelName })}
+    aria-label={$isConflict ? `${restartLabel}: ${$t('kernel.conflict_blocked')}` : restartLabel}
   >
     <span class="icon-wrap" class:spinning={isRestarting || $isServiceRestarting}>
       <Icon name="refresh" size={13} />
@@ -151,14 +160,17 @@
     border-radius: var(--radius-sm);
     color: var(--fg-dim);
     cursor: pointer;
+    touch-action: manipulation;
     transition:
       background var(--transition-fast),
       color var(--transition-fast);
   }
 
-  .widget-restart-btn:hover:not(:disabled) {
-    background: var(--hover);
-    color: var(--accent);
+  @media (hover: hover) {
+    .widget-restart-btn:hover:not(:disabled) {
+      background: var(--hover);
+      color: var(--accent);
+    }
   }
 
   .widget-restart-btn:disabled {

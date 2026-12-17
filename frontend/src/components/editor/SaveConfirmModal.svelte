@@ -62,7 +62,7 @@
       {$t('app.cancel')}
     </button>
     <button type="button" onclick={onConfirm} class="btn btn-primary" disabled={saving}>
-      {saving ? $t('app.loading') : $t('app.save')}
+      {saving ? $t('app.loading') : $t('editor.save_file')}
     </button>
   </div>
 </Modal>

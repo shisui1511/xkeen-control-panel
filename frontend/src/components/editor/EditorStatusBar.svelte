@@ -40,7 +40,7 @@
 
 <div class="editor-statusbar">
   <div class="sb-left">
-    <span>Ln {cursorLine}, Col {cursorCol}</span>
+    <span>{$t('editor.cursor_pos', { line: cursorLine, col: cursorCol })}</span>
     <span class="status-tip status-shortcut-tip">
       <kbd>{isMac ? '⌘' : 'Ctrl'}</kbd>+<kbd>S</kbd>
       {$t('editor.to_save')}
@@ -109,6 +109,7 @@
           stroke-width="2.5"
           class="chevron-icon"
           class:rotated={drawerOpen}
+          aria-hidden="true"
         >
           <polyline points="18 15 12 9 6 15"></polyline>
         </svg>
@@ -183,9 +184,11 @@
     line-height: 1.3;
   }
 
-  .chip-toggle:hover {
-    background: var(--hover);
-    color: var(--fg-primary);
+  @media (hover: hover) {
+    .chip-toggle:hover {
+      background: var(--hover);
+      color: var(--fg-primary);
+    }
   }
 
   .chip-toggle.active {
@@ -264,9 +267,11 @@
     color: var(--warning);
   }
 
-  .backups-toggle-btn:hover {
-    background: var(--hover);
-    color: var(--fg-primary);
+  @media (hover: hover) {
+    .backups-toggle-btn:hover {
+      background: var(--hover);
+      color: var(--fg-primary);
+    }
   }
 
   .chevron-icon {

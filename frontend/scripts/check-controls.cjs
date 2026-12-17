@@ -221,6 +221,109 @@ function extractClassNamesFromSelector(selText, baseOffset) {
   return out;
 }
 
+function findTagEnd(markup, startIdx) {
+  let depth = 0;
+  let quote = '';
+  for (let j = startIdx; j < markup.length; j++) {
+    const c = markup[j];
+    if (quote) {
+      if (c === '\\' && depth > 0) {
+        j++;
+        continue;
+      }
+      if (c === quote) quote = '';
+    } else if (depth > 0) {
+      if (c === '{') depth++;
+      else if (c === '}') depth--;
+      else if (c === '"' || c === "'" || c === '`') quote = c;
+    } else if (c === '{') {
+      depth++;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === '>') {
+      return j;
+    }
+  }
+  return -1;
+}
+
+function hasVisibleButtonText(inner) {
+  // 1. Удаляем декоративные графические поддеревья <svg>...</svg>, <Icon .../>, <Spinner .../>
+  let s = '';
+  let i = 0;
+  while (i < inner.length) {
+    const lt = inner.indexOf('<', i);
+    if (lt === -1) {
+      s += inner.slice(i);
+      break;
+    }
+    s += inner.slice(i, lt);
+    if (inner[lt + 1] === '/') {
+      const gt = inner.indexOf('>', lt + 2);
+      if (gt === -1) break;
+      i = gt + 1;
+      continue;
+    }
+    if (lt + 1 >= inner.length || !isAsciiLetter(inner.charCodeAt(lt + 1))) {
+      s += '<';
+      i = lt + 1;
+      continue;
+    }
+    let nameEnd = lt + 2;
+    while (nameEnd < inner.length && isIdentChar(inner.charCodeAt(nameEnd))) nameEnd++;
+    const tagName = inner.slice(lt + 1, nameEnd);
+    const gt = findTagEnd(inner, nameEnd);
+    if (gt === -1) break;
+    const selfClosing = gt > nameEnd && inner[gt - 1] === '/';
+    if ((tagName === 'svg' || tagName === 'Icon' || tagName === 'Spinner') && !selfClosing) {
+      const closeIdx = inner.indexOf(`</${tagName}`, gt + 1);
+      if (closeIdx === -1) break;
+      const closeGt = inner.indexOf('>', closeIdx + 2 + tagName.length);
+      i = closeGt === -1 ? inner.length : closeGt + 1;
+      continue;
+    }
+    i = gt + 1;
+  }
+
+  // 2. Удаляем управляющие блоки Svelte {#...}, {:...}, {/...} и {@const ...}
+  let out = '';
+  let k = 0;
+  while (k < s.length) {
+    const lb = s.indexOf('{', k);
+    if (lb === -1) {
+      out += s.slice(k);
+      break;
+    }
+    out += s.slice(k, lb);
+    let depth = 1;
+    let quote = '';
+    let m = lb + 1;
+    for (; m < s.length && depth > 0; m++) {
+      const c = s[m];
+      if (quote) {
+        if (c === '\\') {
+          m++;
+          continue;
+        }
+        if (c === quote) quote = '';
+      } else if (c === '"' || c === "'" || c === '`') {
+        quote = c;
+      } else if (c === '{') {
+        depth++;
+      } else if (c === '}') {
+        depth--;
+      }
+    }
+    const expr = s.slice(lb + 1, m - 1).trim();
+    if (!/^(?:[#:/]|@const\b)/.test(expr)) {
+      out += s.slice(lb, m);
+    }
+    k = m;
+  }
+
+  return out.trim().length > 0;
+}
+
 // Линейный сканер всех открывающих/закрывающих HTML/Svelte тегов с отслеживанием <form>
 function scanElements(markup) {
   const elements = [];
@@ -487,11 +590,22 @@ for (const file of walk(SRC)) {
         );
       }
     }
-    if (tag === 'button' && clsSet.has('btn-icon-only') && !isOwn) {
-      if (!/\b(aria-label|aria-labelledby)\s*=/.test(attrs)) {
+    if (tag === 'button' && !isOwn && !/\baria-hidden\s*=\s*["']true["']/.test(attrs)) {
+      const hasAriaName =
+        /\b(aria-label|aria-labelledby)\s*=/.test(attrs) || /\{\s*aria-label\s*\}/.test(attrs);
+      if (clsSet.has('btn-icon-only') && !hasAriaName) {
         problems.push(
           `  src/${rel}:${line}: .btn-icon-only обязан задавать aria-label / aria-labelledby`
         );
+      } else if (!hasAriaName) {
+        const selfClosing = el.end > index && markup[el.end - 1] === '/';
+        const closeBtn = selfClosing ? el.end + 1 : markup.indexOf('</button>', el.end + 1);
+        const inner = selfClosing || closeBtn === -1 ? '' : markup.slice(el.end + 1, closeBtn);
+        if (!hasVisibleButtonText(inner)) {
+          problems.push(
+            `  src/${rel}:${line}: <button> без текстового содержимого обязан задавать aria-label / aria-labelledby`
+          );
+        }
       }
     }
 

@@ -322,7 +322,7 @@
         objectName: snap ? snap.label || snap.id : id,
         consequence: $t('settings.snapshot_delete_confirm'),
         variant: 'danger',
-        confirmLabel: $t('app.delete')
+        confirmLabel: $t('settings.snapshot_delete_action')
       }))
     )
       return;
@@ -454,7 +454,7 @@
         objectName: filename,
         consequence: $t('settings.backup_delete_confirm'),
         variant: 'danger',
-        confirmLabel: $t('app.delete')
+        confirmLabel: $t('settings.backup_delete_action')
       }))
     )
       return;
@@ -860,6 +860,7 @@
                 fill="none"
                 stroke="currentColor"
                 stroke-width="2"
+                aria-hidden="true"
               >
                 <rect x="5" y="11" width="14" height="10" rx="2" /><path
                   d="M8 11V7a4 4 0 0 1 8 0v4"
@@ -1017,6 +1018,7 @@
                       { 'is-active': selectedAccent === item.value }
                     ]}
                     aria-pressed={selectedAccent === item.value}
+                    aria-label={$t(item.labelKey)}
                     title={$t(item.labelKey)}
                     onclick={() => selectAccent(item.value)}
                   >
@@ -1562,8 +1564,13 @@
             <div class="field-error">{ttlError}</div>
           {/if}
           <div class="card-footer">
-            <button class="btn btn-primary" onclick={saveSessionTTL} disabled={ttlSaveDisabled}>
-              {ttlSaving ? $t('app.loading') : $t('app.save')}
+            <button
+              type="button"
+              class="btn btn-primary"
+              onclick={saveSessionTTL}
+              disabled={ttlSaveDisabled}
+            >
+              {ttlSaving ? $t('app.loading') : $t('settings.session_ttl_save')}
             </button>
           </div>
         </div>
@@ -2067,8 +2074,10 @@
       border-color var(--transition-fast);
   }
 
-  .accent-swatch:hover {
-    transform: scale(1.08);
+  @media (hover: hover) {
+    .accent-swatch:hover {
+      transform: scale(1.08);
+    }
   }
 
   .accent-swatch.is-active {

@@ -1172,7 +1172,7 @@
 
     try {
       await deleteConfigFile(fileToDelete);
-      showToast('success', $t('app.delete'));
+      showToast('success', $t('editor.file_deleted'));
       await closeTab(fileToDelete, true);
       await loadFiles();
     } catch (e: any) {

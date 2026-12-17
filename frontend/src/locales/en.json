@@ -3742,5 +3742,18 @@
   "console.confirm_run": "Run command",
   "logs.clear_confirm_title": "Clear logs?",
   "editor.discard_changes": "Discard changes",
-  "dash.qa_backup_progress": "Creating backup…"
+  "dash.qa_backup_progress": "Creating backup…",
+  "editor.file_deleted": "File deleted",
+  "editor.save_file": "Save file",
+  "editor.cursor_pos": "Ln {line}, Col {col}",
+  "net.ip_detect_unavailable": "Unable to detect public IP address",
+  "net.ip_detect_failed": "Failed to detect IP",
+  "conn.unknown_ip": "Unknown IP",
+  "capsule.kernel_generic": "Core",
+  "capsule.restart_kernel_generic": "Restart Kernel",
+  "capsule.toast_restarting_kernel_generic": "Restarting kernel...",
+  "settings.ping_timeout_chip": "{sec}s",
+  "settings.snapshot_delete_action": "Delete snapshot",
+  "settings.backup_delete_action": "Delete backup",
+  "settings.session_ttl_save": "Save session lifetime"
 }

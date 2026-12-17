@@ -3742,5 +3742,18 @@
   "console.confirm_run": "Выполнить команду",
   "logs.clear_confirm_title": "Очистить логи?",
   "editor.discard_changes": "Не сохранять",
-  "dash.qa_backup_progress": "Создание резервной копии…"
+  "dash.qa_backup_progress": "Создание резервной копии…",
+  "editor.file_deleted": "Файл удалён",
+  "editor.save_file": "Сохранить файл",
+  "editor.cursor_pos": "Стр {line}, Стб {col}",
+  "net.ip_detect_unavailable": "Не удалось определить внешний IP-адрес",
+  "net.ip_detect_failed": "Ошибка при определении IP",
+  "conn.unknown_ip": "Неизвестный IP",
+  "capsule.kernel_generic": "Ядро",
+  "capsule.restart_kernel_generic": "Перезапустить ядро",
+  "capsule.toast_restarting_kernel_generic": "Перезапуск ядра...",
+  "settings.ping_timeout_chip": "{sec} с",
+  "settings.snapshot_delete_action": "Удалить снимок",
+  "settings.backup_delete_action": "Удалить копию",
+  "settings.session_ttl_save": "Сохранить срок сессии"
 }

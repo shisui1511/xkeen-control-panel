@@ -525,10 +525,10 @@
 
       if (groupingMode === 'client') {
         const client = getClientForConn(conn);
-        const ip = conn.metadata.sourceIP || 'Unknown IP';
-        key = ip;
-        title = client?.display_name || ip;
-        subtitle = client?.mac ? `${ip} · ${client.mac}` : ip;
+        const ipLabel = conn.metadata.sourceIP || $t('conn.unknown_ip');
+        key = conn.metadata.sourceIP || '__unknown_ip__';
+        title = client?.display_name || ipLabel;
+        subtitle = client?.mac ? `${ipLabel} · ${client.mac}` : ipLabel;
       } else if (groupingMode === 'host') {
         const host = getHost(conn);
         key = host;
