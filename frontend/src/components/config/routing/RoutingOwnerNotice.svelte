@@ -4,6 +4,7 @@
   import Button from '../../Button.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import ImmediateMark from '../ImmediateMark.svelte';
+  import { activeKernelName } from '../../../stores';
   import { applyRunning } from '../../../lib/configLayer';
   import { configSubTabHash } from '../../../lib/configSubTab';
   import { fetchTakeover, reclaimRouting } from '../../../lib/configRouting';
@@ -40,22 +41,37 @@
     return [before, after];
   });
 
-  // Имя файла в плашке: первый файл routing Xray, который уйдёт в копии, иначе файл по
-  // умолчанию; без Xray — активный профиль Mihomo
+  // Имя файла в плашке: при активном Mihomo — профиль Mihomo, иначе первый файл routing Xray
+  // (или config.yaml, если Xray не установлен)
   let file = $state('');
-  const fallbackFile = $derived($ownerState.xrayInstalled ? '05_routing.json' : 'config.yaml');
+  let loadSeq = 0;
+  const preferMihomo = $derived($activeKernelName === 'mihomo' && $ownerState.mihomoInstalled);
+  const fallbackFile = $derived(
+    preferMihomo ? 'config.yaml' : $ownerState.xrayInstalled ? '05_routing.json' : 'config.yaml'
+  );
 
-  async function loadFile() {
+  async function loadFile(kernel: string) {
+    const seq = ++loadSeq;
     try {
       const p = await fetchTakeover();
-      file = p.xray ? (p.xray.move[0] ?? p.xray.left[0] ?? '') : (p.mihomo?.prev_profile ?? '');
+      if (seq !== loadSeq) return;
+      if (kernel === 'mihomo' && p.mihomo) {
+        file = p.mihomo.prev_profile ?? '';
+      } else if (p.xray) {
+        file = p.xray.move[0] ?? p.xray.left[0] ?? '';
+      } else {
+        file = p.mihomo?.prev_profile ?? '';
+      }
     } catch {
-      file = '';
+      if (seq === loadSeq) file = '';
     }
   }
 
   $effect(() => {
-    if (showMain && (kind === 'xkeen' || kind === 'pending')) untrack(loadFile);
+    const kernel = $activeKernelName;
+    if (showMain && (kind === 'xkeen' || kind === 'pending')) {
+      untrack(() => void loadFile(kernel));
+    }
   });
 
   let takeOpen = $state(false);
@@ -82,7 +98,9 @@
      не решён, «Применить» заблокировано механизмом дрейфа слоя -->
 {#if mihomoDrift}
   <div class="alert alert-error ro-notice" role="alert" data-testid="routing-drift-mihomo">
-    <Icon name="warning" size={16} class="ro-icon" />
+    <span class="icon-first-line ro-icon" aria-hidden="true">
+      <Icon name="warning" size={16} />
+    </span>
     <div class="ro-body">
       <span class="ro-text">{$t('cfg.routing.drift_profile')}</span>
       <div class="ro-actions">
@@ -112,7 +130,9 @@
 {/if}
 {#if xrayDrift.length > 0}
   <div class="alert alert-error ro-notice" role="alert" data-testid="routing-drift-xray">
-    <Icon name="warning" size={16} class="ro-icon" />
+    <span class="icon-first-line ro-icon" aria-hidden="true">
+      <Icon name="warning" size={16} />
+    </span>
     <div class="ro-body">
       <span class="ro-text">{$t('cfg.routing.drift_foreign', { file: xrayDrift.join(', ') })}</span>
       <div class="ro-actions">
@@ -147,7 +167,9 @@
     data-testid="routing-notice"
     data-owner={kind === 'pending' ? 'pending' : 'xkeen'}
   >
-    <Icon name="warning" size={16} class="ro-icon" />
+    <span class="icon-first-line ro-icon" aria-hidden="true">
+      <Icon name="warning" size={16} />
+    </span>
     <div class="ro-body">
       <span class="ro-text">{$t('cfg.routing.notice_xkeen', { file: file || fallbackFile })}</span>
       {#if kind === 'pending'}
@@ -168,7 +190,7 @@
       {:else}
         <div class="ro-actions">
           <a
-            class="btn btn-secondary"
+            class="btn btn-secondary ro-goto-btn"
             href={configSubTabHash('rules')}
             data-testid="routing-goto-rules"
           >
@@ -223,9 +245,13 @@
     line-height: 1.5;
   }
 
-  .ro-notice :global(.ro-icon) {
+  .ro-notice .ro-icon {
     flex-shrink: 0;
-    margin-top: var(--spacing-0-5);
+  }
+
+  .ro-notice .ro-goto-btn {
+    background: var(--bg-card);
+    border-color: var(--border-strong);
   }
 
   .ro-body {
