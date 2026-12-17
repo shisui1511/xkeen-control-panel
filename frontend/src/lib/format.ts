@@ -1,8 +1,49 @@
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return bytes + ' B';
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-  if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-  return (bytes / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
+import { get } from 'svelte/store';
+import { t } from '../i18n';
+
+export type TranslateFn = (key: string, params?: Record<string, string | number>) => string;
+
+const BYTE_UNITS = ['unit.b', 'unit.kb', 'unit.mb', 'unit.gb', 'unit.tb'] as const;
+const SPEED_UNITS = [
+  'unit.b_per_sec',
+  'unit.kb_per_sec',
+  'unit.mb_per_sec',
+  'unit.gb_per_sec',
+  'unit.tb_per_sec'
+] as const;
+
+export function formatBytes(bytes: number, decimals = 1, tr: TranslateFn = get(t)): string {
+  if (!bytes || bytes <= 0 || Number.isNaN(bytes)) {
+    return '0 ' + tr('unit.b');
+  }
+  const i = Math.max(
+    0,
+    Math.min(BYTE_UNITS.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
+  );
+  if (i === 0) {
+    return Math.round(bytes) + ' ' + tr('unit.b');
+  }
+  return parseFloat((bytes / Math.pow(1024, i)).toFixed(decimals)) + ' ' + tr(BYTE_UNITS[i]);
+}
+
+export function formatSpeed(
+  bytesPerSecond: number,
+  decimals = 1,
+  tr: TranslateFn = get(t)
+): string {
+  if (!bytesPerSecond || bytesPerSecond <= 0 || Number.isNaN(bytesPerSecond)) {
+    return '0 ' + tr('unit.b_per_sec');
+  }
+  const i = Math.max(
+    0,
+    Math.min(SPEED_UNITS.length - 1, Math.floor(Math.log(bytesPerSecond) / Math.log(1024)))
+  );
+  if (i === 0) {
+    return Math.round(bytesPerSecond) + ' ' + tr('unit.b_per_sec');
+  }
+  return (
+    parseFloat((bytesPerSecond / Math.pow(1024, i)).toFixed(decimals)) + ' ' + tr(SPEED_UNITS[i])
+  );
 }
 
 /**

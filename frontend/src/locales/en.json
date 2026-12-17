@@ -3756,5 +3756,20 @@
   "settings.ping_timeout_chip": "{sec}s",
   "settings.snapshot_delete_action": "Delete snapshot",
   "settings.backup_delete_action": "Delete backup",
-  "settings.session_ttl_save": "Save session lifetime"
+  "settings.session_ttl_save": "Save session lifetime",
+  "unit.b": "B",
+  "unit.kb": "KB",
+  "unit.mb": "MB",
+  "unit.gb": "GB",
+  "unit.tb": "TB",
+  "unit.b_per_sec": "B/s",
+  "unit.kb_per_sec": "KB/s",
+  "unit.mb_per_sec": "MB/s",
+  "unit.gb_per_sec": "GB/s",
+  "unit.tb_per_sec": "TB/s",
+  "conn.filter_group_aria": "Connection filter",
+  "traffic.timeframe_aria": "Traffic chart timeframe",
+  "cfg.dns.load_retry_aria": "Retry loading DNS state",
+  "cfg.dns.stale_retry_aria": "Retry refreshing DNS state",
+  "cfg.setup.load_retry_aria": "Retry loading setup wizard"
 }

@@ -14,6 +14,10 @@
   } from './stores';
   import { canLaunchMihomo, mihomoOfflineDesc } from './lib/mihomoOffline';
   import { apiFetch } from './lib/api';
+  import {
+    formatBytes as formatBytesLocalized,
+    formatSpeed as formatSpeedLocalized
+  } from './lib/format';
   import { switchKernel, notifySwitchOutcome } from './lib/serviceControl';
   import Skeleton from './components/Skeleton.svelte';
   import EmptyState from './components/EmptyState.svelte';
@@ -358,12 +362,11 @@
   }
 
   function formatBytes(bytes: number): string {
-    if (!bytes || bytes <= 0 || isNaN(bytes)) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1);
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    return formatBytesLocalized(bytes, 2, $t);
   }
+
+  const formatSpeed = (bytesPerSecond: number): string =>
+    formatSpeedLocalized(bytesPerSecond, 2, $t);
 
   function getDuration(startStr: string): string {
     try {
@@ -648,12 +651,12 @@
             : $t('conn.pause')}
       >
         {#if paused}
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <polygon points="5 3 19 12 5 21 5 3" />
           </svg>
           <span>{$t('conn.resume')}</span>
         {:else}
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <rect x="6" y="5" width="4" height="14" rx="1" /><rect
               x="14"
               y="5"
@@ -680,6 +683,7 @@
           fill="none"
           stroke="currentColor"
           stroke-width="2"
+          aria-hidden="true"
         >
           <polyline points="3 6 5 6 21 6" /><path
             d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"
@@ -751,6 +755,7 @@
             fill="none"
             stroke="currentColor"
             stroke-width="2"
+            aria-hidden="true"
           >
             <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
           </svg>
@@ -785,6 +790,7 @@
       <div class="filter-chips">
         <SegmentedControl
           bind:value={quickFilter}
+          ariaLabel={$t('conn.filter_group_aria')}
           items={[
             { value: 'all', label: $t('conn.filter_all') },
             { value: 'proxy', label: $t('conn.filter_proxy') },
@@ -1191,10 +1197,10 @@
     <!-- Speed Column (CONN-04: Mute 0 B/s, CONN-05: sortable) -->
     <td class="num col-traffic col-speed right-align">
       {#if speed && speed.uploadSpeed > 0}
-        <div class="speed-active">↑ {formatBytes(speed.uploadSpeed)}/s</div>
+        <div class="speed-active">↑ {formatSpeed(speed.uploadSpeed)}</div>
       {/if}
       {#if speed && speed.downloadSpeed > 0}
-        <div class="speed-active">↓ {formatBytes(speed.downloadSpeed)}/s</div>
+        <div class="speed-active">↓ {formatSpeed(speed.downloadSpeed)}</div>
       {/if}
     </td>
 
@@ -1327,7 +1333,7 @@
             <span class="m-val monospace text-upload">
               {formatBytes(conn.upload)}
               {#if speed && speed.uploadSpeed > 0}
-                ({formatBytes(speed.uploadSpeed)}/s)
+                ({formatSpeed(speed.uploadSpeed)})
               {/if}
             </span>
           </div>
@@ -1336,7 +1342,7 @@
             <span class="m-val monospace text-download">
               {formatBytes(conn.download)}
               {#if speed && speed.downloadSpeed > 0}
-                ({formatBytes(speed.downloadSpeed)}/s)
+                ({formatSpeed(speed.downloadSpeed)})
               {/if}
             </span>
           </div>
@@ -1390,7 +1396,7 @@
 
   .search-icon {
     position: absolute;
-    left: 10px;
+    left: var(--spacing-3);
     color: var(--fg-dim);
     pointer-events: none;
   }
@@ -1400,9 +1406,9 @@
     height: var(--input-h);
     box-sizing: border-box;
     padding: 0 var(--spacing-6) 0 var(--spacing-8);
-    font-size: var(--font-size-sm);
+    font-size: var(--font-size-base);
     border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     background: var(--bg-elevated);
     color: var(--fg-primary);
     width: clamp(260px, 24vw, 380px);
@@ -1412,8 +1418,9 @@
   }
 
   .search-input:focus {
+    outline: 2px solid transparent;
     border-color: var(--accent);
-    box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.2);
+    box-shadow: var(--shadow-focus);
   }
 
   .match-badge {
@@ -1426,7 +1433,7 @@
 
   .clear-search-btn {
     position: absolute;
-    right: 6px;
+    right: var(--spacing-2);
     background: transparent;
     border: none;
     color: var(--fg-dim);

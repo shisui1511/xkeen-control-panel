@@ -1194,9 +1194,9 @@
                     <button
                       class="btn btn-danger-soft btn-sm"
                       onclick={() => deleteBackup(backup)}
-                      title={$t('app.delete')}
+                      title={$t('settings.backup_delete_action')}
                     >
-                      {$t('app.delete')}
+                      {$t('settings.backup_delete_action')}
                     </button>
                   </div>
                 </div>
@@ -1903,7 +1903,7 @@
 
   .field-row-name {
     font-size: var(--font-size-base);
-    font-weight: 500;
+    font-weight: 600;
     color: var(--fg-primary);
     flex-shrink: 0;
   }
@@ -1951,8 +1951,10 @@
     transition: border-color var(--transition-fast);
   }
 
-  .theme-option:hover {
-    border-color: var(--border-strong);
+  @media (hover: hover) {
+    .theme-option:hover {
+      border-color: var(--border-strong);
+    }
   }
 
   .theme-option.is-active {
@@ -2225,7 +2227,7 @@
   }
 
   .snapshot-empty-title {
-    font-weight: 500;
+    font-weight: 600;
     font-size: var(--font-size-base);
     color: var(--fg-primary);
   }
@@ -2268,7 +2270,7 @@
   }
 
   .snapshot-table .snap-label {
-    font-weight: 500;
+    font-weight: 400;
   }
 
   .snap-actions {
@@ -2306,14 +2308,20 @@
       background var(--transition-fast);
   }
 
-  .backup-dropzone:hover,
   .backup-dropzone.drag-over {
     border-color: var(--accent);
     background: var(--accent-soft);
   }
 
+  @media (hover: hover) {
+    .backup-dropzone:hover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+  }
+
   .dropzone-title {
-    font-weight: 500;
+    font-weight: 600;
     font-size: var(--font-size-base);
     color: var(--fg-primary);
   }

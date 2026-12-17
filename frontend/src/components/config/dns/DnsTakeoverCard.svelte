@@ -574,7 +574,12 @@
       <span class="icon-first-line" aria-hidden="true"><Icon name="warning" size={16} /></span>
       <div class="dns-alert-body">
         <span>{$t('cfg.dns.load_error')}</span>
-        <Button variant="secondary" data-testid="dns-load-retry" onclick={() => void loadDns()}>
+        <Button
+          variant="secondary"
+          ariaLabel={$t('cfg.dns.load_retry_aria')}
+          data-testid="dns-load-retry"
+          onclick={() => void loadDns()}
+        >
           {$t('cfg.load_error_retry')}
         </Button>
       </div>
@@ -599,6 +604,7 @@
           <button
             type="button"
             class="dns-link"
+            aria-label={$t('cfg.dns.stale_retry_aria')}
             data-testid="dns-stale-retry"
             onclick={() => void loadDns()}
           >

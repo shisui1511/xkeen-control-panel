@@ -3756,5 +3756,20 @@
   "settings.ping_timeout_chip": "{sec} с",
   "settings.snapshot_delete_action": "Удалить снимок",
   "settings.backup_delete_action": "Удалить копию",
-  "settings.session_ttl_save": "Сохранить срок сессии"
+  "settings.session_ttl_save": "Сохранить срок сессии",
+  "unit.b": "Б",
+  "unit.kb": "КБ",
+  "unit.mb": "МБ",
+  "unit.gb": "ГБ",
+  "unit.tb": "ТБ",
+  "unit.b_per_sec": "Б/с",
+  "unit.kb_per_sec": "КБ/с",
+  "unit.mb_per_sec": "МБ/с",
+  "unit.gb_per_sec": "ГБ/с",
+  "unit.tb_per_sec": "ТБ/с",
+  "conn.filter_group_aria": "Фильтр соединений",
+  "traffic.timeframe_aria": "Период графика трафика",
+  "cfg.dns.load_retry_aria": "Повторить загрузку состояния DNS",
+  "cfg.dns.stale_retry_aria": "Повторить обновление состояния DNS",
+  "cfg.setup.load_retry_aria": "Повторить загрузку мастера настройки"
 }

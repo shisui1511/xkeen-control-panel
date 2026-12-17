@@ -714,12 +714,24 @@
             title={paused ? $t('logs.resume') : $t('logs.pause')}
           >
             {#if paused}
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
                 <polygon points="5 3 19 12 5 21 5 3" />
               </svg>
               <span>{$t('logs.resume')}</span>
             {:else}
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
                 <rect x="6" y="5" width="4" height="14" rx="1" /><rect
                   x="14"
                   y="5"
@@ -744,6 +756,7 @@
               fill="none"
               stroke="currentColor"
               stroke-width="2"
+              aria-hidden="true"
             >
               <polyline points="3 6 5 6 21 6" /><path
                 d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"
@@ -765,6 +778,7 @@
               fill="none"
               stroke="currentColor"
               stroke-width="2"
+              aria-hidden="true"
             >
               <polyline points="7 13 12 18 17 13" /><polyline points="7 6 12 11 17 6" />
             </svg>
@@ -784,6 +798,7 @@
               fill="none"
               stroke="currentColor"
               stroke-width="2"
+              aria-hidden="true"
             >
               <polyline points="9 10 4 15 9 20" /><path d="M20 4v7a4 4 0 0 1-4 4H4" />
             </svg>
@@ -803,6 +818,7 @@
                 fill="none"
                 stroke="currentColor"
                 stroke-width="2"
+                aria-hidden="true"
               >
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline
                   points="7 10 12 15 17 10"
@@ -824,6 +840,7 @@
                 fill="none"
                 stroke="currentColor"
                 stroke-width="2"
+                aria-hidden="true"
               >
                 <path d="M6 9l6 6 6-6" />
               </svg>
@@ -846,6 +863,7 @@
                 fill="none"
                 stroke="currentColor"
                 stroke-width="2"
+                aria-hidden="true"
               >
                 <polyline points="23 4 23 10 17 10" />
                 <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
@@ -891,6 +909,7 @@
               fill="none"
               stroke="currentColor"
               stroke-width="2"
+              aria-hidden="true"
             >
               <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
             </svg>
@@ -1244,7 +1263,7 @@
   }
 
   .btn-active {
-    background: rgba(var(--accent-rgb), 0.15) !important;
+    background: var(--accent-soft) !important;
     border-color: var(--accent) !important;
     color: var(--accent) !important;
   }
@@ -1288,7 +1307,7 @@
 
   .search-icon {
     position: absolute;
-    left: 10px;
+    left: var(--spacing-3);
     color: var(--fg-dim);
     pointer-events: none;
   }
@@ -1298,9 +1317,9 @@
     height: var(--input-h);
     box-sizing: border-box;
     padding: 0 var(--spacing-3) 0 var(--spacing-8);
-    font-size: var(--font-size-xs);
+    font-size: var(--font-size-base);
     border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     background: var(--bg-elevated);
     color: var(--fg-primary);
     width: clamp(260px, 24vw, 380px);
@@ -1314,13 +1333,14 @@
   }
 
   .search-input:focus {
+    outline: 2px solid transparent;
     border-color: var(--accent);
-    box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.2);
+    box-shadow: var(--shadow-focus);
   }
 
   .match-badge {
     position: absolute;
-    right: 22px;
+    right: var(--spacing-6);
     font-size: var(--font-size-xs);
     color: var(--accent);
     font-weight: 600;
@@ -1329,7 +1349,7 @@
 
   .clear-search-btn {
     position: absolute;
-    right: 6px;
+    right: var(--spacing-2);
     background: transparent;
     border: none;
     color: var(--fg-dim);
@@ -1337,10 +1357,6 @@
     font-size: var(--font-size-base);
     padding: 0 var(--spacing-1);
     line-height: 1;
-  }
-
-  .clear-search-btn:hover {
-    color: var(--fg-primary);
   }
 
   .tb-filters {
@@ -1382,9 +1398,15 @@
       color var(--transition-fast);
   }
 
-  .source-pill:hover {
-    color: var(--fg-primary);
-    background: var(--hover);
+  @media (hover: hover) {
+    .clear-search-btn:hover {
+      color: var(--fg-primary);
+    }
+
+    .source-pill:hover {
+      color: var(--fg-primary);
+      background: var(--hover);
+    }
   }
 
   .source-pill.active {

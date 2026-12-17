@@ -27,6 +27,18 @@
     const label = xkeenVersionLabel(xkeenState, version);
     return label.key ? $t(label.key) : (label.text ?? '');
   });
+
+  const configLinesLabel = $derived(
+    systemStats?.config_lines
+      ? pluralize(
+          systemStats.config_lines,
+          $t('dash.info_lines_one', { count: String(systemStats.config_lines) }),
+          $t('dash.info_lines_few', { count: String(systemStats.config_lines) }),
+          $t('dash.info_lines_many', { count: String(systemStats.config_lines) }),
+          $currentLang
+        )
+      : ''
+  );
 </script>
 
 <div class="system-info-widget">
@@ -94,14 +106,8 @@
             </span>
             {#if systemStats?.config_lines}
               <!-- D-08: Soft muted line count badge instead of aggressive orange -->
-              <span class="info-badge info-badge-muted" title="{systemStats.config_lines} lines">
-                {pluralize(
-                  systemStats.config_lines,
-                  $t('dash.info_lines_one', { count: String(systemStats.config_lines) }),
-                  $t('dash.info_lines_few', { count: String(systemStats.config_lines) }),
-                  $t('dash.info_lines_many', { count: String(systemStats.config_lines) }),
-                  $currentLang
-                )}
+              <span class="info-badge info-badge-muted" title={configLinesLabel}>
+                {configLinesLabel}
               </span>
             {/if}
           </div>
@@ -140,8 +146,10 @@
     transition: background-color var(--transition-fast);
   }
 
-  .about-link:hover {
-    background: var(--hover);
+  @media (hover: hover) {
+    .about-link:hover {
+      background: var(--hover);
+    }
   }
 
   .about-link:focus-visible {
@@ -190,7 +198,7 @@
 
   .val {
     color: var(--fg-primary);
-    font-weight: 500;
+    font-weight: 400;
     text-align: right;
     font-variant-numeric: tabular-nums;
     word-break: break-word;

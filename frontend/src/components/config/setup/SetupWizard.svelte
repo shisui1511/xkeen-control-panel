@@ -408,6 +408,7 @@
       title={$t('cfg.load_error_title')}
       description={$t('cfg.load_error_body')}
       ctaText={$t('cfg.load_error_retry')}
+      ctaAriaLabel={$t('cfg.setup.load_retry_aria')}
       plain
       oncta={retry}
     />

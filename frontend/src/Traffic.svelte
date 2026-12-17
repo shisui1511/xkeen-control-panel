@@ -12,6 +12,10 @@
     kernelKnown
   } from './stores';
   import { apiFetch, apiFetchJSON } from './lib/api';
+  import {
+    formatBytes as formatBytesLocalized,
+    formatSpeed as formatSpeedLocalized
+  } from './lib/format';
   import { notifyApplyOutcome, type ApplyResult } from './lib/serviceApply';
   import PageHeader from './PageHeader.svelte';
   import Badge from './components/Badge.svelte';
@@ -194,22 +198,11 @@
   });
 
   function formatSpeed(bytesPerSecond: number): string {
-    if (!bytesPerSecond || bytesPerSecond <= 0) return '0 B/s';
-    const k = 1024;
-    const sizes = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'];
-    const i = Math.max(
-      0,
-      Math.min(sizes.length - 1, Math.floor(Math.log(bytesPerSecond) / Math.log(k)))
-    );
-    return parseFloat((bytesPerSecond / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+    return formatSpeedLocalized(bytesPerSecond, 1, $t);
   }
 
   function formatBytes(bytes: number): string {
-    if (!bytes || bytes <= 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.max(0, Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k))));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    return formatBytesLocalized(bytes, 2, $t);
   }
 
   function formatTime(ts?: number): string {
@@ -816,12 +809,12 @@
         aria-label={isPaused ? $t('traffic.resume_action') : $t('traffic.pause_action')}
       >
         {#if isPaused}
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
             <polygon points="5 3 19 12 5 21 5 3" />
           </svg>
           {$t('traffic.resume_action')}
         {:else}
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
             <rect x="6" y="4" width="4" height="16" />
             <rect x="14" y="4" width="4" height="16" />
           </svg>
@@ -853,7 +846,7 @@
       {#if $isXray}
         <!-- Под Xray живого потока Mihomo нет: график, пики, топ клиентов и соединения скрыты -->
         <div class="alert alert-info" data-testid="traffic-xray-mihomo-only">
-          <Icon name="info" size={16} class="icon-first-line" />
+          <Icon name="info" size={16} firstLine />
           <span>{$t('traffic.xray_mihomo_only')}</span>
         </div>
       {:else}
@@ -991,6 +984,7 @@
             <div class="timeframe-picker">
               <SegmentedControl
                 bind:value={activeTimeframe}
+                ariaLabel={$t('traffic.timeframe_aria')}
                 items={[
                   { value: '1m', label: $t('traffic.timeframe_1m'), class: 'tf-pill' },
                   { value: '5m', label: $t('traffic.timeframe_5m'), class: 'tf-pill' },
@@ -1018,7 +1012,7 @@
                 <span class="y-label">{chartData.maxSpeed}</span>
                 <span class="y-label">{formatSpeed(Math.round(chartData.maxVal * 0.66))}</span>
                 <span class="y-label">{formatSpeed(Math.round(chartData.maxVal * 0.33))}</span>
-                <span class="y-label">0 B/s</span>
+                <span class="y-label">{formatSpeed(0)}</span>
               </div>
               <div class="chart-svg-container">
                 <svg
@@ -1268,6 +1262,7 @@
                               fill="none"
                               stroke="currentColor"
                               stroke-width="2"
+                              aria-hidden="true"
                             >
                               <rect x="2" y="3" width="20" height="14" rx="2" />
                               <line x1="8" y1="21" x2="16" y2="21" />
@@ -1339,7 +1334,7 @@
                     class="alert alert-warning xray-stats-error-alert"
                     data-testid="xray-stats-error-alert"
                   >
-                    <Icon name="warning" size={16} class="icon-first-line" />
+                    <Icon name="warning" size={16} firstLine />
                     <span>{$t('traffic.xray.connection_lost')} ({xrayStatsError})</span>
                   </div>
                 {/if}
@@ -1371,7 +1366,7 @@
 
                 {#if !$capabilities?.xray?.grpc_ready}
                   <div class="alert alert-info" data-testid="xray-stats-disabled-hint">
-                    <Icon name="info" size={16} class="icon-first-line" />
+                    <Icon name="info" size={16} firstLine />
                     <span>{$t('traffic.xray.unavailable')}</span>
                   </div>
                 {:else if currentXrayList.length === 0}
@@ -1470,9 +1465,11 @@
     color: var(--danger);
   }
 
-  .btn-reset:hover {
-    background: color-mix(in srgb, var(--danger) 12%, transparent);
-    border-color: var(--danger);
+  @media (hover: hover) {
+    .btn-reset:hover {
+      background: color-mix(in srgb, var(--danger) 12%, transparent);
+      border-color: var(--danger);
+    }
   }
 
   /* KPI — одна полоса метрик с тонкими разделителями (как на дашборде),
@@ -1623,8 +1620,10 @@
       background var(--transition-normal);
   }
 
-  .key-btn:hover {
-    background: var(--bg-elevated);
+  @media (hover: hover) {
+    .key-btn:hover {
+      background: var(--bg-elevated);
+    }
   }
 
   .key-btn.key-inactive {
