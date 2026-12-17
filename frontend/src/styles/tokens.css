@@ -131,7 +131,9 @@
   --table-row-h-base: 44px;
 }
 
-/* Global touch floor >= 44px regardless of density mode */
+/* Global touch floor >= 44px regardless of density mode.
+   Touch-only metrics live here; single-column mobile layout rules belong strictly
+   to width-based breakpoints (@media (max-width: 768px) / (max-width: 480px)). */
 @media (max-width: 768px), (pointer: coarse) {
   :root {
     --btn-h: max(var(--btn-h-base), 44px);

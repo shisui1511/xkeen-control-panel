@@ -60,6 +60,10 @@ body.drawer-locked {
   box-sizing: border-box;
 }
 
+.container:has(.editor-embedded) {
+  padding-bottom: var(--spacing-4);
+}
+
 /* ------------ Page Header & Section Grids ------------- */
 .page-header {
   margin-bottom: var(--spacing-6);
@@ -610,19 +614,19 @@ body.drawer-locked {
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  display: flex !important;
-  flex-direction: column !important;
-  height: 100% !important;
-  min-height: 0 !important;
-  overflow: hidden !important;
-  box-sizing: border-box !important;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .editor-empty-card {
-  flex: 1 !important;
-  min-width: 0 !important;
-  align-items: center !important;
-  justify-content: center !important;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
   padding: var(--spacing-6);
 }
 

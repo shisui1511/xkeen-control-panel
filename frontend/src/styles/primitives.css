@@ -571,6 +571,15 @@ h2.card-title {
   color: var(--fg-dim);
 }
 
+.input:disabled,
+.input[readonly] {
+  background: var(--surface-tint);
+  color: var(--fg-dim);
+  border-color: var(--border);
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
 textarea.input {
   height: auto;
   min-height: calc(var(--input-h) * 2);
@@ -780,12 +789,12 @@ textarea.input {
 }
 
 .toggle-switch input:checked + .toggle-slider {
-  background: var(--accent-soft);
+  background: var(--accent);
   border-color: var(--accent);
 }
 
 .toggle-switch input:checked + .toggle-slider::before {
-  background: var(--accent);
+  background: var(--btn-primary-text);
   transform: translateX(16px);
 }
 
