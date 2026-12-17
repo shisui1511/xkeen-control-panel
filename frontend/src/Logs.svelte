@@ -898,6 +898,7 @@
               type="text"
               class={['search-input', { 'has-value': Boolean(filter) }]}
               placeholder={$t('logs.search_placeholder')}
+              aria-label={$t('logs.search_placeholder')}
               bind:value={filter}
             />
             {#if filter}
@@ -1792,7 +1793,6 @@
       width: 100%;
       min-height: var(--input-h);
       height: auto;
-      font-size: var(--font-size-lg);
     }
 
     .tb-filters :global(.level-select-wrap) {
@@ -1874,6 +1874,10 @@
 
     .jump-latest {
       min-height: 44px;
+    }
+
+    .search-input {
+      font-size: var(--font-size-lg);
     }
   }
 </style>

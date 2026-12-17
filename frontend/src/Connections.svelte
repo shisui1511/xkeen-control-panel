@@ -759,6 +759,7 @@
             id="filter-source"
             class="search-input"
             placeholder={$t('conn.search_placeholder')}
+            aria-label={$t('conn.search_placeholder')}
             bind:value={searchQuery}
           />
           {#if searchQuery}
@@ -2179,7 +2180,6 @@
       width: 100%;
       min-height: var(--input-h);
       height: auto;
-      font-size: var(--font-size-lg);
     }
 
     .conn-row td {
@@ -2188,6 +2188,12 @@
 
     .search-input:focus {
       width: 100%;
+    }
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .search-input {
+      font-size: var(--font-size-lg);
     }
   }
 </style>
