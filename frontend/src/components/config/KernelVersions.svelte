@@ -22,7 +22,7 @@
   const loaded = $derived($layerSnapshot !== null);
 
   const UNSPECIFIED_VERSION_RE = /^(?:unknown|error|n\/a|none|-+)$/i;
-  const RECOGNIZED_VERSION_RE = /^(?:(?:версия\s+)?xkeen\s+)?v?\d+\.\d+/i;
+  const RECOGNIZED_VERSION_RE = /^(?:(?:[\p{L}]+\s+)?xkeen\s+)?v?\d+\.\d+/iu;
 
   function versionDisplay(kernel: LayerKernel): { tag: string; showUndetermined: boolean } {
     if (kernel.status === 'not_installed') return { tag: '', showUndetermined: false };
