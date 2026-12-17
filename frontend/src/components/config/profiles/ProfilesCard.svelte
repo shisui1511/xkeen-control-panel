@@ -542,13 +542,14 @@
     text-decoration: underline;
   }
 
-  @media (pointer: coarse), (max-width: 768px) {
+  @media (max-width: 768px) {
     .pc-head :global(.pc-new),
     .pc-alert :global(.btn) {
       flex: 1 1 100%;
-      min-height: 44px;
     }
+  }
 
+  @media (pointer: coarse), (max-width: 768px) {
     .pc-link {
       min-height: 44px;
     }

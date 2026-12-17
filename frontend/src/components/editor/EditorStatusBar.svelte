@@ -49,8 +49,7 @@
 
   <div class="sb-right">
     <button
-      class="chip-toggle tap-zone-44"
-      class:active={schemaEnabled}
+      class={['chip-toggle tap-zone-44', { active: schemaEnabled }]}
       onclick={onToggleSchema}
       type="button"
       aria-pressed={schemaEnabled}
@@ -61,8 +60,7 @@
       <span class="chip-text">{$t(schemaEnabled ? 'editor.schema_on' : 'editor.schema_off')}</span>
     </button>
     <button
-      class="chip-toggle tap-zone-44"
-      class:active={expertMode}
+      class={['chip-toggle tap-zone-44', { active: expertMode }]}
       onclick={onToggleExpertMode}
       type="button"
       aria-pressed={expertMode}
@@ -107,8 +105,7 @@
           fill="none"
           stroke="currentColor"
           stroke-width="2.5"
-          class="chevron-icon"
-          class:rotated={drawerOpen}
+          class={['chevron-icon', { rotated: drawerOpen }]}
           aria-hidden="true"
         >
           <polyline points="18 15 12 9 6 15"></polyline>
@@ -313,25 +310,21 @@
       box-sizing: border-box;
     }
 
+    .sb-right {
+      gap: var(--spacing-5);
+    }
+
     .status-apply-indicator {
       display: none;
     }
   }
 
-  /* Сенсорная раскладка: одна строка 46 px, чтобы зоны 44 px не заходили на код (§7 D-23) */
+  /* Сенсорные метрики: одна строка 46 px, чтобы зоны 44 px не заходили на код (§7 D-23) */
   @media (max-width: 768px), (pointer: coarse) {
     .editor-statusbar {
       height: 46px;
       min-height: 46px;
       overflow: visible;
-    }
-
-    .sb-right {
-      gap: var(--spacing-5);
-    }
-
-    .backups-toggle-btn {
-      margin-left: 0;
     }
   }
 </style>

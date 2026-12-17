@@ -431,7 +431,7 @@
 
   @media (max-width: 768px) {
     .editor-subhead-bar {
-      padding-right: var(--spacing-1-5);
+      padding-right: var(--spacing-2-5);
     }
 
     /* Тип файла и виджет ядра есть в шапке и дереве файлов; на узком экране они вытесняют вкладки и меню */
@@ -441,16 +441,19 @@
     }
 
     .subhead-meta-container {
-      margin-left: var(--spacing-1-5);
+      margin-left: var(--spacing-2-5);
       gap: var(--spacing-3);
+    }
+
+    .kebab-item {
+      font-size: var(--font-size-sm);
     }
   }
 
-  /* Сенсорная раскладка: полоса вкладок >=44px, кнопки >=44x44px и пункты меню >=44px */
+  /* Сенсорные метрики: полоса вкладок >=44px, кнопки >=44x44px и пункты меню >=44px */
   @media (max-width: 768px), (pointer: coarse) {
     .editor-subhead-bar {
       min-height: 48px;
-      padding-right: var(--spacing-2-5);
     }
 
     .btn-sidebar-toggle {
@@ -461,11 +464,6 @@
 
     .kebab-item {
       min-height: 44px;
-      font-size: var(--font-size-sm);
-    }
-
-    .subhead-meta-container {
-      margin-left: var(--spacing-2-5);
     }
   }
 </style>

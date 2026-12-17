@@ -123,8 +123,7 @@
 
 {#if !bare && (hasSnapshot || $layerStatus !== 'error')}
   <section
-    class="draft-bar card"
-    class:draft-bar-idle={!showActions}
+    class={['draft-bar card', { 'draft-bar-idle': !showActions }]}
     data-testid="config-draftbar"
     aria-label={$t('cfg.draftbar_label')}
     aria-busy={firstLoad || refreshing}
@@ -239,18 +238,19 @@
     min-height: 44px;
     padding: var(--spacing-3) calc(var(--spacing-4) + var(--safe-right)) var(--spacing-3)
       calc(var(--spacing-4) + var(--safe-left));
+    background: var(--bg-card);
     border: 1px solid var(--border);
     box-shadow: var(--shadow-sm);
     font-size: var(--font-size-base);
     line-height: 1.5;
   }
 
-  /* Пустой черновик — спокойная строка состояния без тени и лишней высоты */
+  /* Пустой черновик — спокойная непрозрачная строка состояния без тени и лишней высоты */
   .draft-bar.draft-bar-idle {
     padding-top: var(--spacing-2);
     padding-bottom: var(--spacing-2);
     box-shadow: none;
-    background: var(--surface-tint);
+    background: var(--bg-elevated);
   }
 
   .draft-bar-status {
