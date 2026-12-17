@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
@@ -211,6 +212,7 @@ func Load(path string) (*Config, error) {
 
 	migrateSessionTTL(cfg, data)
 	migrateHTTPSEnabled(cfg, data)
+	migrateUpdateChannelFromFile(cfg, data, path)
 
 	return cfg, nil
 }
@@ -319,6 +321,100 @@ func migrateHTTPSEnabled(cfg *Config, data []byte) {
 		}
 	}
 	cfg.HTTPS.Enabled = true
+}
+
+// channelProbe читает сырой JSON конфига отдельно от основного Unmarshal —
+// указатель различает «ключа update_channel нет в файле (или пустой)» от
+// «ключ явно задан» (Default() уже заполнил поле значением "stable").
+type channelProbe struct {
+	UpdateChannel *string `json:"update_channel"`
+	DataDir       *string `json:"data_dir"`
+}
+
+// readValidChannelFile читает файл channel в каталоге dir и возвращает
+// значение строго по белому списку ("stable" | "beta"), иначе "".
+func readValidChannelFile(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "channel"))
+	if err != nil {
+		return ""
+	}
+	ch := strings.TrimSpace(string(raw))
+	if ch == "stable" || ch == "beta" {
+		return ch
+	}
+	return ""
+}
+
+// migrateUpdateChannelFromFile синхронизирует cfg.UpdateChannel с файлом
+// $DataDir/channel, если поле update_channel отсутствует или пусто в сыром
+// JSON config.json (например, после установки без этого поля). Не логирует
+// сама (лог-файл на этапе Load() ещё не настроен) — копит cfg.Migrations и
+// выставляет cfg.NeedsSave = true.
+func migrateUpdateChannelFromFile(cfg *Config, data []byte, configPath string) {
+	var probe channelProbe
+	if err := json.Unmarshal(data, &probe); err == nil {
+		if probe.UpdateChannel != nil && strings.TrimSpace(*probe.UpdateChannel) != "" {
+			return
+		}
+	}
+
+	dir := ""
+	if probe.DataDir != nil && strings.TrimSpace(*probe.DataDir) != "" {
+		dir = cfg.DataDir
+	} else if configPath != "" {
+		dir = filepath.Dir(configPath)
+	}
+	if dir == "" {
+		dir = cfg.DataDir
+	}
+
+	ch := readValidChannelFile(dir)
+	if ch == "" && probe.DataDir != nil && configPath != "" {
+		if cfgDir := filepath.Dir(configPath); cfgDir != "" && cfgDir != dir {
+			ch = readValidChannelFile(cfgDir)
+			if ch != "" {
+				dir = cfgDir
+			}
+		}
+	}
+	if ch == "" {
+		if strings.TrimSpace(cfg.UpdateChannel) == "" {
+			cfg.UpdateChannel = "stable"
+		}
+		return
+	}
+
+	if cfg.UpdateChannel != ch {
+		cfg.Migrations = append(cfg.Migrations, fmt.Sprintf(
+			"update_channel=%s synced from %s", ch, filepath.Join(dir, "channel")))
+	}
+	cfg.UpdateChannel = ch
+	cfg.NeedsSave = true
+}
+
+// ApplyChannelFromFile подхватывает канал из файла channel в каталоге конфига
+// (или DataDir), когда config.json ещё отсутствует на диске и создаётся из Default().
+func ApplyChannelFromFile(cfg *Config, configPath string) {
+	if cfg == nil {
+		return
+	}
+	dir := ""
+	if configPath != "" {
+		dir = filepath.Dir(configPath)
+	}
+	if dir == "" {
+		dir = cfg.DataDir
+	}
+	ch := readValidChannelFile(dir)
+	if ch == "" && cfg.DataDir != "" && cfg.DataDir != dir {
+		ch = readValidChannelFile(cfg.DataDir)
+	}
+	if ch != "" {
+		cfg.UpdateChannel = ch
+	}
 }
 
 // Lock/Unlock/RLock/RUnlock guard concurrent access to the runtime-mutable

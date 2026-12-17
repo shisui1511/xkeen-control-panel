@@ -1,7 +1,7 @@
 #!/bin/sh
 
 REPO="shisui1511/xkeen-control-panel"
-BINARY="xcp"
+BINARY="${XCP_BINARY:-xcp}"
 INSTALL_DIR="${XCP_INSTALL_DIR:-/opt/etc/xcp}"
 BIN_PATH="${XCP_BIN_PATH:-/opt/sbin/xcp}"
 INIT_SCRIPT="${XCP_INIT_SCRIPT:-/opt/etc/init.d/S99xcp}"
@@ -374,9 +374,14 @@ create_config() {
   local port
   local sys_lang
   local config_file
+  local update_channel
   port="$1"
   config_file="$INSTALL_DIR/config.json"
   sys_lang=$(detect_lang)
+  case "$CHANNEL" in
+    stable|beta) update_channel="$CHANNEL" ;;
+    *) update_channel="stable" ;;
+  esac
   
   if [ ! -f "$config_file" ]; then
     cat > "$config_file" <<EOF
@@ -388,6 +393,7 @@ create_config() {
   "mihomo_binary": "mihomo",
   "data_dir": "$INSTALL_DIR",
   "lang": "$sys_lang",
+  "update_channel": "$update_channel",
   "https": {
     "enabled": true,
     "cert_path": "",
@@ -397,6 +403,29 @@ create_config() {
 EOF
     ok "Конфиг создан: $config_file"
     log_install "Created default config.json with port $port"
+  fi
+}
+
+# Синхронизация update_channel в существующем config.json с выбранным каналом.
+# Вызывается только при установке, обновлении или переключении канала.
+sync_config_update_channel() {
+  local config_file
+  local tmp_file
+  config_file="$INSTALL_DIR/config.json"
+  [ -f "$config_file" ] || return 0
+  case "$CHANNEL" in
+    stable|beta) ;;
+    *) return 0 ;;
+  esac
+  grep -q '"update_channel"[[:space:]]*:' "$config_file" 2>/dev/null || return 0
+
+  tmp_file="${config_file}.tmp.$$"
+  if sed 's/\("update_channel"[[:space:]]*:[[:space:]]*\)"[^"]*"/\1"'"$CHANNEL"'"/' "$config_file" > "$tmp_file"; then
+    chmod 600 "$tmp_file" 2>/dev/null || true
+    mv -f "$tmp_file" "$config_file"
+  else
+    rm -f "$tmp_file"
+    return 1
   fi
 }
 
@@ -889,6 +918,7 @@ do_install() {
 
   create_config "$chosen_port"
   echo "$CHANNEL" > "$INSTALL_DIR/channel"
+  sync_config_update_channel
   
   install_binary
   local install_status=$?
@@ -948,6 +978,7 @@ do_update() {
 
   detect_arch
   echo "$CHANNEL" > "$INSTALL_DIR/channel"
+  sync_config_update_channel
 
   # Init-скрипт — из этой версии setup.sh, в том числе когда бинарник актуален:
   # так существующая установка получает новую остановку и перезапуск службы
@@ -1006,6 +1037,141 @@ do_update() {
   fi
 }
 
+# Проверка безопасности абсолютного пути к каталогу ядер перед очисткой.
+is_safe_abs_dir_path() {
+  case "$1" in
+    ""|"/"|*..*|*//*|*/./*|*/.|*/) return 1 ;;
+    /*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Извлечение строкового значения ключа из config.json без jq (POSIX/BusyBox awk).
+extract_config_json_string() {
+  local file
+  local key
+  file="$1"
+  key="$2"
+  [ -f "$file" ] || return 0
+  awk -v k="\"$key\"" '{
+    idx = index($0, k)
+    if (idx > 0) {
+      s = substr($0, idx + length(k))
+      if (sub(/^[[:space:]]*:[[:space:]]*"/, "", s)) {
+        sub(/".*/, "", s)
+        print s
+        exit
+      }
+    }
+  }' "$file"
+}
+
+# Очистка только зарезервированных служебных файлов самой панели (маски IsPanelFileName)
+# в каталогах ядер при --uninstall --purge. Пользовательские конфиги и профили не трогаются.
+# При нестандартном XCP_INSTALL_DIR (изолированный тест) реальные /opt/etc/* никогда не затрагиваются.
+purge_panel_kernel_artifacts() {
+  local config_file
+  local xray_dir
+  local mihomo_dir
+  local f
+  local base
+  local link_target
+  local points_to_panel
+  local fallback_base
+  local sub
+
+  config_file="$INSTALL_DIR/config.json"
+  xray_dir="${XCP_PURGE_XRAY_DIR:-}"
+  mihomo_dir="${XCP_PURGE_MIHOMO_DIR:-}"
+
+  if [ -z "$xray_dir" ] && [ -f "$config_file" ]; then
+    xray_dir=$(extract_config_json_string "$config_file" "xray_config_dir")
+  fi
+  if [ -z "$mihomo_dir" ] && [ -f "$config_file" ]; then
+    mihomo_dir=$(extract_config_json_string "$config_file" "mihomo_config_dir")
+  fi
+
+  if [ "$INSTALL_DIR" = "/opt/etc/xcp" ]; then
+    [ -z "$xray_dir" ] && xray_dir="/opt/etc/xray/configs"
+    [ -z "$mihomo_dir" ] && mihomo_dir="/opt/etc/mihomo"
+  else
+    case "$xray_dir" in
+      /opt/etc|/opt/etc/*) xray_dir="" ;;
+    esac
+    case "$mihomo_dir" in
+      /opt/etc|/opt/etc/*) mihomo_dir="" ;;
+    esac
+  fi
+
+  if is_safe_abs_dir_path "$xray_dir" && [ -d "$xray_dir" ] && [ ! -L "$xray_dir" ]; then
+    for f in "$xray_dir"/*; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      base=${f##*/}
+      if printf '%s\n' "$base" | grep -Eq '^([0-9][0-9]_[a-z0-9]+\.|[0-9][0-9]_)?xcp-[a-z0-9][a-z0-9-]*(\.tail)?\.json$'; then
+        rm -f -- "$f"
+      fi
+    done
+  fi
+
+  if is_safe_abs_dir_path "$mihomo_dir" && [ -d "$mihomo_dir" ] && [ ! -L "$mihomo_dir" ]; then
+    points_to_panel="false"
+    if [ -L "$mihomo_dir/config.yaml" ]; then
+      link_target=$(readlink "$mihomo_dir/config.yaml" 2>/dev/null || true)
+      case "$link_target" in
+        "profiles/xcp-main.yaml"|"./profiles/xcp-main.yaml"|"$mihomo_dir/profiles/xcp-main.yaml")
+          points_to_panel="true"
+          ;;
+      esac
+    fi
+
+    if [ "$points_to_panel" = "true" ]; then
+      fallback_base=""
+      if [ -d "$mihomo_dir/profiles" ] && [ ! -L "$mihomo_dir/profiles" ]; then
+        if [ -f "$mihomo_dir/profiles/config-xkeen.yaml" ] && [ ! -L "$mihomo_dir/profiles/config-xkeen.yaml" ]; then
+          fallback_base="config-xkeen.yaml"
+        else
+          for f in "$mihomo_dir/profiles"/config-xkeen-*.yaml; do
+            if [ -f "$f" ] && [ ! -L "$f" ]; then
+              fallback_base=${f##*/}
+              break
+            fi
+          done
+        fi
+      fi
+      if [ -n "$fallback_base" ]; then
+        ln -snf "profiles/$fallback_base" "$mihomo_dir/config.yaml"
+        points_to_panel="false"
+      fi
+    fi
+
+    if [ "$points_to_panel" = "false" ]; then
+      if [ -f "$mihomo_dir/profiles/xcp-main.yaml" ] && [ ! -L "$mihomo_dir/profiles/xcp-main.yaml" ]; then
+        rm -f -- "$mihomo_dir/profiles/xcp-main.yaml"
+      fi
+      sub="$mihomo_dir/proxy_providers"
+      if [ -d "$sub" ] && [ ! -L "$sub" ]; then
+        for f in "$sub"/*; do
+          [ -f "$f" ] && [ ! -L "$f" ] || continue
+          base=${f##*/}
+          if printf '%s\n' "$base" | grep -Eq '^xcp-[a-z0-9][a-z0-9-]*\.yaml$'; then
+            rm -f -- "$f"
+          fi
+        done
+      fi
+      sub="$mihomo_dir/rule_providers"
+      if [ -d "$sub" ] && [ ! -L "$sub" ]; then
+        for f in "$sub"/*; do
+          [ -f "$f" ] && [ ! -L "$f" ] || continue
+          base=${f##*/}
+          if printf '%s\n' "$base" | grep -Eq '^xcp-[a-z0-9][a-z0-9-]*\.(yaml|txt)$'; then
+            rm -f -- "$f"
+          fi
+        done
+      fi
+    fi
+  fi
+}
+
 # Удаление каталога данных панели (пароль, TLS, сессии) — необратимо, только
 # по явному подтверждению. Белый список: путь абсолютный, без `..`, `//`, `/./`,
 # завершающих `/.` и `/`, а последний компонент — xcp (штатно /opt/etc/xcp).
@@ -1015,6 +1181,7 @@ purge_install_dir() {
   case "$INSTALL_DIR" in
     *..*|*//*|*/./*|*/.|*/) ;;
     /*/xcp)
+      purge_panel_kernel_artifacts
       rm -rf -- "$INSTALL_DIR"
       ok "Данные панели удалены"
       return 0
@@ -1243,6 +1410,7 @@ switch_channel() {
   fi
   mkdir -p "$INSTALL_DIR"
   echo "$CHANNEL" > "$INSTALL_DIR/channel"
+  sync_config_update_channel
 }
 
 status_service() {
