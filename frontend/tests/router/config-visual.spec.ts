@@ -371,15 +371,20 @@ test(
       const alpha = rgbaMatch ? Number(rgbaMatch[1]) : 1;
       expect(alpha, `DraftBar фон должен быть непрозрачным (backgroundColor=${draftBg})`).toBe(1);
 
+      const firstFile = page.locator('.file-tree-pane .file-row').first();
+      await expect(firstFile, 'первый файл в FileTree виден').toBeVisible({ timeout: T.page });
+      await firstFile.click();
+
       const statusBar = page.locator('.editor-statusbar').first();
-      if ((await statusBar.count()) > 0 && (await statusBar.isVisible())) {
-        const sbBox = await statusBar.boundingBox();
-        expect(sbBox, 'EditorStatusBar boundingBox').not.toBeNull();
-        expect(
-          sbBox!.y + sbBox!.height,
-          'EditorStatusBar целиком помещается в высоту 1080p'
-        ).toBeLessThanOrEqual(1080);
-      }
+      await expect(statusBar, 'EditorStatusBar виден после открытия файла').toBeVisible({
+        timeout: T.page
+      });
+      const sbBox = await statusBar.boundingBox();
+      expect(sbBox, 'EditorStatusBar boundingBox').not.toBeNull();
+      expect(
+        sbBox!.y + sbBox!.height,
+        'EditorStatusBar целиком помещается в высоту 1080p'
+      ).toBeLessThanOrEqual(1080);
 
       const newFileBtn = page.locator('.btn-new-file:visible').first();
       await expect(newFileBtn, 'FileTree .btn-new-file видна').toBeVisible({ timeout: T.action });
