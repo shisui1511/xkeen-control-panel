@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Индикатор загрузки. Стили — .spinner в global.css (оборот — --duration-spin).
+  // Индикатор загрузки. Стили — .spinner в styles/primitives.css (оборот — --duration-spin).
   //   size  — диаметр в px (по умолчанию 16);
   //   label — текст для экранного диктора: спиннер становится role="status".
   //           Без label он декоративный (рядом уже есть текст «Загрузка…»).
@@ -15,8 +15,7 @@
 </script>
 
 <span
-  class="spinner {className}"
-  class:spinner-current={tone === 'current'}
+  class={['spinner', className, { 'spinner-current': tone === 'current' }]}
   style:--spinner-size="{size}px"
   role={label ? 'status' : undefined}
   aria-label={label}

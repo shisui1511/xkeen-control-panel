@@ -8,12 +8,6 @@
   import { showToast } from './stores';
   import { apiFetch } from './lib/api';
 
-  interface Props {
-    onSwitchTab?: (tab: string) => void;
-  }
-
-  let { onSwitchTab = () => {} }: Props = $props();
-
   interface CommandDef {
     name: string;
     description: string;
@@ -41,6 +35,7 @@
   let loading = $state(true);
   let error = $state('');
   let executing = $state('');
+  let displayedCommand = $state('');
   let output = $state('');
   let history = $state<{ command: string; output: string; success: boolean }[]>([]);
 
@@ -92,6 +87,7 @@
 
   async function executeCommand(command: string) {
     executing = command;
+    displayedCommand = command;
     output = '';
     error = '';
     confirmPending = null;
@@ -140,11 +136,43 @@
 
   function clearOutput() {
     output = '';
+    displayedCommand = '';
   }
 
-  function copyOutput() {
-    if (output) {
-      navigator.clipboard.writeText(output);
+  function fallbackCopyText(text: string): boolean {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.pointerEvents = 'none';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  async function copyOutput() {
+    if (!output) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(output);
+        showToast('success', $t('app.copied'));
+        return;
+      }
+    } catch {
+      // Переходим на резервный путь для LAN HTTP / отказа доступа
+    }
+    if (fallbackCopyText(output)) {
+      showToast('success', $t('app.copied'));
+    } else {
+      showToast('error', $t('rules.clipboard_error'));
     }
   }
 
@@ -182,24 +210,26 @@
                     disabled={executing !== ''}
                     title={cmd.description}
                   >
-                    <div class="tile-name" class:dangerous-text={cmd.dangerous}>
+                    <div class={['tile-name', { 'dangerous-text': cmd.dangerous }]}>
                       {#if cmd.command === '-start'}
                         <svg
+                          class="cmd-icon"
                           width="13"
                           height="13"
                           viewBox="0 0 24 24"
                           fill="currentColor"
-                          style="margin-right:8px;flex-shrink:0;"
+                          aria-hidden="true"
                         >
                           <polygon points="5 3 19 12 5 21 5 3" />
                         </svg>
                       {:else if cmd.command === '-stop'}
                         <svg
+                          class="cmd-icon"
                           width="13"
                           height="13"
                           viewBox="0 0 24 24"
                           fill="currentColor"
-                          style="margin-right:8px;flex-shrink:0;"
+                          aria-hidden="true"
                         >
                           <rect x="6" y="5" width="4" height="14" /><rect
                             x="14"
@@ -210,6 +240,7 @@
                         </svg>
                       {:else if cmd.command === '-restart'}
                         <svg
+                          class="cmd-icon"
                           width="13"
                           height="13"
                           viewBox="0 0 24 24"
@@ -218,12 +249,13 @@
                           stroke-width="2"
                           stroke-linecap="round"
                           stroke-linejoin="round"
-                          style="margin-right:8px;flex-shrink:0;"
+                          aria-hidden="true"
                         >
                           <path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5" />
                         </svg>
                       {:else if cmd.command === '-status'}
                         <svg
+                          class="cmd-icon"
                           width="13"
                           height="13"
                           viewBox="0 0 24 24"
@@ -232,7 +264,7 @@
                           stroke-width="2"
                           stroke-linecap="round"
                           stroke-linejoin="round"
-                          style="margin-right:8px;flex-shrink:0;"
+                          aria-hidden="true"
                         >
                           <path d="M3 12h18" />
                         </svg>
@@ -255,11 +287,7 @@
       <div>
         <div class="toolbar mb-2">
           <div class="toolbar-left">
-            <span
-              style="font-family:var(--font-family-mono);font-size:var(--font-size-sm);color:var(--accent);"
-            >
-              root@xkeen ~ #
-            </span>
+            <span class="toolbar-prompt"> root@xkeen ~ # </span>
           </div>
           <div class="toolbar-right">
             <button
@@ -278,10 +306,10 @@
         <div class="term-output">
           {#if executing}
             <span class="prompt">root@xkeen:~# {formatCommandLine(executing)}</span><br />
-            <span style="color:var(--fg-dim);">Running...</span>
+            <span class="term-running">{$t('app.loading')}</span>
           {:else if output}
             <span class="prompt">
-              root@xkeen:~# {formatCommandLine(history[0]?.command || '')}
+              root@xkeen:~# {formatCommandLine(displayedCommand || history[0]?.command || '')}
             </span><br />
             {output}
           {:else}
@@ -290,28 +318,26 @@
         </div>
 
         {#if history.length > 0}
-          <h4
-            class="mt-3"
-            style="font-size: var(--font-size-xs); font-weight: 600; color: var(--fg-dim); letter-spacing: 0.04em; padding: 0 4px;"
-          >
+          <h4 class="history-title">
             {$t('console.history')}
           </h4>
           <div class="history-list">
             {#each history as entry, i (i)}
               <button
-                class="history-item"
-                class:error={!entry.success}
+                type="button"
+                class={['history-item', { error: !entry.success }]}
                 onclick={() => {
+                  displayedCommand = entry.command;
                   output = entry.output;
                 }}
                 title={entry.command}
               >
                 <span class="history-cmd">{formatCommandLine(entry.command)}</span>
-                <span class="history-status" class:error-text={!entry.success}>
+                <span class={['history-status', { 'is-error': !entry.success }]}>
                   {#if entry.success}
-                    SUCCESS
+                    {$t('app.success')}
                   {:else}
-                    ERROR
+                    {$t('app.error')}
                   {/if}
                 </span>
               </button>
@@ -325,10 +351,10 @@
 
 <Modal open={!!confirmPending} title={$t('console.confirm_title')} onclose={cancelConfirm}>
   {#if confirmPending}
-    <p style="margin: 0; line-height: 1.5; color: var(--fg-secondary);">
+    <p class="confirm-desc">
       {$t('console.confirm_desc', { name: formatCommandLine(confirmPending.command) })}
     </p>
-    <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 16px;">
+    <div class="confirm-actions">
       <button class="btn btn-secondary" onclick={cancelConfirm} title={$t('app.cancel')}>
         {$t('app.cancel')}
       </button>
@@ -348,12 +374,12 @@
   }
 
   .cmd-list {
-    margin-bottom: 18px;
+    margin-bottom: var(--spacing-5);
   }
 
   .cmd-cat-head {
-    padding: 11px var(--spacing-3-5);
-    background: rgba(0, 0, 0, 0.18);
+    padding: var(--spacing-2-5) var(--spacing-3-5);
+    background: var(--surface-tint);
     font-size: var(--font-size-xs);
     letter-spacing: 0.04em;
     color: var(--fg-dim);
@@ -431,23 +457,70 @@
     line-height: 1.3;
   }
 
+  .cmd-icon {
+    margin-right: var(--spacing-2);
+    flex-shrink: 0;
+  }
+
+  .toolbar-prompt {
+    font-family: var(--font-family-mono);
+    font-size: var(--font-size-sm);
+    color: var(--accent-text);
+  }
+
   .term-output {
+    color-scheme: dark;
     background: var(--bg-terminal);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
-    padding: var(--spacing-3-5) 18px;
+    padding: var(--spacing-3-5) var(--spacing-5);
     font-family: var(--font-family-mono);
     font-size: var(--font-size-sm);
+    font-variant-ligatures: none;
+    hyphens: none;
     line-height: 1.6;
     color: var(--fg-terminal);
     min-height: 440px;
     overflow: auto;
     white-space: pre-wrap;
-    word-break: break-all;
+    overflow-wrap: anywhere;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-terminal-thumb) var(--scrollbar-terminal-track);
+  }
+
+  .term-output::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .term-output::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-terminal-thumb);
+    border-radius: var(--radius-full);
+  }
+
+  .term-output::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-terminal-thumb-hover);
+  }
+
+  .term-output::-webkit-scrollbar-track {
+    background: var(--scrollbar-terminal-track);
   }
 
   .term-output .prompt {
-    color: var(--accent);
+    color: var(--fg-terminal-info);
+  }
+
+  .term-running {
+    color: var(--fg-terminal-dim);
+  }
+
+  .history-title {
+    margin: var(--spacing-3) 0 0;
+    padding: 0 var(--spacing-1);
+    font-size: var(--font-size-xs);
+    font-weight: 600;
+    color: var(--fg-dim);
+    letter-spacing: 0.04em;
   }
 
   .history-list {
@@ -457,6 +530,8 @@
     max-height: 200px;
     overflow-y: auto;
     margin-top: var(--spacing-2);
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
   }
 
   .history-item {
@@ -487,13 +562,32 @@
   }
 
   .history-status {
-    font-weight: 700;
+    font-weight: 600;
     color: var(--success);
     font-size: var(--font-size-xs);
   }
 
-  .history-status.error-text {
+  .history-status.is-error {
     color: var(--danger);
+  }
+
+  .confirm-desc {
+    margin: 0;
+    line-height: 1.5;
+    color: var(--fg-secondary);
+  }
+
+  .confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--spacing-3);
+    margin-top: var(--spacing-4);
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .history-item {
+      min-height: 44px;
+    }
   }
 
   @media (max-width: 768px) {

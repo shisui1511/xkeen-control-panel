@@ -7,7 +7,6 @@
   import Setup from './Setup.svelte';
   import Dashboard from './Dashboard.svelte';
   import Toast from './components/Toast.svelte';
-  import './styles/global.css';
 
   let authError = $state('');
 
@@ -40,9 +39,13 @@
       } else {
         authStatus.set('login');
       }
-    } catch (e: any) {
+    } catch (e: unknown) {
       authStatus.set('error');
-      authError = e.name === 'AbortError' ? 'Request timeout' : e.message || 'Network error';
+      const err = e as { name?: string; message?: string } | null;
+      authError =
+        err?.name === 'AbortError'
+          ? $t('app.request_timeout')
+          : err?.message || $t('app.network_error');
     }
   }
 
@@ -63,11 +66,7 @@
       <h1 class="text-center">{$t('app.conn_error')}</h1>
       <p class="text-center text-secondary mb-3">{authError}</p>
       <p class="text-center text-secondary">{$t('app.conn_error_desc')}</p>
-      <button
-        class="btn btn-primary"
-        style="width: 100%; margin-top: 1rem;"
-        onclick={() => location.reload()}
-      >
+      <button type="button" class="btn btn-primary reload-btn" onclick={() => location.reload()}>
         {$t('app.reload')}
       </button>
     </div>
@@ -81,3 +80,10 @@
 {/if}
 
 <Toast />
+
+<style>
+  .reload-btn {
+    width: 100%;
+    margin-top: var(--spacing-4);
+  }
+</style>

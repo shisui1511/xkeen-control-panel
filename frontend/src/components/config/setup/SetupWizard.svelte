@@ -453,11 +453,7 @@
           {/snippet}
           <p class="setup-step-hint">{bodyText(r)}</p>
           {#if r.id === 'kernel' && $wizardView}
-            <StepKernel
-              bind:phase={kernelPhase}
-              step={stepOf('kernel')}
-              kernels={$wizardView.kernels}
-            />
+            <StepKernel bind:phase={kernelPhase} kernels={$wizardView.kernels} />
           {:else if r.id === 'sections' && $wizardView}
             <StepSections
               bind:this={sectionsBox}

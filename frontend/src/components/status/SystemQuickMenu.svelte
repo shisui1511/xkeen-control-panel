@@ -1,7 +1,12 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import { fade, DURATION } from '../../lib/motion.svelte';
+  import {
+    clampToViewport,
+    observeViewportReposition,
+    portalFocus,
+    portalToBody
+  } from '../../lib/portal';
   import { t } from '../../i18n';
   import {
     showToast,
@@ -44,57 +49,50 @@
             : null
   );
 
+  const hasNamedKernel = $derived(Boolean(activeKernel && activeKernel !== 'none'));
+
   let isRestartingKernel = $state(false);
   let isRestartingXkeen = $state(false);
   let isTogglingService = $state(false);
-  let menuPos = $state<{ top: number; left: number } | null>(null);
 
-  const portalToBody: Attachment<HTMLElement> = (node) => {
-    document.body.appendChild(node);
-    return () => node.remove();
-  };
+  // Позиционирование поповера с зажимом к краям вьюпорта и rAF-пересчётом при scroll/resize.
+  const positionMenu: Attachment<HTMLElement> = (menu) => {
+    const place = () => {
+      if (!anchorEl) return;
+      const rect = anchorEl.getBoundingClientRect();
+      const menuRect = menu.getBoundingClientRect();
+      const menuWidth = menuRect.width || 250;
+      const menuHeight = menuRect.height || 270;
+      const vpW = window.innerWidth;
 
-  function updatePosition() {
-    if (!anchorEl) {
-      menuPos = null;
-      return;
-    }
-    const rect = anchorEl.getBoundingClientRect();
-    const menuWidth = 250;
-    const menuHeight = 270;
-    const vpW = window.innerWidth;
-    const vpH = window.innerHeight;
+      let x = rect.right + 8;
+      let y = rect.top;
 
-    let left = rect.right + 8;
-    let top = rect.top;
-
-    if (vpW <= 768) {
-      left = Math.max(12, (vpW - menuWidth) / 2);
-      top = rect.bottom + 8;
-    } else {
-      if (left + menuWidth > vpW) {
-        left = Math.max(12, rect.left - menuWidth - 8);
+      if (vpW <= 768) {
+        x = (vpW - menuWidth) / 2;
+        y = rect.bottom + 8;
+      } else if (x + menuWidth > vpW - 8) {
+        x = rect.left - menuWidth - 8;
       }
-      if (top + menuHeight > vpH) {
-        top = Math.max(12, vpH - menuHeight - 12);
-      }
-    }
 
-    menuPos = { top, left };
-  }
+      const pos = clampToViewport(x, y, menuWidth, menuHeight, 8);
+      menu.style.left = `${pos.left}px`;
+      menu.style.top = `${pos.top}px`;
+    };
 
-  // Меню существует только пока isOpen, поэтому позиция считается при монтировании и
-  // пересчитывается при смене anchorEl (его читает updatePosition).
-  const positionMenu: Attachment<HTMLElement> = () => {
-    updatePosition();
+    return observeViewportReposition(place);
   };
 
   async function handleRestartKernel() {
     if (isRestartingKernel || $isConflict) return;
     isRestartingKernel = true;
 
-    const kernelName = activeKernel || 'Core';
-    showToast('info', $t('capsule.toast_restarting_kernel', { kernel: kernelName }));
+    showToast(
+      'info',
+      hasNamedKernel
+        ? $t('capsule.toast_restarting_kernel', { kernel: activeKernel })
+        : $t('capsule.toast_restarting_kernel_generic')
+    );
     onClose();
 
     try {
@@ -206,8 +204,8 @@
     {@attach portalToBody}
     {@attach positionMenu}
     {@attach dismissMenu}
+    {@attach portalFocus(() => anchorEl)}
     class="system-quick-menu"
-    style={menuPos ? `top: ${menuPos.top}px; left: ${menuPos.left}px; position: fixed;` : ''}
     role="menu"
     aria-label={$t('capsule.quick_actions')}
     tabindex="-1"
@@ -224,30 +222,34 @@
       </div>
     </div>
 
-    <div class="menu-section">
+    <div class="menu-section" role="group">
       <button
         type="button"
+        role="menuitem"
         class="menu-item action-btn"
         onclick={handleRestartKernel}
         disabled={isRestartingKernel || $isConflict}
         title={$isConflict ? $t('kernel.conflict_blocked') : undefined}
       >
-        <span class="item-icon restart-icon" class:spinning={isRestartingKernel}>
+        <span class={['item-icon restart-icon', isRestartingKernel && 'spinning']}>
           <Icon name="refresh" size={15} />
         </span>
         <span class="item-label">
-          {$t('capsule.restart_kernel', { kernel: activeKernel || 'Core' })}
+          {hasNamedKernel
+            ? $t('capsule.restart_kernel', { kernel: activeKernel })
+            : $t('capsule.restart_kernel_generic')}
         </span>
       </button>
 
       <button
         type="button"
+        role="menuitem"
         class="menu-item action-btn"
         onclick={handleRestartXkeen}
         disabled={isRestartingXkeen || $isConflict}
         title={$isConflict ? $t('kernel.conflict_blocked') : undefined}
       >
-        <span class="item-icon" class:spinning={isRestartingXkeen}>
+        <span class={['item-icon', isRestartingXkeen && 'spinning']}>
           <Icon name="services" size={15} />
         </span>
         <span class="item-label">{$t('capsule.restart_xkeen')}</span>
@@ -255,9 +257,8 @@
 
       <button
         type="button"
-        class="menu-item action-btn"
-        class:danger-btn={isXkeenRunning}
-        class:success-btn={!isXkeenRunning}
+        role="menuitem"
+        class={['menu-item action-btn', isXkeenRunning ? 'danger-btn' : 'success-btn']}
         onclick={handleToggleService}
         disabled={isTogglingService || !!startBlockedReason}
         title={startBlockedReason ?? undefined}
@@ -275,11 +276,12 @@
       </button>
     </div>
 
-    <div class="menu-divider"></div>
+    <div class="menu-divider" role="separator"></div>
 
-    <div class="menu-section nav-section">
+    <div class="menu-section nav-section" role="group">
       <button
         type="button"
+        role="menuitem"
         class="menu-item nav-btn"
         onclick={() => {
           onSwitchTab('logs');
@@ -292,6 +294,7 @@
 
       <button
         type="button"
+        role="menuitem"
         class="menu-item nav-btn"
         onclick={() => {
           onSwitchTab('services');
@@ -304,6 +307,7 @@
 
       <button
         type="button"
+        role="menuitem"
         class="menu-item nav-btn"
         onclick={() => {
           onSwitchTab('traffic');
@@ -319,17 +323,34 @@
 
 <style>
   .system-quick-menu {
+    position: fixed;
     width: 250px;
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-lg);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
     padding: var(--spacing-1-5);
-    z-index: var(--z-overlay);
+    z-index: var(--z-popover);
     user-select: none;
     animation: menu-pop var(--duration-fast) var(--ease-out);
+  }
+
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .system-quick-menu {
+      background: color-mix(in srgb, var(--bg-card) 92%, transparent);
+      -webkit-backdrop-filter: blur(var(--blur-chrome));
+      backdrop-filter: blur(var(--blur-chrome));
+    }
+  }
+
+  @media (forced-colors: active) {
+    .system-quick-menu {
+      background: Canvas;
+      color: CanvasText;
+      border-color: CanvasText;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
   }
 
   @keyframes menu-pop {
@@ -390,7 +411,7 @@
     align-items: center;
     gap: var(--spacing-2-5);
     width: 100%;
-    padding: 7px var(--spacing-2-5);
+    padding: var(--spacing-2) var(--spacing-2-5);
     background: transparent;
     border: none;
     border-radius: var(--radius-sm);
@@ -399,15 +420,36 @@
     font-weight: 500;
     text-align: left;
     cursor: pointer;
+    touch-action: manipulation;
     transition:
-      background var(--transition-fast),
+      background-color var(--transition-fast),
       color var(--transition-fast),
       transform var(--transition-fast);
   }
 
-  .menu-item:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--fg-primary);
+  @media (max-width: 768px), (pointer: coarse) {
+    .menu-item {
+      min-height: 44px;
+    }
+  }
+
+  @media (hover: hover) {
+    .menu-item:hover:not(:disabled) {
+      background: var(--hover);
+      color: var(--fg-primary);
+    }
+
+    .menu-item:hover:not(:disabled) .item-icon {
+      color: var(--accent);
+    }
+
+    .danger-btn:hover:not(:disabled) .item-icon {
+      color: var(--danger);
+    }
+
+    .success-btn:hover:not(:disabled) .item-icon {
+      color: var(--success);
+    }
   }
 
   .menu-item:active:not(:disabled) {
@@ -428,20 +470,20 @@
     color: var(--fg-dim);
   }
 
-  .menu-item:hover:not(:disabled) .item-icon {
-    color: var(--accent);
-  }
-
-  .danger-btn:hover:not(:disabled) .item-icon {
-    color: var(--danger);
-  }
-
-  .success-btn:hover:not(:disabled) .item-icon {
-    color: var(--success);
-  }
-
   .spinning {
     animation: spin var(--duration-spin) linear infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .system-quick-menu,
+    .spinning {
+      animation: none;
+    }
+  }
+
+  :global(:root[data-motion='reduced']) .system-quick-menu,
+  :global(:root[data-motion='reduced']) .spinning {
+    animation: none;
   }
 
   .item-label {

@@ -1,5 +1,12 @@
 <script lang="ts">
   import { fade, DURATION } from '../../lib/motion.svelte';
+  import type { Attachment } from 'svelte/attachments';
+  import {
+    clampToViewport,
+    observeViewportReposition,
+    portalFocus,
+    portalToBody
+  } from '../../lib/portal';
   import { t } from '../../i18n';
   import Icon from '../../lib/components/Icon.svelte';
   import EditorTabs, { type EditorTab } from './EditorTabs.svelte';
@@ -54,24 +61,70 @@
   const readOnlyHint = $derived(managedReadOnly ? $t('editor.managed_readonly_hint') : undefined);
 
   let showKebabMenu = $state(false);
+  let kebabBtnEl: HTMLButtonElement | null = null;
+
+  const trackKebabBtn: Attachment<HTMLButtonElement> = (el) => {
+    kebabBtnEl = el;
+    return () => {
+      if (kebabBtnEl === el) kebabBtnEl = null;
+    };
+  };
 
   function toggleKebab(e: MouseEvent) {
     e.stopPropagation();
     showKebabMenu = !showKebabMenu;
-    if (showKebabMenu) {
-      const close = () => {
-        showKebabMenu = false;
-        window.removeEventListener('click', close);
-      };
-      setTimeout(() => window.addEventListener('click', close), 0);
-    }
   }
+
+  function runKebabAction(action?: () => void) {
+    showKebabMenu = false;
+    action?.();
+  }
+
+  const positionKebab: Attachment<HTMLElement> = (menu) => {
+    const place = () => {
+      if (!kebabBtnEl) return;
+      const anchor = kebabBtnEl.getBoundingClientRect();
+      const rect = menu.getBoundingClientRect();
+      const width = rect.width || 190;
+      const height = rect.height || 220;
+      let desiredTop = anchor.bottom + 4;
+      if (desiredTop + height > window.innerHeight - 8 && anchor.top - height - 4 >= 8) {
+        desiredTop = anchor.top - height - 4;
+      }
+      const pos = clampToViewport(anchor.right - width, desiredTop, width, height, 8);
+      menu.style.left = `${pos.left}px`;
+      menu.style.top = `${pos.top}px`;
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!menu.contains(target) && !kebabBtnEl?.contains(target)) {
+        showKebabMenu = false;
+      }
+    };
+
+    const onKeydown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        showKebabMenu = false;
+      }
+    };
+
+    const stopReposition = observeViewportReposition(place);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeydown);
+    return () => {
+      stopReposition();
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeydown);
+    };
+  };
 </script>
 
 <div class="editor-subhead-bar">
   <button
-    class="btn-sidebar-toggle"
-    class:active={showSidebar}
+    type="button"
+    class={['btn-sidebar-toggle', { active: showSidebar }]}
     onclick={() => onToggleSidebar?.()}
     title={showSidebar ? $t('editor.hide_sidebar') : $t('editor.show_sidebar')}
     aria-label={showSidebar ? $t('editor.hide_sidebar') : $t('editor.show_sidebar')}
@@ -85,6 +138,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2"
+        aria-hidden="true"
       >
         <polyline points="15 18 9 12 15 6" />
       </svg>
@@ -96,6 +150,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2"
+        aria-hidden="true"
       >
         <polyline points="9 18 15 12 9 6" />
       </svg>
@@ -109,17 +164,14 @@
   {#if selectedFile}
     <div class="subhead-meta-container">
       {#if hasDraft}
-        <div class="editor-draft-bar" style="display: inline-flex; align-items: center; gap: 4px;">
-          <span
-            class="badge badge--tag badge-warning"
-            style="font-size: var(--font-size-xs); padding: 2px 6px;"
-          >
+        <div class="editor-draft-bar">
+          <span class="badge badge--tag badge-warning">
             {$t('editor.has_draft')}
           </span>
-          <button class="btn btn-xs btn-primary" onclick={() => onRestoreDraft?.()}>
+          <button type="button" class="btn btn-xs btn-primary" onclick={() => onRestoreDraft?.()}>
             {$t('editor.restore_draft')}
           </button>
-          <button class="btn btn-xs btn-secondary" onclick={() => onDiscardDraft?.()}>
+          <button type="button" class="btn btn-xs btn-secondary" onclick={() => onDiscardDraft?.()}>
             {$t('editor.discard_draft')}
           </button>
         </div>
@@ -128,9 +180,13 @@
       <span class="subhead-file-meta">{fileType} • UTF‑8</span>
       <div class="kebab-wrap">
         <button
+          {@attach trackKebabBtn}
+          type="button"
           class="btn-kebab tap-zone-44"
           onclick={toggleKebab}
           aria-label={$t('editor.file_actions')}
+          aria-haspopup="true"
+          aria-expanded={showKebabMenu}
           title={$t('editor.file_actions')}
         >
           <svg
@@ -140,6 +196,7 @@
             fill="none"
             stroke="currentColor"
             stroke-width="2"
+            aria-hidden="true"
           >
             <circle cx="12" cy="12" r="1" /><circle cx="12" cy="5" r="1" /><circle
               cx="12"
@@ -149,14 +206,29 @@
           </svg>
         </button>
         {#if showKebabMenu}
-          <div class="kebab-dropdown" transition:fade={{ duration: DURATION.fast }}>
-            <button class="kebab-item" onclick={() => onDownloadFile?.()}>
+          <div
+            {@attach portalToBody}
+            {@attach positionKebab}
+            {@attach portalFocus(() => kebabBtnEl)}
+            class="kebab-dropdown"
+            role="menu"
+            tabindex="-1"
+            transition:fade={{ duration: DURATION.fast }}
+          >
+            <button
+              type="button"
+              class="kebab-item"
+              role="menuitem"
+              onclick={() => runKebabAction(onDownloadFile)}
+            >
               <Icon name="download" size={14} />
               {$t('editor.download_file')}
             </button>
             <button
+              type="button"
               class="kebab-item"
-              onclick={() => onRenameFile?.()}
+              role="menuitem"
+              onclick={() => runKebabAction(onRenameFile)}
               disabled={managedReadOnly}
               title={readOnlyHint}
             >
@@ -165,8 +237,10 @@
             </button>
             {#if fileType === 'JSON'}
               <button
+                type="button"
                 class="kebab-item"
-                onclick={() => onOpenGenerator?.()}
+                role="menuitem"
+                onclick={() => runKebabAction(onOpenGenerator)}
                 disabled={managedReadOnly}
                 title={readOnlyHint}
               >
@@ -175,8 +249,10 @@
               </button>
             {/if}
             <button
+              type="button"
               class="kebab-item"
-              onclick={() => onApplyQuickFixes?.()}
+              role="menuitem"
+              onclick={() => runKebabAction(onApplyQuickFixes)}
               disabled={managedReadOnly}
               title={readOnlyHint}
             >
@@ -185,8 +261,10 @@
             </button>
             <div class="kebab-divider"></div>
             <button
+              type="button"
               class="kebab-item danger"
-              onclick={() => onDeleteFile?.()}
+              role="menuitem"
+              onclick={() => runKebabAction(onDeleteFile)}
               disabled={managedReadOnly}
               title={readOnlyHint}
             >
@@ -225,20 +303,22 @@
     border-right: 1px solid var(--border);
     color: var(--fg-dim);
     cursor: pointer;
+    touch-action: manipulation;
     transition:
       color var(--transition-fast),
-      background var(--transition-fast);
+      background-color var(--transition-fast);
     flex-shrink: 0;
-  }
-
-  .btn-sidebar-toggle:hover {
-    background: var(--hover);
-    color: var(--fg-primary);
   }
 
   .btn-sidebar-toggle.active {
     color: var(--accent);
     background: var(--surface-tint);
+  }
+
+  .editor-draft-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-2);
   }
 
   .subhead-tabs-container {
@@ -284,27 +364,24 @@
     border-radius: var(--radius-sm);
     color: var(--fg-dim);
     cursor: pointer;
+    touch-action: manipulation;
     transition:
       color var(--transition-fast),
-      background var(--transition-fast);
-  }
-
-  .btn-kebab:hover {
-    background: var(--hover);
-    color: var(--fg-primary);
+      background-color var(--transition-fast);
   }
 
   .kebab-dropdown {
-    position: absolute;
-    right: 0;
-    top: calc(100% + 4px);
+    position: fixed;
+    z-index: var(--z-popover);
+    max-height: calc(100vh - var(--spacing-4));
+    max-height: calc(100dvh - var(--spacing-4));
+    overflow-y: auto;
+    overscroll-behavior: contain;
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     box-shadow: var(--shadow-md);
     min-width: 180px;
-    z-index: var(--z-dropdown);
-    overflow: hidden;
     padding: var(--spacing-1);
   }
 
@@ -321,11 +398,20 @@
     font-size: var(--font-size-xs);
     color: var(--fg-primary);
     text-align: left;
-    transition: background var(--transition-fast);
+    touch-action: manipulation;
+    transition: background-color var(--transition-fast);
   }
 
-  .kebab-item:hover:not(:disabled) {
-    background: var(--hover);
+  @media (hover: hover) {
+    .btn-sidebar-toggle:hover,
+    .btn-kebab:hover {
+      background: var(--hover);
+      color: var(--fg-primary);
+    }
+
+    .kebab-item:hover:not(:disabled) {
+      background: var(--hover);
+    }
   }
 
   .kebab-item:disabled {
@@ -356,15 +442,26 @@
 
     .subhead-meta-container {
       margin-left: var(--spacing-1-5);
-      gap: var(--spacing-1-5);
+      gap: var(--spacing-3);
     }
   }
 
-  /* Сенсорная раскладка: полоса вкладок ≥44 px внутренней высоты, зона «⋮» не обрезается карточкой */
+  /* Сенсорная раскладка: полоса вкладок >=44px, кнопки >=44x44px и пункты меню >=44px */
   @media (max-width: 768px), (pointer: coarse) {
     .editor-subhead-bar {
       min-height: 48px;
       padding-right: var(--spacing-2-5);
+    }
+
+    .btn-sidebar-toggle {
+      width: var(--btn-h);
+      min-width: var(--btn-h);
+      min-height: var(--btn-h);
+    }
+
+    .kebab-item {
+      min-height: 44px;
+      font-size: var(--font-size-sm);
     }
 
     .subhead-meta-container {

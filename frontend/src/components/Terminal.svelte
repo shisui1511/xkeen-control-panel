@@ -61,46 +61,56 @@
   let lastCols = 0;
   let lastRows = 0;
 
+  function readCssToken(name: string, fallback = ''): string {
+    if (typeof window === 'undefined') return fallback;
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+  }
+
   function getTerminalTheme() {
     if (typeof window === 'undefined') return {};
     const styles = getComputedStyle(document.documentElement);
+    const val = (name: string) => styles.getPropertyValue(name).trim();
 
-    const bgDeep = styles.getPropertyValue('--bg-deep').trim() || '#07182a';
-    const fgTerminal = styles.getPropertyValue('--fg-terminal').trim() || '#d9e7f4';
-    const accent = styles.getPropertyValue('--accent').trim() || '#29c2f0';
-    const danger = styles.getPropertyValue('--danger').trim() || '#f4707f';
-    const success = styles.getPropertyValue('--success').trim() || '#46d18a';
-    const warning = styles.getPropertyValue('--warning').trim() || '#f0b450';
-    const accentRgb = styles.getPropertyValue('--accent-rgb').trim() || '41, 194, 240';
+    const bg = val('--bg-terminal');
+    const fg = val('--fg-terminal');
+    const info = val('--fg-terminal-info');
+    const success = val('--fg-terminal-success');
+    const warning = val('--fg-terminal-warning');
+    const danger = val('--fg-terminal-danger');
+    const dim = val('--fg-terminal-dim');
+    const magenta = val('--fg-terminal-magenta');
+    const black = val('--fg-terminal-black');
+    const selection = val('--fg-terminal-selection');
 
     return {
-      background: bgDeep,
-      foreground: fgTerminal,
-      cursor: accent,
-      cursorAccent: bgDeep,
-      selectionBackground: `rgba(${accentRgb}, 0.3)`,
-      black: '#0c2237',
+      background: bg,
+      foreground: fg,
+      cursor: info,
+      cursorAccent: bg,
+      selectionBackground: selection,
+      black,
       red: danger,
       green: success,
       yellow: warning,
-      blue: accent,
-      magenta: '#c084fc',
-      cyan: '#38bdf8',
-      white: fgTerminal,
-      brightBlack: '#3e5774',
-      brightRed: '#fb7185',
-      brightGreen: '#4ade80',
-      brightYellow: '#fde047',
-      brightBlue: '#60a5fa',
-      brightMagenta: '#e879f9',
-      brightCyan: '#67e8f9',
-      brightWhite: '#ffffff'
+      blue: info,
+      magenta,
+      cyan: info,
+      white: fg,
+      brightBlack: dim,
+      brightRed: danger,
+      brightGreen: success,
+      brightYellow: warning,
+      brightBlue: info,
+      brightMagenta: magenta,
+      brightCyan: info,
+      brightWhite: fg
     };
   }
 
   function updateTheme() {
     if (term) {
       term.options.theme = getTerminalTheme();
+      term.options.fontFamily = readCssToken('--font-family-mono', 'monospace');
     }
   }
 
@@ -202,7 +212,7 @@
           }
         }
       }
-    } catch (e) {
+    } catch {
       // Ignored
     }
   }
@@ -247,9 +257,10 @@
     term = new Terminal({
       cursorBlink: true,
       cursorStyle: 'block',
-      fontFamily: "'JetBrains Mono', ui-monospace, Menlo, Monaco, monospace",
+      fontFamily: readCssToken('--font-family-mono', 'monospace'),
       fontSize: 13,
       lineHeight: 1.25,
+      minimumContrastRatio: 4.5,
       scrollback: 2000,
       theme: getTerminalTheme(),
       allowProposedApi: true
@@ -281,7 +292,7 @@
     });
     themeObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-theme', 'data-accent', 'class']
+      attributeFilter: ['data-theme', 'data-scheme', 'data-accent', 'class']
     });
 
     window.addEventListener('keydown', handleKeydown);
@@ -324,9 +335,7 @@
 </script>
 
 <div
-  class="terminal-card"
-  class:fullscreen={isFullscreen}
-  class:compact={isInstaller}
+  class={['terminal-card', isFullscreen && 'fullscreen', isInstaller && 'compact']}
   data-cols={currentCols}
   data-rows={currentRows}
 >
@@ -368,9 +377,11 @@
     <div class="header-right">
       {#if !isInstaller}
         <button
+          type="button"
           class="btn btn-sm btn-primary"
           onclick={runXKeen}
           title={$t('console.terminal_run_xkeen')}
+          aria-label={$t('console.terminal_run_xkeen')}
           disabled={status !== 'connected'}
         >
           <Icon name="play" size={12} />
@@ -379,9 +390,11 @@
       {/if}
 
       <button
+        type="button"
         class="btn btn-sm btn-secondary"
         onclick={clearTerminal}
         title={$t('console.terminal_clear')}
+        aria-label={$t('console.terminal_clear')}
       >
         <Icon name="trash" size={12} />
         <span>{$t('console.terminal_clear')}</span>
@@ -390,9 +403,11 @@
       <!-- Переподключение в режиме установщика запустило бы установку заново -->
       {#if !isInstaller}
         <button
+          type="button"
           class="btn btn-sm btn-secondary"
           onclick={connect}
           title={$t('console.terminal_reconnect')}
+          aria-label={$t('console.terminal_reconnect')}
         >
           <Icon name="refresh" size={12} />
           <span>{$t('console.terminal_reconnect')}</span>
@@ -400,9 +415,13 @@
       {/if}
 
       <button
+        type="button"
         class="btn btn-sm btn-secondary"
         onclick={toggleFullscreen}
         title={isFullscreen
+          ? $t('console.terminal_exit_fullscreen')
+          : $t('console.terminal_fullscreen')}
+        aria-label={isFullscreen
           ? $t('console.terminal_exit_fullscreen')
           : $t('console.terminal_fullscreen')}
       >
@@ -414,6 +433,7 @@
             fill="none"
             stroke="currentColor"
             stroke-width="2"
+            aria-hidden="true"
           >
             <path
               d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"
@@ -428,6 +448,7 @@
             fill="none"
             stroke="currentColor"
             stroke-width="2"
+            aria-hidden="true"
           >
             <path
               d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"
@@ -511,13 +532,17 @@
   .terminal-card.fullscreen {
     position: fixed;
     inset: 0;
-    width: 100vw;
+    width: 100%;
     height: 100vh;
-    z-index: 9999;
+    height: 100dvh;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+    overscroll-behavior: contain;
+    z-index: var(--z-fullscreen);
     border-radius: 0;
     border: none;
     box-shadow: none;
-    min-height: 100vh;
   }
 
   .terminal-card.compact .terminal-header {
@@ -561,7 +586,7 @@
     padding: 1px var(--spacing-1-5);
     font-size: var(--font-size-xs);
     font-family: var(--font-family-mono);
-    color: var(--accent);
+    color: var(--accent-text);
     background: var(--accent-soft);
     border: 1px solid var(--accent-line);
     border-radius: var(--radius-sm);
@@ -583,9 +608,12 @@
   .terminal-screen {
     flex: 1;
     position: relative;
+    color-scheme: dark;
     background: var(--bg-terminal);
+    color: var(--fg-terminal);
     padding: var(--spacing-2-5) var(--spacing-3-5);
     overflow: hidden;
+    overscroll-behavior: contain;
     min-height: 0;
   }
 
@@ -606,7 +634,8 @@
 
   :global(.xterm-viewport) {
     scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
+    scrollbar-color: var(--scrollbar-terminal-thumb) var(--scrollbar-terminal-track);
+    overscroll-behavior: contain;
   }
 
   :global(.xterm-viewport::-webkit-scrollbar) {
@@ -614,16 +643,16 @@
   }
 
   :global(.xterm-viewport::-webkit-scrollbar-track) {
-    background: transparent;
+    background: var(--scrollbar-terminal-track);
   }
 
   :global(.xterm-viewport::-webkit-scrollbar-thumb) {
-    background: var(--border);
+    background: var(--scrollbar-terminal-thumb);
     border-radius: var(--radius-sm);
   }
 
   :global(.xterm-viewport::-webkit-scrollbar-thumb:hover) {
-    background: var(--border-strong);
+    background: var(--scrollbar-terminal-thumb-hover);
   }
 
   .terminal-footer {
@@ -648,19 +677,19 @@
   .hint {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: var(--spacing-1-5);
   }
 
   .kbd {
     display: inline-block;
-    padding: 1px 5px;
+    padding: 1px var(--spacing-1-5);
     background: var(--bg-card);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
     color: var(--fg-primary);
-    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2);
+    box-shadow: var(--shadow-sm);
   }
 
   .hint-text {
@@ -672,7 +701,7 @@
     font-size: var(--font-size-xs);
     color: var(--fg-dim);
     background: var(--bg-card);
-    padding: var(--spacing-0-5) 7px;
+    padding: var(--spacing-0-5) var(--spacing-2);
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
   }
@@ -687,6 +716,7 @@
       gap: var(--spacing-1-5);
       padding: var(--spacing-1-5) var(--spacing-2);
       overflow-x: auto;
+      overscroll-behavior-x: contain;
       scrollbar-width: none;
       background: var(--bg-elevated);
       border-top: 1px solid var(--border);
@@ -699,7 +729,7 @@
     .touch-key {
       flex-shrink: 0;
       min-width: 44px;
-      height: 40px;
+      min-height: 44px;
       padding: 0 var(--spacing-2-5);
       background: var(--bg-card);
       border: 1px solid var(--border-strong);
@@ -708,6 +738,7 @@
       font-size: var(--font-size-sm);
       color: var(--fg-primary);
       cursor: pointer;
+      touch-action: manipulation;
       -webkit-tap-highlight-color: transparent;
     }
 
@@ -723,11 +754,21 @@
 
   @media (max-width: 768px) {
     .terminal-card {
-      height: calc(100dvh - var(--mhdr-h) - env(safe-area-inset-top) - var(--dock-space) - 150px);
+      height: calc(100vh - var(--mhdr-total) - var(--dock-space) - 150px);
+      height: calc(100dvh - var(--mhdr-total) - var(--dock-space) - 150px);
       min-height: 260px;
     }
+    .header-right > button {
+      min-width: var(--btn-h);
+      justify-content: center;
+    }
     .header-right :global(.btn span) {
-      display: none;
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
     }
     .footer-hints {
       gap: var(--spacing-2);

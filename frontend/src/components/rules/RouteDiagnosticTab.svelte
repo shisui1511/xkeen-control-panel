@@ -60,16 +60,16 @@
 
   function getActionBadgeClass(action: string): string {
     const act = (action || '').toUpperCase();
-    if (act === 'DIRECT') return 'badge-direct';
-    if (act === 'REJECT') return 'badge-reject';
-    return 'badge-proxy';
+    if (act === 'DIRECT') return 'badge-success';
+    if (act === 'REJECT') return 'badge-danger';
+    return 'badge-info';
   }
 
   function getSourceBadge(source: string): { label: string; className: string } {
     if (source === 'fallback') {
-      return { label: $t('rules.diagnostic_source_fallback'), className: 'source-fallback' };
+      return { label: $t('rules.diagnostic_source_fallback'), className: 'badge-warning' };
     }
-    return { label: $t('rules.diagnostic_source_kernel'), className: 'source-kernel' };
+    return { label: $t('rules.diagnostic_source_kernel'), className: 'badge-neutral' };
   }
 </script>
 
@@ -87,7 +87,7 @@
       <div class="input-wrapper">
         <input
           type="text"
-          class="input font-mono diagnostic-input"
+          class="input input-mono diagnostic-input"
           placeholder={$t('rules.diagnostic_input_placeholder')}
           bind:value={inputTarget}
           disabled={testing}
@@ -109,7 +109,7 @@
           stroke-width="2"
           stroke-linecap="round"
           stroke-linejoin="round"
-          class="btn-icon"
+          class="diag-btn-icon"
         >
           <circle cx="11" cy="11" r="8" />
           <line x1="21" y1="21" x2="16.65" y2="16.65" />
@@ -121,8 +121,8 @@
 
   <!-- Error Alert -->
   {#if error}
-    <div class="alert alert-danger" role="alert">
-      <Icon name="warning" size={16} />
+    <div class="alert alert-error" role="alert">
+      <Icon name="warning" size={16} class="icon-first-line" />
       <span>{error}</span>
     </div>
   {/if}
@@ -175,7 +175,7 @@
               {/if}
             </div>
             <div class="rule-details">
-              <span class="badge badge--tag rule-type-badge">{result.rule_type}</span>
+              <span class="badge badge--tag badge-neutral">{result.rule_type}</span>
               <span class="step-value mono text-truncate" title={result.rule_payload}>
                 {result.rule_payload || '—'}
               </span>
@@ -240,7 +240,7 @@
                 {result.selected_proxy || result.target_action}
               </span>
               {#if result.proxy_type}
-                <span class="badge badge--tag proxy-type-badge">{result.proxy_type}</span>
+                <span class="badge badge--tag badge-neutral">{result.proxy_type}</span>
               {/if}
             </div>
           </div>
@@ -311,7 +311,7 @@
 
   .undetermined-title {
     font-weight: 600;
-    word-break: break-word;
+    overflow-wrap: anywhere;
   }
 
   .undetermined-reason {
@@ -372,29 +372,14 @@
   }
 
   .diagnostic-input:focus {
-    outline: none;
+    outline: 2px solid transparent;
     border-color: var(--accent);
     box-shadow: 0 0 0 2px var(--accent-soft);
   }
 
-  .btn-icon {
+  .diag-btn-icon {
     margin-right: var(--spacing-1-5);
     flex-shrink: 0;
-  }
-
-  .alert {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-2-5);
-    padding: var(--spacing-3) var(--spacing-4);
-    border-radius: var(--radius-md);
-    font-size: var(--font-size-sm);
-  }
-
-  .alert-danger {
-    background: color-mix(in srgb, var(--danger) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
-    color: var(--danger);
   }
 
   .result-card {
@@ -433,7 +418,7 @@
     font-family: var(--font-family-mono);
     color: var(--fg-secondary);
     background: var(--bg-elevated);
-    padding: 3px var(--spacing-2);
+    padding: var(--spacing-1) var(--spacing-2);
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-light);
   }
@@ -460,7 +445,7 @@
     background: var(--bg-elevated);
     color: var(--fg-secondary);
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -519,57 +504,6 @@
     align-items: center;
     justify-content: center;
     color: var(--fg-dim);
-  }
-
-  .badge {
-    font-size: var(--font-size-xs);
-    font-weight: 600;
-    padding: var(--spacing-0-5) var(--spacing-1-5);
-    border-radius: var(--radius-sm);
-    letter-spacing: 0;
-    white-space: nowrap;
-  }
-
-  .source-kernel {
-    background: color-mix(in srgb, var(--fg-dim) 15%, transparent);
-    color: var(--fg-secondary);
-    border: 1px solid var(--border);
-  }
-
-  .source-fallback {
-    background: color-mix(in srgb, var(--warning) 15%, transparent);
-    color: var(--warning);
-    border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
-  }
-
-  .rule-type-badge {
-    background: var(--bg-elevated);
-    color: var(--fg-secondary);
-    border: 1px solid var(--border);
-  }
-
-  .badge-direct {
-    background: color-mix(in srgb, var(--success) 15%, transparent);
-    color: var(--success);
-    border: 1px solid color-mix(in srgb, var(--success) 30%, transparent);
-  }
-
-  .badge-reject {
-    background: color-mix(in srgb, var(--danger) 15%, transparent);
-    color: var(--danger);
-    border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
-  }
-
-  .badge-proxy {
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
-    color: var(--accent);
-    border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
-  }
-
-  .proxy-type-badge {
-    background: var(--bg-elevated);
-    color: var(--fg-dim);
-    border: 1px solid var(--border);
   }
 
   .mono {

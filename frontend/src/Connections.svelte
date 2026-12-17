@@ -254,6 +254,7 @@
           if (!liveIds.has(id)) connectionSpeeds.delete(id);
         }
         connections = rawConnections;
+        if (error) error = '';
         loading = false;
       } catch (_) {}
     };
@@ -295,14 +296,13 @@
         method: 'DELETE'
       });
 
-      if (!res.ok) throw new Error('Failed to close connection');
+      if (!res.ok) throw new Error($t('conn.close_error'));
       connections = connections.filter((c) => c.id !== id);
       if (selectedConnectionId === id) selectedConnectionId = null;
       showToast('success', $t('conn.close_success'));
     } catch (e: any) {
       if (e?.status === 401) return;
       showToast('error', e instanceof Error ? e.message : String(e));
-      error = e.message;
     }
   }
 
@@ -320,14 +320,13 @@
         method: 'DELETE'
       });
 
-      if (!res.ok) throw new Error('Failed to close all connections');
+      if (!res.ok) throw new Error($t('conn.close_all_error'));
       connections = [];
       selectedConnectionId = null;
       showToast('success', $t('conn.close_all_success'));
     } catch (e: any) {
       if (e?.status === 401) return;
       showToast('error', e instanceof Error ? e.message : String(e));
-      error = e.message;
     }
   }
 
@@ -526,10 +525,10 @@
 
       if (groupingMode === 'client') {
         const client = getClientForConn(conn);
-        const ip = conn.metadata.sourceIP || 'Unknown IP';
-        key = ip;
-        title = client?.display_name || ip;
-        subtitle = client?.mac ? `${ip} · ${client.mac}` : ip;
+        const ipLabel = conn.metadata.sourceIP || $t('conn.unknown_ip');
+        key = conn.metadata.sourceIP || '__unknown_ip__';
+        title = client?.display_name || ipLabel;
+        subtitle = client?.mac ? `${ipLabel} · ${client.mac}` : ipLabel;
       } else if (groupingMode === 'host') {
         const host = getHost(conn);
         key = host;
@@ -732,7 +731,11 @@
       description={error}
       icon={WarningIcon}
       ctaText={$t('app.refresh')}
-      oncta={connectWS}
+      oncta={() => {
+        error = '';
+        disconnectWS();
+        connectWS();
+      }}
     />
   {:else}
     <!-- Monolithic Smart Toolbar (CONN-02) -->
@@ -760,7 +763,8 @@
           />
           {#if searchQuery}
             <button
-              class="clear-search-btn"
+              type="button"
+              class="clear-search-btn tap-zone-44"
               onclick={() => (searchQuery = '')}
               aria-label={$t('app.clear')}
             >
@@ -957,7 +961,7 @@
                         ⏱ {$t('conn.duration')}
                         {sortKey === 'start' ? (sortAsc ? '▲' : '▼') : ''}
                       </th>
-                      <th style="width: 44px;"></th>
+                      <th class="col-close-head"></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1050,7 +1054,7 @@
                 ⏱ {$t('conn.duration')}
                 {sortKey === 'start' ? (sortAsc ? '▲' : '▼') : ''}
               </th>
-              <th style="width: 44px;"></th>
+              <th class="col-close-head"></th>
             </tr>
           </thead>
           <tbody>
@@ -1076,7 +1080,7 @@
                 {@render connectionRow(conn)}
               {:else}
                 <tr>
-                  <td colspan="10" style="text-align: center; padding: 40px; color: var(--fg-dim);">
+                  <td colspan="10" class="conn-empty-cell">
                     {wsConnected ? $t('conn.no_connections') : $t('conn.ws_offline')}
                   </td>
                 </tr>
@@ -1094,7 +1098,6 @@
   {@const speed = connectionSpeeds.get(conn.id)}
   {@const client = getClientForConn(conn)}
   {@const nodes = getChainNodes(conn)}
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <tr
     class="conn-row"
     class:selected={selectedConnectionId === conn.id}
@@ -1150,7 +1153,7 @@
     <!-- Chain / Route Column (CONN-03) -->
     <td class="col-chain">
       {#if isDirect(conn)}
-        <span class="badge badge--tag badge-direct">DIRECT</span>
+        <span class="badge badge--tag badge-success">DIRECT</span>
       {:else}
         <div class="chain-flow">
           {#each nodes as node, idx (idx)}
@@ -1393,7 +1396,7 @@
 
   .search-input {
     height: 32px;
-    padding: 0 26px 0 28px;
+    padding: 0 var(--spacing-6) 0 var(--spacing-8);
     font-size: var(--font-size-sm);
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
@@ -1415,7 +1418,7 @@
   .match-badge {
     font-size: var(--font-size-xs);
     color: var(--accent);
-    font-weight: 700;
+    font-weight: 600;
     font-family: var(--font-family-mono);
     white-space: nowrap;
   }
@@ -1480,7 +1483,7 @@
   }
 
   .m-sep {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
   }
 
   .text-upload {
@@ -1520,7 +1523,7 @@
   }
 
   .group-header:hover {
-    background: var(--bg-hover);
+    background: var(--hover);
   }
 
   .grp-title-group {
@@ -1541,7 +1544,7 @@
 
   .grp-title {
     font-size: var(--font-size-base);
-    font-weight: 700;
+    font-weight: 600;
     color: var(--fg-primary);
   }
 
@@ -1665,7 +1668,7 @@
 
   .badge-process {
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     padding: 1px var(--spacing-1);
     border-radius: var(--radius-xs);
     background: var(--surface-tint);
@@ -1705,17 +1708,18 @@
     white-space: nowrap;
   }
 
-  .badge-direct {
-    background: color-mix(in srgb, var(--success) 15%, transparent);
-    color: var(--success);
-    font-size: var(--font-size-xs);
-    font-weight: 700;
-    padding: var(--spacing-0-5) var(--spacing-1-5);
-    border-radius: var(--radius-sm);
-  }
-
   td.col-duration {
     white-space: nowrap;
+  }
+
+  .col-close-head {
+    width: 44px;
+  }
+
+  .conn-empty-cell {
+    text-align: center;
+    padding: var(--spacing-10);
+    color: var(--fg-dim);
   }
 
   td.col-chain {
@@ -1739,19 +1743,19 @@
     font-size: var(--font-size-xs);
     color: var(--seq-1);
     background: color-mix(in srgb, var(--seq-1) 12%, transparent);
-    padding: 1px 5px;
+    padding: 1px var(--spacing-1-5);
     border-radius: var(--radius-xs);
   }
 
   .chain-sep {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     font-size: var(--font-size-xs);
   }
 
   .net-badge {
     font-size: var(--font-size-xs);
-    font-weight: 700;
-    padding: 1px 5px;
+    font-weight: 600;
+    padding: 1px var(--spacing-1-5);
     border-radius: var(--radius-xs);
   }
 
@@ -1814,10 +1818,8 @@
   .drawer-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.5);
-    -webkit-backdrop-filter: blur(2px);
-    backdrop-filter: blur(2px);
-    z-index: var(--z-drawer);
+    background: var(--scrim);
+    z-index: calc(var(--z-drawer) - 1);
     animation: drawer-backdrop-in var(--duration-enter) var(--ease-out);
   }
 
@@ -1830,10 +1832,14 @@
     max-width: 90vw;
     background: var(--bg-card);
     border-left: 1px solid var(--border);
-    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.5);
-    z-index: calc(var(--z-drawer) + 1);
+    box-shadow: var(--shadow-xl);
+    z-index: var(--z-drawer);
     display: flex;
     flex-direction: column;
+    padding-top: var(--safe-top);
+    padding-right: var(--safe-right);
+    padding-bottom: var(--safe-bottom);
+    overscroll-behavior: contain;
     animation: drawer-in var(--duration-move) var(--ease-out);
   }
 
@@ -1862,7 +1868,7 @@
   .drawer-title {
     margin: 0;
     font-size: var(--font-size-lg);
-    font-weight: 700;
+    font-weight: 600;
     color: var(--fg-primary);
   }
 
@@ -1932,7 +1938,7 @@
   .m-val {
     color: var(--fg-primary);
     text-align: right;
-    word-break: break-all;
+    overflow-wrap: anywhere;
   }
 
   .drawer-footer {
@@ -1958,16 +1964,11 @@
       width: 100%;
       max-width: 100%;
       border-left: 0;
-      padding-top: env(safe-area-inset-top);
+      padding-left: var(--safe-left);
     }
 
     .drawer-header {
       padding: var(--spacing-3) var(--spacing-2) var(--spacing-3) var(--spacing-4);
-    }
-
-    .drawer-close {
-      width: 44px;
-      height: 44px;
     }
 
     .drawer-body {
@@ -1975,8 +1976,14 @@
     }
 
     .drawer-footer {
-      padding: var(--spacing-3) var(--spacing-4)
-        calc(var(--spacing-3) + env(safe-area-inset-bottom));
+      padding: var(--spacing-3) var(--spacing-4);
+    }
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .drawer-close {
+      width: 44px;
+      height: 44px;
     }
   }
 
@@ -2175,7 +2182,8 @@
     .search-field,
     .search-input {
       width: 100%;
-      height: 38px;
+      min-height: var(--input-h);
+      height: auto;
       font-size: var(--font-size-lg);
     }
 

@@ -257,6 +257,7 @@
   {title}
   maxWidth="640px"
   testid={then === undefined ? 'take-section-modal' : 'xlog-take-modal'}
+  closeDisabled={busy}
   onclose={close}
 >
   <div class="ts-body" data-mode={mode}>
@@ -400,7 +401,7 @@
           <Icon name="warning" size={16} class="ts-alert-icon" />
           <div class="ts-fail">
             <span>{takeFailure.before}</span>
-            <pre class="ts-pre font-mono" data-testid="xlog-take-output">{takeFailure.output}</pre>
+            <pre class="ts-pre mono" data-testid="xlog-take-output">{takeFailure.output}</pre>
             <span>{takeFailure.after}</span>
           </div>
         </div>
@@ -567,10 +568,6 @@
   }
 
   @media (pointer: coarse), (max-width: 768px) {
-    .ts-footer :global(.btn) {
-      min-height: 44px;
-    }
-
     .ts-link {
       display: inline-flex;
       align-items: center;

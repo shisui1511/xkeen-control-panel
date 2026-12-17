@@ -1,6 +1,13 @@
 <script lang="ts">
+  import type { Attachment } from 'svelte/attachments';
   import { t } from '../../i18n';
   import Icon from '../../lib/components/Icon.svelte';
+  import {
+    clampToViewport,
+    observeViewportReposition,
+    portalFocus,
+    portalToBody
+  } from '../../lib/portal';
   import { matchXKeenStoplist } from '../../lib/xkeenStoplist';
   import { filesByPath, type FileState } from '../../lib/configLayer';
   import Badge, { type BadgeTone } from '../Badge.svelte';
@@ -156,13 +163,15 @@
     file: ConfigFileInfo | null;
   }
   let ctxMenu = $state<ContextMenuState>({ visible: false, x: 0, y: 0, file: null });
+  let ctxTriggerEl: HTMLElement | null = null;
 
   function handleContextMenu(e: MouseEvent, file: ConfigFileInfo) {
     e.preventDefault();
+    ctxTriggerEl = e.currentTarget instanceof HTMLElement ? e.currentTarget : null;
     ctxMenu = {
       visible: true,
-      x: Math.min(e.clientX, window.innerWidth - 180),
-      y: Math.min(e.clientY, window.innerHeight - 200),
+      x: e.clientX,
+      y: e.clientY,
       file
     };
   }
@@ -170,6 +179,21 @@
   function closeContextMenu() {
     ctxMenu = { visible: false, x: 0, y: 0, file: null };
   }
+
+  // Позиционирование контекстного меню в body с зажимом к краям вьюпорта и rAF-пересчётом при scroll/resize.
+  const positionContextMenu: Attachment<HTMLElement> = (menu) => {
+    const x = ctxMenu.x;
+    const y = ctxMenu.y;
+    const place = () => {
+      const rect = menu.getBoundingClientRect();
+      const width = rect.width || 180;
+      const height = rect.height || 200;
+      const pos = clampToViewport(x, y, width, height, 8);
+      menu.style.left = `${pos.left}px`;
+      menu.style.top = `${pos.top}px`;
+    };
+    return observeViewportReposition(place);
+  };
 </script>
 
 <svelte:window
@@ -189,15 +213,18 @@
       />
       {#if fileSearchQuery}
         <button
+          type="button"
           onclick={() => (fileSearchQuery = '')}
           class="file-tree-search-clear"
           title={$t('app.clear')}
+          aria-label={$t('app.clear')}
         >
           ×
         </button>
       {/if}
     </div>
     <button
+      type="button"
       class="btn-new-file"
       onclick={onCreateFile}
       title={$t('editor.new_file')}
@@ -210,6 +237,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2.5"
+        aria-hidden="true"
       >
         <line x1="12" y1="5" x2="12" y2="19" />
         <line x1="5" y1="12" x2="19" y2="12" />
@@ -217,7 +245,7 @@
     </button>
   </div>
 
-  <div class="file-tree-body" class:scoped>
+  <div class={['file-tree-body', { scoped }]}>
     {#if status === 'loading'}
       <div class="ft-skeleton" aria-busy="true">
         {#each [0, 1, 2, 3, 4, 5] as i (i)}
@@ -310,9 +338,8 @@
   {@const owner = ownerOf(file)}
   {@const fileStatus = statusOf(file)}
   <button
-    class="file-row"
-    class:active={loadingPath ? busy : file.path === selectedFile}
-    class:busy
+    type="button"
+    class={['file-row', { active: loadingPath ? busy : file.path === selectedFile, busy }]}
     aria-busy={busy ? 'true' : undefined}
     data-path={file.path}
     onclick={() => onLoadFile(file.path, true)}
@@ -368,15 +395,21 @@
 {#if ctxMenu.visible && ctxMenu.file}
   {@const f = ctxMenu.file}
   <div
+    {@attach portalToBody}
+    {@attach positionContextMenu}
+    {@attach portalFocus(() => ctxTriggerEl)}
     class="file-context-menu"
     role="menu"
     tabindex="-1"
-    style="top: {ctxMenu.y}px; left: {ctxMenu.x}px;"
     onclick={(e) => e.stopPropagation()}
-    onkeydown={(e) => e.stopPropagation()}
+    onkeydown={(e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') closeContextMenu();
+    }}
   >
     <div class="ctx-header monospace">{f.name}</div>
     <button
+      type="button"
       class="ctx-item"
       role="menuitem"
       onclick={() => {
@@ -391,12 +424,14 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2"
+        aria-hidden="true"
       >
         <path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
       </svg>
       <span>{$t('editor.rename_file')}</span>
     </button>
     <button
+      type="button"
       class="ctx-item"
       role="menuitem"
       onclick={() => {
@@ -411,6 +446,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2"
+        aria-hidden="true"
       >
         <rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path
           d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
@@ -419,6 +455,7 @@
       <span>{$t('editor.duplicate_file')}</span>
     </button>
     <button
+      type="button"
       class="ctx-item"
       role="menuitem"
       onclick={() => {
@@ -433,6 +470,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2"
+        aria-hidden="true"
       >
         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline
           points="7 10 12 15 17 10"
@@ -441,6 +479,7 @@
       <span>{$t('editor.download_file')}</span>
     </button>
     <button
+      type="button"
       class="ctx-item"
       role="menuitem"
       onclick={() => {
@@ -455,6 +494,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2"
+        aria-hidden="true"
       >
         <circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" />
       </svg>
@@ -462,6 +502,7 @@
     </button>
     <div class="ctx-divider"></div>
     <button
+      type="button"
       class="ctx-item ctx-danger"
       role="menuitem"
       onclick={() => {
@@ -476,6 +517,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2"
+        aria-hidden="true"
       >
         <polyline points="3 6 5 6 21 6" /><path
           d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
@@ -515,7 +557,7 @@
 
   .file-search-input {
     width: 100%;
-    padding: 5px var(--spacing-6) 5px var(--spacing-2);
+    padding: var(--spacing-1) var(--spacing-6) var(--spacing-1) var(--spacing-2);
     font-size: var(--font-size-xs);
     height: 28px;
     background: var(--bg-elevated);
@@ -595,7 +637,7 @@
   }
 
   .group-ttl {
-    font-weight: 700;
+    font-weight: 600;
     color: var(--fg-primary);
   }
 
@@ -632,7 +674,7 @@
     flex-direction: column;
     align-items: stretch;
     gap: var(--spacing-1);
-    padding: 5px var(--spacing-2);
+    padding: var(--spacing-1-5) var(--spacing-2);
     border-radius: var(--radius-sm);
     border: none;
     background: transparent;
@@ -640,9 +682,10 @@
     font-size: var(--font-size-xs);
     cursor: pointer;
     text-align: left;
+    touch-action: manipulation;
     transition:
       color var(--transition-fast),
-      background var(--transition-fast);
+      background-color var(--transition-fast);
   }
 
   .file-row:hover {
@@ -660,7 +703,8 @@
      быстрое чтение не мигает; раскладка строки не меняется (G-142-4-WR02) */
   .file-row.busy {
     cursor: progress;
-    animation: fr-busy-pulse 0.9s ease-in-out 0.15s infinite alternate;
+    animation: fr-busy-pulse var(--duration-pulse) ease-in-out var(--duration-fast) infinite
+      alternate;
   }
 
   @keyframes fr-busy-pulse {
@@ -673,9 +717,15 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .file-row.busy {
+    .file-row.busy,
+    .file-context-menu {
       animation: none;
     }
+  }
+
+  :global(:root[data-motion='reduced']) .file-row.busy,
+  :global(:root[data-motion='reduced']) .file-context-menu {
+    animation: none;
   }
 
   .fr-main {
@@ -709,7 +759,7 @@
 
   .fmt-badge {
     font-size: var(--font-size-xs);
-    font-weight: 800;
+    font-weight: 600;
     padding: 1px var(--spacing-1);
     border-radius: var(--radius-xs);
     flex-shrink: 0;
@@ -793,19 +843,20 @@
   .sb-empty {
     padding: var(--spacing-1-5) var(--spacing-3);
     font-size: var(--font-size-xs);
-    color: var(--fg-faint);
+    color: var(--fg-dim);
   }
 
   /* Context Menu */
   .file-context-menu {
     position: fixed;
-    z-index: var(--z-overlay);
+    z-index: var(--z-popover);
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     box-shadow: var(--shadow-md);
     padding: var(--spacing-1);
     min-width: 170px;
+    max-width: calc(100vw - var(--spacing-4));
     display: flex;
     flex-direction: column;
     gap: 1px;
@@ -834,35 +885,66 @@
     border-radius: var(--radius-xs);
     cursor: pointer;
     text-align: left;
-    transition: background var(--transition-fast);
+    touch-action: manipulation;
+    transition: background-color var(--transition-fast);
   }
 
-  .ctx-item:hover {
-    background: var(--hover);
+  @media (hover: hover) {
+    .ctx-item:hover {
+      background: var(--hover);
+    }
+
+    .ctx-danger:hover {
+      background: color-mix(in srgb, var(--danger) 15%, transparent);
+    }
   }
 
   .ctx-danger {
     color: var(--danger);
   }
 
-  .ctx-danger:hover {
-    background: color-mix(in srgb, var(--danger) 15%, transparent);
-  }
-
   .ctx-divider {
     height: 1px;
     background: var(--border);
-    margin: 3px 0;
+    margin: var(--spacing-1) 0;
   }
 
-  @media (max-width: 768px) {
+  @media (max-width: 768px), (pointer: coarse) {
     .file-row {
-      min-height: 40px;
+      min-height: 44px;
       padding: var(--spacing-2-5) var(--spacing-3);
       gap: var(--spacing-2);
       font-size: var(--font-size-sm);
     }
 
+    .ctx-item {
+      min-height: 44px;
+      font-size: var(--font-size-sm);
+    }
+
+    .file-search-input {
+      min-height: var(--input-h);
+      height: var(--input-h);
+      font-size: var(--font-size-lg);
+      padding-right: var(--spacing-10);
+    }
+
+    .btn-new-file {
+      width: var(--btn-h);
+      height: var(--btn-h);
+    }
+
+    .file-tree-search-clear {
+      right: 0;
+      min-width: 44px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+  }
+
+  @media (max-width: 768px) {
     .fr-name {
       white-space: normal;
       overflow-wrap: anywhere;
@@ -890,24 +972,6 @@
       white-space: normal;
       overflow-wrap: anywhere;
       text-align: right;
-    }
-
-    .file-search-input {
-      height: 36px;
-      font-size: var(--font-size-sm);
-    }
-
-    .btn-new-file {
-      width: 36px;
-      height: 36px;
-    }
-
-    .file-tree-search-clear {
-      width: 28px;
-      height: 28px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
     }
   }
 </style>

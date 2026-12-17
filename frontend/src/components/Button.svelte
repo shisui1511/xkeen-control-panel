@@ -3,16 +3,17 @@
   import type { HTMLButtonAttributes } from 'svelte/elements';
   import Spinner from './Spinner.svelte';
 
-  // Кнопка панели. Своих стилей нет: вид задаёт .btn в global.css, поэтому <Button> и
+  // Кнопка панели. Своих стилей нет: вид задаёт .btn в styles/primitives.css, поэтому <Button> и
   // <button class="btn …"> выглядят одинаково. Новый код пишет <Button> (scripts/check-controls.cjs).
   //   variant: primary — главное действие экрана; secondary — остальные; ghost — третьестепенное;
   //            danger — подтверждение удаления в диалоге; danger-soft — удаление в строке;
-  //            warning — действие с риском (остановка, перезапуск).
+  //            warning — предупреждение в диалоге; warning-soft — действие с риском вне диалога.
   //   size:    md (по умолчанию) · sm — мельче текст, та же высота · xs — компактная, 28px.
   //   iconOnly — квадратная кнопка-иконка; ariaLabel тогда обязателен.
   interface Props extends Omit<HTMLButtonAttributes, 'class' | 'type'> {
     type?: 'button' | 'submit' | 'reset';
-    variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-soft' | 'warning';
+    variant?:
+      'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-soft' | 'warning' | 'warning-soft';
     size?: 'md' | 'sm' | 'xs';
     iconOnly?: boolean;
     disabled?: boolean;
@@ -40,6 +41,7 @@
     class: className = '',
     testid,
     'data-testid': dataTestid,
+    onclick,
     children,
     ...rest
   }: Props = $props();
@@ -50,21 +52,33 @@
         console.warn('Button: iconOnly button needs ariaLabel');
     });
   }
+
+  function handleClick(event: MouseEvent & { currentTarget: EventTarget & HTMLButtonElement }) {
+    if (disabled || loading) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    onclick?.(event);
+  }
 </script>
 
 <button
   {...rest}
   {type}
-  class="btn btn-{variant} {className}"
-  class:btn-sm={size === 'sm'}
-  class:btn-xs={size === 'xs'}
-  class:btn-icon-only={iconOnly}
+  class={[
+    'btn',
+    `btn-${variant}`,
+    className,
+    { 'btn-sm': size === 'sm', 'btn-xs': size === 'xs', 'btn-icon-only': iconOnly }
+  ]}
   disabled={disabled || loading}
   aria-busy={loading || undefined}
   {title}
   aria-label={ariaLabel ?? rest['aria-label']}
   aria-describedby={ariaDescribedby ?? rest['aria-describedby']}
   data-testid={testid ?? dataTestid}
+  onclick={handleClick}
 >
   {#if loading}
     <Spinner size={13} tone="current" />

@@ -47,6 +47,9 @@
     {autocomplete}
     {disabled}
     {onkeydown}
+    spellcheck={false}
+    autocapitalize="off"
+    autocorrect="off"
     aria-describedby={ariaDescribedby}
     aria-invalid={invalid || undefined}
     {@attach (node) => {
@@ -76,7 +79,7 @@
   .password-toggle {
     position: absolute;
     top: 50%;
-    right: 6px;
+    right: var(--spacing-1-5);
     transform: translateY(-50%);
     display: inline-flex;
     align-items: center;
@@ -89,10 +92,25 @@
     border-radius: var(--radius-sm);
     color: var(--fg-dim);
     cursor: pointer;
+    touch-action: manipulation;
     transition: color var(--transition-fast);
   }
 
-  .password-toggle:hover {
-    color: var(--fg-primary);
+  @media (hover: hover) {
+    .password-toggle:hover {
+      color: var(--fg-primary);
+    }
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .password-field :global(input) {
+      padding-right: var(--spacing-12);
+    }
+
+    .password-toggle {
+      right: 0;
+      width: 44px;
+      height: 44px;
+    }
   }
 </style>

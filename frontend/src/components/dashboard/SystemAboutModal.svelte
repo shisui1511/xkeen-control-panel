@@ -9,13 +9,11 @@
   let {
     open: isOpen = false,
     onclose: onClose,
-    systemStats,
-    panelVersion
+    systemStats
   }: {
     open: boolean;
     onclose: () => void;
     systemStats: SystemStats | null;
-    panelVersion: string;
   } = $props();
 
   const goRuntime = $derived(systemStats?.go_runtime);
@@ -149,7 +147,9 @@
     flex-direction: column;
     gap: var(--spacing-5);
     max-height: 75vh;
+    max-height: 75dvh;
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding-right: var(--spacing-1);
     scrollbar-width: thin;
   }
@@ -197,13 +197,13 @@
   }
 
   .diag-item {
-    background: rgba(0, 0, 0, 0.2);
+    background: var(--surface-tint);
     border: 1px solid var(--border-light);
     border-radius: var(--radius-sm);
     padding: var(--spacing-2) var(--spacing-3);
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: var(--spacing-1);
   }
 
   .diag-item-full {
@@ -220,7 +220,7 @@
     font-size: var(--font-size-sm);
     font-weight: 600;
     color: var(--fg-primary);
-    word-break: break-all;
+    overflow-wrap: anywhere;
   }
 
   .mono {

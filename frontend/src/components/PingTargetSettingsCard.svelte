@@ -123,8 +123,17 @@
     transition: background var(--transition-fast);
   }
 
-  .preset-row:hover {
-    background: var(--hover);
+  @media (hover: hover) {
+    .preset-row:hover {
+      background: var(--hover);
+    }
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .preset-row {
+      min-height: 44px;
+      touch-action: manipulation;
+    }
   }
 
   .preset-row.active {
@@ -204,5 +213,18 @@
 
   .is-invalid {
     border-color: var(--danger) !important;
+  }
+
+  @media (max-width: 768px) {
+    .field-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--spacing-2);
+    }
+
+    .field-row :global(.timeout-select) {
+      width: 100%;
+      min-width: 0;
+    }
   }
 </style>

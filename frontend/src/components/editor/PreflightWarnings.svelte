@@ -66,7 +66,7 @@
           <li>
             {#each formatWarningParts(getWarningText(warning)) as part, pi (pi)}
               {#if part.isCode}
-                <code class="warning-code-token">{part.text}</code>
+                <code class="warning-code-token mono">{part.text}</code>
               {:else}
                 {part.text}
               {/if}
@@ -114,14 +114,15 @@
 
   .preflight-warnings-list li {
     line-height: 1.4;
+    overflow-wrap: anywhere;
   }
 
   .warning-code-token {
-    font-family: var(--font-mono);
-    font-size: 0.85em;
+    font-family: var(--font-family-mono);
+    font-size: var(--font-size-xs);
     padding: 1px var(--spacing-1);
     border-radius: var(--radius-xs);
-    background: color-mix(in srgb, var(--warning) 18%, transparent);
+    background: var(--badge-surface);
     color: var(--warning);
   }
 </style>

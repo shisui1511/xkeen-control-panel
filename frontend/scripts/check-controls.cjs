@@ -1,22 +1,26 @@
-/* eslint-disable */
-// Страж элементов управления: кнопки, поля, флажки и переключатели идут через компоненты
-// Button, Input, Checkbox, Toggle (src/components), вид — классы .btn / .input / .checkbox /
-// .toggle-switch из global.css.
+// Страж элементов управления и a11y: кнопки, поля, флажки, переключатели и списки идут через
+// компоненты Button, Input, Select, Checkbox, Toggle (src/components), вид — классы
+// .btn / .input / .checkbox / .toggle-switch из src/styles/primitives.css.
 //  Запрещено сразу:
 //   - класс .form-input (слит с .input; плотное поле — .input.input-sm);
-//   - переключатель .toggle-switch без role="switch" у флажка.
-//  Храповик (число по файлам в scripts/controls-baseline.json может только уменьшаться):
-//   - button    — <button class="btn …"> в разметке вместо <Button>;
-//   - input     — текстовый <input> (text, number, search, url, email, password, tel) вместо <Input>;
-//   - checkbox  — <input type="checkbox"> вместо <Checkbox> или <Toggle>;
-//   - override  — селектор в <style> компонента, который перекрашивает системные .btn* / .input;
-//   - svg       — статичный встроенный <svg> (без {выражений}) вместо <Icon name=…>
-//                 из lib/components/Icon.svelte. Графики и индикаторы с данными не считаются.
+//   - битые классы .font-mono, .alert-danger, .btn-icon, .mt-3;
+//   - переключатель .toggle-switch без role="switch" у флажка;
+//   - сырой <select> вне src/components/Select.svelte;
+//   - класс .mono на <input>/<textarea>/<Input> (использовать .input-mono / <Input mono>);
+//   - .btn-icon-only и <Button iconOnly> без aria-label / ariaLabel / aria-labelledby;
+//   - <button> внутри <form> без явного атрибута type;
+//   - <a target="_blank"> без rel="…noopener…";
+//   - иконки src/lib/components/icons/*.svelte без aria-hidden="true";
+//   - переопределения .btn* / .input* в src/styles/layout.css.
+//  Храповик (scripts/controls-baseline.json, строгий: stale > 0, <= 0 или отсутствие файла
+//  без --update = exit 1):
+//   - button, input, checkbox, override, svg.
 //  После чистки: node scripts/check-controls.cjs --update (снижает базу).
 const fs = require('fs');
 const path = require('path');
 
 const SRC = path.join(__dirname, '../src');
+const LAYOUT_CSS = path.join(SRC, 'styles/layout.css');
 const BASELINE = path.join(__dirname, 'controls-baseline.json');
 const KINDS = ['button', 'input', 'checkbox', 'override', 'svg'];
 const SVG_OWN = /^(lib\/components\/icons\/|components\/BrandMark\.svelte$)/;
@@ -27,152 +31,724 @@ const OWN = new Set([
   'components/Toggle.svelte'
 ]);
 const SYSTEM_CLASS =
-  /\.(btn|btn-(primary|secondary|ghost|danger|danger-soft|warning|sm|xs|icon-only)|input|input-sm)(?![\w-])/;
+  /\.(btn|btn-(primary|secondary|ghost|danger|danger-soft|warning|warning-soft|sm|xs|icon-only)|input|input-sm|input-mono)(?![\w-])/;
+const LAYOUT_FORBIDDEN_CLASS = /\.(btn|input)(-[a-zA-Z0-9_-]+)?(?![\w-])/;
+const BROKEN_CLASSES = new Set(['font-mono', 'alert-danger', 'btn-icon', 'mt-3']);
 const TEXT_TYPES = new Set(['text', 'number', 'search', 'url', 'email', 'password', 'tel']);
 
 function walk(dir, out = []) {
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    const f = path.join(dir, e.name);
-    if (e.isDirectory()) walk(f, out);
-    else if (e.name.endsWith('.svelte')) out.push(f);
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(full, out);
+    else if (entry.isFile() && entry.name.endsWith('.svelte')) out.push(full);
   }
   return out;
 }
 
-// Открывающие теги <button> и <input> с атрибутами: скобки {…} и кавычки могут быть вложенными
-function* tags(markup) {
-  const re = /<(button|input)\b/g;
-  let m;
-  while ((m = re.exec(markup))) {
+function preserveNewlines(text, start, end) {
+  let out = '';
+  for (let i = start; i < end; i++) {
+    out += text[i] === '\n' ? '\n' : ' ';
+  }
+  return out;
+}
+
+function stripCssCommentsPreserveLines(css) {
+  let out = '';
+  let i = 0;
+  const len = css.length;
+  while (i < len) {
+    if (css[i] === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2);
+      const stop = end === -1 ? len : end + 2;
+      out += preserveNewlines(css, i, stop);
+      i = stop;
+    } else {
+      out += css[i];
+      i++;
+    }
+  }
+  return out;
+}
+
+function stripHtmlCommentsPreserveLines(text) {
+  let out = '';
+  let pos = 0;
+  while (pos < text.length) {
+    const start = text.indexOf('<!--', pos);
+    if (start === -1) {
+      out += text.slice(pos);
+      break;
+    }
+    const end = text.indexOf('-->', start + 4);
+    const stop = end === -1 ? text.length : end + 3;
+    out += text.slice(pos, start) + preserveNewlines(text, start, stop);
+    pos = stop;
+  }
+  return out;
+}
+
+function extractStyleCssPreserveLines(text) {
+  const lower = text.toLowerCase();
+  let out = '';
+  let pos = 0;
+  while (pos < text.length) {
+    const open = lower.indexOf('<style', pos);
+    if (open === -1) {
+      out += preserveNewlines(text, pos, text.length);
+      break;
+    }
+    const after = lower[open + 6];
+    if (after && !/>|\s|\//.test(after)) {
+      out += preserveNewlines(text, pos, open + 6);
+      pos = open + 6;
+      continue;
+    }
+    const gt = text.indexOf('>', open + 6);
+    if (gt === -1) {
+      out += preserveNewlines(text, pos, text.length);
+      break;
+    }
+    const close = lower.indexOf('</style>', gt + 1);
+    if (close === -1) {
+      out += preserveNewlines(text, pos, text.length);
+      break;
+    }
+    out += preserveNewlines(text, pos, gt + 1);
+    out += text.slice(gt + 1, close);
+    out += preserveNewlines(text, close, close + 8);
+    pos = close + 8;
+  }
+  return out;
+}
+
+function stripTagBlockPreserveLines(text, tagName) {
+  const lower = text.toLowerCase();
+  const openToken = '<' + tagName;
+  const closeToken = '</' + tagName;
+  let out = '';
+  let pos = 0;
+  while (pos < text.length) {
+    const open = lower.indexOf(openToken, pos);
+    if (open === -1) {
+      out += text.slice(pos);
+      break;
+    }
+    const after = lower[open + openToken.length];
+    if (after && !/>|\s|\//.test(after)) {
+      out += text.slice(pos, open + openToken.length);
+      pos = open + openToken.length;
+      continue;
+    }
+    const gt = text.indexOf('>', open + openToken.length);
+    if (gt === -1) {
+      out += text.slice(pos, open) + preserveNewlines(text, open, text.length);
+      break;
+    }
+    const close = lower.indexOf(closeToken, gt + 1);
+    if (close === -1) {
+      out += text.slice(pos, open) + preserveNewlines(text, open, text.length);
+      break;
+    }
+    const closeGt = text.indexOf('>', close + closeToken.length);
+    const stop = closeGt === -1 ? text.length : closeGt + 1;
+    out += text.slice(pos, open) + preserveNewlines(text, open, stop);
+    pos = stop;
+  }
+  return out;
+}
+
+function stripMarkupOnly(text) {
+  let res = stripHtmlCommentsPreserveLines(text);
+  res = stripTagBlockPreserveLines(res, 'script');
+  res = stripTagBlockPreserveLines(res, 'style');
+  return res;
+}
+
+function lineAt(text, idx) {
+  let line = 1;
+  for (let i = 0; i < idx && i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) line++;
+  }
+  return line;
+}
+
+function isIdentChar(code) {
+  return (
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    (code >= 48 && code <= 57) ||
+    code === 45 ||
+    code === 95
+  );
+}
+
+function isAsciiLetter(code) {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+// Линейный сбор селекторов CSS
+function extractSelectors(css) {
+  const selectors = [];
+  let start = 0;
+  let afterOpenBrace = false;
+  for (let i = 0; i < css.length; i++) {
+    const ch = css[i];
+    if (ch === '{') {
+      const sel = css.slice(start, i);
+      if (!/^\s*@/.test(sel)) selectors.push({ text: sel, offset: start, afterOpenBrace });
+      start = i + 1;
+      afterOpenBrace = true;
+    } else if (ch === '}' || ch === ';') {
+      start = i + 1;
+      afterOpenBrace = false;
+    }
+  }
+  return selectors;
+}
+
+function extractClassNamesFromSelector(selText, baseOffset) {
+  const out = [];
+  for (let i = 0; i < selText.length; i++) {
+    if (selText[i] !== '.') continue;
+    if (i + 1 >= selText.length || !isAsciiLetter(selText.charCodeAt(i + 1))) continue;
+    let end = i + 2;
+    while (end < selText.length && isIdentChar(selText.charCodeAt(end))) end++;
+    out.push({ name: selText.slice(i + 1, end), offset: baseOffset + i });
+    i = end - 1;
+  }
+  return out;
+}
+
+function findTagEnd(markup, startIdx) {
+  let depth = 0;
+  let quote = '';
+  for (let j = startIdx; j < markup.length; j++) {
+    const c = markup[j];
+    if (quote) {
+      if (c === '\\' && depth > 0) {
+        j++;
+        continue;
+      }
+      if (c === quote) quote = '';
+    } else if (depth > 0) {
+      if (c === '{') depth++;
+      else if (c === '}') depth--;
+      else if (c === '"' || c === "'" || c === '`') quote = c;
+    } else if (c === '{') {
+      depth++;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === '>') {
+      return j;
+    }
+  }
+  return -1;
+}
+
+function hasVisibleButtonText(inner) {
+  // 1. Удаляем декоративные графические поддеревья <svg>...</svg>, <Icon .../>, <Spinner .../>
+  let s = '';
+  let i = 0;
+  while (i < inner.length) {
+    const lt = inner.indexOf('<', i);
+    if (lt === -1) {
+      s += inner.slice(i);
+      break;
+    }
+    s += inner.slice(i, lt);
+    if (inner[lt + 1] === '/') {
+      const gt = inner.indexOf('>', lt + 2);
+      if (gt === -1) break;
+      i = gt + 1;
+      continue;
+    }
+    if (lt + 1 >= inner.length || !isAsciiLetter(inner.charCodeAt(lt + 1))) {
+      s += '<';
+      i = lt + 1;
+      continue;
+    }
+    let nameEnd = lt + 2;
+    while (nameEnd < inner.length && isIdentChar(inner.charCodeAt(nameEnd))) nameEnd++;
+    const tagName = inner.slice(lt + 1, nameEnd);
+    const gt = findTagEnd(inner, nameEnd);
+    if (gt === -1) break;
+    const selfClosing = gt > nameEnd && inner[gt - 1] === '/';
+    if ((tagName === 'svg' || tagName === 'Icon' || tagName === 'Spinner') && !selfClosing) {
+      const closeIdx = inner.indexOf(`</${tagName}`, gt + 1);
+      if (closeIdx === -1) break;
+      const closeGt = inner.indexOf('>', closeIdx + 2 + tagName.length);
+      i = closeGt === -1 ? inner.length : closeGt + 1;
+      continue;
+    }
+    i = gt + 1;
+  }
+
+  // 2. Удаляем управляющие блоки Svelte {#...}, {:...}, {/...} и {@const ...}
+  let out = '';
+  let k = 0;
+  while (k < s.length) {
+    const lb = s.indexOf('{', k);
+    if (lb === -1) {
+      out += s.slice(k);
+      break;
+    }
+    out += s.slice(k, lb);
+    let depth = 1;
+    let quote = '';
+    let m = lb + 1;
+    for (; m < s.length && depth > 0; m++) {
+      const c = s[m];
+      if (quote) {
+        if (c === '\\') {
+          m++;
+          continue;
+        }
+        if (c === quote) quote = '';
+      } else if (c === '"' || c === "'" || c === '`') {
+        quote = c;
+      } else if (c === '{') {
+        depth++;
+      } else if (c === '}') {
+        depth--;
+      }
+    }
+    const expr = s.slice(lb + 1, m - 1).trim();
+    if (!/^(?:[#:/]|@const\b)/.test(expr)) {
+      out += s.slice(lb, m);
+    }
+    k = m;
+  }
+
+  return out.trim().length > 0;
+}
+
+// Линейный сканер всех открывающих/закрывающих HTML/Svelte тегов с отслеживанием <form>
+function scanElements(markup) {
+  const elements = [];
+  let formDepth = 0;
+  let i = 0;
+  const len = markup.length;
+
+  while (i < len) {
+    const lt = markup.indexOf('<', i);
+    if (lt === -1) break;
+
+    if (markup[lt + 1] === '/') {
+      let nameEnd = lt + 2;
+      while (nameEnd < len && isIdentChar(markup.charCodeAt(nameEnd))) nameEnd++;
+      const closeName = markup.slice(lt + 2, nameEnd);
+      if (closeName === 'form' && formDepth > 0) formDepth--;
+      const gt = markup.indexOf('>', nameEnd);
+      i = gt === -1 ? len : gt + 1;
+      continue;
+    }
+
+    if (lt + 1 >= len || !isAsciiLetter(markup.charCodeAt(lt + 1))) {
+      i = lt + 1;
+      continue;
+    }
+
+    let nameEnd = lt + 2;
+    while (nameEnd < len && isIdentChar(markup.charCodeAt(nameEnd))) nameEnd++;
+    const tag = markup.slice(lt + 1, nameEnd);
+    const afterName = markup[nameEnd];
+    if (afterName && afterName !== '>' && afterName !== '/' && !/\s/.test(afterName)) {
+      i = nameEnd;
+      continue;
+    }
+
     let depth = 0;
     let quote = '';
-    let i = re.lastIndex;
-    for (; i < markup.length; i++) {
-      const c = markup[i];
+    let j = nameEnd;
+    for (; j < len; j++) {
+      const c = markup[j];
       if (quote) {
+        if (c === '\\' && depth > 0) {
+          j++;
+          continue;
+        }
         if (c === quote) quote = '';
       } else if (depth > 0) {
         if (c === '{') depth++;
         else if (c === '}') depth--;
         else if (c === '"' || c === "'" || c === '`') quote = c;
-      } else if (c === '{') depth++;
-      else if (c === '"' || c === "'") quote = c;
-      else if (c === '>') break;
+      } else if (c === '{') {
+        depth++;
+      } else if (c === '"' || c === "'") {
+        quote = c;
+      } else if (c === '>') {
+        break;
+      }
     }
-    yield { tag: m[1], attrs: markup.slice(re.lastIndex, i), index: m.index };
-    re.lastIndex = i;
+
+    const attrs = markup.slice(nameEnd, j);
+    const selfClosing = j > nameEnd && markup[j - 1] === '/';
+    const inForm = formDepth > 0;
+    elements.push({ tag, attrs, index: lt, end: j, inForm });
+    if (tag === 'form' && !selfClosing) formDepth++;
+    i = j + 1;
   }
+
+  return elements;
 }
 
-const blank = (m) => m.replace(/[^\n]/g, ' ');
-const lineOf = (text, idx) => text.slice(0, idx).split('\n').length;
+// Извлекает токены классов из class="..." (staticClasses) + директив class:foo и class={[...]}
+function extractAttrClasses(attrs) {
+  const staticClasses = [];
+  const allClasses = [];
+  const staticMatch = attrs.match(/(?:^|\s)class\s*=\s*"([^"]*)"/);
+  if (staticMatch) {
+    const raw = staticMatch[1];
+    let cleaned = '';
+    let depth = 0;
+    for (let i = 0; i < raw.length; i++) {
+      if (raw[i] === '{') depth++;
+      else if (raw[i] === '}' && depth > 0) depth--;
+      else if (depth === 0) cleaned += raw[i];
+      else cleaned += ' ';
+    }
+    for (const tok of cleaned.split(/\s+/)) {
+      if (tok) {
+        staticClasses.push(tok);
+        allClasses.push(tok);
+      }
+    }
+  }
+  const singleMatch = attrs.match(/(?:^|\s)class\s*=\s*'([^']*)'/);
+  if (singleMatch) {
+    for (const tok of singleMatch[1].split(/\s+/)) {
+      if (tok) {
+        staticClasses.push(tok);
+        allClasses.push(tok);
+      }
+    }
+  }
+  for (const m of attrs.matchAll(/(?:^|\s)class:([a-zA-Z0-9_-]+)/g)) {
+    allClasses.push(m[1]);
+  }
+  // Svelte 5 class={[...]} — извлекаем строковые литералы внутри выражения class={...}
+  const exprIdx = attrs.search(/(?:^|\s)class\s*=\s*\{/);
+  if (exprIdx !== -1) {
+    const openBrace = attrs.indexOf('{', exprIdx);
+    let depth = 1;
+    let quote = '';
+    let j = openBrace + 1;
+    for (; j < attrs.length && depth > 0; j++) {
+      const c = attrs[j];
+      if (quote) {
+        if (c === '\\') j++;
+        else if (c === quote) quote = '';
+      } else if (c === "'" || c === '"' || c === '`') {
+        quote = c;
+      } else if (c === '{') {
+        depth++;
+      } else if (c === '}') {
+        depth--;
+      }
+    }
+    const expr = attrs.slice(openBrace + 1, j - 1);
+    for (const m of expr.matchAll(/['"]([a-zA-Z0-9_\s-]+)['"]/g)) {
+      for (const tok of m[1].split(/\s+/)) {
+        if (tok) allClasses.push(tok);
+      }
+    }
+  }
+  return { staticClasses, allClasses };
+}
 
-const counts = Object.fromEntries(KINDS.map((k) => [k, {}]));
-const where = Object.fromEntries(KINDS.map((k) => [k, {}]));
-const problems = [];
-const add = (k, rel, line) => {
-  counts[k][rel] = (counts[k][rel] || 0) + 1;
-  (where[k][rel] ||= []).push(line);
-};
-
-for (const file of walk(SRC)) {
-  const rel = path.relative(SRC, file).split(path.sep).join('/');
-  if (OWN.has(rel)) continue;
-  const text = fs.readFileSync(file, 'utf8');
-  const markup = text
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script[^>]*>/gi, blank)
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style[^>]*>/gi, blank)
-    .replace(/<!--[\s\S]*?-->/g, blank);
-
-  for (const m of tags(markup)) {
-    const { tag, attrs } = m;
-    const line = lineOf(markup, m.index);
-    const cls = (attrs.match(/\sclass="([^"]*)"/) || [, ''])[1].replace(/\{[^}]*\}/g, ' ');
-    if (/(?<![\w-])form-input(?![\w-])/.test(cls))
-      problems.push(`  src/${rel}:${line}: класс form-input → input (input-sm)`);
-    if (tag === 'button') {
-      if (cls.split(/\s+/).includes('btn')) add('button', rel, line);
+// Линейный поиск статических <svg>...</svg> (без {выражений})
+function findStaticSvgs(markup) {
+  const lines = [];
+  const lower = markup.toLowerCase();
+  let pos = 0;
+  while (pos < markup.length) {
+    const open = lower.indexOf('<svg', pos);
+    if (open === -1) break;
+    const after = lower[open + 4];
+    if (after && !/>|\s|\//.test(after)) {
+      pos = open + 4;
       continue;
     }
-    const type = (attrs.match(/\stype="([a-z]+)"/) || [, 'text'])[1];
-    if (type === 'checkbox') {
-      add('checkbox', rel, line);
-      const before = markup.slice(Math.max(0, m.index - 120), m.index);
-      if (/class="toggle-switch[^"]*"[^<]*$/.test(before) && !/\srole="switch"/.test(attrs))
-        problems.push(`  src/${rel}:${line}: флажок в .toggle-switch без role="switch" → <Toggle>`);
-    } else if (TEXT_TYPES.has(type) && !/\stype=\{/.test(attrs)) add('input', rel, line);
-  }
-
-  if (!SVG_OWN.test(rel)) {
-    for (const m of markup.matchAll(/<svg\b[\s\S]*?<\/svg\s*>/g)) {
-      if (!m[0].includes('{')) add('svg', rel, lineOf(markup, m.index));
+    const close = lower.indexOf('</svg', open + 4);
+    if (close === -1) break;
+    const closeGt = markup.indexOf('>', close + 5);
+    const end = closeGt === -1 ? markup.length : closeGt + 1;
+    const snippet = markup.slice(open, end);
+    if (!snippet.includes('{')) {
+      lines.push(lineAt(markup, open));
     }
+    pos = end;
   }
+  return lines;
+}
 
-  // Перекраска системных классов в стиле компонента
-  const style = text.replace(/<style[^>]*>([\s\S]*?)<\/style>|[\s\S]/gi, (m, body) =>
-    body !== undefined
-      ? ' '.repeat(m.length - body.length - 8) + body + '        '
-      : m === '\n'
-        ? '\n'
-        : ' '
-  );
-  const css = style.replace(/\/\*[\s\S]*?\*\//g, blank);
-  for (const sel of css.matchAll(/(^|[};])([^{};@]*)\{/g)) {
-    if (SYSTEM_CLASS.test(sel[2].replace(/:global\(([^)]*)\)/g, '$1')))
-      add('override', rel, lineOf(css, sel.index + sel[1].length));
+function makeKindMap() {
+  const obj = Object.create(null);
+  for (const k of KINDS) obj[k] = Object.create(null);
+  return obj;
+}
+
+const counts = makeKindMap();
+const where = makeKindMap();
+const problems = [];
+
+function addCount(kind, rel, line) {
+  const bucket = counts[kind];
+  bucket[rel] = (Object.hasOwn(bucket, rel) ? bucket[rel] : 0) + 1;
+  const loc = where[kind];
+  if (!Object.hasOwn(loc, rel)) loc[rel] = [];
+  loc[rel].push(line);
+}
+
+// 1. Проверка src/styles/layout.css на запрет переопределений .btn* / .input*
+if (fs.existsSync(LAYOUT_CSS)) {
+  const layoutCss = stripCssCommentsPreserveLines(fs.readFileSync(LAYOUT_CSS, 'utf8'));
+  for (const sel of extractSelectors(layoutCss)) {
+    const unwrapped = sel.text.replace(/:global\(([^)]*)\)/g, '$1');
+    if (LAYOUT_FORBIDDEN_CLASS.test(unwrapped)) {
+      problems.push(
+        `  src/styles/layout.css:${lineAt(layoutCss, sel.offset)}: переопределение .btn*/.input* запрещено в layout.css (владелец — styles/primitives.css)`
+      );
+    }
+    for (const cls of extractClassNamesFromSelector(sel.text, sel.offset)) {
+      if (BROKEN_CLASSES.has(cls.name)) {
+        problems.push(
+          `  src/styles/layout.css:${lineAt(layoutCss, cls.offset)}: запрещённый битый класс .${cls.name}`
+        );
+      }
+    }
   }
 }
 
-// База читается одним вызовом: нет файла — пустая база (первый запуск --update)
-function readBaseline() {
+// 2. Проверка всех *.svelte файлов
+for (const file of walk(SRC)) {
+  const rel = path.relative(SRC, file).split(path.sep).join('/');
+  const text = fs.readFileSync(file, 'utf8');
+  const markup = stripMarkupOnly(text);
+  const isOwn = OWN.has(rel);
+
+  // Все иконки в src/lib/components/icons/*.svelte обязаны иметь aria-hidden="true"
+  if (rel.startsWith('lib/components/icons/')) {
+    if (!/\baria-hidden\s*=\s*["']true["']/.test(markup)) {
+      problems.push(
+        `  src/${rel}:1: иконка в lib/components/icons/ обязана иметь aria-hidden="true"`
+      );
+    }
+  }
+
+  for (const el of scanElements(markup)) {
+    const { tag, attrs, index, inForm } = el;
+    const line = lineAt(markup, index);
+    const { staticClasses, allClasses } = extractAttrClasses(attrs);
+    const staticClsSet = new Set(staticClasses);
+    const clsSet = new Set(allClasses);
+
+    // Запрет битых классов на любом теге
+    for (const bad of BROKEN_CLASSES) {
+      if (clsSet.has(bad)) {
+        problems.push(`  src/${rel}:${line}: запрещённый битый класс .${bad}`);
+      }
+    }
+
+    // Запрет form-input
+    if (clsSet.has('form-input')) {
+      problems.push(`  src/${rel}:${line}: класс form-input → input (input-sm)`);
+    }
+
+    // Запрет сырого <select> вне components/Select.svelte
+    if (tag === 'select' && rel !== 'components/Select.svelte') {
+      problems.push(`  src/${rel}:${line}: сырой <select> запрещён → используйте <Select>`);
+    }
+
+    // Запрет .mono на полях ввода (<input>, <textarea>, <Input>)
+    if ((tag === 'input' || tag === 'textarea' || tag === 'Input') && clsSet.has('mono')) {
+      problems.push(
+        `  src/${rel}:${line}: класс .mono на <${tag}> запрещён → используйте .input-mono (или <Input mono>)`
+      );
+    }
+
+    // Обязательный rel="...noopener..." на <a target="_blank">
+    if (tag === 'a' && /\btarget\s*=\s*["']_blank["']/.test(attrs)) {
+      const relMatch = attrs.match(/\brel\s*=\s*["']([^"']*)["']/);
+      if (!relMatch || !/\bnoopener\b/.test(relMatch[1])) {
+        problems.push(
+          `  src/${rel}:${line}: <a target="_blank"> обязан иметь rel="noopener noreferrer"`
+        );
+      }
+    }
+
+    // Обязательный aria-label / ariaLabel на .btn-icon-only и <Button iconOnly>
+    if (tag === 'Button' && /\biconOnly\b/.test(attrs) && !isOwn) {
+      const hasLabel =
+        /\b(ariaLabel|aria-label|aria-labelledby)\s*=/.test(attrs) ||
+        /\{\s*ariaLabel\s*\}/.test(attrs);
+      if (!hasLabel) {
+        problems.push(
+          `  src/${rel}:${line}: <Button iconOnly> обязан задавать ariaLabel / aria-label`
+        );
+      }
+    }
+    if (tag === 'button' && !isOwn && !/\baria-hidden\s*=\s*["']true["']/.test(attrs)) {
+      const hasAriaName =
+        /\b(aria-label|aria-labelledby)\s*=/.test(attrs) || /\{\s*aria-label\s*\}/.test(attrs);
+      if (clsSet.has('btn-icon-only') && !hasAriaName) {
+        problems.push(
+          `  src/${rel}:${line}: .btn-icon-only обязан задавать aria-label / aria-labelledby`
+        );
+      } else if (!hasAriaName) {
+        const selfClosing = el.end > index && markup[el.end - 1] === '/';
+        const closeBtn = selfClosing ? el.end + 1 : markup.indexOf('</button>', el.end + 1);
+        const inner = selfClosing || closeBtn === -1 ? '' : markup.slice(el.end + 1, closeBtn);
+        if (!hasVisibleButtonText(inner)) {
+          problems.push(
+            `  src/${rel}:${line}: <button> без текстового содержимого обязан задавать aria-label / aria-labelledby`
+          );
+        }
+      }
+    }
+
+    // Обязательный явный type на <button> внутри <form>
+    if (tag === 'button' && inForm && !/\btype\s*=/.test(attrs)) {
+      problems.push(
+        `  src/${rel}:${line}: <button> внутри <form> обязан задавать явный атрибут type`
+      );
+    }
+
+    if (isOwn) continue;
+
+    if (tag === 'button') {
+      if (staticClsSet.has('btn')) addCount('button', rel, line);
+      continue;
+    }
+
+    if (tag === 'input') {
+      const typeMatch = attrs.match(/(?:^|\s)type\s*=\s*"([a-z]+)"/);
+      const type = typeMatch ? typeMatch[1] : 'text';
+      if (type === 'checkbox') {
+        addCount('checkbox', rel, line);
+        const before = markup.slice(Math.max(0, index - 120), index);
+        if (/class="toggle-switch[^"]*"[^<]*$/.test(before) && !/\srole="switch"/.test(attrs)) {
+          problems.push(
+            `  src/${rel}:${line}: флажок в .toggle-switch без role="switch" → <Toggle>`
+          );
+        }
+      } else if (TEXT_TYPES.has(type) && !/(?:^|\s)type\s*=\s*\{/.test(attrs)) {
+        addCount('input', rel, line);
+      }
+    }
+  }
+
+  if (!isOwn && !SVG_OWN.test(rel)) {
+    for (const line of findStaticSvgs(markup)) {
+      addCount('svg', rel, line);
+    }
+  }
+
+  // Проверка <style>: битые классы и перекраска системных .btn*/.input*
+  const css = stripCssCommentsPreserveLines(extractStyleCssPreserveLines(text));
+  for (const sel of extractSelectors(css)) {
+    for (const cls of extractClassNamesFromSelector(sel.text, sel.offset)) {
+      if (BROKEN_CLASSES.has(cls.name)) {
+        problems.push(
+          `  src/${rel}:${lineAt(css, cls.offset)}: запрещённый битый класс .${cls.name} в <style>`
+        );
+      }
+    }
+    if (!isOwn && !sel.afterOpenBrace) {
+      const unwrapped = sel.text.replace(/:global\(([^)]*)\)/g, '$1');
+      if (SYSTEM_CLASS.test(unwrapped)) {
+        addCount('override', rel, lineAt(css, sel.offset));
+      }
+    }
+  }
+}
+
+function toNullProtoBaseline(raw) {
+  const out = makeKindMap();
+  if (!raw || typeof raw !== 'object') return out;
+  for (const k of KINDS) {
+    if (!Object.hasOwn(raw, k) || !raw[k] || typeof raw[k] !== 'object') continue;
+    for (const [f, n] of Object.entries(raw[k])) {
+      out[k][f] = n;
+    }
+  }
+  return out;
+}
+
+function readBaseline(allowMissing) {
   try {
-    return JSON.parse(fs.readFileSync(BASELINE, 'utf8'));
+    return toNullProtoBaseline(JSON.parse(fs.readFileSync(BASELINE, 'utf8')));
   } catch (e) {
-    if (e.code === 'ENOENT') return {};
+    if (e && e.code === 'ENOENT') {
+      if (allowMissing) return makeKindMap();
+      console.error(
+        `check-controls: отсутствует файл храповика ${path.relative(process.cwd(), BASELINE)}`
+      );
+      process.exit(1);
+    }
     throw e;
   }
 }
-const baseline = readBaseline();
+
+const isUpdate = process.argv.includes('--update');
+const baseline = readBaseline(isUpdate);
 const total = (k) => Object.values(counts[k]).reduce((a, b) => a + b, 0);
 const summary = () => KINDS.map((k) => `${k} ${total(k)}`).join(', ');
 
-if (process.argv.includes('--update')) {
-  const next = {};
+if (isUpdate) {
+  const next = Object.create(null);
   for (const k of KINDS) {
-    next[k] = {};
-    for (const [f, n] of Object.entries(counts[k]).sort())
-      next[k][f] = Math.min(n, baseline[k]?.[f] ?? n);
+    next[k] = Object.create(null);
+    for (const f of Object.keys(counts[k]).sort()) {
+      const n = counts[k][f];
+      const prev = Object.hasOwn(baseline[k], f) && baseline[k][f] > 0 ? baseline[k][f] : n;
+      next[k][f] = Math.min(n, prev);
+    }
   }
   fs.writeFileSync(BASELINE, JSON.stringify(next, null, 2) + '\n');
   console.log(`check-controls: база обновлена — ${summary()}`);
   process.exit(problems.length ? 1 : 0);
 }
 
-const HINT = {
+const HINT = Object.assign(Object.create(null), {
   button: '<Button>',
   input: '<Input>',
   checkbox: '<Checkbox> или <Toggle>',
   override: 'вариант или размер Button/Input вместо перекраски .btn/.input',
   svg: '<Icon name=…> (новая иконка — файл в lib/components/icons)'
-};
+});
+
 let stale = 0;
 for (const k of KINDS) {
+  for (const [f, n] of Object.entries(baseline[k])) {
+    if (typeof n !== 'number' || !Number.isInteger(n) || n <= 0) {
+      problems.push(`  [${k}] controls-baseline.json содержит некорректное значение ${f}: ${n}`);
+      continue;
+    }
+    const actual = Object.hasOwn(counts[k], f) ? counts[k][f] : 0;
+    if (actual < n) stale++;
+  }
   for (const [f, n] of Object.entries(counts[k])) {
-    const allowed = baseline[k]?.[f] ?? 0;
-    if (n > allowed)
+    const allowed = Object.hasOwn(baseline[k], f) ? baseline[k][f] : 0;
+    if (n > allowed) {
       problems.push(
         `  [${k}] src/${f}: ${n} (было ${allowed}) → ${HINT[k]}; строки ${where[k][f].join(', ')}`
       );
+    }
   }
-  for (const [f, n] of Object.entries(baseline[k] || {})) if ((counts[k][f] ?? 0) < n) stale++;
 }
-if (problems.length) {
-  console.error('check-controls: элементы управления в обход компонентов:');
+
+if (problems.length > 0) {
+  console.error('check-controls: нарушения элементов управления и a11y:');
   for (const p of problems) console.error(p);
   process.exit(1);
 }
-console.log(
-  `check-controls: OK (осталось ${summary()})` +
-    (stale ? `; база выше факта в ${stale} месте(ах) — обновите --update` : '')
-);
+if (stale > 0) {
+  console.error(
+    `check-controls: храповик устарел — база выше факта в ${stale} месте(ах); выполните node scripts/check-controls.cjs --update`
+  );
+  process.exit(1);
+}
+console.log(`check-controls: OK (осталось ${summary()})`);

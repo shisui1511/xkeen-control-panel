@@ -14,7 +14,6 @@
 
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
-  import { t } from '../../../i18n';
   import Icon from '../../../lib/components/Icon.svelte';
   import Spinner from '../../Spinner.svelte';
   import { motion } from '../../../lib/motion.svelte';
@@ -191,8 +190,8 @@
   }
 
   .setup-step-toggle:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 3px var(--accent-soft);
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 
   .setup-marker {
@@ -325,6 +324,10 @@
     .setup-step-body {
       animation: none;
     }
+  }
+
+  :global(:root[data-motion='reduced']) .setup-step-body {
+    animation: none;
   }
 
   @keyframes setup-step-in {

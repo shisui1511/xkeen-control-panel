@@ -14,7 +14,6 @@
     setFinal
   } from '../../../lib/configRouting';
   import type { RuleView, Target } from '../../../lib/configRouting';
-  import { targetLabel } from '../../../lib/routingView';
   import Button from '../../Button.svelte';
   import RuleRow from './RuleRow.svelte';
   import RuleEditModal from './RuleEditModal.svelte';

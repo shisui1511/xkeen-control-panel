@@ -4,8 +4,12 @@
   import { t, currentLang } from '../../i18n';
   import { showToast, capabilities } from '../../stores';
   import { clientExitIpStore, fetchClientExitIP, type ClientExitIPInfo } from '../../lib/clientIp';
-
-  let { compact = false }: { compact?: boolean } = $props();
+  import {
+    clampToViewport,
+    observeViewportReposition,
+    portalFocus,
+    portalToBody
+  } from '../../lib/portal';
 
   let isOpen = $state(false);
 
@@ -50,38 +54,89 @@
     fetchClientExitIP(true, $currentLang);
   }
 
-  function handleCopy(text: string, e?: MouseEvent) {
-    if (e) e.stopPropagation();
-    if (!text) return;
-    navigator.clipboard
-      .writeText(text)
-      .then(() => {
-        showToast('success', $t('app.copied'));
-      })
-      .catch((err) => {
-        console.warn('Clipboard write rejected:', err);
-      });
+  function fallbackCopyText(text: string): boolean {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.pointerEvents = 'none';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    return ok;
   }
 
-  // Закрытие по клику вне бейджа и по Escape: слушатели живут, пока жив контейнер.
-  const dismissOnOutside: Attachment<HTMLDivElement> = (container) => {
-    function handleClickOutside(event: MouseEvent) {
-      if (isOpen && !container.contains(event.target as Node)) {
+  async function handleCopy(text: string, e?: MouseEvent) {
+    if (e) e.stopPropagation();
+    if (!text) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        showToast('success', $t('app.copied'));
+        return;
+      }
+    } catch {
+      // Переходим на резервный путь для LAN HTTP / отказа доступа
+    }
+    if (fallbackCopyText(text)) {
+      showToast('success', $t('app.copied'));
+    } else {
+      showToast('error', $t('rules.clipboard_error'));
+    }
+  }
+
+  let wrapperEl: HTMLDivElement | null = null;
+  const trackWrapper: Attachment<HTMLDivElement> = (el) => {
+    wrapperEl = el;
+    return () => {
+      wrapperEl = null;
+    };
+  };
+
+  // Позиционирование поповера поверх оболочки и закрытие по клику вне якоря/поповера или Escape.
+  const positionPopover: Attachment<HTMLElement> = (popover) => {
+    const place = () => {
+      if (!wrapperEl) return;
+      const anchor = wrapperEl.getBoundingClientRect();
+      const rect = popover.getBoundingClientRect();
+      const width = rect.width || 290;
+      const height = rect.height || 220;
+      let desiredTop = anchor.bottom + 6;
+      if (desiredTop + height > window.innerHeight - 8 && anchor.top - height - 6 >= 8) {
+        desiredTop = anchor.top - height - 6;
+      }
+      const pos = clampToViewport(anchor.right - width, desiredTop, width, height, 8);
+      popover.style.left = `${pos.left}px`;
+      popover.style.top = `${pos.top}px`;
+    };
+
+    function handlePointerDown(event: PointerEvent) {
+      const target = event.target as Node | null;
+      if (!popover.contains(target) && !wrapperEl?.contains(target)) {
         isOpen = false;
       }
     }
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && isOpen) {
+      if (event.key === 'Escape') {
         isOpen = false;
       }
     }
 
-    document.addEventListener('click', handleClickOutside);
-    document.addEventListener('keydown', handleKeyDown);
+    const stopReposition = observeViewportReposition(place);
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('click', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
+      stopReposition();
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown);
     };
   };
 
@@ -92,7 +147,7 @@
   });
 </script>
 
-<div class="client-ip-wrapper" {@attach dismissOnOutside}>
+<div class="client-ip-wrapper" {@attach trackWrapper}>
   <div
     class="client-ip-pill"
     class:is-loading={isLoading}
@@ -134,10 +189,10 @@
         {/if}
         {#if route}
           <span
-            class="routing-badge"
-            class:badge-proxy={route === 'proxy'}
-            class:badge-direct={route === 'direct'}
-            class:badge-other={route === 'other'}
+            class="badge routing-badge"
+            class:badge-success={route === 'proxy'}
+            class:badge-info={route === 'direct'}
+            class:badge-neutral={route === 'other'}
           >
             <span class="dot" aria-hidden="true"></span>
             <span class="badge-text">{routeLabel}</span>
@@ -163,6 +218,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="2.5"
+        aria-hidden="true"
       >
         <path d="M21.5 2v6h-6M2.5 22v-6h6" />
         <path d="M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2" />
@@ -171,16 +227,24 @@
   </div>
 
   {#if isOpen}
-    <div class="client-ip-popover" role="dialog" aria-label={$t('net.ip_diag_title')}>
+    <div
+      {@attach portalToBody}
+      {@attach positionPopover}
+      {@attach portalFocus(() => wrapperEl?.querySelector<HTMLElement>('.pill-main'))}
+      class="client-ip-popover"
+      role="dialog"
+      tabindex="-1"
+      aria-label={$t('net.ip_diag_title')}
+    >
       <div class="popover-header">
         <div class="popover-title-row">
           <span class="popover-title">{$t('net.ip_diag_title')}</span>
           {#if route}
             <span
-              class="popover-status-chip"
-              class:chip-proxy={route === 'proxy'}
-              class:chip-direct={route === 'direct'}
-              class:chip-other={route === 'other'}
+              class="badge popover-status-chip"
+              class:badge-success={route === 'proxy'}
+              class:badge-info={route === 'direct'}
+              class:badge-neutral={route === 'other'}
             >
               {routeLabel}
             </span>
@@ -199,9 +263,10 @@
               {#if info.ip}
                 <button
                   type="button"
-                  class="btn-copy-val"
+                  class="btn-copy-val tap-zone-44"
                   onclick={(e) => handleCopy(info.ip, e)}
                   title={$t('app.copy')}
+                  aria-label={$t('app.copy')}
                 >
                   <svg
                     width="11"
@@ -210,6 +275,7 @@
                     fill="none"
                     stroke="currentColor"
                     stroke-width="2"
+                    aria-hidden="true"
                   >
                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -268,6 +334,7 @@
                   fill="none"
                   stroke="currentColor"
                   stroke-width="2"
+                  aria-hidden="true"
                 >
                   <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                   <path d="m9 12 2 2 4-4" />
@@ -280,6 +347,7 @@
                   fill="none"
                   stroke="currentColor"
                   stroke-width="2"
+                  aria-hidden="true"
                 >
                   <circle cx="12" cy="12" r="10" />
                   <line x1="12" y1="8" x2="12" y2="12" />
@@ -293,15 +361,21 @@
           </div>
         {/if}
 
-        {#if info.error}
-          <div class="error-msg">{info.error}</div>
+        {#if info.error || info.errorCode}
+          <div class="error-msg">
+            {info.errorCode === 'ip_detect_unavailable'
+              ? $t('net.ip_detect_unavailable')
+              : info.errorCode === 'ip_detect_failed'
+                ? $t('net.ip_detect_failed')
+                : info.error}
+          </div>
         {/if}
       </div>
 
       <div class="popover-footer">
         <button
           type="button"
-          class="btn btn-secondary btn-sm"
+          class="btn btn-secondary btn-sm popover-refresh-btn"
           disabled={isLoading}
           onclick={handleRefresh}
         >
@@ -313,6 +387,7 @@
             fill="none"
             stroke="currentColor"
             stroke-width="2.5"
+            aria-hidden="true"
           >
             <path d="M21.5 2v6h-6M2.5 22v-6h6" />
             <path d="M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2" />
@@ -346,13 +421,14 @@
       border-color var(--transition-fast),
       box-shadow var(--transition-fast);
     user-select: none;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    box-shadow: var(--shadow-sm);
   }
 
   .pill-main {
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-1-5);
+    min-width: 44px;
     height: 100%;
     padding: 0 var(--spacing-1-5) 0 var(--spacing-2-5);
     background: transparent;
@@ -362,9 +438,11 @@
     cursor: pointer;
   }
 
-  .client-ip-pill:hover {
-    border-color: var(--accent);
-    background: var(--bg-card-hover);
+  @media (hover: hover) {
+    .client-ip-pill:hover {
+      border-color: var(--accent);
+      background: var(--bg-elevated);
+    }
   }
 
   .client-ip-pill.is-open {
@@ -397,33 +475,11 @@
   }
 
   .routing-badge {
-    display: inline-flex;
-    align-items: center;
     gap: var(--spacing-1);
-    padding: 1.5px var(--spacing-1-5);
+    padding: var(--spacing-0-5) var(--spacing-1-5);
     border-radius: var(--radius-full);
     font-size: var(--font-size-2xs);
-    font-weight: 600;
-  }
-
-  .badge-proxy {
-    background: color-mix(in srgb, var(--success) 14%, transparent);
-    color: var(--success);
-  }
-
-  .badge-direct {
-    background: color-mix(in srgb, var(--accent) 10%, transparent);
-    color: var(--accent-hover);
-  }
-
-  .badge-other,
-  .chip-other {
-    background: color-mix(in srgb, var(--fg-secondary) 14%, transparent);
-    color: var(--fg-secondary);
-  }
-
-  .chip-other {
-    border: 1px solid color-mix(in srgb, var(--fg-secondary) 30%, transparent);
+    border: none;
   }
 
   .routing-badge .dot {
@@ -450,9 +506,11 @@
       transform var(--transition-fast);
   }
 
-  .refresh-icon-btn:hover {
-    color: var(--fg-primary);
-    background: var(--bg-hover);
+  @media (hover: hover) {
+    .refresh-icon-btn:hover {
+      color: var(--fg-primary);
+      background: var(--hover);
+    }
   }
 
   .spinning {
@@ -461,17 +519,14 @@
 
   /* Popover */
   .client-ip-popover {
-    position: absolute;
-    top: calc(100% + 6px);
-    right: 0;
+    position: fixed;
     width: 290px;
+    max-width: calc(100vw - var(--spacing-4) - var(--safe-left) - var(--safe-right));
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    box-shadow:
-      0 10px 25px -5px rgba(0, 0, 0, 0.25),
-      0 8px 10px -6px rgba(0, 0, 0, 0.15);
-    z-index: var(--z-dropdown);
+    box-shadow: var(--shadow-lg);
+    z-index: var(--z-popover);
     animation: popoverFadeIn var(--duration-fast) var(--ease-out);
     overflow: hidden;
   }
@@ -490,7 +545,7 @@
   .popover-header {
     padding: var(--spacing-3) var(--spacing-3-5) var(--spacing-2-5);
     border-bottom: 1px solid var(--border);
-    background: color-mix(in srgb, var(--bg-card) 95%, var(--bg-hover));
+    background: var(--bg-elevated);
   }
 
   .popover-title-row {
@@ -514,22 +569,9 @@
   }
 
   .popover-status-chip {
-    padding: var(--spacing-0-5) 7px;
+    padding: var(--spacing-0-5) var(--spacing-2);
     border-radius: var(--radius-full);
     font-size: var(--font-size-2xs);
-    font-weight: 600;
-  }
-
-  .chip-proxy {
-    background: color-mix(in srgb, var(--success) 15%, transparent);
-    color: var(--success);
-    border: 1px solid color-mix(in srgb, var(--success) 30%, transparent);
-  }
-
-  .chip-direct {
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
-    color: var(--accent);
-    border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
   }
 
   .popover-body {
@@ -571,7 +613,7 @@
     color: var(--fg-primary);
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: var(--spacing-1-5);
   }
 
   .detail-value.mono {
@@ -599,9 +641,11 @@
       background var(--transition-fast);
   }
 
-  .btn-copy-val:hover {
-    color: var(--fg-primary);
-    background: var(--bg-hover);
+  @media (hover: hover) {
+    .btn-copy-val:hover {
+      color: var(--fg-primary);
+      background: var(--hover);
+    }
   }
 
   .routing-explainer {
@@ -650,16 +694,29 @@
     justify-content: flex-end;
     padding: var(--spacing-2) var(--spacing-3-5);
     border-top: 1px solid var(--border);
-    background: color-mix(in srgb, var(--bg-card) 98%, var(--bg-hover));
+    background: var(--surface-tint);
   }
 
-  .btn-sm {
+  .popover-refresh-btn {
+    --btn-h: 28px;
     padding: var(--spacing-1) var(--spacing-2-5);
-    font-size: var(--font-size-xs);
-    height: 26px;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
+    gap: var(--spacing-1-5);
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .client-ip-pill {
+      height: 44px;
+      padding-right: 0;
+    }
+
+    .refresh-icon-btn {
+      width: 44px;
+      height: 44px;
+    }
+
+    .popover-refresh-btn {
+      --btn-h: max(var(--btn-h-base), 44px);
+    }
   }
 
   @media (max-width: 768px) {
@@ -668,9 +725,7 @@
     }
 
     .client-ip-popover {
-      right: auto;
-      left: 0;
-      width: calc(100vw - 32px);
+      width: calc(100vw - var(--spacing-4) - var(--safe-left) - var(--safe-right));
       max-width: 320px;
     }
   }

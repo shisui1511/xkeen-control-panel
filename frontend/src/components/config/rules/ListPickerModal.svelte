@@ -556,7 +556,7 @@
 
   .lp-alert :global(.lp-alert-icon) {
     flex-shrink: 0;
-    margin-top: 3px;
+    margin-top: var(--spacing-0-5);
   }
 
   .lp-list {
@@ -579,12 +579,12 @@
   }
 
   .lp-row:hover {
-    background: var(--bg-hover);
+    background: var(--hover);
   }
 
   .lp-row input {
     flex-shrink: 0;
-    margin-top: 3px;
+    margin-top: var(--spacing-0-5);
     accent-color: var(--accent);
   }
 
@@ -703,10 +703,6 @@
 
     .lp-row input {
       margin-top: 0;
-    }
-
-    .lp-footer :global(.btn) {
-      min-height: 44px;
     }
   }
 

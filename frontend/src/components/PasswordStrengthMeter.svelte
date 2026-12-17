@@ -85,7 +85,7 @@
   .strength-segment {
     height: 4px;
     flex: 1;
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
     background: var(--border);
   }
 

@@ -325,7 +325,7 @@
   }
 
   .apply-row-btn:hover {
-    background: var(--bg-hover);
+    background: var(--hover);
   }
 
   /* Строка обрезает содержимое по скруглению (overflow: hidden), поэтому кольцо фокуса
@@ -334,7 +334,7 @@
     outline-offset: -2px;
   }
 
-  @media (max-width: 768px) {
+  @media (max-width: 768px), (pointer: coarse) {
     .apply-row-btn {
       min-height: 44px;
     }

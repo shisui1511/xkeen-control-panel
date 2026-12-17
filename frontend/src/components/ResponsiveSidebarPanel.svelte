@@ -2,9 +2,16 @@
   import { onDestroy } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import type { Attachment } from 'svelte/attachments';
-  import { fade, fly, type EasingFunction, type TransitionConfig } from 'svelte/transition';
   import { cubicIn, cubicOut } from 'svelte/easing';
-  import { motion } from '../lib/motion.svelte';
+  import {
+    DURATION,
+    fade,
+    fly,
+    motion,
+    type EasingFunction,
+    type TransitionConfig
+  } from '../lib/motion.svelte';
+  import { portalToBody } from '../lib/portal';
   import { t } from '../i18n';
 
   export interface ResponsiveSidebarProps {
@@ -42,8 +49,8 @@
 
   let isOverlay = $derived(overlay !== undefined ? overlay : mediaNarrow.current);
 
-  // Длительность выезда и ухода шторки, мс
-  const SHEET_MOTION_MS = 200;
+  // Длительность выезда и ухода шторки, мс (синхронизировано с --duration-enter)
+  const SHEET_MOTION_MS = DURATION.enter;
   // Длительность берётся при каждом переходе через sheetFly и sheetFade. При смене режима уход
   // ветки оверлея видит уже новый isOverlay и длится 0: шторка и бэкдроп исчезают сразу и не
   // гаснут поверх колонки ПК. Колонка не анимируется вовсе (panel(false)).
@@ -118,18 +125,13 @@
     bodyLocked = false;
   }
 
-  const portalToBody: Attachment<HTMLElement> = (node) => {
-    document.body.appendChild(node);
-    return () => node.remove();
-  };
-
   function handleClose() {
     show = false;
     onClose?.();
   }
 
   // Поверхности диалогов, которым принадлежит Escape над шторкой
-  const MODAL_SURFACES = '.modal-backdrop, .confirm-modal-backdrop';
+  const MODAL_SURFACES = '.modal-backdrop';
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.key !== 'Escape' || !isOverlay || !show) return;
@@ -391,10 +393,13 @@
 
 {#snippet panel(animated: boolean)}
   <div
-    class="responsive-sidebar-panel file-tree-pane {containerClass}"
-    class:overlay={isOverlay}
-    class:side-left={side === 'left'}
-    class:side-right={side === 'right'}
+    class={[
+      'responsive-sidebar-panel file-tree-pane',
+      containerClass,
+      isOverlay && 'overlay',
+      side === 'left' && 'side-left',
+      side === 'right' && 'side-right'
+    ]}
     role={isOverlay ? 'dialog' : undefined}
     aria-modal={isOverlay ? 'true' : undefined}
     aria-label={isOverlay ? (title ?? $t('editor.sidebar_panel')) : undefined}
@@ -466,8 +471,7 @@
   {#if side === 'right'}
     <button
       type="button"
-      class="editor-splitter splitter-right"
-      class:active={isResizing}
+      class={['editor-splitter splitter-right', isResizing && 'active']}
       aria-label={$t('editor.resize_sidebar')}
       tabindex="-1"
       onpointerdown={startResize}
@@ -479,8 +483,7 @@
   {#if side === 'left'}
     <button
       type="button"
-      class="editor-splitter splitter-left"
-      class:active={isResizing}
+      class={['editor-splitter splitter-left', isResizing && 'active']}
       aria-label={$t('editor.resize_sidebar')}
       tabindex="-1"
       onpointerdown={startResize}
@@ -508,12 +511,13 @@
     position: fixed;
     top: 0;
     bottom: 0;
-    z-index: 250;
+    z-index: var(--z-drawer);
     width: min(85vw, 320px);
     max-width: none;
     height: auto;
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-top: var(--safe-top);
+    padding-bottom: var(--safe-bottom);
+    overscroll-behavior: contain;
     background: var(--bg-card);
     border: none;
     box-shadow: var(--shadow-md);
@@ -522,6 +526,7 @@
   .responsive-sidebar-panel.overlay.side-left {
     left: 0;
     right: auto;
+    padding-left: max(var(--spacing-4), var(--safe-left));
     border-right: 1px solid var(--border);
     border-radius: 0 var(--radius-md) var(--radius-md) 0;
   }
@@ -529,6 +534,7 @@
   .responsive-sidebar-panel.overlay.side-right {
     right: 0;
     left: auto;
+    padding-right: max(var(--spacing-4), var(--safe-right));
     border-left: 1px solid var(--border);
     border-radius: var(--radius-md) 0 0 var(--radius-md);
   }
@@ -567,8 +573,10 @@
     cursor: pointer;
   }
 
-  .responsive-sidebar-close:hover {
-    background: var(--hover);
+  @media (hover: hover) {
+    .responsive-sidebar-close:hover {
+      background: var(--hover);
+    }
   }
 
   .responsive-sidebar-close:focus-visible {
@@ -581,11 +589,11 @@
     -webkit-appearance: none;
     position: fixed;
     inset: 0;
-    z-index: 249;
+    z-index: calc(var(--z-drawer) - 1);
     border: 0;
     padding: 0;
     margin: 0;
-    background: color-mix(in srgb, var(--bg-deep) 55%, transparent);
+    background: var(--scrim);
     cursor: default;
   }
 
@@ -614,7 +622,7 @@
     width: 1px;
     height: 100%;
     background: var(--border);
-    border-radius: 1px;
+    border-radius: var(--radius-xs);
     transition:
       width var(--transition-fast),
       background var(--transition-fast);
@@ -630,12 +638,5 @@
   .editor-splitter:focus-visible::before {
     background: var(--accent);
     width: 2px;
-  }
-
-  /* Шторку и бэкдроп гасит motion.reduced в скрипте; здесь — переходы сплиттера (D-15) */
-  @media (prefers-reduced-motion: reduce) {
-    .editor-splitter::before {
-      transition: none;
-    }
   }
 </style>

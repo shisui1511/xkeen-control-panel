@@ -6,6 +6,7 @@
   import EmptyState from '../../EmptyState.svelte';
   import Skeleton from '../../Skeleton.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
+  import { motion } from '../../../lib/motion.svelte';
   import { applyRunning, layerSnapshot } from '../../../lib/configLayer';
   import {
     fetchCores,
@@ -167,7 +168,7 @@
     open[`${k}.dns`] = true;
     await tick();
     const toggle = document.querySelector<HTMLElement>(`[data-testid="section-toggle-${k}-dns"]`);
-    toggle?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    toggle?.scrollIntoView({ block: 'start', behavior: motion.reduced ? 'auto' : 'smooth' });
     toggle?.focus({ preventScroll: true });
   }
 
@@ -338,7 +339,6 @@
   @media (pointer: coarse), (max-width: 768px) {
     .cores-bar :global(.btn) {
       flex: 1 1 auto;
-      min-height: 44px;
     }
   }
 

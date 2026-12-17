@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onMount, onDestroy, tick } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
   import { t } from '../../i18n';
+  import { portalToBody, observeViewportReposition, clampToViewport } from '../../lib/portal';
   import type { GroupHealthStats } from '../../lib/proxyStats';
 
   interface Props {
@@ -11,10 +12,9 @@
   let { stats, compact = false }: Props = $props();
 
   let barEl: HTMLElement | null = $state(null);
-  let tooltipEl: HTMLElement | null = $state(null);
+  let trackEl: HTMLElement | null = $state(null);
   let isHovered = $state(false);
-  let tooltipTop = $state(0);
-  let tooltipLeft = $state(0);
+  let isPinned = $state(false);
 
   let rows = $derived.by(() => {
     const list: { label: string; count: number; pct: number; colorClass: string }[] = [];
@@ -61,97 +61,111 @@
     return list;
   });
 
+  let isTooltipOpen = $derived((isHovered || isPinned) && rows.length > 0);
+
   let ariaSummary = $derived(
     rows.map((r) => `${r.label}: ${r.count} (${r.pct}%)`).join(', ') ||
       $t('proxies.health_unchecked')
   );
 
-  async function updatePosition() {
-    if (!barEl) return;
-    await tick();
-    const barRect = barEl.getBoundingClientRect();
-    const tooltipRect = tooltipEl ? tooltipEl.getBoundingClientRect() : { width: 180, height: 60 };
+  const tooltipPosition: Attachment<HTMLElement> = (node) => {
+    const place = () => {
+      const anchor = trackEl ?? barEl;
+      if (!anchor) return;
+      const barRect = anchor.getBoundingClientRect();
+      const tooltipRect = node.getBoundingClientRect();
 
-    let newTop = barRect.top - tooltipRect.height - 8;
-    let newLeft = barRect.left + barRect.width / 2 - tooltipRect.width / 2;
+      let desiredTop = barRect.top - tooltipRect.height - 8;
+      const desiredLeft = barRect.left + barRect.width / 2 - tooltipRect.width / 2;
 
-    const padding = 10;
-    if (newLeft < padding) {
-      newLeft = padding;
-    } else if (newLeft + tooltipRect.width > window.innerWidth - padding) {
-      newLeft = window.innerWidth - tooltipRect.width - padding;
-    }
+      if (desiredTop < 8) {
+        desiredTop = barRect.bottom + 8;
+      }
 
-    if (newTop < padding) {
-      newTop = barRect.bottom + 8;
-    }
+      const clamped = clampToViewport(
+        desiredLeft,
+        desiredTop,
+        tooltipRect.width,
+        tooltipRect.height,
+        8
+      );
+      node.style.top = `${clamped.top}px`;
+      node.style.left = `${clamped.left}px`;
+    };
 
-    tooltipTop = newTop;
-    tooltipLeft = newLeft;
-  }
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!node.contains(target) && !barEl?.contains(target)) {
+        isPinned = false;
+        isHovered = false;
+      }
+    };
 
-  function showTooltip() {
-    isHovered = true;
-    updatePosition();
-  }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        isPinned = false;
+        isHovered = false;
+      }
+    };
 
-  function hideTooltip() {
-    isHovered = false;
-  }
-
-  function handleKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && isHovered) {
-      hideTooltip();
-    }
-  }
-
-  onMount(() => {
-    window.addEventListener('resize', updatePosition);
-    window.addEventListener('scroll', updatePosition, { capture: true, passive: true });
+    const stopReposition = observeViewportReposition(place);
+    window.addEventListener('pointerdown', handlePointerDown, true);
     window.addEventListener('keydown', handleKeyDown);
-  });
-
-  onDestroy(() => {
-    window.removeEventListener('resize', updatePosition);
-    window.removeEventListener('scroll', updatePosition, { capture: true });
-    window.removeEventListener('keydown', handleKeyDown);
-  });
+    return () => {
+      stopReposition();
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  };
 </script>
 
 <button
   type="button"
   bind:this={barEl}
-  class="health-bar"
+  class="health-bar tap-zone-44"
   class:compact
+  data-stop-head-click
   aria-label={ariaSummary}
-  onmouseenter={showTooltip}
-  onmouseleave={hideTooltip}
-  onfocus={showTooltip}
-  onblur={hideTooltip}
+  aria-expanded={rows.length > 0 ? isTooltipOpen : undefined}
+  onpointerenter={(e) => {
+    if (e.pointerType === 'mouse') isHovered = true;
+  }}
+  onpointerleave={(e) => {
+    if (e.pointerType === 'mouse') isHovered = false;
+  }}
+  onfocus={() => {
+    if (barEl?.matches(':focus-visible')) isHovered = true;
+  }}
+  onblur={() => {
+    isHovered = false;
+  }}
+  onclick={(e) => {
+    e.stopPropagation();
+    isPinned = !isPinned;
+    if (!isPinned) isHovered = false;
+  }}
 >
-  {#if stats.fastPct > 0}
-    <div class="health-segment fast" style="width: {stats.fastPct}%;"></div>
-  {/if}
-  {#if stats.midPct > 0}
-    <div class="health-segment mid" style="width: {stats.midPct}%;"></div>
-  {/if}
-  {#if stats.badPct > 0}
-    <div class="health-segment bad" style="width: {stats.badPct}%;"></div>
-  {/if}
-  {#if stats.uncheckedPct > 0}
-    <div class="health-segment unchecked" style="width: {stats.uncheckedPct}%;"></div>
-  {/if}
-  {#if stats.systemPct > 0}
-    <div class="health-segment system" style="width: {stats.systemPct}%;"></div>
-  {/if}
+  <span class="health-track" bind:this={trackEl}>
+    {#if stats.fastPct > 0}
+      <span class="health-segment fast" style="width: {stats.fastPct}%;"></span>
+    {/if}
+    {#if stats.midPct > 0}
+      <span class="health-segment mid" style="width: {stats.midPct}%;"></span>
+    {/if}
+    {#if stats.badPct > 0}
+      <span class="health-segment bad" style="width: {stats.badPct}%;"></span>
+    {/if}
+    {#if stats.uncheckedPct > 0}
+      <span class="health-segment unchecked" style="width: {stats.uncheckedPct}%;"></span>
+    {/if}
+    {#if stats.systemPct > 0}
+      <span class="health-segment system" style="width: {stats.systemPct}%;"></span>
+    {/if}
+  </span>
 </button>
 
-{#if isHovered && rows.length > 0}
-  <div
-    bind:this={tooltipEl}
-    class="health-tooltip"
-    style="top: {tooltipTop}px; left: {tooltipLeft}px;"
-  >
+{#if isTooltipOpen}
+  <div {@attach portalToBody} {@attach tooltipPosition} class="health-tooltip">
     {#each rows as row (row.colorClass)}
       <div class="ht-row">
         <span class="ht-dot {row.colorClass}"></span>
@@ -166,14 +180,15 @@
 <style>
   .health-bar {
     display: flex;
-    width: calc(100% - 36px);
-    margin: var(--spacing-1-5) 18px var(--spacing-2-5);
+    align-items: center;
+    width: calc(100% - var(--spacing-8));
+    margin: var(--spacing-1-5) var(--spacing-4) var(--spacing-2-5);
     border-radius: var(--radius-sm);
     height: 4px;
-    overflow: hidden;
-    background: var(--bg-elevated);
+    overflow: visible;
+    background: transparent;
     cursor: pointer;
-    transition: height var(--transition-fast);
+    touch-action: manipulation;
     border: none;
     padding: 0;
     font: inherit;
@@ -189,14 +204,52 @@
     flex: 0 0 64px;
   }
 
-  .health-bar:hover,
-  .health-bar:focus-visible {
+  .health-track {
+    display: flex;
+    width: 100%;
+    height: 4px;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    background: var(--bg-elevated);
+    transition: height var(--transition-fast);
+  }
+
+  .health-bar.compact .health-track {
     height: 6px;
+  }
+
+  @media (hover: hover) {
+    .health-bar:hover {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .health-bar:hover .health-track {
+      height: 6px;
+    }
+  }
+
+  .health-bar:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
 
+  @media (max-width: 768px), (pointer: coarse) {
+    .health-bar {
+      min-height: 44px;
+      height: auto;
+      margin-top: 0;
+      margin-bottom: 0;
+    }
+
+    .health-bar.compact {
+      min-height: 44px;
+      height: auto;
+    }
+  }
+
   .health-segment {
+    display: block;
     height: 100%;
     transition: width var(--duration-slow) var(--ease-out);
   }
@@ -218,7 +271,7 @@
   }
 
   .health-segment.system {
-    background-color: var(--fg-faint);
+    background-color: var(--border-strong);
   }
 
   .health-tooltip {
@@ -269,7 +322,7 @@
   }
 
   .ht-dot.color-system {
-    background: var(--fg-faint);
+    background: var(--border-strong);
   }
 
   .ht-label {

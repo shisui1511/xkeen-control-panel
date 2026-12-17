@@ -71,7 +71,6 @@
       bind:value={newFileName}
       placeholder={$t('editor.file_name')}
       class="input"
-      style="width: 100%;"
       aria-describedby={createWord ? 'new-file-hint' : undefined}
       onkeydown={(e) => e.key === 'Enter' && handleCreate()}
     />
@@ -100,7 +99,6 @@
       bind:value={renameTarget}
       placeholder={$t('editor.new_name')}
       class="input"
-      style="width: 100%;"
       aria-describedby={renameWord ? 'rename-file-hint' : undefined}
       onkeydown={(e) => e.key === 'Enter' && handleRename()}
     />

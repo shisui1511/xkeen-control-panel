@@ -380,7 +380,7 @@
     padding: var(--spacing-4);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
-    background: var(--bg-card-subtle);
+    background: var(--surface-tint);
   }
 
   /* Строка получает фокус программно после создания профиля (tabindex=-1) */
@@ -390,7 +390,7 @@
   }
 
   .pr.is-active {
-    border-color: var(--accent-border);
+    border-color: var(--accent-line);
   }
 
   .pr-info {

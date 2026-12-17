@@ -48,12 +48,23 @@
   }
 
   // Телефон: лист тянут вниз за шапку (с ручкой), чтобы закрыть
-  let containerEl: HTMLDivElement | null = $state(null);
+  let containerEl: HTMLDivElement | null = null;
+  const trackContainer: Attachment<HTMLDivElement> = (el) => {
+    containerEl = el;
+    return () => {
+      containerEl = null;
+    };
+  };
+  function requestClose() {
+    if (closeDisabled) return;
+    onclose();
+  }
+
   const sheetSwipe = swipeToDismiss({
     direction: 'down',
-    onDismiss: () => onclose(),
+    onDismiss: requestClose,
     target: () => containerEl,
-    enabled: () => window.matchMedia('(max-width: 768px)').matches
+    enabled: () => !closeDisabled && window.matchMedia('(max-width: 768px)').matches
   });
 
   // Диалог рендерится только внутри {#if isOpen}, поэтому вложения на его контейнере
@@ -134,7 +145,7 @@
 
   function handleKeydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
-      onclose();
+      requestClose();
       return;
     }
     if (event.key === 'Tab' && !event.defaultPrevented) {
@@ -159,10 +170,10 @@
 </script>
 
 {#if isOpen}
-  <div class="modal-backdrop" role="presentation" onclick={onclose}>
+  <div class="modal-backdrop" role="presentation" onclick={requestClose}>
     <div
-      class="modal-container {className}"
-      bind:this={containerEl}
+      class={['modal-container', className]}
+      {@attach trackContainer}
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel || undefined}
@@ -179,8 +190,9 @@
       <header class="modal-header" {@attach sheetSwipe}>
         <h2 id={titleId} class="modal-title">{title}</h2>
         <button
+          type="button"
           class="modal-close-btn"
-          onclick={onclose}
+          onclick={requestClose}
           disabled={closeDisabled}
           aria-label={$t('app.close')}
           title={closeDisabled && closeTitle ? closeTitle : $t('app.close')}
@@ -212,13 +224,11 @@
   .modal-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.65);
-    -webkit-backdrop-filter: blur(2px);
-    backdrop-filter: blur(2px);
+    background: var(--scrim);
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: var(--z-overlay);
+    z-index: var(--z-modal);
     padding: var(--spacing-6);
     animation: modal-backdrop-in var(--duration-fast) var(--ease-out);
   }
@@ -226,9 +236,7 @@
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    box-shadow:
-      0 30px 60px -16px rgba(0, 0, 0, 0.7),
-      0 0 0 1px rgba(255, 255, 255, 0.02) inset;
+    box-shadow: var(--shadow-xl);
     width: 100%;
     max-width: 520px;
     max-height: 90vh;
@@ -244,7 +252,7 @@
     justify-content: space-between;
     padding: var(--spacing-3-5) var(--spacing-5);
     border-bottom: 1px solid var(--border);
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.02), transparent);
+    background: linear-gradient(180deg, var(--surface-tint-faint), transparent);
   }
   .modal-title {
     font-size: var(--font-size-base);
@@ -264,6 +272,7 @@
     border-radius: var(--radius-sm);
     color: var(--fg-dim);
     cursor: pointer;
+    touch-action: manipulation;
     display: grid;
     place-items: center;
     transition:
@@ -274,13 +283,16 @@
     cursor: not-allowed;
     opacity: 0.4;
   }
-  .modal-close-btn:hover:not(:disabled) {
-    background: var(--surface-tint);
-    color: var(--fg-primary);
+  @media (hover: hover) {
+    .modal-close-btn:hover:not(:disabled) {
+      background: var(--surface-tint);
+      color: var(--fg-primary);
+    }
   }
   .modal-content {
     padding: var(--spacing-5);
     overflow-y: auto;
+    overscroll-behavior: contain;
     color: var(--fg-primary);
     font-size: var(--font-size-base);
   }
@@ -291,41 +303,46 @@
   @media (max-width: 768px) {
     .modal-backdrop {
       align-items: flex-end;
-      padding: 0;
-      padding-top: env(safe-area-inset-top);
+      padding: var(--safe-top) 0 0;
     }
     .modal-container {
       width: 100%;
       max-width: none !important;
+      max-height: 92vh;
       max-height: 92dvh;
-      border-radius: 16px 16px 0 0;
+      border-radius: var(--radius-xl) var(--radius-xl) 0 0;
       border-bottom: 0;
-      padding-bottom: env(safe-area-inset-bottom);
+      padding-bottom: var(--safe-bottom);
       animation-name: sheet-in;
     }
     .modal-header {
       position: relative;
-      padding: 18px var(--spacing-2) var(--spacing-2-5) var(--spacing-4);
+      padding: var(--spacing-5) max(var(--spacing-2), var(--safe-right)) var(--spacing-2-5)
+        max(var(--spacing-4), var(--safe-left));
       touch-action: none;
     }
     /* Ручка листа: подсказывает, что лист можно смахнуть вниз */
     .modal-header::before {
       content: '';
       position: absolute;
-      top: 6px;
+      top: var(--spacing-1-5);
       left: 50%;
       width: 36px;
       height: 4px;
-      border-radius: 2px;
+      border-radius: var(--radius-full);
       background: var(--border-strong);
       transform: translateX(-50%);
     }
-    .modal-close-btn {
-      width: 40px;
-      height: 40px;
-    }
     .modal-content {
-      padding: var(--spacing-3-5) var(--spacing-4) 18px;
+      padding: var(--spacing-3-5) max(var(--spacing-4), var(--safe-right)) var(--spacing-5)
+        max(var(--spacing-4), var(--safe-left));
+    }
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .modal-close-btn {
+      width: 44px;
+      height: 44px;
     }
   }
 

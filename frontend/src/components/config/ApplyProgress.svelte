@@ -55,6 +55,7 @@
   import { t } from '../../i18n';
   import Button from '../Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';
+  import { motion } from '../../lib/motion.svelte';
   import {
     layerSnapshot,
     applyStartedHere,
@@ -113,8 +114,7 @@
   // Карточка появилась — прокручиваем к ней, не дёргая страницу при reduced-motion.
   // Карточка есть в разметке, только пока она видна, поэтому прокрутка — при её монтировании
   const scrollIntoViewOnShow: Attachment<HTMLElement> = (node) => {
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    node.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+    node.scrollIntoView({ block: 'nearest', behavior: motion.reduced ? 'auto' : 'smooth' });
   };
 
   const kernelLabel = (k: string) => KERNEL_LABELS[k] ?? k;
@@ -524,7 +524,6 @@
 
   @media (max-width: 768px) {
     .progress-actions :global(.btn) {
-      min-height: 44px;
       flex: 1;
     }
   }

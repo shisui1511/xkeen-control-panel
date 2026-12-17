@@ -409,6 +409,7 @@
   title={$t('cfg.preset.title')}
   maxWidth="720px"
   testid="preset-modal"
+  closeDisabled={busy}
   onclose={() => void close()}
 >
   <div class="pm-body" data-mode={mode}>
@@ -549,14 +550,19 @@
       {/if}
 
       {#if selectedId !== '' && view !== null}
-        <section class="pm-block" aria-live="polite" data-testid="preset-plan">
+        <section
+          class="pm-block"
+          aria-live="polite"
+          aria-busy={planLoading}
+          data-testid="preset-plan"
+        >
           <h3 class="pm-title">{$t('cfg.preset.plan_title')}</h3>
           {#if planError !== ''}
             <div class="alert alert-error pm-alert" role="alert" data-testid="preset-plan-error">
               <Icon name="warning" size={16} class="pm-alert-icon" />
               <span>{planError}</span>
             </div>
-          {:else if plan === null}
+          {:else if planLoading || plan === null}
             <div class="pm-plan-wait" data-testid="preset-plan-loading">
               <span class="spinner" aria-hidden="true"></span>
               <span>{$t('cfg.preset.plan_title')}…</span>
@@ -686,7 +692,7 @@
   }
 
   .pm-card:hover:not(.pm-disabled) {
-    background: var(--bg-hover);
+    background: var(--hover);
   }
 
   .pm-card.pm-selected {
@@ -779,7 +785,7 @@
 
   .pm-check input {
     flex-shrink: 0;
-    margin-top: 3px;
+    margin-top: var(--spacing-0-5);
     accent-color: var(--accent);
   }
 
@@ -863,7 +869,7 @@
 
   .pm-alert :global(.pm-alert-icon) {
     flex-shrink: 0;
-    margin-top: 3px;
+    margin-top: var(--spacing-0-5);
   }
 
   .pm-footer {
@@ -887,10 +893,6 @@
 
     .pm-check input {
       margin-top: 0;
-    }
-
-    .pm-footer :global(.btn) {
-      min-height: 44px;
     }
   }
 

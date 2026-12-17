@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { BatchProgressState } from '../lib/batchLatencyTester';
   import { t } from '../i18n';
+  import Spinner from './Spinner.svelte';
 
   interface Props {
     progress: BatchProgressState;
@@ -19,7 +20,7 @@
     {#if progress.currentNodeFlag}
       <span aria-hidden="true">{progress.currentNodeFlag}</span>
     {:else}
-      <span class="lat-spinner" aria-hidden="true"></span>
+      <Spinner size={18} />
     {/if}
   </div>
 
@@ -37,13 +38,13 @@
 
     {#if progress.retrying}
       <div class="progress-retry-badge">
-        <span class="lat-spinner"></span>
+        <Spinner size={12} tone="current" />
         {$t('proxies.rate_limit_retry', { seconds: progress.retrySeconds })}
       </div>
     {/if}
 
     <div class="progress-track">
-      <div class="progress-fill" style="width: {percent}%"></div>
+      <div class="progress-fill" style:width="{percent}%"></div>
     </div>
   </div>
 

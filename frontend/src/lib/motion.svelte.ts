@@ -5,6 +5,7 @@ import {
   fly as svelteFly,
   scale as svelteScale,
   slide as svelteSlide,
+  type EasingFunction,
   type FadeParams,
   type FlyParams,
   type ScaleParams,
@@ -14,10 +15,12 @@ import {
 import { flip as svelteFlip, type AnimationConfig, type FlipParams } from 'svelte/animate';
 import { cubicOut } from 'svelte/easing';
 
+export type { EasingFunction, FadeParams, FlyParams, ScaleParams, SlideParams, TransitionConfig };
+
 // Движение в панели. Анимации гасятся по двум причинам: системная настройка
 // prefers-reduced-motion и переключатель «Анимации» в настройках (localStorage
 // 'animations' = 'false'). CSS-анимации гасит атрибут data-motion="reduced" на <html>
-// (правила в styles/global.css; первый кадр ставит public/theme-init.js). Переходы Svelte
+// (правила в styles/tokens.css; первый кадр ставит public/theme-init.js). Переходы Svelte
 // идут через Web Animations API и CSS-правила не видят, поэтому их обёртки ниже сами
 // обнуляют длительность.
 
@@ -46,8 +49,12 @@ export const motion = {
 function applyAttribute() {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  if (disabledBySetting) root.setAttribute('data-motion', 'reduced');
-  else root.removeAttribute('data-motion');
+  const hasReduced = root.getAttribute('data-motion') === 'reduced';
+  if (disabledBySetting) {
+    if (!hasReduced) root.setAttribute('data-motion', 'reduced');
+  } else if (hasReduced) {
+    root.removeAttribute('data-motion');
+  }
 }
 
 export function initMotion() {
@@ -69,14 +76,18 @@ export function setAnimationsEnabled(enabled: boolean) {
 export const easeOut = cubicOut;
 
 /**
- * Шкала длительностей для переходов Svelte (мс) — та же, что токены --duration-* в
- * styles/global.css: появление и уход одного элемента в CSS и в скрипте идут в одном темпе.
+ * Шкала длительностей для переходов Svelte (мс) — синхронизирована с токенами
+ * --duration-* в styles/tokens.css.
  */
 export const DURATION = {
+  instant: 80,
   fast: 140,
   exit: 160,
   enter: 200,
-  move: 260
+  move: 260,
+  slow: 400,
+  spin: 800,
+  pulse: 1600
 } as const;
 
 function still<T extends object>(params: T): T {
@@ -89,6 +100,14 @@ export function fade(node: Element, params: FadeParams = {}): TransitionConfig {
 
 export function fly(node: Element, params: FlyParams = {}): TransitionConfig {
   return svelteFly(node, still(params));
+}
+
+export function drawerFade(node: Element, params: FadeParams = {}): TransitionConfig {
+  return fade(node, { duration: DURATION.fast, ...params });
+}
+
+export function drawerFly(node: Element, params: FlyParams = {}): TransitionConfig {
+  return fly(node, { duration: DURATION.enter, easing: easeOut, ...params });
 }
 
 export function slide(node: Element, params: SlideParams = {}): TransitionConfig {
@@ -108,19 +127,19 @@ export function flip(
 }
 
 /**
- * Появление страницы: короткий подъём на несколько пикселей с проявлением.
+ * Появление страницы: чистый opacity без transform (GPU-композитно и без сдвига макета).
  * Только на вход: уходящая страница исчезает сразу, иначе две страницы на
  * мгновение стоят друг под другом и макет прыгает.
  */
 export function pageIn(
-  node: Element,
-  { duration = DURATION.enter, y = 6 }: { duration?: number; y?: number } = {}
+  _node: Element,
+  { duration = DURATION.fast }: { duration?: number } = {}
 ): TransitionConfig {
   if (motion.reduced) return { duration: 0 };
   return {
     duration,
     easing: cubicOut,
-    css: (tt, u) => `opacity: ${tt}; transform: translateY(${u * y}px);`
+    css: (t) => `opacity: ${t};`
   };
 }
 
@@ -129,25 +148,58 @@ export function pageIn(
  * Пишет на контейнер --ind-x/--ind-y/--ind-w/--ind-h и data-indicator:
  * "ready" — позиция известна, "animate" — позицию можно менять с переходом
  * (ставится кадром позже, чтобы индикатор не выезжал из нуля при монтировании).
- * Контейнер должен быть позиционирован (position: relative), индикатор рисует CSS.
+ * Кэширует последний замер геометрии, пропуская повторные style.setProperty.
  */
 export function slidingIndicator(activeSelector: string): Attachment<HTMLElement> {
   return (el) => {
     let raf = 0;
     let armRaf = 0;
+    let destroyed = false;
     let firstPaint = true;
+    let lastX = Number.NaN;
+    let lastY = Number.NaN;
+    let lastW = Number.NaN;
+    let lastH = Number.NaN;
+
+    const resetCache = () => {
+      lastX = Number.NaN;
+      lastY = Number.NaN;
+      lastW = Number.NaN;
+      lastH = Number.NaN;
+    };
 
     const measure = () => {
+      if (destroyed) return;
       const active = el.querySelector<HTMLElement>(activeSelector);
       if (!active || active.offsetWidth === 0) {
-        el.removeAttribute('data-indicator');
+        if (el.hasAttribute('data-indicator')) el.removeAttribute('data-indicator');
         firstPaint = true;
+        resetCache();
         return;
       }
-      el.style.setProperty('--ind-x', `${active.offsetLeft}px`);
-      el.style.setProperty('--ind-y', `${active.offsetTop}px`);
-      el.style.setProperty('--ind-w', `${active.offsetWidth}px`);
-      el.style.setProperty('--ind-h', `${active.offsetHeight}px`);
+
+      const x = active.offsetLeft;
+      const y = active.offsetTop;
+      const w = active.offsetWidth;
+      const h = active.offsetHeight;
+
+      if (x !== lastX) {
+        lastX = x;
+        el.style.setProperty('--ind-x', `${x}px`);
+      }
+      if (y !== lastY) {
+        lastY = y;
+        el.style.setProperty('--ind-y', `${y}px`);
+      }
+      if (w !== lastW) {
+        lastW = w;
+        el.style.setProperty('--ind-w', `${w}px`);
+      }
+      if (h !== lastH) {
+        lastH = h;
+        el.style.setProperty('--ind-h', `${h}px`);
+      }
+
       if (firstPaint) {
         firstPaint = false;
         el.setAttribute('data-indicator', 'ready');
@@ -161,6 +213,7 @@ export function slidingIndicator(activeSelector: string): Attachment<HTMLElement
     };
 
     const scheduled = () => {
+      if (destroyed) return;
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(measure);
     };
@@ -193,10 +246,12 @@ export function slidingIndicator(activeSelector: string): Attachment<HTMLElement
     document.fonts?.ready.then(scheduled).catch(() => {});
 
     return () => {
+      destroyed = true;
       cancelAnimationFrame(raf);
       cancelAnimationFrame(armRaf);
       mutationObserver.disconnect();
       resizeObserver?.disconnect();
+      resetCache();
       el.removeAttribute('data-indicator');
     };
   };

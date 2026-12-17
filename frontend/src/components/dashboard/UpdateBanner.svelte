@@ -39,7 +39,7 @@
       <a class="btn btn-primary btn-sm" href="#/settings?tab=updates">
         {$t('dash.update_banner_open')}
       </a>
-      <button class="btn btn-secondary btn-sm" onclick={hide}>
+      <button type="button" class="btn btn-secondary btn-sm" onclick={hide}>
         {$t('dash.update_banner_hide')}
       </button>
     </div>
@@ -53,11 +53,15 @@
     justify-content: space-between;
     gap: var(--spacing-3) var(--spacing-4);
     flex-wrap: wrap;
-    margin-bottom: 18px;
+    margin-bottom: var(--spacing-4);
     padding: var(--spacing-3) var(--spacing-3-5);
     border-radius: var(--radius-md);
     background: var(--accent-soft);
     border: 1px solid var(--accent-line);
+  }
+
+  .update-banner .badge {
+    background: var(--badge-surface);
   }
 
   .update-banner-text {

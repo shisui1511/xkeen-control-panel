@@ -4,14 +4,13 @@
   import { showToast, showConfirm, isXray } from './stores';
   import { apiFetch } from './lib/api';
   import { formatBytes } from './lib/format';
+  import { motion } from './lib/motion.svelte';
   import PageHeader from './PageHeader.svelte';
   import Button from './components/Button.svelte';
   import Select from './components/Select.svelte';
   import LiveIndicator from './components/LiveIndicator.svelte';
   import SegmentedControl from './components/SegmentedControl.svelte';
   import XrayDevicesPanel from './components/logs/XrayDevicesPanel.svelte';
-
-  let { onSwitchTab }: { onSwitchTab?: (tab: string) => void } = $props();
 
   interface LogEntry {
     id: number;
@@ -204,7 +203,12 @@
     autoScroll = true;
     toolbarHidden = false;
     jumping = true;
-    if (logContainer) logContainer.scrollTo({ top: logContainer.scrollHeight, behavior: 'smooth' });
+    if (logContainer) {
+      logContainer.scrollTo({
+        top: logContainer.scrollHeight,
+        behavior: motion.reduced ? 'auto' : 'smooth'
+      });
+    }
   }
 
   function updateSources() {
@@ -346,10 +350,10 @@
         showToast('success', $t('logs.level_updated', { level: newLevel.toUpperCase() }));
       } else {
         const err = await res.json();
-        showToast('error', err?.error || 'Failed to update level');
+        showToast('error', err?.error || $t('logs.level_update_error'));
       }
     } catch (e: any) {
-      showToast('error', e?.message || 'Failed to change log level');
+      showToast('error', e?.message || $t('logs.level_update_error'));
     } finally {
       isUpdatingLevel = false;
     }
@@ -524,13 +528,43 @@
     }
   }
 
-  async function copyRow(entry: LogEntry) {
+  function fallbackCopyText(text: string): boolean {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.pointerEvents = 'none';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
     try {
-      const line = `[${entry.timestamp}] [${entry.source}] [${entry.level.toUpperCase()}] ${entry.subsystem ? `[${entry.subsystem}] ` : ''}${entry.message}`;
-      await navigator.clipboard.writeText(line);
-      showToast('success', $t('logs.copied'));
+      ok = document.execCommand('copy');
     } catch {
-      showToast('error', 'Failed to copy');
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  async function writeClipboard(text: string): Promise<boolean> {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Резервный путь для LAN HTTP / отказа доступа
+    }
+    return fallbackCopyText(text);
+  }
+
+  async function copyRow(entry: LogEntry) {
+    const line = `[${entry.timestamp}] [${entry.source}] [${entry.level.toUpperCase()}] ${entry.subsystem ? `[${entry.subsystem}] ` : ''}${entry.message}`;
+    if (await writeClipboard(line)) {
+      showToast('success', $t('logs.copied'));
+    } else {
+      showToast('error', $t('rules.clipboard_error'));
     }
   }
 
@@ -777,7 +811,8 @@
               <span>{$t('logs.export_filtered')}</span>
             </button>
             <button
-              class="btn btn-secondary btn-sm btn-icon"
+              type="button"
+              class="btn btn-secondary btn-sm btn-icon-only"
               onclick={exportFull}
               title={$t('logs.export_full')}
               aria-label={$t('logs.export_full')}
@@ -870,7 +905,8 @@
                 {filteredLogs.length}/{logs.length}
               </span>
               <button
-                class="clear-search-btn"
+                type="button"
+                class="clear-search-btn tap-zone-44"
                 onclick={() => (filter = '')}
                 title={$t('logs.clear_search')}
                 aria-label={$t('logs.clear_search')}
@@ -965,7 +1001,7 @@
 
                   <button
                     type="button"
-                    class="copy-row-btn"
+                    class="copy-row-btn tap-zone-44"
                     onclick={() => copyRow(item.log)}
                     title={$t('logs.copy_row')}
                     aria-label={$t('logs.copy_row')}
@@ -977,6 +1013,7 @@
                       fill="none"
                       stroke="currentColor"
                       stroke-width="2"
+                      aria-hidden="true"
                     >
                       <rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path
                         d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
@@ -997,6 +1034,7 @@
                 fill="none"
                 stroke="currentColor"
                 stroke-width="1.5"
+                aria-hidden="true"
               >
                 <circle cx="12" cy="12" r="10" /><line x1="8" y1="12" x2="16" y2="12" />
               </svg>
@@ -1079,174 +1117,12 @@
     display: flex;
     flex-direction: column;
     height: 100vh;
+    height: 100dvh;
     box-sizing: border-box;
-    padding: var(--spacing-6) var(--spacing-8) var(--spacing-4);
+    padding: var(--spacing-6) max(var(--spacing-8), var(--safe-right))
+      max(var(--spacing-4), var(--safe-bottom)) max(var(--spacing-8), var(--safe-left));
     gap: var(--spacing-3-5);
     background: var(--bg);
-  }
-
-  /* Телефон: страница ровно между шапкой (69 px) и нижней панелью, консоль
-     забирает всю оставшуюся высоту. Панель управления сжата: кнопки потока —
-     одной строкой значков (подписи остаются для диктора и в подсказке),
-     поиск и уровень — одной строкой, источники листаются вбок */
-  @media (max-width: 768px) {
-    /* Панель фильтров уезжает, пока листают вниз, и возвращается при движении
-       вверх; с фокусом внутри (идёт поиск) остаётся на месте */
-    .logs-toolbar {
-      max-height: 320px;
-      transition:
-        max-height var(--duration-move) var(--ease-out),
-        opacity var(--transition-fast),
-        padding var(--duration-move) var(--ease-out),
-        margin var(--duration-move) var(--ease-out);
-    }
-
-    .logs-toolbar.tb-collapsed:not(:focus-within) {
-      max-height: 0;
-      padding-top: 0;
-      padding-bottom: 0;
-      margin-bottom: calc(-1 * var(--spacing-2-5));
-      border-width: 0;
-      opacity: 0;
-      overflow: hidden;
-      pointer-events: none;
-    }
-
-    .logs-page {
-      height: calc(100dvh - var(--mhdr-h) - env(safe-area-inset-top) - var(--dock-space));
-      padding: var(--spacing-3) var(--spacing-3) var(--spacing-2);
-      gap: var(--spacing-2);
-    }
-
-    .logs-page :global(.page-header-subtitle) {
-      display: none;
-    }
-
-    .logs-toolbar {
-      flex-direction: column;
-      align-items: stretch;
-      gap: var(--spacing-2);
-      padding: var(--spacing-2);
-    }
-
-    .tb-group.tb-stream {
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      scrollbar-width: none;
-      gap: var(--spacing-1-5);
-    }
-
-    .tb-stream::-webkit-scrollbar {
-      display: none;
-    }
-
-    .tb-stream > .btn,
-    .tb-stream .export-split > .btn:first-child {
-      min-width: 40px;
-      min-height: 36px;
-      justify-content: center;
-      flex-shrink: 0;
-    }
-
-    .tb-stream > .btn > span,
-    .tb-stream .export-split > .btn:first-child > span {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip: rect(0 0 0 0);
-      white-space: nowrap;
-    }
-
-    .tb-stream .export-split .btn-icon {
-      min-height: 36px;
-    }
-
-    .tb-stream .runtime-level-control {
-      margin-left: auto;
-      flex-shrink: 0;
-    }
-
-    .tb-stream .runtime-level-control .ctrl-label {
-      display: none;
-    }
-
-    .tb-group.tb-filters {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: var(--spacing-2);
-    }
-
-    .tb-filters .search-wrap {
-      grid-column: 1;
-      width: 100%;
-    }
-
-    .tb-filters .search-input,
-    .tb-filters .search-input:focus {
-      width: 100%;
-      height: 36px;
-      font-size: var(--font-size-lg);
-    }
-
-    .tb-filters :global(.level-select-wrap) {
-      grid-column: 2;
-      grid-row: 1;
-      min-width: 0;
-    }
-
-    .tb-filters .source-pills {
-      grid-column: 1 / -1;
-      overflow-x: auto;
-    }
-
-    .source-pills .source-pill {
-      padding: 7px var(--spacing-2-5);
-    }
-
-    .logs-console {
-      min-height: 160px;
-    }
-
-    .tb-stream .export-split,
-    .tb-stream .runtime-level-control {
-      flex-shrink: 0;
-    }
-
-    /* Строка лога: меньше места под время и источник — больше под сообщение */
-    .log-row {
-      padding: 0 var(--spacing-1) 0 var(--spacing-2);
-    }
-
-    .log-row .col-ts {
-      width: 62px;
-    }
-
-    .log-row .col-src {
-      width: 44px;
-      margin-right: var(--spacing-1);
-      overflow: hidden;
-    }
-
-    .log-row .col-src .src-tag {
-      max-width: 100%;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      vertical-align: middle;
-    }
-
-    .log-row .col-level {
-      width: 34px;
-      margin-right: var(--spacing-1);
-    }
-  }
-
-  /* Без наведения (сенсорный экран) кнопка копирования строки всегда видна */
-  @media (hover: none) {
-    .copy-row-btn {
-      opacity: 0.55;
-      padding: var(--spacing-1) var(--spacing-2);
-    }
   }
 
   .flash-health-badge {
@@ -1283,10 +1159,10 @@
 
   .flash-alert-tag {
     background: var(--danger);
-    color: var(--btn-primary-text);
+    color: var(--on-danger);
     font-size: var(--font-size-xs);
-    font-weight: 700;
-    padding: 1px 5px;
+    font-weight: 600;
+    padding: 1px var(--spacing-1-5);
     border-radius: var(--radius-sm);
   }
 
@@ -1418,7 +1294,7 @@
 
   .search-input {
     height: 30px;
-    padding: 0 54px 0 28px;
+    padding: 0 var(--spacing-16) 0 var(--spacing-8);
     font-size: var(--font-size-xs);
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
@@ -1442,7 +1318,7 @@
     right: 22px;
     font-size: var(--font-size-xs);
     color: var(--accent);
-    font-weight: 700;
+    font-weight: 600;
     font-family: var(--font-family-mono);
   }
 
@@ -1477,10 +1353,10 @@
     display: inline-flex;
     max-width: 100%;
     overflow-x: auto;
+    overflow-y: hidden;
     scrollbar-width: none;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    overflow: hidden;
     background: var(--bg-elevated);
     padding: 1px;
   }
@@ -1488,7 +1364,7 @@
   .source-pill {
     flex-shrink: 0;
     white-space: nowrap;
-    padding: 3px var(--spacing-2);
+    padding: var(--spacing-1) var(--spacing-2);
     font-size: var(--font-size-xs);
     font-weight: 600;
     color: var(--fg-secondary);
@@ -1503,25 +1379,28 @@
 
   .source-pill:hover {
     color: var(--fg-primary);
-    background: var(--bg-hover);
+    background: var(--hover);
   }
 
   .source-pill.active {
     background: var(--accent);
     color: var(--btn-primary-text);
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .source-pill.error-tab.active {
     background: var(--danger);
-    color: var(--btn-primary-text);
+    color: var(--on-danger);
   }
 
-  /* Log Console Pane */
+  /* Log Console Pane — always-dark invariant terminal palette */
   .logs-console {
     position: relative;
     flex: 1;
     min-height: 200px;
+    color-scheme: dark;
+    contain: content;
+    overscroll-behavior: contain;
     background: var(--bg-terminal);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
@@ -1529,10 +1408,29 @@
     overflow-x: hidden;
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
-    line-height: 28px;
+    font-variant-ligatures: none;
+    hyphens: none;
+    line-height: var(--leading-normal);
     color: var(--fg-terminal);
     scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
+    scrollbar-color: var(--scrollbar-terminal-thumb) var(--scrollbar-terminal-track);
+  }
+
+  .logs-console ::selection {
+    background: var(--fg-terminal-selection);
+    color: var(--fg-terminal);
+  }
+
+  .logs-console::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-terminal-thumb);
+  }
+
+  .logs-console::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-terminal-thumb-hover);
+  }
+
+  .logs-console::-webkit-scrollbar-track {
+    background: var(--scrollbar-terminal-track);
   }
 
   .logs-console.wrap-mode {
@@ -1555,7 +1453,7 @@
     padding: 0 var(--spacing-3);
     box-sizing: border-box;
     white-space: nowrap;
-    border-bottom: 1px solid var(--border-light);
+    border-bottom: 1px solid color-mix(in srgb, var(--fg-terminal) 8%, transparent);
     transition: background var(--transition-fast);
   }
 
@@ -1565,43 +1463,52 @@
     align-items: flex-start;
   }
 
-  .log-row:hover {
-    background: var(--hover);
+  .log-row:focus-within .copy-row-btn,
+  .copy-row-btn:focus-visible {
+    opacity: 1;
   }
 
-  .log-row:hover .copy-row-btn {
-    opacity: 1;
+  @media (hover: hover) {
+    .log-row:hover {
+      background: color-mix(in srgb, var(--fg-terminal-info) 10%, transparent);
+    }
+
+    .log-row:hover .copy-row-btn {
+      opacity: 1;
+    }
   }
 
   /* Полоса слева — ошибку и предупреждение видно краем глаза при быстрой прокрутке */
   .row-error {
-    box-shadow: inset 3px 0 0 var(--danger);
-    background: color-mix(in srgb, var(--danger) 9%, transparent);
-    color: var(--danger);
-  }
-
-  .row-error:hover {
-    background: color-mix(in srgb, var(--danger) 15%, transparent);
+    box-shadow: inset 3px 0 0 var(--fg-terminal-danger);
+    background: color-mix(in srgb, var(--fg-terminal-danger) 10%, transparent);
+    color: var(--fg-terminal-danger);
   }
 
   .row-warning {
-    background: color-mix(in srgb, var(--warning) 8%, transparent);
-    color: var(--warning);
-    box-shadow: inset 3px 0 0 var(--warning);
+    background: color-mix(in srgb, var(--fg-terminal-warning) 9%, transparent);
+    color: var(--fg-terminal-warning);
+    box-shadow: inset 3px 0 0 var(--fg-terminal-warning);
   }
 
-  .row-warning:hover {
-    background: color-mix(in srgb, var(--warning) 14%, transparent);
+  @media (hover: hover) {
+    .row-error:hover {
+      background: color-mix(in srgb, var(--fg-terminal-danger) 16%, transparent);
+    }
+
+    .row-warning:hover {
+      background: color-mix(in srgb, var(--fg-terminal-warning) 15%, transparent);
+    }
   }
 
   .row-debug {
-    color: var(--fg-dim);
+    color: var(--fg-terminal-dim);
   }
 
   .col-ts {
     flex-shrink: 0;
     width: 70px;
-    color: var(--fg-dim);
+    color: var(--fg-terminal-dim);
     font-size: var(--font-size-xs);
   }
 
@@ -1613,13 +1520,13 @@
 
   .src-tag {
     display: inline-block;
-    padding: 1px 5px;
+    padding: 1px var(--spacing-1-5);
     font-size: var(--font-size-xs);
     font-weight: 600;
     border-radius: var(--radius-xs);
-    background: var(--surface-tint);
-    color: var(--fg-dim);
-    line-height: 18px;
+    background: color-mix(in srgb, var(--fg-terminal) 8%, transparent);
+    color: var(--fg-terminal-dim);
+    line-height: var(--leading-normal);
     vertical-align: middle;
     max-width: 70px;
     overflow: hidden;
@@ -1635,40 +1542,40 @@
 
   .lvl-badge {
     display: inline-block;
-    line-height: 18px;
+    line-height: var(--leading-normal);
     vertical-align: middle;
     padding: 1px var(--spacing-1);
     font-size: var(--font-size-xs);
-    font-weight: 800;
+    font-weight: 600;
     border-radius: var(--radius-xs);
     letter-spacing: 0.5px;
   }
 
   .lvl-error {
-    background: var(--danger);
-    color: var(--btn-primary-text);
+    background: var(--fg-terminal-danger);
+    color: var(--bg-terminal);
   }
 
   .lvl-warn {
-    background: var(--warning);
-    color: var(--btn-primary-text);
+    background: var(--fg-terminal-warning);
+    color: var(--bg-terminal);
   }
 
   .lvl-info {
-    background: color-mix(in srgb, var(--accent) 20%, transparent);
-    color: var(--accent);
+    background: color-mix(in srgb, var(--fg-terminal-info) 20%, transparent);
+    color: var(--fg-terminal-info);
   }
 
   .lvl-debug {
-    background: color-mix(in srgb, var(--fg-dim) 20%, transparent);
-    color: var(--fg-dim);
+    background: color-mix(in srgb, var(--fg-terminal-dim) 20%, transparent);
+    color: var(--fg-terminal-dim);
   }
 
   .col-subsystem {
     flex-shrink: 0;
-    color: var(--accent);
+    color: var(--fg-terminal-info);
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     margin-right: var(--spacing-2);
   }
 
@@ -1682,22 +1589,22 @@
   .wrap-mode .col-msg {
     overflow: visible;
     text-overflow: clip;
-    word-break: break-word;
+    overflow-wrap: anywhere;
   }
 
   :global(.log-mark) {
-    background: var(--warning);
-    color: var(--btn-primary-text);
+    background: var(--fg-terminal-warning);
+    color: var(--bg-terminal);
     padding: 0 var(--spacing-0-5);
-    border-radius: 2px;
-    font-weight: 700;
+    border-radius: var(--radius-xs);
+    font-weight: 600;
   }
 
   .copy-row-btn {
     opacity: 0;
     background: transparent;
     border: none;
-    color: var(--fg-dim);
+    color: var(--fg-terminal-dim);
     cursor: pointer;
     padding: var(--spacing-0-5) var(--spacing-1);
     border-radius: var(--radius-xs);
@@ -1708,9 +1615,11 @@
     flex-shrink: 0;
   }
 
-  .copy-row-btn:hover {
-    color: var(--fg-terminal);
-    background: var(--surface-tint);
+  @media (hover: hover) {
+    .copy-row-btn:hover {
+      color: var(--fg-terminal);
+      background: color-mix(in srgb, var(--fg-terminal) 10%, transparent);
+    }
   }
 
   /* Empty State */
@@ -1721,7 +1630,7 @@
     justify-content: center;
     height: 100%;
     min-height: 180px;
-    color: var(--fg-dim);
+    color: var(--fg-terminal-dim);
     text-align: center;
     gap: var(--spacing-2);
   }
@@ -1734,8 +1643,7 @@
 
   .empty-desc {
     font-size: var(--font-size-xs);
-    color: var(--fg-terminal);
-    opacity: 0.75;
+    color: var(--fg-terminal-dim);
   }
 
   /* Floating Pause Banner */
@@ -1745,7 +1653,7 @@
     left: 50%;
     transform: translateX(-50%);
     background: var(--bg-terminal);
-    border: 1px solid var(--accent);
+    border: 1px solid var(--fg-terminal-info);
     box-shadow: var(--shadow-md);
     border-radius: var(--radius-full);
     padding: var(--spacing-1-5) var(--spacing-3-5);
@@ -1754,7 +1662,7 @@
     gap: var(--spacing-2-5);
     font-size: var(--font-size-xs);
     color: var(--fg-terminal);
-    z-index: 10;
+    z-index: var(--z-sticky);
     animation: fadeIn var(--duration-enter) var(--ease-out);
   }
 
@@ -1788,5 +1696,180 @@
 
   .footer-live {
     font-weight: 600;
+  }
+
+  /* Телефон: страница ровно между шапкой (69 px) и нижней панелью, консоль
+     забирает всю оставшуюся высоту. Панель управления сжата: кнопки потока —
+     одной строкой значков (подписи остаются для диктора и в подсказке),
+     поиск и уровень — одной строкой, источники листаются вбок */
+  @media (max-width: 768px) {
+    /* Панель фильтров уезжает, пока листают вниз, и возвращается при движении
+       вверх; с фокусом внутри (идёт поиск) остаётся на месте */
+    .logs-toolbar {
+      max-height: 320px;
+      transition: opacity var(--transition-fast);
+    }
+
+    .logs-toolbar.tb-collapsed:not(:focus-within) {
+      max-height: 0;
+      padding-top: 0;
+      padding-bottom: 0;
+      margin-bottom: calc(-1 * var(--spacing-2-5));
+      border-width: 0;
+      opacity: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    .logs-page {
+      height: calc(100vh - var(--mhdr-total) - max(var(--dock-space), var(--safe-bottom)));
+      height: calc(100dvh - var(--mhdr-total) - max(var(--dock-space), var(--safe-bottom)));
+      padding: var(--spacing-3) max(var(--spacing-3), var(--safe-right)) var(--spacing-2)
+        max(var(--spacing-3), var(--safe-left));
+      gap: var(--spacing-2);
+    }
+
+    .logs-page :global(.page-header-subtitle) {
+      display: none;
+    }
+
+    .logs-toolbar {
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--spacing-2);
+      padding: var(--spacing-2);
+    }
+
+    .tb-group.tb-stream {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      gap: var(--spacing-1-5);
+    }
+
+    .tb-stream::-webkit-scrollbar {
+      display: none;
+    }
+
+    .tb-stream > .btn,
+    .tb-stream .export-split > .btn:first-child {
+      min-width: var(--btn-h);
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .tb-stream > .btn > span,
+    .tb-stream .export-split > .btn:first-child > span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+
+    .tb-stream .runtime-level-control {
+      margin-left: auto;
+      flex-shrink: 0;
+    }
+
+    .tb-stream .runtime-level-control .ctrl-label {
+      display: none;
+    }
+
+    .tb-group.tb-filters {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: var(--spacing-2);
+    }
+
+    .tb-filters .search-wrap {
+      grid-column: 1;
+      width: 100%;
+    }
+
+    .tb-filters .search-input,
+    .tb-filters .search-input:focus {
+      width: 100%;
+      min-height: var(--input-h);
+      height: auto;
+      font-size: var(--font-size-lg);
+    }
+
+    .tb-filters :global(.level-select-wrap) {
+      grid-column: 2;
+      grid-row: 1;
+      min-width: 0;
+    }
+
+    .tb-filters .source-pills {
+      grid-column: 1 / -1;
+      overflow-x: auto;
+    }
+
+    .source-pills .source-pill {
+      padding: var(--spacing-2) var(--spacing-2-5);
+    }
+
+    .logs-console {
+      min-height: 160px;
+    }
+
+    .tb-stream .export-split,
+    .tb-stream .runtime-level-control {
+      flex-shrink: 0;
+    }
+
+    /* Строка лога: меньше места под время и источник — больше под сообщение */
+    .log-row {
+      padding: 0 var(--spacing-1) 0 var(--spacing-2);
+    }
+
+    .log-row .col-ts {
+      width: 62px;
+    }
+
+    .log-row .col-src {
+      width: 44px;
+      margin-right: var(--spacing-1);
+      overflow: hidden;
+    }
+
+    .log-row .col-src .src-tag {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      vertical-align: middle;
+    }
+
+    .log-row .col-level {
+      width: 34px;
+      margin-right: var(--spacing-1);
+    }
+  }
+
+  /* Без наведения (сенсорный экран) кнопка копирования строки всегда видна */
+  @media (hover: none), (pointer: coarse) {
+    .copy-row-btn {
+      opacity: 1;
+      min-width: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: var(--spacing-1) var(--spacing-2);
+      touch-action: manipulation;
+    }
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .source-pill {
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .jump-latest {
+      min-height: 44px;
+    }
   }
 </style>

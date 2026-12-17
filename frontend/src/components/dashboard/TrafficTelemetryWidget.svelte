@@ -146,7 +146,7 @@
   .live-dot-active {
     background-color: var(--success);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 22%, transparent);
-    animation: livePulse 2s infinite;
+    animation: livePulse var(--duration-pulse) infinite;
   }
 
   @keyframes livePulse {
@@ -163,18 +163,6 @@
   .telemetry-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  /* Телефон: три колонки остаются, ячейки плотнее */
-  @container telemetry (max-width: 480px) {
-    .telemetry-box {
-      min-height: 0;
-      padding: var(--spacing-3);
-    }
-
-    .box-value {
-      font-size: var(--font-size-xl);
-    }
   }
 
   .telemetry-box {
@@ -239,5 +227,17 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  /* Телефон: три колонки остаются, ячейки плотнее */
+  @container telemetry (max-width: 480px) {
+    .telemetry-box {
+      min-height: 0;
+      padding: var(--spacing-3);
+    }
+
+    .box-value {
+      font-size: var(--font-size-xl);
+    }
   }
 </style>

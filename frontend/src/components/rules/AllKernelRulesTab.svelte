@@ -1,6 +1,14 @@
 <script lang="ts">
   import { t } from '../../i18n';
+  import type { Attachment } from 'svelte/attachments';
+  import {
+    clampToViewport,
+    observeViewportReposition,
+    portalFocus,
+    portalToBody
+  } from '../../lib/portal';
   import Select from '../Select.svelte';
+  import Spinner from '../Spinner.svelte';
   import EmptyState from '../EmptyState.svelte';
   import RulesIcon from '../../lib/components/icons/Rules.svelte';
   import { showToast } from '../../stores';
@@ -22,6 +30,9 @@
   let typeFilter = $state('');
   let proxyFilter = $state('');
   let activeDropdownKey = $state<string | null>(null);
+  let dropdownOpensUp = $state(false);
+  let activeAnchorEl: HTMLElement | null = null;
+  let activeMenuEl: HTMLElement | null = null;
 
   // Dynamic filter options
   let availableTypes = $derived.by(() => {
@@ -60,49 +71,120 @@
 
   function getRuleBadgeClass(type: string): string {
     const tLower = (type || '').toLowerCase();
-    if (tLower.includes('domain')) return 'rule-badge-accent';
-    if (tLower.includes('geo')) return 'rule-badge-success';
-    if (tLower.includes('ip') || tLower.includes('cidr')) return 'rule-badge-warning';
-    if (tLower === 'match') return 'rule-badge-dim';
-    return 'rule-badge-neutral';
+    if (tLower.includes('domain')) return 'badge-info';
+    if (tLower.includes('geo')) return 'badge-success';
+    if (tLower.includes('ip') || tLower.includes('cidr')) return 'badge-warning';
+    return 'badge-neutral';
   }
 
   function getTargetBadgeClass(target: string): string {
     const tUpper = (target || '').toUpperCase();
-    if (tUpper === 'DIRECT') return 'target-badge-direct';
-    if (tUpper === 'REJECT') return 'target-badge-reject';
-    return 'target-badge-proxy';
+    if (tUpper === 'DIRECT') return 'badge-success';
+    if (tUpper === 'REJECT') return 'badge-danger';
+    return 'badge-info';
+  }
+
+  function fallbackCopyText(text: string): boolean {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.pointerEvents = 'none';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  async function writeClipboard(text: string): Promise<boolean> {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Резервный путь для LAN HTTP / отказа доступа
+    }
+    return fallbackCopyText(text);
   }
 
   async function copyPayload(payload: string) {
-    activeDropdownKey = null;
-    try {
-      await navigator.clipboard.writeText(payload);
+    closeDropdown();
+    if (await writeClipboard(payload)) {
       showToast('success', $t('app.copied'));
-    } catch {
+    } else {
       showToast('error', $t('rules.clipboard_error'));
     }
   }
 
   async function copyFullRule(rule: KernelRule) {
-    activeDropdownKey = null;
+    closeDropdown();
     const text = `${rule.type},${rule.payload},${rule.proxy}`;
-    try {
-      await navigator.clipboard.writeText(text);
+    if (await writeClipboard(text)) {
       showToast('success', $t('app.copied'));
-    } catch {
+    } else {
       showToast('error', $t('rules.clipboard_error'));
     }
   }
 
-  function toggleDropdown(e: MouseEvent, key: string) {
-    e.stopPropagation();
-    activeDropdownKey = activeDropdownKey === key ? null : key;
+  function closeDropdown() {
+    activeDropdownKey = null;
+    activeAnchorEl = null;
   }
 
-  function handleWindowClick() {
-    activeDropdownKey = null;
+  function toggleDropdown(e: MouseEvent, key: string) {
+    e.stopPropagation();
+    if (activeDropdownKey === key) {
+      closeDropdown();
+    } else {
+      activeAnchorEl = e.currentTarget as HTMLElement;
+      activeDropdownKey = key;
+    }
   }
+
+  function handleWindowClick(e: MouseEvent) {
+    if (!activeDropdownKey) return;
+    if (activeMenuEl?.contains(e.target as Node)) return;
+    closeDropdown();
+  }
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && activeDropdownKey) {
+      closeDropdown();
+    }
+  }
+
+  const positionDropdown: Attachment<HTMLElement> = (menu) => {
+    activeMenuEl = menu;
+    const place = () => {
+      if (!activeAnchorEl) return;
+      const anchor = activeAnchorEl.getBoundingClientRect();
+      const rect = menu.getBoundingClientRect();
+      const width = rect.width || 160;
+      const height = rect.height || 80;
+      let desiredTop = anchor.bottom + 4;
+      const opensUp = desiredTop + height > window.innerHeight - 8 && anchor.top - height - 4 >= 8;
+      if (opensUp) {
+        desiredTop = anchor.top - height - 4;
+      }
+      dropdownOpensUp = opensUp;
+      const pos = clampToViewport(anchor.right - width, desiredTop, width, height, 8);
+      menu.style.left = `${pos.left}px`;
+      menu.style.top = `${pos.top}px`;
+    };
+    const stop = observeViewportReposition(place);
+    return () => {
+      stop();
+      if (activeMenuEl === menu) activeMenuEl = null;
+    };
+  };
 
   function resetFilters() {
     searchQuery = '';
@@ -111,7 +193,7 @@
   }
 </script>
 
-<svelte:window onclick={handleWindowClick} />
+<svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} />
 
 <div class="kernel-rules-container">
   <!-- Filter Toolbar -->
@@ -120,13 +202,14 @@
       <div class="search-field">
         <input
           type="text"
-          class="input search-input filter-input font-mono"
+          class="input search-input filter-input input-mono"
           placeholder={$t('rules.all_rules_search_placeholder')}
           bind:value={searchQuery}
         />
         {#if searchQuery}
           <button
-            class="clear-search-btn"
+            type="button"
+            class="clear-search-btn tap-zone-44"
             onclick={() => (searchQuery = '')}
             aria-label={$t('app.clear')}
             title={$t('app.clear')}
@@ -170,7 +253,7 @@
   <!-- Loading State -->
   {#if loading}
     <div class="card loading-card">
-      <div class="spinner"></div>
+      <Spinner size={28} />
       <span>{$t('app.loading')}</span>
     </div>
   {:else if rules.length === 0}
@@ -216,22 +299,34 @@
                 </td>
                 <td class="col-actions">
                   <button
+                    type="button"
                     class="btn-more"
                     onclick={(e) => toggleDropdown(e, 'rule_' + i)}
                     aria-label={$t('rules.actions_col')}
+                    aria-haspopup="menu"
+                    aria-expanded={activeDropdownKey === 'rule_' + i}
                     title={$t('rules.actions_col')}
                   >
                     ⋯
                   </button>
                   {#if activeDropdownKey === 'rule_' + i}
                     <div
+                      {@attach portalToBody}
+                      {@attach positionDropdown}
+                      {@attach portalFocus(() => activeAnchorEl)}
                       class="dropdown-menu"
-                      class:dropdown-menu-up={i >= nonMatchRules.length - 2}
+                      class:dropdown-menu-up={dropdownOpensUp}
+                      role="menu"
+                      tabindex="-1"
                     >
-                      <button onclick={() => copyPayload(rule.payload)}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => copyPayload(rule.payload)}
+                      >
                         {$t('rules.copy_payload')}
                       </button>
-                      <button onclick={() => copyFullRule(rule)}>
+                      <button type="button" role="menuitem" onclick={() => copyFullRule(rule)}>
                         {$t('rules.copy_rule')}
                       </button>
                     </div>
@@ -255,19 +350,32 @@
                   </td>
                   <td class="col-actions">
                     <button
+                      type="button"
                       class="btn-more"
                       onclick={(e) => toggleDropdown(e, 'match_' + j)}
                       aria-label={$t('rules.actions_col')}
+                      aria-haspopup="menu"
+                      aria-expanded={activeDropdownKey === 'match_' + j}
                       title={$t('rules.actions_col')}
                     >
                       ⋯
                     </button>
                     {#if activeDropdownKey === 'match_' + j}
-                      <div class="dropdown-menu dropdown-menu-up">
-                        <button onclick={() => copyPayload(rule.proxy)}>
+                      <div
+                        {@attach portalToBody}
+                        {@attach positionDropdown}
+                        class="dropdown-menu"
+                        class:dropdown-menu-up={dropdownOpensUp}
+                        role="menu"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onclick={() => copyPayload(rule.proxy)}
+                        >
                           {$t('rules.copy_payload')}
                         </button>
-                        <button onclick={() => copyFullRule(rule)}>
+                        <button type="button" role="menuitem" onclick={() => copyFullRule(rule)}>
                           {$t('rules.copy_rule')}
                         </button>
                       </div>
@@ -317,7 +425,7 @@
 
   .search-input {
     width: 100%;
-    padding: var(--spacing-2) 28px var(--spacing-2) var(--spacing-3);
+    padding: var(--spacing-2) var(--spacing-8) var(--spacing-2) var(--spacing-3);
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
@@ -349,7 +457,7 @@
   }
 
   .search-input:focus {
-    outline: none;
+    outline: 2px solid transparent;
     border-color: var(--accent);
     box-shadow: 0 0 0 2px var(--accent-soft);
   }
@@ -380,21 +488,12 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 48px;
+    padding: var(--spacing-12);
     gap: var(--spacing-3);
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     color: var(--fg-secondary);
-  }
-
-  .spinner {
-    width: 28px;
-    height: 28px;
-    border: 2px solid var(--border);
-    border-top-color: var(--accent);
-    border-radius: 50%;
-    animation: spin var(--duration-spin) linear infinite;
   }
 
   .table-card {
@@ -427,7 +526,7 @@
   }
 
   td {
-    padding: 9px var(--spacing-3-5);
+    padding: var(--spacing-2-5) var(--spacing-3-5);
     border-bottom: 1px solid var(--border-light);
     color: var(--fg-primary);
     vertical-align: middle;
@@ -472,70 +571,12 @@
   }
 
   .text-break {
-    word-break: break-all;
+    overflow-wrap: anywhere;
   }
 
   .match-payload {
     color: var(--fg-dim);
     font-style: italic;
-  }
-
-  .badge {
-    display: inline-block;
-    font-size: var(--font-size-xs);
-    font-weight: 600;
-    padding: var(--spacing-0-5) 7px;
-    border-radius: var(--radius-sm);
-    letter-spacing: 0.02em;
-    white-space: nowrap;
-  }
-
-  .rule-badge-accent {
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
-    color: var(--accent);
-    border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
-  }
-
-  .rule-badge-success {
-    background: color-mix(in srgb, var(--success) 12%, transparent);
-    color: var(--success);
-    border: 1px solid color-mix(in srgb, var(--success) 25%, transparent);
-  }
-
-  .rule-badge-warning {
-    background: color-mix(in srgb, var(--warning) 12%, transparent);
-    color: var(--warning);
-    border: 1px solid color-mix(in srgb, var(--warning) 25%, transparent);
-  }
-
-  .rule-badge-dim {
-    background: color-mix(in srgb, var(--fg-dim) 12%, transparent);
-    color: var(--fg-secondary);
-    border: 1px solid color-mix(in srgb, var(--fg-dim) 22%, transparent);
-  }
-
-  .rule-badge-neutral {
-    background: var(--bg-elevated);
-    color: var(--fg-secondary);
-    border: 1px solid var(--border);
-  }
-
-  .target-badge-direct {
-    background: color-mix(in srgb, var(--success) 14%, transparent);
-    color: var(--success);
-    border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
-  }
-
-  .target-badge-reject {
-    background: color-mix(in srgb, var(--danger) 14%, transparent);
-    color: var(--danger);
-    border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
-  }
-
-  .target-badge-proxy {
-    background: color-mix(in srgb, var(--accent) 14%, transparent);
-    color: var(--accent);
-    border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
   }
 
   .btn-more {
@@ -563,14 +604,12 @@
   }
 
   .dropdown-menu {
-    position: absolute;
-    right: 4px;
-    top: 32px;
+    position: fixed;
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     box-shadow: var(--shadow-md);
-    z-index: var(--z-dropdown);
+    z-index: var(--z-popover);
     min-width: 160px;
     display: flex;
     flex-direction: column;
@@ -579,8 +618,6 @@
   }
 
   .dropdown-menu-up {
-    top: auto;
-    bottom: 32px;
     animation-name: menuPopUp;
   }
 
@@ -632,8 +669,18 @@
     }
 
     .dropdown-menu {
-      right: 0;
       min-width: 140px;
+    }
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .btn-more {
+      min-width: 44px;
+      min-height: 44px;
+    }
+
+    .dropdown-menu button {
+      min-height: 44px;
     }
   }
 </style>

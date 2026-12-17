@@ -40,7 +40,7 @@
 
 <div class="editor-statusbar">
   <div class="sb-left">
-    <span>Ln {cursorLine}, Col {cursorCol}</span>
+    <span>{$t('editor.cursor_pos', { line: cursorLine, col: cursorCol })}</span>
     <span class="status-tip status-shortcut-tip">
       <kbd>{isMac ? '⌘' : 'Ctrl'}</kbd>+<kbd>S</kbd>
       {$t('editor.to_save')}
@@ -53,6 +53,7 @@
       class:active={schemaEnabled}
       onclick={onToggleSchema}
       type="button"
+      aria-pressed={schemaEnabled}
       title={$t(schemaEnabled ? 'editor.schema_on' : 'editor.schema_off')}
       aria-label={$t(schemaEnabled ? 'editor.schema_on' : 'editor.schema_off')}
     >
@@ -64,6 +65,7 @@
       class:active={expertMode}
       onclick={onToggleExpertMode}
       type="button"
+      aria-pressed={expertMode}
       title={$t(expertMode ? 'editor.expert_on' : 'editor.expert_off')}
       aria-label={$t(expertMode ? 'editor.expert_on' : 'editor.expert_off')}
     >
@@ -92,7 +94,12 @@
         {$t('editor.backups_status_error')}
       </button>
     {:else if hasApplies || (backupsStatus === 'ready' && backupCount > 0)}
-      <button class="backups-toggle-btn tap-zone-44" onclick={() => onToggleDrawer?.()}>
+      <button
+        type="button"
+        class="backups-toggle-btn tap-zone-44"
+        aria-expanded={drawerOpen}
+        onclick={() => onToggleDrawer?.()}
+      >
         <svg
           width="10"
           height="10"
@@ -102,6 +109,7 @@
           stroke-width="2.5"
           class="chevron-icon"
           class:rotated={drawerOpen}
+          aria-hidden="true"
         >
           <polyline points="18 15 12 9 6 15"></polyline>
         </svg>
@@ -176,9 +184,11 @@
     line-height: 1.3;
   }
 
-  .chip-toggle:hover {
-    background: var(--hover);
-    color: var(--fg-primary);
+  @media (hover: hover) {
+    .chip-toggle:hover {
+      background: var(--hover);
+      color: var(--fg-primary);
+    }
   }
 
   .chip-toggle.active {
@@ -205,7 +215,7 @@
     height: 6px;
     background-color: currentColor;
     border-radius: 50%;
-    animation: ks-dot-bounce 1.4s infinite ease-in-out both;
+    animation: ks-dot-bounce var(--duration-pulse) infinite ease-in-out both;
   }
   .ks-dot:nth-child(1) {
     animation-delay: -0.32s;
@@ -257,9 +267,11 @@
     color: var(--warning);
   }
 
-  .backups-toggle-btn:hover {
-    background: var(--hover);
-    color: var(--fg-primary);
+  @media (hover: hover) {
+    .backups-toggle-btn:hover {
+      background: var(--hover);
+      color: var(--fg-primary);
+    }
   }
 
   .chevron-icon {

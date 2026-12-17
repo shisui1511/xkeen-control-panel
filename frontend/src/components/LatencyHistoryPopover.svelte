@@ -2,6 +2,7 @@
   import type { Attachment } from 'svelte/attachments';
   import { t } from '../i18n';
   import { formatTimeAgo } from '../lib/batchLatencyTester';
+  import { portalToBody, observeViewportReposition, clampToViewport } from '../lib/portal';
 
   interface HistoryItem {
     time: string;
@@ -17,6 +18,9 @@
 
   let { proxyName, history = [], anchorEl, onclose: onClose }: Props = $props();
 
+  const uid = $props.id();
+  const titleId = `${uid}-title`;
+
   let top = $state(0);
   let left = $state(0);
 
@@ -27,27 +31,23 @@
     const anchorRect = anchorEl.getBoundingClientRect();
     const popoverRect = popoverEl.getBoundingClientRect();
 
-    let newTop = anchorRect.bottom + 8;
-    let newLeft = anchorRect.left + anchorRect.width / 2 - popoverRect.width / 2;
+    let desiredTop = anchorRect.bottom + 8;
+    const desiredLeft = anchorRect.left + anchorRect.width / 2 - popoverRect.width / 2;
 
-    // Viewport overflow bounds checks
-    const padding = 12;
-    if (newLeft < padding) {
-      newLeft = padding;
-    } else if (newLeft + popoverRect.width > window.innerWidth - padding) {
-      newLeft = window.innerWidth - popoverRect.width - padding;
-    }
-
-    if (newTop + popoverRect.height > window.innerHeight - padding) {
+    if (desiredTop + popoverRect.height > window.innerHeight - 8) {
       // Show above anchor if bottom overflows
-      newTop = anchorRect.top - popoverRect.height - 8;
-      if (newTop < padding) {
-        newTop = padding;
-      }
+      desiredTop = anchorRect.top - popoverRect.height - 8;
     }
 
-    top = newTop;
-    left = newLeft;
+    const clamped = clampToViewport(
+      desiredLeft,
+      desiredTop,
+      popoverRect.width,
+      popoverRect.height,
+      8
+    );
+    top = clamped.top;
+    left = clamped.left;
   }
 
   // Позиция и закрытие всплывающего окна: слушатели живут, пока жив элемент;
@@ -57,7 +57,7 @@
 
     function handlePointerDown(e: PointerEvent) {
       const target = e.target as Node | null;
-      if (!popoverEl.contains(target) && anchorEl && !anchorEl.contains(target)) {
+      if (!popoverEl.contains(target) && (!anchorEl || !anchorEl.contains(target))) {
         onClose();
       }
     }
@@ -68,20 +68,14 @@
       }
     }
 
-    place();
+    const stopReposition = observeViewportReposition(place);
     window.addEventListener('pointerdown', handlePointerDown, true);
     window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('resize', place);
-    window.addEventListener('scroll', place, true);
-    // Initial position
-    const timer = setTimeout(place, 0);
 
     return () => {
-      clearTimeout(timer);
+      stopReposition();
       window.removeEventListener('pointerdown', handlePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('resize', place);
-      window.removeEventListener('scroll', place, true);
     };
   };
 
@@ -106,15 +100,17 @@
 </script>
 
 <div
+  {@attach portalToBody}
   {@attach popover}
   class="latency-history-popover"
   style="top: {top}px; left: {left}px;"
   role="dialog"
   aria-modal="false"
+  aria-labelledby={titleId}
   tabindex="-1"
 >
   <div class="popover-header">
-    <div class="popover-title" title={proxyName}>
+    <div class="popover-title" id={titleId} title={proxyName}>
       {$t('proxies.history_title', { nodeName: proxyName })}
     </div>
     <button type="button" class="popover-close-btn" onclick={onClose} aria-label={$t('app.close')}>
@@ -136,7 +132,9 @@
             style="height: {getBarHeight(item.delay)}%; background-color: {getBarColor(
               item.delay
             )};"
-            title="{item.delay > 0 ? item.delay + ' ms' : 'timeout'} ({formatTimeAgo(
+            title="{item.delay > 0
+              ? `${item.delay} ${$t('app.ms')}`
+              : $t('proxies.rt.status.timeout')} ({formatTimeAgo(
               new Date(item.time).getTime(),
               $t
             )})"
@@ -152,7 +150,7 @@
             {formatTimeAgo(new Date(item.time).getTime(), $t)}
           </span>
           <span class="history-badge {getLatencyBadgeClass(item.delay)}">
-            {item.delay > 0 ? `${item.delay} ms` : 'timeout'}
+            {item.delay > 0 ? `${item.delay} ${$t('app.ms')}` : $t('proxies.rt.status.timeout')}
           </span>
         </div>
       {/each}
@@ -168,9 +166,7 @@
     background: var(--bg-elevated);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-lg);
-    box-shadow:
-      0 12px 32px -4px rgba(0, 0, 0, 0.6),
-      0 0 0 1px var(--surface-tint);
+    box-shadow: var(--shadow-lg);
     padding: var(--spacing-3-5);
     color: var(--fg-primary);
     font-family: var(--font-family-sans);
@@ -215,6 +211,10 @@
     font-size: var(--font-size-xl);
     line-height: 1;
     cursor: pointer;
+    touch-action: manipulation;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     padding: 0 var(--spacing-1);
     border-radius: var(--radius-sm);
     transition: color var(--transition-fast);
@@ -222,6 +222,13 @@
 
   .popover-close-btn:hover {
     color: var(--fg-primary);
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .popover-close-btn {
+      min-width: 44px;
+      min-height: 44px;
+    }
   }
 
   .popover-empty {
@@ -261,15 +268,17 @@
   .sparkline-bar {
     flex: 1;
     min-width: 6px;
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
     transition:
       height var(--transition-move),
       opacity var(--transition-fast);
     cursor: pointer;
   }
 
-  .sparkline-bar:hover {
-    opacity: 0.8;
+  @media (hover: hover) {
+    .sparkline-bar:hover {
+      opacity: 0.8;
+    }
   }
 
   .history-list {

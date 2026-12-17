@@ -2,7 +2,7 @@
   import { t } from '../i18n';
   import { isSidebarOpen, isConflict, isMihomo, mihomoApiAvailable, navCaps } from '../stores';
   import { showProxiesNavFor } from '../lib/navCaps';
-  import Icon from '../lib/components/Icon.svelte';
+  import Icon, { type IconName } from '../lib/components/Icon.svelte';
 
   // Нижняя панель разделов на телефоне (≤768 px): четыре частых раздела под большим
   // пальцем и «Ещё» — открывает то же выдвижное меню, что и кнопка в шапке.
@@ -20,7 +20,7 @@
   const showProxiesNav = $derived($isConflict ? false : showProxiesNavFor($navCaps, true));
   const showApiBadge = $derived($isMihomo && !$mihomoApiAvailable);
 
-  const items = $derived([
+  const items: { tab: string; icon: IconName; label: string; badge?: boolean }[] = $derived([
     { tab: 'dashboard', icon: 'dashboard', label: $t('nav.dashboard') },
     showProxiesNav === true
       ? { tab: 'proxies', icon: 'proxies', label: $t('nav.proxies'), badge: showApiBadge }
@@ -55,8 +55,7 @@
   {/each}
   <button
     type="button"
-    class="dock-item"
-    class:is-lit={inMenu}
+    class={['dock-item', inMenu && 'is-lit']}
     aria-haspopup="dialog"
     aria-expanded={$isSidebarOpen}
     onclick={onOpenMenu}
@@ -87,9 +86,9 @@
       z-index: var(--z-dock);
       display: grid;
       grid-template-columns: repeat(5, 1fr);
-      height: calc(var(--dock-h) + env(safe-area-inset-bottom));
-      padding: 0 max(var(--spacing-1), env(safe-area-inset-left)) env(safe-area-inset-bottom)
-        max(var(--spacing-1), env(safe-area-inset-right));
+      height: calc(var(--dock-h) + var(--safe-bottom));
+      padding: 0 max(var(--spacing-1), var(--safe-right)) var(--safe-bottom)
+        max(var(--spacing-1), var(--safe-left));
       /* Тёмная во всех темах, как шапка: светлые чернила задаются здесь, а не
          токенами текста, которые в «Тумане» тёмные */
       background: var(--bg-deep);
@@ -101,8 +100,18 @@
     @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
       .bottom-dock {
         background: color-mix(in srgb, var(--bg-deep) 88%, transparent);
-        -webkit-backdrop-filter: blur(18px) saturate(1.6);
-        backdrop-filter: blur(18px) saturate(1.6);
+        -webkit-backdrop-filter: blur(var(--blur-chrome));
+        backdrop-filter: blur(var(--blur-chrome));
+      }
+    }
+
+    @media (forced-colors: active) {
+      .bottom-dock {
+        background: Canvas;
+        color: CanvasText;
+        border-top: 1px solid CanvasText;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
       }
     }
   }
@@ -122,7 +131,7 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
+    gap: var(--spacing-0-5);
     min-width: 0;
     padding: var(--spacing-1-5) var(--spacing-0-5) var(--spacing-1);
     border: 0;
@@ -131,12 +140,13 @@
     font: inherit;
     text-decoration: none;
     cursor: pointer;
+    touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
     transition: color var(--transition-fast);
   }
 
   .dock-item:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--on-deep-accent);
     outline-offset: -4px;
     border-radius: var(--radius-md);
   }
@@ -184,10 +194,10 @@
   .dock-item[aria-current='page'] .dock-led,
   .dock-item.is-lit .dock-led {
     width: 32px;
-    background: var(--accent);
+    background: var(--on-deep-accent);
     box-shadow:
-      0 0 8px var(--accent),
-      0 0 18px rgba(var(--accent-rgb), 0.45);
+      0 0 8px var(--on-deep-accent),
+      0 0 18px color-mix(in srgb, var(--on-deep-accent) 45%, transparent);
   }
 
   .dock-item:active .dock-icon {
@@ -201,14 +211,7 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--warning);
+    background: var(--on-deep-warning);
     box-shadow: 0 0 0 2px var(--bg-deep);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .dock-led,
-    .dock-icon {
-      transition: none;
-    }
   }
 </style>

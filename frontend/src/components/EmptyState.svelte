@@ -28,12 +28,23 @@
     plain?: boolean;
     oncta?: () => void;
   } = $props();
+  function sanitizeHref(raw: string): string {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('//')) return '';
+    if (trimmed.startsWith('#') || trimmed.startsWith('/') || /^https?:\/\//i.test(trimmed)) {
+      return trimmed;
+    }
+    return '';
+  }
+
+  const safeHref = $derived(sanitizeHref(ctaHref));
 </script>
 
 <div
-  class="empty-state"
-  class:empty-state--plain={plain}
-  class:empty-state--warning={tone === 'warning'}
+  class={[
+    'empty-state',
+    { 'empty-state--plain': plain, 'empty-state--warning': tone === 'warning' }
+  ]}
   role="status"
   aria-label={title}
 >
@@ -44,12 +55,14 @@
   {/if}
   <h2 class="empty-state__title">{title}</h2>
   <p class="empty-state__description">{description}</p>
-  {#if ctaText && ctaHref}
-    <a class="btn btn-{ctaVariant} tap-zone-44" href={ctaHref}>{ctaText}</a>
+  {#if ctaText && safeHref}
+    <a class={['btn', `btn-${ctaVariant}`, 'empty-state__cta', 'tap-zone-44']} href={safeHref}>
+      {ctaText}
+    </a>
   {:else if ctaText && oncta}
     <Button
       variant={ctaVariant}
-      class="tap-zone-44"
+      class="empty-state__cta tap-zone-44"
       loading={ctaLoading}
       title={ctaText}
       onclick={oncta}
@@ -109,8 +122,11 @@
     color: var(--fg-primary);
     margin: 0;
   }
-  .empty-state > :global(.btn) {
+  .empty-state__cta,
+  .empty-state > :global(.empty-state__cta) {
     margin-top: var(--spacing-2);
+    min-height: var(--btn-h);
+    text-decoration: none;
   }
   .empty-state__description {
     font-size: var(--font-size-sm);

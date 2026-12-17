@@ -26,7 +26,6 @@
   // и скрывает её, пока открыта другая вкладка: открытые файлы и несохранённые правки живут.
   let { active = true }: { active?: boolean } = $props();
 
-  let activePath = $state<string | null>(null);
   let activeFileInfo = $state<ConfigFileInfo | undefined>(undefined);
 
   type DiffState = { status: 'loading' | 'ready'; diff?: LayerDiff };
@@ -125,8 +124,7 @@
 <section class="files-tab" data-testid="files-tab" hidden={!active}>
   <Editor
     {active}
-    onactivefile={(p, f) => {
-      activePath = p;
+    onactivefile={(_p, f) => {
       activeFileInfo = f;
     }}
   >

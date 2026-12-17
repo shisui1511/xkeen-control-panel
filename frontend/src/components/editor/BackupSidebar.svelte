@@ -5,6 +5,7 @@
   import Button from '../Button.svelte';
   import EmptyState from '../EmptyState.svelte';
   import Skeleton from '../Skeleton.svelte';
+  import Spinner from '../Spinner.svelte';
 
   interface DiffGroup {
     type: 'added' | 'removed' | 'collapsed' | 'unchanged';
@@ -99,7 +100,7 @@
       {@render panelApplies()}
     </div>
   {:else}
-    <div class="drawer-layout" class:show-diff={mobileScreen === 'diff'}>
+    <div class={['drawer-layout', { 'show-diff': mobileScreen === 'diff' }]}>
       <!-- Список бэкапов слева -->
       <div class="drawer-sidebar">
         {#if status === 'error'}
@@ -127,7 +128,7 @@
           </div>
         {/if}
         {#each backups as backup (backup)}
-          <div class="backup-item" class:active={selectedBackup === backup}>
+          <div class={['backup-item', { active: selectedBackup === backup }]}>
             <button
               type="button"
               class="backup-select-btn"
@@ -173,8 +174,8 @@
             </div>
             <div class="diff-body">
               {#if backupLoading}
-                <div style="display:grid;place-items:center;height:100px;">
-                  <div class="spinner" style="--spinner-size: 24px;"></div>
+                <div class="diff-loading">
+                  <Spinner size={24} />
                 </div>
               {:else}
                 <div class="diff-lines">
@@ -309,8 +310,12 @@
   }
 
   .backup-item.active {
-    background: var(--accent-dim);
+    background: color-mix(in srgb, var(--accent-2) 18%, transparent);
     color: var(--fg-primary);
+  }
+
+  .backup-time {
+    overflow-wrap: anywhere;
   }
 
   .restore-inline-btn {
@@ -321,8 +326,23 @@
   }
 
   .backup-item:hover .restore-inline-btn,
+  .backup-item:focus-within .restore-inline-btn,
+  .restore-inline-btn:focus-visible,
   .backup-item.active .restore-inline-btn {
     opacity: 1;
+  }
+
+  @media (pointer: coarse) {
+    .restore-inline-btn {
+      opacity: 1;
+      min-height: 44px;
+    }
+
+    .backup-select-btn {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+    }
   }
 
   .drawer-main {
@@ -348,71 +368,27 @@
     border-bottom: 1px solid var(--border);
     font-size: var(--font-size-xs);
     color: var(--fg-dim);
+    overflow-wrap: anywhere;
   }
 
   .diff-body {
     flex: 1;
     overflow-y: auto;
-    padding: var(--spacing-2-5) var(--spacing-3-5);
-    background: var(--bg-page);
-    font-family: var(--font-family-mono);
-    font-size: var(--font-size-xs);
-    line-height: 1.5;
-    scrollbar-width: thin;
+    border: none;
+    border-radius: 0;
   }
 
-  .diff-body::-webkit-scrollbar {
-    width: 4px;
-    height: 4px;
-  }
-  .diff-body::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .diff-body::-webkit-scrollbar-thumb {
-    background: var(--border);
-    border-radius: var(--radius-sm);
-  }
-
-  .diff-line {
-    white-space: pre-wrap;
-    word-break: break-all;
-  }
-
-  .diff-line-added {
-    background: color-mix(in srgb, var(--success) 12%, transparent);
-    color: var(--success);
-    border-left: 3px solid var(--success);
-    padding-left: var(--spacing-1-5);
-  }
-
-  .diff-line-removed {
-    background: color-mix(in srgb, var(--danger) 12%, transparent);
-    color: var(--danger);
-    border-left: 3px solid var(--danger);
-    padding-left: var(--spacing-1-5);
-  }
-
-  .diff-line-collapsed {
-    background: var(--surface-tint-faint);
-    color: var(--fg-faint);
-    text-align: center;
-    font-style: italic;
-    padding: var(--spacing-1) 0;
-    border-top: 1px dashed var(--border);
-    border-bottom: 1px dashed var(--border);
-    margin: var(--spacing-1) 0;
-  }
-
-  .diff-line-unchanged {
-    color: var(--fg-dim);
-    padding-left: 9px;
+  .diff-loading {
+    display: grid;
+    place-items: center;
+    height: 100px;
   }
 
   .drawer-empty-state {
     display: grid;
     place-items: center;
     height: 100%;
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     font-size: var(--font-size-xs);
   }
 
@@ -422,7 +398,7 @@
       position: absolute;
       inset: 0;
       height: auto;
-      z-index: 25;
+      z-index: calc(var(--z-sticky) + 5);
       display: flex;
       flex-direction: column;
       border-top: none;
@@ -555,7 +531,7 @@
       position: sticky;
       left: 0;
       display: inline-block;
-      padding-left: 9px;
+      padding-left: var(--spacing-2-5);
     }
   }
 </style>

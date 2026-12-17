@@ -90,7 +90,6 @@
     raw: ''
   });
 
-  let xkeenStatus = $state('');
   // Возраст кэша статуса XKeen (null — свежий или неизвестен) и «холодный» кэш,
   // когда состояние ещё не определено: не выдаём его за «остановлено»
   let statusAgeSeconds = $state<number | null>(null);
@@ -288,20 +287,6 @@
               binaryPath: d.binary_path || '',
               raw: d.raw || ''
             };
-
-            const lower = xkeenInfo.raw.toLowerCase();
-            if (statusCold && !d.is_running) {
-              xkeenStatus = $t('kernel.status.unknown');
-            } else if (
-              /[\u043D][\u0435]\s*[\u0437][\u0430][\u043F][\u0443][\u0449][\u0435][\u043D]/.test(
-                lower
-              ) ||
-              lower.includes('not running')
-            ) {
-              xkeenStatus = $t('svc.kernel_not_selected');
-            } else {
-              xkeenStatus = xkeenInfo.raw;
-            }
           } else {
             parseRawText(text);
           }
@@ -310,7 +295,6 @@
         }
       } else {
         statusPollError = true;
-        xkeenStatus = $t('app.error');
         xkeenInfo = {
           isRunning: false,
           pid: 0,
@@ -323,7 +307,6 @@
       if (e?.name === 'AbortError') return;
       if (e?.status === 401) return;
       statusPollError = true;
-      xkeenStatus = $t('app.unavailable');
       xkeenInfo = {
         isRunning: false,
         pid: 0,
@@ -349,14 +332,6 @@
       binaryPath: '',
       raw: text
     };
-    if (
-      /[\u043D][\u0435]\s*[\u0437][\u0430][\u043F][\u0443][\u0449][\u0435][\u043D]/.test(lower) ||
-      lower.includes('not running')
-    ) {
-      xkeenStatus = $t('svc.kernel_not_selected');
-    } else {
-      xkeenStatus = text;
-    }
   }
 
   async function fetchKernels(signal?: AbortSignal) {
@@ -609,7 +584,14 @@
 
   async function rollbackKernel(name: string) {
     const displayName = name === 'xray' ? 'Xray' : 'Mihomo';
-    if (!confirm($t('svc.rollback_confirm_msg', { name: displayName }))) {
+    const confirmed = await showConfirm({
+      title: $t('settings.rollback_confirm_title'),
+      message: $t('svc.rollback_confirm_msg', { name: displayName }),
+      confirmLabel: $t('settings.rollback'),
+      cancelLabel: $t('app.cancel'),
+      variant: 'warning'
+    });
+    if (!confirmed) {
       return;
     }
     actionLoading[`rollback-${name}`] = true;
@@ -1050,155 +1032,168 @@
             aria-busy={switchingKernelTo !== null}
           >
             <!-- Mihomo Option -->
-            <div
-              role="radio"
-              aria-checked={activeKernel === 'mihomo'}
-              aria-disabled={cardsLocked}
-              title={$isConflict ? $t('kernel.conflict_blocked') : undefined}
-              tabindex="0"
-              class="core-radio-card kernel-card"
-              class:active={activeKernel === 'mihomo'}
-              class:switching={switchingKernelTo === 'mihomo'}
-              onclick={() => handleSwitchKernel('mihomo')}
-              onkeydown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') handleSwitchKernel('mihomo');
-              }}
-            >
-              <div class="radio-indicator">
-                <span class="radio-dot" class:checked={activeKernel === 'mihomo'}></span>
-              </div>
-              <div class="radio-body k-body">
-                <div class="radio-name">
-                  <span>Mihomo</span>
-                  {#if kernelVersion(mihomo?.current_version)}
-                    <span class="k-ver text-secondary">
-                      {kernelVersion(mihomo?.current_version)}
-                    </span>
-                  {/if}
-                  {#if activeKernel === 'mihomo'}
-                    <span class="active-pill">{$t('svc.active_label')}</span>
-                  {/if}
+            <div class="kernel-card-row" class:active={activeKernel === 'mihomo'}>
+              <div
+                role="radio"
+                aria-checked={activeKernel === 'mihomo'}
+                aria-disabled={cardsLocked}
+                title={$isConflict ? $t('kernel.conflict_blocked') : undefined}
+                tabindex="0"
+                class="core-radio-card kernel-card"
+                class:active={activeKernel === 'mihomo'}
+                class:switching={switchingKernelTo === 'mihomo'}
+                onclick={() => handleSwitchKernel('mihomo')}
+                onkeydown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleSwitchKernel('mihomo');
+                  }
+                }}
+              >
+                <div class="radio-indicator">
+                  <span class="radio-dot" class:checked={activeKernel === 'mihomo'}></span>
                 </div>
-                <div class="radio-desc k-meta">
-                  {#if !kernelsLoaded}
-                    <Skeleton type="text-line" width="90px" />
-                  {:else}
-                    {mihomo?.process_status === 'running'
-                      ? `${$t('svc.running')} · PID ${mihomo?.pid || xkeenInfo.pid || '—'}`
-                      : kernelInstalled(mihomo?.current_version, 'mihomo')
-                        ? $t('svc.stopped')
-                        : $t('kernel.status.not_installed')}
-                  {/if}
-                </div>
-                {#if notStoppedKernel === 'mihomo'}
-                  <StatusBadge variant="warning" label={$t('kernel.badge_not_stopped')} />
-                {/if}
-                {#if ($capabilities?.mihomo?.process_running || mihomo?.process_status === 'running') && $capabilities?.mihomo?.reachable && !$capabilities?.mihomo?.api_reachable}
-                  <a
-                    href={editorHash()}
-                    class="badge badge--tag badge-warning mihomo-api-badge-link"
-                    title={$t('svc.mihomo_api_unavailable_title')}
-                    onclick={(e) => e.stopPropagation()}
-                  >
-                    <StatusBadge variant="warning" label={$t('svc.mihomo_api_unavailable')} />
-                  </a>
-                {/if}
-                {#if $mihomoOfflineReason === 'api_down'}
-                  <div class="no-api-note" data-testid="mihomo-no-api-note" role="status">
-                    <span class="mihomo-no-api-line">
-                      <span class="mihomo-no-api-icon">
-                        <Icon name="warning" size={12} color="var(--warning)" />
+                <div class="radio-body k-body">
+                  <div class="radio-name">
+                    <span>Mihomo</span>
+                    {#if kernelVersion(mihomo?.current_version)}
+                      <span class="k-ver text-secondary">
+                        {kernelVersion(mihomo?.current_version)}
                       </span>
-                      <span>{$t('svc.mihomo_no_api')}</span>
-                    </span>
-                    <span class="mihomo-no-api-hint">{$t('svc.mihomo_no_api_hint')}</span>
+                    {/if}
+                    {#if activeKernel === 'mihomo'}
+                      <span class="active-pill">{$t('svc.active_label')}</span>
+                    {/if}
                   </div>
-                {/if}
+                  <div class="radio-desc k-meta">
+                    {#if !kernelsLoaded}
+                      <Skeleton type="text-line" width="90px" />
+                    {:else}
+                      {mihomo?.process_status === 'running'
+                        ? `${$t('svc.running')} · PID ${mihomo?.pid || xkeenInfo.pid || '—'}`
+                        : kernelInstalled(mihomo?.current_version, 'mihomo')
+                          ? $t('svc.stopped')
+                          : $t('kernel.status.not_installed')}
+                    {/if}
+                  </div>
+                  {#if notStoppedKernel === 'mihomo'}
+                    <StatusBadge variant="warning" label={$t('kernel.badge_not_stopped')} />
+                  {/if}
+                  {#if $mihomoOfflineReason === 'api_down'}
+                    <div class="no-api-note" data-testid="mihomo-no-api-note" role="status">
+                      <span class="mihomo-no-api-line">
+                        <span class="mihomo-no-api-icon">
+                          <Icon name="warning" size={12} color="var(--warning)" />
+                        </span>
+                        <span>{$t('svc.mihomo_no_api')}</span>
+                      </span>
+                      <span class="mihomo-no-api-hint">{$t('svc.mihomo_no_api_hint')}</span>
+                    </div>
+                  {/if}
+                </div>
               </div>
-              {#if !isRunning && kernelInstalled(mihomo?.current_version, 'mihomo')}
-                <button
-                  type="button"
-                  class="btn btn-primary btn-sm"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    controlService('start');
-                  }}
-                  disabled={cardsLocked}
-                  title={$isConflict ? $t('kernel.conflict_blocked') : $t('svc.action_start')}
-                  aria-label={$isConflict
-                    ? `${$t('svc.action_start')}: ${$t('kernel.conflict_blocked')}`
-                    : undefined}
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                    <polygon points="5 3 19 12 5 21 5 3" />
-                  </svg>
-                  {$t('svc.action_start')}
-                </button>
+              {#if (($capabilities?.mihomo?.process_running || mihomo?.process_status === 'running') && $capabilities?.mihomo?.reachable && !$capabilities?.mihomo?.api_reachable) || (!isRunning && kernelInstalled(mihomo?.current_version, 'mihomo'))}
+                <div class="kernel-card-actions">
+                  {#if ($capabilities?.mihomo?.process_running || mihomo?.process_status === 'running') && $capabilities?.mihomo?.reachable && !$capabilities?.mihomo?.api_reachable}
+                    <a
+                      href={editorHash()}
+                      class="badge badge--tag badge-warning mihomo-api-badge-link"
+                      title={$t('svc.mihomo_api_unavailable_title')}
+                    >
+                      <StatusBadge variant="warning" label={$t('svc.mihomo_api_unavailable')} />
+                    </a>
+                  {/if}
+                  {#if !isRunning && kernelInstalled(mihomo?.current_version, 'mihomo')}
+                    <button
+                      type="button"
+                      class="btn btn-primary btn-sm"
+                      onclick={() => controlService('start')}
+                      disabled={cardsLocked}
+                      title={$isConflict ? $t('kernel.conflict_blocked') : $t('svc.action_start')}
+                      aria-label={$isConflict
+                        ? `${$t('svc.action_start')}: ${$t('kernel.conflict_blocked')}`
+                        : undefined}
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                        <polygon points="5 3 19 12 5 21 5 3" />
+                      </svg>
+                      {$t('svc.action_start')}
+                    </button>
+                  {/if}
+                </div>
               {/if}
             </div>
 
             <!-- Xray Option -->
-            <div
-              role="radio"
-              aria-checked={activeKernel === 'xray'}
-              aria-disabled={cardsLocked}
-              title={$isConflict ? $t('kernel.conflict_blocked') : undefined}
-              tabindex="0"
-              class="core-radio-card kernel-card"
-              class:active={activeKernel === 'xray'}
-              class:switching={switchingKernelTo === 'xray'}
-              onclick={() => handleSwitchKernel('xray')}
-              onkeydown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') handleSwitchKernel('xray');
-              }}
-            >
-              <div class="radio-indicator">
-                <span class="radio-dot" class:checked={activeKernel === 'xray'}></span>
-              </div>
-              <div class="radio-body k-body">
-                <div class="radio-name">
-                  <span>Xray</span>
-                  {#if kernelVersion(xray?.current_version)}
-                    <span class="k-ver text-secondary">{kernelVersion(xray?.current_version)}</span>
-                  {/if}
-                  {#if activeKernel === 'xray'}
-                    <span class="active-pill">{$t('svc.active_label')}</span>
+            <div class="kernel-card-row" class:active={activeKernel === 'xray'}>
+              <div
+                role="radio"
+                aria-checked={activeKernel === 'xray'}
+                aria-disabled={cardsLocked}
+                title={$isConflict ? $t('kernel.conflict_blocked') : undefined}
+                tabindex="0"
+                class="core-radio-card kernel-card"
+                class:active={activeKernel === 'xray'}
+                class:switching={switchingKernelTo === 'xray'}
+                onclick={() => handleSwitchKernel('xray')}
+                onkeydown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleSwitchKernel('xray');
+                  }
+                }}
+              >
+                <div class="radio-indicator">
+                  <span class="radio-dot" class:checked={activeKernel === 'xray'}></span>
+                </div>
+                <div class="radio-body k-body">
+                  <div class="radio-name">
+                    <span>Xray</span>
+                    {#if kernelVersion(xray?.current_version)}
+                      <span class="k-ver text-secondary">
+                        {kernelVersion(xray?.current_version)}
+                      </span>
+                    {/if}
+                    {#if activeKernel === 'xray'}
+                      <span class="active-pill">{$t('svc.active_label')}</span>
+                    {/if}
+                  </div>
+                  <div class="radio-desc k-meta">
+                    {#if !kernelsLoaded}
+                      <Skeleton type="text-line" width="90px" />
+                    {:else}
+                      {xray?.process_status === 'running'
+                        ? `${$t('svc.running')} · PID ${xray?.pid || xkeenInfo.pid || '—'}`
+                        : kernelInstalled(xray?.current_version, 'xray')
+                          ? $t('svc.stopped')
+                          : $t('kernel.status.not_installed')}
+                    {/if}
+                  </div>
+                  {#if notStoppedKernel === 'xray'}
+                    <StatusBadge variant="warning" label={$t('kernel.badge_not_stopped')} />
                   {/if}
                 </div>
-                <div class="radio-desc k-meta">
-                  {#if !kernelsLoaded}
-                    <Skeleton type="text-line" width="90px" />
-                  {:else}
-                    {xray?.process_status === 'running'
-                      ? `${$t('svc.running')} · PID ${xray?.pid || xkeenInfo.pid || '—'}`
-                      : kernelInstalled(xray?.current_version, 'xray')
-                        ? $t('svc.stopped')
-                        : $t('kernel.status.not_installed')}
-                  {/if}
-                </div>
-                {#if notStoppedKernel === 'xray'}
-                  <StatusBadge variant="warning" label={$t('kernel.badge_not_stopped')} />
-                {/if}
               </div>
               {#if !isRunning && kernelInstalled(xray?.current_version, 'xray')}
-                <button
-                  type="button"
-                  class="btn btn-primary btn-sm"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    controlService('start');
-                  }}
-                  disabled={cardsLocked}
-                  title={$isConflict ? $t('kernel.conflict_blocked') : $t('svc.action_start')}
-                  aria-label={$isConflict
-                    ? `${$t('svc.action_start')}: ${$t('kernel.conflict_blocked')}`
-                    : undefined}
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                    <polygon points="5 3 19 12 5 21 5 3" />
-                  </svg>
-                  {$t('svc.action_start')}
-                </button>
+                <div class="kernel-card-actions">
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    onclick={() => controlService('start')}
+                    disabled={cardsLocked}
+                    title={$isConflict ? $t('kernel.conflict_blocked') : $t('svc.action_start')}
+                    aria-label={$isConflict
+                      ? `${$t('svc.action_start')}: ${$t('kernel.conflict_blocked')}`
+                      : undefined}
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                      <polygon points="5 3 19 12 5 21 5 3" />
+                    </svg>
+                    {$t('svc.action_start')}
+                  </button>
+                </div>
               {/if}
             </div>
           </div>
@@ -1500,8 +1495,7 @@
               {:else}
                 {@const busyLabel = stageLabelKey(mihomo)}
                 <button
-                  class="btn btn-sm btn-secondary"
-                  class:btn-icon={!busyLabel}
+                  class={['btn btn-sm btn-secondary', { 'btn-icon-only': !busyLabel }]}
                   onclick={() => installKernel('mihomo')}
                   disabled={mihomo?.status === 'downloading' || mihomo?.status === 'installing'}
                   title={$t(busyLabel ?? 'svc.reinstall_tooltip')}
@@ -1563,7 +1557,7 @@
                 accept=".gz,.zip,application/octet-stream,*"
               />
               <button
-                class="btn btn-sm btn-secondary btn-icon"
+                class="btn btn-sm btn-secondary btn-icon-only"
                 onclick={() => fileInputRefs['mihomo']?.click()}
                 disabled={mihomo?.status === 'downloading' ||
                   mihomo?.status === 'installing' ||
@@ -1654,8 +1648,7 @@
               {:else}
                 {@const busyLabel = stageLabelKey(xray)}
                 <button
-                  class="btn btn-sm btn-secondary"
-                  class:btn-icon={!busyLabel}
+                  class={['btn btn-sm btn-secondary', { 'btn-icon-only': !busyLabel }]}
                   onclick={() => installKernel('xray')}
                   disabled={xray?.status === 'downloading' || xray?.status === 'installing'}
                   title={$t(busyLabel ?? 'svc.reinstall_tooltip')}
@@ -1717,7 +1710,7 @@
                 accept=".gz,.zip,application/octet-stream,*"
               />
               <button
-                class="btn btn-sm btn-secondary btn-icon"
+                class="btn btn-sm btn-secondary btn-icon-only"
                 onclick={() => fileInputRefs['xray']?.click()}
                 disabled={xray?.status === 'downloading' ||
                   xray?.status === 'installing' ||
@@ -1951,16 +1944,15 @@
   .mihomo-no-api-icon {
     display: inline-flex;
     flex-shrink: 0;
-    padding-top: 3px;
+    padding-top: var(--spacing-0-5);
   }
 
   .mihomo-no-api-hint {
     color: var(--fg-dim);
-    padding-left: 18px;
+    padding-left: var(--spacing-5);
   }
 
   .mihomo-api-badge-link {
-    margin-top: var(--spacing-1-5);
     display: inline-flex;
     text-decoration: none;
   }
@@ -2012,16 +2004,41 @@
     flex-direction: column;
   }
 
+  .kernel-card-row {
+    display: flex;
+    align-items: stretch;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .kernel-card-row.active {
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
   .core-radio-card {
+    flex: 1;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: var(--spacing-3);
     padding: var(--spacing-3-5) var(--card-pad);
-    border-bottom: 1px solid var(--border);
     cursor: pointer;
     text-align: left;
     transition: background var(--transition-fast);
     font-family: inherit;
+  }
+
+  .kernel-card-row:has(.kernel-card-actions) .core-radio-card {
+    padding-right: var(--spacing-3);
+  }
+
+  .kernel-card-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: var(--spacing-2);
+    padding: var(--spacing-2) var(--card-pad) var(--spacing-2) 0;
+    flex-shrink: 0;
   }
 
   .core-radio-card:hover:not([aria-disabled='true']) {
@@ -2031,10 +2048,6 @@
   .core-radio-card:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
-  }
-
-  .core-radio-card.active {
-    box-shadow: inset 3px 0 0 var(--accent);
   }
 
   .core-radio-card.switching {
@@ -2068,7 +2081,7 @@
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    border: 2px solid var(--border-hover);
+    border: 2px solid var(--border-strong);
     position: relative;
     transition: border-color var(--transition-fast);
   }
@@ -2159,12 +2172,6 @@
   /* Hero Actions */
   .hero-actions {
     margin-top: auto;
-  }
-
-  .btn-warning-soft {
-    background: color-mix(in srgb, var(--warning) 15%, transparent);
-    color: var(--warning);
-    border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
   }
 
   /* Updates Card */
@@ -2283,7 +2290,7 @@
 
   /* Restart Log & Entware Section */
   .empty-state {
-    padding: 28px var(--spacing-4);
+    padding: var(--spacing-8) var(--spacing-4);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2336,7 +2343,7 @@
     font-size: var(--font-size-xs);
     color: var(--fg-dim);
     white-space: pre-wrap;
-    word-break: break-all;
+    overflow-wrap: anywhere;
     max-height: 120px;
     overflow-y: auto;
     background: var(--surface-tint);
@@ -2432,6 +2439,24 @@
     .services-top-grid,
     .services-bottom-grid {
       grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 768px) {
+    .channel-row {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+  }
+
+  @media (max-width: 480px) {
+    .kernel-card-row {
+      flex-wrap: wrap;
+    }
+
+    .kernel-card-actions {
+      padding: 0 var(--card-pad) var(--spacing-3);
+      margin-left: auto;
     }
   }
 

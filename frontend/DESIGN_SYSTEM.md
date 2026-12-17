@@ -1,169 +1,272 @@
-# Дизайн-система панели
+# Дизайн-система панели (3.0)
 
-Один источник правды для вида панели: токены в `src/styles/global.css`, компоненты в
-`src/components`, стражи в `scripts/check-*.cjs`. Стражи запускаются командой
-`npm run check:contrast` и работают в CI на каждой сборке.
+Один источник правды для вида панели: 4-слойный CSS в `src/styles/`, компоненты в
+`src/components/` и `src/lib/components/`, общие хелперы в `src/lib/` и 12 стражей в
+`scripts/check-*.cjs`. Стражи запускаются командами `npm run check:contrast`,
+`npm run check:bundle-size`, `npm run check:i18n` и работают в CI на каждой сборке.
 
 Правило по умолчанию: **сначала токен и компонент, потом свой CSS.** Если нужного варианта
 нет, добавьте его в систему (токен, модификатор, проп), а не локальный класс в компоненте.
 
+## 4-слойная архитектура CSS
+
+Точка входа — `src/main.ts`: `import './styles/fonts.css'` и `import './styles/global.css'`
+подключаются строго **до** `import App from './App.svelte'`, чтобы базовые слои всегда
+предшествовали scoped-правилам `.svelte-*` в собранном бандле.
+
+`src/styles/global.css` — плоский манифест без `@layer` и собственных правил, ровно 4 `@import`:
+
+1. `src/styles/tokens.css` — **0 цветов, 0 теней**: типографика, отступы, радиусы,
+   11-ступенчатая лестница слоёв, движение, метрики каркаса, safe-area, весь контракт
+   плотности `[data-density='comfortable'|'compact']`, сенсорный пол `>=44px`,
+   `:root[data-theme-switching]` и симметричная редукция движения (`prefers-reduced-motion` и
+   `:root[data-motion='reduced']`).
+2. `src/styles/themes.css` — **единственный слой цветовых литералов и теней**: матрица
+   `5 тем × 4 акцента` (`dark`, `charcoal`, `dusk`, `amber`, `light` × `blue`, `indigo`,
+   `steel`, `graphite`), калибровка WCAG AA (`>= 4.5:1` для текста, включая 15% self-tint;
+   `>= 3.0:1` для `--border-control`), инвариантно тёмная палитра терминала, тени, свечения
+   тостов, CodeMirror, цветовая последовательность графиков и `@media print`.
+3. `src/styles/primitives.css` — **0 цветовых литералов, 0 `[data-theme/scheme/accent/density]`**:
+   низкоспецифичный reset, типографика, двухъярусные кольца фокуса, `@media (forced-colors: active)`,
+   `@media (hover: hover)`, `.card` (включая `.card.card-flat` и `.card.card-flush`), `.btn*`,
+   `.input*`, `.field-row`, `.checkbox`, `.toggle-switch`, `.badge*`, `.table-container` и
+   `table.data-table`, `.alert*` (включая `.alert-info`), унифицированные `.diff-line*`,
+   `.code-block`, `.stat-bar`, `.spinner`, `.toolbar*`, `.filters`, `.confirm-modal-actions`,
+   `.floating-progress-bar`, утилиты и `.tap-zone-44`.
+4. `src/styles/layout.css` — **0 цветовых литералов, 0 `[data-theme/scheme/accent/density]`**,
+   **0 переопределений `.btn*`/`.input*`/`.badge*`**: `scrollbar-gutter: stable`,
+   `overflow-x: clip`, `100svh`, `.dashboard-layout`, `.center-container`, `.container`,
+   `.sidebar`, `.mobile-header`, единое правило экранной клавиатуры `:root:has(...)`,
+   `.api-offline`, `.page-header*`, `.page-sections`, `.page-sections-grid` (`>= 1440px` +
+   `.span-full`), обёртки редактора без `isolation: isolate`, `.ptr-indicator` и `@media print`.
+
+Бюджет критического CSS проверяется `check-bundle-size.cjs`: `<= 32 KB` gzip, 0 неинлайненных
+`@import`, 0 внешних `url(http/https/...)` и встроенных `url(data:...)`, монотонный порядок
+якорей `@font-face < --spacing-4 < --bg-card < .btn < .sidebar < .svelte-`.
+
 ## Токены
 
-Все токены объявлены в первом блоке `:root` в `global.css`. Темы (`[data-theme]`,
-`[data-scheme='light']`) и плотность (`[data-density]`) только переопределяют значения.
+Все не-цветовые токены объявлены в `tokens.css`, все цветовые и теневые — в `themes.css`.
 У токена из `:root` запасное значение не пишется: `var(--spacing-2)`, а не
-`var(--spacing-2, 8px)`. Оно никогда не срабатывает, и `check-css-tokens` его запрещает.
+`var(--spacing-2, 8px)` — `check-css-tokens.cjs` запрещает лишние fallback-значения,
+устаревшие алиасы и сверяет все упомянутые здесь имена токенов с `tokens.css` + `themes.css`.
 
-### Цвет
+### Цвет (`themes.css`)
 
-| Роль             | Токены                                                                                                                                               |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Поверхности      | `--bg` (страница), `--bg-card`, `--bg-elevated` (поле, приподнятый блок), `--bg-deep` (шапка, нижняя панель — тёмные во всех темах), `--bg-terminal` |
-| Текст            | `--fg-primary`, `--fg-secondary`, `--fg-dim` (подписи 12px, держит 4.5:1), `--fg-faint` (только декор)                                               |
-| Линии            | `--border`, `--border-strong`, `--border-control` (рамка поля, 3:1), `--border-light`                                                                |
-| Акцент           | `--accent`, `--accent-hover`, `--accent-text` (акцент как цвет текста), `--accent-soft` (подложка), `--accent-line` (рамка), `--hover`               |
-| Статусы          | `--success`, `--warning`, `--danger`, `--idle`, `--purple`; подложки `--*-soft`                                                                      |
-| Наложения        | `--surface-tint-faint`, `--surface-tint`, `--surface-tint-strong`                                                                                    |
-| Текст на заливке | `--btn-primary-text`, `--on-danger`, `--on-deep*`                                                                                                    |
-| Код              | `--cm-*` (CodeMirror), `--code-*` (статичное превью конфигурации)                                                                                    |
-| Ряды данных      | `--seq-1…8` — цвет по индексу элемента, не по хешу                                                                                                   |
+| Роль                     | Токены                                                                                                                                                                                                                                                                                                                           |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Поверхности              | `--bg`, `--bg-page`, `--bg-card`, `--bg-elevated`, `--bg-deep` (тёмный хром во всех темах), `--bg-group-head-from`, `--bg-group-head-to`, `--surface-overlay-from`, `--surface-overlay-to`                                                                                                                                       |
+| Текст                    | `--fg-primary`, `--fg-secondary`, `--fg-dim` (подписи 12px, `>= 4.5:1`), `--fg-faint` (**только декор/линии**, `color: var(--fg-faint)` запрещён)                                                                                                                                                                                |
+| Линии и скроллбары       | `--border`, `--border-light`, `--border-strong`, `--border-control` (рамка контролов, `>= 3.0:1`), `--scrollbar-thumb`, `--scrollbar-thumb-hover`                                                                                                                                                                                |
+| Акцент                   | `--accent`, `--accent-hover`, `--accent-2`, `--accent-rgb`, `--accent-text`, `--accent-soft`, `--accent-line`, `--hover`                                                                                                                                                                                                         |
+| Статусы                  | `--success`, `--warning`, `--danger`, `--purple`, `--success-soft`, `--warning-soft`, `--danger-soft`                                                                                                                                                                                                                            |
+| Наложения и хром         | `--card-highlight`, `--badge-surface`, `--scrim`, `--surface-tint-faint`, `--surface-tint`, `--surface-tint-strong`                                                                                                                                                                                                              |
+| Текст на заливке и хроме | `--btn-primary-text`, `--on-danger`, `--on-warning`, `--on-deep`, `--on-deep-dim`, `--on-deep-line`, `--on-deep-led`, `--on-deep-accent`, `--on-deep-warning`                                                                                                                                                                    |
+| Свотчи акцентов          | `--swatch-check`, `--swatch-blue`, `--swatch-indigo`, `--swatch-steel`, `--swatch-graphite`                                                                                                                                                                                                                                      |
+| Терминал (всегда тёмный) | `--bg-terminal`, `--fg-terminal`, `--fg-terminal-info`, `--fg-terminal-success`, `--fg-terminal-warning`, `--fg-terminal-danger`, `--fg-terminal-dim`, `--fg-terminal-magenta`, `--fg-terminal-black`, `--fg-terminal-selection`, `--scrollbar-terminal-thumb`, `--scrollbar-terminal-thumb-hover`, `--scrollbar-terminal-track` |
+| CodeMirror               | `--cm-bg`, `--cm-keyword`, `--cm-string`, `--cm-number`, `--cm-comment`, `--cm-property`, `--cm-variable`, `--cm-operator`, `--cm-boolean`, `--cm-null`, `--cm-bracket`, `--cm-active-line`, `--cm-border`                                                                                                                       |
+| Ряды данных              | `--seq-1`, `--seq-2`, `--seq-3`, `--seq-4`, `--seq-5`, `--seq-6`, `--seq-7`, `--seq-8` (цвет по индексу элемента, `>= 4.5:1` включая 15% self-tint)                                                                                                                                                                              |
 
 Полупрозрачность цвета из токена — через `color-mix(in srgb, var(--success) 14%, transparent)`
-или `rgba(var(--accent-rgb), 0.2)`. Литеральные hex запрещены (`check-hardcoded-colors`),
-пары контраста по всем темам проверяет `check-contrast` (`scripts/contrast-pairs.json`).
+или `rgba(var(--accent-rgb), 0.2)`. Сырые hex/rgba-литералы запрещены вне `themes.css`
+(`check-hardcoded-colors.cjs` и `check-css-tokens.cjs` с пустыми белыми списками). Контраст
+во всех 20 комбинациях (`5 тем × 4 акцента`) проверяет `check-contrast.cjs`
+(`scripts/contrast-pairs.json`).
 
-Устаревшие имена (`--primary`, `--text`, `--fg-muted`, `--error`, `--spacing-sm` …) запрещены,
-`check-css-tokens` подскажет замену.
+Использование `--fg-faint` в свойстве `color` запрещено — любой читаемый текст и декоративные
+подписи используют `--fg-dim` (или `--fg-terminal-dim` на тёмном терминале).
 
-### Отступы — `--spacing-N`
+### Отступы (`tokens.css`)
 
 Шаг 4px: номер × 4px, полушаги — через дефис.
 
-| Токен           | px  |     | Токен           | px  |
-| --------------- | --- | --- | --------------- | --- |
-| `--spacing-0-5` | 2   |     | `--spacing-3-5` | 14  |
-| `--spacing-1`   | 4   |     | `--spacing-4`   | 16  |
-| `--spacing-1-5` | 6   |     | `--spacing-5`   | 20  |
-| `--spacing-2`   | 8   |     | `--spacing-6`   | 24  |
-| `--spacing-2-5` | 10  |     | `--spacing-8`   | 32  |
-| `--spacing-3`   | 12  |     | `--spacing-10`  | 40  |
+| Токен           | px  |     | Токен          | px  |
+| --------------- | --- | --- | -------------- | --- |
+| `--spacing-0-5` | 2   |     | `--spacing-4`  | 16  |
+| `--spacing-1`   | 4   |     | `--spacing-5`  | 20  |
+| `--spacing-1-5` | 6   |     | `--spacing-6`  | 24  |
+| `--spacing-2`   | 8   |     | `--spacing-8`  | 32  |
+| `--spacing-2-5` | 10  |     | `--spacing-10` | 40  |
+| `--spacing-3`   | 12  |     | `--spacing-12` | 48  |
+| `--spacing-3-5` | 14  |     | `--spacing-16` | 64  |
 
-Для `padding`, `margin` и `gap` литералом можно писать только `0` и `±1px` (оптическая
-подгонка). Отрицательный отступ — `calc(-1 * var(--spacing-2))`.
+Для `padding`, `margin` и `gap` литералом допустимы только `0` и `±1px` (оптическая подгонка).
+Отрицательный отступ — `calc(-1 * var(--spacing-2))`.
 
-### Типографика
+### Типографика (`tokens.css`, `fonts.css`)
 
-- Размер: `--font-size-2xs` (11) · `xs` (12) · `sm` (13) · `base` (14) · `lg` (16) · `xl` (18) ·
-  `2xl` (22) · `3xl` (24). Литералы в px и rem запрещены (`check-font-sizes`).
-- Шрифт: `--font-family-sans` (Manrope), `--font-family-mono` (JetBrains Mono). Значения
-  конфигурации — адреса, теги, ключи — пишутся моноширинным.
+- **Размеры:** `--font-size-2xs` (11px) · `--font-size-xs` (12px) · `--font-size-sm` (13px) ·
+  `--font-size-base` (14px) · `--font-size-lg` (16px) · `--font-size-xl` (18px) ·
+  `--font-size-2xl` (22px) · `--font-size-3xl` (24px). На `@media (max-width: 768px), (pointer: coarse)`
+  все поля ввода используют `--font-size-lg` (16px) против авто-зума iOS. Литералы в `px`/`rem`
+  запрещены (`check-font-sizes.cjs`).
+- **Интерлиньяж:** `--leading-tight` (1.25) · `--leading-normal` (1.5) · `--leading-mono` (1.55).
+- **Шрифты:** `--font-family-sans` (`Manrope` + метрический локальный fallback + `TwemojiMozilla`),
+  `--font-family-mono` (`JetBrains Mono` + метрический локальный fallback + `TwemojiMozilla`).
+  Тема `amber` переводит интерфейс на моноширинный шрифт и включает `font-synthesis-weight: none`.
+- **Начертания:** ровно **3 рабочих начертания** — `400` (обычный текст), `500` (вторичные
+  контролы, метаданные) и `600` (заголовки `h1..h3`, кнопки, `form-label`, `thead th`,
+  `.badge--tag`, `.nav-group summary`). Вес `700`/`800` допустим **только** у логотипного слова
+  `.brand-text`.
+- **Числа и код:** `font-variant-numeric: tabular-nums` на `.num`, `.stat-value`, `.mono`, `td`;
+  `font-variant-ligatures: none; hyphens: none` на коде, редакторах и терминалах.
 
-### Радиусы
+### Радиусы и тени
 
-`--radius-xs` 3 · `--radius-sm` 4 · `--radius-md` 6 · `--radius` 8 · `--radius-lg` 10 ·
-`--radius-xl` 12 · `--radius-full` (пилюля). Круг — литерал `50%`. Тема Amber сжимает всю шкалу,
-поэтому радиус в px в обход токена ломает её острые углы.
+- **Радиусы (`tokens.css`):** `--radius-xs` (3px) · `--radius-sm` (4px) · `--radius-md` (6px) ·
+  `--radius` (8px) · `--radius-lg` (10px) · `--radius-xl` (12px) · `--radius-full` (9999px).
+  Круг — литерал `50%`. Тема `amber` сжимает всю шкалу в `themes.css`.
+- **Тени (`themes.css`):** `--shadow-sm` · `--shadow` · `--shadow-md` · `--shadow-lg` ·
+  `--shadow-xl`, плюс свечения уведомлений `--toast-glow-success`, `--toast-glow-error`,
+  `--toast-glow-warning`, `--toast-glow-info`. Кольца фокуса строятся на `--accent-soft` /
+  `--accent`; сырые цвета в `box-shadow` запрещены (`check-scales.cjs` в режиме zero-tolerance).
 
-### Тени
+### 11-ступенчатая лестница слоёв (`tokens.css`)
 
-`--shadow-sm` (кнопка, мелкий блок) · `--shadow` (карточка) · `--shadow-md` (приподнятая
-панель) · `--shadow-lg` (выпадающее меню, поповер). Кольцо фокуса и обводка собираются из
-цветовых токенов: `0 0 0 3px var(--accent-soft)`. Цвет-литерал в `box-shadow` — нарушение.
+| Ступень | Токен               | Значение | Назначение                                                                                                   |
+| ------- | ------------------- | -------- | ------------------------------------------------------------------------------------------------------------ |
+| 1       | `--z-sticky`        | 20       | липкие заголовки таблиц/фильтров, тулбар редактора; нижняя шторка = `+5`                                     |
+| 2       | `--z-sticky-banner` | 40       | `DraftBar`; `DnsConfirmBanner` = `calc(var(--z-sticky-banner) + 5)`                                          |
+| 3       | `--z-dock`          | 90       | `BottomDock`; `.ptr-indicator` = `calc(var(--z-header) - 5)`                                                 |
+| 4       | `--z-header`        | 100      | `.mobile-header`                                                                                             |
+| 5       | `--z-dropdown`      | 120      | выпадающие меню и подсказки редактора (`EditorHeaderActions`, `EditorToolbar`, `.cm-tooltip`)                |
+| 6       | `--z-sidebar`       | 200      | десктопный `Sidebar`                                                                                         |
+| 7       | `--z-drawer`        | 250      | `ResponsiveSidebarPanel`, инспектор `Connections` (подложка = `calc(var(--z-drawer) - 1)`)                   |
+| 8       | `--z-fullscreen`    | 900      | полноэкранные `CodeMirror` и `Terminal` (строго ниже модальных окон)                                         |
+| 9       | `--z-modal`         | 1000     | `Modal`, `ConfirmDialog`, `.floating-progress-bar`                                                           |
+| 10      | `--z-popover`       | 1100     | порталируемые поповеры и подсказки (`QuickSelectPopover`, `SystemQuickMenu`, `PingTargetQuickMenu`, тултипы) |
+| 11      | `--z-toast`         | 9999     | контейнер уведомлений `Toast`                                                                                |
 
-### Слои — `--z-*`
+Внутри одного компонента допустимы литералы от `-1` до `10`. Любой `z-index > 10` и ненулевой
+`z-index` на `position: sticky|fixed` обязан использовать токен лестницы (`check-scales.cjs`
+в режиме zero-tolerance).
 
-| Токен                                        | Значение | Что                                                  |
-| -------------------------------------------- | -------- | ---------------------------------------------------- |
-| `--z-sticky`                                 | 20       | закреплённая полоса внутри области прокрутки         |
-| `--z-dock`                                   | 90       | нижняя панель телефона                               |
-| `--z-dropdown` · `--z-header` · `--z-drawer` | 100      | выпадающее меню · мобильная шапка · шторка           |
-| `--z-sidebar`                                | 200      | боковое меню                                         |
-| `--z-overlay`                                | 1000     | модальное окно, контекстное меню, плавающий прогресс |
-| `--z-popover`                                | 1100     | подсказка и поповер поверх окна                      |
-| `--z-toast`                                  | 9999     | уведомления                                          |
-| `--z-fullscreen`                             | 10000    | полноэкранный редактор                               |
+### Плотность, сенсорный пол `>=44px`, каркас и safe-area (`tokens.css`)
 
-Внутри компонента порядок задаётся литералами от `-1` до `10`. Соседний слой —
-`calc(var(--z-drawer) + 1)`.
+- **Метрики каркаса:** `--sidebar-w` (252px), `--rail-w` (64px), `--dock-h` (58px; 44px на
+  landscape `<=768×480`), `--dock-space`, `--mhdr-h` (53px), `--mhdr-total`, `--form-max-w`
+  (880px), `--container-max-w` (2400px), `--blur-chrome` (12px).
+- **Safe-area:** `--safe-top`, `--safe-right`, `--safe-bottom`, `--safe-left`. Потоковые обёртки
+  используют `min-height: 100vh; min-height: 100svh`, фиксированные и полноэкранные слои —
+  `100vh; 100dvh` и `overscroll-behavior: contain`.
+- **Контракт плотности:** `[data-density='comfortable']` и `[data-density='compact']` меняют
+  **только** отступы и высоту десктопных строк таблицы: `--card-pad`, `--card-title-pad`,
+  `--card-row-pad-y`, `--grid-gap`, `--section-gap`, `--table-row-h-base`. Десктопные базовые
+  высоты `--btn-h-base` (38px) и `--input-h-base` (38px) от режима плотности не зависят.
+- **Сенсорный пол `>=44×44px`:** на `@media (max-width: 768px), (pointer: coarse)` в обоих
+  режимах плотности (`comfortable` и `compact`) принудительно действуют
+  `--btn-h: max(var(--btn-h-base), 44px)`, `--input-h: max(var(--input-h-base), 44px)` и
+  `--table-row-h: max(var(--table-row-h-base), 44px)`. Мелкие кнопки и иконки расширяют зону
+  касания через `.tap-zone-44` / `::after`.
+- **Брейкпоинты (`check-breakpoints.cjs`):** `max-width` 480 · 768 · 1024, `min-width`
+  769 · 1024 · 1440 · 2401, `max-height` 480.
+- **Гидратация без CLS:** `public/theme-init.js` (ES5, `complexity <= 6`) до первого кадра
+  выставляет `data-theme`, `data-scheme`, `data-accent`, `data-density`, `data-motion` и `lang`;
+  логика синхронизирована с `src/lib/theme.ts`, `src/stores.ts` и `src/lib/motion.svelte.ts`.
 
-### Движение
+### Движение и GPU-композитинг (`tokens.css`, `src/lib/motion.svelte.ts`)
 
-Длительности: `--duration-fast` 140 (наведение, нажатие) · `exit` 160 · `enter` 200 · `move` 260 ·
-`slow` 400 · `spin` 800 (оборот спиннера). Кривые: `--ease-standard`, `--ease-out` (появление),
-`--ease-in` (уход), `--ease-spring`. Сокращения `--transition-fast` и `--transition-move` уже
-содержат кривую. Зеркало для JS — `DURATION` в `src/lib/motion.svelte.ts`. При
-`prefers-reduced-motion` анимации гасятся. Сырые длительности ловит `check-motion`.
+- **Длительности:** `--duration-instant` (80ms) · `--duration-fast` (140ms) · `--duration-exit`
+  (160ms) · `--duration-enter` (200ms) · `--duration-move` (260ms) · `--duration-slow` (400ms) ·
+  `--duration-spin` (800ms) · `--duration-pulse` (1600ms). Зеркало в JS — `DURATION` в
+  `src/lib/motion.svelte.ts` (автосверка в `check-motion.cjs`).
+- **Кривые и шорткаты:** `--ease-standard`, `--ease-out`, `--ease-in`, `--ease-spring`,
+  `--transition-fast`, `--transition-normal`, `--transition-move`.
+- **Инварианты GPU (`check-motion.cjs`):**
+  - Внутри всех `@keyframes` по всему `src/` разрешены **только** `opacity` и `transform`.
+  - Запрещены `transition: all`, безымянный `transition: var(--transition-*)`, `will-change`,
+    `translateZ(0)`/`translate3d(0, 0, 0)`/`backface-visibility: hidden`, сырые `cubic-bezier`
+    вне `tokens.css`, прямой `matchMedia('(prefers-reduced-motion'` и прямой импорт
+    `svelte/transition` вне `src/lib/motion.svelte.ts`, а также незащищённый `behavior: 'smooth'`.
+  - Любое правило `@media (prefers-reduced-motion: reduce)` должно иметь симметричное
+    `:root[data-motion='reduced']`.
+- **Containment и blur (`check-css-tokens.cjs`):** на каркасных обёртках (`.dashboard-layout`,
+  `.main-content`, `.container`, `.page-sections`, `.card`) запрещены `container-type`,
+  `content-visibility: auto`, `contain: layout|paint`, `transform`, `filter`, `backdrop-filter`.
+  Безопасные `contain: content` применяются на `.code-block` и `.logs-console`, `contain: paint`
+  — на `.stat-bar` и `.progress-track`. `--blur-chrome` допустим только на компактном плавающем
+  хроме с непрозрачным fallback и сбросом в `forced-colors: active`.
 
-### Раскладка и плотность
+## Порталы (`src/lib/portal.ts`)
 
-`--sidebar-w`, `--rail-w`, `--dock-h`, `--dock-space`, `--mhdr-h`; плотность — `--card-pad`,
-`--input-h`, `--btn-h`, `--table-row-h`, `--grid-gap`. Брейкпоинты: 480 · 768 · 1024
-(`min-width` 769 и 2401 — парные); другие значения ловит `check-breakpoints`.
+Все всплывающие слои поверх прокручиваемых контейнеров и карточек используют единый модуль
+`src/lib/portal.ts`:
+
+- `portalToBody` — Svelte 5 `Attachment<HTMLElement>`, переносящий узел в `document.body` с
+  очисткой `node.remove()`.
+- `observeViewportReposition(place)` — пассивный rAF-коалесер (`scroll` с `{ capture: true,
+passive: true }`, `resize` с `{ passive: true }`, не чаще 1 `requestAnimationFrame` на кадр).
+- `clampToViewport` — зажим координат поповера с отступом `8px` от краёв вьюпорта.
 
 ## Компоненты
 
-| Компонент                             | Когда                                           | Главные пропсы                                                                                                                                |
-| ------------------------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Button`                              | любое действие                                  | `variant`: primary · secondary · ghost · danger · danger-soft · warning; `size`: md · sm · xs; `iconOnly` (+`ariaLabel`); `loading`; `testid` |
-| `Input`                               | текстовое поле                                  | `id`, `label` или `ariaLabel`, `type`, `size`: md · sm, `error`, `warning`, `hint`, `mono`, `bare` (без обёртки), `bind:value`                |
-| `Select`                              | выбор из списка                                 | `options`, `bind:value`, `ariaLabel`                                                                                                          |
-| `Checkbox`                            | флажок в форме, применяется кнопкой «Сохранить» | `bind:checked`, `label` или children                                                                                                          |
-| `Toggle`                              | мгновенное «вкл/выкл» настройки                 | `bind:checked`, `ariaLabel`, `loading`; это `role="switch"`                                                                                   |
-| `SegmentedControl`                    | 2–5 взаимоисключающих режимов                   | `items`, `bind:value`, `ariaLabel`                                                                                                            |
-| `Tabs`                                | разделы одной страницы                          | `items`, `value`, `variant`: line · pill                                                                                                      |
-| `Badge`                               | метка, тип, состояние                           | `tone`: neutral · emphasis · info · success · warning · danger; `variant`: soft · tag · status; `dot`, `pulse`                                |
-| `StatusBadge`                         | состояние сервиса, ядра, файла                  | `variant`: running · stopped · warning · idle · info; `label`, `pulse`; отдаёт `data-status`                                                  |
-| `Modal`                               | окно поверх страницы                            | `open`, `title`, `onclose`, `maxWidth`, `testid`                                                                                              |
-| `showConfirm()`                       | подтверждение действия                          | заголовок — вопрос о действии, кнопка называет действие                                                                                       |
-| `showToast()`                         | итог действия                                   | `type`, `message`, `action`                                                                                                                   |
-| `Card` · `Section`                    | группа содержимого                              | `title`, `actions` / `description`, `meta`                                                                                                    |
-| `EmptyState`                          | пустой список                                   | `title`, `description`, `ctaText`, `oncta`                                                                                                    |
-| `Skeleton` · `Spinner`                | загрузка                                        | `type` / `size`, `label` (тогда `role="status"`), `tone`                                                                                      |
-| `Icon` (`lib/components/Icon.svelte`) | значок                                          | `name`, `size`; новая иконка — файл в `lib/components/icons`                                                                                  |
+| Компонент                              | Когда                                           | Главные пропсы                                                                                                                                                                                                              |
+| -------------------------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Button`                               | любое действие                                  | `variant`: primary · secondary · ghost · danger · danger-soft · warning · warning-soft; `size`: md · sm · xs; `iconOnly` (+`ariaLabel`); `loading`; `testid`                                                                |
+| `Input`                                | текстовое поле                                  | `id`, `label` или `ariaLabel`, `type`, `size`: md · sm, `error`, `warning`, `hint`, `mono` (авто `spellcheck/autocapitalize/autocorrect=off`), `bare`, `testid`, `bind:value`                                               |
+| `PasswordField`                        | ввод пароля с переключателем видимости          | `id`, `autocomplete` (`'current-password'` · `'new-password'`), `bind:value`, `placeholder`, `disabled`, `inputClass`, `autofocus`, `onkeydown`, `ariaDescribedby`, `invalid`; кнопка `.password-toggle` `44×44px` на touch |
+| `Select`                               | выбор из списка (сырой `<select>` запрещён)     | `options`, `bind:value`, `ariaLabel`, `ariaDescribedby`, `ariaInvalid`, `testid`                                                                                                                                            |
+| `Checkbox`                             | флажок в форме, применяется кнопкой «Сохранить» | `bind:checked`, `label` или `children`; сенсорная цель `>= 44px`                                                                                                                                                            |
+| `Toggle`                               | мгновенное «вкл/выкл» настройки                 | `bind:checked`, `ariaLabel`, `disabled`, `loading` (`disabled={disabled \|\| loading}`); `role="switch"`                                                                                                                    |
+| `SegmentedControl`                     | 2–5 взаимоисключающих режимов                   | `items`, `bind:value`, `ariaLabel`; `min-height: var(--btn-h)`                                                                                                                                                              |
+| `Tabs`                                 | разделы одной страницы                          | `items`, `value`, `variant`: line · pill; rAF `ResizeObserver`                                                                                                                                                              |
+| `Badge`                                | метка, тип, состояние                           | `tone`: neutral · emphasis · info · success · warning · danger; `variant`: soft · tag · status; `dot`, `pulse`                                                                                                              |
+| `StatusBadge`                          | состояние сервиса, ядра, файла                  | `variant`: running · stopped · warning · idle · info; `label`, `pulse`, `testid`; отдаёт `data-status`                                                                                                                      |
+| `Modal`                                | окно поверх страницы (`--z-modal`)              | `open`, `title`, `onclose`, `maxWidth`, `testid`; `.modal-close-btn` `44×44px` на touch                                                                                                                                     |
+| `showConfirm()`                        | подтверждение разрушительного действия          | заголовок — вопрос, `objectName`, `consequence`, кнопка называет действие (`variant="danger"` только внутри диалога)                                                                                                        |
+| `showToast()`                          | итог действия (`--z-toast`)                     | `type`, `message`, `action`; `.toast__close` `44×44px`                                                                                                                                                                      |
+| `Card` · `Section`                     | группа содержимого (`Card` без `<style>`)       | `Card`: `variant`: default · flat, `title`, `flush`, `class`, `testid`, `actions` / `Section`: `title`, `description`, `meta`                                                                                               |
+| `PageHeader` (`src/PageHeader.svelte`) | заголовок экрана (`h1`) и главное действие      | `title`, `subtitle`, `testid`, `actions`, `children`                                                                                                                                                                        |
+| `EmptyState`                           | пустой список                                   | `title`, `description`, `ctaText`, `ctaHref` (белый список `#`, `/`, `https://`, `http://`), `oncta`                                                                                                                        |
+| `Skeleton` · `Spinner`                 | загрузка (GPU shimmer / единый спиннер)         | `Skeleton`: `type` / `Spinner`: `size`, `label` (тогда `role="status"`), `tone`                                                                                                                                             |
+| `Icon` (`lib/components/Icon.svelte`)  | значок (строгий тип `IconName`)                 | `name: IconName`, `size`, `color`, `class`; иконки в `lib/components/icons/*.svelte` имеют `aria-hidden="true"`                                                                                                             |
 
-Имена пропсов везде одинаковые: `open` (не `isOpen`, `show`), `onclose` (не `onClose`),
-`testid` (не `testId`, `dataTestid`). `onCancel` у форм означает «отменить», а не «закрыть».
+Имена пропсов едины: `open` (не `isOpen`, `show`), `onclose` (не `onClose`), `testid` (не
+`testId`, `dataTestid`).
 
-### Бейджи
+### Иерархия кнопок, полей и бейджей
 
-Одна система `.badge`. Тон задаётся `--badge-color`, форма — модификатором:
+- **Опасные и предупреждающие кнопки:** сплошная `.btn-danger` применяется **только** внутри
+  диалогов подтверждения (`ConfirmDialog`/`Modal`). Все недиалоговые опасные кнопки используют
+  `.btn-danger-soft`, недиалоговые кнопки риска — `.btn-warning-soft` (`variant="warning-soft"`).
+- **Кнопки и поля:** `<Button>` и `<button class="btn …">` выглядят одинаково (стили живут в
+  `primitives.css`). Новый код пишет `<Button>`. У `Input` моноширинный режим включается пропом
+  `mono` (класс `.input-mono`; вешать утилиту `.mono` на поля ввода запрещено). Класс `.form-input`
+  удалён. Многострочное поле — `textarea.input`.
+- **Бейджи:** одна система `.badge` (`soft`, `.badge--tag`, `.badge--status` + `.badge-dot`).
+  Внутри алертов бейдж получает сплошной `var(--badge-surface)`. Свои `*-badge`, `*-chip`,
+  `*-pill` и удалённые `.chip*`, `.badge-error`, `.badge-primary`, `.badge-type`, `.badge-proxy`,
+  `.badge-direct`, `.badge-tag`, `.badge-secondary`, `.status-badge`, `.status-pill` запрещены.
 
-- **soft** (`.badge`) — метка, фильтр, счётчик;
-- **tag** (`.badge--tag`) — тип, версия, канал: моноширинный, прописными;
-- **status** (`.badge--status` + `.badge-dot`) — состояние, через `StatusBadge`.
+## 12 стражей (`frontend/scripts/check-*.cjs`)
 
-Свои классы `*-badge`, `*-chip`, `*-pill` в компонентах не заводятся. Классы `.chip*`,
-`.badge-error`, `.badge-primary`, `.badge-type`, `.status-badge` и `.status-pill` удалены.
+| Скрипт                   | Что проверяет                                                                                                                                                                                                                                                                       |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `check-contrast`         | 20 комбинаций (`5 тем × 4 акцента`, включая 15% self-tint и `--border-control >= 3.0`), инвариантный терминал, `AuthLayout`/`Toast`/`SystemStatusCapsule`, паритет 4 файлов тем                                                                                                     |
+| `check-hardcoded-colors` | 0 цветовых литералов в `*.svelte`, `tokens.css`, `primitives.css` и `layout.css` (литералы разрешены только в `themes.css`, `WHITELIST = []`)                                                                                                                                       |
+| `check-css-tokens`       | 4 плоских `@import` в `global.css`, необъявленные и устаревшие токены, запрет fallback у `:root`-токенов, запрет `color: var(--fg-faint)`, запрет containment на каркасе, `0 [data-theme/scheme/accent/density]` в `primitives.css` и `layout.css`, сверка `DESIGN_SYSTEM.md`       |
+| `check-font-sizes`       | белый список `font-size` (`var(--font-size-*)`, `em`, `%`) и `font-family`                                                                                                                                                                                                          |
+| `check-breakpoints`      | белый список `@media`-ширин (480/768/769/1024/1440/2401) и высоты (`max-height: 480px`)                                                                                                                                                                                             |
+| `check-motion`           | GPU-композитные `@keyframes` (только `opacity`/`transform`), 0 сиротских `@keyframes`, запрет `transition: all`/`will-change`/`translate3d(0,0,0)`/сырых `cubic-bezier`/`matchMedia`/`svelte/transition`/`behavior: 'smooth'`, симметрия `data-motion='reduced'`, сверка `DURATION` |
+| `check-inline-styles`    | статичный `style="…"` в разметке (строгий храповик)                                                                                                                                                                                                                                 |
+| `check-scales`           | zero-tolerance для `z-index`, `shadow`, `radius` и `styles/*.css`; позиционные отступы (строгий храповик)                                                                                                                                                                           |
+| `check-badges`           | удалённые классы бейджей; свои `*-badge/*-chip/*-pill` (строгий храповик)                                                                                                                                                                                                           |
+| `check-controls`         | запрет сырого `<select>`, `.form-input`, `.mono` на полях, переопределений `.btn*/.input*` в `layout.css`; обязательные `aria-label`, `type` в `<form>`, `rel="noopener"`, `aria-hidden="true"` в `icons/*.svelte` (строгий храповик)                                               |
+| `check-i18n`             | ключи локализации `.svelte`/`.ts`/`.svelte.ts`, плюрализация `$tp`, паритет `{param}` между `ru`/`en`, 0 дублей и пустых строк в JSON                                                                                                                                               |
+| `check-bundle-size`      | бюджеты JS/CSS (`<= 32 KB` gzip критического CSS), 0 `@import`, 0 внешних/data URL, `TwemojiMozilla`, порядок якорей каскада                                                                                                                                                        |
 
-### Кнопки и поля
-
-`<Button>` и `<button class="btn …">` выглядят одинаково: у компонента нет своих стилей. Новый
-код пишет `<Button>`. Плотные формы конструкторов используют `size="sm"` у `Input`
-(`.input.input-sm`, 30px). Класс `.form-input` удалён. Многострочное поле — `textarea.input`.
-
-## Стражи
-
-| Скрипт                                                    | Проверяет                                                                                                                            |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `check-contrast`                                          | пары текст/фон во всех темах, отсутствие сырых цветов в ключевых селекторах                                                          |
-| `check-hardcoded-colors`                                  | hex-цвета в стилях компонентов                                                                                                       |
-| `check-css-tokens`                                        | необъявленные и устаревшие токены, запасные значения у токенов `:root`, rgba с цветами токенов                                       |
-| `check-font-sizes` · `check-breakpoints` · `check-motion` | размер шрифта, брейкпоинты, длительности — только из шкалы                                                                           |
-| `check-inline-styles`                                     | статичный `style="…"` в разметке (храповик)                                                                                          |
-| `check-scales`                                            | отступы, радиусы, z-index, тени в обход токенов (храповик)                                                                           |
-| `check-badges`                                            | удалённые классы бейджей; свои `*-badge/*-chip/*-pill` (храповик)                                                                    |
-| `check-controls`                                          | `.form-input`, переключатель без `role="switch"`; голые `.btn`, поля, флажки, перекраска `.btn/.input`, статичные `<svg>` (храповик) |
-
-**Храповик.** Старый код ещё нарушает правило, поэтому число нарушений по каждому файлу
-записано в `scripts/*-baseline.json`. Число может только уменьшаться, у нового файла оно ноль.
-Исправили — снизьте базу: `node scripts/check-<имя>.cjs --update`. Команда никогда не поднимает
-базу, поэтому новое нарушение так не узаконить.
+**Строгий храповик.** Оставшиеся отступы и легаси-контролы зафиксированы в
+`scripts/*-baseline.json`. Число может только уменьшаться; устаревшая запись (`stale > 0`) или
+отсутствующий файл валят проверку. После исправления снизьте базу:
+`node scripts/check-<имя>.cjs --update`.
 
 ## Как добавить
 
-- **Токен** — в первый блок `:root`. Если значение зависит от темы — ещё и в блоки тем.
-  Цвет текста — пара в `contrast-pairs.json`.
-- **Вариант компонента** — модификатор в `global.css` рядом с базовым классом и проп в
-  компоненте; строку в таблицу выше.
-- **Иконка** — `lib/components/icons/<Имя>.svelte` (24×24, `stroke="currentColor"`,
-  `aria-hidden`), ветка в `lib/components/Icon.svelte`.
+- **Токен** — не-цветовой в `src/styles/tokens.css`, цветовой или теневой — в
+  `src/styles/themes.css` (плюс переопределения в темах/акцентах и пары в `contrast-pairs.json`).
+  Добавьте имя токена в соответствующую таблицу выше.
+- **Вариант компонента** — модификатор в `src/styles/primitives.css` рядом с базовым классом и
+  проп в компоненте; обновите таблицу компонентов.
+- **Иконка** — `src/lib/components/icons/<Имя>.svelte` (`24×24`, `stroke="currentColor"`,
+  `aria-hidden="true"`), импорт, ветка `{#if}` и значение в `export type IconName` в
+  `src/lib/components/Icon.svelte`.

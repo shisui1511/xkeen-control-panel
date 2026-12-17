@@ -1,12 +1,12 @@
 import type { Attachment } from 'svelte/attachments';
+import { DURATION, motion } from './motion.svelte';
 
-// Жесты для сенсорных экранов. Всё — через Pointer/Touch Events без библиотек;
+// Жесты для сенсорных экранов. Всё — через Touch Events без библиотек;
 // мышь и перо не участвуют (жесты только для пальца). Вертикальная прокрутка
-// страницы не блокируется: жест захватывается только когда движение явно идёт
-// в его сторону.
+// страницы не блокируется: { passive: false } touchmove подключается только на время
+// активного касания, а запись transform/paint коалесится через requestAnimationFrame.
 
-const reduceMotion = () =>
-  typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 interface SwipeOptions {
   /** Направление закрытия: вниз (лист) или влево (меню, строка). */
@@ -35,18 +35,76 @@ export function swipeToDismiss(opts: SwipeOptions): Attachment<HTMLElement> {
     let tracking = false;
     let engaged = false;
     let offset = 0;
+    let moveRaf = 0;
+    let snapTimer: ReturnType<typeof setTimeout> | null = null;
+    let activeBound = false;
+    let touchedEl: HTMLElement | null = null;
     const moving = () => opts.target?.() ?? node;
+
+    function cancelMoveRaf() {
+      if (moveRaf) {
+        cancelAnimationFrame(moveRaf);
+        moveRaf = 0;
+      }
+    }
+
+    function clearSnapTimer() {
+      if (snapTimer !== null) {
+        clearTimeout(snapTimer);
+        snapTimer = null;
+      }
+    }
+
+    function applyTransform() {
+      moveRaf = 0;
+      if (!tracking || !engaged) return;
+      const el = moving();
+      touchedEl = el;
+      el.style.transition = 'none';
+      el.style.transform =
+        opts.direction === 'down' ? `translateY(${offset}px)` : `translateX(${-offset}px)`;
+    }
+
+    function scheduleTransform() {
+      if (moveRaf) return;
+      moveRaf = requestAnimationFrame(applyTransform);
+    }
 
     // Не дотянули до порога — элемент плавно возвращается на место
     function snapBack() {
+      clearSnapTimer();
       const el = moving();
-      el.style.transition = reduceMotion() ? '' : 'transform 200ms cubic-bezier(0.16, 1, 0.3, 1)';
+      touchedEl = el;
+      el.style.transition = motion.reduced
+        ? ''
+        : `transform var(--duration-enter) var(--ease-standard)`;
       el.style.transform = '';
-      setTimeout(() => (el.style.transition = ''), 220);
+      snapTimer = setTimeout(() => {
+        snapTimer = null;
+        el.style.transition = '';
+      }, DURATION.enter + 20);
+    }
+
+    function detachActive() {
+      if (!activeBound) return;
+      activeBound = false;
+      node.removeEventListener('touchmove', onMove);
+      node.removeEventListener('touchend', onEnd);
+      node.removeEventListener('touchcancel', onEnd);
+    }
+
+    function attachActive() {
+      if (activeBound) return;
+      activeBound = true;
+      node.addEventListener('touchmove', onMove, { passive: false });
+      node.addEventListener('touchend', onEnd, { passive: true });
+      node.addEventListener('touchcancel', onEnd, { passive: true });
     }
 
     function onStart(e: TouchEvent) {
       if (e.touches.length !== 1 || (opts.enabled && !opts.enabled())) return;
+      clearSnapTimer();
+      cancelMoveRaf();
       const t = e.touches[0];
       startX = t.clientX;
       startY = t.clientY;
@@ -54,6 +112,7 @@ export function swipeToDismiss(opts: SwipeOptions): Attachment<HTMLElement> {
       tracking = true;
       engaged = false;
       offset = 0;
+      attachActive();
     }
 
     function onMove(e: TouchEvent) {
@@ -68,19 +127,19 @@ export function swipeToDismiss(opts: SwipeOptions): Attachment<HTMLElement> {
         const scroller = opts.scroller?.();
         if (along <= 0 || across > along || (scroller && scroller.scrollTop > 0)) {
           tracking = false;
+          detachActive();
           return;
         }
         engaged = true;
       }
       offset = Math.max(0, opts.direction === 'down' ? dy : -dx);
       if (e.cancelable) e.preventDefault();
-      const el = moving();
-      el.style.transition = 'none';
-      el.style.transform =
-        opts.direction === 'down' ? `translateY(${offset}px)` : `translateX(${-offset}px)`;
+      scheduleTransform();
     }
 
     function onEnd() {
+      detachActive();
+      cancelMoveRaf();
       if (!tracking) return;
       tracking = false;
       if (!engaged) return;
@@ -96,16 +155,36 @@ export function swipeToDismiss(opts: SwipeOptions): Attachment<HTMLElement> {
     }
 
     node.addEventListener('touchstart', onStart, { passive: true });
-    node.addEventListener('touchmove', onMove, { passive: false });
-    node.addEventListener('touchend', onEnd);
-    node.addEventListener('touchcancel', onEnd);
     return () => {
+      const hadPendingSnap = snapTimer !== null;
       node.removeEventListener('touchstart', onStart);
-      node.removeEventListener('touchmove', onMove);
-      node.removeEventListener('touchend', onEnd);
-      node.removeEventListener('touchcancel', onEnd);
+      detachActive();
+      cancelMoveRaf();
+      clearSnapTimer();
+      if (engaged || hadPendingSnap) {
+        const el = touchedEl ?? moving();
+        el.style.transform = '';
+        el.style.transition = '';
+      }
+      touchedEl = null;
     };
   };
+}
+
+function createRefreshIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('width', '20');
+  svg.setAttribute('height', '20');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.2');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', 'M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5');
+  svg.appendChild(path);
+  return svg;
 }
 
 /**
@@ -124,31 +203,60 @@ export function pullToRefresh(
     let pulling = false;
     let dist = 0;
     let busy = false;
+    let paintRaf = 0;
+    let activeBound = false;
 
     const ind = document.createElement('div');
     ind.className = 'ptr-indicator';
     ind.setAttribute('aria-hidden', 'true');
-    ind.innerHTML =
-      '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg>';
+    ind.appendChild(createRefreshIcon());
     document.body.appendChild(ind);
 
+    function cancelPaintRaf() {
+      if (paintRaf) {
+        cancelAnimationFrame(paintRaf);
+        paintRaf = 0;
+      }
+    }
+
     function paint() {
+      paintRaf = 0;
       const p = Math.min(1, dist / THRESHOLD);
       ind.style.opacity = String(p);
       ind.style.transform = `translate(-50%, ${Math.min(dist, MAX) * 0.6}px) rotate(${p * 270}deg)`;
       ind.classList.toggle('is-armed', dist >= THRESHOLD);
     }
 
+    function schedulePaint() {
+      if (paintRaf) return;
+      paintRaf = requestAnimationFrame(paint);
+    }
+
+    function detachActive() {
+      if (!activeBound) return;
+      activeBound = false;
+      node.removeEventListener('touchmove', onMove);
+      node.removeEventListener('touchend', onEnd);
+      node.removeEventListener('touchcancel', onEnd);
+    }
+
+    function attachActive() {
+      if (activeBound) return;
+      activeBound = true;
+      node.addEventListener('touchmove', onMove, { passive: false });
+      node.addEventListener('touchend', onEnd, { passive: true });
+      node.addEventListener('touchcancel', onEnd, { passive: true });
+    }
+
     function onStart(e: TouchEvent) {
       if (busy || e.touches.length !== 1 || window.scrollY > 0) return;
       if (!window.matchMedia('(max-width: 768px)').matches) return;
-      if (
-        (e.target as HTMLElement).closest('input, textarea, select, [contenteditable], .cm-editor')
-      )
-        return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable], .cm-editor')) return;
       startY = e.touches[0].clientY;
       pulling = true;
       dist = 0;
+      attachActive();
     }
 
     function onMove(e: TouchEvent) {
@@ -157,16 +265,19 @@ export function pullToRefresh(
       if (dy <= 0 || window.scrollY > 0) {
         pulling = dy > -4;
         dist = 0;
-        paint();
+        schedulePaint();
+        if (!pulling) detachActive();
         return;
       }
       // Сопротивление: чем дальше тянут, тем медленнее едет метка
       dist = dy * 0.55;
       if (e.cancelable) e.preventDefault();
-      paint();
+      schedulePaint();
     }
 
     async function onEnd() {
+      detachActive();
+      cancelPaintRaf();
       if (!pulling) return;
       pulling = false;
       if (dist >= THRESHOLD) {
@@ -188,15 +299,11 @@ export function pullToRefresh(
     }
 
     node.addEventListener('touchstart', onStart, { passive: true });
-    node.addEventListener('touchmove', onMove, { passive: false });
-    node.addEventListener('touchend', onEnd);
-    node.addEventListener('touchcancel', onEnd);
     paint();
     return () => {
       node.removeEventListener('touchstart', onStart);
-      node.removeEventListener('touchmove', onMove);
-      node.removeEventListener('touchend', onEnd);
-      node.removeEventListener('touchcancel', onEnd);
+      detachActive();
+      cancelPaintRaf();
       ind.remove();
     };
   };

@@ -28,12 +28,6 @@
   import RouteDiagnosticTab from './components/rules/RouteDiagnosticTab.svelte';
   import AllKernelRulesTab, { type KernelRule } from './components/rules/AllKernelRulesTab.svelte';
 
-  interface Props {
-    onSwitchTab?: (tab: string) => void;
-  }
-
-  let { onSwitchTab = () => {} }: Props = $props();
-
   // Active tab state
   type TabKey = 'providers' | 'diagnostic' | 'all_rules';
 

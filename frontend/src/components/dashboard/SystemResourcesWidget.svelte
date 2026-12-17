@@ -38,11 +38,9 @@
 
   let {
     systemStats,
-    loadHistory = [],
     sparklineData = null
   }: {
     systemStats: SystemStats | null;
-    loadHistory?: number[];
     sparklineData?: { line: string; fill: string } | null;
   } = $props();
 
@@ -270,18 +268,6 @@
     }
   }
 
-  /* Телефон: сетка 2×2 остаётся, ячейки плотнее */
-  @container sysres (max-width: 440px) {
-    .res-cell {
-      min-height: 0;
-      padding: var(--spacing-3) var(--spacing-4);
-    }
-
-    .res-value {
-      font-size: var(--font-size-xl);
-    }
-  }
-
   @container sysres (min-width: 820px) {
     .res-grid {
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -359,7 +345,7 @@
     height: 4px;
     margin-top: auto;
     border-radius: var(--radius-full);
-    background: var(--surface-tint-strong);
+    background: var(--border);
     overflow: hidden;
   }
 
@@ -402,9 +388,15 @@
     stroke-linejoin: round;
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .res-bar-fill {
-      transition: none;
+  /* Телефон: сетка 2×2 остаётся, ячейки плотнее */
+  @container sysres (max-width: 440px) {
+    .res-cell {
+      min-height: 0;
+      padding: var(--spacing-3) var(--spacing-4);
+    }
+
+    .res-value {
+      font-size: var(--font-size-xl);
     }
   }
 </style>

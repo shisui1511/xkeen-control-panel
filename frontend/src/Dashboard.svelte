@@ -2,15 +2,14 @@
   import { onMount, untrack } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import { get } from 'svelte/store';
-  import { pageIn } from './lib/motion.svelte';
-  import { t, currentLang, pluralize } from './i18n';
+  import { motion, pageIn } from './lib/motion.svelte';
+  import { t, currentLang } from './i18n';
   import {
     isSidebarOpen,
     isSidebarCollapsed,
     capabilities,
     fetchCapabilities,
     showToast,
-    mihomoApiState,
     mihomoOfflineReason,
     panelUnreachable,
     conflictVisible,
@@ -71,12 +70,7 @@
   import SetupChecklistCard from './components/dashboard/SetupChecklistCard.svelte';
   import { startWizard, stopWizard, wizardView } from './lib/configWizard';
   import { currentTheme, schemeOf, toggleThemeScheme } from './lib/theme';
-  import {
-    isAnySourceDirty,
-    getDirtySources,
-    saveAllDirtySources,
-    hasUnsavedChanges
-  } from './lib/dirtyRegistry';
+  import { isAnySourceDirty, getDirtySources, saveAllDirtySources } from './lib/dirtyRegistry';
 
   let version = $state($t('app.loading'));
   let panelVersion = $state($t('app.loading'));
@@ -362,18 +356,11 @@
   async function fetchLiveStatus(signal?: AbortSignal) {
     statusError = false;
     try {
-      const [svcRes, mihomoRes] = await Promise.allSettled([
-        apiFetch('/api/service/status', { signal }),
-        apiFetch('/api/mihomo/status', { signal })
-      ]);
-      // WR-03: allSettled never rejects, so a total outage must be derived
-      // explicitly here rather than relying on the outer catch below (which
-      // every individually-shielded fetch in this function makes unreachable).
-      statusError = svcRes.status === 'rejected' && mihomoRes.status === 'rejected';
+      const svcRes = await apiFetch('/api/service/status', { signal });
 
       let svcData: ServiceStatusData | null = null;
-      if (svcRes.status === 'fulfilled' && svcRes.value.ok) {
-        const text = await svcRes.value.text();
+      if (svcRes.ok) {
+        const text = await svcRes.text();
         try {
           svcData = parseServiceStatus(JSON.parse(text));
         } catch (_) {
@@ -392,9 +379,6 @@
       }
       svcSnapshot = svcData;
       const currentXkeenState = xkeenState($capabilities, svcData);
-
-      const mihomoText =
-        mihomoRes.status === 'fulfilled' && mihomoRes.value.ok ? await mihomoRes.value.text() : '';
 
       // Get kernel versions and process_status from /api/kernels
       let xrayVer = '';
@@ -419,7 +403,7 @@
           mihomoProcessStatus = 'error';
         }
       } catch (e: any) {
-        if (e?.status === 401) return;
+        if (e?.name === 'AbortError' || e?.status === 401) return;
         xrayProcessStatus = 'error';
         mihomoProcessStatus = 'error';
       }
@@ -786,7 +770,9 @@
   );
 
   function scrollToProblems() {
-    document.querySelector('.dash-alerts')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document
+      .querySelector('.dash-alerts')
+      ?.scrollIntoView({ behavior: motion.reduced ? 'auto' : 'smooth', block: 'start' });
   }
 
   // Телефон: открытое меню смахивается влево, как системные выдвижные панели
@@ -837,14 +823,6 @@
       if (e?.status === 401) return;
       showToast('error', e?.message || $t('app.error'));
     }
-  }
-
-  function statusColor(status: string): string {
-    if (status === 'running') return 'success';
-    if (status === 'stopped' || status === 'not_installed') return 'error';
-    if (status === 'error') return 'error';
-    if (status === 'loading') return 'warning';
-    return 'warning'; // unknown
   }
 
   // Слой «Конфигурация» (D-02, D-06): одно SSE-соединение на вкладку на всё время работы
@@ -1157,7 +1135,7 @@
 
                 <!-- System Resources (DASH-01, DASH-04) -->
                 <div class="dash-section">
-                  <SystemResourcesWidget {systemStats} {loadHistory} {sparklineData} />
+                  <SystemResourcesWidget {systemStats} {sparklineData} />
                 </div>
 
                 <!-- Traffic & Network Telemetry (DASH-01) -->
@@ -1170,7 +1148,7 @@
               <div class="dash-col-right">
                 <!-- Quick Actions (DASH-02) -->
                 <div class="dash-section">
-                  <QuickActionsWidget onSwitchTab={switchTab} />
+                  <QuickActionsWidget />
                 </div>
 
                 <!-- System Info (DASH-04, D-08) -->
@@ -1245,7 +1223,7 @@
           <Skeleton type="card" height="60vh" />
         {:then { default: Rules }}
           <div in:pageIn>
-            <Rules onSwitchTab={switchTab} />
+            <Rules />
           </div>
         {:catch err}
           <div {@attach reportChunkErrorAttachment(err)}>
@@ -1296,7 +1274,7 @@
           <Skeleton type="card" height="60vh" />
         {:then { default: Console }}
           <div in:pageIn>
-            <Console onSwitchTab={switchTab} />
+            <Console />
           </div>
         {:catch err}
           <div {@attach reportChunkErrorAttachment(err)}>
@@ -1313,7 +1291,7 @@
           <Skeleton type="card" height="60vh" />
         {:then { default: Config }}
           <div in:pageIn>
-            <Config onSwitchTab={switchTab} />
+            <Config />
           </div>
         {:catch err}
           <div {@attach reportChunkErrorAttachment(err)}>
@@ -1330,7 +1308,7 @@
           <Skeleton type="card" height="60vh" />
         {:then { default: Settings }}
           <div in:pageIn>
-            <Settings onSwitchTab={switchTab} />
+            <Settings />
           </div>
         {:catch err}
           <div {@attach reportChunkErrorAttachment(err)}>
@@ -1364,12 +1342,7 @@
 {#if legacyWindowOpen}
   <LegacyResetModal />
 {/if}
-<SystemAboutModal
-  open={showAboutModal}
-  onclose={() => (showAboutModal = false)}
-  {systemStats}
-  {panelVersion}
-/>
+<SystemAboutModal open={showAboutModal} onclose={() => (showAboutModal = false)} {systemStats} />
 
 <style>
   /* Dashboard 60/40 Layout Grid (DASH-01) */
@@ -1401,19 +1374,6 @@
     .dashboard-layout-grid {
       grid-template-columns: 1fr;
       gap: var(--spacing-8);
-    }
-  }
-
-  /* D-13: Адаптивная раскладка для сверхшироких экранов (>2400px / 4K/8K) */
-  @container dashgrid (min-width: 2400px) {
-    .dashboard-layout-grid {
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
-    }
-  }
-
-  @media (min-width: 2401px) {
-    .dashboard-layout-grid {
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
     }
   }
 

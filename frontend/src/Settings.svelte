@@ -1,10 +1,9 @@
 <script lang="ts">
   import Toggle from './components/Toggle.svelte';
   import { onMount } from 'svelte';
-  import { setAnimationsEnabled } from './lib/motion.svelte';
-  import Modal from './components/Modal.svelte';
+  import { motion, setAnimationsEnabled } from './lib/motion.svelte';
   import { t, tp, setLang, currentLang, getAvailableLangs, type Lang } from './i18n';
-  import Icon from './lib/components/Icon.svelte';
+  import Icon, { type IconName } from './lib/components/Icon.svelte';
   import StorageCard from './lib/components/StorageCard.svelte';
   import {
     capabilities,
@@ -14,6 +13,7 @@
     fetchDevMode,
     setDevMode,
     showConfirm,
+    themeDensity,
     type ThemeDensity,
     applyDensity
   } from './stores';
@@ -39,13 +39,13 @@
     THEMES,
     AUTO_THEMES,
     themeInfo,
-    readThemeChoice,
+    currentThemeChoice,
     setThemeChoice,
-    suppressTransitions,
-    type ThemeChoice
+    currentAccent,
+    setAccent,
+    type ThemeChoice,
+    type AccentId
   } from './lib/theme';
-
-  let { onSwitchTab }: { onSwitchTab?: (tab: string) => void } = $props();
 
   let checkingConnection = $state(false);
   let secretVisible = $state(false);
@@ -90,7 +90,7 @@
   let showSectionList = $state(!hasTabInHash());
   const listMode = $derived(phone.current && showSectionList);
 
-  const SECTION_ICONS: Record<SettingsTab, string> = {
+  const SECTION_ICONS: Record<SettingsTab, IconName | 'lock'> = {
     general: 'settings',
     updates: 'download',
     security: 'lock',
@@ -136,8 +136,7 @@
     light: themeInfo(AUTO_THEMES.light).preview
   };
 
-  type AccentChoice = 'blue' | 'indigo' | 'steel' | 'graphite';
-  const accentItems: { value: AccentChoice; labelKey: string }[] = [
+  const accentItems: { value: AccentId; labelKey: string }[] = [
     { value: 'blue', labelKey: 'settings.accent_blue_btn' },
     { value: 'indigo', labelKey: 'settings.accent_indigo_btn' },
     { value: 'steel', labelKey: 'settings.accent_steel_btn' },
@@ -173,7 +172,7 @@
   async function uploadBackup(file: File) {
     if (!file) return;
     if (!file.name.endsWith('.tar.gz')) {
-      showToast('error', 'Invalid file format, only .tar.gz is allowed');
+      showToast('error', $t('settings.snapshot_invalid_format'));
       return;
     }
     uploading = true;
@@ -323,7 +322,7 @@
         objectName: snap ? snap.label || snap.id : id,
         consequence: $t('settings.snapshot_delete_confirm'),
         variant: 'danger',
-        confirmLabel: $t('app.delete')
+        confirmLabel: $t('settings.snapshot_delete_action')
       }))
     )
       return;
@@ -455,7 +454,7 @@
         objectName: filename,
         consequence: $t('settings.backup_delete_confirm'),
         variant: 'danger',
-        confirmLabel: $t('app.delete')
+        confirmLabel: $t('settings.backup_delete_action')
       }))
     )
       return;
@@ -505,9 +504,9 @@
   }
 
   // Appearance & Behavior settings (persisted in localStorage)
-  let selectedTheme = $state<ThemeChoice>('auto');
-  let selectedAccent = $state<AccentChoice>('blue');
-  let selectedDensity = $state<ThemeDensity>('auto');
+  const selectedTheme = $derived($currentThemeChoice);
+  const selectedAccent = $derived($currentAccent);
+  const selectedDensity = $derived($themeDensity);
   let systemTimezone = $state('—');
   type RouterClass = 'strong' | 'medium' | 'weak' | 'minimal';
   interface SystemStats {
@@ -530,10 +529,6 @@
   let systemStats = $state<SystemStats>();
   let loadingSystemStats = $state(true);
   const routerProfile = $derived(systemStats?.router_profile);
-  let animationsEnabled = $state(true);
-  let autoRefresh = $state(true);
-  let confirmDangerous = $state(true);
-  let notificationSound = $state(false);
 
   async function loadSystemStats() {
     loadingSystemStats = true;
@@ -549,53 +544,16 @@
     }
   }
 
-  function loadAppearanceSettings() {
-    try {
-      selectedTheme = readThemeChoice();
-      const savedAccent = localStorage.getItem('accent') || '';
-      selectedAccent =
-        savedAccent === 'indigo' || savedAccent === 'steel' || savedAccent === 'graphite'
-          ? savedAccent
-          : 'blue';
-      const savedDensity = localStorage.getItem('theme_density');
-      selectedDensity =
-        savedDensity === 'comfortable' || savedDensity === 'compact' ? savedDensity : 'auto';
-      animationsEnabled = localStorage.getItem('animations') !== 'false';
-      autoRefresh = localStorage.getItem('autoRefresh') !== 'false';
-      confirmDangerous = localStorage.getItem('confirmDangerous') !== 'false';
-      notificationSound = localStorage.getItem('notificationSound') === 'true';
-    } catch {}
-  }
-
   function setTheme(choice: ThemeChoice) {
-    selectedTheme = choice;
     setThemeChoice(choice);
   }
 
-  function setAccent(a: AccentChoice) {
-    selectedAccent = a;
-    try {
-      suppressTransitions();
-      if (a === 'blue') {
-        localStorage.removeItem('accent');
-        document.documentElement.removeAttribute('data-accent');
-      } else {
-        localStorage.setItem('accent', a);
-        document.documentElement.setAttribute('data-accent', a);
-      }
-    } catch {}
+  function selectAccent(a: AccentId) {
+    setAccent(a);
   }
 
   function setDensity(d: ThemeDensity) {
-    selectedDensity = d;
-    suppressTransitions();
     applyDensity(d);
-  }
-
-  function saveSetting(key: string, value: string) {
-    try {
-      localStorage.setItem(key, value);
-    } catch {}
   }
 
   // Change password
@@ -874,7 +832,6 @@
     fetchVersion();
     fetchCapabilities();
     fetchDevMode();
-    loadAppearanceSettings();
     loadSystemStats();
     loadTabData(activeTab);
   });
@@ -888,13 +845,14 @@
   {#if listMode}
     <nav class="settings-list" aria-label={$t('settings.h1')}>
       {#each settingsTabItems as item (item.value)}
+        {@const sectionIcon = SECTION_ICONS[item.value as SettingsTab]}
         <button
           type="button"
           class="settings-list-item"
           onclick={() => openSection(item.value as SettingsTab)}
         >
           <span class="sli-icon" aria-hidden="true">
-            {#if SECTION_ICONS[item.value as SettingsTab] === 'lock'}
+            {#if sectionIcon === 'lock'}
               <svg
                 width="18"
                 height="18"
@@ -902,13 +860,14 @@
                 fill="none"
                 stroke="currentColor"
                 stroke-width="2"
+                aria-hidden="true"
               >
                 <rect x="5" y="11" width="14" height="10" rx="2" /><path
                   d="M8 11V7a4 4 0 0 1 8 0v4"
                 />
               </svg>
             {:else}
-              <Icon name={SECTION_ICONS[item.value as SettingsTab]} size={18} />
+              <Icon name={sectionIcon} size={18} />
             {/if}
           </span>
           <span class="sli-text">
@@ -1059,8 +1018,9 @@
                       { 'is-active': selectedAccent === item.value }
                     ]}
                     aria-pressed={selectedAccent === item.value}
+                    aria-label={$t(item.labelKey)}
                     title={$t(item.labelKey)}
-                    onclick={() => setAccent(item.value)}
+                    onclick={() => selectAccent(item.value)}
                   >
                     {#if selectedAccent === item.value}
                       <Icon name="check" size={13} />
@@ -1088,8 +1048,8 @@
               </div>
               <Toggle
                 aria-label={$t('settings.animations')}
-                bind:checked={animationsEnabled}
-                onchange={() => setAnimationsEnabled(animationsEnabled)}
+                checked={motion.enabledBySetting}
+                onchange={(e) => setAnimationsEnabled((e.target as HTMLInputElement).checked)}
               />
             </div>
           </div>
@@ -1146,39 +1106,6 @@
       <Section title={$t('settings.section_behavior')}>
         <div class="card card-rows">
           <div class="field-group">
-            <div class="field-row">
-              <div>
-                <span class="field-row-name">{$t('settings.auto_refresh')}</span>
-                <div class="field-row-desc">{$t('settings.auto_refresh_desc')}</div>
-              </div>
-              <Toggle
-                aria-label={$t('settings.auto_refresh')}
-                bind:checked={autoRefresh}
-                onchange={() => saveSetting('autoRefresh', String(autoRefresh))}
-              />
-            </div>
-            <div class="field-row">
-              <div>
-                <span class="field-row-name">{$t('settings.confirm_dangerous')}</span>
-                <div class="field-row-desc">{$t('settings.confirm_dangerous_desc')}</div>
-              </div>
-              <Toggle
-                aria-label={$t('settings.confirm_dangerous')}
-                bind:checked={confirmDangerous}
-                onchange={() => saveSetting('confirmDangerous', String(confirmDangerous))}
-              />
-            </div>
-            <div class="field-row">
-              <div>
-                <span class="field-row-name">{$t('settings.notification_sound')}</span>
-                <div class="field-row-desc">{$t('settings.notification_sound_desc')}</div>
-              </div>
-              <Toggle
-                aria-label={$t('settings.notification_sound')}
-                bind:checked={notificationSound}
-                onchange={() => saveSetting('notificationSound', String(notificationSound))}
-              />
-            </div>
             <div class="field-row">
               <div>
                 <span class="field-row-name">{$t('settings.dev_mode')}</span>
@@ -1263,7 +1190,7 @@
                       {$t('settings.backup_restore_btn')}
                     </button>
                     <button
-                      class="btn btn-danger btn-sm"
+                      class="btn btn-danger-soft btn-sm"
                       onclick={() => deleteBackup(backup)}
                       title={$t('app.delete')}
                     >
@@ -1297,7 +1224,7 @@
                 <span class="spinner btn-spinner"></span>
                 <span>{$t('app.loading')}</span>
               {:else}
-                <Icon name="plus" size={16} />
+                <Icon name="add" size={16} />
                 <span>{$t('settings.snapshot_create_btn')}</span>
               {/if}
             </button>
@@ -1305,7 +1232,7 @@
 
           {#if snapshots.length === 0}
             <div class="snapshot-empty">
-              <Icon name="database" size={28} color="var(--fg-dim)" />
+              <Icon name="dat" size={28} color="var(--fg-dim)" />
               <div class="snapshot-empty-title">{$t('settings.snapshots_empty')}</div>
               <div class="field-row-desc">{$t('settings.snapshots_empty_desc')}</div>
             </div>
@@ -1353,7 +1280,7 @@
                             {/if}
                           </button>
                           <button
-                            class="btn btn-danger btn-sm"
+                            class="btn btn-danger-soft btn-sm"
                             onclick={() => deleteSnapshot(snap.id)}
                             disabled={creatingSnapshot || uploading || restoringSnapshot !== ''}
                           >
@@ -1434,7 +1361,7 @@
                     )})
                   </span>
                   <button
-                    class="btn btn-warning btn-sm"
+                    class="btn btn-warning-soft btn-sm"
                     onclick={() => (window.location.hash = constructorHash())}
                   >
                     {$t('mihomo.migrate_btn')}
@@ -1637,8 +1564,13 @@
             <div class="field-error">{ttlError}</div>
           {/if}
           <div class="card-footer">
-            <button class="btn btn-primary" onclick={saveSessionTTL} disabled={ttlSaveDisabled}>
-              {ttlSaving ? $t('app.loading') : $t('app.save')}
+            <button
+              type="button"
+              class="btn btn-primary"
+              onclick={saveSessionTTL}
+              disabled={ttlSaveDisabled}
+            >
+              {ttlSaving ? $t('app.loading') : $t('settings.session_ttl_save')}
             </button>
           </div>
         </div>
@@ -1702,7 +1634,7 @@
           </div>
           <div class="card-footer">
             <button
-              class="btn btn-danger"
+              class="btn btn-danger-soft"
               onclick={terminateOtherSessions}
               disabled={sessions.length <= 1 || terminatingOthers || sessionsLoading}
             >
@@ -1909,7 +1841,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-0-5);
-    min-height: 40px;
+    min-height: 44px;
     margin-left: calc(-1 * var(--spacing-2));
     padding: 0 var(--spacing-2-5) 0 var(--spacing-1);
     border: 0;
@@ -2069,7 +2001,7 @@
     display: grid;
     align-content: start;
     gap: var(--spacing-1);
-    padding: 7px 5px;
+    padding: var(--spacing-1-5) var(--spacing-1);
     background: var(--pv-card);
   }
 
@@ -2077,7 +2009,7 @@
   .pv-card i {
     display: block;
     height: 4px;
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
     background: var(--pv-text);
     opacity: 0.35;
   }
@@ -2091,8 +2023,8 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     align-content: start;
-    gap: 5px;
-    padding: 7px var(--spacing-1-5);
+    gap: var(--spacing-1);
+    padding: var(--spacing-1-5);
     min-width: 0;
   }
 
@@ -2104,7 +2036,7 @@
     display: grid;
     gap: var(--spacing-1);
     align-content: start;
-    padding: 5px;
+    padding: var(--spacing-1);
     height: 26px;
     border-radius: var(--radius-xs);
     background: var(--pv-card);
@@ -2142,8 +2074,10 @@
       border-color var(--transition-fast);
   }
 
-  .accent-swatch:hover {
-    transform: scale(1.08);
+  @media (hover: hover) {
+    .accent-swatch:hover {
+      transform: scale(1.08);
+    }
   }
 
   .accent-swatch.is-active {
@@ -2174,23 +2108,23 @@
   }
 
   .field-row-val.mono {
-    font-family: var(--font-mono);
+    font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
   }
 
   .mono {
-    font-family: var(--font-mono);
+    font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
   }
 
   .field-value-badge {
     font-size: var(--font-size-sm);
-    padding: 5px var(--spacing-2-5);
+    padding: var(--spacing-1) var(--spacing-2-5);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     background: var(--bg-card);
     color: var(--fg-primary);
-    font-family: var(--font-mono);
+    font-family: var(--font-family-mono);
     display: inline-flex;
     align-items: center;
   }
@@ -2278,7 +2212,7 @@
     flex-direction: column;
     align-items: center;
     gap: var(--spacing-1-5);
-    padding: 28px var(--card-pad);
+    padding: var(--spacing-8) var(--card-pad);
     text-align: center;
   }
 
@@ -2451,7 +2385,7 @@
 
   /* На телефоне узкий элемент (переключатель, цвета) остаётся справа от подписи,
      широкий (выбор темы, поле) переносится под неё, а не обрезается краем карточки */
-  @media (max-width: 480px) {
+  @media (max-width: 768px) {
     .field-row {
       flex-wrap: wrap;
     }
@@ -2472,10 +2406,8 @@
     .theme-picker {
       grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
     }
-  }
 
-  /* На узком экране подпись над полем: иначе ширина поля зависит от длины подписи */
-  @media (max-width: 480px) {
+    /* На узком экране подпись над полем: иначе ширина поля зависит от длины подписи */
     .password-row {
       flex-direction: column;
       align-items: stretch;

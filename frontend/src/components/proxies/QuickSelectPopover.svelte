@@ -3,6 +3,8 @@
   import type { Attachment } from 'svelte/attachments';
   import { t } from '../../i18n';
   import { getMissingCountryFlag } from '../../lib/countryFlags';
+  import { observeViewportReposition, portalToBody } from '../../lib/portal';
+  import { swipeToDismiss } from '../../lib/gestures';
   import type { LatencyBucket } from '../../lib/proxyClassification';
 
   export interface QuickSelectNode {
@@ -47,46 +49,18 @@
   let highlightIndex = $state(0);
   let top = $state(0);
   let left = $state(0);
-  let isBottomSheet = $state(false);
+  let isBottomSheet = $state(
+    typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-width: 768px)').matches
+  );
 
-  let touchStartY = $state(0);
-  let isDragging = $state(false);
-  let dragTranslateY = $state(0);
-
-  function handleTouchStart(e: TouchEvent) {
-    if (!isBottomSheet || e.touches.length !== 1) return;
-    const target = e.target as HTMLElement | null;
-    if (target?.tagName === 'INPUT') return;
-
-    touchStartY = e.touches[0].clientY;
-    isDragging = true;
-    dragTranslateY = 0;
-  }
-
-  function handleTouchMove(e: TouchEvent) {
-    if (!isDragging || !isBottomSheet || e.touches.length !== 1) return;
-    const currentY = e.touches[0].clientY;
-    const deltaY = currentY - touchStartY;
-
-    if (deltaY > 0) {
-      dragTranslateY = deltaY;
-      if (e.cancelable) {
-        e.preventDefault();
-      }
-    } else {
-      dragTranslateY = 0;
-    }
-  }
-
-  function handleTouchEnd() {
-    if (!isDragging || !isBottomSheet) return;
-    isDragging = false;
-    const threshold = 60;
-    if (dragTranslateY >= threshold) {
-      onClose();
-    }
-    dragTranslateY = 0;
-  }
+  const sheetSwipe = swipeToDismiss({
+    direction: 'down',
+    onDismiss: () => onClose(),
+    target: () => popoverEl,
+    enabled: () => isBottomSheet
+  });
 
   let isSelector = $derived(groupType.toLowerCase() === 'selector');
   let isAuto = $derived(!isSelector);
@@ -139,11 +113,11 @@
     return list;
   });
 
-  let activeOptionId = $derived(
-    sortedNodes.length > 0 && highlightIndex >= 0 && highlightIndex < sortedNodes.length
-      ? `qs-opt-${highlightIndex}`
-      : undefined
+  const clampedIndex = $derived(
+    sortedNodes.length === 0 ? 0 : Math.min(highlightIndex, sortedNodes.length - 1)
   );
+
+  let activeOptionId = $derived(sortedNodes.length > 0 ? `qs-opt-${clampedIndex}` : undefined);
 
   function updatePosition() {
     if (!anchorEl || !popoverEl || isBottomSheet) return;
@@ -173,15 +147,16 @@
 
   function scrollToHighlighted() {
     if (!listEl) return;
-    const itemEl = listEl.querySelector(`#qs-opt-${highlightIndex}`) as HTMLElement | null;
+    const itemEl = listEl.querySelector(`#qs-opt-${clampedIndex}`) as HTMLElement | null;
     if (itemEl) {
       itemEl.scrollIntoView({ block: 'nearest' });
     }
   }
 
   function handlePointerDown(e: PointerEvent) {
-    const target = e.target as Node | null;
-    if (popoverEl && !popoverEl.contains(target) && anchorEl && !anchorEl.contains(target)) {
+    const target = e.target as HTMLElement | null;
+    if (target?.classList?.contains('qs-scrim')) return;
+    if (popoverEl && !popoverEl.contains(target) && (!anchorEl || !anchorEl.contains(target))) {
       onClose();
     }
   }
@@ -197,21 +172,22 @@
 
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      highlightIndex = (highlightIndex + 1) % sortedNodes.length;
+      highlightIndex = (clampedIndex + 1) % sortedNodes.length;
       scrollToHighlighted();
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      highlightIndex = (highlightIndex - 1 + sortedNodes.length) % sortedNodes.length;
+      highlightIndex = (clampedIndex - 1 + sortedNodes.length) % sortedNodes.length;
       scrollToHighlighted();
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (isSelector && sortedNodes[highlightIndex]) {
-        onSelect(sortedNodes[highlightIndex].name);
+      if (isSelector && sortedNodes[clampedIndex]) {
+        onSelect(sortedNodes[clampedIndex].name);
       }
     }
   }
 
   let mql: MediaQueryList | null = null;
+  let stopReposition: (() => void) | null = null;
   function handleMqlChange(e: MediaQueryListEvent) {
     isBottomSheet = e.matches;
     if (!isBottomSheet) {
@@ -221,12 +197,13 @@
 
   onMount(() => {
     if (typeof window !== 'undefined') {
-      mql = window.matchMedia('(max-width: 768px)');
-      isBottomSheet = mql.matches;
-      mql.addEventListener('change', handleMqlChange);
+      if (typeof window.matchMedia === 'function') {
+        mql = window.matchMedia('(max-width: 768px)');
+        isBottomSheet = mql.matches;
+        mql.addEventListener('change', handleMqlChange);
+      }
 
-      window.addEventListener('resize', updatePosition);
-      window.addEventListener('scroll', updatePosition, { capture: true, passive: true });
+      stopReposition = observeViewportReposition(updatePosition);
       window.addEventListener('pointerdown', handlePointerDown, { capture: true });
       window.addEventListener('keydown', handleKeyDown);
     }
@@ -235,8 +212,8 @@
   onDestroy(() => {
     if (typeof window !== 'undefined') {
       if (mql) mql.removeEventListener('change', handleMqlChange);
-      window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('scroll', updatePosition, { capture: true });
+      stopReposition?.();
+      stopReposition = null;
       window.removeEventListener('pointerdown', handlePointerDown, { capture: true });
       window.removeEventListener('keydown', handleKeyDown);
     }
@@ -255,40 +232,31 @@
   // На телефоне поиск не фокусируется сам: клавиатура закрыла бы половину
   // списка, а чаще узел выбирают пальцем, не печатая
   const focusOnMount: Attachment<HTMLInputElement> = (node) => {
-    if (!window.matchMedia('(max-width: 768px)').matches) node.focus();
+    if (!isBottomSheet) node.focus();
   };
 </script>
 
 {#if isBottomSheet}
   <!-- Затемнение под листом: касание закрывает лист, как в системных листах -->
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="qs-scrim" aria-hidden="true" onclick={onClose}></div>
+  <div {@attach portalToBody} class="qs-scrim" aria-hidden="true" onclick={onClose}></div>
 {/if}
 
 <div
+  {@attach portalToBody}
   {@attach popoverPosition}
   class="qs-popover"
   class:qs-bottom-sheet={isBottomSheet}
-  style={isBottomSheet
-    ? `transform: translateY(${dragTranslateY}px); transition: ${isDragging ? 'none' : 'transform var(--transition-move)'};`
-    : `top: ${top}px; left: ${left}px;`}
+  style={isBottomSheet ? undefined : `top: ${top}px; left: ${left}px;`}
   role="dialog"
   aria-modal="false"
   aria-label={$t('proxies.quick_select_title')}
   tabindex="-1"
 >
   {#if isBottomSheet}
-    <div
-      class="qs-drag-handle"
-      aria-hidden="true"
-      ontouchstart={handleTouchStart}
-      ontouchmove={handleTouchMove}
-      ontouchend={handleTouchEnd}
-      ontouchcancel={handleTouchEnd}
-    >
+    <div class="qs-drag-handle" aria-hidden="true" {@attach sheetSwipe}>
       <div class="qs-drag-bar"></div>
     </div>
-    <div class="qs-sheet-head">
+    <div class="qs-sheet-head" {@attach sheetSwipe}>
       <span class="qs-sheet-title">{groupName}</span>
       {#if onTestAll}
         <button type="button" class="qs-test-all" disabled={testing} onclick={() => onTestAll?.()}>
@@ -309,18 +277,17 @@
     </div>
   {/if}
 
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    class="qs-header"
-    ontouchstart={handleTouchStart}
-    ontouchmove={handleTouchMove}
-    ontouchend={handleTouchEnd}
-    ontouchcancel={handleTouchEnd}
-  >
+  <div class="qs-header" {@attach sheetSwipe}>
     <input
       {@attach focusOnMount}
       type="search"
       class="qs-search"
+      role="combobox"
+      aria-label={$t('proxies.quick_select_search')}
+      aria-expanded="true"
+      aria-controls="qs-listbox"
+      aria-activedescendant={activeOptionId}
+      aria-autocomplete="list"
       placeholder={$t('proxies.quick_select_search')}
       bind:value={query}
       oninput={() => (highlightIndex = 0)}
@@ -335,6 +302,7 @@
 
   <div
     bind:this={listEl}
+    id="qs-listbox"
     class="qs-list"
     role="listbox"
     tabindex="0"
@@ -348,7 +316,7 @@
     {:else}
       {#each sortedNodes as node, index (node.name)}
         {@const isSelected = node.name === currentNode}
-        {@const isHighlighted = index === highlightIndex}
+        {@const isHighlighted = index === clampedIndex}
         {@const flag = getMissingCountryFlag(node.name)}
         <button
           type="button"
@@ -387,7 +355,7 @@
     z-index: var(--z-popover);
     width: 280px;
     max-height: 320px;
-    background: var(--bg-elevated);
+    background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-md);
@@ -405,6 +373,8 @@
     top: auto !important;
     width: 100% !important;
     max-height: 72dvh !important;
+    padding-left: var(--safe-left);
+    padding-right: var(--safe-right);
     border-radius: var(--radius-lg) var(--radius-lg) 0 0 !important;
     border-left: 0;
     border-right: 0;
@@ -415,14 +385,14 @@
   /* В листе список занимает всю высоту листа, низ — над полоской «домой» */
   .qs-bottom-sheet .qs-list {
     max-height: none;
-    padding-bottom: calc(var(--spacing-1) + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--spacing-1) + var(--safe-bottom));
   }
 
   .qs-scrim {
     position: fixed;
     inset: 0;
-    z-index: 999;
-    background: rgba(3, 16, 30, 0.45);
+    z-index: calc(var(--z-popover) - 1);
+    background: var(--scrim);
     animation: qsFade var(--duration-move) var(--ease-out);
   }
 
@@ -438,7 +408,7 @@
     justify-content: space-between;
     gap: var(--spacing-3);
     padding: var(--spacing-1) var(--spacing-3-5) var(--spacing-2);
-    background: var(--bg-elevated);
+    background: var(--bg-card);
   }
 
   .qs-sheet-title {
@@ -447,7 +417,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--font-size-lg);
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .qs-test-all {
@@ -455,7 +425,7 @@
     align-items: center;
     gap: var(--spacing-1-5);
     flex-shrink: 0;
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 var(--spacing-3);
     border: 1px solid var(--border);
     border-radius: var(--radius-full);
@@ -465,6 +435,7 @@
     font-size: var(--font-size-sm);
     font-weight: 600;
     cursor: pointer;
+    touch-action: manipulation;
   }
 
   .qs-test-all:disabled {
@@ -480,20 +451,20 @@
     align-items: center;
     cursor: grab;
     touch-action: none;
-    background: var(--bg-elevated);
+    background: var(--bg-card);
   }
 
   .qs-drag-bar {
     width: 36px;
     height: 4px;
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
     background: var(--border-strong);
   }
 
   .qs-header {
     padding: var(--spacing-2) var(--spacing-2-5);
     border-bottom: 1px solid var(--border);
-    background: var(--bg-elevated);
+    background: var(--bg-card);
   }
 
   .qs-search {
@@ -502,7 +473,7 @@
     font-size: var(--font-size-sm);
     border-radius: var(--radius-md);
     border: 1px solid var(--border);
-    background: var(--bg-input);
+    background: var(--bg-elevated);
     color: var(--fg-primary);
     box-sizing: border-box;
   }
@@ -556,7 +527,7 @@
     color: inherit;
   }
 
-  @media (max-width: 768px) {
+  @media (max-width: 768px), (pointer: coarse) {
     .qs-item {
       min-height: 44px;
       padding: var(--spacing-2) var(--spacing-3);
@@ -577,8 +548,8 @@
     cursor: default;
   }
 
-  .qs-item.qs-item-dim {
-    opacity: 0.6;
+  .qs-item.qs-item-dim .qs-name {
+    color: var(--fg-dim);
   }
 
   .qs-flag {
@@ -600,7 +571,7 @@
 
   .qs-check {
     color: var(--success);
-    font-weight: bold;
+    font-weight: 600;
     font-size: var(--font-size-base);
     margin-left: var(--spacing-1);
     flex-shrink: 0;

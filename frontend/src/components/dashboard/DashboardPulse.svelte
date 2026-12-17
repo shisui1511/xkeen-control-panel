@@ -212,7 +212,7 @@
   .pulse-metrics dd {
     margin: var(--spacing-0-5) 0 0;
     font-size: var(--font-size-lg);
-    font-weight: 700;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
@@ -247,7 +247,7 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-2);
-    min-height: 40px;
+    min-height: 44px;
     margin: calc(-1 * var(--spacing-1)) calc(-1 * var(--spacing-1-5)) calc(-1 * var(--spacing-1-5));
     padding: 0 var(--spacing-1-5);
     border: 0;
@@ -270,5 +270,10 @@
     .pulse-problems:active {
       transform: none;
     }
+  }
+
+  :global(:root[data-motion='reduced']) .pulse-action:active,
+  :global(:root[data-motion='reduced']) .pulse-problems:active {
+    transform: none;
   }
 </style>

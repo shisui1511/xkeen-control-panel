@@ -1,3 +1,53 @@
+<script module lang="ts">
+  export type IconName =
+    | 'add'
+    | 'arrow-down'
+    | 'arrow-right'
+    | 'check'
+    | 'chevron-down'
+    | 'chevron-right'
+    | 'chevron-up'
+    | 'close'
+    | 'config'
+    | 'connections'
+    | 'console'
+    | 'copy'
+    | 'cross'
+    | 'dashboard'
+    | 'dat'
+    | 'delete'
+    | 'download'
+    | 'edit'
+    | 'editor'
+    | 'eye'
+    | 'eye-off'
+    | 'folder'
+    | 'gauge'
+    | 'grip'
+    | 'info'
+    | 'logout'
+    | 'logs'
+    | 'moon'
+    | 'network'
+    | 'pause'
+    | 'play'
+    | 'proxies'
+    | 'pwa'
+    | 'refresh'
+    | 'restart'
+    | 'rules'
+    | 'services'
+    | 'settings'
+    | 'stop'
+    | 'subscriptions'
+    | 'sun'
+    | 'system-chip'
+    | 'traffic'
+    | 'trash'
+    | 'upload'
+    | 'warning';
+</script>
+
 <script lang="ts">
   import Dashboard from './icons/Dashboard.svelte';
   import Services from './icons/Services.svelte';
@@ -31,7 +81,6 @@
   import ChevronRight from './icons/ChevronRight.svelte';
   import Pause from './icons/Pause.svelte';
   import Download from './icons/Download.svelte';
-  import Trash from './icons/Trash.svelte';
   import ArrowDown from './icons/ArrowDown.svelte';
   import Upload from './icons/Upload.svelte';
   import Eye from './icons/Eye.svelte';
@@ -50,7 +99,7 @@
     color = 'currentColor',
     class: className = ''
   }: {
-    name: string;
+    name: IconName;
     size?: number;
     color?: string;
     class?: string;

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { HTMLInputAttributes } from 'svelte/elements';
 
-  // Текстовое поле панели. Стили — в global.css (.input, .input-sm, .form-group, .form-label).
+  // Текстовое поле панели. Стили — в styles/primitives.css (.input, .input-sm, .form-group, .form-label).
   //   label     — видимая подпись над полем; без неё обязателен ariaLabel (поле в строке, поиск).
   //   size      — md (по умолчанию) или sm для плотных форм конструкторов.
   //   error / warning — текст под полем, поле подсвечено и связано с текстом через aria-describedby.
@@ -47,16 +47,19 @@
     });
   }
 
-  const describedBy = $derived(
-    [
-      error ? `${id}-error` : warning ? `${id}-warning` : '',
-      hint ? `${id}-hint` : '',
-      // Внешнее пояснение (общая ошибка формы под несколькими полями)
-      typeof rest['aria-describedby'] === 'string' ? rest['aria-describedby'] : ''
-    ]
-      .filter(Boolean)
-      .join(' ') || undefined
-  );
+  const describedBy = $derived.by(() => {
+    const ids: string[] = [];
+    if (error) ids.push(`${id}-error`);
+    else if (warning) ids.push(`${id}-warning`);
+    if (hint) ids.push(`${id}-hint`);
+    // Внешнее пояснение (общая ошибка формы под несколькими полями)
+    if (typeof rest['aria-describedby'] === 'string') {
+      for (const token of rest['aria-describedby'].split(/\s+/)) {
+        if (token && !ids.includes(token)) ids.push(token);
+      }
+    }
+    return ids.length > 0 ? ids.join(' ') : undefined;
+  });
 </script>
 
 {#snippet field()}
@@ -64,16 +67,24 @@
     {...rest}
     {id}
     {type}
-    class="input {className}"
-    class:input-sm={size === 'sm'}
-    class:input-error={!!error}
-    class:input-warning={!error && !!warning}
-    class:input-mono={mono}
+    class={[
+      'input',
+      className,
+      {
+        'input-sm': size === 'sm',
+        'input-error': !!error,
+        'input-warning': !error && !!warning,
+        'input-mono': mono
+      }
+    ]}
     bind:value
+    spellcheck={rest.spellcheck ?? (mono ? false : undefined)}
+    autocapitalize={rest.autocapitalize ?? (mono ? 'off' : undefined)}
+    autocorrect={rest.autocorrect ?? (mono ? 'off' : undefined)}
     aria-label={label ? undefined : ariaLabel}
     aria-invalid={error ? 'true' : (rest['aria-invalid'] ?? undefined)}
     aria-describedby={describedBy}
-    data-testid={testid}
+    data-testid={testid ?? rest['data-testid']}
   />
   {#if error}
     <span class="error-text" id="{id}-error">{error}</span>

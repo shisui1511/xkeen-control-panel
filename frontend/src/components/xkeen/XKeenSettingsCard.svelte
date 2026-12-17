@@ -338,7 +338,7 @@
   .xs-path {
     font-family: var(--font-family-mono);
     color: var(--fg-secondary);
-    word-break: break-all;
+    overflow-wrap: anywhere;
   }
 
   .xs-badge {
@@ -360,7 +360,7 @@
     padding: var(--spacing-3);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
-    background: var(--bg-input);
+    background: var(--bg-elevated);
     color: var(--fg-primary);
     font-family: var(--font-family-mono);
     font-size: var(--font-size-sm);
@@ -371,8 +371,9 @@
   }
 
   .xs-editor:focus {
-    outline: none;
-    border-color: var(--border-focus);
+    outline: 2px solid transparent;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
   }
 
   .xs-editor.has-errors {

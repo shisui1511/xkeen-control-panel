@@ -217,6 +217,7 @@
   title={$t('cfg.prof.modal_title')}
   maxWidth="640px"
   testid="new-profile-modal"
+  closeDisabled={busy}
   onclose={close}
 >
   <div class="np-body">
@@ -467,13 +468,13 @@
     padding: var(--spacing-3);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
-    background: var(--bg-card-subtle);
+    background: var(--surface-tint);
     cursor: pointer;
     min-width: 0;
   }
 
   .np-tpl.selected {
-    border-color: var(--accent-border);
+    border-color: var(--accent-line);
     background: var(--accent-soft);
   }
 
@@ -558,7 +559,7 @@
 
   .np-sum-row :global(.np-sum-icon) {
     flex-shrink: 0;
-    margin-top: 3px;
+    margin-top: var(--spacing-0-5);
     color: var(--success);
   }
 

@@ -3,6 +3,7 @@
   import { t } from '../i18n';
   import Modal from './Modal.svelte';
   import Button from './Button.svelte';
+  import Icon from '../lib/components/Icon.svelte';
 
   function confirm() {
     if ($confirmStore) {
@@ -38,23 +39,7 @@
             { danger: variant === 'danger', warning: variant === 'warning' }
           ]}
         >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path
-              d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
-            />
-            <line x1="12" y1="9" x2="12" y2="13" />
-            <line x1="12" y1="17" x2="12.01" y2="17" />
-          </svg>
+          <Icon name="warning" size={14} />
           <span>{$confirmStore.consequence}</span>
         </div>
       {/if}
@@ -91,7 +76,7 @@
     font-size: var(--font-size-base);
     font-weight: 600;
     color: var(--fg-primary);
-    word-break: break-word;
+    overflow-wrap: anywhere;
     padding: var(--spacing-2) var(--spacing-3);
     background: var(--bg-card);
     border-radius: var(--radius-sm);
@@ -125,7 +110,7 @@
     border-color: color-mix(in srgb, var(--warning) 30%, transparent);
   }
 
-  .confirm-consequence svg {
+  .confirm-consequence :global(svg) {
     flex-shrink: 0;
     margin-top: var(--spacing-0-5);
   }
@@ -136,9 +121,8 @@
     justify-content: flex-end;
   }
 
-  @media (pointer: coarse), (max-width: 768px) {
+  @media (max-width: 768px), (pointer: coarse) {
     .confirm-actions {
-      --btn-h: 44px;
       flex-wrap: wrap;
     }
   }

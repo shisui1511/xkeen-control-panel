@@ -5,7 +5,7 @@
   import HealthBar from './HealthBar.svelte';
   import { getMissingCountryFlag } from '../../lib/countryFlags';
   import { isSystemProxy, type GroupRole } from '../../lib/proxyClassification';
-  import { isProxyAlive, computeGroupHealthStats } from '../../lib/proxyStats';
+  import { computeGroupHealthStats } from '../../lib/proxyStats';
   import type { ProxiesViewMode } from '../../lib/proxyViewPrefs';
   import Button from '../Button.svelte';
   import Spinner from '../Spinner.svelte';
@@ -218,13 +218,6 @@
       return;
     }
     onToggleCollapse?.(group.name);
-  }
-
-  function handleHeadKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      onToggleCollapse?.(group.name);
-    }
   }
 
   // --- Режим «панель» (D-13): группа панели, выбор кликом по плитке ---
@@ -783,15 +776,8 @@
     data-role={role}
     bind:this={cardEl}
   >
-    <div
-      class="gc-head"
-      class:collapsible={!isMini}
-      role="button"
-      tabindex={isMini ? -1 : 0}
-      aria-expanded={isMini ? undefined : !isCollapsed}
-      onclick={isMini ? undefined : handleHeadClick}
-      onkeydown={isMini ? undefined : handleHeadKeydown}
-    >
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="gc-head" class:collapsible={!isMini} onclick={isMini ? undefined : handleHeadClick}>
       <div class="gc-head-row1">
         {#if group.icon}
           <span class="group-icon-wrap" aria-hidden="true">
@@ -808,7 +794,22 @@
             />
           </span>
         {/if}
-        <span class="name">{group.name}</span>
+        {#if isMini}
+          <span class="name">{group.name}</span>
+        {:else}
+          <button
+            type="button"
+            class="pc-toggle"
+            aria-expanded={!isCollapsed}
+            data-stop-head-click
+            onclick={(e) => {
+              e.stopPropagation();
+              onToggleCollapse?.(group.name);
+            }}
+          >
+            <span class="name">{group.name}</span>
+          </button>
+        {/if}
         <span class="type-badge" title={getGroupTypeLabel(group.type)}>
           <span class="type-badge-icon" aria-hidden="true">
             {#if groupTypeKey === 'selector'}
@@ -929,10 +930,7 @@
               }}
             >
               {#if testingGroup}
-                <span
-                  class="spinner"
-                  style="--spinner-size: 12px; --spinner-track: currentColor; --spinner-color: transparent;"
-                ></span>
+                <span class="spinner gc-inline-spinner"></span>
               {:else}
                 <svg
                   width="12"
@@ -997,12 +995,11 @@
 
           {#snippet chainPill(item: ChainItem)}
             {@const itemFlag = !item.isGroup ? getMissingCountryFlag(item.name) : null}
-            {@const itemLatencyText = getLatencyText(item.name)}
             {@const itemLatencyClass = getLatencyClass(item.name)}
             {#if item.isGroup}
               <button
                 type="button"
-                class="gc-now-pill gc-now-pill-link"
+                class="gc-now-pill gc-now-pill-link tap-zone-44"
                 class:lat-ok={itemLatencyClass === 'lat ok'}
                 class:lat-mid={itemLatencyClass === 'lat mid'}
                 class:lat-bad={itemLatencyClass === 'lat bad'}
@@ -1026,7 +1023,7 @@
             {:else}
               <button
                 type="button"
-                class="gc-now-pill is-leaf gc-now-pill-trigger"
+                class="gc-now-pill is-leaf gc-now-pill-trigger tap-zone-44"
                 class:lat-ok={itemLatencyClass === 'lat ok'}
                 class:lat-mid={itemLatencyClass === 'lat mid'}
                 class:lat-bad={itemLatencyClass === 'lat bad'}
@@ -1066,7 +1063,7 @@
               {@render chainPill(item)}
             {/each}
           {:else}
-            <span style="color:var(--fg-dim)" aria-label={$t('proxies.not_tested')}>—</span>
+            <span class="gc-not-tested" aria-label={$t('proxies.not_tested')}>—</span>
           {/if}
         </div>
       {/if}
@@ -1123,11 +1120,11 @@
                 title={$t('proxies.test_group')}
               >
                 <svg
+                  class="group-test-icon"
                   width="11"
                   height="11"
                   viewBox="0 0 24 24"
                   fill="currentColor"
-                  style="margin-right: 4px;"
                 >
                   <polygon points="5 3 19 12 5 21 5 3"></polygon>
                 </svg>
@@ -1179,7 +1176,7 @@
                     {:else}
                       <button
                         type="button"
-                        class="lat {healthClass}"
+                        class="lat {healthClass} tap-zone-44"
                         title={getLatencyTitle(proxyName)}
                         onmouseenter={(e) => onBadgeMouseEnter?.(e, proxyName)}
                         onmouseleave={() => onBadgeMouseLeave?.()}
@@ -1199,16 +1196,14 @@
                       {#if !isSystemProxy(proxyName, proxy?.type)}
                         <button
                           type="button"
-                          class="btn-latency-test"
+                          class="btn-latency-test tap-zone-44"
                           onclick={() => onTestProxyLatency?.(proxyName)}
                           disabled={testingProxy === proxyName}
                           title={$t('proxies.test_single')}
+                          aria-label={$t('proxies.test_single')}
                         >
                           {#if testingProxy === proxyName}
-                            <span
-                              class="spinner"
-                              style="--spinner-size: 12px; --spinner-track: currentColor; --spinner-color: transparent;"
-                            ></span>
+                            <span class="spinner gc-inline-spinner"></span>
                           {:else}
                             <svg
                               width="12"
@@ -1217,7 +1212,6 @@
                               fill="none"
                               stroke="currentColor"
                               stroke-width="2"
-                              style="opacity: 0.6;"
                             >
                               <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
                             </svg>
@@ -1276,13 +1270,11 @@
     grid-column: 1 / -1;
   }
   .group-card:hover {
-    box-shadow:
-      0 4px 20px rgba(0, 0, 0, 0.35),
-      0 0 0 1px color-mix(in srgb, var(--accent) 15%, transparent);
+    box-shadow: var(--shadow-md);
   }
   .group-card .gc-head {
     background: linear-gradient(135deg, var(--bg-group-head-from), var(--bg-group-head-to));
-    padding: var(--spacing-3-5) 18px;
+    padding: var(--spacing-3-5) var(--spacing-4);
     display: flex;
     flex-direction: column;
     gap: var(--spacing-2);
@@ -1334,7 +1326,7 @@
     margin-top: var(--spacing-0-5);
   }
   .group-card .gc-head .name {
-    font-weight: 800;
+    font-weight: 600;
     color: var(--fg-primary);
     font-size: var(--font-size-lg);
     letter-spacing: -0.01em;
@@ -1374,14 +1366,13 @@
   }
   .type-badge-icon {
     display: inline-flex;
-    opacity: 0.7;
   }
   .gc-pin-btn {
     background: none;
     border: none;
-    padding: 3px;
+    padding: var(--spacing-1);
     cursor: pointer;
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     border-radius: var(--radius-sm);
     display: inline-flex;
     align-items: center;
@@ -1390,16 +1381,13 @@
       color var(--transition-fast),
       background var(--transition-fast),
       opacity var(--transition-fast);
-    opacity: 0.6;
   }
   .gc-pin-btn:hover:not(:disabled) {
-    opacity: 1;
     color: var(--accent);
     background: var(--hover);
   }
   .gc-pin-btn[aria-pressed='true'] {
     color: var(--accent);
-    opacity: 1;
   }
   .gc-pin-btn:disabled {
     opacity: 0.3;
@@ -1408,19 +1396,19 @@
   .gc-static-out {
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     padding: var(--spacing-0-5) var(--spacing-2);
     border-radius: var(--radius-sm);
     background: var(--surface-tint);
     color: var(--fg-secondary);
   }
   .gc-lat-box {
-    padding: 3px var(--spacing-2-5);
-    border-radius: 99px;
+    padding: var(--spacing-1) var(--spacing-2-5);
+    border-radius: var(--radius-full);
     font-family: var(--font-family-sans);
     font-variant-numeric: tabular-nums;
     font-size: var(--font-size-xs);
-    font-weight: 800;
+    font-weight: 600;
     background: none;
     border: none;
     cursor: pointer;
@@ -1448,15 +1436,15 @@
   }
   .gc-lat-box.lat.dim {
     color: var(--fg-dim);
-    background: color-mix(in srgb, var(--fg-dim) 15%, transparent);
-    border: 1px solid color-mix(in srgb, var(--fg-dim) 35%, transparent);
+    background: var(--badge-surface);
+    border: 1px solid var(--border);
   }
   .gc-ping-btn {
     background: none;
     border: none;
     padding: var(--spacing-0-5) var(--spacing-1);
     cursor: pointer;
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     border-radius: var(--radius-sm);
     display: inline-flex;
     align-items: center;
@@ -1502,31 +1490,40 @@
   .gc-provider-badge {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: var(--spacing-1);
     font-size: var(--font-size-2xs);
     color: var(--accent);
     background: color-mix(in srgb, var(--accent) 8%, transparent);
-    padding: 1px var(--spacing-1-5);
+    padding: var(--spacing-0-5) var(--spacing-1-5);
     border-radius: var(--radius-sm);
   }
   .gc-separator {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
   }
   .gc-active-label {
     color: var(--fg-secondary);
     font-size: var(--font-size-xs);
   }
   .gc-arrow {
-    color: var(--fg-faint);
+    color: var(--fg-dim);
     margin: 0 var(--spacing-0-5);
   }
-  .gc-chain-ellipsis {
+  .gc-chain-ellipsis,
+  .gc-not-tested {
     color: var(--fg-dim);
+  }
+  .gc-inline-spinner {
+    --spinner-size: 12px;
+    --spinner-track: currentColor;
+    --spinner-color: transparent;
+  }
+  .group-test-icon {
+    margin-right: var(--spacing-1);
   }
   .gc-now-pill {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: var(--spacing-1-5);
     padding: var(--spacing-0-5) var(--spacing-2-5);
     border-radius: var(--radius-lg);
     background: var(--surface-tint);
@@ -1658,13 +1655,15 @@
     transition: opacity var(--transition-fast);
     pointer-events: none;
   }
-  .proxy-card:hover {
-    border-color: var(--border-strong);
-    transform: translateY(-1px);
-    background: var(--hover);
-  }
-  .proxy-card:hover::after {
-    opacity: 1;
+  @media (hover: hover) {
+    .proxy-card:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-1px);
+      background: var(--hover);
+    }
+    .proxy-card:hover::after {
+      opacity: 1;
+    }
   }
   .proxy-card.now {
     background: linear-gradient(
@@ -1687,19 +1686,7 @@
     font-weight: 600;
     color: var(--fg-primary);
     font-size: var(--font-size-sm);
-    word-break: break-all;
-  }
-  .flag-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-family: 'TwemojiMozilla', var(--font-family-sans);
-    font-size: 1.15em;
-    line-height: 1;
-    vertical-align: -0.1em;
-    margin-right: 0.35rem;
-    flex-shrink: 0;
-    user-select: none;
+    overflow-wrap: anywhere;
   }
   .proxy-card .p-type {
     color: var(--fg-dim);
@@ -1756,7 +1743,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-1-5);
-    padding: 3px var(--spacing-2-5);
+    padding: var(--spacing-1) var(--spacing-2-5);
     border-radius: var(--radius-full);
     font-size: var(--font-size-xs);
     font-weight: 500;
@@ -1781,7 +1768,6 @@
   }
   .filter-chip .filter-count {
     font-size: var(--font-size-xs);
-    opacity: 0.7;
   }
   .group-actions-spacer {
     flex: 1;
@@ -1803,7 +1789,7 @@
   .selector-dot {
     font-size: var(--font-size-base);
     color: var(--fg-dim);
-    font-weight: 700;
+    font-weight: 600;
   }
   .selector-dot.active {
     color: var(--accent);
@@ -1847,8 +1833,10 @@
     justify-content: center;
     transition: opacity var(--transition-fast);
   }
-  button.lat:hover {
-    opacity: 0.85;
+  @media (hover: hover) {
+    button.lat:hover {
+      opacity: 0.85;
+    }
   }
   button.lat:focus-visible {
     outline: 2px solid var(--accent);
@@ -1868,16 +1856,7 @@
   }
   .lat.dim {
     color: var(--fg-dim);
-    background: color-mix(in srgb, var(--fg-dim) 10%, transparent);
-  }
-  .lat-spinner {
-    display: inline-block;
-    width: 8px;
-    height: 8px;
-    border: 2px solid currentColor;
-    border-right-color: transparent;
-    border-radius: 50%;
-    animation: spin var(--duration-spin) linear infinite;
+    background: var(--badge-surface);
   }
   .proxy-grid-footer {
     display: flex;
@@ -1900,7 +1879,7 @@
       border-color var(--transition-fast);
   }
   .proxy-grid-more:hover {
-    background: var(--bg-card-hover);
+    background: var(--bg-elevated);
     border-color: var(--accent);
   }
   .rendered-nodes-hint {
@@ -2122,14 +2101,10 @@
     }
   }
   @media (pointer: coarse), (max-width: 768px) {
-    .pc-card .gc-chevron-btn,
     .pc-now-link,
     .pc-link {
       min-height: 44px;
       min-width: 44px;
-    }
-    .pc-now-link,
-    .pc-link {
       display: inline-flex;
       align-items: center;
     }
@@ -2277,13 +2252,19 @@
     }
   }
 
-  @media (max-width: 768px) {
+  @media (max-width: 768px), (pointer: coarse) {
+    .filter-chip,
+    .proxy-grid-more {
+      min-height: 44px;
+    }
+
     :global(.group-list) .gc-head {
       height: 44px;
     }
-    :global(.group-list) .gc-chevron-btn,
-    :global(.group-list) .gc-ping-btn,
-    :global(.group-list) .gc-pin-btn {
+
+    .gc-chevron-btn,
+    .gc-ping-btn,
+    .gc-pin-btn {
       min-width: 44px;
       min-height: 44px;
       justify-content: center;

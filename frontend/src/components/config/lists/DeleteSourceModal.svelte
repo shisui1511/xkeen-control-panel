@@ -50,8 +50,6 @@
     ondone?: () => void;
   } = $props();
 
-  const uid = $props.id();
-
   type Act = 'replace' | 'remove' | 'drop_rules';
   /** sel: '' — не выбрано, suggest — тот же тег в другом файле, picked — выбор из каталога. */
   interface RowState {

@@ -1,0 +1,164 @@
+import type { Attachment } from 'svelte/attachments';
+
+const managedFocusNodes = new WeakSet<HTMLElement>();
+
+const FOCUSABLE_SELECTOR =
+  'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Переносит живой DOM-узел в document.body, выводя его из локальных контекстов
+ * наложения и overflow-контейнеров, и удаляет узел при размонтировании.
+ * Если внутри узла находился фокус (и узел не управляется отдельным portalFocus),
+ * возвращает фокус на предыдущий активный элемент вместо сброса на document.body.
+ */
+export const portalToBody: Attachment<HTMLElement> = (node) => {
+  if (typeof document === 'undefined') return;
+  const previousActive =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  document.body.appendChild(node);
+  return () => {
+    const hadFocus = !managedFocusNodes.has(node) && node.contains(document.activeElement);
+    node.remove();
+    if (
+      hadFocus &&
+      (document.activeElement === document.body || !document.activeElement) &&
+      previousActive?.isConnected
+    ) {
+      previousActive.focus({ preventScroll: true });
+    }
+  };
+};
+
+/**
+ * Управляет клавиатурным фокусом порталируемого меню или диалога:
+ * - синхронно запоминает элемент-триггер в момент открытия;
+ * - переводит начальный фокус на первый интерактивный элемент внутри слоя (или сам слой);
+ * - для role="menu" поддерживает циклическую навигацию клавишами ArrowDown/ArrowUp/Home/End;
+ * - при закрытии возвращает фокус на триггер, не перехватывая фокус у открывшихся модалок.
+ */
+export function portalFocus(
+  getTrigger?: () => HTMLElement | null | undefined
+): Attachment<HTMLElement> {
+  return (node) => {
+    if (typeof document === 'undefined') return;
+    managedFocusNodes.add(node);
+    const triggerEl =
+      getTrigger?.() ??
+      (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+
+    const raf = requestAnimationFrame(() => {
+      if (!node.isConnected) return;
+      const first = node.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      if (first) {
+        first.focus({ preventScroll: true });
+      } else {
+        if (!node.hasAttribute('tabindex')) {
+          node.setAttribute('tabindex', '-1');
+        }
+        node.focus({ preventScroll: true });
+      }
+    });
+
+    const isMenu = node.getAttribute('role') === 'menu';
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'ArrowDown' &&
+        event.key !== 'ArrowUp' &&
+        event.key !== 'Home' &&
+        event.key !== 'End'
+      ) {
+        return;
+      }
+      const items = Array.from(
+        node.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)')
+      );
+      if (items.length === 0) return;
+      event.preventDefault();
+      const currentIdx = items.indexOf(document.activeElement as HTMLElement);
+      let nextIdx = 0;
+      if (event.key === 'Home') {
+        nextIdx = 0;
+      } else if (event.key === 'End') {
+        nextIdx = items.length - 1;
+      } else if (event.key === 'ArrowDown') {
+        nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % items.length;
+      } else {
+        nextIdx = currentIdx <= 0 ? items.length - 1 : currentIdx - 1;
+      }
+      items[nextIdx]?.focus({ preventScroll: true });
+    };
+
+    if (isMenu) {
+      node.addEventListener('keydown', onKeyDown);
+    }
+
+    return () => {
+      managedFocusNodes.delete(node);
+      cancelAnimationFrame(raf);
+      if (isMenu) {
+        node.removeEventListener('keydown', onKeyDown);
+      }
+      const active = document.activeElement;
+      const focusLost =
+        !active || active === document.body || !active.isConnected || node.contains(active);
+      if (focusLost && triggerEl?.isConnected) {
+        triggerEl.focus({ preventScroll: true });
+      }
+    };
+  };
+}
+
+/**
+ * Подписывается на пассивные события прокрутки (capture) и изменения размера окна,
+ * коалеся пересчёт позиции не чаще одного requestAnimationFrame за кадр.
+ * Немедленно вызывает place() при подключении и отменяет отложенный кадр при очистке.
+ */
+export function observeViewportReposition(place: () => void): () => void {
+  place();
+  if (typeof window === 'undefined') {
+    return () => {};
+  }
+
+  let raf = 0;
+  const schedule = () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      place();
+    });
+  };
+
+  window.addEventListener('scroll', schedule, { capture: true, passive: true });
+  window.addEventListener('resize', schedule, { passive: true });
+
+  return () => {
+    window.removeEventListener('scroll', schedule, { capture: true });
+    window.removeEventListener('resize', schedule);
+    if (raf) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
+  };
+}
+
+/**
+ * Зажимает координаты всплывающего слоя в пределах вьюпорта с отступом margin (по умолчанию 8px).
+ * Если слой шире/выше вьюпорта, прижимает к минимальному отступу margin.
+ */
+export function clampToViewport(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  margin = 8
+): { left: number; top: number } {
+  if (typeof window === 'undefined') {
+    return { left: Math.max(margin, x), top: Math.max(margin, y) };
+  }
+  const maxLeft = Math.max(margin, window.innerWidth - width - margin);
+  const maxTop = Math.max(margin, window.innerHeight - height - margin);
+  return {
+    left: Math.min(Math.max(margin, x), maxLeft),
+    top: Math.min(Math.max(margin, y), maxTop)
+  };
+}

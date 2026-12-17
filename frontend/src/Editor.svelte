@@ -4,13 +4,13 @@
   import { t, currentLang } from './i18n';
   import { showToast, activeKernelName, showConfirm, editorOpenRequest } from './stores';
   import { filesByPath, handleLayerError, layerSnapshot } from './lib/configLayer';
-  import { apiFetch, apiFetchJSON } from './lib/api';
+  import { apiFetch } from './lib/api';
   import { parseValidationError } from './lib/errorParser';
   import Icon from './lib/components/Icon.svelte';
   import EmptyState from './components/EmptyState.svelte';
   import Button from './components/Button.svelte';
+  import Spinner from './components/Spinner.svelte';
   import EditorIcon from './lib/components/icons/Editor.svelte';
-  import { EditorState } from '@codemirror/state';
   import { EditorView } from '@codemirror/view';
 
   import { buildPathAtCursor, type PathSegment } from './lib/editor-utils';
@@ -49,7 +49,6 @@
     deleteConfigFile,
     renameConfigFile,
     listConfigFilesScoped,
-    formatBytes,
     ConfigOpError,
     nextDuplicateName,
     type ConfigFileInfo,
@@ -95,7 +94,6 @@
   let editorView = $state<EditorView | null>(null);
 
   // States using runes
-  let files = $state<ConfigFileInfo[]>([]);
   let selectedFile = $state('');
 
   // Слой «Конфигурация» (D-12): файл панели под управлением правится только после
@@ -176,7 +174,6 @@
   // Directory management
   const xrayDir = '/opt/etc/xray/configs';
   const mihomoDir = '/opt/etc/mihomo';
-  let currentDir = $state(xrayDir);
 
   // Dual-panel sidebar file lists
   let xrayFiles = $state<ConfigFileInfo[]>([]);
@@ -351,11 +348,6 @@
     }
   }
 
-  function checkDirty(): boolean {
-    const currentTab = tabs.find((t) => t.path === activeTabPath);
-    return currentTab ? currentTab.isDirty : false;
-  }
-
   async function confirmUnsaved(): Promise<boolean> {
     return await showConfirm({
       title: $t('editor.unsaved_changes_title'),
@@ -401,21 +393,8 @@
     }
   }
 
-  async function loadFiles(dir?: string) {
-    if (dir) currentDir = dir;
+  async function loadFiles() {
     await loadScopedFiles();
-  }
-
-  function switchDir(dir: string) {
-    currentDir = dir;
-    selectedFile = '';
-    backups = [];
-    backupsPath = '';
-    backupsStatus = 'idle';
-    backupsStatusPath = '';
-    originalContent = '';
-    isDirty = false;
-    loadFiles();
   }
 
   function pinTab(path: string) {
@@ -845,7 +824,7 @@
       if (!res.ok) {
         const text = await res.text();
         const parsedErr = parseValidationError(text, ru ? 'ru' : 'en');
-        throw new Error(parsedErr || 'Failed to save file');
+        throw new Error(parsedErr || $t('editor.file_save_error'));
       }
 
       const saveJson = await res.json().catch(() => null);
@@ -875,7 +854,13 @@
       saveError = true;
       // 409 file_managed: файл под управлением слоя, вкладка об этом не знала
       if (e?.code === 'file_managed') handleLayerError(e);
-      else showToast('error', $t('editor.save_error') + ': ' + e.message);
+      else
+        showToast(
+          'error',
+          e.message === $t('editor.file_save_error')
+            ? e.message
+            : $t('editor.save_error') + ': ' + e.message
+        );
     } finally {
       saving = false;
     }
@@ -904,7 +889,7 @@
       if (!saveRes.ok) {
         const text = await saveRes.text();
         const parsedErr = parseValidationError(text, ru ? 'ru' : 'en');
-        throw new Error(parsedErr || 'Failed to save file');
+        throw new Error(parsedErr || $t('editor.file_save_error'));
       }
 
       const saveJson = await saveRes.json().catch(() => null);
@@ -971,7 +956,13 @@
       console.error('handleSaveAndApply error:', e);
       saveError = true;
       if (e?.code === 'file_managed') handleLayerError(e);
-      else showToast('error', $t('editor.save_error') + ': ' + e.message);
+      else
+        showToast(
+          'error',
+          e.message === $t('editor.file_save_error')
+            ? e.message
+            : $t('editor.save_error') + ': ' + e.message
+        );
       applyLoading = false;
       backgroundStatusText = '';
     }
@@ -1181,7 +1172,7 @@
 
     try {
       await deleteConfigFile(fileToDelete);
-      showToast('success', $t('app.delete'));
+      showToast('success', $t('editor.file_deleted'));
       await closeTab(fileToDelete, true);
       await loadFiles();
     } catch (e: any) {
@@ -1285,7 +1276,7 @@
       await loadFile(outcome);
     } catch (e: any) {
       if (e?.status === 401) return;
-      showToast('error', e?.message || 'Failed to duplicate file');
+      showToast('error', e?.message || $t('editor.duplicate_error'));
     }
   }
 
@@ -1297,7 +1288,7 @@
     try {
       await downloadConfigFile(file);
     } catch (err: any) {
-      showToast('error', err?.message || 'Download failed');
+      showToast('error', err?.message || $t('editor.download_error'));
     }
   }
 
@@ -1361,7 +1352,6 @@
   }
 
   // Reactive file info using $derived
-  let fileSize = $derived(formatBytes(originalContent ? new Blob([originalContent]).size : 0));
   let fileType = $derived(
     selectedFile
       ? selectedFile.endsWith('.yaml') || selectedFile.endsWith('.yml')
@@ -1369,7 +1359,6 @@
         : 'JSON'
       : ''
   );
-  let fileLineEndings = $derived(originalContent?.includes('\r\n') ? 'CRLF' : 'LF');
 
   let detectedDraft = $state<DraftRecord | null>(null);
   let unregisterDirty: (() => void) | null = null;
@@ -1412,7 +1401,6 @@
   /** Открывает файл, который попросила другая страница, и сбрасывает запрос. */
   function consumeOpenRequest(requested: string) {
     editorOpenRequest.set(null);
-    if (requested.startsWith(mihomoDir + '/')) currentDir = mihomoDir;
     void loadFile(requested, false);
   }
 
@@ -1681,10 +1669,8 @@
         <!-- CodeMirror editor component -->
         <div class="editor-cm-host">
           {#if loading}
-            <div
-              style="display:grid;place-items:center;height:100%;position:absolute;inset:0;background:color-mix(in srgb, var(--bg-card) 75%, transparent);z-index:10;"
-            >
-              <div class="spinner" style="--spinner-size: 24px;"></div>
+            <div class="editor-loading-overlay">
+              <Spinner size={24} />
             </div>
           {/if}
           {#each tabs as tab (tab.path)}
@@ -1880,6 +1866,16 @@
     background: var(--cm-bg);
   }
 
+  .editor-loading-overlay {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    position: absolute;
+    inset: 0;
+    background: color-mix(in srgb, var(--bg-card) 75%, transparent);
+    z-index: 10;
+  }
+
   .editor-cm-host :global(.cm-content) {
     align-self: stretch;
     min-height: 160px;
@@ -1935,7 +1931,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-2);
-    padding: var(--spacing-2) 18px;
+    padding: var(--spacing-2) var(--spacing-4);
     font-size: var(--font-size-sm);
     font-weight: 500;
   }
@@ -1946,7 +1942,7 @@
     justify-content: center;
     gap: var(--spacing-2-5);
     margin-top: var(--spacing-8);
-    padding-top: 18px;
+    padding-top: var(--spacing-4);
     border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
     color: var(--fg-dim);
     font-size: var(--font-size-xs);

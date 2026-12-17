@@ -1,4 +1,5 @@
 import { writable, get } from 'svelte/store';
+import { t } from '../i18n';
 import { countryCodeToFlag } from './countryFlags';
 import { apiFetchJSON } from './api';
 
@@ -15,6 +16,7 @@ export interface ClientExitIPInfo {
   isProxied?: boolean;
   status: 'idle' | 'loading' | 'success' | 'error';
   error?: string;
+  errorCode?: 'ip_detect_unavailable' | 'ip_detect_failed';
   lastChecked?: number;
 }
 
@@ -175,7 +177,9 @@ async function queryPublicEcho(): Promise<RawGeoResult> {
     // try next service
   }
 
-  throw new Error('Unable to detect public IP address');
+  throw Object.assign(new Error(get(t)('net.ip_detect_unavailable')), {
+    code: 'ip_detect_unavailable' as const
+  });
 }
 
 async function tryEnrichGeo(
@@ -242,7 +246,8 @@ export async function fetchClientExitIP(force = false, lang = 'ru'): Promise<Cli
   clientExitIpStore.update((s) => ({
     ...s,
     status: 'loading',
-    error: undefined
+    error: undefined,
+    errorCode: undefined
   }));
 
   currentFetchPromise = (async () => {
@@ -256,11 +261,11 @@ export async function fetchClientExitIP(force = false, lang = 'ru'): Promise<Cli
       const routerWanIp = routerSettled.status === 'fulfilled' ? routerSettled.value : undefined;
 
       if (clientSettled.status === 'rejected') {
-        const errorMsg = clientSettled.reason?.message || 'Unable to detect public IP address';
         const errorInfo: ClientExitIPInfo = {
           ...get(clientExitIpStore),
           status: 'error',
-          error: errorMsg,
+          errorCode: 'ip_detect_unavailable',
+          error: get(t)('net.ip_detect_unavailable'),
           routerWanIp: routerWanIp ?? get(clientExitIpStore).routerWanIp
         };
         clientExitIpStore.set(errorInfo);
@@ -292,17 +297,19 @@ export async function fetchClientExitIP(force = false, lang = 'ru'): Promise<Cli
         routerWanIp: routerWanIp ?? get(clientExitIpStore).routerWanIp,
         isProxied,
         status: 'success',
+        error: undefined,
+        errorCode: undefined,
         lastChecked: Date.now()
       };
 
       clientExitIpStore.set(updatedInfo);
       return updatedInfo;
-    } catch (err: any) {
-      const errorMsg = err?.message || 'Failed to detect IP';
+    } catch {
       const errorInfo: ClientExitIPInfo = {
         ...get(clientExitIpStore),
         status: 'error',
-        error: errorMsg
+        errorCode: 'ip_detect_failed',
+        error: get(t)('net.ip_detect_failed')
       };
       clientExitIpStore.set(errorInfo);
       return errorInfo;

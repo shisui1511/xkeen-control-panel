@@ -1,6 +1,7 @@
 <script lang="ts">
-  import type { Attachment } from 'svelte/attachments';
+  import { onMount } from 'svelte';
   import { t } from '../i18n';
+  import { portalToBody } from '../lib/portal';
   import {
     isSidebarOpen,
     isSidebarCollapsed,
@@ -64,12 +65,26 @@
         nav.scrollTop += itemRect.bottom - (navRect.bottom - fadeBottom);
       }
     };
+    let raf = 0;
+    const scheduleReveal = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        reveal();
+      });
+    };
     reveal();
     // Высота списка меняется после первой отрисовки (подвал, капсула статуса)
-    // и при изменении размера окна — пересчитываем положение.
-    const observer = new ResizeObserver(reveal);
+    // и при изменении размера окна — пересчитываем положение не чаще раза за кадр.
+    const observer = new ResizeObserver(scheduleReveal);
     observer.observe(nav);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
   }
 
   type GroupKey = 'overview' | 'proxy_subs' | 'routing' | 'observability' | 'system';
@@ -99,7 +114,7 @@
           if (parsed.tools === true) state.system = true;
         }
       }
-    } catch (e) {
+    } catch {
       // localStorage unavailable or corrupted state — fail-closed to defaults (all open)
     }
     return state;
@@ -117,7 +132,7 @@
     };
     try {
       localStorage.setItem('sidebar_group_state', JSON.stringify(snapshot));
-    } catch (e) {
+    } catch {
       // localStorage may be unavailable
     }
   });
@@ -136,6 +151,7 @@
       return;
     }
     e.preventDefault();
+    railTooltip = null;
     isSidebarCollapsed.update((v) => !v);
   }
 
@@ -164,6 +180,12 @@
   // listeners so every `.nav-item` (inside <nav> and in the footer actions
   // below it) gets a working tooltip without per-element handlers.
   let railTooltip = $state<{ label: string; top: number; left: number } | null>(null);
+
+  onMount(() =>
+    isSidebarCollapsed.subscribe((collapsed) => {
+      if (!collapsed) railTooltip = null;
+    })
+  );
 
   function showRailTooltipFor(target: EventTarget | null) {
     if (!$isSidebarCollapsed) {
@@ -205,14 +227,6 @@
       });
     }
   }
-
-  // Minimal portal attachment — moves the tooltip node to <body> on mount so it
-  // paints outside .sidebar's overflow clipping box, and cleans it up on
-  // teardown (the tooltip is only ever mounted while railTooltip is set).
-  const portalToBody: Attachment<HTMLElement> = (node) => {
-    document.body.appendChild(node);
-    return () => node.remove();
-  };
 </script>
 
 <svelte:window
@@ -283,8 +297,7 @@
       <span class="lbl">{$t('nav.config')}</span>
       {#if $navBadgeCount}
         <span
-          class="nav-badge-config"
-          class:dot={$isSidebarCollapsed}
+          class={['nav-badge-config', $isSidebarCollapsed && 'dot']}
           role="img"
           aria-label={$t('nav.config_badge_aria', { n: $badgeTotal })}
         >
@@ -533,7 +546,7 @@
 </nav>
 
 {#if $capsuleConfigStore.visible}
-  <div class="sidebar-status-section" class:rail={$isSidebarCollapsed}>
+  <div class={['sidebar-status-section', $isSidebarCollapsed && 'rail']}>
     <SystemStatusCapsule
       variant={$isSidebarCollapsed ? 'rail' : 'sidebar'}
       {systemStats}
@@ -547,6 +560,7 @@
 <div class="sidebar-footer">
   {#if pwaInstallPrompt}
     <button
+      type="button"
       class="nav-item"
       onclick={onInstallPWA}
       title={$isSidebarCollapsed ? undefined : $t('nav.install_pwa')}
@@ -557,6 +571,7 @@
     </button>
   {/if}
   <button
+    type="button"
     class="nav-item"
     onclick={onToggleTheme}
     title={$isSidebarCollapsed
@@ -570,6 +585,7 @@
     <span class="lbl">{theme === 'dark' ? $t('nav.theme_light') : $t('nav.theme_dark')}</span>
   </button>
   <button
+    type="button"
     class="nav-item"
     onclick={onLogout}
     disabled={loading}
@@ -580,8 +596,12 @@
     <span class="lbl">{loading ? $t('auth.logging_out') : $t('auth.logout')}</span>
   </button>
   <button
+    type="button"
     class="nav-item sidebar-collapse-toggle"
-    onclick={() => isSidebarCollapsed.update((v) => !v)}
+    onclick={() => {
+      railTooltip = null;
+      isSidebarCollapsed.update((v) => !v);
+    }}
     title={$isSidebarCollapsed ? undefined : $t('nav.collapse_sidebar')}
     data-label={$t($isSidebarCollapsed ? 'nav.expand_sidebar' : 'nav.collapse_sidebar')}
   >
@@ -596,7 +616,7 @@
   </button>
 </div>
 
-{#if railTooltip}
+{#if railTooltip && $isSidebarCollapsed}
   <div
     class="rail-tooltip"
     {@attach portalToBody}
@@ -682,20 +702,21 @@
     flex-shrink: 0;
   }
 
-  @media (max-width: 768px) {
+  @media (max-width: 768px), (pointer: coarse) {
     :global(.nav-group summary) {
-      padding: var(--spacing-2) var(--spacing-3-5) var(--spacing-1-5) !important;
+      padding: var(--spacing-2) var(--spacing-3-5) var(--spacing-1-5);
+      min-height: 44px;
     }
     :global(.nav-item) {
-      padding: 9px var(--spacing-3-5) !important;
-      min-height: 40px;
+      padding: var(--spacing-2-5) var(--spacing-3-5);
+      min-height: 44px;
     }
     .sidebar-footer {
       padding: var(--spacing-1-5) 0;
     }
   }
 
-  /* CR-01: portaled to <body> (see portalToBody in <script>) so it paints
+  /* CR-01: portaled to <body> (see portalToBody from ../lib/portal) so it paints
      outside .sidebar's overflow clipping box. Positioned imperatively via
      getBoundingClientRect(), not CSS-anchored to its former .nav-item
      ancestor, since it no longer lives inside it in the DOM. */
@@ -703,16 +724,16 @@
     position: fixed;
     transform: translateY(-50%);
     background: var(--bg-deep);
-    color: var(--fg-primary);
+    color: var(--on-deep);
     padding: var(--spacing-1-5) var(--spacing-2-5);
     border-radius: var(--radius-md);
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1.2;
     white-space: nowrap;
     pointer-events: none;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
-    z-index: 400;
+    box-shadow: var(--shadow-md);
+    z-index: var(--z-popover);
   }
 
   .nav-badge-update {
@@ -759,9 +780,9 @@
     height: 16px;
     border-radius: 50%;
     background: var(--warning);
-    color: var(--btn-primary-text);
+    color: var(--on-warning);
     font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1;
     margin-left: auto;
     flex-shrink: 0;
