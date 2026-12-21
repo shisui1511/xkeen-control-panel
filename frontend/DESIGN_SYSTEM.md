@@ -227,7 +227,7 @@ passive: true }`, `resize` с `{ passive: true }`, не чаще 1 `requestAnima
 | `PageHeader` (`src/PageHeader.svelte`) | заголовок экрана (`h1`) и главное действие      | `title`, `subtitle`, `testid`, `actions`, `children`                                                                                                                                                                        |
 | `EmptyState`                           | пустой список                                   | `title`, `description`, `ctaText`, `ctaHref` (белый список `#`, `/`, `https://`, `http://`), `oncta`                                                                                                                        |
 | `Skeleton` · `Spinner`                 | загрузка (GPU shimmer / единый спиннер)         | `Skeleton`: `type` / `Spinner`: `size`, `label` (тогда `role="status"`), `tone`                                                                                                                                             |
-| `Icon` (`lib/components/Icon.svelte`)  | значок (строгий тип `IconName`)                 | `name: IconName`, `size`, `color`, `class`; иконки в `lib/components/icons/*.svelte` имеют `aria-hidden="true"`                                                                                                             |
+| `Icon` (`lib/components/Icon.svelte`)  | значок (строгий тип `IconName`, 47 имён)        | `name: IconName`, `size`, `color`, `class`; иконки в `lib/components/icons/*.svelte` имеют `aria-hidden="true"`                                                                                                             |
 
 Имена пропсов едины: `open` (не `isOpen`, `show`), `onclose` (не `onClose`), `testid` (не
 `testId`, `dataTestid`).

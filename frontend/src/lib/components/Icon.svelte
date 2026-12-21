@@ -36,6 +36,7 @@
     | 'refresh'
     | 'restart'
     | 'rules'
+    | 'search'
     | 'services'
     | 'settings'
     | 'stop'
@@ -92,6 +93,7 @@
   import ArrowRight from './icons/ArrowRight.svelte';
   import Folder from './icons/Folder.svelte';
   import Gauge from './icons/Gauge.svelte';
+  import Search from './icons/Search.svelte';
 
   let {
     name,
@@ -199,6 +201,8 @@
     <Folder {size} {color} class={svgClass} />
   {:else if name === 'gauge'}
     <Gauge {size} {color} class={svgClass} />
+  {:else if name === 'search'}
+    <Search {size} {color} class={svgClass} />
   {/if}
 {/snippet}
 
