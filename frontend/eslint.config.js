@@ -90,6 +90,7 @@ export default defineConfig(
       '@typescript-eslint/no-unused-vars': 'off',
       '@typescript-eslint/no-empty-object-type': 'off',
       'no-empty': 'off',
+      'no-alert': 'error',
       'no-debugger': 'error',
       'no-console': ['error', { allow: ['warn', 'error'] }],
       'svelte/no-unused-svelte-ignore': 'error',
