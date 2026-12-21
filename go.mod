@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	github.com/creack/pty v1.1.24
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
 	golang.org/x/term v0.49.0
 	google.golang.org/grpc v1.86.0
