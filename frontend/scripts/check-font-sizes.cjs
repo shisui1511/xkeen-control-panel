@@ -176,34 +176,38 @@ for (const file of walk(SRC_ROOT)) {
     let start = 0;
     let parenDepth = 0;
     const text = block.text;
-    for (let i = 0; i <= text.length; i++) {
+    const checkSegment = (end) => {
+      const segment = text.slice(start, end);
+      const colon = segment.indexOf(':');
+      if (colon !== -1) {
+        const rawProp = segment.slice(0, colon);
+        const prop = rawProp.trim();
+        const val = segment
+          .slice(colon + 1)
+          .replace(/!important/i, '')
+          .trim();
+        if (prop === 'font-size' && !ALLOWED_FONT_SIZE.test(val)) {
+          const offset = block.start + start + rawProp.indexOf(prop);
+          findings.push(`${rel}:${lineAt(css, offset)}  font-size: ${val}`);
+        } else if (prop === 'font-family' && !isAllowedFontFamily(val)) {
+          const offset = block.start + start + rawProp.indexOf(prop);
+          findings.push(`${rel}:${lineAt(css, offset)}  font-family: ${val}`);
+        } else if (prop === 'font-weight' && !isAllowedFontWeight(val, block.selector)) {
+          const offset = block.start + start + rawProp.indexOf(prop);
+          findings.push(`${rel}:${lineAt(css, offset)}  font-weight: ${val}`);
+        }
+      }
+    };
+    for (let i = 0; i < text.length; i++) {
       const ch = text[i];
       if (ch === '(') parenDepth++;
       else if (ch === ')' && parenDepth > 0) parenDepth--;
-      if (i === text.length || (ch === ';' && parenDepth === 0)) {
-        const segment = text.slice(start, i);
-        const colon = segment.indexOf(':');
-        if (colon !== -1) {
-          const rawProp = segment.slice(0, colon);
-          const prop = rawProp.trim();
-          const val = segment
-            .slice(colon + 1)
-            .replace(/!important/i, '')
-            .trim();
-          if (prop === 'font-size' && !ALLOWED_FONT_SIZE.test(val)) {
-            const offset = block.start + start + rawProp.indexOf(prop);
-            findings.push(`${rel}:${lineAt(css, offset)}  font-size: ${val}`);
-          } else if (prop === 'font-family' && !isAllowedFontFamily(val)) {
-            const offset = block.start + start + rawProp.indexOf(prop);
-            findings.push(`${rel}:${lineAt(css, offset)}  font-family: ${val}`);
-          } else if (prop === 'font-weight' && !isAllowedFontWeight(val, block.selector)) {
-            const offset = block.start + start + rawProp.indexOf(prop);
-            findings.push(`${rel}:${lineAt(css, offset)}  font-weight: ${val}`);
-          }
-        }
+      else if (ch === ';' && parenDepth === 0) {
+        checkSegment(i);
         start = i + 1;
       }
     }
+    checkSegment(text.length);
   }
 }
 
