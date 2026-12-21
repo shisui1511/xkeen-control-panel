@@ -2,6 +2,60 @@ import type { Attachment } from 'svelte/attachments';
 
 const managedFocusNodes = new WeakSet<HTMLElement>();
 
+let bodyScrollLockCount = 0;
+let lockedScrollY = 0;
+
+/**
+ * Регистрирует DOM-узел с собственным контролем фокуса (например, Modal),
+ * исключая повторный возврат фокуса в cleanup-фазе portalToBody.
+ */
+export function registerManagedFocus(node: HTMLElement): () => void {
+  managedFocusNodes.add(node);
+  return () => {
+    managedFocusNodes.delete(node);
+  };
+}
+
+/**
+ * Стековая блокировка прокрутки документа через класс body.drawer-locked.
+ * Сохраняет текущую позицию прокрутки на первом слое и увеличивает счётчик.
+ */
+export function acquireBodyScrollLock(): void {
+  if (typeof document === 'undefined') return;
+  if (bodyScrollLockCount === 0) {
+    lockedScrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+    document.body.style.top = `-${lockedScrollY}px`;
+    document.body.classList.add('drawer-locked');
+  }
+  bodyScrollLockCount += 1;
+}
+
+/**
+ * Сбрасывает сохранённую вертикальную позицию прокрутки при смене страницы
+ * под открытым модальным слоем или мобильным меню.
+ */
+export function resetBodyScrollLockPosition(): void {
+  lockedScrollY = 0;
+}
+
+/**
+ * Освобождает один уровень стековой блокировки прокрутки документа.
+ * Снимает body.drawer-locked и восстанавливает scrollY строго при возврате счётчика к 0.
+ */
+export function releaseBodyScrollLock(): void {
+  if (typeof document === 'undefined' || bodyScrollLockCount === 0) return;
+  bodyScrollLockCount -= 1;
+  if (bodyScrollLockCount === 0) {
+    const restoreY = lockedScrollY;
+    lockedScrollY = 0;
+    document.body.classList.remove('drawer-locked');
+    document.body.style.top = '';
+    if (restoreY > 0 && typeof window !== 'undefined') {
+      window.scrollTo(0, restoreY);
+    }
+  }
+}
+
 const FOCUSABLE_SELECTOR =
   'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
