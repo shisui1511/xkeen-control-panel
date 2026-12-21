@@ -198,11 +198,19 @@ pre.code-output,
   overflow: hidden;
 }
 
+/* Soft anti-matryoshka normalization (D-03): nested cards drop outer shadow and top highlight */
+.card .card,
+.modal-content .card {
+  background: var(--bg-elevated);
+  box-shadow: none;
+}
+
 .card .card-title,
 h2.card-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--spacing-2);
   margin: calc(-1 * var(--card-pad)) calc(-1 * var(--card-pad)) var(--spacing-4);
   padding: var(--card-title-pad);
   font-size: var(--font-size-xs);
@@ -213,14 +221,25 @@ h2.card-title {
   border-bottom: 0;
 }
 
+.card .card-title > span,
+.card .card-title .card-title-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.card.card-rows > .card-title,
+.card.card-flush > .card-title,
 .card.card-flush .card-title {
   margin: 0;
+  padding: var(--card-title-pad);
+  border-bottom: 1px solid var(--border);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 }
 
 .card .card-title .ct-actions,
 .card .card-title .card-actions {
   display: inline-flex;
+  flex-shrink: 0;
   gap: var(--spacing-2);
   align-items: center;
   color: var(--fg-dim);
@@ -263,6 +282,24 @@ h2.card-title {
   overflow: hidden;
 }
 
+.card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-4);
+  min-width: 0;
+  padding: var(--card-row-pad-y) var(--card-pad);
+}
+
+.card-section {
+  min-width: 0;
+  padding: var(--card-pad);
+}
+
+:is(.card-row, .card-section) + :is(.card-row, .card-section) {
+  border-top: 1px solid var(--border);
+}
+
 .card.card-rows .field-group {
   padding: 0;
   border-bottom: 0;
@@ -275,7 +312,8 @@ h2.card-title {
 }
 
 .card.card-rows .field-row:last-child,
-.card.card-rows .list-row:last-child {
+.card.card-rows .list-row:last-child,
+.card.card-rows :is(.card-row, .card-section) {
   border-bottom: 0;
 }
 
@@ -287,8 +325,8 @@ h2.card-title {
 }
 
 .card.card-rows
-  > :is(.field-group, .card-note, .card-empty, .card-block)
-  + :is(.field-group, .card-note, .card-empty, .card-block) {
+  > :is(.field-group, .card-note, .card-empty, .card-block, .card-row, .card-section)
+  + :is(.field-group, .card-note, .card-empty, .card-block, .card-row, .card-section) {
   border-top: 1px solid var(--border);
 }
 
@@ -314,9 +352,26 @@ h2.card-title {
   background: var(--surface-tint);
 }
 
+.card:not(.card-rows):not(.card-flush) > .card-footer {
+  margin: var(--spacing-4) calc(-1 * var(--card-pad)) calc(-1 * var(--card-pad));
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+.card.card-rows > .card-footer,
+.card.card-flush > .card-footer {
+  margin: 0;
+  border-radius: 0;
+}
+
 @media (max-width: 768px) {
   .card {
     box-shadow: none;
+  }
+
+  .card-row.card-row-stack {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--spacing-2);
   }
 }
 
@@ -327,6 +382,7 @@ h2.card-title {
     margin-bottom: var(--spacing-3);
   }
 
+  .card.card-rows,
   .card.card-flush {
     padding: 0;
   }
@@ -339,8 +395,15 @@ h2.card-title {
     letter-spacing: 0.01em;
   }
 
+  .card.card-rows > .card-title,
+  .card.card-flush > .card-title,
   .card.card-flush .card-title {
     margin: 0;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  }
+
+  .card:not(.card-rows):not(.card-flush) > .card-footer {
+    border-radius: 0 0 var(--radius-xl) var(--radius-xl);
   }
 }
 
@@ -503,14 +566,55 @@ h2.card-title {
   transform: none;
 }
 
-/* ------------ Spinner & Chevron ------------- */
+/* ------------ Spinner, Chevron & Disclosure ------------- */
 .chevron-turn {
   flex-shrink: 0;
   transition: transform var(--transition-move);
 }
 
-[aria-expanded='true'] .chevron-turn {
+[aria-expanded='true'] .chevron-turn,
+details[open] > summary .chevron-turn {
   transform: rotate(90deg);
+}
+
+.disclosure {
+  min-width: 0;
+}
+
+.disclosure-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  list-style: none;
+  border-radius: var(--radius-sm);
+  transition: color var(--transition-fast);
+}
+
+.disclosure-summary::-webkit-details-marker {
+  display: none;
+}
+
+@media (hover: hover) {
+  .disclosure-summary:hover {
+    color: var(--fg-primary);
+  }
+}
+
+.disclosure-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.disclosure-body {
+  min-width: 0;
+  padding-top: var(--spacing-3);
 }
 
 @keyframes spin {
@@ -596,6 +700,71 @@ textarea.input {
   --input-h: 32px;
   padding: 0 var(--spacing-2-5);
   font-size: var(--font-size-xs);
+}
+
+.input.input-frameless {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.input.input-frameless:focus {
+  border-color: transparent;
+  box-shadow: none;
+  outline: none;
+}
+
+.input[type='search']::-webkit-search-cancel-button,
+.input[type='search']::-webkit-search-decoration {
+  display: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.input-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.input-search-wrap.has-clear > .input {
+  padding-right: var(--spacing-10);
+}
+
+.input-clear-btn {
+  position: absolute;
+  top: 50%;
+  right: var(--spacing-1-5);
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--fg-dim);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    color var(--transition-fast),
+    background-color var(--transition-fast);
+}
+
+@media (hover: hover) {
+  .input-clear-btn:hover {
+    color: var(--fg-primary);
+    background: var(--hover);
+  }
+}
+
+.input-clear-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .checkbox {
@@ -1748,6 +1917,34 @@ td.mono,
   .card .card-title :is(.ct-actions, .card-actions) > :is(button, .ct-btn) {
     min-width: 44px;
     min-height: 44px;
+  }
+
+  .checkbox {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .disclosure-summary {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+
+  .input-search-wrap.has-clear > .input {
+    padding-right: var(--spacing-12);
+  }
+
+  .input-clear-btn {
+    right: 0;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+
+  :where([role='menu'] [role^='menuitem']) {
+    min-height: 44px;
+    touch-action: manipulation;
   }
 
   .tap-zone-44,

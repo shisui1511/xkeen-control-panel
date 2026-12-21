@@ -28,11 +28,14 @@
    тостов, CodeMirror, цветовая последовательность графиков и `@media print`.
 3. `src/styles/primitives.css` — **0 цветовых литералов, 0 `[data-theme/scheme/accent/density]`**:
    низкоспецифичный reset, типографика, двухъярусные кольца фокуса, `@media (forced-colors: active)`,
-   `@media (hover: hover)`, `.card` (включая `.card.card-flat` и `.card.card-flush`), `.btn*`,
-   `.input*`, `.field-row`, `.checkbox`, `.toggle-switch`, `.badge*`, `.table-container` и
+   `@media (hover: hover)`, `.card` (включая `.card.card-flat`, `.card.card-rows`, `.card.card-flush`,
+   `.card-row`, `.card-section`, `.card-footer` и нормализацию вложенных `.card .card`),
+   `.disclosure*`, `.btn*`, `.input*` (включая `.input-frameless`, `.input-search-wrap` и
+   `.input-clear-btn`), `.field-row`, `.checkbox`, `.toggle-switch`, `.badge*`, `.table-container` и
    `table.data-table`, `.alert*` (включая `.alert-info`), унифицированные `.diff-line*`,
    `.code-block`, `.stat-bar`, `.spinner`, `.toolbar*`, `.filters`, `.confirm-modal-actions`,
-   `.floating-progress-bar`, утилиты и `.tap-zone-44`.
+   `.floating-progress-bar`, утилиты, сенсорный пол `:where([role='menu'] [role^='menuitem'])` и
+   `.tap-zone-44`.
 4. `src/styles/layout.css` — **0 цветовых литералов, 0 `[data-theme/scheme/accent/density]`**,
    **0 переопределений `.btn*`/`.input*`/`.badge*`**: `scrollbar-gutter: stable`,
    `overflow-x: clip`, `100svh`, `.dashboard-layout`, `.center-container`, `.container`,
@@ -149,10 +152,11 @@
 
 - **Метрики каркаса:** `--sidebar-w` (252px), `--rail-w` (64px), `--dock-h` (58px; 44px на
   landscape `<=768×480`), `--dock-space`, `--mhdr-h` (53px), `--mhdr-total`, `--form-max-w`
-  (880px), `--container-max-w` (2400px), `--blur-chrome` (12px).
-- **Safe-area:** `--safe-top`, `--safe-right`, `--safe-bottom`, `--safe-left`. Потоковые обёртки
-  используют `min-height: 100vh; min-height: 100svh`, фиксированные и полноэкранные слои —
-  `100vh; 100dvh` и `overscroll-behavior: contain`.
+  (880px), `--container-max-w` (2400px), `--modal-max-w` (520px), `--blur-chrome` (12px).
+- **Safe-area и экранная клавиатура:** `--safe-top`, `--safe-right`, `--safe-bottom`,
+  `--safe-left`, `--vv-height` (92dvh) и `--vv-kb-inset` (0px). Потоковые обёртки используют
+  `min-height: 100vh; min-height: 100svh`, фиксированные и полноэкранные слои — `100vh; 100dvh` и
+  `overscroll-behavior: contain`.
 - **Контракт плотности:** `[data-density='comfortable']` и `[data-density='compact']` меняют
   **только** отступы и высоту десктопных строк таблицы: `--card-pad`, `--card-title-pad`,
   `--card-row-pad-y`, `--grid-gap`, `--section-gap`, `--table-row-h-base`. Десктопные базовые
@@ -228,8 +232,13 @@ passive: true }`, `resize` с `{ passive: true }`, не чаще 1 `requestAnima
 Имена пропсов едины: `open` (не `isOpen`, `show`), `onclose` (не `onClose`), `testid` (не
 `testId`, `dataTestid`).
 
-### Иерархия кнопок, полей и бейджей
+### Иерархия поверхностей, кнопок, полей и бейджей
 
+- **Поверхности без «матрёшки» (`D-03`):** одна карточка — один внешний контур; внутреннее деление
+  выполняется через `variant="rows"` (`.card.card-rows`) и системные блоки `.card-row` /
+  `.card-section` / `.card-footer` с одиночными горизонтальными разделителями. Вложенные
+  `.card .card` и `.modal-content .card` сбрасывают внешнюю тень (`box-shadow: none`) и верхний
+  блик на плоский `var(--bg-elevated)` без обнуления `padding`.
 - **Опасные и предупреждающие кнопки:** сплошная `.btn-danger` применяется **только** внутри
   диалогов подтверждения (`ConfirmDialog`/`Modal`). Все недиалоговые опасные кнопки используют
   `.btn-danger-soft`, недиалоговые кнопки риска — `.btn-warning-soft` (`variant="warning-soft"`).
