@@ -125,3 +125,8 @@ proto:
 		internal/xrayapi/proto/xray/app/stats/command/command.proto \
 		internal/xrayapi/proto/xray/app/router/command/command.proto \
 		internal/xrayapi/proto/xray/app/log/command/config.proto
+
+.PHONY: check-local
+# Единый локальный гейт верификации (статические контракты, утечки, фронтенд, Go vet/lint) с кэшем по отпечатку дерева
+check-local:
+	@node scripts/check-local.js $(CHECK_ARGS)
