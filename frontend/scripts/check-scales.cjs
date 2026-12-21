@@ -173,28 +173,32 @@ function parseDeclarations(blockText, baseOffset) {
   const decls = [];
   let start = 0;
   let parenDepth = 0;
-  for (let i = 0; i <= blockText.length; i++) {
+  function pushSegment(end) {
+    const segment = blockText.slice(start, end);
+    const colon = segment.indexOf(':');
+    if (colon !== -1) {
+      const rawProp = segment.slice(0, colon);
+      const prop = rawProp.trim();
+      if (prop && !prop.startsWith('--') && /^[a-z][a-z-]*$/.test(prop)) {
+        const propOffset = baseOffset + start + rawProp.indexOf(prop);
+        decls.push({
+          prop,
+          rawValue: segment.slice(colon + 1),
+          offset: propOffset
+        });
+      }
+    }
+  }
+  for (let i = 0; i < blockText.length; i++) {
     const ch = blockText[i];
     if (ch === '(') parenDepth++;
     else if (ch === ')' && parenDepth > 0) parenDepth--;
-    if (i === blockText.length || (ch === ';' && parenDepth === 0)) {
-      const segment = blockText.slice(start, i);
-      const colon = segment.indexOf(':');
-      if (colon !== -1) {
-        const rawProp = segment.slice(0, colon);
-        const prop = rawProp.trim();
-        if (prop && !prop.startsWith('--') && /^[a-z][a-z-]*$/.test(prop)) {
-          const propOffset = baseOffset + start + rawProp.indexOf(prop);
-          decls.push({
-            prop,
-            rawValue: segment.slice(colon + 1),
-            offset: propOffset
-          });
-        }
-      }
+    else if (ch === ';' && parenDepth === 0) {
+      pushSegment(i);
       start = i + 1;
     }
   }
+  pushSegment(blockText.length);
   return decls;
 }
 
