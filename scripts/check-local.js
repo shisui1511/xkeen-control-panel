@@ -334,57 +334,18 @@ function emitReport(flags, summary) {
   }
 }
 
-async function main() {
-  const flags = parseArgs(process.argv.slice(2));
-  const mode = modeName(flags);
-  const started = Date.now();
-  const fingerprint = computeWorkspaceFingerprint(mode);
-
-  if (!flags.force && fingerprint) {
-    const cached = readCache();
-    if (
-      cached &&
-      cached.status === "pass" &&
-      cached.fingerprint === fingerprint &&
-      cached.mode === mode
-    ) {
-      emitReport(flags, {
-        status: "pass",
-        cacheHit: true,
-        fingerprint,
-        mode,
-        timestamp: cached.timestamp,
-        checksCount: cached.checksCount,
-        durationMs: Date.now() - started,
-        results: [],
-      });
-      return;
-    }
-  }
-
-  const allResults = [];
-  const poolConcurrency = Math.min(8, Math.max(2, os.cpus().length));
-
-  // Пул 1: статические контракты и стражи
+async function runContractsPool(flags, concurrency) {
   const fixturesTmp = prepareTrackedFixturesDir();
   try {
-    const contractTasks = [];
+    const tasks = [];
     for (const file of STATIC_CHECKERS) {
       const full = path.join(repoRoot, "scripts", file);
       if (!fs.existsSync(full)) continue;
-      if (file === "check-fixtures-anonymized.js") {
-        contractTasks.push({
-          name: `scripts/${file}`,
-          cmd: process.execPath,
-          args: [full, "--root", fixturesTmp],
-        });
-      } else {
-        contractTasks.push({
-          name: `scripts/${file}`,
-          cmd: process.execPath,
-          args: [full],
-        });
-      }
+      const args =
+        file === "check-fixtures-anonymized.js"
+          ? [full, "--root", fixturesTmp]
+          : [full];
+      tasks.push({ name: `scripts/${file}`, cmd: process.execPath, args });
     }
 
     const checkKnown = path.join(
@@ -394,7 +355,7 @@ async function main() {
       "check-known.sh",
     );
     if (fs.existsSync(checkKnown)) {
-      contractTasks.push({
+      tasks.push({
         name: "scripts/router/check-known.sh",
         cmd: "sh",
         args: [checkKnown],
@@ -409,7 +370,7 @@ async function main() {
       "check-leaks.sh",
     );
     if (fs.existsSync(checkLeaks)) {
-      contractTasks.push({
+      tasks.push({
         name: "scripts/router/check-leaks.sh",
         cmd: "sh",
         args: [checkLeaks],
@@ -418,7 +379,7 @@ async function main() {
 
     const commitRange = detectCommitRange();
     if (commitRange) {
-      contractTasks.push({
+      tasks.push({
         name: "scripts/check-commits.js",
         cmd: process.execPath,
         args: [
@@ -429,118 +390,155 @@ async function main() {
       });
     }
 
-    allResults.push(...(await runPool(contractTasks, poolConcurrency)));
+    return await runPool(tasks, concurrency);
   } finally {
     fs.rmSync(fixturesTmp, { recursive: true, force: true });
   }
+}
 
-  // Пул 2: фронтенд и Go
-  if (!flags.contractsOnly) {
-    ensureEmbedStub();
+async function runQualityPool(flags, concurrency) {
+  ensureEmbedStub();
+  const extraResults = [];
+  const tasks = [
+    {
+      name: "frontend:format:check",
+      cmd: "npm",
+      args: ["--prefix", "frontend", "run", "format:check"],
+    },
+    {
+      name: "frontend:lint",
+      cmd: "npm",
+      args: ["--prefix", "frontend", "run", "lint"],
+    },
+    { name: "go:vet", cmd: "go", args: ["vet", "./..."] },
+    {
+      name: "go:vet:router",
+      cmd: "go",
+      args: ["vet", "-tags", "router", "./..."],
+    },
+  ];
 
-    const qualityTasks = [
-      {
-        name: "frontend:format:check",
-        cmd: "npm",
-        args: ["--prefix", "frontend", "run", "format:check"],
-      },
-      {
-        name: "frontend:lint",
-        cmd: "npm",
-        args: ["--prefix", "frontend", "run", "lint"],
-      },
-      {
-        name: "go:vet",
-        cmd: "go",
-        args: ["vet", "./..."],
-      },
-      {
-        name: "go:vet:router",
-        cmd: "go",
-        args: ["vet", "-tags", "router", "./..."],
-      },
-    ];
-
-    const golangciBin = findExecutable([
-      "golangci-lint",
-      path.join(repoRoot, "bin", "golangci-lint"),
-      path.join(os.homedir(), "go", "bin", "golangci-lint"),
-    ]);
-    if (golangciBin) {
-      qualityTasks.push({
-        name: "go:golangci-lint",
-        cmd: golangciBin,
-        args: ["run", "--timeout=5m", "./..."],
-      });
-    } else if (flags.strict) {
-      allResults.push({
-        name: "go:golangci-lint",
-        ok: false,
-        durationMs: 0,
-        code: 1,
-        stdout: "",
-        stderr: "golangci-lint не найден (--strict)",
-      });
-    } else {
-      allResults.push({
-        name: "go:golangci-lint",
-        ok: true,
-        skipped: true,
-        reason: "golangci-lint не установлен",
-        durationMs: 0,
-        code: 0,
-        stdout: "",
-        stderr: "",
-      });
-    }
-
-    allResults.push(
-      ...(await runPool(qualityTasks, Math.min(4, poolConcurrency))),
+  const golangciBin = findExecutable([
+    "golangci-lint",
+    path.join(repoRoot, "bin", "golangci-lint"),
+    path.join(os.homedir(), "go", "bin", "golangci-lint"),
+  ]);
+  if (golangciBin) {
+    tasks.push({
+      name: "go:golangci-lint",
+      cmd: golangciBin,
+      args: ["run", "--timeout=5m", "./..."],
+    });
+  } else {
+    extraResults.push(
+      flags.strict
+        ? {
+            name: "go:golangci-lint",
+            ok: false,
+            durationMs: 0,
+            code: 1,
+            stdout: "",
+            stderr: "golangci-lint не найден (--strict)",
+          }
+        : {
+            name: "go:golangci-lint",
+            ok: true,
+            skipped: true,
+            reason: "golangci-lint не установлен",
+            durationMs: 0,
+            code: 0,
+            stdout: "",
+            stderr: "",
+          },
     );
   }
 
-  // Пул 3: опциональная проверка сборки (--build), строго без запуска бинарника
-  if (flags.build) {
-    const feBuild = await runTask({
-      name: "frontend:build",
-      cmd: "npm",
-      args: ["--prefix", "frontend", "run", "build"],
-    });
-    allResults.push(feBuild);
-    if (feBuild.ok) {
-      const bundleSize = await runTask({
-        name: "frontend:check:bundle-size",
-        cmd: "npm",
-        args: ["--prefix", "frontend", "run", "check:bundle-size"],
-      });
-      allResults.push(bundleSize);
+  const executed = await runPool(tasks, Math.min(4, concurrency));
+  return [...extraResults, ...executed];
+}
 
-      const tmpBin = path.join(repoRoot, "build", "xcp_check_arm64");
-      fs.mkdirSync(path.dirname(tmpBin), { recursive: true });
-      try {
-        const goBuild = await runTask({
-          name: "go:build:arm64",
-          cmd: "go",
-          args: [
-            "build",
-            "-buildvcs=false",
-            "-ldflags",
-            "-s -w -X main.Version=local-check",
-            "-o",
-            tmpBin,
-            "./cmd/xcp",
-          ],
-          env: {
-            CGO_ENABLED: "0",
-            GOOS: "linux",
-            GOARCH: "arm64",
-          },
-        });
-        allResults.push(goBuild);
-      } finally {
-        fs.rmSync(tmpBin, { force: true });
-      }
-    }
+async function runBuildPool() {
+  const results = [];
+  const feBuild = await runTask({
+    name: "frontend:build",
+    cmd: "npm",
+    args: ["--prefix", "frontend", "run", "build"],
+  });
+  results.push(feBuild);
+  if (!feBuild.ok) return results;
+
+  results.push(
+    await runTask({
+      name: "frontend:check:bundle-size",
+      cmd: "npm",
+      args: ["--prefix", "frontend", "run", "check:bundle-size"],
+    }),
+  );
+
+  const tmpBin = path.join(repoRoot, "build", "xcp_check_arm64");
+  fs.mkdirSync(path.dirname(tmpBin), { recursive: true });
+  try {
+    results.push(
+      await runTask({
+        name: "go:build:arm64",
+        cmd: "go",
+        args: [
+          "build",
+          "-buildvcs=false",
+          "-ldflags",
+          "-s -w -X main.Version=local-check",
+          "-o",
+          tmpBin,
+          "./cmd/xcp",
+        ],
+        env: { CGO_ENABLED: "0", GOOS: "linux", GOARCH: "arm64" },
+      }),
+    );
+  } finally {
+    fs.rmSync(tmpBin, { force: true });
+  }
+  return results;
+}
+
+function tryCacheHit(flags, fingerprint, mode, started) {
+  if (flags.force || !fingerprint) return false;
+  const cached = readCache();
+  if (
+    !cached ||
+    cached.status !== "pass" ||
+    cached.fingerprint !== fingerprint ||
+    cached.mode !== mode
+  ) {
+    return false;
+  }
+  emitReport(flags, {
+    status: "pass",
+    cacheHit: true,
+    fingerprint,
+    mode,
+    timestamp: cached.timestamp,
+    checksCount: cached.checksCount,
+    durationMs: Date.now() - started,
+    results: [],
+  });
+  return true;
+}
+
+async function main() {
+  const flags = parseArgs(process.argv.slice(2));
+  const mode = modeName(flags);
+  const started = Date.now();
+  const fingerprint = computeWorkspaceFingerprint(mode);
+
+  if (tryCacheHit(flags, fingerprint, mode, started)) return;
+
+  const poolConcurrency = Math.min(8, Math.max(2, os.cpus().length));
+  const allResults = await runContractsPool(flags, poolConcurrency);
+  if (!flags.contractsOnly) {
+    allResults.push(...(await runQualityPool(flags, poolConcurrency)));
+  }
+  if (flags.build) {
+    allResults.push(...(await runBuildPool()));
   }
 
   const failed = allResults.some(
