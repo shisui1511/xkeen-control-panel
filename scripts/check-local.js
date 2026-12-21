@@ -92,6 +92,32 @@ function gitText(args) {
   }).trim();
 }
 
+function hashPathInto(hash, abs) {
+  try {
+    hash.update(`link:${fs.readlinkSync(abs)}\n`);
+    return;
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      hash.update("missing\n");
+      return;
+    }
+  }
+  let fd;
+  try {
+    fd = fs.openSync(abs, "r");
+    const st = fs.fstatSync(fd);
+    if (st.isFile()) {
+      hash.update(`size:${st.size}:`);
+      hash.update(fs.readFileSync(fd));
+      hash.update("\n");
+    }
+  } catch {
+    hash.update("missing\n");
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 function computeWorkspaceFingerprint(mode) {
   const hash = crypto.createHash("sha256");
   hash.update(`mode:${mode}\n`);
@@ -102,14 +128,10 @@ function computeWorkspaceFingerprint(mode) {
   }
   let statusBuf;
   try {
-    statusBuf = execFileSync(
-      "git",
-      ["status", "--porcelain=v1", "-z", "-uall"],
-      {
-        cwd: repoRoot,
-        maxBuffer: 16 * 1024 * 1024,
-      },
-    );
+    statusBuf = execFileSync("git", ["status", "--porcelain=v1", "-z", "-uall"], {
+      cwd: repoRoot,
+      maxBuffer: 16 * 1024 * 1024,
+    });
   } catch {
     return null;
   }
@@ -124,19 +146,7 @@ function computeWorkspaceFingerprint(mode) {
       i++;
       if (entries[i]) hash.update(`from:${entries[i]}\n`);
     }
-    const abs = path.join(repoRoot, relPath);
-    try {
-      const st = fs.lstatSync(abs);
-      if (st.isSymbolicLink()) {
-        hash.update(`link:${fs.readlinkSync(abs)}\n`);
-      } else if (st.isFile()) {
-        hash.update(`size:${st.size}:`);
-        hash.update(fs.readFileSync(abs));
-        hash.update("\n");
-      }
-    } catch {
-      hash.update("missing\n");
-    }
+    hashPathInto(hash, path.join(repoRoot, relPath));
   }
   return hash.digest("hex");
 }
@@ -251,9 +261,29 @@ function detectCommitRange() {
 
 function ensureEmbedStub() {
   const indexHtml = path.join(repoRoot, "frontend", "dist", "index.html");
-  if (fs.existsSync(indexHtml)) return;
   fs.mkdirSync(path.dirname(indexHtml), { recursive: true });
-  fs.writeFileSync(indexHtml, "<!doctype html>\n", "utf8");
+  try {
+    fs.writeFileSync(indexHtml, "<!doctype html>\n", {
+      encoding: "utf8",
+      flag: "wx",
+    });
+  } catch (err) {
+    if (!err || err.code !== "EEXIST") throw err;
+  }
+}
+
+function copyIfRegularFile(src, dst) {
+  let fd;
+  try {
+    fd = fs.openSync(src, "r");
+    if (!fs.fstatSync(fd).isFile()) return;
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.writeFileSync(dst, fs.readFileSync(fd));
+  } catch {
+    // удалённый или недоступный файл пропускается
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
 }
 
 function prepareTrackedFixturesDir() {
@@ -279,13 +309,7 @@ function prepareTrackedFixturesDir() {
     { cwd: repoRoot, maxBuffer: 16 * 1024 * 1024 },
   );
   for (const rel of raw.toString("utf8").split("\0").filter(Boolean)) {
-    const src = path.join(repoRoot, rel);
-    if (!fs.existsSync(src)) continue;
-    const st = fs.statSync(src);
-    if (!st.isFile()) continue;
-    const dst = path.join(tmpDir, rel);
-    fs.mkdirSync(path.dirname(dst), { recursive: true });
-    fs.copyFileSync(src, dst);
+    copyIfRegularFile(path.join(repoRoot, rel), path.join(tmpDir, rel));
   }
   return tmpDir;
 }
