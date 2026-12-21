@@ -54,6 +54,8 @@ frontend/test-results-router.json
 .gsd
 .gsd-id
 .gsd-backups
+.gsd-graph/
+GRAPH_REPORT.md
 commands.md
 .bg-shell/
 .DS_Store
