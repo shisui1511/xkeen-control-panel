@@ -104,6 +104,10 @@
     min-width: 0;
   }
 
+  .filter-toolbar-search :global(.input-frameless) {
+    padding-left: 0;
+  }
+
   .filter-toolbar-icon {
     display: inline-flex;
     align-items: center;

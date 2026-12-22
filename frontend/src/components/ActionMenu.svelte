@@ -141,6 +141,51 @@
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!menu.contains(target) && !triggerEl?.contains(target)) {
+        if (target instanceof Element && target.classList.contains('modal-backdrop')) {
+          let releaseTimer: number | undefined;
+          let fallbackTimer: number | undefined;
+          const clearTimers = () => {
+            if (releaseTimer !== undefined) {
+              window.clearTimeout(releaseTimer);
+              releaseTimer = undefined;
+            }
+            if (fallbackTimer !== undefined) {
+              window.clearTimeout(fallbackTimer);
+              fallbackTimer = undefined;
+            }
+          };
+          let onPointerEnd: (() => void) | undefined;
+          const swallowBackdropClick = (clickEvent: MouseEvent) => {
+            clickEvent.preventDefault();
+            clickEvent.stopPropagation();
+            clearTimers();
+            if (onPointerEnd) {
+              window.removeEventListener('pointerup', onPointerEnd, true);
+              window.removeEventListener('pointercancel', onPointerEnd, true);
+            }
+          };
+          const cleanupBackdropGuard = () => {
+            clearTimers();
+            window.removeEventListener('click', swallowBackdropClick, true);
+            if (onPointerEnd) {
+              window.removeEventListener('pointerup', onPointerEnd, true);
+              window.removeEventListener('pointercancel', onPointerEnd, true);
+            }
+          };
+          onPointerEnd = () => {
+            if (onPointerEnd) {
+              window.removeEventListener('pointerup', onPointerEnd, true);
+              window.removeEventListener('pointercancel', onPointerEnd, true);
+            }
+            if (releaseTimer === undefined) {
+              releaseTimer = window.setTimeout(cleanupBackdropGuard, 100);
+            }
+          };
+          window.addEventListener('click', swallowBackdropClick, { capture: true, once: true });
+          window.addEventListener('pointerup', onPointerEnd, { capture: true, once: true });
+          window.addEventListener('pointercancel', onPointerEnd, { capture: true, once: true });
+          fallbackTimer = window.setTimeout(cleanupBackdropGuard, 4000);
+        }
         suppressFocusRestore = true;
         open = false;
       }

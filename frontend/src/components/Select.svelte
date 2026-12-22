@@ -20,8 +20,11 @@
     ariaLabel?: string;
     /** id подсказки или ошибки под полем (через пробел). */
     ariaDescribedby?: string;
+    'aria-describedby'?: string;
     /** Значение поля неверно: скринридер называет поле ошибочным. */
     ariaInvalid?: boolean;
+    invalid?: boolean;
+    warned?: boolean;
     testid?: string;
     'data-testid'?: string;
     onchange?: (event: Event & { currentTarget: HTMLSelectElement }) => void;
@@ -40,7 +43,10 @@
     name,
     ariaLabel,
     ariaDescribedby,
+    'aria-describedby': ariaDescribedByAttr,
     ariaInvalid = false,
+    invalid = false,
+    warned = false,
     testid,
     'data-testid': dataTestid,
     onchange,
@@ -51,6 +57,19 @@
   const uid = $props.id();
   const resolvedId = $derived(id ?? uid);
   const resolvedName = $derived(name ?? resolvedId);
+  const isInvalid = $derived(Boolean(invalid || ariaInvalid));
+  const isWarned = $derived(!isInvalid && Boolean(warned));
+  const resolvedDescribedBy = $derived.by(() => {
+    const ids: string[] = [];
+    for (const raw of [ariaDescribedby, ariaDescribedByAttr]) {
+      if (typeof raw === 'string') {
+        for (const token of raw.split(/\s+/)) {
+          if (token && !ids.includes(token)) ids.push(token);
+        }
+      }
+    }
+    return ids.length > 0 ? ids.join(' ') : undefined;
+  });
 
   // wrapperClass — явный opt-in для класса на обёртке <span>. class= (className)
   // исторически предназначен только для вложенного <select> и не должен
@@ -64,13 +83,13 @@
 <span class={resolvedWrapperClass} {style}>
   <select
     id={resolvedId}
-    class={className}
+    class={[className, { 'is-warning': isWarned }]}
     name={resolvedName}
     {disabled}
     {title}
     aria-label={ariaLabel || undefined}
-    aria-describedby={ariaDescribedby || undefined}
-    aria-invalid={ariaInvalid ? 'true' : undefined}
+    aria-describedby={resolvedDescribedBy}
+    aria-invalid={isInvalid ? 'true' : undefined}
     data-testid={testid ?? dataTestid}
     bind:value
     {onchange}
@@ -124,6 +143,11 @@
   .xcp-select select[aria-invalid='true'] {
     border-color: var(--danger);
     box-shadow: var(--shadow-focus-danger);
+  }
+
+  .xcp-select select.is-warning {
+    border-color: var(--warning);
+    box-shadow: var(--shadow-focus-warning);
   }
 
   .xcp-select select:disabled {

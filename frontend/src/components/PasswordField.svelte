@@ -15,7 +15,10 @@
     autofocus?: boolean;
     onkeydown?: (e: KeyboardEvent) => void;
     ariaDescribedby?: string;
+    'aria-describedby'?: string;
     invalid?: boolean;
+    ariaInvalid?: boolean;
+    warned?: boolean;
     testid?: string;
     'data-testid'?: string;
   }
@@ -31,7 +34,10 @@
     autofocus = false,
     onkeydown,
     ariaDescribedby,
+    'aria-describedby': ariaDescribedByAttr,
     invalid = false,
+    ariaInvalid = false,
+    warned = false,
     testid,
     'data-testid': dataTestid
   }: Props = $props();
@@ -39,6 +45,19 @@
   const uid = $props.id();
   const resolvedId = $derived(id ?? uid);
   const resolvedName = $derived(name ?? resolvedId);
+  const isInvalid = $derived(Boolean(invalid || ariaInvalid));
+  const isWarned = $derived(!isInvalid && Boolean(warned));
+  const resolvedDescribedBy = $derived.by(() => {
+    const ids: string[] = [];
+    for (const raw of [ariaDescribedby, ariaDescribedByAttr]) {
+      if (typeof raw === 'string') {
+        for (const token of raw.split(/\s+/)) {
+          if (token && !ids.includes(token)) ids.push(token);
+        }
+      }
+    }
+    return ids.length > 0 ? ids.join(' ') : undefined;
+  });
 
   let visible = $state(false);
   let clearedByInput = false;
@@ -63,7 +82,7 @@
     id={resolvedId}
     name={resolvedName}
     type={visible ? 'text' : 'password'}
-    class={[inputClass, { 'input-error': invalid }]}
+    class={[inputClass, { 'input-error': isInvalid, 'input-warning': isWarned }]}
     bind:value
     oninput={(e) => {
       clearedByInput = e.currentTarget.value === '';
@@ -75,8 +94,8 @@
     spellcheck={false}
     autocapitalize="off"
     autocorrect="off"
-    aria-describedby={ariaDescribedby}
-    aria-invalid={invalid || undefined}
+    aria-describedby={resolvedDescribedBy}
+    aria-invalid={isInvalid ? 'true' : undefined}
     data-testid={testid ?? dataTestid}
     {@attach (node) => {
       if (autofocus) node.focus();

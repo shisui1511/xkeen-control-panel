@@ -42,15 +42,17 @@
   ]}
   data-testid={testid}
 >
-  {#if title}
-    <h2 class="card-title">
-      <span class="card-title-text">{title}</span>
+  {#if title || actions}
+    <div class="card-title">
+      {#if title}
+        <h2 class="card-title-text">{title}</h2>
+      {/if}
       {#if actions}
         <div class="card-actions">
           {@render actions()}
         </div>
       {/if}
-    </h2>
+    </div>
   {/if}
   {@render children?.()}
   {#if footer}
