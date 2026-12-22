@@ -681,8 +681,8 @@ for (const file of walk(SRC)) {
     }
 
     if (tag === 'input') {
-      const typeMatch = attrs.match(/(?:^|\s)type\s*=\s*"([a-z]+)"/);
-      const type = typeMatch ? typeMatch[1] : 'text';
+      const typeMatch = attrs.match(/(?:^|\s)type\s*=\s*["']([a-zA-Z]+)["']/);
+      const type = typeMatch ? typeMatch[1].toLowerCase() : 'text';
       if (type === 'checkbox') {
         addCount('checkbox', rel, line);
         const before = markup.slice(Math.max(0, index - 120), index);
