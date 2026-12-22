@@ -127,20 +127,21 @@
     onClose?.();
   }
 
-  // Поверхности диалогов, которым принадлежит Escape над шторкой
+  // Поверхности диалогов и порталированных меню, которым принадлежит Escape над шторкой
   const MODAL_SURFACES = '.modal-backdrop';
+  const ESCAPE_SURFACES = '.modal-backdrop, [role="menu"]:not([inert])';
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.key !== 'Escape' || !isOverlay || !show) return;
     // Escape уже обработал другой слой
     if (e.defaultPrevented) return;
     // Путь события фиксируется при отправке. Svelte делегирует keydown на корень и document и
-    // применяет закрытие модалки в microtask до вызова слушателя window; у Modal нет анимации
-    // ухода, поэтому текущий DOM модалку уже не содержит, а путь события её помнит.
-    const fromModal = e
+    // применяет закрытие модалки или меню в microtask до вызова слушателя window; у Modal и меню
+    // нет анимации ухода, поэтому текущий DOM их уже не содержит, а путь события их помнит.
+    const fromOverlay = e
       .composedPath()
-      .some((node) => node instanceof Element && node.matches(MODAL_SURFACES));
-    if (fromModal || document.querySelector(MODAL_SURFACES)) return;
+      .some((node) => node instanceof Element && node.matches(ESCAPE_SURFACES));
+    if (fromOverlay || document.querySelector(ESCAPE_SURFACES)) return;
     e.stopPropagation();
     e.preventDefault();
     handleClose();
@@ -325,6 +326,7 @@
     const onKeydown = (e: KeyboardEvent) => {
       if (e.key !== 'Tab' || e.defaultPrevented || !isTopSheet(node)) return;
       const active = document.activeElement;
+      if (active instanceof Element && active.closest('[role="menu"]') !== null) return;
       const list = focusablesIn(node);
       if (list.length === 0) {
         e.preventDefault();
@@ -361,8 +363,13 @@
       if (!(target instanceof Node)) return;
       // бэкдроп и сама шторка — часть оверлея
       if (node.contains(target) || node.parentElement?.contains(target)) return;
-      // фокус в другом диалоге (aria-modal) не отнимается
-      if (target instanceof Element && target.closest('[role="dialog"][aria-modal="true"]')) return;
+      // фокус в другом диалоге (aria-modal) или порталированном меню не отнимается
+      if (
+        target instanceof Element &&
+        target.closest('[role="dialog"][aria-modal="true"], [role="menu"]')
+      ) {
+        return;
+      }
       focusInto(node);
     };
 
