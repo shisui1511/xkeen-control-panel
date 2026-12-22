@@ -13,6 +13,8 @@
     ctaHref = '',
     tone = 'default',
     plain = false,
+    testid = undefined,
+    'data-testid': dataTestid = undefined,
     oncta = undefined
   }: {
     title: string;
@@ -28,6 +30,8 @@
     /** warning — неполадка, а не пустой список: иконка цвета предупреждения, описание — Body 14px. */
     tone?: 'default' | 'warning';
     plain?: boolean;
+    testid?: string;
+    'data-testid'?: string;
     oncta?: () => void;
   } = $props();
   function sanitizeHref(raw: string): string {
@@ -49,6 +53,7 @@
   ]}
   role="status"
   aria-label={title}
+  data-testid={testid ?? dataTestid}
 >
   {#if IconComponent}
     <div class="empty-state__icon" aria-hidden="true">

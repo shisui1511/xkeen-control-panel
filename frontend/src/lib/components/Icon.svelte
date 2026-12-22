@@ -30,6 +30,7 @@
     | 'info'
     | 'logout'
     | 'logs'
+    | 'menu'
     | 'moon'
     | 'network'
     | 'pause'
@@ -104,6 +105,7 @@
   import Save from './icons/Save.svelte';
   import SaveApply from './icons/SaveApply.svelte';
   import Search from './icons/Search.svelte';
+  import Menu from './icons/Menu.svelte';
 
   let {
     name,
@@ -223,6 +225,8 @@
     <SaveApply {size} {color} class={svgClass} />
   {:else if name === 'search'}
     <Search {size} {color} class={svgClass} />
+  {:else if name === 'menu'}
+    <Menu {size} {color} class={svgClass} />
   {/if}
 {/snippet}
 
