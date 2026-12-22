@@ -59,15 +59,40 @@ export function releaseBodyScrollLock(): void {
   }
 }
 
-const FOCUSABLE_SELECTOR =
-  'button:not(:disabled):not([aria-disabled="true"]), [href]:not([aria-disabled="true"]), input:not([type="hidden"]):not(:disabled):not([aria-disabled="true"]), select:not(:disabled):not([aria-disabled="true"]), textarea:not(:disabled):not([aria-disabled="true"]), summary:not([aria-disabled="true"]), [contenteditable="true"]:not([aria-disabled="true"]), [tabindex]:not([tabindex="-1"]):not([aria-disabled="true"])';
+export const FOCUSABLE_SELECTOR =
+  'button, [href], input:not([type="hidden"]), select, textarea, summary, [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
 
-function isFocusableVisible(el: HTMLElement): boolean {
+/**
+ * Проверяет, скрыт ли элемент в теле свёрнутого <details:not([open])>.
+ * Первый прямой дочерний <summary> закрытого <details> остаётся видимым заголовком и не исключается.
+ */
+export function isInsideClosedDetails(el: Element): boolean {
+  let cur: Element | null = el;
+  while (cur) {
+    const parent: Element | null = cur.parentElement;
+    if (parent instanceof HTMLDetailsElement && !parent.open) {
+      const firstSummary = Array.from(parent.children).find((c) => c.tagName === 'SUMMARY');
+      if (cur !== firstSummary) return true;
+    }
+    cur = parent;
+  }
+  return false;
+}
+
+export function isFocusableVisible(el: HTMLElement): boolean {
   if (el.tabIndex < 0) return false;
+  if (el.matches(':disabled') || (el as HTMLButtonElement).disabled) return false;
   if (el.getAttribute('aria-disabled') === 'true') return false;
   if (el.closest('[inert], [aria-hidden="true"]')) return false;
+  if (isInsideClosedDetails(el)) return false;
   if (el.getClientRects().length === 0) return false;
   return typeof window === 'undefined' || getComputedStyle(el).visibility !== 'hidden';
+}
+
+export function getFocusableElements(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    isFocusableVisible
+  );
 }
 
 /**
@@ -121,9 +146,7 @@ export function portalFocus(
         node.focus({ preventScroll: true });
         return;
       }
-      const first = Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
-        isFocusableVisible
-      );
+      const first = getFocusableElements(node)[0];
       if (first) {
         first.focus({ preventScroll: true });
       } else {

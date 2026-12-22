@@ -67,6 +67,7 @@
   import { swipeToDismiss, pullToRefresh } from './lib/gestures';
   import {
     acquireBodyScrollLock,
+    getFocusableElements,
     releaseBodyScrollLock,
     resetBodyScrollLockPosition
   } from './lib/portal';
@@ -621,11 +622,7 @@
   }
 
   function getDrawerFocusables(drawer: HTMLElement): HTMLElement[] {
-    const selectors =
-      'summary, button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
-    return Array.from(drawer.querySelectorAll(selectors)).filter(
-      (el) => !(el as HTMLElement).closest('details:not([open])')
-    ) as HTMLElement[];
+    return getFocusableElements(drawer);
   }
 
   function handleDrawerKeydown(e: KeyboardEvent) {
@@ -645,17 +642,11 @@
       }
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
-      const active = document.activeElement;
-      if (e.shiftKey) {
-        if (active === first) {
-          last.focus();
-          e.preventDefault();
-        }
-      } else {
-        if (active === last) {
-          first.focus();
-          e.preventDefault();
-        }
+      const active = document.activeElement as HTMLElement | null;
+      const outsideList = !active || !focusables.includes(active);
+      if (outsideList || active === (e.shiftKey ? first : last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
       }
     }
   }

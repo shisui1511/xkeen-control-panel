@@ -11,7 +11,12 @@
     type EasingFunction,
     type TransitionConfig
   } from '../lib/motion.svelte';
-  import { acquireBodyScrollLock, portalToBody, releaseBodyScrollLock } from '../lib/portal';
+  import {
+    acquireBodyScrollLock,
+    getFocusableElements,
+    portalToBody,
+    releaseBodyScrollLock
+  } from '../lib/portal';
   import { t } from '../i18n';
 
   export interface ResponsiveSidebarProps {
@@ -265,18 +270,9 @@
     return () => restoreBodyScroll();
   };
 
-  const FOCUSABLE =
-    'a[href], button, input:not([type="hidden"]), select, textarea, summary, [contenteditable="true"], [tabindex]';
-
   /** Видимые доступные элементы шторки в порядке разметки. */
   function focusablesIn(root: HTMLElement): HTMLElement[] {
-    return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => {
-      if (el.tabIndex < 0) return false;
-      if ((el as HTMLButtonElement).disabled) return false;
-      if (el.closest('[inert], [aria-hidden="true"]')) return false;
-      if (el.getClientRects().length === 0) return false;
-      return getComputedStyle(el).visibility !== 'hidden';
-    });
+    return getFocusableElements(root);
   }
 
   /** Шторка — верхняя модальная поверхность: открыта, не уходит, поверх неё нет диалога. */

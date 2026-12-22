@@ -5,6 +5,7 @@
   import Modal from './Modal.svelte';
   import Button from './Button.svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import { getFocusableElements, isInsideClosedDetails } from '../lib/portal';
 
   function confirm() {
     if (!$confirmStore) return;
@@ -33,6 +34,7 @@
         !el.matches(':disabled') &&
         el.getAttribute('aria-disabled') !== 'true' &&
         !el.closest('[inert], [aria-hidden="true"]') &&
+        !isInsideClosedDetails(el) &&
         el.getClientRects().length > 0 &&
         getComputedStyle(el).visibility !== 'hidden';
       const preferred = Array.from(
@@ -42,11 +44,7 @@
         preferred.focus({ preventScroll: true });
         return;
       }
-      const firstFocusable = Array.from(
-        dialog.querySelectorAll<HTMLElement>(
-          'button, [href], input:not([type="hidden"]), select, textarea, summary, [contenteditable="true"], [tabindex]:not([tabindex="-1"])'
-        )
-      ).find((el) => el.tabIndex >= 0 && isVisible(el));
+      const firstFocusable = getFocusableElements(dialog)[0];
       (firstFocusable ?? dialog).focus({ preventScroll: true });
     }, 0);
     return () => clearTimeout(timerId);
