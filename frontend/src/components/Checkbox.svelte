@@ -130,11 +130,4 @@
   .checkbox input[type='checkbox']:disabled {
     cursor: not-allowed;
   }
-
-  @media (max-width: 768px), (pointer: coarse) {
-    .checkbox {
-      min-width: 44px;
-      min-height: 44px;
-    }
-  }
 </style>
