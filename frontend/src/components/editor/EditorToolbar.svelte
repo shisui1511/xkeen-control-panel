@@ -1,14 +1,6 @@
 <script lang="ts">
-  import { fade, DURATION } from '../../lib/motion.svelte';
-  import type { Attachment } from 'svelte/attachments';
-  import {
-    clampToViewport,
-    observeViewportReposition,
-    portalFocus,
-    portalToBody
-  } from '../../lib/portal';
   import { t } from '../../i18n';
-  import Icon from '../../lib/components/Icon.svelte';
+  import ActionMenu, { type ActionMenuItem } from '../ActionMenu.svelte';
   import EditorTabs, { type EditorTab } from './EditorTabs.svelte';
   import EditorKernelWidget from '../status/EditorKernelWidget.svelte';
 
@@ -61,64 +53,56 @@
   const readOnlyHint = $derived(managedReadOnly ? $t('editor.managed_readonly_hint') : undefined);
 
   let showKebabMenu = $state(false);
-  let kebabBtnEl: HTMLButtonElement | null = null;
 
-  const trackKebabBtn: Attachment<HTMLButtonElement> = (el) => {
-    kebabBtnEl = el;
-    return () => {
-      if (kebabBtnEl === el) kebabBtnEl = null;
-    };
-  };
-
-  function toggleKebab(e: MouseEvent) {
-    e.stopPropagation();
-    showKebabMenu = !showKebabMenu;
-  }
-
-  function runKebabAction(action?: () => void) {
-    showKebabMenu = false;
-    action?.();
-  }
-
-  const positionKebab: Attachment<HTMLElement> = (menu) => {
-    const place = () => {
-      if (!kebabBtnEl) return;
-      const anchor = kebabBtnEl.getBoundingClientRect();
-      const rect = menu.getBoundingClientRect();
-      const width = rect.width || 190;
-      const height = rect.height || 220;
-      let desiredTop = anchor.bottom + 4;
-      if (desiredTop + height > window.innerHeight - 8 && anchor.top - height - 4 >= 8) {
-        desiredTop = anchor.top - height - 4;
-      }
-      const pos = clampToViewport(anchor.right - width, desiredTop, width, height, 8);
-      menu.style.left = `${pos.left}px`;
-      menu.style.top = `${pos.top}px`;
-    };
-
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node | null;
-      if (!menu.contains(target) && !kebabBtnEl?.contains(target)) {
-        showKebabMenu = false;
-      }
-    };
-
-    const onKeydown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        showKebabMenu = false;
-      }
-    };
-
-    const stopReposition = observeViewportReposition(place);
-    window.addEventListener('pointerdown', onPointerDown, true);
-    window.addEventListener('keydown', onKeydown);
-    return () => {
-      stopReposition();
-      window.removeEventListener('pointerdown', onPointerDown, true);
-      window.removeEventListener('keydown', onKeydown);
-    };
-  };
+  const kebabItems = $derived<ActionMenuItem[]>([
+    {
+      id: 'download',
+      label: $t('editor.download_file'),
+      icon: 'download',
+      onclick: () => onDownloadFile?.()
+    },
+    {
+      id: 'rename',
+      label: $t('app.rename'),
+      icon: 'edit',
+      disabled: managedReadOnly,
+      title: readOnlyHint,
+      onclick: () => onRenameFile?.()
+    },
+    ...(fileType === 'JSON'
+      ? [
+          {
+            id: 'generator',
+            label: $t('editor.generator'),
+            icon: 'settings' as const,
+            disabled: managedReadOnly,
+            title: readOnlyHint,
+            onclick: () => onOpenGenerator?.()
+          }
+        ]
+      : []),
+    {
+      id: 'quick-fixes',
+      label: $t('editor.quick_fixes'),
+      icon: 'settings',
+      disabled: managedReadOnly,
+      title: readOnlyHint,
+      onclick: () => onApplyQuickFixes?.()
+    },
+    {
+      id: 'divider-danger',
+      divider: true
+    },
+    {
+      id: 'delete',
+      label: $t('app.delete'),
+      icon: 'trash',
+      danger: true,
+      disabled: managedReadOnly,
+      title: readOnlyHint,
+      onclick: () => onDeleteFile?.()
+    }
+  ]);
 </script>
 
 <div class="editor-subhead-bar">
@@ -179,100 +163,14 @@
       <EditorKernelWidget {activeKernel} />
       <span class="subhead-file-meta">{fileType} • UTF‑8</span>
       <div class="kebab-wrap">
-        <button
-          {@attach trackKebabBtn}
-          type="button"
-          class="btn-kebab tap-zone-44"
-          onclick={toggleKebab}
-          aria-label={$t('editor.file_actions')}
-          aria-haspopup="true"
-          aria-expanded={showKebabMenu}
-          title={$t('editor.file_actions')}
-        >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            aria-hidden="true"
-          >
-            <circle cx="12" cy="12" r="1" /><circle cx="12" cy="5" r="1" /><circle
-              cx="12"
-              cy="19"
-              r="1"
-            />
-          </svg>
-        </button>
-        {#if showKebabMenu}
-          <div
-            {@attach portalToBody}
-            {@attach positionKebab}
-            {@attach portalFocus(() => kebabBtnEl)}
-            class="kebab-dropdown"
-            role="menu"
-            tabindex="-1"
-            transition:fade={{ duration: DURATION.fast }}
-          >
-            <button
-              type="button"
-              class="kebab-item"
-              role="menuitem"
-              onclick={() => runKebabAction(onDownloadFile)}
-            >
-              <Icon name="download" size={14} />
-              {$t('editor.download_file')}
-            </button>
-            <button
-              type="button"
-              class="kebab-item"
-              role="menuitem"
-              onclick={() => runKebabAction(onRenameFile)}
-              disabled={managedReadOnly}
-              title={readOnlyHint}
-            >
-              <Icon name="edit" size={14} />
-              {$t('app.rename')}
-            </button>
-            {#if fileType === 'JSON'}
-              <button
-                type="button"
-                class="kebab-item"
-                role="menuitem"
-                onclick={() => runKebabAction(onOpenGenerator)}
-                disabled={managedReadOnly}
-                title={readOnlyHint}
-              >
-                <Icon name="settings" size={14} />
-                {$t('editor.generator')}
-              </button>
-            {/if}
-            <button
-              type="button"
-              class="kebab-item"
-              role="menuitem"
-              onclick={() => runKebabAction(onApplyQuickFixes)}
-              disabled={managedReadOnly}
-              title={readOnlyHint}
-            >
-              <Icon name="settings" size={14} />
-              {$t('editor.quick_fixes')}
-            </button>
-            <div class="kebab-divider"></div>
-            <button
-              type="button"
-              class="kebab-item danger"
-              role="menuitem"
-              onclick={() => runKebabAction(onDeleteFile)}
-              disabled={managedReadOnly}
-              title={readOnlyHint}
-            >
-              <Icon name="trash" size={14} />
-              {$t('app.delete')}
-            </button>
-          </div>
-        {/if}
+        <ActionMenu
+          bind:open={showKebabMenu}
+          ariaLabel={$t('editor.file_actions')}
+          triggerClass="btn-kebab"
+          menuClass="kebab-dropdown"
+          itemClass="kebab-item"
+          items={kebabItems}
+        />
       </div>
     </div>
   {/if}
@@ -350,83 +248,27 @@
 
   .kebab-wrap {
     position: relative;
-    display: inline-block;
-  }
-
-  .btn-kebab {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
+  }
+
+  .kebab-wrap :global(.btn-kebab) {
     width: 26px;
     height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0;
     background: transparent;
-    border: 1px solid var(--border-control);
     border-radius: var(--radius-sm);
     color: var(--fg-dim);
-    cursor: pointer;
-    touch-action: manipulation;
-    transition:
-      color var(--transition-fast),
-      background-color var(--transition-fast);
-  }
-
-  .kebab-dropdown {
-    position: fixed;
-    z-index: var(--z-popover);
-    max-height: calc(100vh - var(--spacing-4));
-    max-height: calc(100dvh - var(--spacing-4));
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    box-shadow: var(--shadow-md);
-    min-width: 180px;
-    padding: var(--spacing-1);
-  }
-
-  .kebab-item {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-2);
-    width: 100%;
-    padding: var(--spacing-2) var(--spacing-3);
-    background: transparent;
-    border: none;
-    border-radius: var(--radius-md);
-    cursor: pointer;
-    font-size: var(--font-size-xs);
-    color: var(--fg-primary);
-    text-align: left;
-    touch-action: manipulation;
-    transition: background-color var(--transition-fast);
   }
 
   @media (hover: hover) {
     .btn-sidebar-toggle:hover,
-    .btn-kebab:hover {
+    .kebab-wrap :global(.btn-kebab:hover:not(:disabled)) {
       background: var(--hover);
       color: var(--fg-primary);
     }
-
-    .kebab-item:hover:not(:disabled) {
-      background: var(--hover);
-    }
-  }
-
-  .kebab-item:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-
-  .kebab-item.danger {
-    color: var(--danger);
-  }
-
-  .kebab-divider {
-    height: 1px;
-    background: var(--border);
-    margin: var(--spacing-1) 0;
   }
 
   @media (max-width: 768px) {
@@ -444,10 +286,6 @@
       margin-left: var(--spacing-2-5);
       gap: var(--spacing-3);
     }
-
-    .kebab-item {
-      font-size: var(--font-size-sm);
-    }
   }
 
   /* Сенсорные метрики: полоса вкладок >=44px, кнопки >=44x44px и пункты меню >=44px */
@@ -462,7 +300,10 @@
       min-height: var(--btn-h);
     }
 
-    .kebab-item {
+    .kebab-wrap :global(.btn-kebab) {
+      width: 44px;
+      height: 44px;
+      min-width: 44px;
       min-height: 44px;
     }
   }

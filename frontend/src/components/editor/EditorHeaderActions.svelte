@@ -1,7 +1,8 @@
 <script lang="ts">
-  import type { Attachment } from 'svelte/attachments';
   import { t } from '../../i18n';
   import { isConflict } from '../../stores';
+  import Icon from '../../lib/components/Icon.svelte';
+  import ActionMenu, { type ActionMenuItem } from '../ActionMenu.svelte';
   import StatusBadge from '../StatusBadge.svelte';
   import LiveIndicator from '../LiveIndicator.svelte';
   import ImmediateMark from '../config/ImmediateMark.svelte';
@@ -62,27 +63,23 @@
     saveDisabledReason || (managedReadOnly ? $t('editor.managed_readonly_hint') : saveAndApplyLabel)
   );
 
-  function toggleOverflowMenu(e: MouseEvent) {
-    e.stopPropagation();
-    showOverflowMenu = !showOverflowMenu;
-  }
-
-  // Пока меню открыто: Escape и клик вне блока кнопки закрывают его
-  const closeMenuOnEscapeOrOutside: Attachment<HTMLElement> = (menu) => {
-    const container = menu.parentElement;
-    const onKeydown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') showOverflowMenu = false;
-    };
-    const onClickOutside = (e: MouseEvent) => {
-      if (container && !container.contains(e.target as Node)) showOverflowMenu = false;
-    };
-    window.addEventListener('keydown', onKeydown);
-    window.addEventListener('click', onClickOutside);
-    return () => {
-      window.removeEventListener('keydown', onKeydown);
-      window.removeEventListener('click', onClickOutside);
-    };
-  };
+  const overflowItems = $derived<ActionMenuItem[]>([
+    {
+      id: 'save',
+      label: saving ? $t('app.loading') : $t('app.save'),
+      icon: 'check',
+      disabled: saving || applyLoading || isSaveDisabled,
+      title: effectiveSaveTitle,
+      onclick: onSaveFile
+    },
+    {
+      id: 'reload',
+      label: $t('editor.reload'),
+      icon: 'refresh',
+      disabled: loading,
+      onclick: onReloadFile
+    }
+  ]);
 </script>
 
 <div class="eph-right">
@@ -142,85 +139,19 @@
     {/if}
 
     <div class="overflow-wrap">
-      <button
-        type="button"
-        class="btn btn-secondary btn-compact btn-overflow-trigger"
-        onclick={toggleOverflowMenu}
-        aria-label={$t('editor.save_more_actions')}
-        title={$t('editor.save_more_actions')}
-        aria-haspopup="true"
-        aria-expanded={showOverflowMenu}
+      <ActionMenu
+        bind:open={showOverflowMenu}
+        ariaLabel={$t('editor.save_more_actions')}
+        triggerClass="btn-overflow-trigger"
+        menuClass="overflow-dropdown"
+        itemClass="dropdown-item"
+        items={overflowItems}
       >
-        <span>{$t('editor.more_short')}</span>
-        <svg
-          width="12"
-          height="12"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <polyline points="6 9 12 15 18 9" />
-        </svg>
-      </button>
-
-      {#if showOverflowMenu}
-        <div class="overflow-dropdown" role="menu" {@attach closeMenuOnEscapeOrOutside}>
-          <button
-            type="button"
-            class="dropdown-item"
-            role="menuitem"
-            onclick={() => {
-              showOverflowMenu = false;
-              onSaveFile();
-            }}
-            disabled={saving || applyLoading || isSaveDisabled}
-            title={effectiveSaveTitle}
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              aria-hidden="true"
-            >
-              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z" />
-              <polyline points="17 21 17 13 7 13 7 21" />
-              <polyline points="7 3 7 8 15 8" />
-            </svg>
-            {saving ? $t('app.loading') : $t('app.save')}
-          </button>
-          <button
-            type="button"
-            class="dropdown-item"
-            role="menuitem"
-            onclick={() => {
-              showOverflowMenu = false;
-              onReloadFile();
-            }}
-            disabled={loading}
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              aria-hidden="true"
-            >
-              <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
-              <path d="M21 3v5h-5" />
-            </svg>
-            {$t('editor.reload')}
-          </button>
-        </div>
-      {/if}
+        {#snippet trigger()}
+          <span>{$t('editor.more_short')}</span>
+          <Icon name="chevron-down" size={12} />
+        {/snippet}
+      </ActionMenu>
     </div>
 
     <button
@@ -273,65 +204,20 @@
 
   .overflow-wrap {
     position: relative;
-    display: inline-flex;
+    display: none;
   }
 
-  .btn-overflow-trigger {
-    display: none;
+  .overflow-wrap :global(.btn-overflow-trigger) {
     padding: var(--spacing-1) var(--spacing-2-5);
     gap: var(--spacing-1);
-    align-items: center;
-    justify-content: center;
-  }
-
-  .overflow-dropdown {
-    position: absolute;
-    right: 0;
-    top: calc(100% + var(--spacing-1));
-    z-index: var(--z-dropdown);
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    box-shadow: var(--shadow-md);
-    min-width: 180px;
-    padding: var(--spacing-1);
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-0-5);
-    animation: menuPop var(--duration-fast) var(--ease-out);
-  }
-
-  .dropdown-item {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-2);
-    width: 100%;
-    padding: var(--spacing-2) var(--spacing-2-5);
-    background: transparent;
-    border: none;
-    border-radius: var(--radius-sm);
-    color: var(--fg-primary);
-    font-size: var(--font-size-sm);
-    text-align: left;
-    cursor: pointer;
-    touch-action: manipulation;
-    transition: background-color var(--transition-fast);
+    font-size: var(--font-size-xs);
   }
 
   @media (hover: hover) {
-    .dropdown-item:hover:not(:disabled) {
-      background: var(--hover);
-    }
-
     .btn-accent:hover:not(:disabled) {
       background: var(--accent-hover);
       box-shadow: 0 0 10px var(--accent-soft);
     }
-  }
-
-  .dropdown-item:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
   }
 
   .btn-compact {
@@ -397,13 +283,11 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .overflow-dropdown,
     .ks-dot {
       animation: none;
     }
   }
 
-  :global(:root[data-motion='reduced']) .overflow-dropdown,
   :global(:root[data-motion='reduced']) .ks-dot {
     animation: none;
   }
@@ -413,18 +297,14 @@
       height: var(--btn-h);
       min-height: 44px;
     }
-
-    .dropdown-item {
-      min-height: 44px;
-    }
   }
 
   @media (max-width: 768px) {
     .btn-desktop-only {
       display: none !important;
     }
-    .btn-overflow-trigger {
-      display: inline-flex !important;
+    .overflow-wrap {
+      display: inline-flex;
     }
     .immediate-wrap {
       display: none !important;
