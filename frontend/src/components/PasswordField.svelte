@@ -42,6 +42,12 @@
 
   let visible = $state(false);
 
+  $effect(() => {
+    if (disabled || !value) {
+      visible = false;
+    }
+  });
+
   function toggleVisible() {
     if (disabled) return;
     visible = !visible;
