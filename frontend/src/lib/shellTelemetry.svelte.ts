@@ -279,6 +279,11 @@ export function guessXkeenRunning(text: string): boolean {
   return hasRunningWord && !isNegated;
 }
 
+let preflightSeq = 0;
+let liveStatusSeq = 0;
+let statsSeq = 0;
+let versionSeq = 0;
+
 async function refreshPreflight(kernel: string, signal?: AbortSignal): Promise<void> {
   if (kernel !== 'xray' && kernel !== 'mihomo') return;
   const now = Date.now();
@@ -286,28 +291,39 @@ async function refreshPreflight(kernel: string, signal?: AbortSignal): Promise<v
     const ttl = preflightCache.ready === true ? PREFLIGHT_TTL_MS : PREFLIGHT_RETRY_MS;
     if (now - preflightCache.at < ttl) return;
   }
+  const seq = ++preflightSeq;
+  const prevCache = preflightCache;
   // Метка времени ставится до ответа: параллельные опросы не дублируют запрос.
-  const previous = preflightCache?.kernel === kernel ? preflightCache.ready : null;
+  const previous = prevCache?.kernel === kernel ? prevCache.ready : null;
   preflightCache = { kernel, ready: previous, at: now };
   let ready: boolean | null = null;
   try {
     const res = await apiFetch(`/api/config/preflight?kernel=${kernel}`, { signal });
+    if (signal?.aborted || seq !== preflightSeq) {
+      if (seq === preflightSeq) preflightCache = prevCache;
+      return;
+    }
     if (res.ok) {
       const body = await res.json();
+      if (signal?.aborted || seq !== preflightSeq) {
+        if (seq === preflightSeq) preflightCache = prevCache;
+        return;
+      }
       const payload =
         body && typeof body.data === 'object' && body.data !== null ? body.data : body;
       ready = preflightConfigReady(kernel, payload);
     }
   } catch (e: unknown) {
-    const err = e as { name?: string } | null;
-    if (err?.name === 'AbortError') return;
+    const err = e as { name?: string; status?: number } | null;
+    if (err?.name === 'AbortError' || err?.status === 401 || signal?.aborted) {
+      if (seq === preflightSeq) preflightCache = prevCache;
+      return;
+    }
+    if (seq !== preflightSeq) return;
   }
+  if (seq !== preflightSeq) return;
   preflightCache = { kernel, ready, at: now };
 }
-
-let liveStatusSeq = 0;
-let statsSeq = 0;
-let versionSeq = 0;
 
 async function fetchLiveStatus(signal?: AbortSignal): Promise<void> {
   const seq = ++liveStatusSeq;
@@ -395,7 +411,13 @@ async function fetchLiveStatus(signal?: AbortSignal): Promise<void> {
     if (err?.name === 'AbortError' || err?.status === 401 || signal?.aborted) return;
     if (seq !== liveStatusSeq) return;
     statusError = true;
-    serviceStatus = { ...serviceStatus, xray: 'error', mihomo: 'error' };
+    const fallbackXkeen = xkeenCardStatus(xkeenState(get(capabilities), svcSnapshot));
+    serviceStatus = {
+      ...serviceStatus,
+      xkeen: serviceStatus.xkeen === 'loading' ? fallbackXkeen : serviceStatus.xkeen,
+      xray: 'error',
+      mihomo: 'error'
+    };
     statusLoading = false;
   }
 }
@@ -499,6 +521,7 @@ async function restartXkeen(): Promise<void> {
 }
 
 function resetTelemetryState(): void {
+  preflightSeq++;
   liveStatusSeq++;
   statsSeq++;
   versionSeq++;

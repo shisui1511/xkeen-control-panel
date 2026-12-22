@@ -1024,7 +1024,6 @@
   "rules.target": "Target",
   "rules.match_fallback": "— fallback —",
   "rules.no_rules": "No rules found",
-  "rules.providers_subtitle": "Rule providers",
   "rules.update": "Update",
   "rules.update_all": "Update all",
   "rules.updating": "Updating...",

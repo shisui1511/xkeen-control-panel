@@ -137,10 +137,14 @@
     }
   });
 
+  function isDesktopViewport(): boolean {
+    return typeof window !== 'undefined' && !window.matchMedia('(max-width: 768px)').matches;
+  }
+
   // Page-global Ctrl+B / Cmd+B hotkey toggles icon-rail collapse (D-13),
-  // ignored while a text input/textarea/select/contenteditable has focus.
+  // ignored on mobile viewports and while a text input/textarea/select/contenteditable has focus.
   function handleGlobalKeydown(e: KeyboardEvent) {
-    if (!(e.ctrlKey || e.metaKey) || (e.key !== 'b' && e.key !== 'B')) {
+    if (!(e.ctrlKey || e.metaKey) || (e.key !== 'b' && e.key !== 'B') || !isDesktopViewport()) {
       return;
     }
     const target = e.target as HTMLElement | null;
@@ -183,14 +187,23 @@
   // below it) gets a working tooltip without per-element handlers.
   let railTooltip = $state<{ label: string; top: number; left: number } | null>(null);
 
-  onMount(() =>
-    isSidebarCollapsed.subscribe((collapsed) => {
+  onMount(() => {
+    const unsubCollapsed = isSidebarCollapsed.subscribe((collapsed) => {
       if (!collapsed) railTooltip = null;
-    })
-  );
+    });
+    const mql = window.matchMedia('(max-width: 768px)');
+    const handleViewportChange = (e: MediaQueryListEvent) => {
+      if (e.matches) railTooltip = null;
+    };
+    mql.addEventListener('change', handleViewportChange);
+    return () => {
+      unsubCollapsed();
+      mql.removeEventListener('change', handleViewportChange);
+    };
+  });
 
   function showRailTooltipFor(target: EventTarget | null) {
-    if (!$isSidebarCollapsed) {
+    if (!$isSidebarCollapsed || !isDesktopViewport()) {
       railTooltip = null;
       return;
     }

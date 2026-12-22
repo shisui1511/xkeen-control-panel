@@ -1024,7 +1024,6 @@
   "rules.target": "Цель",
   "rules.match_fallback": "— fallback —",
   "rules.no_rules": "Правила не найдены",
-  "rules.providers_subtitle": "Провайдеры правил маршрутизации",
   "rules.update": "Обновить",
   "rules.update_all": "Обновить все",
   "rules.updating": "Обновление...",
