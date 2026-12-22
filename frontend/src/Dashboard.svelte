@@ -680,13 +680,9 @@
   // Стековая блокировка прокрутки body.drawer-locked (D-05), общая с Modal и ResponsiveSidebarPanel.
   const drawerScrollLock: Attachment<HTMLElement> = () => {
     if (!drawerIsModal) return;
-    let holdsLock = true;
     acquireBodyScrollLock();
     return () => {
-      if (holdsLock) {
-        holdsLock = false;
-        releaseBodyScrollLock();
-      }
+      releaseBodyScrollLock();
     };
   };
 
