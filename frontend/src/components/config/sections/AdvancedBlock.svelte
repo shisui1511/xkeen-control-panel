@@ -175,7 +175,8 @@
   <label class="ab-sr" for="{uid}-text">{label}</label>
   <textarea
     id="{uid}-text"
-    class={['input ab-text', { 'input-error': hasError }]}
+    name="{uid}-text"
+    class={['input input-mono ab-text', { 'input-error': hasError }]}
     rows="8"
     spellcheck="false"
     autocomplete="off"
@@ -238,7 +239,6 @@
     height: auto;
     min-height: 0;
     padding: var(--spacing-2) var(--spacing-3);
-    font-family: var(--font-family-mono);
     font-size: var(--font-size-sm);
     line-height: var(--leading-mono);
     resize: vertical;

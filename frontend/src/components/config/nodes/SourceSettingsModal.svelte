@@ -227,8 +227,13 @@
 >
   <div class="ss-body">
     <div>
-      <Input id="{uid}-name" label={$t('cfg.nodes.settings_name')} bind:value={name} />
-      <p class="form-hint">{$t('cfg.nodes.settings_name_hint')}</p>
+      <Input
+        id="{uid}-name"
+        name="{uid}-name"
+        label={$t('cfg.nodes.settings_name')}
+        hint={$t('cfg.nodes.settings_name_hint')}
+        bind:value={name}
+      />
     </div>
 
     <div class="ss-field">
@@ -241,7 +246,8 @@
       {:else}
         <textarea
           id="{uid}-url"
-          class="input ss-mono"
+          name="{uid}-url"
+          class="input input-mono ss-mono"
           rows="2"
           spellcheck="false"
           autocomplete="off"
@@ -279,14 +285,16 @@
       <label class="form-label" for="{uid}-exclude">{$t('cfg.nodes.settings_exclude')}</label>
       <textarea
         id="{uid}-exclude"
-        class="input ss-mono"
+        name="{uid}-exclude"
+        class="input input-mono ss-mono"
         rows={excludeRows}
         spellcheck="false"
         autocomplete="off"
         autocapitalize="off"
+        aria-describedby="{uid}-exclude-hint"
         bind:value={exclude}
         data-testid="nodes-settings-exclude"></textarea>
-      <p class="form-hint">{$t('cfg.nodes.settings_exclude_hint')}</p>
+      <p class="form-hint" id="{uid}-exclude-hint">{$t('cfg.nodes.settings_exclude_hint')}</p>
     </div>
 
     <div class="ss-field">
@@ -307,18 +315,20 @@
       testid="nodes-settings-advanced"
       label={$t('cfg.nodes.advanced')}
     >
-      <div class="ss-hwid">
-        <Input
-          id="{uid}-hwid"
-          label={$t('cfg.nodes.hwid_label')}
-          placeholder={$t('cfg.nodes.hwid_placeholder')}
-          disabled={hwidReset}
-          bind:value={hwid}
-        />
-      </div>
-      <p class="form-hint">{$t('cfg.nodes.hwid_hint')}</p>
+      <Input
+        id="{uid}-hwid"
+        name="{uid}-hwid"
+        mono
+        autocomplete="off"
+        label={$t('cfg.nodes.hwid_label')}
+        placeholder={$t('cfg.nodes.hwid_placeholder')}
+        hint={$t('cfg.nodes.hwid_hint')}
+        aria-describedby={hwidCustom ? `${uid}-hwid-custom` : undefined}
+        disabled={hwidReset}
+        bind:value={hwid}
+      />
       {#if hwidCustom}
-        <p class="form-hint" data-testid="nodes-settings-hwid-custom">
+        <p class="form-hint" id="{uid}-hwid-custom" data-testid="nodes-settings-hwid-custom">
           {$t('cfg.nodes.hwid_custom_set')}
         </p>
         <div class="ss-row">
@@ -425,7 +435,6 @@
     padding: var(--spacing-2) var(--spacing-3);
     resize: vertical;
     overflow-y: auto;
-    font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
     font-weight: 400;
     line-height: var(--leading-mono);
@@ -439,12 +448,6 @@
     flex-direction: column;
     gap: var(--spacing-2);
     padding-top: var(--spacing-2);
-  }
-
-  .ss-hwid :global(.input) {
-    font-family: var(--font-family-mono);
-    font-size: var(--font-size-xs);
-    overflow-wrap: anywhere;
   }
 
   .ss-alert {

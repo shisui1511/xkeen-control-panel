@@ -169,7 +169,7 @@
     {/if}
 
     {#if preview.nodes_only}
-      <div class="alert pv-alert pv-alert-info" data-testid="nodes-preview-nodes-only">
+      <div class="alert alert-info pv-alert" data-testid="nodes-preview-nodes-only">
         <Icon name="info" size={16} class="pv-alert-icon" />
         <span>{$t('cfg.nodes.nodes_only')}</span>
       </div>
@@ -317,7 +317,7 @@
     gap: var(--spacing-3);
     min-width: 0;
     font-size: var(--font-size-base);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
   }
 
   .pv-loading {
@@ -453,12 +453,6 @@
   .pv-alert {
     margin: 0;
     min-width: 0;
-  }
-
-  .pv-alert-info {
-    background: var(--bg-elevated);
-    border-color: var(--border-strong);
-    color: var(--fg-secondary);
   }
 
   .pv-alert :global(.pv-alert-icon) {

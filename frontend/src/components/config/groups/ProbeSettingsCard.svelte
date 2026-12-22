@@ -306,12 +306,13 @@
         >
           <div class="probe-fields probe-fields-adv">
             <div
-              class="probe-field probe-mono"
+              class="probe-field"
               data-testid="probe-connectivity"
               onchange={() => onField('connectivity')}
             >
               <Input
                 id="{uid}-connectivity"
+                mono
                 label={$t('cfg.groups.probe_connectivity')}
                 bind:value={connectivity}
                 maxlength={MAX_URL}
@@ -324,12 +325,13 @@
               {/if}
             </div>
             <div
-              class="probe-field probe-mono"
+              class="probe-field"
               data-testid="probe-sampling"
               onchange={() => onField('sampling')}
             >
               <Input
                 id="{uid}-sampling"
+                mono
                 type="number"
                 label={$t('cfg.groups.probe_sampling')}
                 bind:value={sampling}
@@ -342,11 +344,12 @@
               {/if}
             </div>
           </div>
-          <div class="probe-field probe-mono">
+          <div class="probe-field">
             <label class="form-label" for="{uid}-raw">{$t('cfg.groups.probe_raw')}</label>
             <textarea
               id="{uid}-raw"
-              class={['input probe-raw', { 'input-error': !!rawError }]}
+              name="{uid}-raw"
+              class={['input input-mono probe-raw', { 'input-error': !!rawError }]}
               rows="6"
               spellcheck="false"
               autocomplete="off"
@@ -396,12 +399,6 @@
 
   .probe-fields-adv {
     grid-template-columns: minmax(0, 1fr) minmax(0, 160px);
-  }
-
-  .probe-mono :global(.input) {
-    font-family: var(--font-family-mono);
-    font-size: var(--font-size-xs);
-    overflow-wrap: anywhere;
   }
 
   .probe-raw {

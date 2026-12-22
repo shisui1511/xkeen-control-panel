@@ -531,7 +531,7 @@
 
   .ts-link {
     align-self: flex-start;
-    color: var(--accent);
+    color: var(--accent-text);
     text-decoration: underline;
   }
 

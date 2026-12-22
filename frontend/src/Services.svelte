@@ -592,9 +592,10 @@
   async function rollbackKernel(name: string) {
     const displayName = name === 'xray' ? 'Xray' : 'Mihomo';
     const confirmed = await showConfirm({
-      title: $t('settings.rollback_confirm_title'),
+      title: $t('svc.rollback_confirm_title', { name: displayName }),
+      objectName: displayName,
       message: $t('svc.rollback_confirm_msg', { name: displayName }),
-      confirmLabel: $t('settings.rollback'),
+      confirmLabel: $t('svc.rollback_confirm_btn'),
       cancelLabel: $t('app.cancel'),
       variant: 'warning'
     });
@@ -1557,6 +1558,8 @@
               {/if}
 
               <input
+                id="svc-upload-mihomo"
+                name="svc_upload_mihomo"
                 type="file"
                 bind:this={fileInputRefs['mihomo']}
                 hidden
@@ -1710,6 +1713,8 @@
               {/if}
 
               <input
+                id="svc-upload-xray"
+                name="svc_upload_xray"
                 type="file"
                 bind:this={fileInputRefs['xray']}
                 hidden
@@ -1937,7 +1942,7 @@
     gap: var(--spacing-0-5);
     margin-top: var(--spacing-1-5);
     font-size: var(--font-size-xs);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
   }
 

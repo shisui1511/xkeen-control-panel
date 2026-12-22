@@ -492,7 +492,8 @@
         </label>
         <textarea
           id="{uid}-include"
-          class="input gm-mono"
+          name="{uid}-include"
+          class="input input-mono gm-mono"
           rows="2"
           spellcheck="false"
           autocomplete="off"
@@ -512,7 +513,8 @@
         </label>
         <textarea
           id="{uid}-exclude"
-          class="input gm-mono"
+          name="{uid}-exclude"
+          class="input input-mono gm-mono"
           rows="2"
           spellcheck="false"
           autocomplete="off"
@@ -533,14 +535,19 @@
       <div class="gm-field">
         <span class="form-label" id="{uid}-picks-label">{$t('cfg.groups.field_picks')}</span>
         {#if searchableNodes}
-          <input
-            class="input gm-search"
+          <Input
+            id="{uid}-picks-search"
+            name="{uid}-picks-search"
+            bare
+            clearable
             type="search"
-            value={pickQuery}
+            wrapperClass="gm-search"
+            bind:value={pickQuery}
             placeholder={$t('cfg.groups.picks_search')}
-            aria-label={$t('cfg.groups.picks_search')}
-            data-testid="group-picks-search"
+            ariaLabel={$t('cfg.groups.picks_search')}
+            testid="group-picks-search"
             oninput={onPickQuery}
+            onclear={() => (pickLimit = PAGE_FIRST)}
           />
         {/if}
         <div
@@ -735,6 +742,9 @@
 
   {#snippet footer()}
     <div class="gm-footer">
+      <Button variant="secondary" disabled={saving} data-testid="group-cancel" onclick={close}>
+        {$t('cfg.nodes.cancel')}
+      </Button>
       <Button
         variant="primary"
         disabled={hasError}
@@ -743,9 +753,6 @@
         onclick={save}
       >
         {$t('cfg.nodes.save_draft')}
-      </Button>
-      <Button variant="secondary" disabled={saving} data-testid="group-cancel" onclick={close}>
-        {$t('cfg.nodes.cancel')}
       </Button>
     </div>
   {/snippet}
@@ -789,7 +796,7 @@
     margin: 0;
     font-size: var(--font-size-xs);
     font-weight: 400;
-    line-height: 1.4;
+    line-height: var(--leading-normal);
     color: var(--fg-dim);
     overflow-wrap: anywhere;
   }
@@ -830,16 +837,15 @@
     padding: var(--spacing-2) var(--spacing-3);
     resize: vertical;
     overflow-y: auto;
-    font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
     font-weight: 400;
-    line-height: 1.5;
+    line-height: var(--leading-mono);
     overflow-wrap: anywhere;
     word-break: break-word;
     white-space: pre-wrap;
   }
 
-  .gm-search {
+  .gm-field :global(.gm-search) {
     width: 100%;
     max-width: 360px;
   }
@@ -987,7 +993,7 @@
     overflow-y: auto;
     scrollbar-width: thin;
     font-size: var(--font-size-xs);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     color: var(--fg-secondary);
   }
 
@@ -1030,12 +1036,8 @@
   }
 
   @media (max-width: 480px) {
-    .gm-footer {
-      flex-direction: column;
-    }
-
     .gm-footer :global(.btn) {
-      width: 100%;
+      flex: 1 1 auto;
     }
   }
 </style>
