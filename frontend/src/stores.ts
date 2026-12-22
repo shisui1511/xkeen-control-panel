@@ -275,6 +275,8 @@ export interface ToastItem {
   action?: ToastAction;
 }
 
+export const MAX_VISIBLE_TOASTS = 3;
+
 export const toastStore = writable<ToastItem[]>([]);
 
 // --- Panel reachability store (D-20) ---
@@ -282,10 +284,39 @@ export const toastStore = writable<ToastItem[]>([]);
 // underlying fetch() throws (network down — xcp restarting/updating/being
 // deployed). While true, showToast() suppresses new error toasts so a flood
 // of failed background polls does not spam the user; the reconnect banner
-// in Dashboard.svelte is the single non-blocking indicator instead.
+// in SystemBannersSlot.svelte is the single non-blocking indicator instead.
 export const panelUnreachable = writable<boolean>(false);
 
 let _toastCounter = 0;
+const toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
+function isAutoDismissToast(item: ToastItem): boolean {
+  return (item.duration ?? 0) > 0 && !item.action;
+}
+
+function clearToastTimer(id: number): void {
+  const timer = toastTimers.get(id);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    toastTimers.delete(id);
+  }
+}
+
+function scheduleToastDismiss(id: number, duration: number): void {
+  clearToastTimer(id);
+  if (duration > 0) {
+    const timer = setTimeout(() => {
+      toastTimers.delete(id);
+      toastStore.update((items) => items.filter((item) => item.id !== id));
+    }, duration);
+    toastTimers.set(id, timer);
+  }
+}
+
+export function dismissToast(id: number): void {
+  clearToastTimer(id);
+  toastStore.update((items) => items.filter((item) => item.id !== id));
+}
 
 export function showToast(
   type: ToastItem['type'],
@@ -296,12 +327,46 @@ export function showToast(
   if (type === 'error' && get(panelUnreachable)) return;
   // Ошибки и предупреждения — без сырого JSON и технических фраз бэкенда
   if (type === 'error' || type === 'warning') message = humanizeError(message);
-  const id = ++_toastCounter;
-  toastStore.update((items) => [...items, { id, type, message, duration, action }]);
-  if (duration > 0) {
-    setTimeout(() => {
-      toastStore.update((items) => items.filter((t) => t.id !== id));
-    }, duration);
+
+  // Дедупликация: активный тост с тем же type + message обновляется на месте с перезапуском таймера
+  let dedupedId: number | null = null;
+  let nextDuration = duration;
+  const evictedIds: number[] = [];
+
+  toastStore.update((items) => {
+    const existingIdx = items.findIndex((item) => item.type === type && item.message === message);
+    if (existingIdx !== -1) {
+      const existing = items[existingIdx];
+      dedupedId = existing.id;
+      const mergedAction = action ?? existing.action;
+      nextDuration = duration;
+      const updated: ToastItem = {
+        ...existing,
+        duration: nextDuration,
+        action: mergedAction
+      };
+      return [...items.slice(0, existingIdx), updated, ...items.slice(existingIdx + 1)];
+    }
+
+    const id = ++_toastCounter;
+    dedupedId = id;
+    const next = [...items];
+    // При переполнении вытесняем только старейшие автозакрываемые тосты (никогда закреплённые)
+    while (next.length >= MAX_VISIBLE_TOASTS) {
+      const evictIdx = next.findIndex(isAutoDismissToast);
+      if (evictIdx === -1) break;
+      evictedIds.push(next[evictIdx].id);
+      next.splice(evictIdx, 1);
+    }
+    next.push({ id, type, message, duration, action });
+    return next;
+  });
+
+  for (const evictedId of evictedIds) {
+    clearToastTimer(evictedId);
+  }
+  if (dedupedId !== null) {
+    scheduleToastDismiss(dedupedId, nextDuration);
   }
 }
 

@@ -78,7 +78,6 @@
     "Settings.svelte": 1,
     "components/DnsConfirmBanner.svelte": 2,
     "components/DraftRestoreBanner.svelte": 1,
-    "components/KernelConflictBanner.svelte": 1,
     "components/Terminal.svelte": 2,
     "components/config/dns/DnsResolveCheck.svelte": 3,
     "components/config/dns/DnsTakeoverCard.svelte": 2,

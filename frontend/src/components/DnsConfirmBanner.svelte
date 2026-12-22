@@ -43,6 +43,8 @@
   const OUTCOME_TOAST_MS = 10000;
   const CARD_HASH = '#/config/cores';
 
+  let { visible = true }: { visible?: boolean } = $props();
+
   onMount(() => {
     startDns();
     return () => {
@@ -132,7 +134,7 @@
     document.documentElement.style.setProperty('--dns-banner-h', `${px}px`);
   }
   $effect(() => {
-    setBannerHeight(win ? height : 0);
+    setBannerHeight(visible && win ? height : 0);
   });
 
   async function keep(): Promise<void> {
@@ -258,7 +260,7 @@
 
 <svelte:document onvisibilitychange={() => (docHidden = document.hidden)} />
 
-{#if win}
+{#if visible && win}
   <div
     class="alert alert-warning dns-banner"
     role="alert"
@@ -401,9 +403,9 @@
 
   .dns-banner__timer {
     flex: none;
-    font-size: var(--font-size-sm);
+    font-size: var(--font-size-base);
     font-weight: 600;
-    line-height: 1.4;
+    line-height: var(--leading-normal);
     font-variant-numeric: tabular-nums;
     color: var(--warning);
   }
