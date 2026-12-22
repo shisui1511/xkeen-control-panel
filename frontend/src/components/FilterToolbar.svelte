@@ -55,7 +55,7 @@
       ariaLabel={searchAriaLabel || searchPlaceholder}
       {clearLabel}
       testid={searchTestid}
-      oninput={() => onsearchinput?.(String(searchValue ?? ''))}
+      oninput={(e) => onsearchinput?.(e.currentTarget.value)}
       onclear={() => {
         onclear?.();
         onsearchinput?.('');
