@@ -83,6 +83,7 @@
   }
 
   let triggerEl: HTMLButtonElement | null = null;
+  let menuEl: HTMLElement | null = null;
   let suppressFocusRestore = false;
 
   const trackTrigger: Attachment<HTMLButtonElement> = (el) => {
@@ -94,6 +95,10 @@
 
   function close() {
     open = false;
+    const active = document.activeElement;
+    if (!active || active === document.body || menuEl?.contains(active)) {
+      triggerEl?.focus({ preventScroll: true });
+    }
   }
 
   function closeAndFocusTrigger() {
@@ -111,6 +116,7 @@
   }
 
   const positionAndDismiss: Attachment<HTMLElement> = (menu) => {
+    menuEl = menu;
     suppressFocusRestore = false;
     const place = () => {
       if (!triggerEl) return;
@@ -162,6 +168,7 @@
     window.addEventListener('keydown', onKeydown, true);
 
     return () => {
+      if (menuEl === menu) menuEl = null;
       stopReposition();
       resizeObserver?.disconnect();
       window.removeEventListener('pointerdown', onPointerDown, true);
