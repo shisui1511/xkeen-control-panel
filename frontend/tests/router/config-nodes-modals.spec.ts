@@ -1165,6 +1165,20 @@ test(
       const notice = page.locator(`[data-notice^="source_rejected:${id}:"]`);
       await expect(notice).toHaveCount(1, { timeout: T.action });
 
+      // SHELL-02: при пустом черновике бейдж меню «Конфигурация» считает слитую пару
+      // source_rejected по двум ядрам как 1, совпадая с числом видимых карточек уведомлений
+      expect(await draftChanges(page), 'черновик пуст после применения').toBe(0);
+      const visibleNoticesCount = await page
+        .locator('[data-testid="config-notices"] [data-notice]')
+        .count();
+      expect(
+        visibleNoticesCount,
+        'видимое уведомление отказа есть в списке'
+      ).toBeGreaterThanOrEqual(1);
+      const configBadge = page.locator('.sidebar-nav a[href="#/config"] .nav-badge-config');
+      await expect(configBadge).toBeVisible({ timeout: T.action });
+      await expect(configBadge).toHaveText(String(visibleNoticesCount));
+
       await verifyRejectedCabinetLinks(page, notice, id, testInfo);
       await captureRejectedNoticeMatrix(page, notice, id, testInfo);
 
@@ -1172,6 +1186,13 @@ test(
       await openNodes(page);
       await notice.locator('.alert-close-btn').click();
       await expect(notice).toHaveCount(0, { timeout: T.action });
+      if (visibleNoticesCount === 1) {
+        await expect(configBadge).toHaveCount(0, { timeout: T.action });
+      } else {
+        await expect(configBadge).toHaveText(String(visibleNoticesCount - 1), {
+          timeout: T.action
+        });
+      }
       await expect
         .poll(async () => (await noticeIds(page, `source_rejected:${id}:`)).length, {
           timeout: T.action

@@ -86,6 +86,18 @@ test('rules-offline: при Xray вкладка Провайдеры', { tag: CO
   await expect(page.getByTestId('rules-offline-note')).toBeVisible();
   await expect(page.locator('.api-offline')).toHaveCount(0);
 
+  // SHELL-02: пункт «Маршруты» виден в первой группе Sidebar (Наблюдение) и на Xray,
+  // а заголовок экрана — «Инспектор маршрутов» / «Route Inspector»
+  const rulesNavLink = page
+    .locator('.sidebar-nav details.nav-group')
+    .first()
+    .locator('a.nav-item[href="#/rules"]');
+  await expect(rulesNavLink).toBeVisible();
+  await expect(rulesNavLink).toHaveText(/^(Маршруты|Routes)$/);
+  await expect(page.locator('.main-content .page-header h1').first()).toHaveText(
+    /^(Инспектор маршрутов|Route Inspector)$/
+  );
+
   await guard.assertClean();
 });
 

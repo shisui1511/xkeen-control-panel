@@ -108,6 +108,22 @@
  *    /api/settings/config-layer, «Настройки» не держат переключатель слоя, а карточка
  *    диагностики слоя охвачена только условиями вкладки (DEV_DIAG_ROOTS).
  *
+ * 17. Каркас оболочки, навигация и системные баннеры (фаза 159, SHELL-01..04):
+ *    AppShell.svelte не вызывает preventDefault() в обработчике vite:preloadError,
+ *    статически импортирует DashboardPage.svelte для currentTab === 'dashboard', а все
+ *    динамические import('…') в AppShell.svelte и ProxiesRuntime.svelte обёрнуты в
+ *    loadChunk() и сопровождаются data-testid="chunk-error-state"; в Sidebar.svelte нет
+ *    снятых однопунктовых групп (groupOpen.overview/proxy_subs/routing), ровно 2 блока
+ *    <details class="nav-group">, ссылка #/rules лежит в observability, showMihomoApiBadge
+ *    только на #/connections, а badgeTotal в configLayer.ts использует mergeTwinNotices /
+ *    mergedVisibleNotices; BottomDock.svelte постоянно держит proxies и config с ключом
+ *    nav.config_dock (без showProxiesNavFor), SystemStatusCapsule.svelte использует
+ *    физическую мобильную кнопку с aria-haspopup="menu" и min-height: 44px без tap-zone-44;
+ *    SystemBannersSlot.svelte безусловно монтирует <DnsConfirmBanner visible={…} /> и
+ *    соблюдает порядок приоритетов 1..6 (panel-unreachable → dns → conflict →
+ *    panel-new-version → service-restarting → api-offline), а stores.ts экспортирует
+ *    MAX_VISIBLE_TOASTS = 3.
+ *
  * Usage: node scripts/check-config-ui.js [--root <каталог>]
  */
 const fs = require("fs");
@@ -2344,6 +2360,192 @@ for (const lang of ["ru", "en"]) {
     }
   }
 }
+
+// --- 17. Каркас оболочки, навигация и системные баннеры (фаза 159, SHELL-01..04) ---
+
+// (а) AppShell.svelte и ProxiesRuntime.svelte: честный сбой чанков (loadChunk, без preventDefault)
+// и статический DashboardPage на вкладке dashboard (SHELL-01)
+const preloadHandlerMatch =
+  /const\s+handlePreloadError\s*=\s*\([^)]*\)\s*=>\s*\{([\s\S]*?)\};/.exec(
+    appShellText,
+  );
+expect(
+  preloadHandlerMatch !== null &&
+    /addEventListener\(\s*'vite:preloadError'\s*,\s*handlePreloadError\s*\)/.test(
+      appShellText,
+    ),
+  `${APP_SHELL}: не найден обработчик handlePreloadError для vite:preloadError (SHELL-01)`,
+);
+if (preloadHandlerMatch) {
+  expect(
+    !/\.preventDefault\s*\(/.test(preloadHandlerMatch[1]),
+    `${APP_SHELL}: обработчик vite:preloadError вызывает preventDefault() — сломает {:catch} (SHELL-01)`,
+  );
+}
+expect(
+  /^\s*import\s+DashboardPage\s+from\s+['"]\.\.\/\.\.\/DashboardPage\.svelte['"]/m.test(
+    appShellText,
+  ),
+  `${APP_SHELL}: нет статического импорта DashboardPage.svelte (SHELL-01)`,
+);
+const dashBranchCond = conditionBefore(appShellText, "<DashboardPage");
+expect(
+  dashBranchCond !== null &&
+    /^\s*currentTab\s*===\s*'dashboard'\s*$/.test(dashBranchCond),
+  `${APP_SHELL}: <DashboardPage рендерится не в ветке currentTab === 'dashboard' (SHELL-01)`,
+);
+
+const proxiesPageText = stripCommentsForCalls(read(PROXIES_PAGE));
+for (const [file, src] of [
+  [APP_SHELL, appShellText],
+  [PROXIES_PAGE, proxiesPageText],
+]) {
+  const dynImports = [
+    ...src.matchAll(/\bimport\s*\(\s*['"][^'"]+['"]\s*\)/g),
+  ];
+  const wrappedImports = [
+    ...src.matchAll(
+      /\bloadChunk\s*\(\s*\(\)\s*=>\s*import\s*\(\s*['"][^'"]+['"]\s*\)\s*\)/g,
+    ),
+  ];
+  expect(
+    dynImports.length > 0 && dynImports.length === wrappedImports.length,
+    `${file}: все динамические import('…') должны быть обёрнуты в loadChunk(() => import('…')) (найдено ${dynImports.length}, обёрнуто ${wrappedImports.length}, SHELL-01)`,
+  );
+  expect(
+    src.includes('data-testid="chunk-error-state"'),
+    `${file}: нет data-testid="chunk-error-state" для состояния ошибки загрузки чанка (SHELL-01)`,
+  );
+}
+
+// (б) Sidebar.svelte и configLayer.ts: 3 плоских верхних раздела + 2 группы, перенос #/rules
+// в observability, бейдж API Mihomo только на #/connections и слияние парных уведомлений (SHELL-02)
+for (const legacyGroup of [
+  "groupOpen.overview",
+  "groupOpen.proxy_subs",
+  "groupOpen.routing",
+]) {
+  expect(
+    !sidebarText.includes(legacyGroup),
+    `${SIDEBAR}: осталась снятая однопунктовая группа ${legacyGroup} (SHELL-02)`,
+  );
+}
+const navGroupCount = (
+  sidebarText.match(/<details\s+class="nav-group"/g) || []
+).length;
+expect(
+  navGroupCount === 2,
+  `${SIDEBAR}: должно быть ровно 2 блока <details class="nav-group">, найдено ${navGroupCount} (SHELL-02)`,
+);
+const obsGroupMatch =
+  /<details\s+class="nav-group"\s+bind:open=\{groupOpen\.observability\}>([\s\S]*?)<\/details>/.exec(
+    sidebarText,
+  );
+expect(
+  obsGroupMatch !== null && obsGroupMatch[1].includes('href="#/rules"'),
+  `${SIDEBAR}: ссылка href="#/rules" должна находиться внутри группы observability (SHELL-02)`,
+);
+expect(
+  (sidebarText.match(/href="#\/rules"/g) || []).length === 1,
+  `${SIDEBAR}: ссылка href="#/rules" должна встречаться ровно один раз (SHELL-02)`,
+);
+const apiBadgeUses = sidebarText.match(/\{#if\s+showMihomoApiBadge\s*\}/g) || [];
+const connLinkMatch =
+  /<a\b[^>]*href="#\/connections"[\s\S]*?<\/a>/.exec(sidebarText);
+expect(
+  apiBadgeUses.length === 1 &&
+    connLinkMatch !== null &&
+    /\{#if\s+showMihomoApiBadge\s*\}/.test(connLinkMatch[0]),
+  `${SIDEBAR}: showMihomoApiBadge должен отображаться только на пункте #/connections (SHELL-02)`,
+);
+for (const href of ["#/proxies", "#/rules"]) {
+  const linkMatch = new RegExp(
+    `<a\\b[^>]*href="${href.replace("/", "\\/")}"[\\s\\S]*?<\\/a>`,
+  ).exec(sidebarText);
+  expect(
+    linkMatch !== null &&
+      !/nav-badge-warn|showMihomoApiBadge/.test(linkMatch[0]),
+    `${SIDEBAR}: на пункте ${href} не должно быть бейджа недоступности Mihomo API (SHELL-02)`,
+  );
+}
+const layerClean = stripCommentsForCalls(layerTs);
+expect(
+  /export function mergeTwinNotices\(/.test(layerClean) &&
+    /export const mergedVisibleNotices\b[\s\S]*?mergeTwinNotices/.test(
+      layerClean,
+    ) &&
+    /export const badgeTotal\b[\s\S]*?derived\(\s*\[\s*draftChanges\s*,\s*mergedVisibleNotices\s*\]/.test(
+      layerClean,
+    ),
+  `${LAYER_TS}: badgeTotal должен считаться через mergedVisibleNotices / mergeTwinNotices (SHELL-02)`,
+);
+
+// (в) BottomDock.svelte и SystemStatusCapsule.svelte: 5 постоянных слотов и сенсорная кнопка >=44px (SHELL-03)
+expect(
+  /tab:\s*'proxies'/.test(dockText) &&
+    /tab:\s*'config'/.test(dockText) &&
+    dockText.includes("nav.config_dock") &&
+    !/showProxiesNavFor/.test(dockText),
+  `${DOCK}: нижняя панель должна постоянно содержать proxies и config с ключом nav.config_dock без showProxiesNavFor (SHELL-03)`,
+);
+const CAPSULE = `${SRC}/components/status/SystemStatusCapsule.svelte`;
+const capsuleText = stripCommentsForCalls(read(CAPSULE));
+const mobileBtnMatch =
+  /<button\b[^>]*class="capsule-mobile-btn"[\s\S]*?>/.exec(capsuleText);
+expect(
+  mobileBtnMatch !== null &&
+    /aria-haspopup="menu"/.test(mobileBtnMatch[0]) &&
+    /\.capsule-mobile-btn\s*\{[^}]*min-height:\s*44px/.test(capsuleText) &&
+    !/tap-zone-44/.test(capsuleText),
+  `${CAPSULE}: мобильная кнопка .capsule-mobile-btn должна иметь aria-haspopup="menu", min-height: 44px и не использовать tap-zone-44 (SHELL-03)`,
+);
+
+// (г) SystemBannersSlot.svelte и stores.ts: однослотовый приоритетный баннер и лимит стека тостов (SHELL-04)
+expect(
+  /<DnsConfirmBanner\s+visible=\{[^}]+\}\s*\/>/.test(bannersSlotText),
+  `${BANNERS_SLOT}: <DnsConfirmBanner visible={…} /> должен монтироваться с пропом visible (SHELL-04)`,
+);
+expectRootsWithin(
+  BANNERS_SLOT,
+  bannersSlotText,
+  "<DnsConfirmBanner",
+  new Set(),
+  "DnsConfirmBanner постоянно смонтирован вне условных ветвей, SHELL-04",
+);
+const BANNER_PRIORITIES = [
+  "panel-unreachable",
+  "dns",
+  "conflict",
+  "panel-new-version",
+  "service-restarting",
+  "api-offline",
+];
+const activeBannerBodyMatch =
+  /const\s+activeBanner\s*=\s*\$derived\.by(?:<[^>]+>)?\(\(\)\s*=>\s*\{([\s\S]*?)\n\s*\}\);/.exec(
+    bannersSlotText,
+  );
+expect(
+  activeBannerBodyMatch !== null,
+  `${BANNERS_SLOT}: не найден блок activeBanner = $derived.by(...) (SHELL-04)`,
+);
+if (activeBannerBodyMatch) {
+  const body = activeBannerBodyMatch[1];
+  let prevIdx = -1;
+  for (const kind of BANNER_PRIORITIES) {
+    const m = new RegExp(`return\\s+'${kind}'\\s*;`).exec(body);
+    expect(
+      m !== null && m.index > prevIdx,
+      `${BANNERS_SLOT}: приоритет '${kind}' отсутствует или нарушает порядок 1..6 (${BANNER_PRIORITIES.join(" → ")}, SHELL-04)`,
+    );
+    if (m) prevIdx = m.index;
+  }
+}
+const STORES_TS = `${SRC}/stores.ts`;
+const storesText = stripCommentsForCalls(read(STORES_TS));
+expect(
+  /export const MAX_VISIBLE_TOASTS\s*=\s*3\b/.test(storesText),
+  `${STORES_TS}: отсутствует экспорт MAX_VISIBLE_TOASTS = 3 (SHELL-04)`,
+);
 
 if (errors.length > 0) {
   console.error("check-config-ui: найдено нарушений: " + errors.length);

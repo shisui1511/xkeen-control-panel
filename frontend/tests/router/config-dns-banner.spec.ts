@@ -150,6 +150,22 @@ function banner(page: Page): Locator {
   return page.getByTestId('dns-confirm-banner');
 }
 
+/** SHELL-04: единый слот системных баннеров держит активным только 'dns' (ровно 1 видимый баннер). */
+async function expectSingleActiveDnsBanner(page: Page): Promise<void> {
+  const slot = page.getByTestId('system-banners-slot');
+  await expect(slot).toHaveAttribute('data-active-banner', 'dns');
+  const visibleCount = await slot.evaluate(
+    (el) =>
+      Array.from(el.children).filter((child) => {
+        const node = child as HTMLElement;
+        const cs = getComputedStyle(node);
+        const r = node.getBoundingClientRect();
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+      }).length
+  );
+  expect(visibleCount, 'в system-banners-slot ровно 1 видимый баннер').toBe(1);
+}
+
 /** Число секунд отсчёта из баннера. */
 async function bannerSeconds(page: Page): Promise<number> {
   return Number(await page.getByTestId('dns-confirm-seconds').getAttribute('data-seconds'));
@@ -180,6 +196,7 @@ test(
 
     guard = await gotoGuarded(page, guard, 'config/cores');
     await expect(banner(page)).toBeVisible({ timeout: T.action });
+    await expectSingleActiveDnsBanner(page);
     await expect(banner(page)).toHaveAttribute('data-kind', 'enable');
     await expect(banner(page)).toHaveAttribute('role', 'alert');
     await expect(page.getByTestId('dns-confirm-seconds')).toHaveAttribute('role', 'timer');
@@ -347,6 +364,7 @@ test(
     await gotoRoute(page, 'config/cores');
     const b = banner(page);
     await expect(b).toBeVisible({ timeout: T.action });
+    await expectSingleActiveDnsBanner(page);
     await expect(page.getByTestId('config-draftbar')).toBeVisible({ timeout: T.page });
 
     // Прокрутка вниз: оба липких блока приклеиваются
