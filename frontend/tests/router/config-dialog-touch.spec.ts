@@ -111,7 +111,7 @@ async function footerProblems(page: Page, width: number, height: number): Promis
         `${name}: на >768px диалог должен сохранять центрированную десктопную раскладку (${Math.round(layout.width)}/${layout.vw})`
       );
     }
-    if (name === 'настройки подписки' && !layout.hasModalFooter) {
+    if ((name === 'настройки подписки' || name === 'группа') && !layout.hasModalFooter) {
       problems.push(`${name}: отсутствует штатный <footer class="modal-footer">`);
     }
     if (layout.hasModalFooter && layout.modalFooterPosition !== 'sticky') {

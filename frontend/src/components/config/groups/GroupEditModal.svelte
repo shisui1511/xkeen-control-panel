@@ -731,7 +731,9 @@
         <span>{generalError}</span>
       </div>
     {/if}
+  </div>
 
+  {#snippet footer()}
     <div class="gm-footer">
       <Button
         variant="primary"
@@ -746,7 +748,7 @@
         {$t('cfg.nodes.cancel')}
       </Button>
     </div>
-  </div>
+  {/snippet}
 </Modal>
 
 <style>
@@ -1013,10 +1015,11 @@
   }
 
   .gm-footer {
+    width: 100%;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
-    gap: var(--spacing-2);
+    gap: var(--spacing-3);
   }
 
   @media (pointer: coarse), (max-width: 768px) {
