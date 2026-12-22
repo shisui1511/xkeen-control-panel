@@ -34,7 +34,7 @@
       <div class="warning-icon-wrapper">
         <Icon name="warning" size={24} />
       </div>
-      <div class="warning-text">
+      <div class="unsaved-warning-content">
         <p class="main-msg">{$t('nav.unsaved_message')}</p>
         {#if dirtySources && dirtySources.length > 0}
           <div class="sources-list">
@@ -93,7 +93,7 @@
     color: var(--warning);
   }
 
-  .warning-text {
+  .unsaved-warning-content {
     flex: 1;
   }
 
