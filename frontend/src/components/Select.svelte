@@ -68,7 +68,7 @@
     name={resolvedName}
     {disabled}
     {title}
-    aria-label={ariaLabel || title || undefined}
+    aria-label={ariaLabel || undefined}
     aria-describedby={ariaDescribedby || undefined}
     aria-invalid={ariaInvalid ? 'true' : undefined}
     data-testid={testid ?? dataTestid}
