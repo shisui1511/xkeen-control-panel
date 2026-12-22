@@ -41,11 +41,15 @@
   const resolvedName = $derived(name ?? resolvedId);
 
   let visible = $state(false);
+  let clearedByInput = false;
 
   $effect(() => {
-    if (disabled || !value) {
+    if (disabled) {
+      visible = false;
+    } else if (!value && !clearedByInput) {
       visible = false;
     }
+    clearedByInput = false;
   });
 
   function toggleVisible() {
@@ -61,6 +65,9 @@
     type={visible ? 'text' : 'password'}
     class={[inputClass, { 'input-error': invalid }]}
     bind:value
+    oninput={(e) => {
+      clearedByInput = e.currentTarget.value === '';
+    }}
     {placeholder}
     {autocomplete}
     {disabled}
