@@ -329,40 +329,128 @@ function hasVisibleButtonText(inner) {
   return out.trim().length > 0;
 }
 
-function escapeRegExp(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function readBracedExpr(str, openBraceIdx) {
+  let depth = 1;
+  let quote = '';
+  const tplDepthStack = [];
+  let i = openBraceIdx + 1;
+  const n = str.length;
+  while (i < n && depth > 0) {
+    const c = str[i];
+    if (quote) {
+      if (c === '\\') {
+        i += 2;
+        continue;
+      }
+      if (quote === '`' && c === '$' && str[i + 1] === '{') {
+        tplDepthStack.push(depth);
+        depth++;
+        quote = '';
+        i += 2;
+        continue;
+      }
+      if (c === quote) quote = '';
+    } else if (c === '"' || c === "'" || c === '`') {
+      quote = c;
+    } else if (c === '{') {
+      depth++;
+    } else if (c === '}') {
+      depth--;
+      if (tplDepthStack.length > 0 && depth === tplDepthStack[tplDepthStack.length - 1]) {
+        tplDepthStack.pop();
+        quote = '`';
+      } else if (depth === 0) {
+        break;
+      }
+    }
+    i++;
+  }
+  return {
+    expr: str.slice(openBraceIdx + 1, i).trim(),
+    next: i < n && str[i] === '}' ? i + 1 : i
+  };
 }
 
-// Проверяет наличие хотя бы одного атрибута из names с непустым значением
+function parseTopLevelAttrs(attrs) {
+  const map = new Map();
+  let i = 0;
+  const n = attrs.length;
+  while (i < n) {
+    while (i < n && /\s/.test(attrs[i])) i++;
+    if (i >= n || attrs[i] === '/') break;
+    if (attrs[i] === '{') {
+      const { expr, next } = readBracedExpr(attrs, i);
+      i = next;
+      if (expr.startsWith('...')) map.set('...spread', { kind: 'spread', value: expr });
+      else if (/^[a-zA-Z_$][\w$]*$/.test(expr)) map.set(expr, { kind: 'expr', value: expr });
+      continue;
+    }
+    const nameStart = i;
+    while (i < n && !/[\s=/>]/.test(attrs[i])) i++;
+    const name = attrs.slice(nameStart, i);
+    if (!name) {
+      i++;
+      continue;
+    }
+    while (i < n && /\s/.test(attrs[i])) i++;
+    if (attrs[i] !== '=') {
+      map.set(name, { kind: 'boolean', value: 'true' });
+      continue;
+    }
+    i++;
+    while (i < n && /\s/.test(attrs[i])) i++;
+    if (attrs[i] === '"' || attrs[i] === "'") {
+      const q = attrs[i++];
+      const valStart = i;
+      while (i < n && attrs[i] !== q) {
+        if (attrs[i] === '{') {
+          i = readBracedExpr(attrs, i).next;
+          continue;
+        }
+        i++;
+      }
+      map.set(name, { kind: 'string', value: attrs.slice(valStart, i) });
+      if (i < n && attrs[i] === q) i++;
+    } else if (attrs[i] === '{') {
+      const { expr, next } = readBracedExpr(attrs, i);
+      map.set(name, { kind: 'expr', value: expr });
+      i = next;
+    } else {
+      const valStart = i;
+      while (i < n && !/[\s/>]/.test(attrs[i])) i++;
+      map.set(name, { kind: 'string', value: attrs.slice(valStart, i) });
+    }
+  }
+  return map;
+}
+
+// Проверяет наличие хотя бы одного верхнеуровневого атрибута из names с непустым значением
 // (отклоняет пустые литералы "", '   ', {""}, {''}, {``}, {null}, {undefined}).
 function hasNonEmptyAttr(attrs, names) {
+  const map = attrs instanceof Map ? attrs : parseTopLevelAttrs(attrs);
   for (const name of names) {
-    const esc = escapeRegExp(name);
-    if (/^[a-zA-Z_$][\w$]*$/.test(name)) {
-      const shorthand = new RegExp(`\\{\\s*${esc}\\s*\\}`);
-      if (shorthand.test(attrs)) return true;
-    }
-    const assign = new RegExp(
-      `(?:^|[\\s}"'/])${esc}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|\\{([^}]*)\\})`
-    );
-    const m = attrs.match(assign);
-    if (!m) continue;
-    if (m[1] !== undefined) {
-      if (m[1].trim().length > 0) return true;
+    const entry = map.get(name);
+    if (!entry) continue;
+    if (entry.kind === 'string') {
+      const cleaned = entry.value
+        .replace(/\{\s*(?:"\s*"|'\s*'|`\s*`|null|undefined)\s*\}/g, '')
+        .trim();
+      if (cleaned.length > 0) return true;
       continue;
     }
-    if (m[2] !== undefined) {
-      if (m[2].trim().length > 0) return true;
-      continue;
-    }
-    const expr = (m[3] ?? '').trim();
-    if (
-      expr.length > 0 &&
-      expr !== 'undefined' &&
-      expr !== 'null' &&
-      !/^(?:"\s*"|'\s*'|`\s*`)$/.test(expr)
-    ) {
-      return true;
+    if (entry.kind === 'expr') {
+      const cleanedExpr = entry.value.replace(
+        /\$\{\s*(?:"\s*"|'\s*'|`\s*`|null|undefined)\s*\}/g,
+        ''
+      );
+      if (
+        cleanedExpr.length > 0 &&
+        cleanedExpr !== 'undefined' &&
+        cleanedExpr !== 'null' &&
+        !/^(?:"\s*"|'\s*'|`\s*`)$/.test(cleanedExpr)
+      ) {
+        return true;
+      }
     }
   }
   return false;
@@ -738,12 +826,30 @@ for (const file of walk(SRC)) {
       }
     }
 
-    // Обязательный непустой aria-label / ariaLabel на .btn-icon-only, <Button iconOnly> и <ActionMenu>
-    if (tag === 'Button' && /\biconOnly\b/.test(attrs) && !isOwn) {
-      if (!hasNonEmptyAttr(attrs, ['ariaLabel', 'aria-label', 'aria-labelledby'])) {
+    // Обязательный непустой aria-label / ariaLabel на .btn-icon-only, <Button> и <ActionMenu>
+    if (tag === 'Button' && !isOwn) {
+      const attrMap = parseTopLevelAttrs(attrs);
+      const iconOnlyAttr = attrMap.get('iconOnly');
+      const isIconOnly = Boolean(iconOnlyAttr && iconOnlyAttr.value !== 'false');
+      const hasAriaName = hasNonEmptyAttr(attrMap, ['ariaLabel', 'aria-label', 'aria-labelledby']);
+      if (isIconOnly && !hasAriaName) {
         problems.push(
           `  src/${rel}:${line}: <Button iconOnly> обязан задавать непустой ariaLabel / aria-label`
         );
+      } else if (
+        !hasAriaName &&
+        !attrMap.has('...spread') &&
+        attrMap.get('aria-hidden')?.value !== 'true' &&
+        !hasNonEmptyAttr(attrMap, ['children'])
+      ) {
+        const selfClosing = el.end > index && markup[el.end - 1] === '/';
+        const closeBtn = selfClosing ? el.end + 1 : markup.indexOf('</Button>', el.end + 1);
+        const inner = selfClosing || closeBtn === -1 ? '' : markup.slice(el.end + 1, closeBtn);
+        if (!hasVisibleButtonText(inner)) {
+          problems.push(
+            `  src/${rel}:${line}: <Button> без текстового содержимого обязан задавать непустой ariaLabel / aria-label`
+          );
+        }
       }
     }
     if (tag === 'ActionMenu' && !isOwn) {
