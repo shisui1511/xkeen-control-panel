@@ -28,6 +28,8 @@
   import Tabs, { type TabItem } from './components/Tabs.svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import SegmentedControl, { type SegmentItem } from './components/SegmentedControl.svelte';
+  import FormField from './components/FormField.svelte';
+  import Input from './components/Input.svelte';
   import Select from './components/Select.svelte';
   import Skeleton from './components/Skeleton.svelte';
   import Badge, { type BadgeTone } from './components/Badge.svelte';
@@ -914,8 +916,12 @@
         <div class="card card-rows">
           <div class="field-group">
             <div class="field-row">
-              <span class="field-row-name">{$t('settings.language')}</span>
+              <label class="field-row-name" for="settings-language">
+                {$t('settings.language')}
+              </label>
               <Select
+                id="settings-language"
+                name="language"
                 class="field-select"
                 wrapperClass="field-select-wrap"
                 value={$currentLang}
@@ -1141,12 +1147,15 @@
           <div class="field-group">
             <div class="field-row">
               <div>
-                <div class="field-row-name">{$t('settings.backup_file')}</div>
+                <label class="field-row-name" for="settings-backup-file">
+                  {$t('settings.backup_file')}
+                </label>
                 <div class="field-row-desc">{$t('settings.backups_desc')}</div>
               </div>
               <div class="ctrl">
                 <Select
-                  class="input"
+                  id="settings-backup-file"
+                  name="backup_file"
                   wrapperClass="backup-file-select"
                   bind:value={selectedFile}
                   onchange={fetchBackups}
@@ -1209,14 +1218,24 @@
       <Section title={$t('settings.section_snapshots')}>
         <div class="card card-rows">
           <div class="snapshot-create">
-            <input
-              class="input"
-              type="text"
-              placeholder={$t('settings.snapshot_label_placeholder')}
-              aria-label={$t('settings.snapshot_label_placeholder')}
-              bind:value={snapshotLabel}
-              disabled={creatingSnapshot || uploading || restoringSnapshot !== ''}
-            />
+            <FormField
+              id="settings-snapshot-label"
+              name="snapshot_label"
+              label={$t('settings.snapshot_label_placeholder')}
+              srOnlyLabel
+              class="snapshot-label-field"
+            >
+              {#snippet children({ id, name })}
+                <Input
+                  {id}
+                  {name}
+                  bare
+                  placeholder={$t('settings.snapshot_label_placeholder')}
+                  bind:value={snapshotLabel}
+                  disabled={creatingSnapshot || uploading || restoringSnapshot !== ''}
+                />
+              {/snippet}
+            </FormField>
             <button
               class="btn btn-primary"
               onclick={createSnapshot}
@@ -1329,6 +1348,7 @@
             </button>
             <input
               id="backup-upload-input"
+              name="backup_upload"
               type="file"
               accept=".tar.gz"
               hidden
@@ -1519,6 +1539,7 @@
               <div class="ttl-input-group">
                 <input
                   id="idle-ttl"
+                  name="idle_ttl"
                   type="number"
                   class={['input', { 'input-error': idleTtlInvalid }]}
                   aria-invalid={idleTtlInvalid}
@@ -1549,6 +1570,7 @@
               <div class="ttl-input-group">
                 <input
                   id="absolute-ttl"
+                  name="absolute_ttl"
                   type="number"
                   class={['input', { 'input-error': absoluteTtlInvalid }]}
                   aria-invalid={absoluteTtlInvalid}
@@ -2212,9 +2234,10 @@
     border-bottom: 1px solid var(--border);
   }
 
-  .snapshot-create .input {
+  .snapshot-create :global(.snapshot-label-field) {
     flex: 1;
     min-width: 0;
+    margin-bottom: 0;
   }
 
   .snapshot-empty {

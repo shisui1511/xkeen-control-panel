@@ -15,8 +15,8 @@
     type ReleaseKind
   } from '../../lib/releaseNotes';
   import Icon from '../../lib/components/Icon.svelte';
+  import Card from '../Card.svelte';
   import SegmentedControl, { type SegmentItem } from '../SegmentedControl.svelte';
-  import Modal from '../Modal.svelte';
   import Section from '../Section.svelte';
   import Select from '../Select.svelte';
   import { updateState, refreshUpdateState, type UpdateCheckState } from '../../lib/updateNotify';
@@ -70,7 +70,6 @@
   const failure = $derived(status ? failureView(status) : null);
   let installing = $state(false);
   let backups = $state<Backup[]>([]);
-  let showConfirmInstall = $state(false);
 
   let sseSource: EventSource | null = null;
   let reconnecting = $state(false);
@@ -404,8 +403,23 @@
     };
   }
 
+  async function confirmAndInstall() {
+    if (!info) return;
+    const ok = await showConfirm({
+      title: $t('settings.update_confirm_title'),
+      objectName: info.latest_version,
+      message: $t('settings.update_confirm_text', {
+        version: info.latest_version,
+        size: info.download_size ? formatBytes(info.download_size) : '—'
+      }),
+      confirmLabel: $t('settings.update_install_btn'),
+      cancelLabel: $t('app.cancel'),
+      variant: 'primary'
+    });
+    if (ok) await installUpdate();
+  }
+
   async function installUpdate() {
-    showConfirmInstall = false;
     installing = true;
     try {
       await apiFetchJSON(`/api/update/install?channel=${channel}`, { method: 'POST' });
@@ -462,7 +476,7 @@
 
 <div class="page-sections">
   <Section title={$t('settings.update')}>
-    <div class="card card-rows">
+    <Card variant="rows">
       <div class="field-group">
         <div class="field-row">
           <span class="field-row-name">{$t('settings.current_version')}</span>
@@ -581,7 +595,7 @@
                 {$t(availableView.key, availableView.params)}
               </div>
             {/if}
-            <button class="btn btn-primary" onclick={() => (showConfirmInstall = true)}>
+            <button class="btn btn-primary" onclick={confirmAndInstall}>
               {$t('settings.install_update')}
             </button>
           </div>
@@ -592,7 +606,7 @@
         {/if}
       {/if}
 
-      <div class="card-footer">
+      {#snippet footer()}
         <button class="btn btn-secondary" onclick={checkUpdate} disabled={checking || busy}>
           {checking ? $t('settings.checking') : $t('settings.check_update')}
         </button>
@@ -601,14 +615,14 @@
             {$t('settings.update_checked_at', { time: formatTime(checkedAt) })}
           </span>
         {/if}
-      </div>
-    </div>
+      {/snippet}
+    </Card>
   </Section>
 
   {#if $updateState}
     {@const auto = $updateState}
     <Section title={$t('settings.update_auto_title')}>
-      <div class="card card-rows">
+      <Card variant="rows">
         <div class="field-group">
           <div class="field-row">
             <div>
@@ -637,10 +651,14 @@
           {#if auto.auto_install}
             <div class="field-row">
               <div>
-                <span class="field-row-name">{$t('settings.update_window')}</span>
+                <label class="field-row-name" for="update-install-window">
+                  {$t('settings.update_window')}
+                </label>
                 <div class="field-row-desc">{$t('settings.update_window_desc')}</div>
               </div>
               <Select
+                id="update-install-window"
+                name="update_install_window"
                 value={auto.install_window}
                 options={windowOptions}
                 ariaLabel={$t('settings.update_window')}
@@ -682,7 +700,7 @@
               <span class="progress-detail">{auto.error}</span>{/if}
           </div>
         {/if}
-      </div>
+      </Card>
     </Section>
   {/if}
 
@@ -834,27 +852,6 @@
   </Section>
 </div>
 
-<Modal
-  open={showConfirmInstall}
-  title={$t('settings.update_confirm_title')}
-  onclose={() => (showConfirmInstall = false)}
->
-  <p class="confirm-text">
-    {$t('settings.update_confirm_text', {
-      version: info?.latest_version ?? '',
-      size: info?.download_size ? formatBytes(info.download_size) : '—'
-    })}
-  </p>
-  <div class="modal-actions">
-    <button class="btn btn-secondary" onclick={() => (showConfirmInstall = false)}>
-      {$t('app.cancel')}
-    </button>
-    <button class="btn btn-primary" onclick={installUpdate}>
-      {$t('settings.update_install_btn')}
-    </button>
-  </div>
-</Modal>
-
 <style>
   .mono {
     font-family: var(--font-family-mono);
@@ -875,11 +872,11 @@
 
   /* Сообщения и прогресс внутри карточки-списка — полосы на всю ширину
      между строками, без собственной рамки (не карточка в карточке). */
-  .card-rows > .update-state,
-  .card-rows > .update-available,
-  .card-rows > .update-progress,
-  .card-rows > .reconnect-overlay,
-  .card-rows > .auto-checked {
+  :global(.card-rows) > .update-state,
+  :global(.card-rows) > .update-available,
+  :global(.card-rows) > .update-progress,
+  :global(.card-rows) > .reconnect-overlay,
+  :global(.card-rows) > .auto-checked {
     margin: 0;
     border: 0;
     border-top: 1px solid var(--border);
@@ -1392,20 +1389,6 @@
   .auto-error {
     color: var(--danger);
     overflow-wrap: anywhere;
-  }
-
-  .confirm-text {
-    margin: 0;
-    font-size: var(--font-size-base);
-    color: var(--fg-secondary);
-    line-height: 1.5;
-  }
-
-  .modal-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--spacing-3);
-    margin-top: var(--spacing-4);
   }
 
   @media (max-width: 768px) {
