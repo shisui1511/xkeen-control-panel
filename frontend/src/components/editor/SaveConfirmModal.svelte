@@ -95,10 +95,4 @@
     overscroll-behavior: contain;
     overflow-wrap: anywhere;
   }
-
-  .confirm-modal-actions {
-    margin-top: 0;
-    width: 100%;
-    flex-wrap: wrap;
-  }
 </style>

@@ -136,10 +136,6 @@
 
   .modal-actions-3way {
     width: 100%;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: var(--spacing-3);
   }
 
   @media (max-width: 480px) {
