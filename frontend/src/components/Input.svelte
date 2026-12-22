@@ -76,8 +76,7 @@
         !label &&
         !resolvedAriaLabel &&
         !rest['aria-labelledby'] &&
-        (typeof document === 'undefined' ||
-          !document.querySelector(`label[for="${CSS.escape(resolvedId)}"]`))
+        !document.querySelector(`label[for="${CSS.escape(resolvedId)}"]`)
       ) {
         console.warn(`Input #${resolvedId}: needs label or ariaLabel`);
       }

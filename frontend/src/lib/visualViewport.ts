@@ -11,7 +11,7 @@ const EDITABLE_FIELD_SELECTOR = 'input, textarea, select, [contenteditable="true
  * удерживает сфокусированное поле ввода в пределах видимой области.
  */
 export const trackVisualViewport: Attachment<HTMLElement> = (node) => {
-  if (typeof window === 'undefined' || !window.visualViewport) return;
+  if (!window.visualViewport) return;
   const vv = window.visualViewport;
   let raf = 0;
 

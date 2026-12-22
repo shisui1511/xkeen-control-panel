@@ -113,7 +113,7 @@
   const positionAndDismiss: Attachment<HTMLElement> = (menu) => {
     suppressFocusRestore = false;
     const place = () => {
-      if (!triggerEl || typeof window === 'undefined') return;
+      if (!triggerEl) return;
       if (!triggerEl.isConnected || triggerEl.getClientRects().length === 0) {
         open = false;
         return;

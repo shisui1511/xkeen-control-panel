@@ -87,7 +87,6 @@ export function getFocusableElements(root: HTMLElement): HTMLElement[] {
  * наложения и overflow-контейнеров, и удаляет узел при размонтировании.
  */
 export const portalToBody: Attachment<HTMLElement> = (node) => {
-  if (typeof document === 'undefined') return;
   document.body.appendChild(node);
   return () => {
     node.remove();
@@ -106,7 +105,6 @@ export function portalFocus(
   options?: { initialFocus?: 'first' | 'container'; restoreFocus?: () => boolean }
 ): Attachment<HTMLElement> {
   return (node) => {
-    if (typeof document === 'undefined') return;
     const triggerEl =
       getTrigger?.() ??
       (document.activeElement instanceof HTMLElement ? document.activeElement : null);
