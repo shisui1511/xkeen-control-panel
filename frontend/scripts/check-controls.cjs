@@ -329,6 +329,45 @@ function hasVisibleButtonText(inner) {
   return out.trim().length > 0;
 }
 
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Проверяет наличие хотя бы одного атрибута из names с непустым значением
+// (отклоняет пустые литералы "", '   ', {""}, {''}, {``}, {null}, {undefined}).
+function hasNonEmptyAttr(attrs, names) {
+  for (const name of names) {
+    const esc = escapeRegExp(name);
+    if (/^[a-zA-Z_$][\w$]*$/.test(name)) {
+      const shorthand = new RegExp(`\\{\\s*${esc}\\s*\\}`);
+      if (shorthand.test(attrs)) return true;
+    }
+    const assign = new RegExp(
+      `(?:^|[\\s}"'/])${esc}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|\\{([^}]*)\\})`
+    );
+    const m = attrs.match(assign);
+    if (!m) continue;
+    if (m[1] !== undefined) {
+      if (m[1].trim().length > 0) return true;
+      continue;
+    }
+    if (m[2] !== undefined) {
+      if (m[2].trim().length > 0) return true;
+      continue;
+    }
+    const expr = (m[3] ?? '').trim();
+    if (
+      expr.length > 0 &&
+      expr !== 'undefined' &&
+      expr !== 'null' &&
+      !/^(?:"\s*"|'\s*'|`\s*`)$/.test(expr)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Линейный сканер всех открывающих/закрывающих HTML/Svelte тегов с отслеживанием <form> и <details>
 function scanElements(markup) {
   const elements = [];
@@ -592,31 +631,24 @@ for (const file of walk(SRC)) {
       }
     }
 
-    // Обязательный aria-label / ariaLabel на .btn-icon-only, <Button iconOnly> и <ActionMenu>
+    // Обязательный непустой aria-label / ariaLabel на .btn-icon-only, <Button iconOnly> и <ActionMenu>
     if (tag === 'Button' && /\biconOnly\b/.test(attrs) && !isOwn) {
-      const hasLabel =
-        /\b(ariaLabel|aria-label|aria-labelledby)\s*=/.test(attrs) ||
-        /\{\s*ariaLabel\s*\}/.test(attrs);
-      if (!hasLabel) {
+      if (!hasNonEmptyAttr(attrs, ['ariaLabel', 'aria-label', 'aria-labelledby'])) {
         problems.push(
-          `  src/${rel}:${line}: <Button iconOnly> обязан задавать ariaLabel / aria-label`
+          `  src/${rel}:${line}: <Button iconOnly> обязан задавать непустой ariaLabel / aria-label`
         );
       }
     }
     if (tag === 'ActionMenu' && !isOwn) {
-      const hasLabel = /\bariaLabel\s*=/.test(attrs) || /\{\s*ariaLabel\s*\}/.test(attrs);
-      const isEmptyLiteral =
-        /\bariaLabel\s*=\s*(?:"\s*"|'\s*'|\{\s*(?:"\s*"|'\s*'|`\s*`)\s*\})/.test(attrs);
-      if (!hasLabel || isEmptyLiteral) {
+      if (!hasNonEmptyAttr(attrs, ['ariaLabel'])) {
         problems.push(`  src/${rel}:${line}: <ActionMenu> обязан задавать непустой ariaLabel`);
       }
     }
     if (tag === 'button' && !isOwn && !/\baria-hidden\s*=\s*["']true["']/.test(attrs)) {
-      const hasAriaName =
-        /\b(aria-label|aria-labelledby)\s*=/.test(attrs) || /\{\s*aria-label\s*\}/.test(attrs);
+      const hasAriaName = hasNonEmptyAttr(attrs, ['aria-label', 'aria-labelledby']);
       if (clsSet.has('btn-icon-only') && !hasAriaName) {
         problems.push(
-          `  src/${rel}:${line}: .btn-icon-only обязан задавать aria-label / aria-labelledby`
+          `  src/${rel}:${line}: .btn-icon-only обязан задавать непустой aria-label / aria-labelledby`
         );
       } else if (!hasAriaName) {
         const selfClosing = el.end > index && markup[el.end - 1] === '/';
@@ -624,7 +656,7 @@ for (const file of walk(SRC)) {
         const inner = selfClosing || closeBtn === -1 ? '' : markup.slice(el.end + 1, closeBtn);
         if (!hasVisibleButtonText(inner)) {
           problems.push(
-            `  src/${rel}:${line}: <button> без текстового содержимого обязан задавать aria-label / aria-labelledby`
+            `  src/${rel}:${line}: <button> без текстового содержимого обязан задавать непустой aria-label / aria-labelledby`
           );
         }
       }
