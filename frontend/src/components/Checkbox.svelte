@@ -5,7 +5,10 @@
   // Флажок с подписью: выбор в форме или списке, применяется вместе с формой.
   // Мгновенное «вкл/выкл» настройки — это Toggle. Стили — .checkbox в styles/primitives.css.
   // Подпись — label (текст) или children (разметка); без них нужен ariaLabel.
-  interface Props extends Omit<HTMLInputAttributes, 'class' | 'type' | 'checked' | 'id' | 'name'> {
+  interface Props extends Omit<
+    HTMLInputAttributes,
+    'class' | 'type' | 'checked' | 'indeterminate' | 'id' | 'name'
+  > {
     id?: string;
     name?: string;
     checked?: boolean;
@@ -23,7 +26,7 @@
     id,
     name,
     checked = $bindable(false),
-    indeterminate = false,
+    indeterminate = $bindable(false),
     disabled = false,
     label,
     ariaLabel,
@@ -79,7 +82,7 @@
       name={resolvedName}
       type="checkbox"
       bind:checked
-      {indeterminate}
+      bind:indeterminate
       {disabled}
       aria-label={ariaLabel ?? rest['aria-label']}
       aria-invalid={error ? 'true' : (rest['aria-invalid'] ?? undefined)}
