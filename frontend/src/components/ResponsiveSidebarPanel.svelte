@@ -116,13 +116,13 @@
   let previouslyFocusedElement: HTMLElement | null = null;
 
   function lockBodyScroll() {
-    if (typeof document === 'undefined' || bodyLocked) return;
+    if (bodyLocked) return;
     bodyLocked = true;
     acquireBodyScrollLock();
   }
 
   function restoreBodyScroll() {
-    if (typeof document === 'undefined' || !bodyLocked) return;
+    if (!bodyLocked) return;
     bodyLocked = false;
     releaseBodyScrollLock();
   }

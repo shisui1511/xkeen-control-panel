@@ -8,9 +8,8 @@ let lockedScrollY = 0;
  * Сохраняет текущую позицию прокрутки на первом слое и увеличивает счётчик.
  */
 export function acquireBodyScrollLock(): void {
-  if (typeof document === 'undefined') return;
   if (bodyScrollLockCount === 0) {
-    lockedScrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+    lockedScrollY = window.scrollY;
     document.body.style.top = `-${lockedScrollY}px`;
     document.body.classList.add('drawer-locked');
   }
@@ -23,7 +22,7 @@ export function acquireBodyScrollLock(): void {
  */
 export function resetBodyScrollLockPosition(): void {
   lockedScrollY = 0;
-  if (typeof document !== 'undefined' && bodyScrollLockCount > 0) {
+  if (bodyScrollLockCount > 0) {
     document.body.style.top = '0px';
   }
 }
@@ -33,16 +32,14 @@ export function resetBodyScrollLockPosition(): void {
  * Снимает body.drawer-locked и восстанавливает scrollY строго при возврате счётчика к 0.
  */
 export function releaseBodyScrollLock(): void {
-  if (typeof document === 'undefined' || bodyScrollLockCount === 0) return;
+  if (bodyScrollLockCount === 0) return;
   bodyScrollLockCount -= 1;
   if (bodyScrollLockCount === 0) {
     const restoreY = lockedScrollY;
     lockedScrollY = 0;
     document.body.classList.remove('drawer-locked');
     document.body.style.top = '';
-    if (typeof window !== 'undefined') {
-      window.scrollTo(0, restoreY);
-    }
+    window.scrollTo(0, restoreY);
   }
 }
 
@@ -73,7 +70,7 @@ export function isFocusableVisible(el: HTMLElement): boolean {
   if (el.closest('[inert], [aria-hidden="true"]')) return false;
   if (isInsideClosedDetails(el)) return false;
   if (el.getClientRects().length === 0) return false;
-  return typeof window === 'undefined' || getComputedStyle(el).visibility !== 'hidden';
+  return getComputedStyle(el).visibility !== 'hidden';
 }
 
 export function getFocusableElements(root: HTMLElement): HTMLElement[] {
@@ -187,9 +184,6 @@ export function portalFocus(
  */
 export function observeViewportReposition(place: () => void): () => void {
   place();
-  if (typeof window === 'undefined') {
-    return () => {};
-  }
 
   let raf = 0;
   const schedule = () => {
@@ -224,9 +218,6 @@ export function clampToViewport(
   height: number,
   margin = 8
 ): { left: number; top: number } {
-  if (typeof window === 'undefined') {
-    return { left: Math.max(margin, x), top: Math.max(margin, y) };
-  }
   const maxLeft = Math.max(margin, window.innerWidth - width - margin);
   const maxTop = Math.max(margin, window.innerHeight - height - margin);
   return {
