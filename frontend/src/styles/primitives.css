@@ -794,6 +794,10 @@ textarea.input {
   cursor: not-allowed;
 }
 
+.checkbox input[type='checkbox']:disabled {
+  cursor: not-allowed;
+}
+
 .form-group {
   margin-bottom: var(--spacing-4);
 }

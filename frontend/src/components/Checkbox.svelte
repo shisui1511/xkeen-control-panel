@@ -71,8 +71,7 @@
       'checkbox',
       !hasMessage && className,
       {
-        'checkbox--bare': isBare,
-        'is-disabled': Boolean(disabled)
+        'checkbox--bare': isBare
       }
     ]}
   >
@@ -121,16 +120,5 @@
   .checkbox--bare {
     justify-content: center;
     gap: 0;
-  }
-
-  .checkbox.is-disabled,
-  .checkbox:has(input:disabled) {
-    opacity: 0.6;
-    cursor: not-allowed;
-  }
-
-  .checkbox.is-disabled input[type='checkbox'],
-  .checkbox input[type='checkbox']:disabled {
-    cursor: not-allowed;
   }
 </style>
