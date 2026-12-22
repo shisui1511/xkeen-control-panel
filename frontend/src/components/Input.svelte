@@ -62,6 +62,9 @@
 
   const uid = $props.id();
   const resolvedId = $derived(id ?? uid);
+  const resolvedAriaLabel = $derived(
+    label ? undefined : ariaLabel || rest['aria-label'] || undefined
+  );
   let inputEl = $state<HTMLInputElement | null>(null);
 
   if (import.meta.env.DEV) {
@@ -69,7 +72,7 @@
       if (
         !bare &&
         !label &&
-        !ariaLabel &&
+        !resolvedAriaLabel &&
         !rest['aria-labelledby'] &&
         (typeof document === 'undefined' ||
           !document.querySelector(`label[for="${CSS.escape(resolvedId)}"]`))
@@ -126,7 +129,7 @@
     spellcheck={rest.spellcheck ?? (mono ? false : undefined)}
     autocapitalize={rest.autocapitalize ?? (mono ? 'off' : undefined)}
     autocorrect={rest.autocorrect ?? (mono ? 'off' : undefined)}
-    aria-label={label ? undefined : ariaLabel || undefined}
+    aria-label={resolvedAriaLabel}
     aria-invalid={error || invalid ? 'true' : (rest['aria-invalid'] ?? undefined)}
     aria-describedby={describedBy}
     data-testid={testid ?? rest['data-testid']}
