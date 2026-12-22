@@ -875,6 +875,10 @@
         bind:filterQuery
         bind:viewMode={() => viewMode, setViewMode}
         {loading}
+        shownCount={groupSections.core.length +
+          groupSections.service.length +
+          groupSections.system.length}
+        totalCount={groups.length}
         onSearchInput={handleSearchInput}
         onExpandAll={expandAll}
         onCollapseAll={collapseAll}
@@ -967,11 +971,23 @@
         oncta={fetchProxies}
       />
     {:else if (searchDebouncedQuery.trim() !== '' || observatoryFilter !== null) && groupSections.core.length + groupSections.service.length + groupSections.system.length === 0}
-      <div class="search-empty-state">
-        {searchDebouncedQuery.trim() !== ''
+      <EmptyState
+        title={searchDebouncedQuery.trim() !== ''
           ? $t('proxies.search_no_matches')
           : $t('proxies.filter_no_matches')}
-      </div>
+        description={$t('proxies.filter_no_matches_hint')}
+        ctaText={$t('app.clear')}
+        ctaVariant="secondary"
+        oncta={() => {
+          if (searchTimeoutId) {
+            clearTimeout(searchTimeoutId);
+            searchTimeoutId = null;
+          }
+          filterQuery = '';
+          searchDebouncedQuery = '';
+          observatoryFilter = null;
+        }}
+      />
     {:else}
       {#snippet renderGroup(group: ProxyGroup, role: GroupRole)}
         <ProxyGroupCard
@@ -1119,16 +1135,6 @@
     font-weight: 500;
     color: var(--fg-dim);
     font-size: var(--font-size-xs);
-  }
-  .search-empty-state {
-    padding: var(--spacing-8) var(--spacing-4);
-    text-align: center;
-    color: var(--fg-dim);
-    font-size: var(--font-size-base);
-    background: var(--bg-card);
-    border: 1px dashed var(--border);
-    border-radius: var(--radius-md);
-    margin-top: var(--spacing-2);
   }
   .proxy-section-system .group-grid {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));

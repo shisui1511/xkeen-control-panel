@@ -811,6 +811,8 @@
             bind:viewMode
             showViewMode={false}
             loading={refreshing}
+            shownCount={shownGroups.length}
+            totalCount={(view?.groups ?? []).length}
             onExpandAll={() => shownGroups.forEach((g) => expanded.add(g.id))}
             onCollapseAll={() => expanded.clear()}
             onRefresh={() => void reload()}
@@ -886,23 +888,38 @@
                   oncancel={stopPing}
                 />
 
-                <div class="pr-stack">
-                  {#each shownGroups as g (g.id)}
-                    <ProxyGroupCard
-                      group={g}
-                      role="core"
-                      panel={panelOf(g, view)}
-                      isCollapsed={!expanded.has(g.id)}
-                      onToggleCollapse={toggleCollapse}
-                      groupFilter={groupFilters.get(g.id) ?? 'all'}
-                      onSetGroupFilter={(id, f) => groupFilters.set(id, f)}
-                      renderLimit={renderLimits.get(g.id) ?? RENDER_STEP}
-                      onIncreaseRenderLimit={(id) =>
-                        renderLimits.set(id, (renderLimits.get(id) ?? RENDER_STEP) + RENDER_STEP)}
-                      bind:cardEl={cardEls[g.id]}
-                    />
-                  {/each}
-                </div>
+                {#if view.groups.length > 0 && shownGroups.length === 0 && (filterQuery.trim() !== '' || obsFilter !== null)}
+                  <EmptyState
+                    title={filterQuery.trim() !== ''
+                      ? $t('proxies.search_no_matches')
+                      : $t('proxies.filter_no_matches')}
+                    description={$t('proxies.filter_no_matches_hint')}
+                    ctaText={$t('app.clear')}
+                    ctaVariant="secondary"
+                    oncta={() => {
+                      filterQuery = '';
+                      obsFilter = null;
+                    }}
+                  />
+                {:else}
+                  <div class="pr-stack">
+                    {#each shownGroups as g (g.id)}
+                      <ProxyGroupCard
+                        group={g}
+                        role="core"
+                        panel={panelOf(g, view)}
+                        isCollapsed={!expanded.has(g.id)}
+                        onToggleCollapse={toggleCollapse}
+                        groupFilter={groupFilters.get(g.id) ?? 'all'}
+                        onSetGroupFilter={(id, f) => groupFilters.set(id, f)}
+                        renderLimit={renderLimits.get(g.id) ?? RENDER_STEP}
+                        onIncreaseRenderLimit={(id) =>
+                          renderLimits.set(id, (renderLimits.get(id) ?? RENDER_STEP) + RENDER_STEP)}
+                        bind:cardEl={cardEls[g.id]}
+                      />
+                    {/each}
+                  </div>
+                {/if}
               {/if}
             {/if}
           </div>
