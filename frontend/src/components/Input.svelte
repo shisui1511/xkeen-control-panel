@@ -34,6 +34,7 @@
     onclear?: () => void;
     clearLabel?: string;
     class?: ClassValue;
+    wrapperClass?: ClassValue;
     testid?: string;
   }
 
@@ -56,6 +57,7 @@
     onclear,
     clearLabel,
     class: className = '',
+    wrapperClass = '',
     testid,
     ...rest
   }: Props = $props();
@@ -102,6 +104,10 @@
 
   function handleClear() {
     value = '';
+    if (inputEl) {
+      inputEl.value = '';
+      inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     onclear?.();
     inputEl?.focus();
   }
@@ -138,7 +144,7 @@
 
 {#snippet field()}
   {#if clearable}
-    <div class={['input-search-wrap', { 'has-clear': showClear }]}>
+    <div class={['input-search-wrap', wrapperClass, { 'has-clear': showClear }]}>
       {@render control()}
       {#if showClear}
         <button

@@ -56,10 +56,7 @@
       {clearLabel}
       testid={searchTestid}
       oninput={(e) => onsearchinput?.(e.currentTarget.value)}
-      onclear={() => {
-        onclear?.();
-        onsearchinput?.('');
-      }}
+      {onclear}
     />
     {#if countText}
       <span class="filter-toolbar-count" aria-live="polite">{countText}</span>
