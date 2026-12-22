@@ -403,12 +403,14 @@
                 .map((e: { message?: string; code?: string }) => e.message || e.code || '')
                 .join('\n• ');
               const message = `${$t('svc.preflight_error_body')}\n• ${errList}`;
-              const proceed = await showConfirm(
-                $t('svc.preflight_error_title'),
+              const proceed = await showConfirm({
+                title: $t('svc.preflight_error_title'),
+                objectName: kernel.toUpperCase(),
                 message,
-                $t('svc.preflight_start_anyway'),
-                $t('svc.preflight_fix')
-              );
+                confirmLabel: $t('svc.preflight_start_anyway'),
+                cancelLabel: $t('svc.preflight_fix'),
+                variant: 'warning'
+              });
               if (!proceed) {
                 window.location.hash = editorHash();
                 actionLoading[key] = false;
@@ -437,12 +439,17 @@
 
   async function handleSwitchKernel(target: KernelName) {
     if (cardsLocked || target === activeKernel) return;
-    const confirmed = await showConfirm(
-      $t('svc.switch_confirm_title'),
-      $t('svc.switch_confirm_msg', { from: activeKernel.toUpperCase(), to: target.toUpperCase() }),
-      $t('svc.make_active'),
-      $t('app.cancel')
-    );
+    const confirmed = await showConfirm({
+      title: $t('svc.switch_confirm_title'),
+      objectName: `${activeKernel.toUpperCase()} → ${target.toUpperCase()}`,
+      message: $t('svc.switch_confirm_msg', {
+        from: activeKernel.toUpperCase(),
+        to: target.toUpperCase()
+      }),
+      confirmLabel: $t('svc.make_active'),
+      cancelLabel: $t('app.cancel'),
+      variant: 'warning'
+    });
     if (!confirmed) return;
     await switchKernel(target);
   }
