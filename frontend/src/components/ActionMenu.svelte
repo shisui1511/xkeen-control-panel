@@ -68,6 +68,12 @@
   const hasContent = $derived(Boolean(children) || items.some((it) => !it.divider));
   const isOpen = $derived(open && hasContent && !disabled);
 
+  $effect(() => {
+    if (open && (disabled || !hasContent)) {
+      open = false;
+    }
+  });
+
   if (import.meta.env.DEV) {
     $effect(() => {
       if (!trigger && !ariaLabel?.trim()) {
