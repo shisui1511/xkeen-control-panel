@@ -6,6 +6,7 @@
   import Button from '../../Button.svelte';
   import Input from '../../Input.svelte';
   import Select from '../../Select.svelte';
+  import Disclosure from '../../Disclosure.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import { handleLayerError, refetchLayerState } from '../../../lib/configLayer';
   import {
@@ -183,6 +184,7 @@
   title={$t('cfg.nodes.settings_title')}
   maxWidth="560px"
   testid="nodes-settings-modal"
+  closeDisabled={saving}
   onclose={close}
 >
   <div class="ss-body">
@@ -261,40 +263,42 @@
       />
     </div>
 
-    <details class="ss-advanced" data-testid="nodes-settings-advanced">
-      <summary>{$t('cfg.nodes.advanced')}</summary>
-      <div class="ss-advanced-body">
-        <div class="ss-hwid">
-          <Input
-            id="{uid}-hwid"
-            label={$t('cfg.nodes.hwid_label')}
-            placeholder={$t('cfg.nodes.hwid_placeholder')}
-            disabled={hwidReset}
-            bind:value={hwid}
-          />
-        </div>
-        <p class="ss-hint">{$t('cfg.nodes.hwid_hint')}</p>
-        {#if hwidCustom}
-          <p class="ss-hint" data-testid="nodes-settings-hwid-custom">
-            {$t('cfg.nodes.hwid_custom_set')}
-          </p>
-          <div class="ss-row">
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm"
-              aria-pressed={hwidReset}
-              data-testid="nodes-settings-hwid-reset"
-              onclick={() => (hwidReset = !hwidReset)}
-            >
-              {$t('cfg.nodes.hwid_reset')}
-            </button>
-            {#if hwidReset}
-              <span class="ss-hint">{$t('cfg.nodes.hwid_reset_on')}</span>
-            {/if}
-          </div>
-        {/if}
+    <Disclosure
+      class="ss-advanced"
+      bodyClass="ss-advanced-body"
+      testid="nodes-settings-advanced"
+      label={$t('cfg.nodes.advanced')}
+    >
+      <div class="ss-hwid">
+        <Input
+          id="{uid}-hwid"
+          label={$t('cfg.nodes.hwid_label')}
+          placeholder={$t('cfg.nodes.hwid_placeholder')}
+          disabled={hwidReset}
+          bind:value={hwid}
+        />
       </div>
-    </details>
+      <p class="ss-hint">{$t('cfg.nodes.hwid_hint')}</p>
+      {#if hwidCustom}
+        <p class="ss-hint" data-testid="nodes-settings-hwid-custom">
+          {$t('cfg.nodes.hwid_custom_set')}
+        </p>
+        <div class="ss-row">
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            aria-pressed={hwidReset}
+            data-testid="nodes-settings-hwid-reset"
+            onclick={() => (hwidReset = !hwidReset)}
+          >
+            {$t('cfg.nodes.hwid_reset')}
+          </button>
+          {#if hwidReset}
+            <span class="ss-hint">{$t('cfg.nodes.hwid_reset_on')}</span>
+          {/if}
+        </div>
+      {/if}
+    </Disclosure>
 
     {#if saveError}
       <div class="alert alert-error ss-alert" role="alert" data-testid="nodes-settings-error">
@@ -302,8 +306,13 @@
         <span>{saveError}</span>
       </div>
     {/if}
+  </div>
 
+  {#snippet footer()}
     <div class="ss-footer">
+      <Button variant="secondary" disabled={saving} onclick={close}>
+        {$t('cfg.nodes.cancel')}
+      </Button>
       <Button
         variant="primary"
         disabled={!changed}
@@ -314,11 +323,8 @@
       >
         {$t('cfg.nodes.save_draft')}
       </Button>
-      <Button variant="secondary" disabled={saving} onclick={close}>
-        {$t('cfg.nodes.cancel')}
-      </Button>
     </div>
-  </div>
+  {/snippet}
 </Modal>
 
 <style>
@@ -392,21 +398,7 @@
     white-space: pre-wrap;
   }
 
-  .ss-advanced {
-    min-width: 0;
-  }
-
-  .ss-advanced summary {
-    cursor: pointer;
-    min-height: 32px;
-    display: flex;
-    align-items: center;
-    font-size: var(--font-size-xs);
-    font-weight: 600;
-    color: var(--fg-secondary);
-  }
-
-  .ss-advanced-body {
+  .ss-body :global(.ss-advanced-body) {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-2);
@@ -431,14 +423,14 @@
   }
 
   .ss-footer {
+    width: 100%;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
-    gap: var(--spacing-2);
+    gap: var(--spacing-3);
   }
 
   @media (pointer: coarse), (max-width: 768px) {
-    .ss-advanced summary,
     .ss-footer :global(.btn) {
       min-height: 44px;
     }

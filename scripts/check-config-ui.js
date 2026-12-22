@@ -464,7 +464,7 @@ for (const lit of [
   'aria-live="polite"',
   'data-testid="nodes-preview"',
   "aria-expanded",
-  "<details",
+  "<Disclosure",
 ]) {
   expect(prev.includes(lit), `AddPreview.svelte: нет ${lit}`);
 }
@@ -806,7 +806,7 @@ expect(
   "SourceSettingsModal.svelte: sockopt и флажки ядер запрещены (U-03, D-09)",
 );
 expect(
-  /<details[\s\S]*?cfg\.nodes\.advanced[\s\S]*?<\/details>/.test(
+  /<Disclosure[\s\S]*?cfg\.nodes\.advanced[\s\S]*?<\/Disclosure>/.test(
     settingsModal,
   ) && /cfg\.nodes\.hwid_label/.test(settingsModal),
   "SourceSettingsModal.svelte: HWID не в блоке «Дополнительно»",
@@ -981,10 +981,7 @@ for (const [file, id] of [
     `${SRC}/components/config/groups/GroupsTab.svelte`,
     'data-testid="groups-tab"',
   ],
-  [
-    `${SRC}/components/config/rules/RulesTab.svelte`,
-    'data-testid="rules-tab"',
-  ],
+  [`${SRC}/components/config/rules/RulesTab.svelte`, 'data-testid="rules-tab"'],
   [
     `${SRC}/components/config/rules/RulesTab.svelte`,
     'data-testid="rules-fallback"',
@@ -1002,11 +999,16 @@ for (const [file, id] of [
     "internal/services/routing/validate.go",
     "internal/services/routing/lint.go",
   ]) {
-    for (const m of read(file).matchAll(/^\s*warn[A-Za-z]+\s*=\s*"([a-z_]+)"/gm)) {
+    for (const m of read(file).matchAll(
+      /^\s*warn[A-Za-z]+\s*=\s*"([a-z_]+)"/gm,
+    )) {
       warnCodes.push(m[1]);
     }
   }
-  expect(warnCodes.length > 0, "validate.go/lint.go: не найдены коды предупреждений warn*");
+  expect(
+    warnCodes.length > 0,
+    "validate.go/lint.go: не найдены коды предупреждений warn*",
+  );
   const uiText = walk(`${SRC}/components/config`, [])
     .map((f) => read(f))
     .join("\n");
@@ -1306,7 +1308,10 @@ for (const id of [
   "'geodata_delete:'",
   "'geodata_cron_two'",
 ]) {
-  expect(layerTs.includes(id), `${LAYER_TS}: нет идентификатора уведомления ${id}`);
+  expect(
+    layerTs.includes(id),
+    `${LAYER_TS}: нет идентификатора уведомления ${id}`,
+  );
 }
 
 // Клиент менеджера подключают только Config.svelte и components/config/: запросы
@@ -1364,10 +1369,7 @@ for (const lang of ["ru", "en"]) {
     );
   }
   for (const code of [...geodataCodes, "unknown"]) {
-    expect(
-      has(`cfg.geo.err.${code}`),
-      `${lang}.json: нет cfg.geo.err.${code}`,
-    );
+    expect(has(`cfg.geo.err.${code}`), `${lang}.json: нет cfg.geo.err.${code}`);
   }
   for (const key of Object.keys(dict)) {
     if (!key.startsWith("cfg.geo.") || !key.endsWith("_one")) continue;
@@ -1453,14 +1455,16 @@ for (const [layerType, contractType] of Object.entries(LAYER_CORES_TYPES)) {
     continue;
   }
   for (const k of spec.required) {
-    if (!keys.has(k)) errors.push(`${layerType}: нет обязательного ключа "${k}"`);
+    if (!keys.has(k))
+      errors.push(`${layerType}: нет обязательного ключа "${k}"`);
     else if (keys.get(k))
       errors.push(
         `${layerType}: ключ "${k}" обязателен в контракте, но объявлен как необязательный`,
       );
   }
   for (const k of spec.optional) {
-    if (!keys.has(k)) errors.push(`${layerType}: нет необязательного ключа "${k}"`);
+    if (!keys.has(k))
+      errors.push(`${layerType}: нет необязательного ключа "${k}"`);
     else if (!keys.get(k))
       errors.push(
         `${layerType}: ключ "${k}" необязателен в контракте, но объявлен как обязательный`,
@@ -1468,7 +1472,8 @@ for (const [layerType, contractType] of Object.entries(LAYER_CORES_TYPES)) {
   }
   const allowed = new Set([...spec.required, ...spec.optional]);
   for (const k of keys.keys()) {
-    if (!allowed.has(k)) errors.push(`${layerType}: лишний ключ "${k}" вне контракта`);
+    if (!allowed.has(k))
+      errors.push(`${layerType}: лишний ключ "${k}" вне контракта`);
   }
 }
 expect(
@@ -1493,7 +1498,10 @@ expect(
   /layerSnapshot\.subscribe\(/.test(coresTs),
   `${CORES_TS}: нет слежения за снимком слоя (события files и apply)`,
 );
-expect(!/EventSource/.test(coresTs), `${CORES_TS}: открывает собственный поток событий`);
+expect(
+  !/EventSource/.test(coresTs),
+  `${CORES_TS}: открывает собственный поток событий`,
+);
 expect(
   /export async function fetchCores\(/.test(coresTs) &&
     coresTs.includes("/api/configlayer/cores"),
@@ -1505,7 +1513,9 @@ expect(
 );
 // Исключение: блок access-лога на «Логах» пишет режим журнала через секции ядер
 // (setAccessLog), других запросов секций со страницы «Логи» нет
-const CORES_CLIENT_EXTRA = new Set([`${SRC}/components/logs/AccessLogControl.svelte`]);
+const CORES_CLIENT_EXTRA = new Set([
+  `${SRC}/components/logs/AccessLogControl.svelte`,
+]);
 for (const file of walk(SRC, [])) {
   if (file === CORES_TS || CORES_CLIENT_EXTRA.has(file)) continue;
   const text = read(file);
@@ -1536,7 +1546,11 @@ expect(
   `${CORES_CODES}: нужны непустые списки codes и issues`,
 );
 // Проблемы значения секции приходят и кодом ответа Save (147-18): они в обоих списках
-for (const code of ["core_section_invalid", "inbound_duplicate", "inbound_port_invalid"]) {
+for (const code of [
+  "core_section_invalid",
+  "inbound_duplicate",
+  "inbound_port_invalid",
+]) {
   expect(
     coresCodes.codes.includes(code) && coresCodes.issues.includes(code),
     `${CORES_CODES}: код ${code} должен входить и в codes, и в issues`,
@@ -1571,7 +1585,10 @@ for (const lang of ["ru", "en"]) {
     expect(has(`cfg.sec.err.${code}`), `${lang}.json: нет cfg.sec.err.${code}`);
   }
   for (const code of coresCodes.issues) {
-    expect(has(`cfg.sec.issue.${code}`), `${lang}.json: нет cfg.sec.issue.${code}`);
+    expect(
+      has(`cfg.sec.issue.${code}`),
+      `${lang}.json: нет cfg.sec.issue.${code}`,
+    );
   }
   for (const key of ["cfg.tab.cores", "cfg.hint.force_proxy_group_missing"]) {
     expect(has(key), `${lang}.json: нет ключа ${key}`);
@@ -1621,7 +1638,8 @@ for (const [type, spec] of Object.entries(dnsContract)) {
       );
   }
   for (const k of spec.optional) {
-    if (!keys.has(k)) errors.push(`${tsName}: нет необязательного ключа "${k}"`);
+    if (!keys.has(k))
+      errors.push(`${tsName}: нет необязательного ключа "${k}"`);
     else if (!keys.get(k))
       errors.push(
         `${tsName}: ключ "${k}" необязателен в контракте, но объявлен как обязательный`,
@@ -1629,7 +1647,8 @@ for (const [type, spec] of Object.entries(dnsContract)) {
   }
   const allowed = new Set([...spec.required, ...spec.optional]);
   for (const k of keys.keys()) {
-    if (!allowed.has(k)) errors.push(`${tsName}: лишний ключ "${k}" вне контракта`);
+    if (!allowed.has(k))
+      errors.push(`${tsName}: лишний ключ "${k}" вне контракта`);
   }
   for (const [field, child] of Object.entries(spec.children || {})) {
     const childType = child.replace(/(\[\]|\{\})$/, "");
@@ -1667,9 +1686,13 @@ expect(
   /DNS_DEBOUNCE_MS\s*=\s*300/.test(dnsTs),
   `${DNS_TS}: дебаунс перечитывания не 300 мс`,
 );
-expect(!/EventSource/.test(dnsTs), `${DNS_TS}: открывает собственный поток событий`);
 expect(
-  /export async function loadDns\(/.test(dnsTs) && dnsTs.includes("/api/configlayer/dns"),
+  !/EventSource/.test(dnsTs),
+  `${DNS_TS}: открывает собственный поток событий`,
+);
+expect(
+  /export async function loadDns\(/.test(dnsTs) &&
+    dnsTs.includes("/api/configlayer/dns"),
   `${DNS_TS}: нет loadDns или адреса /api/configlayer/dns`,
 );
 expect(
@@ -1694,7 +1717,9 @@ const DNS_CLIENT_EXTRA = new Set([
 for (const file of walk(SRC, [])) {
   if (file === DNS_TS || DNS_CLIENT_EXTRA.has(file)) continue;
   if (file.startsWith(`${SRC}/components/config/`)) continue;
-  if (/^\s*import(?!\s+type\b)[^;]*?from '[^']*\/configDns'/m.test(read(file))) {
+  if (
+    /^\s*import(?!\s+type\b)[^;]*?from '[^']*\/configDns'/m.test(read(file))
+  ) {
     errors.push(
       `${file}: импортирует configDns вне components/config/, DnsConfirmBanner, Dashboard и Settings (запросы перехвата вне допустимых мест)`,
     );
@@ -1740,7 +1765,10 @@ for (const lang of ["ru", "en"]) {
     expect(has(`cfg.dns.err.${code}`), `${lang}.json: нет cfg.dns.err.${code}`);
   }
   for (const code of dnsCodes.issues) {
-    expect(has(`cfg.dns.issue.${code}`), `${lang}.json: нет cfg.dns.issue.${code}`);
+    expect(
+      has(`cfg.dns.issue.${code}`),
+      `${lang}.json: нет cfg.dns.issue.${code}`,
+    );
   }
 }
 {
@@ -1802,15 +1830,17 @@ function stripCommentsForCalls(text) {
   // Повторяем, пока замена что-то убирает: вложенный «<!-- <!-- -->» после
   // одного прохода оставил бы незакрытый «<!--».
   let html = text;
-  for (let prev = null; prev !== html; ) {
+  for (let prev = null; prev !== html;) {
     prev = html;
     html = html.replace(/<!--[\s\S]*?-->/g, "");
   }
-  return html
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    // «//» начинает комментарий только в начале строки или после пробела: адрес
-    // «https://…» в той же строке не должен прятать вызов, стоящий после него.
-    .replace(/(^|\s)\/\/.*$/gm, "$1");
+  return (
+    html
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      // «//» начинает комментарий только в начале строки или после пробела: адрес
+      // «https://…» в той же строке не должен прятать вызов, стоящий после него.
+      .replace(/(^|\s)\/\/.*$/gm, "$1")
+  );
 }
 
 const IMMEDIATE_FILES = [
@@ -1833,7 +1863,9 @@ for (const rel of IMMEDIATE_FILES) {
       `${rel}: содержит вызов немедленного действия (${matched.join(", ")}), но не содержит <ImmediateMark (D-14)`,
     );
   }
-  const tags = IMMEDIATE_TAGS.filter((tag) => new RegExp(`<${tag}\\b`).test(clean));
+  const tags = IMMEDIATE_TAGS.filter((tag) =>
+    new RegExp(`<${tag}\\b`).test(clean),
+  );
   if (tags.length > 0 && !IMMEDIATE_ALLOW[rel]) {
     expect(
       clean.includes("<ImmediateMark"),
@@ -1934,7 +1966,10 @@ function enclosingConditions(text, tag) {
 }
 // Корневые имена выражения (без свойств после «.» и «?.», строк и литералов).
 function conditionRoots(cond) {
-  const bare = cond.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g, "''");
+  const bare = cond.replace(
+    /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g,
+    "''",
+  );
   const roots = new Set();
   for (const m of bare.matchAll(/(^|[^.\w$])(\$?[A-Za-z_]\w*)/g)) {
     if (!/^(?:true|false|null|undefined|typeof)$/.test(m[2])) roots.add(m[2]);
@@ -1960,7 +1995,11 @@ function expectRootsWithin(file, text, tag, allowed, why) {
     `${file}: условия вокруг ${tag} читают ${[...extra].join(", ")} — допустимы только ${[...allowed].join(", ")} (${why})`,
   );
 }
-const SETUP_CARD_ROOTS = new Set(["conflictGateActive", "currentTab", "$wizardView"]);
+const SETUP_CARD_ROOTS = new Set([
+  "conflictGateActive",
+  "currentTab",
+  "$wizardView",
+]);
 const PROXIES_PAGE_ROOTS = new Set(["conflictGateActive", "currentTab"]);
 const API_OFFLINE_ROOTS = new Set([
   "mihomoDependentTabs",
@@ -2064,7 +2103,8 @@ const PROXIES_DIR = `${SRC}/components/proxies`;
 // запросы /api/configlayer/proxies идут только со страницы «Прокси»
 // (import type стирается при сборке и запросов не делает)
 for (const file of walk(SRC, [])) {
-  if (file === PROXIES_TS || file === PROXY_ADAPTER_TS || file === PROXIES_PAGE) continue;
+  if (file === PROXIES_TS || file === PROXY_ADAPTER_TS || file === PROXIES_PAGE)
+    continue;
   if (file.startsWith(`${PROXIES_DIR}/`)) continue;
   const text = read(file);
   for (const mod of ["configProxies", "proxyRuntimeAdapter"]) {
@@ -2109,7 +2149,10 @@ expect(
 // (в) Выбор страницы в Dashboard: «Прокси» — всегда страница групп панели, охваченная
 // только условиями вкладки и конфликта ядер; прежняя страница Proxies напрямую из
 // оболочки не рисуется (фаза 151, CUT-01)
-const proxiesCond = conditionBefore(dashText, "import('./ProxiesRuntime.svelte')");
+const proxiesCond = conditionBefore(
+  dashText,
+  "import('./ProxiesRuntime.svelte')",
+);
 if (proxiesCond === null) {
   errors.push(
     `${DASHBOARD}: нет условия {#if}/{:else if} перед ленивым импортом ProxiesRuntime.svelte (15. Страница «Прокси»)`,
@@ -2128,7 +2171,8 @@ expectRootsWithin(
   "страница групп панели — единственная страница «Прокси», CUT-01",
 );
 expect(
-  !/<Proxies\b/.test(dashText) && !dashText.includes("import('./Proxies.svelte')"),
+  !/<Proxies\b/.test(dashText) &&
+    !dashText.includes("import('./Proxies.svelte')"),
   `${DASHBOARD}: оболочка рисует прежнюю страницу Proxies мимо ProxiesRuntime (CUT-01)`,
 );
 
@@ -2138,7 +2182,9 @@ expect(
 const bannerCond = conditionBefore(dashText, "<ApiOffline");
 expect(
   bannerCond !== null &&
-    /^\s*currentTab\s*!==\s*'[\w-]+'(?:\s*&&\s*currentTab\s*!==\s*'[\w-]+')*\s*$/.test(bannerCond) &&
+    /^\s*currentTab\s*!==\s*'[\w-]+'(?:\s*&&\s*currentTab\s*!==\s*'[\w-]+')*\s*$/.test(
+      bannerCond,
+    ) &&
     /currentTab\s*!==\s*'proxies'/.test(bannerCond),
   `${DASHBOARD}: условие плашки ApiOffline не сводится к исключениям вкладок с currentTab !== 'proxies' (15. Страница «Прокси»)`,
 );
@@ -2178,8 +2224,9 @@ expect(
   `${SIDEBAR}: в меню не ровно один вход #/config (D-11)`,
 );
 expect(
-  !/href=\{?["'`]#\/(?:editor|dat|constructor|mihomo-gen|subscriptions)\b/.test(sidebarText) &&
-    !/\beditorHref\b|nav\.editor\b/.test(sidebarText),
+  !/href=\{?["'`]#\/(?:editor|dat|constructor|mihomo-gen|subscriptions)\b/.test(
+    sidebarText,
+  ) && !/\beditorHref\b|nav\.editor\b/.test(sidebarText),
   `${SIDEBAR}: меню ведёт на прежний адрес настройки или пункт «Редактор» (D-10, D-11)`,
 );
 expect(
@@ -2187,12 +2234,16 @@ expect(
   `${DOCK}: нижняя панель ведёт на прежний Редактор или DAT (D-11)`,
 );
 expect(
-  !/<MihomoSocketMigrateModal\b|<DATManager\b|<MihomoGenerator\b|<Editor\b/.test(dashText),
+  !/<MihomoSocketMigrateModal\b|<DATManager\b|<MihomoGenerator\b|<Editor\b/.test(
+    dashText,
+  ),
   `${DASHBOARD}: оболочка рисует удалённый экран вместо раздела «Конфигурация» (D-09)`,
 );
 const settingsText = stripCommentsForCalls(read(`${SRC}/Settings.svelte`));
 expect(
-  !/config-layer-row|setConfigLayerEnabled|settings\.config_layer\b/.test(settingsText),
+  !/config-layer-row|setConfigLayerEnabled|settings\.config_layer\b/.test(
+    settingsText,
+  ),
   `${SRC}/Settings.svelte: переключатель слоя «Конфигурация» остался (D-09)`,
 );
 expect(
@@ -2223,7 +2274,9 @@ for (const file of walk(PROXIES_DIR, [])) {
 const proxiesTpKeys = new Set();
 for (const file of proxiesUiFiles) {
   if (!fs.existsSync(path.join(root, file))) {
-    errors.push(`${file}: нет файла страницы «Прокси» при слое (15. Страница «Прокси»)`);
+    errors.push(
+      `${file}: нет файла страницы «Прокси» при слое (15. Страница «Прокси»)`,
+    );
     continue;
   }
   const text = read(file);
@@ -2241,7 +2294,8 @@ for (const lang of ["ru", "en"]) {
   for (const base of proxiesTpKeys) {
     for (const suffix of ["_one", "_few", "_many"]) {
       expect(
-        typeof dict[base + suffix] === "string" && dict[base + suffix].trim() !== "",
+        typeof dict[base + suffix] === "string" &&
+          dict[base + suffix].trim() !== "",
         `${file}: нет формы ${base}${suffix} (15. Страница «Прокси»)`,
       );
     }
