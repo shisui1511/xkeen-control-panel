@@ -22,7 +22,6 @@
     "components/config/nodes/NodeRow.svelte": 2,
     "components/config/nodes/SourceCard.svelte": 3,
     "components/config/nodes/SourceDiagnosticsModal.svelte": 4,
-    "components/config/nodes/SourceSettingsModal.svelte": 3,
     "components/config/rules/ListPickerModal.svelte": 3,
     "components/config/rules/RuleEditModal.svelte": 3,
     "components/config/rules/RuleRow.svelte": 5,
@@ -32,11 +31,8 @@
     "components/config/sections/forms/XrayInboundsForm.svelte": 2,
     "components/dashboard/UpdateBanner.svelte": 1,
     "components/editor/BackupSidebar.svelte": 2,
-    "components/editor/EditorHeaderActions.svelte": 2,
-    "components/editor/EditorToolbar.svelte": 2,
     "components/editor/OutboundGeneratorModal.svelte": 3,
-    "components/network/ClientExitIpBadge.svelte": 1,
-    "components/settings/UpdatesPanel.svelte": 3
+    "components/network/ClientExitIpBadge.svelte": 1
   },
   "input": {
     "Connections.svelte": 1,
@@ -126,7 +122,6 @@
     "components/ApiOffline.svelte": 1,
     "components/BottomDock.svelte": 1,
     "components/DraftRestoreBanner.svelte": 1,
-    "components/Modal.svelte": 1,
     "components/PingTargetQuickMenu.svelte": 1,
     "components/ResponsiveSidebarPanel.svelte": 1,
     "components/Sidebar.svelte": 4,
@@ -134,12 +129,9 @@
     "components/dashboard/ServiceCard.svelte": 1,
     "components/editor/BackupSidebar.svelte": 1,
     "components/editor/CodeMirrorEditor.svelte": 2,
-    "components/editor/EditorHeaderActions.svelte": 3,
     "components/editor/EditorTabs.svelte": 1,
-    "components/editor/EditorToolbar.svelte": 2,
     "components/editor/FileTree.svelte": 6,
     "components/network/ClientExitIpBadge.svelte": 5,
-    "components/proxies/ProxyFilterBar.svelte": 2,
     "components/proxies/ProxyGroupCard.svelte": 8,
     "components/proxies/QuickSelectPopover.svelte": 1,
     "components/rules/RouteDiagnosticTab.svelte": 5

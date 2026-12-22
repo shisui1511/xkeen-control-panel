@@ -1,12 +1,8 @@
 {
   "spacing": {
-    "Dashboard.svelte": 1,
     "Setup.svelte": 1,
     "components/config/groups/GroupDeleteModal.svelte": 1,
-    "components/config/groups/GroupEditModal.svelte": 1,
-    "components/config/nodes/AddPreview.svelte": 1,
     "components/config/nodes/NodeEditModal.svelte": 1,
-    "components/config/nodes/SourceSettingsModal.svelte": 1,
     "components/config/rules/RuleEditModal.svelte": 1,
     "components/dashboard/ServiceCard.svelte": 1,
     "components/dashboard/ServiceStatusGroup.svelte": 1
