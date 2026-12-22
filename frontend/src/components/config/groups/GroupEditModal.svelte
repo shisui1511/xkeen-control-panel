@@ -1,5 +1,6 @@
 <script lang="ts">
   import Toggle from '../../Toggle.svelte';
+  import Checkbox from '../../Checkbox.svelte';
   import { untrack } from 'svelte';
   import { t, tp } from '../../../i18n';
   import Modal from '../../Modal.svelte';
@@ -457,10 +458,13 @@
       </legend>
 
       <div class="gm-field">
-        <label class="gm-check" data-testid="group-sources-all">
-          <input type="checkbox" checked={allSources} onchange={toggleAllSources} />
-          <span>{$t('cfg.groups.sources_all')}</span>
-        </label>
+        <Checkbox
+          testid="group-sources-all"
+          checked={allSources}
+          onchange={toggleAllSources}
+          label={$t('cfg.groups.sources_all')}
+          class="gm-check"
+        />
         {#if !allSources}
           <div
             class="gm-checks"
@@ -469,14 +473,12 @@
             data-testid="group-sources"
           >
             {#each sourceList as s (s.id)}
-              <label class="gm-check">
-                <input
-                  type="checkbox"
-                  checked={sourceIds.includes(s.id)}
-                  onchange={(e) => toggleSource(s.id, e.currentTarget.checked)}
-                />
-                <span class="gm-wrap">{s.label}</span>
-              </label>
+              <Checkbox
+                checked={sourceIds.includes(s.id)}
+                onchange={(e) => toggleSource(s.id, e.currentTarget.checked)}
+                label={s.label}
+                class="gm-check"
+              />
             {/each}
           </div>
         {/if}
@@ -547,14 +549,12 @@
           data-testid="group-picks"
         >
           {#each shownNodes as n (n.ref)}
-            <label class="gm-check">
-              <input
-                type="checkbox"
-                checked={picks.includes(n.ref)}
-                onchange={(e) => togglePick(n.ref, e.currentTarget.checked)}
-              />
-              <span class="gm-wrap">{n.name}</span>
-            </label>
+            <Checkbox
+              checked={picks.includes(n.ref)}
+              onchange={(e) => togglePick(n.ref, e.currentTarget.checked)}
+              label={n.name}
+              class="gm-check"
+            />
           {/each}
           {#if filteredNodes.length > pickLimit}
             <div>
@@ -675,7 +675,7 @@
           </span>
         {/if}
       </div>
-      <div class="gm-preview-body" class:gm-stale={previewBusy}>
+      <div class={['gm-preview-body', { 'gm-stale': previewBusy }]}>
         {#if previewLine}
           <p class="gm-preview-line" data-testid="group-preview-line">{previewLine}</p>
         {/if}
@@ -857,21 +857,15 @@
     scrollbar-width: thin;
   }
 
-  .gm-check {
+  .gm-set :global(.gm-check) {
     display: flex;
-    align-items: flex-start;
-    gap: var(--spacing-2);
     min-width: 0;
-    min-height: 28px;
     font-size: var(--font-size-base);
-    color: var(--fg-primary);
-    cursor: pointer;
   }
 
-  .gm-check input {
-    flex-shrink: 0;
-    margin-top: 3px;
-    accent-color: var(--accent);
+  .gm-set :global(.gm-check > span) {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .gm-members {
@@ -1025,15 +1019,6 @@
   }
 
   @media (pointer: coarse), (max-width: 768px) {
-    .gm-check {
-      min-height: 44px;
-      align-items: center;
-    }
-
-    .gm-check input {
-      margin-top: 0;
-    }
-
     .gm-member-actions .btn,
     .gm-footer :global(.btn) {
       min-height: 44px;

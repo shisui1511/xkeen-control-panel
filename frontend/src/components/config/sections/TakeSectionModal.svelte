@@ -3,6 +3,7 @@
   import { t } from '../../../i18n';
   import Modal from '../../Modal.svelte';
   import Button from '../../Button.svelte';
+  import Checkbox from '../../Checkbox.svelte';
   import Skeleton from '../../Skeleton.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import ImmediateMark from '../ImmediateMark.svelte';
@@ -365,15 +366,13 @@
               </span>{commentParts[1]}
             </span>
           </div>
-          <label class="ts-ack">
-            <input
-              type="checkbox"
-              bind:checked={ack}
-              disabled={busy}
-              data-testid="take-section-comments-ack"
-            />
-            <span>{$t('cfg.sec.comments_ack')}</span>
-          </label>
+          <Checkbox
+            bind:checked={ack}
+            disabled={busy}
+            testid="take-section-comments-ack"
+            label={$t('cfg.sec.comments_ack')}
+            class="ts-ack"
+          />
         {/if}
 
         {#if forceProxy}
@@ -515,21 +514,9 @@
     margin-top: var(--spacing-0-5);
   }
 
-  .ts-ack {
+  .ts-scroll :global(.ts-ack) {
     display: flex;
-    align-items: center;
-    gap: var(--spacing-2);
-    min-height: 44px;
     font-size: var(--font-size-base);
-    color: var(--fg-primary);
-    cursor: pointer;
-  }
-
-  .ts-ack input {
-    flex-shrink: 0;
-    width: 18px;
-    height: 18px;
-    accent-color: var(--accent);
   }
 
   .ts-fail {

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import { t } from '../../../i18n';
+  import Disclosure from '../../Disclosure.svelte';
   import {
     FORM_KEYS,
     coresErrorText,
@@ -208,32 +209,20 @@
     {@render editor()}
   </div>
 {:else}
-  <details class="ab" {open} data-testid="section-advanced-block-{kernel}-{id}">
-    <summary class="ab-summary">{label}</summary>
-    <div class="ab-body">
-      {@render editor()}
-    </div>
-  </details>
+  <Disclosure
+    class="ab"
+    bodyClass="ab-body"
+    {open}
+    testid="section-advanced-block-{kernel}-{id}"
+    {label}
+  >
+    {@render editor()}
+  </Disclosure>
 {/if}
 
 <style>
   .ab {
     min-width: 0;
-  }
-
-  .ab-summary {
-    display: flex;
-    align-items: center;
-    min-height: 32px;
-    font-size: var(--font-size-sm);
-    font-weight: 600;
-    color: var(--fg-secondary);
-    cursor: pointer;
-  }
-
-  .ab-body {
-    min-width: 0;
-    padding-top: var(--spacing-2);
   }
 
   .ab-sr {
@@ -272,11 +261,5 @@
 
   .ab-line {
     display: block;
-  }
-
-  @media (pointer: coarse), (max-width: 768px) {
-    .ab-summary {
-      min-height: 44px;
-    }
   }
 </style>

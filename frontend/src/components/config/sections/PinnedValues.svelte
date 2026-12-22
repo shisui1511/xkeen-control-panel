@@ -1,6 +1,7 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity';
   import { t } from '../../../i18n';
+  import Disclosure from '../../Disclosure.svelte';
   import type { CoreKernel, PinnedValue } from '../../../lib/configCores';
 
   // Закреплённые значения секции (D-10): их панель дописывает сама, на них держатся
@@ -46,12 +47,9 @@
 {#if items.length > 0}
   <div class="pv" data-testid="section-pinned-{kernel}-{id}">
     {#if folded}
-      <details class="pv-details">
-        <summary class="pv-summary">
-          {$t('cfg.sec.pinned')} ({items.length})
-        </summary>
+      <Disclosure class="pv-details" label={`${$t('cfg.sec.pinned')} (${items.length})`}>
         {@render rows()}
-      </details>
+      </Disclosure>
     {:else}
       {@render rows()}
     {/if}
@@ -67,14 +65,8 @@
     border-radius: var(--radius-md);
   }
 
-  .pv-summary {
-    display: flex;
-    align-items: center;
-    min-height: 32px;
-    font-size: var(--font-size-sm);
-    font-weight: 600;
-    color: var(--fg-secondary);
-    cursor: pointer;
+  .pv :global(.pv-details .disclosure-body) {
+    padding-top: var(--spacing-2);
   }
 
   .pv-note {
@@ -83,10 +75,6 @@
     line-height: 1.5;
     color: var(--fg-secondary);
     overflow-wrap: anywhere;
-  }
-
-  .pv-details .pv-note {
-    margin-top: var(--spacing-2);
   }
 
   .pv-list {
@@ -125,11 +113,5 @@
   .pv-badge {
     flex-shrink: 0;
     color: var(--fg-primary);
-  }
-
-  @media (pointer: coarse), (max-width: 768px) {
-    .pv-summary {
-      min-height: 44px;
-    }
   }
 </style>
