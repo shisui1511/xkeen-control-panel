@@ -452,6 +452,8 @@ body.drawer-locked {
     height: 8px;
     padding: 0;
     font-size: 0;
+    overflow: hidden;
+    text-indent: -9999px;
   }
 }
 

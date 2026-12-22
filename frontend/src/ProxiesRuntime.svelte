@@ -3,6 +3,7 @@
   // профиля Mihomo (user_profile) внутри лениво грузится Proxies.svelte — страница
   // Clash API запущенного профиля.
   import { onMount, tick, untrack } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
   import { writable } from 'svelte/store';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { t } from './i18n';
@@ -771,6 +772,22 @@
   // Свой профиль без external-controller-unix (D-13): прежней странице Clash API не к чему
   // подключаться, вместо неё — подсказка S3. Остановленное ядро и профиль панели её не дают
   const noSocket = $derived(view?.state === 'user_profile' && view.no_socket);
+
+  function retrySubChunkLoad() {
+    window.location.reload();
+  }
+
+  function reportSubChunkErrorAttachment(err: unknown): Attachment<HTMLElement> {
+    return () => {
+      untrack(() => {
+        console.error('Failed to load lazy chunk in ProxiesRuntime', err);
+        showToast('error', $t('app.chunk_load_failed'), 0, {
+          label: $t('app.retry'),
+          onClick: retrySubChunkLoad
+        });
+      });
+    };
+  }
 </script>
 
 {#snippet userProfileNotice()}
@@ -789,14 +806,14 @@
       </div>
     {:then { default: Proxies }}
       <Proxies notice={userProfileNotice} />
-    {:catch}
-      <div class="container">
+    {:catch err}
+      <div class="container" {@attach reportSubChunkErrorAttachment(err)}>
         <EmptyState
           data-testid="chunk-error-state"
           title={$t('app.chunk_load_failed')}
           description={$t('app.chunk_load_failed_desc')}
           ctaText={$t('app.retry')}
-          oncta={() => window.location.reload()}
+          oncta={retrySubChunkLoad}
         />
       </div>
     {/await}
@@ -952,14 +969,16 @@
                   focusNode={speedNode}
                   focusGroup={speedGroup}
                 />
-              {:catch}
-                <EmptyState
-                  data-testid="chunk-error-state"
-                  title={$t('app.chunk_load_failed')}
-                  description={$t('app.chunk_load_failed_desc')}
-                  ctaText={$t('app.retry')}
-                  oncta={() => window.location.reload()}
-                />
+              {:catch err}
+                <div {@attach reportSubChunkErrorAttachment(err)}>
+                  <EmptyState
+                    data-testid="chunk-error-state"
+                    title={$t('app.chunk_load_failed')}
+                    description={$t('app.chunk_load_failed_desc')}
+                    ctaText={$t('app.retry')}
+                    oncta={retrySubChunkLoad}
+                  />
+                </div>
               {/await}
             {/if}
           </div>
