@@ -73,10 +73,11 @@
     srOnlyLabel
     warning={createWord ? $t('stoplist.hint', { word: createWord }) : undefined}
   >
-    {#snippet children({ id, name, describedBy })}
+    {#snippet children({ id, name, describedBy, warned })}
       <Input
         {id}
         {name}
+        {warned}
         bare
         data-initial-focus
         bind:value={newFileName}
@@ -107,10 +108,11 @@
     srOnlyLabel
     warning={renameWord ? $t('stoplist.hint', { word: renameWord }) : undefined}
   >
-    {#snippet children({ id, name, describedBy })}
+    {#snippet children({ id, name, describedBy, warned })}
       <Input
         {id}
         {name}
+        {warned}
         bare
         data-initial-focus
         bind:value={renameTarget}

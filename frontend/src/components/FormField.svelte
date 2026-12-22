@@ -4,6 +4,7 @@
     name: string;
     describedBy: string | undefined;
     invalid: boolean;
+    warned: boolean;
   }
 </script>
 
@@ -77,7 +78,8 @@
     id: resolvedId,
     name: resolvedName,
     describedBy,
-    invalid: Boolean(error)
+    invalid: Boolean(error),
+    warned: !error && Boolean(warning)
   })}
 
   {#if error}

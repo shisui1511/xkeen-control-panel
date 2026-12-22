@@ -13,6 +13,7 @@
   //   bare      — без обёртки .form-group: поле встаёт в строку (тулбар, ячейка таблицы, FormField).
   //   frameless — модификатор .input-frameless без собственной рамки и фона (внутри FilterToolbar).
   //   invalid   — внешняя подсветка ошибки (.input-error + aria-invalid="true") для композиции с FormField.
+  //   warned    — внешняя подсветка предупреждения (.input-warning) для композиции с FormField.
   //   clearable — кнопка очистки .input-clear-btn (44×44px на touch) при непустом значении с возвратом фокуса.
   interface Props extends Omit<HTMLInputAttributes, 'class' | 'type' | 'value' | 'size'> {
     id?: string;
@@ -28,6 +29,7 @@
     mono?: boolean;
     frameless?: boolean;
     invalid?: boolean;
+    warned?: boolean;
     clearable?: boolean;
     onclear?: () => void;
     clearLabel?: string;
@@ -49,6 +51,7 @@
     mono = false,
     frameless = false,
     invalid = false,
+    warned = false,
     clearable = false,
     onclear,
     clearLabel,
@@ -115,7 +118,7 @@
         'input-sm': size === 'sm',
         'input-frameless': frameless,
         'input-error': Boolean(error) || invalid,
-        'input-warning': !error && !invalid && Boolean(warning),
+        'input-warning': !error && !invalid && (Boolean(warning) || warned),
         'input-mono': mono
       }
     ]}

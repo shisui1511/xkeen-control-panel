@@ -1672,6 +1672,7 @@ pre.code-output {
 /* ------------ Dialog Actions & Floating Progress Bar ------------- */
 .confirm-modal-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--spacing-3);
   justify-content: flex-end;
 }
