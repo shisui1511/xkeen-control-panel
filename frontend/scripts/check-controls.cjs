@@ -446,6 +446,117 @@ function scanElements(markup) {
   return elements;
 }
 
+// Рекурсивно извлекает статические токены CSS-классов из JS-выражения внутри class={...}:
+// игнорирует строковые операнды сравнений (===, !==, ==, !=) и разбирает статические сегменты
+// шаблонных литералов `...` (включая вложенные выражения ${...}, но отбрасывая склеенные префиксы/суффиксы).
+function collectClassExprTokens(expr, out) {
+  const len = expr.length;
+  let i = 0;
+  while (i < len) {
+    const ch = expr[i];
+    if (ch === "'" || ch === '"') {
+      const start = i;
+      i++;
+      let val = '';
+      while (i < len && expr[i] !== ch) {
+        if (expr[i] === '\\' && i + 1 < len) {
+          val += expr[i + 1];
+          i += 2;
+        } else {
+          val += expr[i];
+          i++;
+        }
+      }
+      const end = i < len ? i + 1 : len;
+      i = end;
+      const before = expr.slice(0, start);
+      const after = expr.slice(end);
+      if (/(?:===|!==|==|!=)\s*$/.test(before) || /^\s*(?:===|!==|==|!=)/.test(after)) {
+        continue;
+      }
+      if (/^[a-zA-Z0-9_\s-]+$/.test(val)) {
+        for (const tok of val.split(/\s+/)) {
+          if (tok) out.push(tok);
+        }
+      }
+    } else if (ch === '`') {
+      const start = i;
+      i++;
+      let staticChunk = '';
+      const chunks = [];
+      const innerExprs = [];
+      while (i < len && expr[i] !== '`') {
+        if (expr[i] === '\\' && i + 1 < len) {
+          staticChunk += expr[i + 1];
+          i += 2;
+        } else if (expr[i] === '$' && expr[i + 1] === '{') {
+          chunks.push({ text: staticChunk, gluedRight: true });
+          staticChunk = '';
+          i += 2;
+          const innerStart = i;
+          let d = 1;
+          let q = '';
+          while (i < len && d > 0) {
+            const ic = expr[i];
+            if (q) {
+              if (ic === '\\') i++;
+              else if (ic === q) q = '';
+            } else if (ic === "'" || ic === '"' || ic === '`') {
+              q = ic;
+            } else if (ic === '{') {
+              d++;
+            } else if (ic === '}') {
+              d--;
+              if (d === 0) break;
+            }
+            i++;
+          }
+          innerExprs.push(expr.slice(innerStart, i));
+          if (i < len && expr[i] === '}') i++;
+          chunks.push({ markerAfterInterpolation: true });
+        } else {
+          staticChunk += expr[i];
+          i++;
+        }
+      }
+      chunks.push({ text: staticChunk, gluedRight: false });
+      const end = i < len ? i + 1 : len;
+      i = end;
+      const before = expr.slice(0, start);
+      const after = expr.slice(end);
+      const isCompared =
+        /(?:===|!==|==|!=)\s*$/.test(before) || /^\s*(?:===|!==|==|!=)/.test(after);
+      if (!isCompared) {
+        let gluedLeft = false;
+        for (const item of chunks) {
+          if (item.markerAfterInterpolation) {
+            gluedLeft = true;
+            continue;
+          }
+          let t = item.text;
+          if (gluedLeft) {
+            t = t.replace(/^\S+/, '');
+          }
+          if (item.gluedRight) {
+            t = t.replace(/\S+$/, '');
+          }
+          gluedLeft = false;
+          for (const tok of t.split(/\s+/)) {
+            if (tok && /^[a-zA-Z0-9_-]+$/.test(tok)) {
+              out.push(tok);
+            }
+          }
+        }
+      }
+      for (const inner of innerExprs) {
+        collectClassExprTokens(inner, out);
+      }
+    } else {
+      i++;
+    }
+  }
+}
+
 // Извлекает токены классов из class="..." (staticClasses) + директив class:foo и class={[...]}
 function extractAttrClasses(attrs) {
   const staticClasses = [];
@@ -480,7 +591,7 @@ function extractAttrClasses(attrs) {
   for (const m of attrs.matchAll(/(?:^|\s)class:([a-zA-Z0-9_-]+)/g)) {
     allClasses.push(m[1]);
   }
-  // Svelte 5 class={[...]} — извлекаем строковые литералы внутри выражения class={...}
+  // Svelte 5 class={[...]} — извлекаем строковые и шаблонные литералы внутри выражения class={...}
   const exprIdx = attrs.search(/(?:^|\s)class\s*=\s*\{/);
   if (exprIdx !== -1) {
     const openBrace = attrs.indexOf('{', exprIdx);
@@ -501,11 +612,7 @@ function extractAttrClasses(attrs) {
       }
     }
     const expr = attrs.slice(openBrace + 1, j - 1);
-    for (const m of expr.matchAll(/['"]([a-zA-Z0-9_\s-]+)['"]/g)) {
-      for (const tok of m[1].split(/\s+/)) {
-        if (tok) allClasses.push(tok);
-      }
-    }
+    collectClassExprTokens(expr, allClasses);
   }
   return { staticClasses, allClasses };
 }
