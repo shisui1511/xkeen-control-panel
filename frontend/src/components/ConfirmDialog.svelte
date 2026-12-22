@@ -107,6 +107,7 @@
               : variant === 'warning'
                 ? 'warning'
                 : 'primary'}
+            data-initial-focus={variant === 'primary' && !$confirmStore.extra ? '' : undefined}
             onclick={confirm}
           >
             {$confirmStore.confirmLabel || $t('app.confirm')}
