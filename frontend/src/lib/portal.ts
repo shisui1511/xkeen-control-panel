@@ -1,20 +1,7 @@
 import type { Attachment } from 'svelte/attachments';
 
-const managedFocusNodes = new WeakSet<HTMLElement>();
-
 let bodyScrollLockCount = 0;
 let lockedScrollY = 0;
-
-/**
- * Регистрирует DOM-узел с собственным контролем фокуса (например, Modal),
- * исключая повторный возврат фокуса в cleanup-фазе portalToBody.
- */
-export function registerManagedFocus(node: HTMLElement): () => void {
-  managedFocusNodes.add(node);
-  return () => {
-    managedFocusNodes.delete(node);
-  };
-}
 
 /**
  * Стековая блокировка прокрутки документа через класс body.drawer-locked.
@@ -98,24 +85,12 @@ export function getFocusableElements(root: HTMLElement): HTMLElement[] {
 /**
  * Переносит живой DOM-узел в document.body, выводя его из локальных контекстов
  * наложения и overflow-контейнеров, и удаляет узел при размонтировании.
- * Если внутри узла находился фокус (и узел не управляется отдельным portalFocus),
- * возвращает фокус на предыдущий активный элемент вместо сброса на document.body.
  */
 export const portalToBody: Attachment<HTMLElement> = (node) => {
   if (typeof document === 'undefined') return;
-  const previousActive =
-    document.activeElement instanceof HTMLElement ? document.activeElement : null;
   document.body.appendChild(node);
   return () => {
-    const hadFocus = !managedFocusNodes.has(node) && node.contains(document.activeElement);
     node.remove();
-    if (
-      hadFocus &&
-      (document.activeElement === document.body || !document.activeElement) &&
-      previousActive?.isConnected
-    ) {
-      previousActive.focus({ preventScroll: true });
-    }
   };
 };
 
@@ -132,7 +107,6 @@ export function portalFocus(
 ): Attachment<HTMLElement> {
   return (node) => {
     if (typeof document === 'undefined') return;
-    managedFocusNodes.add(node);
     const triggerEl =
       getTrigger?.() ??
       (document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -193,7 +167,6 @@ export function portalFocus(
     }
 
     return () => {
-      managedFocusNodes.delete(node);
       cancelAnimationFrame(raf);
       if (isMenu) {
         node.removeEventListener('keydown', onKeyDown);

@@ -201,13 +201,10 @@
 `src/lib/portal.ts`:
 
 - `portalToBody` — Svelte 5 `Attachment<HTMLElement>`, переносящий узел в `document.body` с
-  очисткой `node.remove()` и возвратом фокуса на прежний элемент (если узел не зарегистрирован в
-  `registerManagedFocus`).
+  очисткой `node.remove()` при размонтировании.
 - `portalFocus(getTrigger?, options?)` — управление начальным фокусом порталируемого слоя,
   циклической навигацией `ArrowDown`/`ArrowUp`/`Home`/`End` для `role="menu"` и возвратом фокуса на
   триггер при закрытии.
-- `registerManagedFocus(node)` — регистрация слоя с собственным контролем фокуса (`Modal`),
-  исключающая двойной возврат фокуса в `portalToBody`.
 - `acquireBodyScrollLock` / `releaseBodyScrollLock` / `resetBodyScrollLockPosition` — стековый
   счётчик блокировки прокрутки фона вокруг класса `body.drawer-locked` (общий для `Modal`,
   `Dashboard` и `ResponsiveSidebarPanel`; снимает блокировку и восстанавливает `scrollY` только при

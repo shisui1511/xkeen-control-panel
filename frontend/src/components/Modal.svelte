@@ -9,7 +9,6 @@
     getFocusableElements,
     isFocusableVisible,
     portalToBody,
-    registerManagedFocus,
     releaseBodyScrollLock
   } from '../lib/portal';
   import { trackVisualViewport } from '../lib/visualViewport';
@@ -72,14 +71,12 @@
 
   const modalBackdropLifecycle: Attachment<HTMLDivElement> = (backdropNode) => {
     backdropEl = backdropNode;
-    const unregisterFocus = registerManagedFocus(backdropNode);
     acquireBodyScrollLock();
     return () => {
       if (backdropEl === backdropNode) {
         backdropEl = null;
       }
       releaseBodyScrollLock();
-      unregisterFocus();
     };
   };
 
