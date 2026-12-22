@@ -10,11 +10,13 @@
 //   - .btn-icon-only и <Button iconOnly> без aria-label / ariaLabel / aria-labelledby;
 //   - <button> внутри <form> без явного атрибута type;
 //   - <a target="_blank"> без rel="…noopener…";
+//   - голый <summary> без маркера раскрытия (.disclosure-summary, .immediate-summary, .nav-group, chevron / <Icon>);
+//   - нативные поля форм без id и name в Settings.svelte и components/settings/UpdatesPanel.svelte;
 //   - иконки src/lib/components/icons/*.svelte без aria-hidden="true";
 //   - переопределения .btn* / .input* в src/styles/layout.css.
 //  Храповик (scripts/controls-baseline.json, строгий: stale > 0, <= 0 или отсутствие файла
 //  без --update = exit 1):
-//   - button, input, checkbox, override, svg.
+//   - button, input, checkbox, override, svg, field-id.
 //  После чистки: node scripts/check-controls.cjs --update (снижает базу).
 const fs = require('fs');
 const path = require('path');
@@ -22,13 +24,16 @@ const path = require('path');
 const SRC = path.join(__dirname, '../src');
 const LAYOUT_CSS = path.join(SRC, 'styles/layout.css');
 const BASELINE = path.join(__dirname, 'controls-baseline.json');
-const KINDS = ['button', 'input', 'checkbox', 'override', 'svg'];
+const KINDS = ['button', 'input', 'checkbox', 'override', 'svg', 'field-id'];
+const ZERO_FIELD_ID_FILES = new Set(['Settings.svelte', 'components/settings/UpdatesPanel.svelte']);
 const SVG_OWN = /^(lib\/components\/icons\/|components\/BrandMark\.svelte$)/;
 const OWN = new Set([
   'components/Button.svelte',
   'components/Input.svelte',
+  'components/Select.svelte',
   'components/Checkbox.svelte',
-  'components/Toggle.svelte'
+  'components/Toggle.svelte',
+  'components/PasswordField.svelte'
 ]);
 const SYSTEM_CLASS =
   /\.(btn|btn-(primary|secondary|ghost|danger|danger-soft|warning|warning-soft|sm|xs|icon-only)|input|input-sm|input-mono)(?![\w-])/;
@@ -324,9 +329,10 @@ function hasVisibleButtonText(inner) {
   return out.trim().length > 0;
 }
 
-// Линейный сканер всех открывающих/закрывающих HTML/Svelte тегов с отслеживанием <form>
+// Линейный сканер всех открывающих/закрывающих HTML/Svelte тегов с отслеживанием <form> и <details>
 function scanElements(markup) {
   const elements = [];
+  const detailsNavGroupStack = [];
   let formDepth = 0;
   let i = 0;
   const len = markup.length;
@@ -340,6 +346,7 @@ function scanElements(markup) {
       while (nameEnd < len && isIdentChar(markup.charCodeAt(nameEnd))) nameEnd++;
       const closeName = markup.slice(lt + 2, nameEnd);
       if (closeName === 'form' && formDepth > 0) formDepth--;
+      if (closeName === 'details' && detailsNavGroupStack.length > 0) detailsNavGroupStack.pop();
       const gt = markup.indexOf('>', nameEnd);
       i = gt === -1 ? len : gt + 1;
       continue;
@@ -386,8 +393,14 @@ function scanElements(markup) {
     const attrs = markup.slice(nameEnd, j);
     const selfClosing = j > nameEnd && markup[j - 1] === '/';
     const inForm = formDepth > 0;
-    elements.push({ tag, attrs, index: lt, end: j, inForm });
+    const inNavGroupDetails =
+      detailsNavGroupStack.length > 0 && detailsNavGroupStack[detailsNavGroupStack.length - 1];
+    elements.push({ tag, attrs, index: lt, end: j, inForm, inNavGroupDetails });
     if (tag === 'form' && !selfClosing) formDepth++;
+    if (tag === 'details' && !selfClosing) {
+      const { allClasses } = extractAttrClasses(attrs);
+      detailsNavGroupStack.push(allClasses.includes('nav-group'));
+    }
     i = j + 1;
   }
 
@@ -616,7 +629,41 @@ for (const file of walk(SRC)) {
       );
     }
 
+    // Обязательный визуальный маркер раскрытия на каждом <summary> (zero-tolerance)
+    if (tag === 'summary') {
+      const selfClosing = el.end > index && markup[el.end - 1] === '/';
+      const closeSummary = selfClosing ? -1 : markup.indexOf('</summary>', el.end + 1);
+      const inner = closeSummary === -1 ? '' : markup.slice(el.end + 1, closeSummary);
+      const hasMarker =
+        clsSet.has('disclosure-summary') ||
+        clsSet.has('immediate-summary') ||
+        el.inNavGroupDetails ||
+        inner.includes('chevron-turn') ||
+        inner.includes('chevron') ||
+        inner.includes('nav-group-arrow') ||
+        inner.includes('<Icon');
+      if (!hasMarker) {
+        problems.push(
+          `  src/${rel}:${line}: голый <summary> без маркера раскрытия → используйте <Disclosure>`
+        );
+      }
+    }
+
     if (isOwn) continue;
+
+    if (tag === 'input' || tag === 'select' || tag === 'textarea') {
+      const typeMatch = attrs.match(/(?:^|\s)type\s*=\s*["']([a-zA-Z]+)["']/);
+      const fieldType = typeMatch ? typeMatch[1].toLowerCase() : '';
+      const isHiddenInput = tag === 'input' && fieldType === 'hidden';
+      const hasRestSpread = /\{\s*\.\.\.[a-zA-Z_$][\w$]*\s*\}/.test(attrs);
+      if (!isHiddenInput && !hasRestSpread) {
+        const hasIdOrName =
+          /(?:^|\s)(?:id|name)\s*=/.test(attrs) || /\{\s*(?:id|name)\s*\}/.test(attrs);
+        if (!hasIdOrName) {
+          addCount('field-id', rel, line);
+        }
+      }
+    }
 
     if (tag === 'button') {
       if (staticClsSet.has('btn')) addCount('button', rel, line);
@@ -697,11 +744,30 @@ const baseline = readBaseline(isUpdate);
 const total = (k) => Object.values(counts[k]).reduce((a, b) => a + b, 0);
 const summary = () => KINDS.map((k) => `${k} ${total(k)}`).join(', ');
 
+for (const forbidden of ZERO_FIELD_ID_FILES) {
+  if (Object.hasOwn(counts['field-id'], forbidden)) {
+    problems.push(
+      `  [field-id] src/${forbidden}: ${counts['field-id'][forbidden]} → нативные поля без id/name в ${forbidden} запрещены (zero-tolerance); строки ${where['field-id'][forbidden].join(', ')}`
+    );
+  }
+  if (!isUpdate && Object.hasOwn(baseline['field-id'], forbidden)) {
+    problems.push(
+      `  [field-id] controls-baseline.json: запрещена запись ${forbidden} в секции field-id`
+    );
+  }
+}
+
 if (isUpdate) {
+  if (problems.length > 0) {
+    console.error('check-controls: обновление базы прервано из-за нарушений:');
+    for (const p of problems) console.error(p);
+    process.exit(1);
+  }
   const next = Object.create(null);
   for (const k of KINDS) {
     next[k] = Object.create(null);
     for (const f of Object.keys(counts[k]).sort()) {
+      if (k === 'field-id' && ZERO_FIELD_ID_FILES.has(f)) continue;
       const n = counts[k][f];
       const prev = Object.hasOwn(baseline[k], f) && baseline[k][f] > 0 ? baseline[k][f] : n;
       next[k][f] = Math.min(n, prev);
@@ -709,7 +775,7 @@ if (isUpdate) {
   }
   fs.writeFileSync(BASELINE, JSON.stringify(next, null, 2) + '\n');
   console.log(`check-controls: база обновлена — ${summary()}`);
-  process.exit(problems.length ? 1 : 0);
+  process.exit(0);
 }
 
 const HINT = Object.assign(Object.create(null), {
@@ -717,7 +783,8 @@ const HINT = Object.assign(Object.create(null), {
   input: '<Input>',
   checkbox: '<Checkbox> или <Toggle>',
   override: 'вариант или размер Button/Input вместо перекраски .btn/.input',
-  svg: '<Icon name=…> (новая иконка — файл в lib/components/icons)'
+  svg: '<Icon name=…> (новая иконка — файл в lib/components/icons)',
+  'field-id': 'задайте id/name или оберните в <FormField> / <Input> / <Select> / <Checkbox>'
 });
 
 let stale = 0;
