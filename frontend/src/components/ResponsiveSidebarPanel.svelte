@@ -11,7 +11,7 @@
     type EasingFunction,
     type TransitionConfig
   } from '../lib/motion.svelte';
-  import { portalToBody } from '../lib/portal';
+  import { acquireBodyScrollLock, portalToBody, releaseBodyScrollLock } from '../lib/portal';
   import { t } from '../i18n';
 
   export interface ResponsiveSidebarProps {
@@ -107,22 +107,19 @@
   let touchCurrentY = 0;
   let isSwiping = false;
 
-  let previousBodyOverflow: string | null = null;
   let bodyLocked = false;
   let previouslyFocusedElement: HTMLElement | null = null;
 
   function lockBodyScroll() {
     if (typeof document === 'undefined' || bodyLocked) return;
-    previousBodyOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     bodyLocked = true;
+    acquireBodyScrollLock();
   }
 
   function restoreBodyScroll() {
     if (typeof document === 'undefined' || !bodyLocked) return;
-    document.body.style.overflow = previousBodyOverflow ?? '';
-    previousBodyOverflow = null;
     bodyLocked = false;
+    releaseBodyScrollLock();
   }
 
   function handleClose() {
