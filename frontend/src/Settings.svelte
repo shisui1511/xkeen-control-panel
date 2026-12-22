@@ -287,7 +287,7 @@
         objectName: snap ? snap.label || snap.id : id,
         consequence: $t('settings.snapshot_restore_confirm'),
         variant: 'warning',
-        confirmLabel: $t('settings.restore')
+        confirmLabel: $t('settings.snapshot_restore_action')
       }))
     )
       return;
@@ -413,7 +413,7 @@
         objectName: filename,
         consequence: $t('settings.backup_restore_confirm'),
         variant: 'warning',
-        confirmLabel: $t('settings.restore')
+        confirmLabel: $t('settings.backup_restore_action')
       }))
     )
       return;
@@ -659,7 +659,7 @@
       title: $t('settings.sessions_terminate_confirm_title'),
       objectName: `${sessionDeviceLabel(s)} · ${s.ip}`,
       consequence: $t('settings.sessions_terminate_consequence'),
-      confirmLabel: $t('settings.sessions_terminate_confirm'),
+      confirmLabel: $t('settings.sessions_terminate_action'),
       variant: 'danger'
     });
     if (!ok) return;
@@ -1168,7 +1168,7 @@
                   {/each}
                 </Select>
                 <button
-                  class="btn btn-primary btn-sm"
+                  class="btn btn-secondary btn-sm"
                   onclick={createBackup}
                   disabled={!selectedFile}
                 >
@@ -1590,7 +1590,7 @@
           <div class="card-footer">
             <button
               type="button"
-              class="btn btn-primary"
+              class="btn btn-secondary"
               onclick={saveSessionTTL}
               disabled={ttlSaveDisabled}
             >
@@ -1850,7 +1850,7 @@
   .sli-desc {
     font-size: var(--font-size-xs);
     color: var(--fg-secondary);
-    line-height: 1.35;
+    line-height: var(--leading-tight);
   }
 
   .page-sections[hidden] {

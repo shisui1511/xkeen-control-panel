@@ -130,10 +130,10 @@
           <span class="badge badge--tag badge-warning">
             {$t('editor.has_draft')}
           </span>
-          <Button size="xs" variant="primary" onclick={() => onRestoreDraft?.()}>
+          <Button size="xs" variant="secondary" onclick={() => onRestoreDraft?.()}>
             {$t('editor.restore_draft')}
           </Button>
-          <Button size="xs" variant="secondary" onclick={() => onDiscardDraft?.()}>
+          <Button size="xs" variant="ghost" onclick={() => onDiscardDraft?.()}>
             {$t('editor.discard_draft')}
           </Button>
         </div>
@@ -187,7 +187,7 @@
   }
 
   .btn-sidebar-toggle.active {
-    color: var(--accent);
+    color: var(--fg-primary);
     background: var(--surface-tint);
   }
 

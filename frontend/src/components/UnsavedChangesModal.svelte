@@ -1,5 +1,6 @@
 <script lang="ts">
   import Modal from './Modal.svelte';
+  import Badge from './Badge.svelte';
   import Button from './Button.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import { t } from '../i18n';
@@ -43,7 +44,7 @@
             </span>
             <div class="sources-tags">
               {#each dirtySources as source, i (i)}
-                <span class="source-badge">{source}</span>
+                <Badge tone="neutral">{source}</Badge>
               {/each}
             </div>
           </div>
@@ -122,15 +123,8 @@
     gap: var(--spacing-1-5);
   }
 
-  .source-badge {
-    display: inline-block;
-    padding: var(--spacing-1) var(--spacing-2);
-    font-size: var(--font-size-xs);
-    font-weight: 500;
-    border-radius: var(--radius-sm);
-    background: var(--hover);
-    border: 1px solid var(--border);
-    color: var(--fg-primary);
+  .sources-tags :global(.badge) {
+    white-space: normal;
     overflow-wrap: anywhere;
   }
 

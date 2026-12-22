@@ -431,7 +431,7 @@
   .cmd-tile .tile-desc {
     font-size: var(--font-size-xs);
     color: var(--fg-dim);
-    line-height: 1.3;
+    line-height: var(--leading-tight);
   }
 
   .cmd-icon {
@@ -455,7 +455,7 @@
     font-size: var(--font-size-sm);
     font-variant-ligatures: none;
     hyphens: none;
-    line-height: 1.6;
+    line-height: var(--leading-mono);
     color: var(--fg-terminal);
     min-height: 440px;
     overflow: auto;

@@ -11,7 +11,6 @@
   "components/Sidebar.svelte": 4,
   "components/Tabs.svelte": 5,
   "components/Terminal.svelte": 2,
-  "components/UnsavedChangesModal.svelte": 1,
   "components/config/dns/DnsLocalZones.svelte": 1,
   "components/config/dns/DnsTakeoverCard.svelte": 1,
   "components/config/groups/GroupCard.svelte": 1,

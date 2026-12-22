@@ -437,8 +437,9 @@
     const target = backup.version || $t('settings.backup_unknown_version');
     const ok = await showConfirm({
       title: $t('settings.rollback_confirm_title'),
+      objectName: target,
       message: $t('settings.rollback_confirm_text', { version: target }),
-      confirmLabel: $t('settings.rollback'),
+      confirmLabel: $t('settings.rollback_confirm_btn'),
       variant: 'warning'
     });
     if (!ok) return;
@@ -888,7 +889,7 @@
 
   .field-row-name {
     font-size: var(--font-size-base);
-    font-weight: 500;
+    font-weight: 600;
     color: var(--fg-primary);
   }
 
@@ -954,8 +955,8 @@
     margin-top: var(--spacing-3-5);
     padding: var(--spacing-3-5);
     border-radius: var(--radius-md);
-    background: var(--accent-soft);
-    border: 1px solid var(--accent-line);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -1080,8 +1081,8 @@
     gap: var(--spacing-2-5);
     padding: var(--spacing-5) var(--spacing-4);
     margin-top: var(--spacing-3-5);
-    background: color-mix(in srgb, var(--accent) 8%, var(--bg-card));
-    border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
     border-radius: var(--radius-md);
   }
 
@@ -1182,8 +1183,8 @@
     width: 7px;
     height: 7px;
     border-radius: var(--radius-full);
-    background: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-soft);
+    background: var(--fg-secondary);
+    box-shadow: 0 0 0 3px var(--surface-tint-strong);
   }
 
   .digest-group {
@@ -1191,7 +1192,7 @@
   }
 
   .digest-group.kind-feat {
-    --kind: var(--accent);
+    --kind: var(--fg-primary);
   }
 
   .digest-group.kind-fix {
