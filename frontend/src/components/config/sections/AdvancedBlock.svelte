@@ -246,7 +246,7 @@
     padding: var(--spacing-2) var(--spacing-3);
     font-family: var(--font-family-mono);
     font-size: var(--font-size-sm);
-    line-height: 1.5;
+    line-height: var(--leading-mono);
     resize: vertical;
     overflow-y: auto;
     overflow-wrap: anywhere;

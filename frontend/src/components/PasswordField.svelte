@@ -53,7 +53,7 @@
     id={resolvedId}
     name={resolvedName}
     type={visible ? 'text' : 'password'}
-    class={inputClass}
+    class={[inputClass, { 'input-error': invalid }]}
     bind:value
     {placeholder}
     {autocomplete}

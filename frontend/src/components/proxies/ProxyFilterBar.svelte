@@ -51,7 +51,6 @@
   searchAriaLabel={$t('proxies.filter_placeholder')}
   {countText}
   onsearchinput={() => onSearchInput?.()}
-  onclear={() => onSearchInput?.()}
 >
   {#snippet filters()}
     {#if showViewMode}

@@ -94,7 +94,7 @@
     min-width: 0;
     font-family: var(--font-family-mono);
     font-size: var(--font-size-sm);
-    line-height: 1.5;
+    line-height: var(--leading-mono);
     color: var(--fg-primary);
   }
 

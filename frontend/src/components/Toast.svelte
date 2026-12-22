@@ -61,7 +61,7 @@
         onclick={() => dismiss(toast.id)}
         aria-label={$t('app.dismiss')}
       >
-        ×
+        <Icon name="close" size={14} />
       </button>
     </div>
   {/each}
