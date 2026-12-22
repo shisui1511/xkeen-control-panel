@@ -143,14 +143,52 @@
     }
   }
 
+  function fallbackCopyText(text: string): boolean {
+    const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.pointerEvents = 'none';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    if (prevFocus?.isConnected) {
+      prevFocus.focus({ preventScroll: true });
+    }
+    return ok;
+  }
+
   async function copyUrl() {
     urlBusy = true;
+    let url = '';
     try {
-      const url = urlFull ?? (await revealUrl(source.id));
-      await navigator.clipboard.writeText(url);
-      showToast('success', $t('cfg.nodes.copied'));
+      url = urlFull !== null ? urlEdit : await revealUrl(source.id);
     } catch (err) {
       handleLayerError(err);
+      urlBusy = false;
+      return;
+    }
+    try {
+      let copied = false;
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(url);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+      if (!copied) copied = fallbackCopyText(url);
+      if (copied) showToast('success', $t('cfg.nodes.copied'));
+      else showToast('error', $t('rules.clipboard_error'));
     } finally {
       urlBusy = false;
     }
