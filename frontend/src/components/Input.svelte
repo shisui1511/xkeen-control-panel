@@ -64,8 +64,9 @@
 
   const uid = $props.id();
   const resolvedId = $derived(id ?? uid);
+  const hasRenderedLabel = $derived(!bare && Boolean(label));
   const resolvedAriaLabel = $derived(
-    label ? undefined : ariaLabel || rest['aria-label'] || undefined
+    hasRenderedLabel ? undefined : ariaLabel || label || rest['aria-label'] || undefined
   );
   let inputEl = $state<HTMLInputElement | null>(null);
 
@@ -106,6 +107,7 @@
     if (inputEl) {
       inputEl.value = '';
       inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+      inputEl.dispatchEvent(new Event('change', { bubbles: true }));
     }
     onclear?.();
     inputEl?.focus();
