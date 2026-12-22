@@ -3,6 +3,13 @@
   import type { Attachment } from 'svelte/attachments';
   import { t } from '../i18n';
   import { swipeToDismiss } from '../lib/gestures';
+  import {
+    acquireBodyScrollLock,
+    portalToBody,
+    registerManagedFocus,
+    releaseBodyScrollLock
+  } from '../lib/portal';
+  import { trackVisualViewport } from '../lib/visualViewport';
 
   let {
     open: isOpen = false,
@@ -13,8 +20,10 @@
     testid: dataTestid = '',
     closeDisabled = false,
     closeTitle = '',
+    footerClass = '',
     onclose,
-    children
+    children,
+    footer
   }: {
     open: boolean;
     title: string;
@@ -28,8 +37,10 @@
     closeDisabled?: boolean;
     /** Подсказка неактивного крестика: почему окно сейчас не закрывается. */
     closeTitle?: string;
+    footerClass?: string;
     onclose: () => void;
     children?: Snippet;
+    footer?: Snippet;
   } = $props();
 
   // Уникальный id заголовка на экземпляр: в стеке модалей (подтверждение поверх другой
@@ -37,6 +48,7 @@
   const titleId = $props.id();
 
   const MODAL_SELECTOR = '.modal-backdrop > .modal-container[aria-modal="true"]';
+  const EDITABLE_FIELD_SELECTOR = 'input, textarea, select, [contenteditable="true"]';
 
   function topVisibleModal(): HTMLElement | undefined {
     return Array.from(document.querySelectorAll<HTMLElement>(MODAL_SELECTOR))
@@ -47,25 +59,85 @@
       );
   }
 
-  // Телефон: лист тянут вниз за шапку (с ручкой), чтобы закрыть
+  function isEditableFocused(): boolean {
+    const active = document.activeElement;
+    return active instanceof Element && active.closest(EDITABLE_FIELD_SELECTOR) !== null;
+  }
+
+  let backdropEl: HTMLDivElement | null = null;
   let containerEl: HTMLDivElement | null = null;
+
+  const modalBackdropLifecycle: Attachment<HTMLDivElement> = (backdropNode) => {
+    backdropEl = backdropNode;
+    const unregisterFocus = registerManagedFocus(backdropNode);
+    acquireBodyScrollLock();
+    return () => {
+      if (backdropEl === backdropNode) {
+        backdropEl = null;
+      }
+      releaseBodyScrollLock();
+      unregisterFocus();
+    };
+  };
+
+  // Телефон: лист тянут вниз за шапку (с ручкой), чтобы закрыть
   const trackContainer: Attachment<HTMLDivElement> = (el) => {
     containerEl = el;
     return () => {
-      containerEl = null;
+      if (containerEl === el) {
+        containerEl = null;
+      }
     };
   };
+
+  const applyMaxWidth: Attachment<HTMLDivElement> = (node) => {
+    node.style.setProperty('--modal-max-w', maxWidth);
+    return () => {
+      node.style.removeProperty('--modal-max-w');
+    };
+  };
+
   function requestClose() {
     if (closeDisabled) return;
     onclose();
+  }
+
+  function handleBackdropClick(event: MouseEvent) {
+    if (
+      closeDisabled ||
+      event.defaultPrevented ||
+      event.target !== event.currentTarget ||
+      topVisibleModal() !== containerEl
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    requestClose();
   }
 
   const sheetSwipe = swipeToDismiss({
     direction: 'down',
     onDismiss: requestClose,
     target: () => containerEl,
-    enabled: () => !closeDisabled && window.matchMedia('(max-width: 768px)').matches
+    enabled: () =>
+      !closeDisabled &&
+      window.matchMedia('(max-width: 768px)').matches &&
+      !backdropEl?.hasAttribute('data-keyboard-open') &&
+      !isEditableFocused() &&
+      topVisibleModal() === containerEl
   });
+
+  function findInitialFocusTarget(dialog: HTMLElement): HTMLElement | undefined {
+    return Array.from(
+      dialog.querySelectorAll<HTMLElement>('[data-initial-focus]:not([disabled])')
+    ).find(
+      (el) =>
+        !el.matches(':disabled') &&
+        el.getClientRects().length > 0 &&
+        getComputedStyle(el).visibility !== 'hidden'
+    );
+  }
 
   // Диалог рендерится только внутри {#if isOpen}, поэтому вложения на его контейнере
   // начинают работу при открытии и снимаются при закрытии.
@@ -82,6 +154,12 @@
     }
     const previouslyFocusedElement = document.activeElement as HTMLElement | null;
     const timerId = setTimeout(() => {
+      if (!dialog.isConnected) return;
+      const preferred = findInitialFocusTarget(dialog);
+      if (preferred) {
+        preferred.focus();
+        return;
+      }
       const focusables = getFocusableElements(dialog);
       if (focusables.length > 0) focusables[0].focus();
       else dialog.focus();
@@ -93,27 +171,44 @@
       // отсоединённый узел), он возвращается на прежний элемент, пока тот в разметке.
       const active = document.activeElement;
       const focusLost = !active || active === document.body || !active.isConnected;
-      if (focusLost && previouslyFocusedElement?.isConnected) previouslyFocusedElement.focus();
+      if (focusLost && previouslyFocusedElement?.isConnected) {
+        previouslyFocusedElement.focus({ preventScroll: true });
+      }
     };
   };
 
   // Фокус вне диалога бывает и на body (элемент с фокусом убран из разметки при
-  // перерисовке), и на вызвавшей кнопке (Tab пришёл раньше начального фокуса, который
-  // ставится через setTimeout). Такой Tab не доходит до обработчика на самом диалоге и
-  // увёл бы фокус на страницу под модалью. Пока диалог открыт и он верхний, Tab
-  // возвращает фокус на первый элемент диалога, Shift+Tab ведёт на последний.
+  // перерисовке), и на вызвавшей кнопке (Tab/Escape пришёл раньше начального фокуса, который
+  // ставится через setTimeout). Такой Tab/Escape не доходит до обработчика на самом диалоге.
+  // Пока диалог открыт, он верхний и поверх него не открыто порталированное [role="menu"],
+  // Tab возвращает фокус внутрь диалога, а Escape закрывает только верхний слой.
   const trapWindowTab: Attachment<HTMLDivElement> = (dialog) => {
     const onWindowKeydown = (event: KeyboardEvent) => {
       if (event.key !== 'Tab' || event.defaultPrevented) return;
-      if (dialog.contains(document.activeElement) || topVisibleModal() !== dialog) return;
+      const active = document.activeElement;
+      if (active instanceof Element && active.closest('[role="menu"]') !== null) return;
+      if (dialog.contains(active) || topVisibleModal() !== dialog) return;
       event.preventDefault();
       const focusables = getFocusableElements(dialog);
       if (focusables.length === 0) dialog.focus();
       else if (event.shiftKey) focusables[focusables.length - 1].focus();
       else focusables[0].focus();
     };
+    const onWindowEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || closeDisabled || event.defaultPrevented) return;
+      if (topVisibleModal() !== dialog) return;
+      const active = document.activeElement;
+      if (active instanceof Element && active.closest('[role="menu"]') !== null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      requestClose();
+    };
     window.addEventListener('keydown', onWindowKeydown, true);
-    return () => window.removeEventListener('keydown', onWindowKeydown, true);
+    window.addEventListener('keydown', onWindowEscape);
+    return () => {
+      window.removeEventListener('keydown', onWindowKeydown, true);
+      window.removeEventListener('keydown', onWindowEscape);
+    };
   };
 
   // Перестройка содержимого может убрать элемент с фокусом (в диагностике «Повторить»
@@ -144,12 +239,19 @@
   }
 
   function handleKeydown(event: KeyboardEvent) {
+    const dialog = event.currentTarget as HTMLElement;
     if (event.key === 'Escape') {
-      requestClose();
+      if (!closeDisabled && !event.defaultPrevented && topVisibleModal() === dialog) {
+        event.preventDefault();
+        event.stopPropagation();
+        requestClose();
+      }
       return;
     }
     if (event.key === 'Tab' && !event.defaultPrevented) {
-      const dialog = event.currentTarget as HTMLElement;
+      const active = document.activeElement;
+      if (active instanceof Element && active.closest('[role="menu"]') !== null) return;
+      if (topVisibleModal() !== dialog) return;
       const focusables = getFocusableElements(dialog);
       if (focusables.length === 0) {
         event.preventDefault();
@@ -157,7 +259,6 @@
       }
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
-      const active = document.activeElement;
       // Фокус вне списка обхода (контейнер, tabindex="-1", ставшая disabled кнопка) тоже
       // замыкается по кругу: штатный Tab увёл бы его за диалог, на страницу под бэкдропом.
       const outsideList = !focusables.includes(active as HTMLElement);
@@ -170,10 +271,18 @@
 </script>
 
 {#if isOpen}
-  <div class="modal-backdrop" role="presentation" onclick={requestClose}>
+  <div
+    class="modal-backdrop"
+    role="presentation"
+    {@attach portalToBody}
+    {@attach modalBackdropLifecycle}
+    {@attach trackVisualViewport}
+    onclick={handleBackdropClick}
+  >
     <div
       class={['modal-container', className]}
       {@attach trackContainer}
+      {@attach applyMaxWidth}
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel || undefined}
@@ -184,7 +293,6 @@
       {@attach refocusOnMutation}
       onkeydown={handleKeydown}
       onclick={(e) => e.stopPropagation()}
-      style="max-width: {maxWidth};"
       tabindex="-1"
     >
       <header class="modal-header" {@attach sheetSwipe}>
@@ -216,6 +324,11 @@
       <div class="modal-content">
         {@render children?.()}
       </div>
+      {#if footer}
+        <footer class={['modal-footer', footerClass]}>
+          {@render footer()}
+        </footer>
+      {/if}
     </div>
   </div>
 {/if}
@@ -238,7 +351,7 @@
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-xl);
     width: 100%;
-    max-width: 520px;
+    max-width: var(--modal-max-w);
     max-height: 90vh;
     max-height: 90dvh;
     display: flex;
@@ -247,6 +360,7 @@
     animation: modal-in var(--duration-move) var(--ease-out);
   }
   .modal-header {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -290,29 +404,47 @@
     }
   }
   .modal-content {
+    flex: 1 1 auto;
+    min-height: 0;
     padding: var(--spacing-5);
     overflow-y: auto;
     overscroll-behavior: contain;
     color: var(--fg-primary);
     font-size: var(--font-size-base);
   }
+  .modal-footer {
+    flex-shrink: 0;
+    position: sticky;
+    bottom: 0;
+    z-index: var(--z-sticky);
+    background: var(--bg-card);
+    border-top: 1px solid var(--border);
+    padding: var(--spacing-3-5) var(--spacing-5);
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--spacing-3);
+    flex-wrap: wrap;
+  }
 
   /* Телефон: окно — нижний лист во всю ширину. Кнопки действий оказываются
      под большим пальцем, длинная форма прокручивается внутри листа, низ
-     учитывает системную полосу жестов */
+     учитывает системную полосу жестов и высоту экранной клавиатуры */
   @media (max-width: 768px) {
     .modal-backdrop {
       align-items: flex-end;
       padding: var(--safe-top) 0 0;
     }
+    .modal-backdrop:global([data-keyboard-open]) {
+      padding-bottom: var(--vv-kb-inset);
+    }
     .modal-container {
       width: 100%;
-      max-width: none !important;
+      max-width: none;
       max-height: 92vh;
-      max-height: 92dvh;
+      max-height: min(92dvh, calc(var(--vv-height) - var(--safe-top)));
       border-radius: var(--radius-xl) var(--radius-xl) 0 0;
       border-bottom: 0;
-      padding-bottom: var(--safe-bottom);
       animation-name: sheet-in;
     }
     .modal-header {
@@ -336,6 +468,19 @@
     .modal-content {
       padding: var(--spacing-3-5) max(var(--spacing-4), var(--safe-right)) var(--spacing-5)
         max(var(--spacing-4), var(--safe-left));
+    }
+    .modal-container:not(:has(> .modal-footer)) > .modal-content {
+      padding-bottom: calc(var(--spacing-5) + var(--safe-bottom));
+    }
+    .modal-footer {
+      padding: var(--spacing-3-5) max(var(--spacing-4), var(--safe-right))
+        calc(var(--spacing-3-5) + var(--safe-bottom)) max(var(--spacing-4), var(--safe-left));
+    }
+    .modal-backdrop:global([data-keyboard-open])
+      .modal-container:not(:has(> .modal-footer))
+      > .modal-content,
+    .modal-backdrop:global([data-keyboard-open]) .modal-footer {
+      padding-bottom: var(--spacing-3-5);
     }
   }
 

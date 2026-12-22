@@ -1,27 +1,36 @@
 <script lang="ts">
-  import { confirmStore } from '../stores';
+  import { confirmStore, resolveActiveConfirm } from '../stores';
   import { t } from '../i18n';
   import Modal from './Modal.svelte';
   import Button from './Button.svelte';
   import Icon from '../lib/components/Icon.svelte';
 
   function confirm() {
-    if ($confirmStore) {
-      $confirmStore.resolve(true);
-      confirmStore.set(null);
-    }
+    if (!$confirmStore) return;
+    resolveActiveConfirm(true);
   }
 
   function cancel() {
-    if ($confirmStore) {
-      $confirmStore.resolve(false);
-      confirmStore.set(null);
-    }
+    if (!$confirmStore) return;
+    resolveActiveConfirm(false);
   }
+  const hasBody = $derived(
+    Boolean(
+      $confirmStore?.objectName ||
+      $confirmStore?.message ||
+      $confirmStore?.consequence ||
+      $confirmStore?.extra
+    )
+  );
 </script>
 
-<Modal open={$confirmStore !== null} title={$confirmStore?.title || ''} onclose={cancel}>
-  {#if $confirmStore}
+<Modal
+  open={$confirmStore !== null}
+  title={$confirmStore?.title || ''}
+  class={$confirmStore && !hasBody ? 'confirm-modal-no-body' : ''}
+  onclose={cancel}
+>
+  {#if $confirmStore && hasBody}
     {@const variant = $confirmStore.variant || 'danger'}
     <div class="confirm-body">
       {#if $confirmStore.objectName}
@@ -49,19 +58,28 @@
         <extra.component {...extra.props} />
       {/if}
     </div>
-
-    <div class="confirm-actions">
-      <Button variant="secondary" onclick={cancel}>
-        {$confirmStore.cancelLabel || $t('app.cancel')}
-      </Button>
-      <Button
-        variant={variant === 'danger' ? 'danger' : variant === 'warning' ? 'warning' : 'primary'}
-        onclick={confirm}
-      >
-        {$confirmStore.confirmLabel || $t('app.confirm')}
-      </Button>
-    </div>
   {/if}
+
+  {#snippet footer()}
+    {#if $confirmStore}
+      {@const variant = $confirmStore.variant || 'danger'}
+      <div class="confirm-actions">
+        <Button
+          variant="secondary"
+          data-initial-focus={variant === 'danger' || variant === 'warning' ? '' : undefined}
+          onclick={cancel}
+        >
+          {$confirmStore.cancelLabel || $t('app.cancel')}
+        </Button>
+        <Button
+          variant={variant === 'danger' ? 'danger' : variant === 'warning' ? 'warning' : 'primary'}
+          onclick={confirm}
+        >
+          {$confirmStore.confirmLabel || $t('app.confirm')}
+        </Button>
+      </div>
+    {/if}
+  {/snippet}
 </Modal>
 
 <style>
@@ -69,16 +87,16 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-3);
-    margin-bottom: var(--spacing-6);
   }
 
   .confirm-object {
+    min-width: 0;
     font-size: var(--font-size-base);
     font-weight: 600;
     color: var(--fg-primary);
     overflow-wrap: anywhere;
     padding: var(--spacing-2) var(--spacing-3);
-    background: var(--bg-card);
+    background: var(--bg-elevated);
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
   }
@@ -102,6 +120,7 @@
     background: color-mix(in srgb, var(--danger) 12%, transparent);
     color: var(--danger);
     border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+    overflow-wrap: anywhere;
   }
 
   .confirm-consequence.warning {
@@ -116,14 +135,19 @@
   }
 
   .confirm-actions {
+    width: 100%;
     display: flex;
-    gap: var(--spacing-3);
+    align-items: center;
     justify-content: flex-end;
+    gap: var(--spacing-3);
+    flex-wrap: wrap;
   }
 
-  @media (max-width: 768px) {
-    .confirm-actions {
-      flex-wrap: wrap;
-    }
+  :global(.modal-container.confirm-modal-no-body > .modal-content) {
+    display: none;
+  }
+
+  :global(.modal-container.confirm-modal-no-body > .modal-footer) {
+    border-top: 0;
   }
 </style>
