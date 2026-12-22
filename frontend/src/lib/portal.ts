@@ -36,6 +36,9 @@ export function acquireBodyScrollLock(): void {
  */
 export function resetBodyScrollLockPosition(): void {
   lockedScrollY = 0;
+  if (typeof document !== 'undefined' && bodyScrollLockCount > 0) {
+    document.body.style.top = '0px';
+  }
 }
 
 /**
@@ -50,7 +53,7 @@ export function releaseBodyScrollLock(): void {
     lockedScrollY = 0;
     document.body.classList.remove('drawer-locked');
     document.body.style.top = '';
-    if (restoreY > 0 && typeof window !== 'undefined') {
+    if (typeof window !== 'undefined') {
       window.scrollTo(0, restoreY);
     }
   }
