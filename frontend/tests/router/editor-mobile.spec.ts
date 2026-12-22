@@ -280,9 +280,9 @@ async function boxOf(
   return b;
 }
 
-/** Значение document.body.style.overflow: блокировка прокрутки страницы под шторкой (D-14). */
+/** Вычисленный overflow у document.body: блокировка прокрутки страницы под шторкой (D-14). */
 async function bodyOverflow(page: Page): Promise<string> {
-  return page.evaluate(() => document.body.style.overflow);
+  return page.evaluate(() => getComputedStyle(document.body).overflow);
 }
 
 /** Элемент видим целиком внутри окна браузера. */

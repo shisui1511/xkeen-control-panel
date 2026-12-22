@@ -98,7 +98,7 @@ interface SwitchFrame {
   backdrop: boolean;
   /** Число запущенных анимаций бэкдропа */
   backdropAnims: number;
-  /** Значение document.body.style.overflow */
+  /** Вычисленный overflow у document.body */
   bodyOverflow: string;
 }
 
@@ -132,7 +132,7 @@ async function sampleAcrossResize(
               paneAnims: panes.reduce((n, p) => n + p.getAnimations().length, 0),
               backdrop: bd !== null,
               backdropAnims: bd ? bd.getAnimations().length : 0,
-              bodyOverflow: document.body.style.overflow
+              bodyOverflow: getComputedStyle(document.body).overflow
             });
             if (changedAt === null && width !== startWidth) changedAt = t;
             if ((changedAt !== null && t - changedAt >= 600) || t >= limit) resolve(frames);
@@ -403,7 +403,7 @@ test('editor-sheet-motion media-switch vp:1280-768', async ({ page }) => {
   await expect(page.locator('.file-tree-pane.overlay'), 'ПК: шторка до смены режима').toHaveCount(
     0
   );
-  const overflowBefore = await page.evaluate(() => document.body.style.overflow);
+  const overflowBefore = await page.evaluate(() => getComputedStyle(document.body).overflow);
 
   // ПК → 768: колонка скрывается без движения
   const toNarrow = await sampleAcrossResize(page, { width: 768, height: 1024 }, T.action);
@@ -433,7 +433,7 @@ test('editor-sheet-motion media-switch vp:1280-768', async ({ page }) => {
     })
     .toBe(0);
   expect(
-    await page.evaluate(() => document.body.style.overflow),
+    await page.evaluate(() => getComputedStyle(document.body).overflow),
     '768: прокрутка body при открытой шторке'
   ).toBe('hidden');
 
@@ -476,7 +476,7 @@ test('editor-sheet-motion media-switch vp:1280-768', async ({ page }) => {
   ).toBe(true);
   await waitSheetIdle(page, 'после повторного открытия');
   expect(
-    await page.evaluate(() => document.body.style.overflow),
+    await page.evaluate(() => getComputedStyle(document.body).overflow),
     'после повторного открытия: прокрутка body при открытой шторке'
   ).toBe('hidden');
   const afterInterrupt = await sampleAcrossResize(page, { width: 1280, height: 800 }, T.action);
