@@ -7,7 +7,7 @@
   import {
     acquireBodyScrollLock,
     getFocusableElements,
-    isInsideClosedDetails,
+    isFocusableVisible,
     portalToBody,
     registerManagedFocus,
     releaseBodyScrollLock
@@ -134,15 +134,7 @@
   function findInitialFocusTarget(dialog: HTMLElement): HTMLElement | undefined {
     return Array.from(
       dialog.querySelectorAll<HTMLElement>('[data-initial-focus]:not([disabled])')
-    ).find(
-      (el) =>
-        !el.matches(':disabled') &&
-        el.getAttribute('aria-disabled') !== 'true' &&
-        !el.closest('[inert], [aria-hidden="true"]') &&
-        !isInsideClosedDetails(el) &&
-        el.getClientRects().length > 0 &&
-        getComputedStyle(el).visibility !== 'hidden'
-    );
+    ).find(isFocusableVisible);
   }
 
   // Диалог рендерится только внутри {#if isOpen}, поэтому вложения на его контейнере
