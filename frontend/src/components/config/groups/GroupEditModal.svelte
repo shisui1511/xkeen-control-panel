@@ -1,5 +1,6 @@
 <script lang="ts">
   import Toggle from '../../Toggle.svelte';
+  import Checkbox from '../../Checkbox.svelte';
   import { untrack } from 'svelte';
   import { t, tp } from '../../../i18n';
   import Modal from '../../Modal.svelte';
@@ -418,6 +419,7 @@
   title={group ? $t('cfg.groups.modal_edit') : $t('cfg.groups.modal_new')}
   maxWidth={mode === 'manual' ? '720px' : '640px'}
   testid="group-modal"
+  closeDisabled={saving}
   onclose={close}
 >
   <div class="gm-body">
@@ -457,10 +459,13 @@
       </legend>
 
       <div class="gm-field">
-        <label class="gm-check" data-testid="group-sources-all">
-          <input type="checkbox" checked={allSources} onchange={toggleAllSources} />
-          <span>{$t('cfg.groups.sources_all')}</span>
-        </label>
+        <Checkbox
+          testid="group-sources-all"
+          checked={allSources}
+          onchange={toggleAllSources}
+          label={$t('cfg.groups.sources_all')}
+          class="gm-check"
+        />
         {#if !allSources}
           <div
             class="gm-checks"
@@ -469,14 +474,12 @@
             data-testid="group-sources"
           >
             {#each sourceList as s (s.id)}
-              <label class="gm-check">
-                <input
-                  type="checkbox"
-                  checked={sourceIds.includes(s.id)}
-                  onchange={(e) => toggleSource(s.id, e.currentTarget.checked)}
-                />
-                <span class="gm-wrap">{s.label}</span>
-              </label>
+              <Checkbox
+                checked={sourceIds.includes(s.id)}
+                onchange={(e) => toggleSource(s.id, e.currentTarget.checked)}
+                label={s.label}
+                class="gm-check"
+              />
             {/each}
           </div>
         {/if}
@@ -489,7 +492,8 @@
         </label>
         <textarea
           id="{uid}-include"
-          class="input gm-mono"
+          name="{uid}-include"
+          class="input input-mono gm-mono"
           rows="2"
           spellcheck="false"
           autocomplete="off"
@@ -509,7 +513,8 @@
         </label>
         <textarea
           id="{uid}-exclude"
-          class="input gm-mono"
+          name="{uid}-exclude"
+          class="input input-mono gm-mono"
           rows="2"
           spellcheck="false"
           autocomplete="off"
@@ -530,14 +535,19 @@
       <div class="gm-field">
         <span class="form-label" id="{uid}-picks-label">{$t('cfg.groups.field_picks')}</span>
         {#if searchableNodes}
-          <input
-            class="input gm-search"
+          <Input
+            id="{uid}-picks-search"
+            name="{uid}-picks-search"
+            bare
+            clearable
             type="search"
-            value={pickQuery}
+            wrapperClass="gm-search"
+            bind:value={pickQuery}
             placeholder={$t('cfg.groups.picks_search')}
-            aria-label={$t('cfg.groups.picks_search')}
-            data-testid="group-picks-search"
+            ariaLabel={$t('cfg.groups.picks_search')}
+            testid="group-picks-search"
             oninput={onPickQuery}
+            onclear={() => (pickLimit = PAGE_FIRST)}
           />
         {/if}
         <div
@@ -547,14 +557,12 @@
           data-testid="group-picks"
         >
           {#each shownNodes as n (n.ref)}
-            <label class="gm-check">
-              <input
-                type="checkbox"
-                checked={picks.includes(n.ref)}
-                onchange={(e) => togglePick(n.ref, e.currentTarget.checked)}
-              />
-              <span class="gm-wrap">{n.name}</span>
-            </label>
+            <Checkbox
+              checked={picks.includes(n.ref)}
+              onchange={(e) => togglePick(n.ref, e.currentTarget.checked)}
+              label={n.name}
+              class="gm-check"
+            />
           {/each}
           {#if filteredNodes.length > pickLimit}
             <div>
@@ -675,7 +683,7 @@
           </span>
         {/if}
       </div>
-      <div class="gm-preview-body" class:gm-stale={previewBusy}>
+      <div class={['gm-preview-body', { 'gm-stale': previewBusy }]}>
         {#if previewLine}
           <p class="gm-preview-line" data-testid="group-preview-line">{previewLine}</p>
         {/if}
@@ -730,8 +738,13 @@
         <span>{generalError}</span>
       </div>
     {/if}
+  </div>
 
+  {#snippet footer()}
     <div class="gm-footer">
+      <Button variant="secondary" disabled={saving} data-testid="group-cancel" onclick={close}>
+        {$t('cfg.nodes.cancel')}
+      </Button>
       <Button
         variant="primary"
         disabled={hasError}
@@ -741,11 +754,8 @@
       >
         {$t('cfg.nodes.save_draft')}
       </Button>
-      <Button variant="secondary" disabled={saving} data-testid="group-cancel" onclick={close}>
-        {$t('cfg.nodes.cancel')}
-      </Button>
     </div>
-  </div>
+  {/snippet}
 </Modal>
 
 <style>
@@ -786,7 +796,7 @@
     margin: 0;
     font-size: var(--font-size-xs);
     font-weight: 400;
-    line-height: 1.4;
+    line-height: var(--leading-normal);
     color: var(--fg-dim);
     overflow-wrap: anywhere;
   }
@@ -827,16 +837,15 @@
     padding: var(--spacing-2) var(--spacing-3);
     resize: vertical;
     overflow-y: auto;
-    font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
     font-weight: 400;
-    line-height: 1.5;
+    line-height: var(--leading-mono);
     overflow-wrap: anywhere;
     word-break: break-word;
     white-space: pre-wrap;
   }
 
-  .gm-search {
+  .gm-field :global(.gm-search) {
     width: 100%;
     max-width: 360px;
   }
@@ -857,21 +866,15 @@
     scrollbar-width: thin;
   }
 
-  .gm-check {
+  .gm-set :global(.gm-check) {
     display: flex;
-    align-items: flex-start;
-    gap: var(--spacing-2);
     min-width: 0;
-    min-height: 28px;
     font-size: var(--font-size-base);
-    color: var(--fg-primary);
-    cursor: pointer;
   }
 
-  .gm-check input {
-    flex-shrink: 0;
-    margin-top: 3px;
-    accent-color: var(--accent);
+  .gm-set :global(.gm-check > span) {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .gm-members {
@@ -990,7 +993,7 @@
     overflow-y: auto;
     scrollbar-width: thin;
     font-size: var(--font-size-xs);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     color: var(--fg-secondary);
   }
 
@@ -1002,7 +1005,7 @@
 
   .gm-alert :global(.gm-alert-icon) {
     flex-shrink: 0;
-    margin-top: 3px;
+    margin-top: var(--spacing-0-5);
   }
 
   .gm-expert {
@@ -1018,22 +1021,14 @@
   }
 
   .gm-footer {
+    width: 100%;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
-    gap: var(--spacing-2);
+    gap: var(--spacing-3);
   }
 
   @media (pointer: coarse), (max-width: 768px) {
-    .gm-check {
-      min-height: 44px;
-      align-items: center;
-    }
-
-    .gm-check input {
-      margin-top: 0;
-    }
-
     .gm-member-actions .btn,
     .gm-footer :global(.btn) {
       min-height: 44px;
@@ -1041,12 +1036,8 @@
   }
 
   @media (max-width: 480px) {
-    .gm-footer {
-      flex-direction: column;
-    }
-
     .gm-footer :global(.btn) {
-      width: 100%;
+      flex: 1 1 auto;
     }
   }
 </style>

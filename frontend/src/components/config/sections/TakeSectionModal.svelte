@@ -3,6 +3,7 @@
   import { t } from '../../../i18n';
   import Modal from '../../Modal.svelte';
   import Button from '../../Button.svelte';
+  import Checkbox from '../../Checkbox.svelte';
   import Skeleton from '../../Skeleton.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import ImmediateMark from '../ImmediateMark.svelte';
@@ -266,14 +267,7 @@
            xray -test, запись и перезапуск ядра), мимо черновика (D-14) -->
       <ImmediateMark />
     {/if}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div
-      class="ts-scroll"
-      role="region"
-      aria-label={title}
-      tabindex="0"
-      data-testid="take-section-content"
-    >
+    <div class="ts-scroll" data-testid="take-section-content">
       {#if draftBlock}
         <div class="alert alert-warning ts-alert" role="alert" data-testid="xlog-draft-block">
           <Icon name="warning" size={16} class="ts-alert-icon" />
@@ -365,15 +359,13 @@
               </span>{commentParts[1]}
             </span>
           </div>
-          <label class="ts-ack">
-            <input
-              type="checkbox"
-              bind:checked={ack}
-              disabled={busy}
-              data-testid="take-section-comments-ack"
-            />
-            <span>{$t('cfg.sec.comments_ack')}</span>
-          </label>
+          <Checkbox
+            bind:checked={ack}
+            disabled={busy}
+            testid="take-section-comments-ack"
+            label={$t('cfg.sec.comments_ack')}
+            class="ts-ack"
+          />
         {/if}
 
         {#if forceProxy}
@@ -414,8 +406,13 @@
         </div>
       {/if}
     </div>
+  </div>
 
+  {#snippet footer()}
     <div class="ts-footer">
+      <Button variant="secondary" disabled={busy} data-testid="take-section-cancel" onclick={close}>
+        {$t('app.cancel')}
+      </Button>
       <Button
         variant="primary"
         disabled={!canConfirm}
@@ -425,11 +422,8 @@
       >
         {confirmLabel}
       </Button>
-      <Button variant="secondary" disabled={busy} data-testid="take-section-cancel" onclick={close}>
-        {$t('app.cancel')}
-      </Button>
     </div>
-  </div>
+  {/snippet}
 </Modal>
 
 <style>
@@ -440,15 +434,12 @@
     min-width: 0;
   }
 
-  /* Длинный список файлов прокручивается в теле диалога, кнопки остаются на виду */
+  /* Прокрутку обеспечивает сам .modal-content, кнопки закреплены в sticky .modal-footer */
   .ts-scroll {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-3);
     min-width: 0;
-    max-height: 50dvh;
-    overflow-y: auto;
-    scrollbar-width: thin;
   }
 
   .ts-skeleton {
@@ -483,7 +474,7 @@
   .ts-text {
     margin: 0;
     font-size: var(--font-size-base);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     color: var(--fg-primary);
     overflow-wrap: anywhere;
   }
@@ -506,7 +497,7 @@
   .ts-alert {
     margin: 0;
     min-width: 0;
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
   }
 
@@ -515,21 +506,9 @@
     margin-top: var(--spacing-0-5);
   }
 
-  .ts-ack {
+  .ts-scroll :global(.ts-ack) {
     display: flex;
-    align-items: center;
-    gap: var(--spacing-2);
-    min-height: 44px;
     font-size: var(--font-size-base);
-    color: var(--fg-primary);
-    cursor: pointer;
-  }
-
-  .ts-ack input {
-    flex-shrink: 0;
-    width: 18px;
-    height: 18px;
-    accent-color: var(--accent);
   }
 
   .ts-fail {
@@ -552,7 +531,7 @@
 
   .ts-link {
     align-self: flex-start;
-    color: var(--accent);
+    color: var(--accent-text);
     text-decoration: underline;
   }
 
@@ -561,10 +540,11 @@
   }
 
   .ts-footer {
+    width: 100%;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
-    gap: var(--spacing-2);
+    gap: var(--spacing-3);
   }
 
   @media (pointer: coarse), (max-width: 768px) {

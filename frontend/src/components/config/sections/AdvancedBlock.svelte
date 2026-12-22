@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import { t } from '../../../i18n';
+  import Disclosure from '../../Disclosure.svelte';
   import {
     FORM_KEYS,
     coresErrorText,
@@ -174,7 +175,8 @@
   <label class="ab-sr" for="{uid}-text">{label}</label>
   <textarea
     id="{uid}-text"
-    class={['input ab-text', { 'input-error': hasError }]}
+    name="{uid}-text"
+    class={['input input-mono ab-text', { 'input-error': hasError }]}
     rows="8"
     spellcheck="false"
     autocomplete="off"
@@ -208,32 +210,14 @@
     {@render editor()}
   </div>
 {:else}
-  <details class="ab" {open} data-testid="section-advanced-block-{kernel}-{id}">
-    <summary class="ab-summary">{label}</summary>
-    <div class="ab-body">
-      {@render editor()}
-    </div>
-  </details>
+  <Disclosure class="ab" {open} testid="section-advanced-block-{kernel}-{id}" {label}>
+    {@render editor()}
+  </Disclosure>
 {/if}
 
 <style>
   .ab {
     min-width: 0;
-  }
-
-  .ab-summary {
-    display: flex;
-    align-items: center;
-    min-height: 32px;
-    font-size: var(--font-size-sm);
-    font-weight: 600;
-    color: var(--fg-secondary);
-    cursor: pointer;
-  }
-
-  .ab-body {
-    min-width: 0;
-    padding-top: var(--spacing-2);
   }
 
   .ab-sr {
@@ -255,9 +239,8 @@
     height: auto;
     min-height: 0;
     padding: var(--spacing-2) var(--spacing-3);
-    font-family: var(--font-family-mono);
     font-size: var(--font-size-sm);
-    line-height: 1.5;
+    line-height: var(--leading-mono);
     resize: vertical;
     overflow-y: auto;
     overflow-wrap: anywhere;
@@ -272,11 +255,5 @@
 
   .ab-line {
     display: block;
-  }
-
-  @media (pointer: coarse), (max-width: 768px) {
-    .ab-summary {
-      min-height: 44px;
-    }
   }
 </style>

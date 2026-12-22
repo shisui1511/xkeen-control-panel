@@ -10,11 +10,13 @@
 //   - .btn-icon-only и <Button iconOnly> без aria-label / ariaLabel / aria-labelledby;
 //   - <button> внутри <form> без явного атрибута type;
 //   - <a target="_blank"> без rel="…noopener…";
+//   - голый <summary> без маркера раскрытия (.disclosure-summary, .immediate-summary, .nav-group, chevron / <Icon>);
+//   - нативные поля форм без id и name в Settings.svelte и components/settings/UpdatesPanel.svelte;
 //   - иконки src/lib/components/icons/*.svelte без aria-hidden="true";
 //   - переопределения .btn* / .input* в src/styles/layout.css.
 //  Храповик (scripts/controls-baseline.json, строгий: stale > 0, <= 0 или отсутствие файла
 //  без --update = exit 1):
-//   - button, input, checkbox, override, svg.
+//   - button, input, checkbox, override, svg, field-id.
 //  После чистки: node scripts/check-controls.cjs --update (снижает базу).
 const fs = require('fs');
 const path = require('path');
@@ -22,13 +24,16 @@ const path = require('path');
 const SRC = path.join(__dirname, '../src');
 const LAYOUT_CSS = path.join(SRC, 'styles/layout.css');
 const BASELINE = path.join(__dirname, 'controls-baseline.json');
-const KINDS = ['button', 'input', 'checkbox', 'override', 'svg'];
+const KINDS = ['button', 'input', 'checkbox', 'override', 'svg', 'field-id'];
+const ZERO_FIELD_ID_FILES = new Set(['Settings.svelte', 'components/settings/UpdatesPanel.svelte']);
 const SVG_OWN = /^(lib\/components\/icons\/|components\/BrandMark\.svelte$)/;
 const OWN = new Set([
   'components/Button.svelte',
   'components/Input.svelte',
+  'components/Select.svelte',
   'components/Checkbox.svelte',
-  'components/Toggle.svelte'
+  'components/Toggle.svelte',
+  'components/PasswordField.svelte'
 ]);
 const SYSTEM_CLASS =
   /\.(btn|btn-(primary|secondary|ghost|danger|danger-soft|warning|warning-soft|sm|xs|icon-only)|input|input-sm|input-mono)(?![\w-])/;
@@ -324,9 +329,137 @@ function hasVisibleButtonText(inner) {
   return out.trim().length > 0;
 }
 
-// Линейный сканер всех открывающих/закрывающих HTML/Svelte тегов с отслеживанием <form>
+function readBracedExpr(str, openBraceIdx) {
+  let depth = 1;
+  let quote = '';
+  const tplDepthStack = [];
+  let i = openBraceIdx + 1;
+  const n = str.length;
+  while (i < n && depth > 0) {
+    const c = str[i];
+    if (quote) {
+      if (c === '\\') {
+        i += 2;
+        continue;
+      }
+      if (quote === '`' && c === '$' && str[i + 1] === '{') {
+        tplDepthStack.push(depth);
+        depth++;
+        quote = '';
+        i += 2;
+        continue;
+      }
+      if (c === quote) quote = '';
+    } else if (c === '"' || c === "'" || c === '`') {
+      quote = c;
+    } else if (c === '{') {
+      depth++;
+    } else if (c === '}') {
+      depth--;
+      if (tplDepthStack.length > 0 && depth === tplDepthStack[tplDepthStack.length - 1]) {
+        tplDepthStack.pop();
+        quote = '`';
+      } else if (depth === 0) {
+        break;
+      }
+    }
+    i++;
+  }
+  return {
+    expr: str.slice(openBraceIdx + 1, i).trim(),
+    next: i < n && str[i] === '}' ? i + 1 : i
+  };
+}
+
+function parseTopLevelAttrs(attrs) {
+  const map = new Map();
+  let i = 0;
+  const n = attrs.length;
+  while (i < n) {
+    while (i < n && /\s/.test(attrs[i])) i++;
+    if (i >= n || attrs[i] === '/') break;
+    if (attrs[i] === '{') {
+      const { expr, next } = readBracedExpr(attrs, i);
+      i = next;
+      if (expr.startsWith('...')) map.set('...spread', { kind: 'spread', value: expr });
+      else if (/^[a-zA-Z_$][\w$]*$/.test(expr)) map.set(expr, { kind: 'expr', value: expr });
+      continue;
+    }
+    const nameStart = i;
+    while (i < n && !/[\s=/>]/.test(attrs[i])) i++;
+    const name = attrs.slice(nameStart, i);
+    if (!name) {
+      i++;
+      continue;
+    }
+    while (i < n && /\s/.test(attrs[i])) i++;
+    if (attrs[i] !== '=') {
+      map.set(name, { kind: 'boolean', value: 'true' });
+      continue;
+    }
+    i++;
+    while (i < n && /\s/.test(attrs[i])) i++;
+    if (attrs[i] === '"' || attrs[i] === "'") {
+      const q = attrs[i++];
+      const valStart = i;
+      while (i < n && attrs[i] !== q) {
+        if (attrs[i] === '{') {
+          i = readBracedExpr(attrs, i).next;
+          continue;
+        }
+        i++;
+      }
+      map.set(name, { kind: 'string', value: attrs.slice(valStart, i) });
+      if (i < n && attrs[i] === q) i++;
+    } else if (attrs[i] === '{') {
+      const { expr, next } = readBracedExpr(attrs, i);
+      map.set(name, { kind: 'expr', value: expr });
+      i = next;
+    } else {
+      const valStart = i;
+      while (i < n && !/[\s/>]/.test(attrs[i])) i++;
+      map.set(name, { kind: 'string', value: attrs.slice(valStart, i) });
+    }
+  }
+  return map;
+}
+
+// Проверяет наличие хотя бы одного верхнеуровневого атрибута из names с непустым значением
+// (отклоняет пустые литералы "", '   ', {""}, {''}, {``}, {null}, {undefined}).
+function hasNonEmptyAttr(attrs, names) {
+  const map = attrs instanceof Map ? attrs : parseTopLevelAttrs(attrs);
+  for (const name of names) {
+    const entry = map.get(name);
+    if (!entry) continue;
+    if (entry.kind === 'string') {
+      const cleaned = entry.value
+        .replace(/\{\s*(?:"\s*"|'\s*'|`\s*`|null|undefined)\s*\}/g, '')
+        .trim();
+      if (cleaned.length > 0) return true;
+      continue;
+    }
+    if (entry.kind === 'expr') {
+      const cleanedExpr = entry.value.replace(
+        /\$\{\s*(?:"\s*"|'\s*'|`\s*`|null|undefined)\s*\}/g,
+        ''
+      );
+      if (
+        cleanedExpr.length > 0 &&
+        cleanedExpr !== 'undefined' &&
+        cleanedExpr !== 'null' &&
+        !/^(?:"\s*"|'\s*'|`\s*`)$/.test(cleanedExpr)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// Линейный сканер всех открывающих/закрывающих HTML/Svelte тегов с отслеживанием <form> и <details>
 function scanElements(markup) {
   const elements = [];
+  const detailsNavGroupStack = [];
   let formDepth = 0;
   let i = 0;
   const len = markup.length;
@@ -340,6 +473,7 @@ function scanElements(markup) {
       while (nameEnd < len && isIdentChar(markup.charCodeAt(nameEnd))) nameEnd++;
       const closeName = markup.slice(lt + 2, nameEnd);
       if (closeName === 'form' && formDepth > 0) formDepth--;
+      if (closeName === 'details' && detailsNavGroupStack.length > 0) detailsNavGroupStack.pop();
       const gt = markup.indexOf('>', nameEnd);
       i = gt === -1 ? len : gt + 1;
       continue;
@@ -386,12 +520,129 @@ function scanElements(markup) {
     const attrs = markup.slice(nameEnd, j);
     const selfClosing = j > nameEnd && markup[j - 1] === '/';
     const inForm = formDepth > 0;
-    elements.push({ tag, attrs, index: lt, end: j, inForm });
+    const inNavGroupDetails =
+      detailsNavGroupStack.length > 0 && detailsNavGroupStack[detailsNavGroupStack.length - 1];
+    elements.push({ tag, attrs, index: lt, end: j, inForm, inNavGroupDetails });
     if (tag === 'form' && !selfClosing) formDepth++;
+    if (tag === 'details' && !selfClosing) {
+      const { allClasses } = extractAttrClasses(attrs);
+      detailsNavGroupStack.push(allClasses.includes('nav-group'));
+    }
     i = j + 1;
   }
 
   return elements;
+}
+
+// Рекурсивно извлекает статические токены CSS-классов из JS-выражения внутри class={...}:
+// игнорирует строковые операнды сравнений (===, !==, ==, !=) и разбирает статические сегменты
+// шаблонных литералов `...` (включая вложенные выражения ${...}, но отбрасывая склеенные префиксы/суффиксы).
+function collectClassExprTokens(expr, out) {
+  const len = expr.length;
+  let i = 0;
+  while (i < len) {
+    const ch = expr[i];
+    if (ch === "'" || ch === '"') {
+      const start = i;
+      i++;
+      let val = '';
+      while (i < len && expr[i] !== ch) {
+        if (expr[i] === '\\' && i + 1 < len) {
+          val += expr[i + 1];
+          i += 2;
+        } else {
+          val += expr[i];
+          i++;
+        }
+      }
+      const end = i < len ? i + 1 : len;
+      i = end;
+      const before = expr.slice(0, start);
+      const after = expr.slice(end);
+      if (/(?:===|!==|==|!=)\s*$/.test(before) || /^\s*(?:===|!==|==|!=)/.test(after)) {
+        continue;
+      }
+      if (/^[a-zA-Z0-9_\s-]+$/.test(val)) {
+        for (const tok of val.split(/\s+/)) {
+          if (tok) out.push(tok);
+        }
+      }
+    } else if (ch === '`') {
+      const start = i;
+      i++;
+      let staticChunk = '';
+      const chunks = [];
+      const innerExprs = [];
+      while (i < len && expr[i] !== '`') {
+        if (expr[i] === '\\' && i + 1 < len) {
+          staticChunk += expr[i + 1];
+          i += 2;
+        } else if (expr[i] === '$' && expr[i + 1] === '{') {
+          chunks.push({ text: staticChunk, gluedRight: true });
+          staticChunk = '';
+          i += 2;
+          const innerStart = i;
+          let d = 1;
+          let q = '';
+          while (i < len && d > 0) {
+            const ic = expr[i];
+            if (q) {
+              if (ic === '\\') i++;
+              else if (ic === q) q = '';
+            } else if (ic === "'" || ic === '"' || ic === '`') {
+              q = ic;
+            } else if (ic === '{') {
+              d++;
+            } else if (ic === '}') {
+              d--;
+              if (d === 0) break;
+            }
+            i++;
+          }
+          innerExprs.push(expr.slice(innerStart, i));
+          if (i < len && expr[i] === '}') i++;
+          chunks.push({ markerAfterInterpolation: true });
+        } else {
+          staticChunk += expr[i];
+          i++;
+        }
+      }
+      chunks.push({ text: staticChunk, gluedRight: false });
+      const end = i < len ? i + 1 : len;
+      i = end;
+      const before = expr.slice(0, start);
+      const after = expr.slice(end);
+      const isCompared =
+        /(?:===|!==|==|!=)\s*$/.test(before) || /^\s*(?:===|!==|==|!=)/.test(after);
+      if (!isCompared) {
+        let gluedLeft = false;
+        for (const item of chunks) {
+          if (item.markerAfterInterpolation) {
+            gluedLeft = true;
+            continue;
+          }
+          let t = item.text;
+          if (gluedLeft) {
+            t = t.replace(/^\S+/, '');
+          }
+          if (item.gluedRight) {
+            t = t.replace(/\S+$/, '');
+          }
+          gluedLeft = false;
+          for (const tok of t.split(/\s+/)) {
+            if (tok && /^[a-zA-Z0-9_-]+$/.test(tok)) {
+              out.push(tok);
+            }
+          }
+        }
+      }
+      for (const inner of innerExprs) {
+        collectClassExprTokens(inner, out);
+      }
+    } else {
+      i++;
+    }
+  }
 }
 
 // Извлекает токены классов из class="..." (staticClasses) + директив class:foo и class={[...]}
@@ -428,7 +679,7 @@ function extractAttrClasses(attrs) {
   for (const m of attrs.matchAll(/(?:^|\s)class:([a-zA-Z0-9_-]+)/g)) {
     allClasses.push(m[1]);
   }
-  // Svelte 5 class={[...]} — извлекаем строковые литералы внутри выражения class={...}
+  // Svelte 5 class={[...]} — извлекаем строковые и шаблонные литералы внутри выражения class={...}
   const exprIdx = attrs.search(/(?:^|\s)class\s*=\s*\{/);
   if (exprIdx !== -1) {
     const openBrace = attrs.indexOf('{', exprIdx);
@@ -449,11 +700,7 @@ function extractAttrClasses(attrs) {
       }
     }
     const expr = attrs.slice(openBrace + 1, j - 1);
-    for (const m of expr.matchAll(/['"]([a-zA-Z0-9_\s-]+)['"]/g)) {
-      for (const tok of m[1].split(/\s+/)) {
-        if (tok) allClasses.push(tok);
-      }
-    }
+    collectClassExprTokens(expr, allClasses);
   }
   return { staticClasses, allClasses };
 }
@@ -579,23 +826,42 @@ for (const file of walk(SRC)) {
       }
     }
 
-    // Обязательный aria-label / ariaLabel на .btn-icon-only и <Button iconOnly>
-    if (tag === 'Button' && /\biconOnly\b/.test(attrs) && !isOwn) {
-      const hasLabel =
-        /\b(ariaLabel|aria-label|aria-labelledby)\s*=/.test(attrs) ||
-        /\{\s*ariaLabel\s*\}/.test(attrs);
-      if (!hasLabel) {
+    // Обязательный непустой aria-label / ariaLabel на .btn-icon-only, <Button> и <ActionMenu>
+    if (tag === 'Button' && !isOwn) {
+      const attrMap = parseTopLevelAttrs(attrs);
+      const iconOnlyAttr = attrMap.get('iconOnly');
+      const isIconOnly = Boolean(iconOnlyAttr && iconOnlyAttr.value !== 'false');
+      const hasAriaName = hasNonEmptyAttr(attrMap, ['ariaLabel', 'aria-label', 'aria-labelledby']);
+      if (isIconOnly && !hasAriaName) {
         problems.push(
-          `  src/${rel}:${line}: <Button iconOnly> обязан задавать ariaLabel / aria-label`
+          `  src/${rel}:${line}: <Button iconOnly> обязан задавать непустой ariaLabel / aria-label`
         );
+      } else if (
+        !hasAriaName &&
+        !attrMap.has('...spread') &&
+        attrMap.get('aria-hidden')?.value !== 'true' &&
+        !hasNonEmptyAttr(attrMap, ['children'])
+      ) {
+        const selfClosing = el.end > index && markup[el.end - 1] === '/';
+        const closeBtn = selfClosing ? el.end + 1 : markup.indexOf('</Button>', el.end + 1);
+        const inner = selfClosing || closeBtn === -1 ? '' : markup.slice(el.end + 1, closeBtn);
+        if (!hasVisibleButtonText(inner)) {
+          problems.push(
+            `  src/${rel}:${line}: <Button> без текстового содержимого обязан задавать непустой ariaLabel / aria-label`
+          );
+        }
+      }
+    }
+    if (tag === 'ActionMenu' && !isOwn) {
+      if (!hasNonEmptyAttr(attrs, ['ariaLabel'])) {
+        problems.push(`  src/${rel}:${line}: <ActionMenu> обязан задавать непустой ariaLabel`);
       }
     }
     if (tag === 'button' && !isOwn && !/\baria-hidden\s*=\s*["']true["']/.test(attrs)) {
-      const hasAriaName =
-        /\b(aria-label|aria-labelledby)\s*=/.test(attrs) || /\{\s*aria-label\s*\}/.test(attrs);
+      const hasAriaName = hasNonEmptyAttr(attrs, ['aria-label', 'aria-labelledby']);
       if (clsSet.has('btn-icon-only') && !hasAriaName) {
         problems.push(
-          `  src/${rel}:${line}: .btn-icon-only обязан задавать aria-label / aria-labelledby`
+          `  src/${rel}:${line}: .btn-icon-only обязан задавать непустой aria-label / aria-labelledby`
         );
       } else if (!hasAriaName) {
         const selfClosing = el.end > index && markup[el.end - 1] === '/';
@@ -603,7 +869,7 @@ for (const file of walk(SRC)) {
         const inner = selfClosing || closeBtn === -1 ? '' : markup.slice(el.end + 1, closeBtn);
         if (!hasVisibleButtonText(inner)) {
           problems.push(
-            `  src/${rel}:${line}: <button> без текстового содержимого обязан задавать aria-label / aria-labelledby`
+            `  src/${rel}:${line}: <button> без текстового содержимого обязан задавать непустой aria-label / aria-labelledby`
           );
         }
       }
@@ -616,7 +882,43 @@ for (const file of walk(SRC)) {
       );
     }
 
+    // Обязательный визуальный маркер раскрытия на каждом <summary> (zero-tolerance)
+    if (tag === 'summary') {
+      const selfClosing = el.end > index && markup[el.end - 1] === '/';
+      const closeSummary = selfClosing ? -1 : markup.indexOf('</summary>', el.end + 1);
+      const inner = closeSummary === -1 ? '' : markup.slice(el.end + 1, closeSummary);
+      const hasChevronIcon =
+        /<Icon\b[^>]*\b(?:name\s*=\s*(?:["'][^"']*(?:chevron|arrow|caret)[^"']*["']|\{[^}]*(?:chevron|arrow|caret)[^}]*\})|class\s*=\s*(?:["'][^"']*(?:chevron|arrow)[^"']*["']|\{[^}]*(?:chevron|arrow)[^}]*\}))/.test(
+          inner
+        );
+      const hasMarker =
+        clsSet.has('disclosure-summary') ||
+        clsSet.has('immediate-summary') ||
+        el.inNavGroupDetails ||
+        /\bclass\s*=\s*["'][^"']*(?:chevron-turn|chevron|nav-group-arrow)[^"']*["']/.test(inner) ||
+        hasChevronIcon;
+      if (!hasMarker) {
+        problems.push(
+          `  src/${rel}:${line}: голый <summary> без маркера раскрытия → используйте <Disclosure>`
+        );
+      }
+    }
+
     if (isOwn) continue;
+
+    if (tag === 'input' || tag === 'select' || tag === 'textarea') {
+      const typeMatch = attrs.match(/(?:^|\s)type\s*=\s*["']([a-zA-Z]+)["']/);
+      const fieldType = typeMatch ? typeMatch[1].toLowerCase() : '';
+      const isHiddenInput = tag === 'input' && fieldType === 'hidden';
+      const hasRestSpread = /\{\s*\.\.\.[a-zA-Z_$][\w$]*\s*\}/.test(attrs);
+      if (!isHiddenInput && !hasRestSpread) {
+        const hasIdOrName =
+          /(?:^|\s)(?:id|name)\s*=/.test(attrs) || /\{\s*(?:id|name)\s*\}/.test(attrs);
+        if (!hasIdOrName) {
+          addCount('field-id', rel, line);
+        }
+      }
+    }
 
     if (tag === 'button') {
       if (staticClsSet.has('btn')) addCount('button', rel, line);
@@ -624,8 +926,8 @@ for (const file of walk(SRC)) {
     }
 
     if (tag === 'input') {
-      const typeMatch = attrs.match(/(?:^|\s)type\s*=\s*"([a-z]+)"/);
-      const type = typeMatch ? typeMatch[1] : 'text';
+      const typeMatch = attrs.match(/(?:^|\s)type\s*=\s*["']([a-zA-Z]+)["']/);
+      const type = typeMatch ? typeMatch[1].toLowerCase() : 'text';
       if (type === 'checkbox') {
         addCount('checkbox', rel, line);
         const before = markup.slice(Math.max(0, index - 120), index);
@@ -697,11 +999,30 @@ const baseline = readBaseline(isUpdate);
 const total = (k) => Object.values(counts[k]).reduce((a, b) => a + b, 0);
 const summary = () => KINDS.map((k) => `${k} ${total(k)}`).join(', ');
 
+for (const forbidden of ZERO_FIELD_ID_FILES) {
+  if (Object.hasOwn(counts['field-id'], forbidden)) {
+    problems.push(
+      `  [field-id] src/${forbidden}: ${counts['field-id'][forbidden]} → нативные поля без id/name в ${forbidden} запрещены (zero-tolerance); строки ${where['field-id'][forbidden].join(', ')}`
+    );
+  }
+  if (!isUpdate && Object.hasOwn(baseline['field-id'], forbidden)) {
+    problems.push(
+      `  [field-id] controls-baseline.json: запрещена запись ${forbidden} в секции field-id`
+    );
+  }
+}
+
 if (isUpdate) {
+  if (problems.length > 0) {
+    console.error('check-controls: обновление базы прервано из-за нарушений:');
+    for (const p of problems) console.error(p);
+    process.exit(1);
+  }
   const next = Object.create(null);
   for (const k of KINDS) {
     next[k] = Object.create(null);
     for (const f of Object.keys(counts[k]).sort()) {
+      if (k === 'field-id' && ZERO_FIELD_ID_FILES.has(f)) continue;
       const n = counts[k][f];
       const prev = Object.hasOwn(baseline[k], f) && baseline[k][f] > 0 ? baseline[k][f] : n;
       next[k][f] = Math.min(n, prev);
@@ -709,7 +1030,7 @@ if (isUpdate) {
   }
   fs.writeFileSync(BASELINE, JSON.stringify(next, null, 2) + '\n');
   console.log(`check-controls: база обновлена — ${summary()}`);
-  process.exit(problems.length ? 1 : 0);
+  process.exit(0);
 }
 
 const HINT = Object.assign(Object.create(null), {
@@ -717,7 +1038,8 @@ const HINT = Object.assign(Object.create(null), {
   input: '<Input>',
   checkbox: '<Checkbox> или <Toggle>',
   override: 'вариант или размер Button/Input вместо перекраски .btn/.input',
-  svg: '<Icon name=…> (новая иконка — файл в lib/components/icons)'
+  svg: '<Icon name=…> (новая иконка — файл в lib/components/icons)',
+  'field-id': 'задайте id/name или оберните в <FormField> / <Input> / <Select> / <Checkbox>'
 });
 
 let stale = 0;

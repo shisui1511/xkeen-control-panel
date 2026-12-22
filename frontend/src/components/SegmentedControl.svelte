@@ -34,9 +34,18 @@
     onchange?: (value: string) => void;
     /** Значения, показываемые в частично выбранном виде (aria-pressed="mixed"). */
     partial?: string[];
+    /** Без внешней обводки и подложки (для встраивания внутрь FilterToolbar без двойной рамки). */
+    bare?: boolean;
   }
 
-  let { items, value = $bindable(), ariaLabel, onchange, partial = [] }: Props = $props();
+  let {
+    items,
+    value = $bindable(),
+    ariaLabel,
+    onchange,
+    partial = [],
+    bare = false
+  }: Props = $props();
 
   function pressedState(item: SegmentItem): boolean | 'mixed' {
     if (item.value === value) return true;
@@ -51,7 +60,12 @@
   }
 </script>
 
-<div class="seg" role="group" aria-label={ariaLabel} {@attach slidingIndicator('.seg-item.active')}>
+<div
+  class={['seg', { 'seg-bare': bare }]}
+  role="group"
+  aria-label={ariaLabel}
+  {@attach slidingIndicator('.seg-item.active')}
+>
   {#each items as item (item.value)}
     <button
       type="button"
@@ -97,6 +111,12 @@
     padding: var(--spacing-0-5);
     gap: var(--spacing-0-5);
     scrollbar-width: none;
+  }
+
+  .seg.seg-bare {
+    background: transparent;
+    border-color: transparent;
+    padding: 0;
   }
 
   .seg::-webkit-scrollbar {

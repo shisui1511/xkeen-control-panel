@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t, tp } from '../../../i18n';
+  import Disclosure from '../../Disclosure.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import type {
     PreviewView,
@@ -125,14 +126,13 @@
   <div class="pv-err-text">
     <strong>{text.title}</strong>
     <span class="pv-hint">{text.hint}</span>
-    <details class="pv-details">
-      <summary>{$t('cfg.nodes.details')}</summary>
+    <Disclosure class="pv-details" label={$t('cfg.nodes.details')}>
       <ul class="pv-detail-list">
         {#each errorDetailLines(e, $t, file) as line (line)}
           <li>{line}</li>
         {/each}
       </ul>
-    </details>
+    </Disclosure>
   </div>
 {/snippet}
 
@@ -169,7 +169,7 @@
     {/if}
 
     {#if preview.nodes_only}
-      <div class="alert pv-alert pv-alert-info" data-testid="nodes-preview-nodes-only">
+      <div class="alert alert-info pv-alert" data-testid="nodes-preview-nodes-only">
         <Icon name="info" size={16} class="pv-alert-icon" />
         <span>{$t('cfg.nodes.nodes_only')}</span>
       </div>
@@ -317,7 +317,7 @@
     gap: var(--spacing-3);
     min-width: 0;
     font-size: var(--font-size-base);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
   }
 
   .pv-loading {
@@ -455,15 +455,9 @@
     min-width: 0;
   }
 
-  .pv-alert-info {
-    background: var(--bg-elevated);
-    border-color: var(--border-strong);
-    color: var(--fg-secondary);
-  }
-
   .pv-alert :global(.pv-alert-icon) {
     flex-shrink: 0;
-    margin-top: 3px;
+    margin-top: var(--spacing-0-5);
   }
 
   .pv-err-text {
@@ -493,19 +487,21 @@
     word-break: break-word;
   }
 
-  .pv-details {
+  .pv-err-text :global(.pv-details) {
     font-size: var(--font-size-xs);
     color: var(--fg-secondary);
   }
 
-  .pv-details summary {
-    cursor: pointer;
-    font-weight: 600;
-    min-height: 24px;
+  .pv-err-text :global(.pv-details .disclosure-summary) {
+    font-size: var(--font-size-xs);
+  }
+
+  .pv-err-text :global(.pv-details .disclosure-body) {
+    padding-top: var(--spacing-1);
   }
 
   .pv-detail-list {
-    margin: var(--spacing-1) 0 0;
+    margin: 0;
     padding-left: var(--spacing-4);
     font-family: var(--font-family-mono);
     font-weight: 400;
@@ -516,12 +512,6 @@
   @media (pointer: coarse), (max-width: 768px) {
     .pv-toggle {
       min-height: 44px;
-    }
-
-    .pv-details summary {
-      min-height: 44px;
-      display: flex;
-      align-items: center;
     }
   }
 </style>

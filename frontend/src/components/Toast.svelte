@@ -1,11 +1,17 @@
 <script lang="ts">
   import { toastStore, type ToastItem } from '../stores';
   import Icon, { type IconName } from '../lib/components/Icon.svelte';
+  import Button from './Button.svelte';
   import { t } from '../i18n';
   import { fly, flip, easeOut, DURATION } from '../lib/motion.svelte';
 
   function dismiss(id: number) {
     toastStore.update((items) => items.filter((t) => t.id !== id));
+  }
+
+  function handleAction(item: ToastItem) {
+    item.action?.onClick();
+    dismiss(item.id);
   }
 
   function getIconName(type: ToastItem['type']): IconName {
@@ -40,16 +46,14 @@
       </span>
       <span class="toast__message">{toast.message}</span>
       {#if toast.action}
-        <button
-          type="button"
-          class="btn btn-secondary toast__action"
-          onclick={() => {
-            toast.action?.onClick();
-            dismiss(toast.id);
-          }}
+        <Button
+          variant="secondary"
+          size="sm"
+          class="toast__action"
+          onclick={() => handleAction(toast)}
         >
           {toast.action.label}
-        </button>
+        </Button>
       {/if}
       <button
         type="button"
@@ -57,7 +61,7 @@
         onclick={() => dismiss(toast.id)}
         aria-label={$t('app.dismiss')}
       >
-        ×
+        <Icon name="close" size={14} />
       </button>
     </div>
   {/each}
@@ -128,10 +132,10 @@
   .toast__message {
     flex: 1;
     min-width: 0;
-    line-height: 1.4;
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
   }
-  .toast__action {
+  .toast :global(.toast__action) {
     flex-shrink: 0;
     padding: var(--spacing-1) var(--spacing-2-5);
     font-size: var(--font-size-xs);
@@ -174,10 +178,17 @@
   }
 
   @media (max-width: 768px), (pointer: coarse) {
+    .toast :global(.toast__action) {
+      min-width: 44px;
+      min-height: 44px;
+      touch-action: manipulation;
+    }
+
     .toast__close {
       min-width: 44px;
       min-height: 44px;
       padding: 0;
+      touch-action: manipulation;
     }
   }
 </style>

@@ -2,6 +2,7 @@
   import { t } from '../../../i18n';
   import { showToast } from '../../../stores';
   import { onDestroy } from 'svelte';
+  import Disclosure from '../../Disclosure.svelte';
   import Input from '../../Input.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import Section from '../../Section.svelte';
@@ -297,72 +298,76 @@
       </div>
 
       {#if xrayInstalled}
-        <details class="probe-advanced" data-testid="probe-advanced">
-          <summary>{$t('cfg.groups.probe_advanced')}</summary>
-          <div class="probe-advanced-body">
-            <div class="probe-fields probe-fields-adv">
-              <div
-                class="probe-field probe-mono"
-                data-testid="probe-connectivity"
-                onchange={() => onField('connectivity')}
-              >
-                <Input
-                  id="{uid}-connectivity"
-                  label={$t('cfg.groups.probe_connectivity')}
-                  bind:value={connectivity}
-                  maxlength={MAX_URL}
-                  error={connectivityError}
-                />
-                {#if connectivityText === '' && !connectivityError}
-                  <p class="probe-hint">
-                    {$t('cfg.sec.default_hint', { value: $t('cfg.groups.probe_default_empty') })}
-                  </p>
-                {/if}
-              </div>
-              <div
-                class="probe-field probe-mono"
-                data-testid="probe-sampling"
-                onchange={() => onField('sampling')}
-              >
-                <Input
-                  id="{uid}-sampling"
-                  type="number"
-                  label={$t('cfg.groups.probe_sampling')}
-                  bind:value={sampling}
-                  error={samplingError}
-                />
-                {#if samplingText === '' && !samplingError}
-                  <p class="probe-hint">
-                    {$t('cfg.sec.default_hint', { value: String(DEFAULT_SAMPLING) })}
-                  </p>
-                {/if}
-              </div>
-            </div>
-            <div class="probe-field probe-mono">
-              <label class="form-label" for="{uid}-raw">{$t('cfg.groups.probe_raw')}</label>
-              <textarea
-                id="{uid}-raw"
-                class="input probe-raw"
-                class:input-error={!!rawError}
-                rows="6"
-                spellcheck="false"
-                autocomplete="off"
-                autocapitalize="off"
-                data-testid="probe-raw"
-                aria-invalid={rawError ? 'true' : 'false'}
-                aria-describedby={rawError ? `${uid}-raw-error` : undefined}
-                bind:value={raw}
-                oninput={onRawInput}
-                onchange={onRawChange}></textarea>
-              {#if rawError}
-                <span class="error-text" id="{uid}-raw-error" data-testid="probe-raw-error">
-                  {rawError}
-                </span>
+        <Disclosure
+          class="probe-advanced"
+          bodyClass="probe-advanced-body"
+          testid="probe-advanced"
+          label={$t('cfg.groups.probe_advanced')}
+        >
+          <div class="probe-fields probe-fields-adv">
+            <div
+              class="probe-field"
+              data-testid="probe-connectivity"
+              onchange={() => onField('connectivity')}
+            >
+              <Input
+                id="{uid}-connectivity"
+                mono
+                label={$t('cfg.groups.probe_connectivity')}
+                bind:value={connectivity}
+                maxlength={MAX_URL}
+                error={connectivityError}
+              />
+              {#if connectivityText === '' && !connectivityError}
+                <p class="probe-hint">
+                  {$t('cfg.sec.default_hint', { value: $t('cfg.groups.probe_default_empty') })}
+                </p>
               {/if}
             </div>
-            <p class="probe-hint probe-note">{$t('cfg.groups.probe_mihomo_note')}</p>
+            <div
+              class="probe-field"
+              data-testid="probe-sampling"
+              onchange={() => onField('sampling')}
+            >
+              <Input
+                id="{uid}-sampling"
+                mono
+                type="number"
+                label={$t('cfg.groups.probe_sampling')}
+                bind:value={sampling}
+                error={samplingError}
+              />
+              {#if samplingText === '' && !samplingError}
+                <p class="probe-hint">
+                  {$t('cfg.sec.default_hint', { value: String(DEFAULT_SAMPLING) })}
+                </p>
+              {/if}
+            </div>
           </div>
-        </details>
+          <div class="probe-field">
+            <label class="form-label" for="{uid}-raw">{$t('cfg.groups.probe_raw')}</label>
+            <textarea
+              id="{uid}-raw"
+              name="{uid}-raw"
+              class={['input input-mono probe-raw', { 'input-error': !!rawError }]}
+              rows="6"
+              spellcheck="false"
+              autocomplete="off"
+              autocapitalize="off"
+              data-testid="probe-raw"
+              aria-invalid={rawError ? 'true' : 'false'}
+              aria-describedby={rawError ? `${uid}-raw-error` : undefined}
+              bind:value={raw}
+              oninput={onRawInput}
+              onchange={onRawChange}></textarea>
+            {#if rawError}
+              <span class="error-text" id="{uid}-raw-error" data-testid="probe-raw-error">
+                {rawError}
+              </span>
+            {/if}
+          </div>
+          <p class="probe-hint probe-note">{$t('cfg.groups.probe_mihomo_note')}</p>
+        </Disclosure>
       {/if}
     </div>
   {/if}
@@ -396,12 +401,6 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 160px);
   }
 
-  .probe-mono :global(.input) {
-    font-family: var(--font-family-mono);
-    font-size: var(--font-size-xs);
-    overflow-wrap: anywhere;
-  }
-
   .probe-raw {
     width: 100%;
     min-width: 0;
@@ -413,21 +412,7 @@
     scrollbar-width: thin;
   }
 
-  .probe-advanced {
-    min-width: 0;
-  }
-
-  .probe-advanced summary {
-    display: flex;
-    align-items: center;
-    min-height: 32px;
-    font-size: var(--font-size-sm);
-    font-weight: 600;
-    color: var(--fg-secondary);
-    cursor: pointer;
-  }
-
-  .probe-advanced-body {
+  .probe-body :global(.probe-advanced-body) {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-3);
@@ -454,7 +439,6 @@
   }
 
   @media (pointer: coarse), (max-width: 768px) {
-    .probe-advanced summary,
     .probe-toggle {
       min-height: 44px;
     }

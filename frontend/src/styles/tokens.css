@@ -93,6 +93,10 @@
   --mhdr-total: calc(var(--mhdr-h) + var(--safe-top));
   --form-max-w: 880px;
   --container-max-w: 2400px;
+  --modal-max-w: 520px;
+  --vv-height: 92dvh;
+  --vv-kb-inset: 0px;
+  --vv-offset-top: 0px;
   --blur-chrome: 12px;
 
   /* Density contract — default (comfortable)

@@ -325,29 +325,68 @@ export interface ConfirmRequest {
 
 export const confirmStore = writable<ConfirmRequest | null>(null);
 
+let activeConfirm: ConfirmRequest | null = null;
+
+/**
+ * Завершает активный запрос подтверждения значением result ровно один раз
+ * и очищает confirmStore.
+ */
+export function resolveActiveConfirm(result: boolean): void {
+  const current = activeConfirm;
+  activeConfirm = null;
+  confirmStore.set(null);
+  current?.resolve(result);
+}
+
+export function showConfirm(options: Omit<ConfirmRequest, 'resolve'>): Promise<boolean>;
+export function showConfirm(
+  title: string,
+  message?: string,
+  confirmLabel?: string,
+  cancelLabel?: string
+): Promise<boolean>;
 export function showConfirm(
   titleOrOptions: string | Omit<ConfirmRequest, 'resolve'>,
   message?: string,
   confirmLabel?: string,
   cancelLabel?: string
 ): Promise<boolean> {
+  if (activeConfirm) {
+    const prev = activeConfirm;
+    activeConfirm = null;
+    prev.resolve(false);
+  }
   return new Promise((resolve) => {
+    let settled = false;
+    let request: ConfirmRequest;
+    const safeResolve = (v: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (activeConfirm === request) {
+        activeConfirm = null;
+      }
+      resolve(v);
+    };
+
     if (typeof titleOrOptions === 'object' && titleOrOptions !== null) {
-      confirmStore.set({
+      request = {
         variant: 'danger',
         ...titleOrOptions,
-        resolve
-      });
+        resolve: safeResolve
+      };
     } else {
-      confirmStore.set({
+      request = {
         title: String(titleOrOptions),
         message,
         confirmLabel,
         cancelLabel,
         variant: 'danger',
-        resolve
-      });
+        resolve: safeResolve
+      };
     }
+
+    activeConfirm = request;
+    confirmStore.set(request);
   });
 }
 

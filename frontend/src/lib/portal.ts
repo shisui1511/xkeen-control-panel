@@ -1,31 +1,92 @@
 import type { Attachment } from 'svelte/attachments';
 
-const managedFocusNodes = new WeakSet<HTMLElement>();
+let bodyScrollLockCount = 0;
+let lockedScrollY = 0;
 
-const FOCUSABLE_SELECTOR =
-  'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+/**
+ * Стековая блокировка прокрутки документа через класс body.drawer-locked.
+ * Сохраняет текущую позицию прокрутки на первом слое и увеличивает счётчик.
+ */
+export function acquireBodyScrollLock(): void {
+  if (bodyScrollLockCount === 0) {
+    lockedScrollY = window.scrollY;
+    document.body.style.top = `-${lockedScrollY}px`;
+    document.body.classList.add('drawer-locked');
+  }
+  bodyScrollLockCount += 1;
+}
+
+/**
+ * Сбрасывает сохранённую вертикальную позицию прокрутки при смене страницы
+ * под открытым модальным слоем или мобильным меню.
+ */
+export function resetBodyScrollLockPosition(): void {
+  lockedScrollY = 0;
+  if (bodyScrollLockCount > 0) {
+    document.body.style.top = '0px';
+  }
+}
+
+/**
+ * Освобождает один уровень стековой блокировки прокрутки документа.
+ * Снимает body.drawer-locked и восстанавливает scrollY строго при возврате счётчика к 0.
+ */
+export function releaseBodyScrollLock(): void {
+  if (bodyScrollLockCount === 0) return;
+  bodyScrollLockCount -= 1;
+  if (bodyScrollLockCount === 0) {
+    const restoreY = lockedScrollY;
+    lockedScrollY = 0;
+    document.body.classList.remove('drawer-locked');
+    document.body.style.top = '';
+    window.scrollTo(0, restoreY);
+  }
+}
+
+export const FOCUSABLE_SELECTOR =
+  'button, [href], input:not([type="hidden"]), select, textarea, summary, [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Проверяет, скрыт ли элемент в теле свёрнутого <details:not([open])>.
+ * Первый прямой дочерний <summary> закрытого <details> остаётся видимым заголовком и не исключается.
+ */
+export function isInsideClosedDetails(el: Element): boolean {
+  let cur: Element | null = el;
+  while (cur) {
+    const parent: Element | null = cur.parentElement;
+    if (parent instanceof HTMLDetailsElement && !parent.open) {
+      const firstSummary = Array.from(parent.children).find((c) => c.tagName === 'SUMMARY');
+      if (cur !== firstSummary) return true;
+    }
+    cur = parent;
+  }
+  return false;
+}
+
+export function isFocusableVisible(el: HTMLElement): boolean {
+  if (el.tabIndex < 0) return false;
+  if (el.matches(':disabled') || (el as HTMLButtonElement).disabled) return false;
+  if (el.getAttribute('aria-disabled') === 'true') return false;
+  if (el.closest('[inert], [aria-hidden="true"]')) return false;
+  if (isInsideClosedDetails(el)) return false;
+  if (el.getClientRects().length === 0) return false;
+  return getComputedStyle(el).visibility !== 'hidden';
+}
+
+export function getFocusableElements(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    isFocusableVisible
+  );
+}
 
 /**
  * Переносит живой DOM-узел в document.body, выводя его из локальных контекстов
  * наложения и overflow-контейнеров, и удаляет узел при размонтировании.
- * Если внутри узла находился фокус (и узел не управляется отдельным portalFocus),
- * возвращает фокус на предыдущий активный элемент вместо сброса на document.body.
  */
 export const portalToBody: Attachment<HTMLElement> = (node) => {
-  if (typeof document === 'undefined') return;
-  const previousActive =
-    document.activeElement instanceof HTMLElement ? document.activeElement : null;
   document.body.appendChild(node);
   return () => {
-    const hadFocus = !managedFocusNodes.has(node) && node.contains(document.activeElement);
     node.remove();
-    if (
-      hadFocus &&
-      (document.activeElement === document.body || !document.activeElement) &&
-      previousActive?.isConnected
-    ) {
-      previousActive.focus({ preventScroll: true });
-    }
   };
 };
 
@@ -38,11 +99,9 @@ export const portalToBody: Attachment<HTMLElement> = (node) => {
  */
 export function portalFocus(
   getTrigger?: () => HTMLElement | null | undefined,
-  options?: { initialFocus?: 'first' | 'container' }
+  options?: { initialFocus?: 'first' | 'container'; restoreFocus?: () => boolean }
 ): Attachment<HTMLElement> {
   return (node) => {
-    if (typeof document === 'undefined') return;
-    managedFocusNodes.add(node);
     const triggerEl =
       getTrigger?.() ??
       (document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -56,7 +115,7 @@ export function portalFocus(
         node.focus({ preventScroll: true });
         return;
       }
-      const first = node.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      const first = getFocusableElements(node)[0];
       if (first) {
         first.focus({ preventScroll: true });
       } else {
@@ -78,8 +137,10 @@ export function portalFocus(
         return;
       }
       const items = Array.from(
-        node.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)')
-      );
+        node.querySelectorAll<HTMLElement>(
+          '[role^="menuitem"]:not(:disabled):not([aria-disabled="true"])'
+        )
+      ).filter(isFocusableVisible);
       if (items.length === 0) return;
       event.preventDefault();
       const currentIdx = items.indexOf(document.activeElement as HTMLElement);
@@ -101,11 +162,11 @@ export function portalFocus(
     }
 
     return () => {
-      managedFocusNodes.delete(node);
       cancelAnimationFrame(raf);
       if (isMenu) {
         node.removeEventListener('keydown', onKeyDown);
       }
+      if (options?.restoreFocus && !options.restoreFocus()) return;
       const active = document.activeElement;
       const focusLost =
         !active || active === document.body || !active.isConnected || node.contains(active);
@@ -123,9 +184,6 @@ export function portalFocus(
  */
 export function observeViewportReposition(place: () => void): () => void {
   place();
-  if (typeof window === 'undefined') {
-    return () => {};
-  }
 
   let raf = 0;
   const schedule = () => {
@@ -160,9 +218,6 @@ export function clampToViewport(
   height: number,
   margin = 8
 ): { left: number; top: number } {
-  if (typeof window === 'undefined') {
-    return { left: Math.max(margin, x), top: Math.max(margin, y) };
-  }
   const maxLeft = Math.max(margin, window.innerWidth - width - margin);
   const maxTop = Math.max(margin, window.innerHeight - height - margin);
   return {

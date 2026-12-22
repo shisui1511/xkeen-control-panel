@@ -65,6 +65,12 @@
   import { tabFromHash, legacyRedirectHash } from './lib/tabFromHash';
   import { constructorHash, editorHash, legacyEditorFile } from './lib/editorRoute';
   import { swipeToDismiss, pullToRefresh } from './lib/gestures';
+  import {
+    acquireBodyScrollLock,
+    getFocusableElements,
+    releaseBodyScrollLock,
+    resetBodyScrollLockPosition
+  } from './lib/portal';
   import DashboardPulse from './components/dashboard/DashboardPulse.svelte';
   import DashboardProblems from './components/dashboard/DashboardProblems.svelte';
   import SetupChecklistCard from './components/dashboard/SetupChecklistCard.svelte';
@@ -112,7 +118,6 @@
   const drawerIsModal = $derived(isMobile && $isSidebarOpen);
 
   let previouslyFocusedElement: HTMLElement | null = null;
-  let lockedScrollY = 0;
 
   // Dashboard live monitoring state
   interface Kernel {
@@ -556,10 +561,10 @@
   }
 
   // Новая страница открывается сверху, а не с прокруткой предыдущей.
-  // lockedScrollY обнуляется, иначе закрытие мобильного меню вернёт
-  // позицию старой страницы.
+  // Сохранённый scrollY в общем стеке обнуляется, иначе закрытие мобильного меню
+  // или диалога вернёт позицию старой страницы.
   function resetScrollForNewTab() {
-    lockedScrollY = 0;
+    resetBodyScrollLockPosition();
     window.scrollTo(0, 0);
   }
 
@@ -617,11 +622,7 @@
   }
 
   function getDrawerFocusables(drawer: HTMLElement): HTMLElement[] {
-    const selectors =
-      'summary, button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
-    return Array.from(drawer.querySelectorAll(selectors)).filter(
-      (el) => !(el as HTMLElement).closest('details:not([open])')
-    ) as HTMLElement[];
+    return getFocusableElements(drawer);
   }
 
   function handleDrawerKeydown(e: KeyboardEvent) {
@@ -641,17 +642,11 @@
       }
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
-      const active = document.activeElement;
-      if (e.shiftKey) {
-        if (active === first) {
-          last.focus();
-          e.preventDefault();
-        }
-      } else {
-        if (active === last) {
-          first.focus();
-          e.preventDefault();
-        }
+      const active = document.activeElement as HTMLElement | null;
+      const outsideList = !active || !focusables.includes(active);
+      if (outsideList || active === (e.shiftKey ? first : last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
       }
     }
   }
@@ -673,21 +668,12 @@
     }
   };
 
-  // scrollY-preserving body scroll-lock (RESEARCH §2), reactive on drawerIsModal so
-  // it auto-releases on close and on nav-item auto-close (pitfall 6 — no stuck state).
+  // Стековая блокировка прокрутки body.drawer-locked (D-05), общая с Modal и ResponsiveSidebarPanel.
   const drawerScrollLock: Attachment<HTMLElement> = () => {
-    if (drawerIsModal) {
-      lockedScrollY = window.scrollY;
-      document.body.style.top = `-${lockedScrollY}px`;
-      document.body.classList.add('drawer-locked');
-    } else {
-      document.body.classList.remove('drawer-locked');
-      document.body.style.top = '';
-      window.scrollTo(0, lockedScrollY);
-    }
+    if (!drawerIsModal) return;
+    acquireBodyScrollLock();
     return () => {
-      document.body.classList.remove('drawer-locked');
-      document.body.style.top = '';
+      releaseBodyScrollLock();
     };
   };
 
@@ -934,17 +920,14 @@
 
   <!-- Off-canvas overlay (mobile only) -->
   <div
-    class="sidebar-overlay"
-    class:hidden={!$isSidebarOpen}
+    class={['sidebar-overlay', { hidden: !$isSidebarOpen }]}
     onclick={closeSidebar}
     role="presentation"
   ></div>
 
   <!-- Sidebar -->
   <div
-    class="sidebar"
-    class:sidebar-open={$isSidebarOpen}
-    class:rail={$isSidebarCollapsed}
+    class={['sidebar', { 'sidebar-open': $isSidebarOpen, rail: $isSidebarCollapsed }]}
     {@attach drawerFocus}
     {@attach drawerScrollLock}
     {@attach drawerSwipe}
@@ -970,7 +953,7 @@
   </div>
 
   <!-- Main content area -->
-  <div class="main-content" class:rail={$isSidebarCollapsed} inert={drawerIsModal}>
+  <div class={['main-content', { rail: $isSidebarCollapsed }]} inert={drawerIsModal}>
     <!-- Mihomo offline warning banner / Restarting notice -->
     <!-- Mihomo не установлен — страницы сами говорят об этом пустым состоянием со ссылкой на «Сервисы»;
          красный баннер «API офлайн» с таймером повтора в этом случае только пугает -->
@@ -1419,7 +1402,7 @@
   .service-restarting-banner,
   .panel-reconnect-banner {
     margin: var(--spacing-3) var(--spacing-4) 0;
-    padding: var(--spacing-3) 18px;
+    padding: var(--spacing-3) var(--spacing-4);
     background: var(--accent-soft);
     border: 1px solid var(--accent);
     border-radius: var(--radius-md);

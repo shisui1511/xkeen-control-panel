@@ -6,6 +6,7 @@
   import Button from '../../Button.svelte';
   import Input from '../../Input.svelte';
   import Select from '../../Select.svelte';
+  import Disclosure from '../../Disclosure.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import { handleLayerError, refetchLayerState } from '../../../lib/configLayer';
   import {
@@ -142,14 +143,52 @@
     }
   }
 
+  function fallbackCopyText(text: string): boolean {
+    const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.pointerEvents = 'none';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    if (prevFocus?.isConnected) {
+      prevFocus.focus({ preventScroll: true });
+    }
+    return ok;
+  }
+
   async function copyUrl() {
     urlBusy = true;
+    let url = '';
     try {
-      const url = urlFull ?? (await revealUrl(source.id));
-      await navigator.clipboard.writeText(url);
-      showToast('success', $t('cfg.nodes.copied'));
+      url = urlFull !== null ? urlEdit : await revealUrl(source.id);
     } catch (err) {
       handleLayerError(err);
+      urlBusy = false;
+      return;
+    }
+    try {
+      let copied = false;
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(url);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+      if (!copied) copied = fallbackCopyText(url);
+      if (copied) showToast('success', $t('cfg.nodes.copied'));
+      else showToast('error', $t('rules.clipboard_error'));
     } finally {
       urlBusy = false;
     }
@@ -183,12 +222,18 @@
   title={$t('cfg.nodes.settings_title')}
   maxWidth="560px"
   testid="nodes-settings-modal"
+  closeDisabled={saving}
   onclose={close}
 >
   <div class="ss-body">
     <div>
-      <Input id="{uid}-name" label={$t('cfg.nodes.settings_name')} bind:value={name} />
-      <p class="ss-hint">{$t('cfg.nodes.settings_name_hint')}</p>
+      <Input
+        id="{uid}-name"
+        name="{uid}-name"
+        label={$t('cfg.nodes.settings_name')}
+        hint={$t('cfg.nodes.settings_name_hint')}
+        bind:value={name}
+      />
     </div>
 
     <div class="ss-field">
@@ -197,11 +242,12 @@
         <code class="ss-url" data-testid="nodes-settings-url">
           {source.url_masked ?? ''}
         </code>
-        <p class="ss-hint">{$t('cfg.nodes.settings_url_hint')}</p>
+        <p class="form-hint">{$t('cfg.nodes.settings_url_hint')}</p>
       {:else}
         <textarea
           id="{uid}-url"
-          class="input ss-mono"
+          name="{uid}-url"
+          class="input input-mono ss-mono"
           rows="2"
           spellcheck="false"
           autocomplete="off"
@@ -211,9 +257,9 @@
           data-testid="nodes-settings-url-input"></textarea>
       {/if}
       <div class="ss-row">
-        <button
-          type="button"
-          class="btn btn-secondary btn-sm"
+        <Button
+          variant="secondary"
+          size="sm"
           disabled={urlBusy}
           aria-pressed={urlFull !== null}
           data-testid="nodes-settings-url-reveal"
@@ -221,17 +267,17 @@
         >
           <Icon name={urlFull !== null ? 'eye-off' : 'eye'} size={14} />
           {urlFull !== null ? $t('cfg.nodes.hide') : $t('cfg.nodes.reveal')}
-        </button>
-        <button
-          type="button"
-          class="btn btn-secondary btn-sm"
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
           disabled={urlBusy}
           data-testid="nodes-settings-url-copy"
           onclick={copyUrl}
         >
           <Icon name="copy" size={14} />
           {$t('cfg.nodes.copy')}
-        </button>
+        </Button>
       </div>
     </div>
 
@@ -239,14 +285,16 @@
       <label class="form-label" for="{uid}-exclude">{$t('cfg.nodes.settings_exclude')}</label>
       <textarea
         id="{uid}-exclude"
-        class="input ss-mono"
+        name="{uid}-exclude"
+        class="input input-mono ss-mono"
         rows={excludeRows}
         spellcheck="false"
         autocomplete="off"
         autocapitalize="off"
+        aria-describedby="{uid}-exclude-hint"
         bind:value={exclude}
         data-testid="nodes-settings-exclude"></textarea>
-      <p class="ss-hint">{$t('cfg.nodes.settings_exclude_hint')}</p>
+      <p class="form-hint" id="{uid}-exclude-hint">{$t('cfg.nodes.settings_exclude_hint')}</p>
     </div>
 
     <div class="ss-field">
@@ -261,40 +309,44 @@
       />
     </div>
 
-    <details class="ss-advanced" data-testid="nodes-settings-advanced">
-      <summary>{$t('cfg.nodes.advanced')}</summary>
-      <div class="ss-advanced-body">
-        <div class="ss-hwid">
-          <Input
-            id="{uid}-hwid"
-            label={$t('cfg.nodes.hwid_label')}
-            placeholder={$t('cfg.nodes.hwid_placeholder')}
-            disabled={hwidReset}
-            bind:value={hwid}
-          />
+    <Disclosure
+      class="ss-advanced"
+      bodyClass="ss-advanced-body"
+      testid="nodes-settings-advanced"
+      label={$t('cfg.nodes.advanced')}
+    >
+      <Input
+        id="{uid}-hwid"
+        name="{uid}-hwid"
+        mono
+        autocomplete="off"
+        label={$t('cfg.nodes.hwid_label')}
+        placeholder={$t('cfg.nodes.hwid_placeholder')}
+        hint={$t('cfg.nodes.hwid_hint')}
+        aria-describedby={hwidCustom ? `${uid}-hwid-custom` : undefined}
+        disabled={hwidReset}
+        bind:value={hwid}
+      />
+      {#if hwidCustom}
+        <p class="form-hint" id="{uid}-hwid-custom" data-testid="nodes-settings-hwid-custom">
+          {$t('cfg.nodes.hwid_custom_set')}
+        </p>
+        <div class="ss-row">
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-pressed={hwidReset}
+            data-testid="nodes-settings-hwid-reset"
+            onclick={() => (hwidReset = !hwidReset)}
+          >
+            {$t('cfg.nodes.hwid_reset')}
+          </Button>
+          {#if hwidReset}
+            <span class="form-hint">{$t('cfg.nodes.hwid_reset_on')}</span>
+          {/if}
         </div>
-        <p class="ss-hint">{$t('cfg.nodes.hwid_hint')}</p>
-        {#if hwidCustom}
-          <p class="ss-hint" data-testid="nodes-settings-hwid-custom">
-            {$t('cfg.nodes.hwid_custom_set')}
-          </p>
-          <div class="ss-row">
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm"
-              aria-pressed={hwidReset}
-              data-testid="nodes-settings-hwid-reset"
-              onclick={() => (hwidReset = !hwidReset)}
-            >
-              {$t('cfg.nodes.hwid_reset')}
-            </button>
-            {#if hwidReset}
-              <span class="ss-hint">{$t('cfg.nodes.hwid_reset_on')}</span>
-            {/if}
-          </div>
-        {/if}
-      </div>
-    </details>
+      {/if}
+    </Disclosure>
 
     {#if saveError}
       <div class="alert alert-error ss-alert" role="alert" data-testid="nodes-settings-error">
@@ -302,8 +354,13 @@
         <span>{saveError}</span>
       </div>
     {/if}
+  </div>
 
+  {#snippet footer()}
     <div class="ss-footer">
+      <Button variant="secondary" disabled={saving} onclick={close}>
+        {$t('cfg.nodes.cancel')}
+      </Button>
       <Button
         variant="primary"
         disabled={!changed}
@@ -314,11 +371,8 @@
       >
         {$t('cfg.nodes.save_draft')}
       </Button>
-      <Button variant="secondary" disabled={saving} onclick={close}>
-        {$t('cfg.nodes.cancel')}
-      </Button>
     </div>
-  </div>
+  {/snippet}
 </Modal>
 
 <style>
@@ -346,16 +400,14 @@
     overflow: hidden;
   }
 
-  .ss-hint {
-    margin: var(--spacing-1) 0 0;
-    font-size: var(--font-size-xs);
-    font-weight: 400;
-    line-height: 1.4;
-    color: var(--fg-dim);
+  .ss-body :global(.form-hint) {
+    margin-bottom: 0;
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
   }
 
-  .ss-field > .ss-hint {
+  .ss-field > .form-hint,
+  .ss-row > .form-hint {
     margin-top: 0;
   }
 
@@ -383,40 +435,19 @@
     padding: var(--spacing-2) var(--spacing-3);
     resize: vertical;
     overflow-y: auto;
-    font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
     font-weight: 400;
-    line-height: 1.5;
+    line-height: var(--leading-mono);
     overflow-wrap: anywhere;
     word-break: break-word;
     white-space: pre-wrap;
   }
 
-  .ss-advanced {
-    min-width: 0;
-  }
-
-  .ss-advanced summary {
-    cursor: pointer;
-    min-height: 32px;
-    display: flex;
-    align-items: center;
-    font-size: var(--font-size-xs);
-    font-weight: 600;
-    color: var(--fg-secondary);
-  }
-
-  .ss-advanced-body {
+  .ss-body :global(.ss-advanced-body) {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-2);
     padding-top: var(--spacing-2);
-  }
-
-  .ss-hwid :global(.input) {
-    font-family: var(--font-family-mono);
-    font-size: var(--font-size-xs);
-    overflow-wrap: anywhere;
   }
 
   .ss-alert {
@@ -427,18 +458,18 @@
 
   .ss-alert :global(.ss-alert-icon) {
     flex-shrink: 0;
-    margin-top: 3px;
+    margin-top: var(--spacing-0-5);
   }
 
   .ss-footer {
+    width: 100%;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
-    gap: var(--spacing-2);
+    gap: var(--spacing-3);
   }
 
   @media (pointer: coarse), (max-width: 768px) {
-    .ss-advanced summary,
     .ss-footer :global(.btn) {
       min-height: 44px;
     }

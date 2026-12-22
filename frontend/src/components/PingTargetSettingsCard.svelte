@@ -1,5 +1,8 @@
 <script lang="ts">
   import { t } from '../i18n';
+  import Card from './Card.svelte';
+  import FormField from './FormField.svelte';
+  import Input from './Input.svelte';
   import Select from './Select.svelte';
   import Section from './Section.svelte';
   import {
@@ -52,10 +55,10 @@
 </script>
 
 <Section title={$t('settings.ping_target_title')} description={$t('settings.ping_target_desc')}>
-  <div class="card card-rows ping-target-card">
+  <Card variant="rows" class="ping-target-card">
     <div class="field-group" role="radiogroup" aria-label={$t('settings.ping_target_title')}>
       {#each presets as p (p.value)}
-        <label class={['list-row preset-row', { active: config.preset === p.value }]}>
+        <label class={['card-row preset-row', { active: config.preset === p.value }]}>
           <input
             type="radio"
             name="ping_preset"
@@ -71,55 +74,56 @@
     </div>
 
     {#if isCustom}
-      <div class="card-block custom-url-wrapper">
-        <label for="ping_custom_url" class="form-label">
-          {$t('settings.ping_custom_url_label')}
-        </label>
-        <input
+      <div class="card-section custom-url-wrapper">
+        <FormField
           id="ping_custom_url"
-          type="url"
-          class="input {showCustomError ? 'is-invalid' : ''}"
-          placeholder={$t('settings.ping_custom_url_placeholder')}
-          value={customUrlInput}
-          oninput={handleCustomUrlInput}
-          onblur={() => (customUrlPinned ??= customUrlInput)}
-        />
-        {#if showCustomError}
-          <div class="form-error">
-            {$t('settings.ping_custom_url_invalid')}
-          </div>
-        {/if}
+          name="ping_custom_url"
+          label={$t('settings.ping_custom_url_label')}
+          error={showCustomError ? $t('settings.ping_custom_url_invalid') : undefined}
+        >
+          {#snippet children({ id, name, describedBy, invalid })}
+            <Input
+              {id}
+              {name}
+              bare
+              {invalid}
+              type="url"
+              aria-describedby={describedBy}
+              placeholder={$t('settings.ping_custom_url_placeholder')}
+              value={customUrlInput}
+              oninput={handleCustomUrlInput}
+              onblur={() => (customUrlPinned ??= customUrlInput)}
+            />
+          {/snippet}
+        </FormField>
       </div>
     {/if}
 
-    <div class="field-group">
-      <div class="field-row">
-        <label for="ping_timeout" class="field-row-name">
-          {$t('settings.ping_timeout_label')}
-        </label>
-        <Select
-          id="ping_timeout"
-          class="input select"
-          wrapperClass="timeout-select"
-          ariaLabel={$t('settings.ping_timeout_label')}
-          value={String(config.timeoutMs)}
-          onchange={handleTimeoutChange}
-        >
-          <option value="2000">{$t('settings.ping_timeout_2s')}</option>
-          <option value="5000">{$t('settings.ping_timeout_5s')}</option>
-          <option value="8000">{$t('settings.ping_timeout_8s')}</option>
-          <option value="10000">{$t('settings.ping_timeout_10s')}</option>
-        </Select>
-      </div>
+    <div class="card-row field-row">
+      <label for="ping_timeout" class="field-row-name">
+        {$t('settings.ping_timeout_label')}
+      </label>
+      <Select
+        id="ping_timeout"
+        name="ping_timeout"
+        wrapperClass="timeout-select"
+        ariaLabel={$t('settings.ping_timeout_label')}
+        value={String(config.timeoutMs)}
+        onchange={handleTimeoutChange}
+      >
+        <option value="2000">{$t('settings.ping_timeout_2s')}</option>
+        <option value="5000">{$t('settings.ping_timeout_5s')}</option>
+        <option value="8000">{$t('settings.ping_timeout_8s')}</option>
+        <option value="10000">{$t('settings.ping_timeout_10s')}</option>
+      </Select>
     </div>
-  </div>
+  </Card>
 </Section>
 
 <style>
   /* Пресеты — строки одного списка с радио, а не плитки внутри карточки. */
   .preset-row {
-    display: flex;
-    align-items: center;
+    justify-content: flex-start;
     gap: var(--spacing-3);
     cursor: pointer;
     transition: background var(--transition-fast);
@@ -187,13 +191,11 @@
   }
 
   .custom-url-wrapper {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-1-5);
+    animation: fadeIn var(--duration-fast) var(--ease-out);
   }
 
-  .custom-url-wrapper {
-    animation: fadeIn var(--duration-fast) var(--ease-out);
+  .custom-url-wrapper :global(.form-group) {
+    margin-bottom: 0;
   }
 
   @keyframes fadeIn {
@@ -205,16 +207,6 @@
       opacity: 1;
       transform: translateY(0);
     }
-  }
-
-  .form-error {
-    font-size: var(--font-size-xs);
-    color: var(--danger);
-    margin-top: var(--spacing-1);
-  }
-
-  .is-invalid {
-    border-color: var(--danger) !important;
   }
 
   @media (max-width: 768px) {

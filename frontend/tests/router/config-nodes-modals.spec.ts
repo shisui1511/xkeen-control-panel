@@ -259,7 +259,38 @@ test(
     await modal.locator('input.input').first().fill('Renamed sub');
     await page.getByTestId('nodes-settings-exclude').fill('alpha\n\n   \nbeta\n');
     await page.getByTestId('nodes-settings-interval').selectOption('6');
-    await advanced(modal).locator('summary').click();
+    const adv = advanced(modal);
+    const advSummary = adv.locator('summary.disclosure-summary');
+    const advChevron = advSummary.locator('.chevron-turn');
+    await expect(advSummary).toBeVisible();
+    await expect(advChevron).toBeVisible();
+    expect(await adv.getAttribute('open'), 'Disclosure изначально свёрнут').toBeNull();
+    expect(
+      await advChevron.evaluate((el) => getComputedStyle(el).transform),
+      'шеврон Disclosure до раскрытия без поворота'
+    ).toBe('none');
+    await page.setViewportSize({ width: 390, height: 844 });
+    const touchSummaryBox = await advSummary.boundingBox();
+    expect(
+      touchSummaryBox?.height ?? 0,
+      'высота summary.disclosure-summary на 390 px не ниже 44 px'
+    ).toBeGreaterThanOrEqual(43.5);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await advSummary.click();
+    await expect(adv).toHaveAttribute('open', '');
+    await expect
+      .poll(
+        async () =>
+          advChevron.evaluate((el) => {
+            const tr = getComputedStyle(el).transform;
+            if (!tr || tr === 'none') return 0;
+            const m = tr.match(/matrix\(([^,]+),\s*([^,]+)/);
+            if (!m) return 0;
+            return Math.round((Math.atan2(Number(m[2]), Number(m[1])) * 180) / Math.PI);
+          }),
+        { message: 'поворот .chevron-turn при details[open]', timeout: T.action }
+      )
+      .toBe(90);
     await modal.locator('input[id$="-hwid"]').fill('HWIDTEST01');
 
     const req = page.waitForRequest(isUpdate);
@@ -1609,6 +1640,57 @@ async function selectLiveAuditProxyNode(page: Page, groupId: string): Promise<vo
   await expect(page.getByTestId('proxies-layer-page')).toBeVisible({ timeout: T.page });
   const groupCard = page.getByTestId(`proxy-group-${groupId}`);
   await expect(groupCard, `proxy-group-${groupId}`).toBeVisible({ timeout: T.page });
+
+  // Контракт FilterToolbar и Input clearable на #/proxies (>768px + touch-размер очистки)
+  const toolbar = page.locator('.filter-toolbar').first();
+  await expect(toolbar).toBeVisible({ timeout: T.action });
+  const rowLayout = await toolbar.evaluate((el) => {
+    const search = el.querySelector<HTMLElement>('.filter-toolbar-search');
+    const actions = el.querySelector<HTMLElement>('.filter-toolbar-actions');
+    if (!search || !actions) return null;
+    const sb = search.getBoundingClientRect();
+    const ab = actions.getBoundingClientRect();
+    return {
+      searchCenterY: sb.top + sb.height / 2,
+      actionsCenterY: ab.top + ab.height / 2,
+      searchRight: sb.right,
+      actionsLeft: ab.left
+    };
+  });
+  expect(rowLayout, 'секции .filter-toolbar на #/proxies').not.toBeNull();
+  expect(
+    Math.abs((rowLayout?.searchCenterY ?? 0) - (rowLayout?.actionsCenterY ?? 999)),
+    'на >768px .filter-toolbar остаётся однострочным'
+  ).toBeLessThanOrEqual(8);
+  expect(
+    (rowLayout?.actionsLeft ?? 0) >= (rowLayout?.searchRight ?? 1) - 2,
+    'поиск и действия расположены на одной горизонтали'
+  ).toBe(true);
+
+  const searchInput = toolbar.locator('input[type="search"]').first();
+  const clearBtn = toolbar.locator('.input-clear-btn');
+  await expect(clearBtn).toHaveCount(0);
+  await searchInput.fill('__no_match_probe__');
+  await expect(clearBtn).toBeVisible({ timeout: T.action });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const clearTouchBox = await clearBtn.boundingBox();
+  expect(
+    clearTouchBox?.width ?? 0,
+    'ширина .input-clear-btn на touch >= 44px'
+  ).toBeGreaterThanOrEqual(43.5);
+  expect(
+    clearTouchBox?.height ?? 0,
+    'высота .input-clear-btn на touch >= 44px'
+  ).toBeGreaterThanOrEqual(43.5);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await clearBtn.click();
+  await expect(searchInput).toHaveValue('');
+  await expect(clearBtn).toHaveCount(0);
+  await expect(searchInput).toBeFocused();
+  await expect(groupCard, `proxy-group-${groupId} после очистки поиска`).toBeVisible({
+    timeout: T.action
+  });
+
   const cardToggle = groupCard.locator('.pc-toggle').first();
   if ((await cardToggle.getAttribute('aria-expanded')) !== 'true') {
     await groupCard.locator('.pc-name').first().click();
