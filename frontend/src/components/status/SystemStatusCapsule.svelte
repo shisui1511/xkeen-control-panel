@@ -136,21 +136,24 @@
   <div class="capsule-mobile-wrapper">
     <button
       type="button"
-      class="capsule-mobile tap-zone-44"
+      class="capsule-mobile-btn"
       onclick={toggleMenu}
       {@attach trackTrigger}
+      aria-haspopup="menu"
       aria-expanded={isMenuOpen}
     >
-      <span class={['led-dot', ledClass]}></span>
-      <span class={['mobile-kernel', (!activeKernel || activeKernel === 'none') && 'is-wide']}>
-        {kernelDisplayName}
+      <span class="capsule-mobile">
+        <span class={['led-dot', ledClass]}></span>
+        <span class={['mobile-kernel', (!activeKernel || activeKernel === 'none') && 'is-wide']}>
+          {kernelDisplayName}
+        </span>
+        <!-- Без ядра трафик всегда «0 B/s»: место в узкой шапке отдаём подписи состояния -->
+        {#if $capsuleConfigStore.showTraffic && activeKernel && activeKernel !== 'none'}
+          <span class="mobile-traffic">↓↑ {combinedSpeedFormatted}</span>
+        {/if}
+        <!-- Accessible name = visible text + purpose (WCAG 2.5.3 Label in Name) -->
+        <span class="sr-only">{$t('capsule.quick_actions')}</span>
       </span>
-      <!-- Без ядра трафик всегда «0 B/s»: место в узкой шапке отдаём подписи состояния -->
-      {#if $capsuleConfigStore.showTraffic && activeKernel && activeKernel !== 'none'}
-        <span class="mobile-traffic">↓↑ {combinedSpeedFormatted}</span>
-      {/if}
-      <!-- Accessible name = visible text + purpose (WCAG 2.5.3 Label in Name) -->
-      <span class="sr-only">{$t('capsule.quick_actions')}</span>
     </button>
 
     <SystemQuickMenu
@@ -565,6 +568,28 @@
     align-items: center;
   }
 
+  .capsule-mobile-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-full);
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .capsule-mobile-btn:focus-visible {
+    outline: 2px solid var(--on-deep-accent);
+    outline-offset: 2px;
+  }
+
   .capsule-mobile {
     position: relative;
     display: inline-flex;
@@ -579,8 +604,6 @@
     color: var(--on-deep);
     font-size: var(--font-size-xs);
     font-weight: 600;
-    cursor: pointer;
-    touch-action: manipulation;
     height: 28px;
   }
 
