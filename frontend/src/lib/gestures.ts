@@ -14,29 +14,63 @@ interface SwipeOptions {
   onDismiss: () => void;
   /** Элемент, который двигается вслед за пальцем; по умолчанию — сам узел. */
   target?: () => HTMLElement | null;
+  /** Область шапки/ручки, за которую жест работает при любом scrollTop контента. */
+  handle?: () => HTMLElement | null;
   /** Порог в пикселях; по умолчанию 80. */
   threshold?: number;
   /** Включено ли (например, только на телефоне). */
   enabled?: () => boolean;
-  /** Для «вниз»: жест начинается только если содержимое прокручено к началу. */
+  /** Для «вниз»: вне handle жест начинается только если содержимое прокручено к началу. */
   scroller?: () => HTMLElement | null;
+  /** Исключить старт жеста вне handle на элементах по селектору (поля ввода, ползунки). */
+  ignoreSelector?: string;
+  /** Плавно доводить элемент за край (DURATION.exit) перед onDismiss при !motion.reduced. */
+  animateDismiss?: boolean;
+  /** Начало активного перетаскивания после прохождения мёртвой зоны. */
+  onDragStart?: () => void;
+  /** Прогресс стягивания [0..1] и смещение в px на каждом кадре rAF. */
+  onProgress?: (progress: number, offsetPx: number) => void;
+  /** Завершение жеста: коммит закрытия или отмена с возвратом. */
+  onDragEnd?: (outcome: 'dismiss' | 'cancel') => void;
+}
+
+function hasScrolledContent(
+  startTarget: EventTarget | null,
+  boundary: HTMLElement,
+  mainScroller: HTMLElement | null
+): boolean {
+  if (mainScroller && mainScroller.scrollTop > 0) return true;
+  let cur = startTarget instanceof HTMLElement ? startTarget : null;
+  while (cur && boundary.contains(cur) && cur !== boundary) {
+    if (cur.scrollTop > 0 && cur.scrollHeight > cur.clientHeight + 1) {
+      const oy = getComputedStyle(cur).overflowY;
+      if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') return true;
+    }
+    cur = cur.parentElement;
+  }
+  return false;
 }
 
 /**
  * Свайп-закрытие: элемент едет за пальцем, после порога (или быстрого броска)
- * вызывается onDismiss, иначе возвращается на место.
+ * вызывается onDismiss, иначе (а также при реверсе или touchcancel) возвращается на место.
  */
 export function swipeToDismiss(opts: SwipeOptions): Attachment<HTMLElement> {
   return (node) => {
     const threshold = opts.threshold ?? 80;
     let startX = 0;
     let startY = 0;
-    let startT = 0;
+    let lastAlong = 0;
+    let lastMoveT = 0;
+    let instantVelocity = 0;
+    let dragOriginAlong = 0;
+    let startedInHandle = false;
     let tracking = false;
     let engaged = false;
     let offset = 0;
     let moveRaf = 0;
     let snapTimer: ReturnType<typeof setTimeout> | null = null;
+    let dismissTimer: ReturnType<typeof setTimeout> | null = null;
     let activeBound = false;
     let touchedEl: HTMLElement | null = null;
     const moving = () => opts.target?.() ?? node;
@@ -55,6 +89,13 @@ export function swipeToDismiss(opts: SwipeOptions): Attachment<HTMLElement> {
       }
     }
 
+    function clearDismissTimer() {
+      if (dismissTimer !== null) {
+        clearTimeout(dismissTimer);
+        dismissTimer = null;
+      }
+    }
+
     function applyTransform() {
       moveRaf = 0;
       if (!tracking || !engaged) return;
@@ -63,6 +104,10 @@ export function swipeToDismiss(opts: SwipeOptions): Attachment<HTMLElement> {
       el.style.transition = 'none';
       el.style.transform =
         opts.direction === 'down' ? `translateY(${offset}px)` : `translateX(${-offset}px)`;
+      const size = opts.direction === 'down' ? el.offsetHeight : el.offsetWidth;
+      const span = Math.max(threshold * 2, size * 0.65);
+      const progress = span > 0 ? Math.max(0, Math.min(1, offset / span)) : 0;
+      opts.onProgress?.(progress, offset);
     }
 
     function scheduleTransform() {
@@ -70,14 +115,20 @@ export function swipeToDismiss(opts: SwipeOptions): Attachment<HTMLElement> {
       moveRaf = requestAnimationFrame(applyTransform);
     }
 
-    // Не дотянули до порога — элемент плавно возвращается на место
+    // Не дотянули до порога, развернули жест или ОС прервала ввод — возврат на место
     function snapBack() {
       clearSnapTimer();
+      clearDismissTimer();
       const el = moving();
       touchedEl = el;
-      el.style.transition = motion.reduced
-        ? ''
-        : `transform var(--duration-enter) var(--ease-standard)`;
+      opts.onDragEnd?.('cancel');
+      opts.onProgress?.(0, 0);
+      if (motion.reduced) {
+        el.style.transition = '';
+        el.style.transform = '';
+        return;
+      }
+      el.style.transition = `transform var(--duration-enter) var(--ease-out)`;
       el.style.transform = '';
       snapTimer = setTimeout(() => {
         snapTimer = null;
@@ -90,7 +141,7 @@ export function swipeToDismiss(opts: SwipeOptions): Attachment<HTMLElement> {
       activeBound = false;
       node.removeEventListener('touchmove', onMove);
       node.removeEventListener('touchend', onEnd);
-      node.removeEventListener('touchcancel', onEnd);
+      node.removeEventListener('touchcancel', onCancel);
     }
 
     function attachActive() {
@@ -98,17 +149,41 @@ export function swipeToDismiss(opts: SwipeOptions): Attachment<HTMLElement> {
       activeBound = true;
       node.addEventListener('touchmove', onMove, { passive: false });
       node.addEventListener('touchend', onEnd, { passive: true });
-      node.addEventListener('touchcancel', onEnd, { passive: true });
+      node.addEventListener('touchcancel', onCancel, { passive: true });
     }
 
     function onStart(e: TouchEvent) {
-      if (e.touches.length !== 1 || (opts.enabled && !opts.enabled())) return;
+      if (e.touches.length !== 1 || dismissTimer !== null || (opts.enabled && !opts.enabled())) {
+        return;
+      }
+      const handleEl = opts.handle?.() ?? null;
+      startedInHandle = Boolean(
+        handleEl && e.target instanceof Node && handleEl.contains(e.target)
+      );
+      if (!startedInHandle) {
+        if (
+          opts.ignoreSelector &&
+          e.target instanceof Element &&
+          e.target.closest(opts.ignoreSelector)
+        ) {
+          return;
+        }
+        if (
+          opts.direction === 'down' &&
+          hasScrolledContent(e.target, node, opts.scroller?.() ?? null)
+        ) {
+          return;
+        }
+      }
       clearSnapTimer();
       cancelMoveRaf();
       const t = e.touches[0];
       startX = t.clientX;
       startY = t.clientY;
-      startT = performance.now();
+      lastAlong = 0;
+      lastMoveT = performance.now();
+      instantVelocity = 0;
+      dragOriginAlong = 0;
       tracking = true;
       engaged = false;
       offset = 0;
@@ -116,25 +191,60 @@ export function swipeToDismiss(opts: SwipeOptions): Attachment<HTMLElement> {
     }
 
     function onMove(e: TouchEvent) {
-      if (!tracking) return;
+      if (!tracking || e.touches.length !== 1) return;
       const t = e.touches[0];
       const dx = t.clientX - startX;
       const dy = t.clientY - startY;
+      const along = opts.direction === 'down' ? dy : -dx;
+      const across = opts.direction === 'down' ? Math.abs(dx) : Math.abs(dy);
+      const now = performance.now();
+      const dt = now - lastMoveT;
+      if (dt > 0) {
+        const inst = (along - lastAlong) / dt;
+        instantVelocity = engaged ? instantVelocity * 0.35 + inst * 0.65 : inst;
+        lastAlong = along;
+        lastMoveT = now;
+      }
       if (!engaged) {
         if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-        const along = opts.direction === 'down' ? dy : -dx;
-        const across = opts.direction === 'down' ? Math.abs(dx) : Math.abs(dy);
-        const scroller = opts.scroller?.();
-        if (along <= 0 || across > along || (scroller && scroller.scrollTop > 0)) {
+        if (across > Math.abs(along)) {
+          tracking = false;
+          detachActive();
+          return;
+        }
+        if (along <= 0) {
+          if (!startedInHandle) {
+            tracking = false;
+            detachActive();
+          }
+          return;
+        }
+        if (
+          !startedInHandle &&
+          opts.direction === 'down' &&
+          hasScrolledContent(e.target, node, opts.scroller?.() ?? null)
+        ) {
           tracking = false;
           detachActive();
           return;
         }
         engaged = true;
+        dragOriginAlong = Math.min(along, 8);
+        opts.onDragStart?.();
       }
-      offset = Math.max(0, opts.direction === 'down' ? dy : -dx);
+      offset = Math.max(0, along - dragOriginAlong);
       if (e.cancelable) e.preventDefault();
       scheduleTransform();
+    }
+
+    function onCancel() {
+      detachActive();
+      cancelMoveRaf();
+      if (!tracking) return;
+      tracking = false;
+      if (!engaged) return;
+      engaged = false;
+      snapBack();
     }
 
     function onEnd() {
@@ -143,25 +253,60 @@ export function swipeToDismiss(opts: SwipeOptions): Attachment<HTMLElement> {
       if (!tracking) return;
       tracking = false;
       if (!engaged) return;
-      const velocity = offset / Math.max(1, performance.now() - startT);
-      if (offset >= threshold || velocity > 0.6) {
-        const el = moving();
+      engaged = false;
+      const stale = performance.now() - lastMoveT > 90;
+      const effectiveVelocity = stale ? 0 : instantVelocity;
+      const reversed = effectiveVelocity < -0.2;
+      const shouldDismiss =
+        !reversed && (offset >= threshold || (effectiveVelocity > 0.6 && offset >= 24));
+      if (!shouldDismiss) {
+        snapBack();
+        return;
+      }
+      const el = moving();
+      touchedEl = el;
+      if (motion.reduced || !opts.animateDismiss) {
         el.style.transition = '';
         el.style.transform = '';
+        opts.onDragEnd?.('dismiss');
         opts.onDismiss();
-      } else {
-        snapBack();
+        queueMicrotask(() => {
+          if (el.isConnected) {
+            opts.onProgress?.(0, 0);
+          }
+        });
+        return;
       }
+      opts.onDragEnd?.('dismiss');
+      const size = opts.direction === 'down' ? el.offsetHeight : el.offsetWidth;
+      const exitSpan = Math.max(offset + 48, size || threshold * 2);
+      el.style.transition = `transform var(--duration-exit) var(--ease-out)`;
+      el.style.transform =
+        opts.direction === 'down' ? `translateY(${exitSpan}px)` : `translateX(${-exitSpan}px)`;
+      clearDismissTimer();
+      dismissTimer = setTimeout(() => {
+        dismissTimer = null;
+        opts.onDismiss();
+        queueMicrotask(() => {
+          if (el.isConnected) {
+            snapBack();
+          } else {
+            el.style.transition = '';
+            el.style.transform = '';
+          }
+        });
+      }, DURATION.exit);
     }
 
     node.addEventListener('touchstart', onStart, { passive: true });
     return () => {
-      const hadPendingSnap = snapTimer !== null;
+      const hadPending = snapTimer !== null || dismissTimer !== null;
       node.removeEventListener('touchstart', onStart);
       detachActive();
       cancelMoveRaf();
       clearSnapTimer();
-      if (engaged || hadPendingSnap) {
+      clearDismissTimer();
+      if (engaged || hadPending) {
         const el = touchedEl ?? moving();
         el.style.transform = '';
         el.style.transition = '';

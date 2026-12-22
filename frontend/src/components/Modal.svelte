@@ -4,6 +4,7 @@
   import { t } from '../i18n';
   import Icon from '../lib/components/Icon.svelte';
   import { swipeToDismiss } from '../lib/gestures';
+  import { motion } from '../lib/motion.svelte';
   import {
     acquireBodyScrollLock,
     getFocusableElements,
@@ -51,6 +52,8 @@
 
   const MODAL_SELECTOR = '.modal-backdrop > .modal-container[aria-modal="true"]';
   const EDITABLE_FIELD_SELECTOR = 'input, textarea, select, [contenteditable="true"]';
+  const SWIPE_IGNORE_SELECTOR =
+    'input, textarea, select, [contenteditable="true"], [role="slider"]';
 
   function topVisibleModal(): HTMLElement | undefined {
     return Array.from(document.querySelectorAll<HTMLElement>(MODAL_SELECTOR))
@@ -68,6 +71,8 @@
 
   let backdropEl: HTMLDivElement | null = null;
   let containerEl: HTMLDivElement | null = null;
+  let headerEl: HTMLElement | null = null;
+  let contentEl: HTMLDivElement | null = null;
 
   const modalBackdropLifecycle: Attachment<HTMLDivElement> = (backdropNode) => {
     backdropEl = backdropNode;
@@ -80,12 +85,30 @@
     };
   };
 
-  // Телефон: лист тянут вниз за шапку (с ручкой), чтобы закрыть
+  // Телефон: лист тянут вниз за шапку (с ручкой) или за верх прокручиваемого контента
   const trackContainer: Attachment<HTMLDivElement> = (el) => {
     containerEl = el;
     return () => {
       if (containerEl === el) {
         containerEl = null;
+      }
+    };
+  };
+
+  const trackHeader: Attachment<HTMLElement> = (el) => {
+    headerEl = el;
+    return () => {
+      if (headerEl === el) {
+        headerEl = null;
+      }
+    };
+  };
+
+  const trackContent: Attachment<HTMLDivElement> = (el) => {
+    contentEl = el;
+    return () => {
+      if (contentEl === el) {
+        contentEl = null;
       }
     };
   };
@@ -116,16 +139,52 @@
     requestClose();
   }
 
+  function syncScrimProgress(progress: number) {
+    if (!backdropEl) return;
+    const opacity = Math.max(0.2, 1 - progress * 0.8);
+    backdropEl.style.setProperty('--sheet-scrim-opacity', opacity.toFixed(3));
+  }
+
+  function resetBackdropDragState() {
+    if (!backdropEl) return;
+    backdropEl.removeAttribute('data-dragging');
+    backdropEl.removeAttribute('data-dismissing');
+    backdropEl.style.removeProperty('--sheet-scrim-opacity');
+  }
+
   const sheetSwipe = swipeToDismiss({
     direction: 'down',
     onDismiss: requestClose,
     target: () => containerEl,
+    handle: () => headerEl,
+    scroller: () => contentEl,
+    ignoreSelector: SWIPE_IGNORE_SELECTOR,
+    animateDismiss: true,
     enabled: () =>
       !closeDisabled &&
       window.matchMedia('(max-width: 768px)').matches &&
       !backdropEl?.hasAttribute('data-keyboard-open') &&
       !isEditableFocused() &&
-      topVisibleModal() === containerEl
+      topVisibleModal() === containerEl,
+    onDragStart: () => {
+      backdropEl?.removeAttribute('data-dismissing');
+      backdropEl?.setAttribute('data-dragging', 'true');
+    },
+    onProgress: (progress) => {
+      if (progress <= 0 && !backdropEl?.hasAttribute('data-dragging')) {
+        backdropEl?.style.removeProperty('--sheet-scrim-opacity');
+        return;
+      }
+      syncScrimProgress(progress);
+    },
+    onDragEnd: (outcome) => {
+      backdropEl?.removeAttribute('data-dragging');
+      if (outcome === 'dismiss' && !motion.reduced) {
+        backdropEl?.setAttribute('data-dismissing', 'true');
+      } else {
+        resetBackdropDragState();
+      }
+    }
   });
 
   function findInitialFocusTarget(dialog: HTMLElement): HTMLElement | undefined {
@@ -271,6 +330,8 @@
       aria-label={ariaLabel || undefined}
       aria-labelledby={ariaLabel ? undefined : titleId}
       data-testid={dataTestid || undefined}
+      data-close-disabled={closeDisabled ? 'true' : undefined}
+      {@attach sheetSwipe}
       {@attach manageFocus}
       {@attach trapWindowTab}
       {@attach refocusOnMutation}
@@ -278,7 +339,7 @@
       onclick={(e) => e.stopPropagation()}
       tabindex="-1"
     >
-      <header class="modal-header" {@attach sheetSwipe}>
+      <header class="modal-header" {@attach trackHeader}>
         <h2 id={titleId} class="modal-title">{title}</h2>
         <button
           type="button"
@@ -291,7 +352,7 @@
           <Icon name="close" size={16} />
         </button>
       </header>
-      <div class="modal-content">
+      <div class="modal-content" {@attach trackContent}>
         {@render children?.()}
       </div>
       {#if footer}
@@ -305,17 +366,34 @@
 
 <style>
   .modal-backdrop {
+    --sheet-scrim-opacity: 1;
     position: fixed;
     inset: 0;
-    background: var(--scrim);
     display: flex;
     align-items: center;
     justify-content: center;
     z-index: var(--z-modal);
     padding: var(--spacing-6);
+  }
+  .modal-backdrop::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--scrim);
+    opacity: var(--sheet-scrim-opacity);
+    pointer-events: none;
     animation: modal-backdrop-in var(--duration-fast) var(--ease-out);
+    transition: opacity var(--duration-enter) var(--ease-out);
+  }
+  .modal-backdrop:global([data-dragging])::before {
+    transition: none;
+  }
+  .modal-backdrop:global([data-dismissing])::before {
+    opacity: 0;
+    transition: opacity var(--duration-exit) var(--ease-out);
   }
   .modal-container {
+    position: relative;
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -379,6 +457,7 @@
     padding: var(--spacing-5);
     overflow-y: auto;
     overscroll-behavior: contain;
+    scroll-padding-block: var(--spacing-4);
     color: var(--fg-primary);
     font-size: var(--font-size-base);
   }
@@ -403,9 +482,10 @@
   @media (max-width: 768px) {
     .modal-backdrop {
       align-items: flex-end;
-      padding: var(--safe-top) 0 0;
+      padding: max(var(--safe-top), var(--vv-offset-top)) 0 0;
     }
     .modal-backdrop:global([data-keyboard-open]) {
+      padding-top: calc(var(--vv-offset-top) + var(--safe-top));
       padding-bottom: var(--vv-kb-inset);
     }
     .modal-container {
@@ -434,6 +514,19 @@
       border-radius: var(--radius-full);
       background: var(--border-strong);
       transform: translateX(-50%);
+      transition:
+        transform var(--transition-fast),
+        opacity var(--transition-fast),
+        background-color var(--transition-fast);
+    }
+    .modal-backdrop:global([data-dragging]) .modal-header::before {
+      background: var(--fg-dim);
+      transform: translateX(-50%) scaleX(1.15);
+    }
+    .modal-backdrop:global([data-keyboard-open]) .modal-header::before,
+    .modal-container[data-close-disabled] .modal-header::before {
+      opacity: 0;
+      transform: translateX(-50%) scaleX(0.75);
     }
     .modal-content {
       padding: var(--spacing-3-5) max(var(--spacing-4), var(--safe-right)) var(--spacing-5)
