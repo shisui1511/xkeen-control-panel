@@ -15,6 +15,7 @@
     type ReleaseKind
   } from '../../lib/releaseNotes';
   import Icon from '../../lib/components/Icon.svelte';
+  import Button from '../Button.svelte';
   import Card from '../Card.svelte';
   import SegmentedControl, { type SegmentItem } from '../SegmentedControl.svelte';
   import Section from '../Section.svelte';
@@ -595,9 +596,9 @@
                 {$t(availableView.key, availableView.params)}
               </div>
             {/if}
-            <button class="btn btn-primary" onclick={confirmAndInstall}>
+            <Button variant="primary" onclick={confirmAndInstall}>
               {$t('settings.install_update')}
-            </button>
+            </Button>
           </div>
         {:else if info}
           <div class="update-state state-ok">
@@ -607,9 +608,9 @@
       {/if}
 
       {#snippet footer()}
-        <button class="btn btn-secondary" onclick={checkUpdate} disabled={checking || busy}>
+        <Button variant="secondary" onclick={checkUpdate} disabled={checking || busy}>
           {checking ? $t('settings.checking') : $t('settings.check_update')}
-        </button>
+        </Button>
         {#if checkedAt && !checking}
           <span class="checked-at">
             {$t('settings.update_checked_at', { time: formatTime(checkedAt) })}
@@ -716,7 +717,7 @@
         : $t('settings.update_whats_new_single', { version: `v${notes[0].version}` })}
       testid="update-whats-new"
     >
-      <div class="card card-rows whats-new">
+      <Card variant="rows" class="whats-new">
         {#if digest.highlights.length > 0}
           {@const visible = showAllHighlights
             ? digest.highlights
@@ -814,7 +815,7 @@
             </a>
           </div>
         {/if}
-      </div>
+      </Card>
     </Section>
   {/if}
 
@@ -822,7 +823,7 @@
     title={$t('settings.update_backups_title')}
     description={$t('settings.update_backups_hint')}
   >
-    <div class="card card-rows">
+    <Card variant="rows">
       {#if backups.length === 0}
         <div class="card-empty">{$t('settings.update_backups_empty')}</div>
       {:else}
@@ -837,18 +838,19 @@
                   {formatDate(backup.created_at)} · {formatBytes(backup.size)}
                 </div>
               </div>
-              <button
-                class="btn btn-secondary btn-sm"
+              <Button
+                variant="secondary"
+                size="sm"
                 onclick={() => rollback(backup)}
                 disabled={busy}
               >
                 {$t('settings.rollback')}
-              </button>
+              </Button>
             </div>
           {/each}
         </div>
       {/if}
-    </div>
+    </Card>
   </Section>
 </div>
 
@@ -872,11 +874,11 @@
 
   /* Сообщения и прогресс внутри карточки-списка — полосы на всю ширину
      между строками, без собственной рамки (не карточка в карточке). */
-  :global(.card-rows) > .update-state,
-  :global(.card-rows) > .update-available,
-  :global(.card-rows) > .update-progress,
-  :global(.card-rows) > .reconnect-overlay,
-  :global(.card-rows) > .auto-checked {
+  :global(.card-rows) .update-state,
+  :global(.card-rows) .update-available,
+  :global(.card-rows) .update-progress,
+  :global(.card-rows) .reconnect-overlay,
+  :global(.card-rows) .auto-checked {
     margin: 0;
     border: 0;
     border-top: 1px solid var(--border);
@@ -944,7 +946,7 @@
     margin-top: var(--spacing-4);
     padding: var(--spacing-2) var(--spacing-4);
     font-size: var(--font-size-sm);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
   }
 
@@ -1167,7 +1169,7 @@
     max-width: 68ch;
     padding-left: var(--spacing-5);
     font-size: var(--font-size-lg);
-    line-height: 1.45;
+    line-height: var(--leading-normal);
     color: var(--fg-primary);
     overflow-wrap: anywhere;
   }
@@ -1270,7 +1272,7 @@
     gap: var(--spacing-4);
     max-width: 80ch;
     font-size: var(--font-size-sm);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     color: var(--fg-primary);
   }
 
@@ -1279,7 +1281,7 @@
     overflow-wrap: anywhere;
   }
 
-  .whats-new code {
+  :global(.whats-new) code {
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
     padding: 1px var(--spacing-1-5);
@@ -1330,6 +1332,11 @@
   }
 
   @media (max-width: 768px), (pointer: coarse) {
+    .group-head {
+      min-height: 44px;
+      touch-action: manipulation;
+    }
+
     .digest-more {
       min-height: 44px;
       display: inline-flex;

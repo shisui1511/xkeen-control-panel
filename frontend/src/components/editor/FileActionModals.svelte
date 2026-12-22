@@ -78,6 +78,7 @@
         {id}
         {name}
         bare
+        data-initial-focus
         bind:value={newFileName}
         placeholder={$t('editor.file_name')}
         aria-describedby={describedBy}
@@ -91,8 +92,8 @@
       <Button variant="secondary" onclick={onCloseCreate}>
         {$t('app.cancel')}
       </Button>
-      <Button variant="primary" onclick={handleCreate}>
-        {$t('app.create')}
+      <Button variant="primary" disabled={!newFileName.trim()} onclick={handleCreate}>
+        {$t('editor.create_file')}
       </Button>
     </div>
   {/snippet}
@@ -111,6 +112,7 @@
         {id}
         {name}
         bare
+        data-initial-focus
         bind:value={renameTarget}
         placeholder={$t('editor.new_name')}
         aria-describedby={describedBy}
@@ -124,8 +126,8 @@
       <Button variant="secondary" onclick={onCloseRename}>
         {$t('app.cancel')}
       </Button>
-      <Button variant="primary" onclick={handleRename}>
-        {$t('app.rename')}
+      <Button variant="primary" disabled={!renameTarget.trim()} onclick={handleRename}>
+        {$t('editor.rename_file')}
       </Button>
     </div>
   {/snippet}

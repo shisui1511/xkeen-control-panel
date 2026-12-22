@@ -267,14 +267,7 @@
            xray -test, запись и перезапуск ядра), мимо черновика (D-14) -->
       <ImmediateMark />
     {/if}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div
-      class="ts-scroll"
-      role="region"
-      aria-label={title}
-      tabindex="0"
-      data-testid="take-section-content"
-    >
+    <div class="ts-scroll" data-testid="take-section-content">
       {#if draftBlock}
         <div class="alert alert-warning ts-alert" role="alert" data-testid="xlog-draft-block">
           <Icon name="warning" size={16} class="ts-alert-icon" />
@@ -413,8 +406,13 @@
         </div>
       {/if}
     </div>
+  </div>
 
+  {#snippet footer()}
     <div class="ts-footer">
+      <Button variant="secondary" disabled={busy} data-testid="take-section-cancel" onclick={close}>
+        {$t('app.cancel')}
+      </Button>
       <Button
         variant="primary"
         disabled={!canConfirm}
@@ -424,11 +422,8 @@
       >
         {confirmLabel}
       </Button>
-      <Button variant="secondary" disabled={busy} data-testid="take-section-cancel" onclick={close}>
-        {$t('app.cancel')}
-      </Button>
     </div>
-  </div>
+  {/snippet}
 </Modal>
 
 <style>
@@ -439,15 +434,12 @@
     min-width: 0;
   }
 
-  /* Длинный список файлов прокручивается в теле диалога, кнопки остаются на виду */
+  /* Прокрутку обеспечивает сам .modal-content, кнопки закреплены в sticky .modal-footer */
   .ts-scroll {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-3);
     min-width: 0;
-    max-height: 50dvh;
-    overflow-y: auto;
-    scrollbar-width: thin;
   }
 
   .ts-skeleton {
@@ -482,7 +474,7 @@
   .ts-text {
     margin: 0;
     font-size: var(--font-size-base);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     color: var(--fg-primary);
     overflow-wrap: anywhere;
   }
@@ -505,7 +497,7 @@
   .ts-alert {
     margin: 0;
     min-width: 0;
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
   }
 
@@ -548,10 +540,11 @@
   }
 
   .ts-footer {
+    width: 100%;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
-    gap: var(--spacing-2);
+    gap: var(--spacing-3);
   }
 
   @media (pointer: coarse), (max-width: 768px) {

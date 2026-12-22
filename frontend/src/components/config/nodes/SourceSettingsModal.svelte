@@ -190,7 +190,7 @@
   <div class="ss-body">
     <div>
       <Input id="{uid}-name" label={$t('cfg.nodes.settings_name')} bind:value={name} />
-      <p class="ss-hint">{$t('cfg.nodes.settings_name_hint')}</p>
+      <p class="form-hint">{$t('cfg.nodes.settings_name_hint')}</p>
     </div>
 
     <div class="ss-field">
@@ -199,7 +199,7 @@
         <code class="ss-url" data-testid="nodes-settings-url">
           {source.url_masked ?? ''}
         </code>
-        <p class="ss-hint">{$t('cfg.nodes.settings_url_hint')}</p>
+        <p class="form-hint">{$t('cfg.nodes.settings_url_hint')}</p>
       {:else}
         <textarea
           id="{uid}-url"
@@ -213,9 +213,9 @@
           data-testid="nodes-settings-url-input"></textarea>
       {/if}
       <div class="ss-row">
-        <button
-          type="button"
-          class="btn btn-secondary btn-sm"
+        <Button
+          variant="secondary"
+          size="sm"
           disabled={urlBusy}
           aria-pressed={urlFull !== null}
           data-testid="nodes-settings-url-reveal"
@@ -223,17 +223,17 @@
         >
           <Icon name={urlFull !== null ? 'eye-off' : 'eye'} size={14} />
           {urlFull !== null ? $t('cfg.nodes.hide') : $t('cfg.nodes.reveal')}
-        </button>
-        <button
-          type="button"
-          class="btn btn-secondary btn-sm"
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
           disabled={urlBusy}
           data-testid="nodes-settings-url-copy"
           onclick={copyUrl}
         >
           <Icon name="copy" size={14} />
           {$t('cfg.nodes.copy')}
-        </button>
+        </Button>
       </div>
     </div>
 
@@ -248,7 +248,7 @@
         autocapitalize="off"
         bind:value={exclude}
         data-testid="nodes-settings-exclude"></textarea>
-      <p class="ss-hint">{$t('cfg.nodes.settings_exclude_hint')}</p>
+      <p class="form-hint">{$t('cfg.nodes.settings_exclude_hint')}</p>
     </div>
 
     <div class="ss-field">
@@ -278,23 +278,23 @@
           bind:value={hwid}
         />
       </div>
-      <p class="ss-hint">{$t('cfg.nodes.hwid_hint')}</p>
+      <p class="form-hint">{$t('cfg.nodes.hwid_hint')}</p>
       {#if hwidCustom}
-        <p class="ss-hint" data-testid="nodes-settings-hwid-custom">
+        <p class="form-hint" data-testid="nodes-settings-hwid-custom">
           {$t('cfg.nodes.hwid_custom_set')}
         </p>
         <div class="ss-row">
-          <button
-            type="button"
-            class="btn btn-secondary btn-sm"
+          <Button
+            variant="secondary"
+            size="sm"
             aria-pressed={hwidReset}
             data-testid="nodes-settings-hwid-reset"
             onclick={() => (hwidReset = !hwidReset)}
           >
             {$t('cfg.nodes.hwid_reset')}
-          </button>
+          </Button>
           {#if hwidReset}
-            <span class="ss-hint">{$t('cfg.nodes.hwid_reset_on')}</span>
+            <span class="form-hint">{$t('cfg.nodes.hwid_reset_on')}</span>
           {/if}
         </div>
       {/if}
@@ -352,16 +352,14 @@
     overflow: hidden;
   }
 
-  .ss-hint {
-    margin: var(--spacing-1) 0 0;
-    font-size: var(--font-size-xs);
-    font-weight: 400;
-    line-height: 1.4;
-    color: var(--fg-dim);
+  .ss-body :global(.form-hint) {
+    margin-bottom: 0;
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
   }
 
-  .ss-field > .ss-hint {
+  .ss-field > .form-hint,
+  .ss-row > .form-hint {
     margin-top: 0;
   }
 
@@ -392,7 +390,7 @@
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
     font-weight: 400;
-    line-height: 1.5;
+    line-height: var(--leading-mono);
     overflow-wrap: anywhere;
     word-break: break-word;
     white-space: pre-wrap;
@@ -419,7 +417,7 @@
 
   .ss-alert :global(.ss-alert-icon) {
     flex-shrink: 0;
-    margin-top: 3px;
+    margin-top: var(--spacing-0-5);
   }
 
   .ss-footer {

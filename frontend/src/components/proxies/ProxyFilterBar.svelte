@@ -85,18 +85,7 @@
       title={$t('proxies.expand_all')}
       ariaLabel={$t('proxies.expand_all')}
     >
-      <svg
-        width="14"
-        height="14"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        aria-hidden="true"
-      >
-        <polyline points="6 9 12 15 18 9" />
-        <polyline points="6 4 12 10 18 4" />
-      </svg>
+      <Icon name="chevrons-down" size={14} />
       <span class="fb-label">{$t('proxies.expand_all')}</span>
     </Button>
     <Button
@@ -105,29 +94,20 @@
       title={$t('proxies.collapse_all')}
       ariaLabel={$t('proxies.collapse_all')}
     >
-      <svg
-        width="14"
-        height="14"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        aria-hidden="true"
-      >
-        <polyline points="18 15 12 9 6 15" />
-        <polyline points="18 20 12 14 6 20" />
-      </svg>
+      <Icon name="chevrons-up" size={14} />
       <span class="fb-label">{$t('proxies.collapse_all')}</span>
     </Button>
     <Button
       variant="secondary"
       onclick={() => onRefresh?.()}
-      disabled={loading}
+      {loading}
       title={$t('app.refresh')}
       ariaLabel={$t('app.refresh')}
     >
-      <Icon name="refresh" size={14} />
-      <span class="fb-label">{loading ? $t('app.loading') : $t('app.refresh')}</span>
+      {#if !loading}
+        <Icon name="refresh" size={14} />
+      {/if}
+      <span class="fb-label">{$t('app.refresh')}</span>
     </Button>
     <PingTargetQuickMenu />
   {/snippet}

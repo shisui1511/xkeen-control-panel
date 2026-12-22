@@ -1,6 +1,8 @@
 <script lang="ts">
   import { t } from '../../i18n';
+  import Icon from '../../lib/components/Icon.svelte';
   import ActionMenu, { type ActionMenuItem } from '../ActionMenu.svelte';
+  import Button from '../Button.svelte';
   import EditorTabs, { type EditorTab } from './EditorTabs.svelte';
   import EditorKernelWidget from '../status/EditorKernelWidget.svelte';
 
@@ -114,31 +116,7 @@
     aria-label={showSidebar ? $t('editor.hide_sidebar') : $t('editor.show_sidebar')}
     aria-expanded={showSidebar}
   >
-    {#if showSidebar}
-      <svg
-        width="13"
-        height="13"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        aria-hidden="true"
-      >
-        <polyline points="15 18 9 12 15 6" />
-      </svg>
-    {:else}
-      <svg
-        width="13"
-        height="13"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        aria-hidden="true"
-      >
-        <polyline points="9 18 15 12 9 6" />
-      </svg>
-    {/if}
+    <Icon name={showSidebar ? 'chevron-left' : 'chevron-right'} size={13} />
   </button>
 
   <div class="subhead-tabs-container">
@@ -152,12 +130,12 @@
           <span class="badge badge--tag badge-warning">
             {$t('editor.has_draft')}
           </span>
-          <button type="button" class="btn btn-xs btn-primary" onclick={() => onRestoreDraft?.()}>
+          <Button size="xs" variant="primary" onclick={() => onRestoreDraft?.()}>
             {$t('editor.restore_draft')}
-          </button>
-          <button type="button" class="btn btn-xs btn-secondary" onclick={() => onDiscardDraft?.()}>
+          </Button>
+          <Button size="xs" variant="secondary" onclick={() => onDiscardDraft?.()}>
             {$t('editor.discard_draft')}
-          </button>
+          </Button>
         </div>
       {/if}
       <EditorKernelWidget {activeKernel} />
@@ -292,6 +270,10 @@
   @media (max-width: 768px), (pointer: coarse) {
     .editor-subhead-bar {
       min-height: 48px;
+    }
+
+    .editor-draft-bar {
+      gap: var(--spacing-4);
     }
 
     .btn-sidebar-toggle {

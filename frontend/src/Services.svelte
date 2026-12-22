@@ -2470,6 +2470,6 @@
   /* Версия ядра рядом с названием в выборе активного ядра */
   .k-ver {
     font-size: var(--font-size-xs);
-    font-weight: normal;
+    font-weight: 400;
   }
 </style>

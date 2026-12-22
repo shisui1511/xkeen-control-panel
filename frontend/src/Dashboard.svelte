@@ -1415,7 +1415,7 @@
   .service-restarting-banner,
   .panel-reconnect-banner {
     margin: var(--spacing-3) var(--spacing-4) 0;
-    padding: var(--spacing-3) 18px;
+    padding: var(--spacing-3) var(--spacing-4);
     background: var(--accent-soft);
     border: 1px solid var(--accent);
     border-radius: var(--radius-md);

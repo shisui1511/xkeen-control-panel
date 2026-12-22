@@ -328,7 +328,7 @@ test(
     await newFile.click({ timeout: T.action });
     const modal = page.locator('.modal-container').filter({ has: page.locator('#new-file-name') });
     const close = modal.locator('.modal-close-btn');
-    await expect(close).toBeFocused({ timeout: T.action });
+    await expect(modal.locator('#new-file-name')).toBeFocused({ timeout: T.action });
     for (const key of ['Tab', 'Shift+Tab']) {
       const edge = key === 'Tab' ? 'first' : 'last';
       await modal.locator('.modal-title').click();

@@ -63,8 +63,8 @@
       <Button variant="secondary" disabled={saving} onclick={onClose}>
         {$t('app.cancel')}
       </Button>
-      <Button variant="primary" disabled={saving} onclick={onConfirm}>
-        {saving ? $t('app.loading') : $t('editor.save_file')}
+      <Button variant="primary" loading={saving} onclick={onConfirm}>
+        {$t('editor.save_file')}
       </Button>
     </div>
   {/snippet}

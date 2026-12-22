@@ -996,7 +996,7 @@
 
   .gm-alert :global(.gm-alert-icon) {
     flex-shrink: 0;
-    margin-top: 3px;
+    margin-top: var(--spacing-0-5);
   }
 
   .gm-expert {

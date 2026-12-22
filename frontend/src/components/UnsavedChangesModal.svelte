@@ -54,14 +54,14 @@
 
   {#snippet footer()}
     <div class="confirm-modal-actions modal-actions-3way">
-      <Button variant="primary" loading={isSaving} onclick={onSaveAndLeave}>
-        {$t('nav.save_and_leave')}
+      <Button variant="secondary" data-initial-focus disabled={isSaving} onclick={onStay}>
+        {$t('nav.stay')}
       </Button>
-      <Button variant="danger" disabled={isSaving} onclick={onLeaveWithoutSaving}>
+      <Button variant="danger-soft" disabled={isSaving} onclick={onLeaveWithoutSaving}>
         {$t('nav.leave_without_saving')}
       </Button>
-      <Button variant="secondary" disabled={isSaving} onclick={onStay}>
-        {$t('nav.stay')}
+      <Button variant="primary" loading={isSaving} onclick={onSaveAndLeave}>
+        {$t('nav.save_and_leave')}
       </Button>
     </div>
   {/snippet}
@@ -85,7 +85,7 @@
     width: 42px;
     height: 42px;
     border-radius: var(--radius-md);
-    background: color-mix(in srgb, var(--warning) 12%, transparent);
+    background: var(--warning-soft);
     border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
     display: flex;
     align-items: center;
@@ -100,7 +100,7 @@
   .main-msg {
     margin: 0;
     font-size: var(--font-size-base);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     color: var(--fg-primary);
   }
 
@@ -139,7 +139,7 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
-    gap: var(--spacing-2-5);
+    gap: var(--spacing-3);
   }
 
   @media (max-width: 480px) {

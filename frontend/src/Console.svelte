@@ -117,7 +117,7 @@
       const ok = await showConfirm({
         title: $t('console.confirm_title'),
         objectName: formatted,
-        message: $t('console.confirm_desc', { name: formatted }),
+        message: $t('console.confirm_desc', { name: cmd.name || formatted }),
         confirmLabel: $t('console.confirm_run'),
         cancelLabel: $t('app.cancel'),
         variant: 'danger'
