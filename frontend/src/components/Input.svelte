@@ -1,14 +1,21 @@
 <script lang="ts">
-  import type { HTMLInputAttributes } from 'svelte/elements';
+  import type { ClassValue, HTMLInputAttributes } from 'svelte/elements';
+  import { t } from '../i18n';
+  import Icon from '../lib/components/Icon.svelte';
 
-  // Текстовое поле панели. Стили — в styles/primitives.css (.input, .input-sm, .form-group, .form-label).
-  //   label     — видимая подпись над полем; без неё обязателен ariaLabel (поле в строке, поиск).
+  // Текстовое поле панели. Стили — в styles/primitives.css (.input, .input-sm, .input-frameless,
+  // .input-search-wrap, .input-clear-btn, .form-group, .form-label).
+  //   id        — опционален; при отсутствии генерируется стабильный $props.id() (и пробрасывается в name).
+  //   label     — видимая подпись над полем; без неё обязателен ariaLabel (кроме bare={true} внутри FormField).
   //   size      — md (по умолчанию) или sm для плотных форм конструкторов.
   //   error / warning — текст под полем, поле подсвечено и связано с текстом через aria-describedby.
   //   hint      — постоянное пояснение под полем.
-  //   bare      — без обёртки .form-group: поле встаёт в строку (тулбар, ячейка таблицы).
+  //   bare      — без обёртки .form-group: поле встаёт в строку (тулбар, ячейка таблицы, FormField).
+  //   frameless — модификатор .input-frameless без собственной рамки и фона (внутри FilterToolbar).
+  //   invalid   — внешняя подсветка ошибки (.input-error + aria-invalid="true") для композиции с FormField.
+  //   clearable — кнопка очистки .input-clear-btn (44×44px на touch) при непустом значении с возвратом фокуса.
   interface Props extends Omit<HTMLInputAttributes, 'class' | 'type' | 'value' | 'size'> {
-    id: string;
+    id?: string;
     type?: 'text' | 'password' | 'number' | 'email' | 'search' | 'url' | 'tel' | 'time';
     label?: string;
     ariaLabel?: string;
@@ -19,7 +26,12 @@
     hint?: string;
     bare?: boolean;
     mono?: boolean;
-    class?: string;
+    frameless?: boolean;
+    invalid?: boolean;
+    clearable?: boolean;
+    onclear?: () => void;
+    clearLabel?: string;
+    class?: ClassValue;
     testid?: string;
   }
 
@@ -35,23 +47,44 @@
     hint = '',
     bare = false,
     mono = false,
+    frameless = false,
+    invalid = false,
+    clearable = false,
+    onclear,
+    clearLabel,
     class: className = '',
     testid,
     ...rest
   }: Props = $props();
 
+  const uid = $props.id();
+  const resolvedId = $derived(id ?? uid);
+  let inputEl = $state<HTMLInputElement | null>(null);
+
   if (import.meta.env.DEV) {
     $effect(() => {
-      if (!label && !ariaLabel && !rest['aria-labelledby'])
-        console.warn(`Input #${id}: needs label or ariaLabel`);
+      if (
+        !bare &&
+        !label &&
+        !ariaLabel &&
+        !rest['aria-labelledby'] &&
+        (typeof document === 'undefined' ||
+          !document.querySelector(`label[for="${CSS.escape(resolvedId)}"]`))
+      ) {
+        console.warn(`Input #${resolvedId}: needs label or ariaLabel`);
+      }
     });
   }
 
+  const showClear = $derived(
+    clearable && !rest.disabled && !rest.readonly && String(value ?? '').length > 0
+  );
+
   const describedBy = $derived.by(() => {
     const ids: string[] = [];
-    if (error) ids.push(`${id}-error`);
-    else if (warning) ids.push(`${id}-warning`);
-    if (hint) ids.push(`${id}-hint`);
+    if (error) ids.push(`${resolvedId}-error`);
+    else if (warning) ids.push(`${resolvedId}-warning`);
+    if (hint) ids.push(`${resolvedId}-hint`);
     // Внешнее пояснение (общая ошибка формы под несколькими полями)
     if (typeof rest['aria-describedby'] === 'string') {
       for (const token of rest['aria-describedby'].split(/\s+/)) {
@@ -60,20 +93,29 @@
     }
     return ids.length > 0 ? ids.join(' ') : undefined;
   });
+
+  function handleClear() {
+    value = '';
+    onclear?.();
+    inputEl?.focus();
+  }
 </script>
 
-{#snippet field()}
+{#snippet control()}
   <input
+    bind:this={inputEl}
     {...rest}
-    {id}
+    id={resolvedId}
+    name={rest.name ?? resolvedId}
     {type}
     class={[
       'input',
       className,
       {
         'input-sm': size === 'sm',
-        'input-error': !!error,
-        'input-warning': !error && !!warning,
+        'input-frameless': frameless,
+        'input-error': Boolean(error) || invalid,
+        'input-warning': !error && !invalid && Boolean(warning),
         'input-mono': mono
       }
     ]}
@@ -82,17 +124,37 @@
     autocapitalize={rest.autocapitalize ?? (mono ? 'off' : undefined)}
     autocorrect={rest.autocorrect ?? (mono ? 'off' : undefined)}
     aria-label={label ? undefined : ariaLabel}
-    aria-invalid={error ? 'true' : (rest['aria-invalid'] ?? undefined)}
+    aria-invalid={error || invalid ? 'true' : (rest['aria-invalid'] ?? undefined)}
     aria-describedby={describedBy}
     data-testid={testid ?? rest['data-testid']}
   />
+{/snippet}
+
+{#snippet field()}
+  {#if clearable}
+    <div class={['input-search-wrap', { 'has-clear': showClear }]}>
+      {@render control()}
+      {#if showClear}
+        <button
+          type="button"
+          class="input-clear-btn"
+          aria-label={clearLabel || $t('app.clear')}
+          onclick={handleClear}
+        >
+          <Icon name="cross" size={14} />
+        </button>
+      {/if}
+    </div>
+  {:else}
+    {@render control()}
+  {/if}
   {#if error}
-    <span class="error-text" id="{id}-error">{error}</span>
+    <span class="error-text" id="{resolvedId}-error">{error}</span>
   {:else if warning}
-    <span class="warning-text" id="{id}-warning">{warning}</span>
+    <span class="warning-text" id="{resolvedId}-warning">{warning}</span>
   {/if}
   {#if hint}
-    <span class="form-hint" id="{id}-hint">{hint}</span>
+    <span class="form-hint" id="{resolvedId}-hint">{hint}</span>
   {/if}
 {/snippet}
 
@@ -101,7 +163,7 @@
 {:else}
   <div class="form-group">
     {#if label}
-      <label class="form-label" for={id}>{label}</label>
+      <label class="form-label" for={resolvedId}>{label}</label>
     {/if}
     {@render field()}
   </div>
