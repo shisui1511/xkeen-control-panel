@@ -604,15 +604,11 @@ for (const file of walk(SRC)) {
       }
     }
     if (tag === 'ActionMenu' && !isOwn) {
-      const hasLabel =
-        /\b(ariaLabel|aria-label)\s*=/.test(attrs) || /\{\s*ariaLabel\s*\}/.test(attrs);
-      const isEmptyLiteral = /\b(ariaLabel|aria-label)\s*=\s*(?:""|''|\{\s*(?:""|''|``)\s*\})/.test(
-        attrs
-      );
+      const hasLabel = /\bariaLabel\s*=/.test(attrs) || /\{\s*ariaLabel\s*\}/.test(attrs);
+      const isEmptyLiteral =
+        /\bariaLabel\s*=\s*(?:"\s*"|'\s*'|\{\s*(?:"\s*"|'\s*'|`\s*`)\s*\})/.test(attrs);
       if (!hasLabel || isEmptyLiteral) {
-        problems.push(
-          `  src/${rel}:${line}: <ActionMenu> обязан задавать непустой ariaLabel / aria-label`
-        );
+        problems.push(`  src/${rel}:${line}: <ActionMenu> обязан задавать непустой ariaLabel`);
       }
     }
     if (tag === 'button' && !isOwn && !/\baria-hidden\s*=\s*["']true["']/.test(attrs)) {
@@ -646,14 +642,16 @@ for (const file of walk(SRC)) {
       const selfClosing = el.end > index && markup[el.end - 1] === '/';
       const closeSummary = selfClosing ? -1 : markup.indexOf('</summary>', el.end + 1);
       const inner = closeSummary === -1 ? '' : markup.slice(el.end + 1, closeSummary);
+      const hasChevronIcon =
+        /<Icon\b[^>]*\b(?:name\s*=\s*(?:["'][^"']*(?:chevron|arrow|caret)[^"']*["']|\{[^}]*(?:chevron|arrow|caret)[^}]*\})|class\s*=\s*(?:["'][^"']*(?:chevron|arrow)[^"']*["']|\{[^}]*(?:chevron|arrow)[^}]*\}))/.test(
+          inner
+        );
       const hasMarker =
         clsSet.has('disclosure-summary') ||
         clsSet.has('immediate-summary') ||
         el.inNavGroupDetails ||
-        inner.includes('chevron-turn') ||
-        inner.includes('chevron') ||
-        inner.includes('nav-group-arrow') ||
-        inner.includes('<Icon');
+        /\bclass\s*=\s*["'][^"']*(?:chevron-turn|chevron|nav-group-arrow)[^"']*["']/.test(inner) ||
+        hasChevronIcon;
       if (!hasMarker) {
         problems.push(
           `  src/${rel}:${line}: голый <summary> без маркера раскрытия → используйте <Disclosure>`
