@@ -1,6 +1,7 @@
 <script lang="ts">
   import Modal from './Modal.svelte';
   import Button from './Button.svelte';
+  import Icon from '../lib/components/Icon.svelte';
   import { t } from '../i18n';
 
   let {
@@ -31,22 +32,7 @@
   <div class="unsaved-modal-body">
     <div class="warning-section">
       <div class="warning-icon-wrapper">
-        <svg
-          class="warning-icon"
-          viewBox="0 0 24 24"
-          width="24"
-          height="24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
-          <line x1="12" y1="9" x2="12" y2="13" />
-          <line x1="12" y1="17" x2="12.01" y2="17" />
-        </svg>
+        <Icon name="warning" size={24} />
       </div>
       <div class="warning-text">
         <p class="main-msg">{$t('nav.unsaved_message')}</p>
@@ -64,8 +50,10 @@
         {/if}
       </div>
     </div>
+  </div>
 
-    <div class="modal-actions-3way">
+  {#snippet footer()}
+    <div class="confirm-modal-actions modal-actions-3way">
       <Button variant="primary" loading={isSaving} onclick={onSaveAndLeave}>
         {$t('nav.save_and_leave')}
       </Button>
@@ -76,7 +64,7 @@
         {$t('nav.stay')}
       </Button>
     </div>
-  </div>
+  {/snippet}
 </Modal>
 
 <style>
@@ -147,13 +135,11 @@
   }
 
   .modal-actions-3way {
+    width: 100%;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--spacing-2-5);
-    margin-top: var(--spacing-2);
-    padding-top: var(--spacing-4);
-    border-top: 1px solid var(--border);
   }
 
   @media (max-width: 480px) {

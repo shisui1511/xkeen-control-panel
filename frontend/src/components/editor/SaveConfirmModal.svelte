@@ -1,5 +1,6 @@
 <script lang="ts">
   import Modal from '../Modal.svelte';
+  import Button from '../Button.svelte';
   import { t } from '../../i18n';
   import { getDiffGroups } from './diff';
 
@@ -57,14 +58,16 @@
     </div>
   </div>
 
-  <div class="confirm-modal-actions save-confirm-actions">
-    <button type="button" onclick={onClose} class="btn btn-secondary" disabled={saving}>
-      {$t('app.cancel')}
-    </button>
-    <button type="button" onclick={onConfirm} class="btn btn-primary" disabled={saving}>
-      {saving ? $t('app.loading') : $t('editor.save_file')}
-    </button>
-  </div>
+  {#snippet footer()}
+    <div class="confirm-modal-actions">
+      <Button variant="secondary" disabled={saving} onclick={onClose}>
+        {$t('app.cancel')}
+      </Button>
+      <Button variant="primary" disabled={saving} onclick={onConfirm}>
+        {saving ? $t('app.loading') : $t('editor.save_file')}
+      </Button>
+    </div>
+  {/snippet}
 </Modal>
 
 <style>
@@ -74,7 +77,6 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    margin-top: var(--spacing-3);
   }
 
   .diff-preview-title {
@@ -94,7 +96,9 @@
     overflow-wrap: anywhere;
   }
 
-  .save-confirm-actions {
-    margin-top: var(--spacing-4);
+  .confirm-modal-actions {
+    margin-top: 0;
+    width: 100%;
+    flex-wrap: wrap;
   }
 </style>
