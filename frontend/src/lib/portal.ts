@@ -128,7 +128,7 @@ export const portalToBody: Attachment<HTMLElement> = (node) => {
  */
 export function portalFocus(
   getTrigger?: () => HTMLElement | null | undefined,
-  options?: { initialFocus?: 'first' | 'container' }
+  options?: { initialFocus?: 'first' | 'container'; restoreFocus?: () => boolean }
 ): Attachment<HTMLElement> {
   return (node) => {
     if (typeof document === 'undefined') return;
@@ -198,6 +198,7 @@ export function portalFocus(
       if (isMenu) {
         node.removeEventListener('keydown', onKeyDown);
       }
+      if (options?.restoreFocus && !options.restoreFocus()) return;
       const active = document.activeElement;
       const focusLost =
         !active || active === document.body || !active.isConnected || node.contains(active);

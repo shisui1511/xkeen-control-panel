@@ -77,6 +77,7 @@
   }
 
   let triggerEl: HTMLButtonElement | null = null;
+  let suppressFocusRestore = false;
 
   const trackTrigger: Attachment<HTMLButtonElement> = (el) => {
     triggerEl = el;
@@ -104,6 +105,7 @@
   }
 
   const positionAndDismiss: Attachment<HTMLElement> = (menu) => {
+    suppressFocusRestore = false;
     const place = () => {
       if (!triggerEl || typeof window === 'undefined') return;
       if (!triggerEl.isConnected || triggerEl.getClientRects().length === 0) {
@@ -127,6 +129,7 @@
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!menu.contains(target) && !triggerEl?.contains(target)) {
+        suppressFocusRestore = true;
         open = false;
       }
     };
@@ -190,7 +193,7 @@
     tabindex="-1"
     data-testid={menuTestid}
     {@attach portalToBody}
-    {@attach portalFocus(() => triggerEl)}
+    {@attach portalFocus(() => triggerEl, { restoreFocus: () => !suppressFocusRestore })}
     {@attach positionAndDismiss}
   >
     {#each items as item, idx (item.id ?? idx)}
