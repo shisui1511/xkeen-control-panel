@@ -931,23 +931,48 @@ function spawnPreviewWatcher(stableTag) {
   }
 }
 
+function isMilestoneCompleted(planning, label) {
+  if (findArchivedRoadmap(planning, label)) return true;
+  const variants = milestoneLabelVariants(label);
+  return readGsdPiMilestones(planning).some(ms => {
+    const st = String(ms.status || '').toLowerCase();
+    return variants.includes(String(ms.id)) && (st === 'complete' || st === 'done' || st === 'shipped');
+  });
+}
+
+function promoteTailAfterClose(tail) {
+  const parts = [];
+  const parsed = rv.parseTag(tail.tag);
+  if (!parsed.pre) {
+    parts.push(`хвост уже stable ${tail.tag}`);
+    if (readPreviewReleaseMarker() !== tail.tag && spawnPreviewWatcher(tail.tag)) {
+      parts.push(`фоновое обновление превью запущено для ${tail.tag}`);
+    }
+    return parts;
+  }
+  const base = rv.formatCore(parsed);
+  if (process.env.HOOK_DRY_RUN === '1') {
+    parts.push(`DRY_RUN: запустил бы auto-release.yml promote_base=${base}`);
+    return parts;
+  }
+  try {
+    gh(['workflow', 'run', 'auto-release.yml', '-f', `promote_base=${base}`, '-f', 'dry_run=false'], 20000);
+    parts.push(`автовыпуск продвигает ${tail.tag} в stable без выдержки`);
+    if (spawnPreviewWatcher(base)) parts.push(`фоновое обновление превью ждёт публикации ${base}`);
+  } catch (err) {
+    parts.push(`запуск автовыпуска не удался (${err.message}); запустить вручную: promote_base=${base}`);
+  }
+  return parts;
+}
+
 // Что делать после успешного закрытия вехи: диапазон в MILESTONES.md и выпуск хвоста.
 // Возвращает текст для additionalContext или '' (архива нет — закрытие не состоялось).
 function afterClose(call, planning, explicitLabel) {
   const m = call && call.rest ? /(?:milestone[. ]complete|complete-milestone)\s+["']?(M\d+)/.exec(call.rest) : null;
   const label = explicitLabel || (m ? m[1] : freshArchiveLabel(planning));
   if (!label) return 'Метку вехи не удалось определить, диапазон версий не записан.';
-  const archivedPath = findArchivedRoadmap(planning, label);
-  const completedInDb = readGsdPiMilestones(planning).some(ms => {
-    const st = String(ms.status || '').toLowerCase();
-    return (
-      milestoneLabelVariants(label).includes(String(ms.id)) &&
-      (st === 'complete' || st === 'done' || st === 'shipped')
-    );
-  });
-  if (!archivedPath && !completedInDb) return '';
+  if (!isMilestoneCompleted(planning, label)) return '';
 
-  const parts = [];
   let tail;
   let range;
   try {
@@ -958,34 +983,13 @@ function afterClose(call, planning, explicitLabel) {
     return `Веха ${label} закрыта, но диапазон версий не записан и хвост не выпущен: ${err.message}.`;
   }
   const wrote = writeRange(path.join(planning, 'MILESTONES.md'), label, range.line);
-  parts.push(
+  const parts = [
     wrote
       ? `Веха ${label} закрыта, диапазон версий не записан: ${wrote}`
       : `Веха ${label} закрыта: ${range.line}`
-  );
+  ];
   if (range.warn) parts.push(range.warn);
-
-  const parsed = rv.parseTag(tail.tag);
-  if (!parsed.pre) {
-    parts.push(`хвост уже stable ${tail.tag}`);
-    if (readPreviewReleaseMarker() !== tail.tag && spawnPreviewWatcher(tail.tag)) {
-      parts.push(`фоновое обновление превью запущено для ${tail.tag}`);
-    }
-  } else {
-    const base = rv.formatCore(parsed);
-    if (process.env.HOOK_DRY_RUN === '1') {
-      parts.push(`DRY_RUN: запустил бы auto-release.yml promote_base=${base}`);
-    } else {
-      try {
-        gh(['workflow', 'run', 'auto-release.yml', '-f', `promote_base=${base}`, '-f', 'dry_run=false'], 20000);
-        parts.push(`автовыпуск продвигает ${tail.tag} в stable без выдержки`);
-        if (spawnPreviewWatcher(base)) parts.push(`фоновое обновление превью ждёт публикации ${base}`);
-      } catch (err) {
-        parts.push(`запуск автовыпуска не удался (${err.message}); запустить вручную: promote_base=${base}`);
-      }
-    }
-  }
-  return parts.join('; ');
+  return parts.concat(promoteTailAfterClose(tail)).join('; ');
 }
 
 function emitContext(eventName, text) {
