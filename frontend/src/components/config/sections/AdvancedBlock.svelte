@@ -209,13 +209,7 @@
     {@render editor()}
   </div>
 {:else}
-  <Disclosure
-    class="ab"
-    bodyClass="ab-body"
-    {open}
-    testid="section-advanced-block-{kernel}-{id}"
-    {label}
-  >
+  <Disclosure class="ab" {open} testid="section-advanced-block-{kernel}-{id}" {label}>
     {@render editor()}
   </Disclosure>
 {/if}

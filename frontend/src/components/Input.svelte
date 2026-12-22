@@ -126,7 +126,7 @@
     spellcheck={rest.spellcheck ?? (mono ? false : undefined)}
     autocapitalize={rest.autocapitalize ?? (mono ? 'off' : undefined)}
     autocorrect={rest.autocorrect ?? (mono ? 'off' : undefined)}
-    aria-label={label ? undefined : ariaLabel}
+    aria-label={label ? undefined : ariaLabel || undefined}
     aria-invalid={error || invalid ? 'true' : (rest['aria-invalid'] ?? undefined)}
     aria-describedby={describedBy}
     data-testid={testid ?? rest['data-testid']}
