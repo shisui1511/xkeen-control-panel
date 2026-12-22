@@ -9,6 +9,7 @@
   import { activeKernelName, capabilities, runningKernels, showConfirm, showToast } from './stores';
   import { usePoller } from './lib/poller';
   import { motion } from './lib/motion.svelte';
+  import { loadChunk } from './lib/lazyChunk';
   import PageHeader from './PageHeader.svelte';
   import Skeleton from './components/Skeleton.svelte';
   import Tabs from './components/Tabs.svelte';
@@ -782,7 +783,7 @@
   {#if view?.state === 'user_profile' && !noSocket}
     <!-- D-02: свой профиль Mihomo — прежняя страница Clash API запущенного профиля:
          выбор сразу через API, State.Live не пишется -->
-    {#await import('./Proxies.svelte')}
+    {#await loadChunk(() => import('./Proxies.svelte'))}
       <div class="container">
         <Skeleton type="card" height="120px" />
       </div>
@@ -791,8 +792,9 @@
     {:catch}
       <div class="container">
         <EmptyState
+          data-testid="chunk-error-state"
           title={$t('app.chunk_load_failed')}
-          description=""
+          description={$t('app.chunk_load_failed_desc')}
           ctaText={$t('app.retry')}
           oncta={() => window.location.reload()}
         />
@@ -933,7 +935,7 @@
         >
           <div class="pr-body">
             {#if speedOpened}
-              {#await import('./components/proxies/SpeedTestTab.svelte')}
+              {#await loadChunk(() => import('./components/proxies/SpeedTestTab.svelte'))}
                 <div class="pr-stack" aria-busy="true">
                   <Skeleton type="card" height="120px" />
                   <Skeleton type="card" height="120px" />
@@ -952,8 +954,9 @@
                 />
               {:catch}
                 <EmptyState
+                  data-testid="chunk-error-state"
                   title={$t('app.chunk_load_failed')}
-                  description=""
+                  description={$t('app.chunk_load_failed_desc')}
                   ctaText={$t('app.retry')}
                   oncta={() => window.location.reload()}
                 />

@@ -5,7 +5,8 @@
   import { authStatus } from './lib/authState';
   import Login from './Login.svelte';
   import Setup from './Setup.svelte';
-  import Dashboard from './Dashboard.svelte';
+  import AppShell from './components/shell/AppShell.svelte';
+  import Button from './components/Button.svelte';
   import Toast from './components/Toast.svelte';
 
   let authError = $state('');
@@ -62,13 +63,13 @@
   </div>
 {:else if authError}
   <div class="center-container">
-    <div class="card">
+    <div class="card auth-error-card">
       <h1 class="text-center">{$t('app.conn_error')}</h1>
       <p class="text-center text-secondary mb-3">{authError}</p>
       <p class="text-center text-secondary">{$t('app.conn_error_desc')}</p>
-      <button type="button" class="btn btn-primary reload-btn" onclick={() => location.reload()}>
+      <Button variant="primary" class="reload-btn" onclick={() => location.reload()}>
         {$t('app.reload')}
-      </button>
+      </Button>
     </div>
   </div>
 {:else if $authStatus === 'setup'}
@@ -76,13 +77,13 @@
 {:else if $authStatus === 'login'}
   <Login />
 {:else}
-  <Dashboard />
+  <AppShell />
 {/if}
 
 <Toast />
 
 <style>
-  .reload-btn {
+  .auth-error-card :global(.reload-btn) {
     width: 100%;
     margin-top: var(--spacing-4);
   }

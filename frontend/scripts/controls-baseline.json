@@ -1,9 +1,7 @@
 {
   "button": {
-    "App.svelte": 1,
     "Connections.svelte": 3,
     "Console.svelte": 2,
-    "Dashboard.svelte": 1,
     "Editor.svelte": 2,
     "Login.svelte": 1,
     "Logs.svelte": 9,
@@ -110,7 +108,6 @@
   "svg": {
     "Connections.svelte": 4,
     "Console.svelte": 4,
-    "Dashboard.svelte": 1,
     "Logs.svelte": 13,
     "Services.svelte": 17,
     "Settings.svelte": 2,

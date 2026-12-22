@@ -103,7 +103,8 @@
     "frontend/src/SmartProxy.svelte",
     "frontend/src/TrafficQuotas.svelte",
     "frontend/src/lib/components/icons/SmartProxy.svelte",
-    "frontend/src/lib/components/icons/TrafficQuota.svelte"
+    "frontend/src/lib/components/icons/TrafficQuota.svelte",
+    "frontend/src/Dashboard.svelte"
   ],
   "removed_routes": [
     "/api/subscriptions",
@@ -131,7 +132,8 @@
       "files": [
         "frontend/src/lib/tabFromHash.ts",
         "frontend/src/lib/editorRoute.ts",
-        "frontend/src/Dashboard.svelte",
+        "frontend/src/components/shell/AppShell.svelte",
+        "frontend/src/DashboardPage.svelte",
         "frontend/src/components/Sidebar.svelte",
         "frontend/src/components/BottomDock.svelte"
       ],
@@ -164,11 +166,11 @@
           "pattern": "#/config/rules"
         },
         {
-          "file": "frontend/src/Dashboard.svelte",
+          "file": "frontend/src/DashboardPage.svelte",
           "pattern": "SetupChecklistCard"
         },
         {
-          "file": "frontend/src/Dashboard.svelte",
+          "file": "frontend/src/components/shell/AppShell.svelte",
           "pattern": "ProxiesRuntime"
         }
       ],
