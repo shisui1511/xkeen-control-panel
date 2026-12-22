@@ -5,7 +5,8 @@
   // Переиспользуемое поле пароля с кнопкой «показать пароль» (D-18).
   // Используется на входе, в setup и в форме смены пароля.
   interface Props {
-    id: string;
+    id?: string;
+    name?: string;
     value?: string;
     placeholder?: string;
     autocomplete: 'current-password' | 'new-password';
@@ -15,10 +16,13 @@
     onkeydown?: (e: KeyboardEvent) => void;
     ariaDescribedby?: string;
     invalid?: boolean;
+    testid?: string;
+    'data-testid'?: string;
   }
 
   let {
     id,
+    name,
     value = $bindable(''),
     placeholder,
     autocomplete,
@@ -27,8 +31,14 @@
     autofocus = false,
     onkeydown,
     ariaDescribedby,
-    invalid = false
+    invalid = false,
+    testid,
+    'data-testid': dataTestid
   }: Props = $props();
+
+  const uid = $props.id();
+  const resolvedId = $derived(id ?? uid);
+  const resolvedName = $derived(name ?? resolvedId);
 
   let visible = $state(false);
 
@@ -39,7 +49,8 @@
 
 <div class="password-field">
   <input
-    {id}
+    id={resolvedId}
+    name={resolvedName}
     type={visible ? 'text' : 'password'}
     class={inputClass}
     bind:value
@@ -52,6 +63,7 @@
     autocorrect="off"
     aria-describedby={ariaDescribedby}
     aria-invalid={invalid || undefined}
+    data-testid={testid ?? dataTestid}
     {@attach (node) => {
       if (autofocus) node.focus();
     }}
@@ -111,6 +123,8 @@
       right: 0;
       width: 44px;
       height: 44px;
+      min-width: 44px;
+      min-height: 44px;
     }
   }
 </style>

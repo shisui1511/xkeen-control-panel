@@ -48,6 +48,10 @@
     children
   }: Props = $props();
 
+  const uid = $props.id();
+  const resolvedId = $derived(id ?? uid);
+  const resolvedName = $derived(name ?? resolvedId);
+
   // wrapperClass — явный opt-in для класса на обёртке <span>. class= (className)
   // исторически предназначен только для вложенного <select> и не должен
   // неявно "утекать" на обёртку — иначе box-model-классы вроде .input или
@@ -59,9 +63,9 @@
 <!-- Обёртка над нативным select (D5): appearance:none + иконка стрелки, семантика без изменений -->
 <span class={resolvedWrapperClass} {style}>
   <select
-    {id}
+    id={resolvedId}
     class={className}
-    {name}
+    name={resolvedName}
     {disabled}
     {title}
     aria-label={ariaLabel || title || undefined}

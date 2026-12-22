@@ -25,11 +25,17 @@
     testid,
     ...rest
   }: Props = $props();
+
+  const uid = $props.id();
+  const resolvedId = $derived(rest.id ?? uid);
+  const resolvedName = $derived(rest.name ?? resolvedId);
 </script>
 
 <label class={['toggle-switch', className, { 'is-loading': loading }]} {title}>
   <input
     {...rest}
+    id={resolvedId}
+    name={resolvedName}
     type="checkbox"
     role="switch"
     bind:checked
