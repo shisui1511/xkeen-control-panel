@@ -57,7 +57,14 @@ export function releaseBodyScrollLock(): void {
 }
 
 const FOCUSABLE_SELECTOR =
-  'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+  'button:not(:disabled):not([aria-disabled="true"]), [href]:not([aria-disabled="true"]), input:not(:disabled):not([aria-disabled="true"]), select:not(:disabled):not([aria-disabled="true"]), textarea:not(:disabled):not([aria-disabled="true"]), [tabindex]:not([tabindex="-1"]):not([aria-disabled="true"])';
+
+function isFocusableVisible(el: HTMLElement): boolean {
+  if (el.getAttribute('aria-disabled') === 'true') return false;
+  if (el.closest('[inert], [aria-hidden="true"]')) return false;
+  if (el.getClientRects().length === 0) return false;
+  return typeof window === 'undefined' || getComputedStyle(el).visibility !== 'hidden';
+}
 
 /**
  * Переносит живой DOM-узел в document.body, выводя его из локальных контекстов
@@ -110,7 +117,9 @@ export function portalFocus(
         node.focus({ preventScroll: true });
         return;
       }
-      const first = node.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      const first = Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
+        isFocusableVisible
+      );
       if (first) {
         first.focus({ preventScroll: true });
       } else {
@@ -132,8 +141,10 @@ export function portalFocus(
         return;
       }
       const items = Array.from(
-        node.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)')
-      );
+        node.querySelectorAll<HTMLElement>(
+          '[role^="menuitem"]:not(:disabled):not([aria-disabled="true"])'
+        )
+      ).filter(isFocusableVisible);
       if (items.length === 0) return;
       event.preventDefault();
       const currentIdx = items.indexOf(document.activeElement as HTMLElement);

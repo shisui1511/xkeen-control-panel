@@ -206,7 +206,7 @@
           data-testid={item.testid}
           onclick={() => {
             if (item.disabled) return;
-            open = false;
+            closeAndFocusTrigger();
             item.onclick?.();
           }}
         >
