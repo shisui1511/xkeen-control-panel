@@ -71,20 +71,6 @@
   let flushingFakeIP = $state(false);
   let flushingDNS = $state(false);
 
-  // Subtitle mapping based on active tab
-  let currentSubtitle = $derived.by(() => {
-    switch (activeTab) {
-      case 'providers':
-        return $t('rules.providers_subtitle');
-      case 'diagnostic':
-        return $t('rules.diagnostic_subtitle');
-      case 'all_rules':
-        return $t('rules.all_rules_subtitle');
-      default:
-        return $t('rules.subtitle');
-    }
-  });
-
   // Tab definitions
   let tabItems = $derived<TabItem[]>([
     { value: 'providers', label: $t('rules.tab_providers'), testId: 'tab-providers' },
@@ -259,7 +245,7 @@
 </script>
 
 <div class="container rules-page">
-  <PageHeader title={$t('rules.title')} subtitle={currentSubtitle}>
+  <PageHeader title={$t('rules.title')} subtitle={$t('rules.subtitle')}>
     {#snippet actions()}
       <Button
         variant="secondary"

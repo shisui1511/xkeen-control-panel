@@ -98,6 +98,16 @@ export function showTrafficNavFor(nav: NavCaps | null): boolean | null {
   return true;
 }
 
+/**
+ * Показывать ли пункт «Маршруты»; null — срез неизвестен. Страница доступна при
+ * обоих ядрах (под Xray и при остановленном Mihomo работает оффлайн-просмотр
+ * провайдеров правил). Единый трёхзначный контракт со всеми пунктами меню.
+ */
+export function showRulesNavFor(nav: NavCaps | null): boolean | null {
+  if (!nav) return null;
+  return true;
+}
+
 /** При слое «Прокси» — страница обоих ядер; без слоя сохраняется прежнее меню. */
 export function showProxiesNavFor(nav: NavCaps | null, layerOn: boolean): boolean | null {
   if (!nav) return null;

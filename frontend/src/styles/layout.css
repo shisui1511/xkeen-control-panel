@@ -237,8 +237,9 @@ body.drawer-locked {
   align-items: center;
   justify-content: space-between;
   padding: var(--spacing-3-5) var(--spacing-5) var(--spacing-2);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-base);
   font-weight: 600;
+  line-height: var(--leading-tight);
   letter-spacing: 0.01em;
   color: var(--fg-secondary);
   cursor: pointer;
@@ -297,13 +298,17 @@ body.drawer-locked {
   border: 0;
   font-family: inherit;
   font-size: var(--font-size-base);
-  font-weight: 500;
+  font-weight: 400;
   text-align: left;
   gap: var(--spacing-2-5);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   touch-action: manipulation;
+}
+
+.sidebar-nav > .nav-item {
+  padding-left: var(--spacing-5);
 }
 
 @media (hover: hover) {
@@ -390,7 +395,8 @@ body.drawer-locked {
     display: none;
   }
 
-  .sidebar.rail .nav-item {
+  .sidebar.rail .nav-item,
+  .sidebar.rail .sidebar-nav > .nav-item {
     justify-content: center;
     padding: var(--spacing-2) 0;
     gap: 0;
@@ -418,6 +424,8 @@ body.drawer-locked {
     margin-top: 0;
   }
 
+  .sidebar.rail .sidebar-nav > .nav-item + .nav-group,
+  .sidebar.rail .sidebar-nav > .nav-skeleton + .nav-group,
   .sidebar.rail .nav-group + .nav-group {
     margin-top: var(--spacing-2-5);
     padding-top: var(--spacing-2-5);
@@ -856,6 +864,10 @@ body.drawer-locked {
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
+  }
+
+  .sidebar-nav > .nav-item {
+    padding-left: var(--spacing-3-5);
   }
 
   .sidebar-footer {
