@@ -68,6 +68,14 @@
   const hasContent = $derived(Boolean(children) || items.some((it) => !it.divider));
   const isOpen = $derived(open && hasContent && !disabled);
 
+  if (import.meta.env.DEV) {
+    $effect(() => {
+      if (!trigger && !ariaLabel?.trim()) {
+        console.warn('ActionMenu: default icon trigger requires a non-empty ariaLabel');
+      }
+    });
+  }
+
   let triggerEl: HTMLButtonElement | null = null;
 
   const trackTrigger: Attachment<HTMLButtonElement> = (el) => {

@@ -132,7 +132,7 @@
   .toast__message {
     flex: 1;
     min-width: 0;
-    line-height: 1.4;
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
   }
   .toast :global(.toast__action) {

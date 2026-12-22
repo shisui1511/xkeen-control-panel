@@ -149,9 +149,9 @@
     {@render control()}
   {/if}
   {#if error}
-    <span class="error-text" id="{resolvedId}-error">{error}</span>
+    <span class="error-text" id="{resolvedId}-error" role="alert">{error}</span>
   {:else if warning}
-    <span class="warning-text" id="{resolvedId}-warning">{warning}</span>
+    <span class="warning-text" id="{resolvedId}-warning" role="status">{warning}</span>
   {/if}
   {#if hint}
     <span class="form-hint" id="{resolvedId}-hint">{hint}</span>

@@ -592,7 +592,7 @@ for (const file of walk(SRC)) {
       }
     }
 
-    // Обязательный aria-label / ariaLabel на .btn-icon-only и <Button iconOnly>
+    // Обязательный aria-label / ariaLabel на .btn-icon-only, <Button iconOnly> и <ActionMenu>
     if (tag === 'Button' && /\biconOnly\b/.test(attrs) && !isOwn) {
       const hasLabel =
         /\b(ariaLabel|aria-label|aria-labelledby)\s*=/.test(attrs) ||
@@ -600,6 +600,18 @@ for (const file of walk(SRC)) {
       if (!hasLabel) {
         problems.push(
           `  src/${rel}:${line}: <Button iconOnly> обязан задавать ariaLabel / aria-label`
+        );
+      }
+    }
+    if (tag === 'ActionMenu' && !isOwn) {
+      const hasLabel =
+        /\b(ariaLabel|aria-label)\s*=/.test(attrs) || /\{\s*ariaLabel\s*\}/.test(attrs);
+      const isEmptyLiteral = /\b(ariaLabel|aria-label)\s*=\s*(?:""|''|\{\s*(?:""|''|``)\s*\})/.test(
+        attrs
+      );
+      if (!hasLabel || isEmptyLiteral) {
+        problems.push(
+          `  src/${rel}:${line}: <ActionMenu> обязан задавать непустой ariaLabel / aria-label`
         );
       }
     }

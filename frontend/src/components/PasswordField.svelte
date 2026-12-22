@@ -43,6 +43,7 @@
   let visible = $state(false);
 
   function toggleVisible() {
+    if (disabled) return;
     visible = !visible;
   }
 </script>
@@ -71,6 +72,7 @@
   <button
     type="button"
     class="password-toggle"
+    {disabled}
     aria-pressed={visible}
     aria-label={visible ? $t('auth.hide_password') : $t('auth.show_password')}
     onclick={toggleVisible}
@@ -108,8 +110,14 @@
     transition: color var(--transition-fast);
   }
 
+  .password-toggle:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    pointer-events: none;
+  }
+
   @media (hover: hover) {
-    .password-toggle:hover {
+    .password-toggle:hover:not(:disabled) {
       color: var(--fg-primary);
     }
   }

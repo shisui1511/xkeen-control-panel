@@ -346,7 +346,7 @@ h2.card-title {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--spacing-2);
+  gap: var(--spacing-3);
   padding: var(--spacing-3) var(--card-pad);
   border-top: 1px solid var(--border);
   background: var(--surface-tint);
@@ -771,7 +771,7 @@ textarea.input {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-2);
-  min-height: 44px;
+  min-height: var(--spacing-8);
   font-size: var(--font-size-sm);
   color: var(--fg-primary);
   cursor: pointer;

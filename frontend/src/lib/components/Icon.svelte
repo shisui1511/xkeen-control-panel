@@ -5,8 +5,11 @@
     | 'arrow-right'
     | 'check'
     | 'chevron-down'
+    | 'chevron-left'
     | 'chevron-right'
     | 'chevron-up'
+    | 'chevrons-down'
+    | 'chevrons-up'
     | 'close'
     | 'config'
     | 'connections'
@@ -36,6 +39,8 @@
     | 'refresh'
     | 'restart'
     | 'rules'
+    | 'save'
+    | 'save-apply'
     | 'search'
     | 'services'
     | 'settings'
@@ -79,7 +84,10 @@
   import Delete from './icons/Delete.svelte';
   import Edit from './icons/Edit.svelte';
   import ChevronDown from './icons/ChevronDown.svelte';
+  import ChevronLeft from './icons/ChevronLeft.svelte';
   import ChevronRight from './icons/ChevronRight.svelte';
+  import ChevronsDown from './icons/ChevronsDown.svelte';
+  import ChevronsUp from './icons/ChevronsUp.svelte';
   import Pause from './icons/Pause.svelte';
   import Download from './icons/Download.svelte';
   import ArrowDown from './icons/ArrowDown.svelte';
@@ -93,6 +101,8 @@
   import ArrowRight from './icons/ArrowRight.svelte';
   import Folder from './icons/Folder.svelte';
   import Gauge from './icons/Gauge.svelte';
+  import Save from './icons/Save.svelte';
+  import SaveApply from './icons/SaveApply.svelte';
   import Search from './icons/Search.svelte';
 
   let {
@@ -175,8 +185,14 @@
     <Edit {size} {color} class={svgClass} />
   {:else if name === 'chevron-down'}
     <ChevronDown {size} {color} class={svgClass} />
+  {:else if name === 'chevron-left'}
+    <ChevronLeft {size} {color} class={svgClass} />
   {:else if name === 'chevron-right'}
     <ChevronRight {size} {color} class={svgClass} />
+  {:else if name === 'chevrons-down'}
+    <ChevronsDown {size} {color} class={svgClass} />
+  {:else if name === 'chevrons-up'}
+    <ChevronsUp {size} {color} class={svgClass} />
   {:else if name === 'pause'}
     <Pause {size} {color} class={svgClass} />
   {:else if name === 'download'}
@@ -201,6 +217,10 @@
     <Folder {size} {color} class={svgClass} />
   {:else if name === 'gauge'}
     <Gauge {size} {color} class={svgClass} />
+  {:else if name === 'save'}
+    <Save {size} {color} class={svgClass} />
+  {:else if name === 'save-apply'}
+    <SaveApply {size} {color} class={svgClass} />
   {:else if name === 'search'}
     <Search {size} {color} class={svgClass} />
   {/if}

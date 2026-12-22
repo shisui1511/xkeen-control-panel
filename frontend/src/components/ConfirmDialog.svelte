@@ -105,7 +105,7 @@
     margin: 0;
     font-size: var(--font-size-sm);
     color: var(--fg-secondary);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
   }
 
@@ -114,10 +114,10 @@
     align-items: flex-start;
     gap: var(--spacing-2);
     font-size: var(--font-size-sm);
-    line-height: 1.4;
+    line-height: var(--leading-normal);
     padding: var(--spacing-2-5) var(--spacing-3);
     border-radius: var(--radius-sm);
-    background: color-mix(in srgb, var(--danger) 12%, transparent);
+    background: var(--danger-soft);
     color: var(--danger);
     border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
     overflow-wrap: anywhere;

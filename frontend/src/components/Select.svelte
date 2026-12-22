@@ -121,6 +121,11 @@
     box-shadow: var(--shadow-focus);
   }
 
+  .xcp-select select[aria-invalid='true'] {
+    border-color: var(--danger);
+    box-shadow: var(--shadow-focus-danger);
+  }
+
   .xcp-select select:disabled {
     background: var(--surface-tint);
     color: var(--fg-dim);
