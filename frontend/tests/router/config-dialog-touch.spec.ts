@@ -79,6 +79,46 @@ async function footerProblems(page: Page, width: number, height: number): Promis
   const problems: string[] = [];
   const check = async (name: string, modal: Locator, footer: string) => {
     await expect(modal, name).toBeVisible({ timeout: T.action });
+    await settleMotion(page);
+    const layout = await modal.evaluate((el) => {
+      const backdrop = el.parentElement;
+      const rect = el.getBoundingClientRect();
+      const modalFooter = el.querySelector<HTMLElement>(':scope > .modal-footer');
+      return {
+        hasBackdropParent: Boolean(backdrop?.classList.contains('modal-backdrop')),
+        backdropParentTag: backdrop?.parentElement?.tagName ?? '',
+        width: rect.width,
+        bottom: rect.bottom,
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+        hasModalFooter: Boolean(modalFooter),
+        modalFooterPosition: modalFooter ? getComputedStyle(modalFooter).position : null
+      };
+    });
+    if (!layout.hasBackdropParent || layout.backdropParentTag !== 'BODY') {
+      problems.push(
+        `${name}: .modal-backdrop должен быть смонтирован прямым дочерним узлом BODY (получено ${layout.backdropParentTag || 'null'})`
+      );
+    }
+    if (width <= 768) {
+      if (Math.abs(layout.width - layout.vw) > 2 || Math.abs(layout.bottom - layout.vh) > 2) {
+        problems.push(
+          `${name}: на <=768px ожидался нижний лист во всю ширину у нижней кромки экрана (${Math.round(layout.width)}/${layout.vw}, bottom=${Math.round(layout.bottom)}/${layout.vh})`
+        );
+      }
+    } else if (layout.width >= layout.vw - 32) {
+      problems.push(
+        `${name}: на >768px диалог должен сохранять центрированную десктопную раскладку (${Math.round(layout.width)}/${layout.vw})`
+      );
+    }
+    if (name === 'настройки подписки' && !layout.hasModalFooter) {
+      problems.push(`${name}: отсутствует штатный <footer class="modal-footer">`);
+    }
+    if (layout.hasModalFooter && layout.modalFooterPosition !== 'sticky') {
+      problems.push(
+        `${name}: .modal-footer должен иметь position: sticky (получено ${layout.modalFooterPosition})`
+      );
+    }
     for (const v of await shortButtons(page, modal, footer)) problems.push(`${name}: ${v}`);
   };
   const close = async (modal: Locator) => {

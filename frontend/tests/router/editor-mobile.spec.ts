@@ -1467,35 +1467,74 @@ for (const theme of THEMES) {
       expect(kebabLabel, 'у «⋮» нет aria-label').not.toBe('');
       expect(moreLabel, `aria-label «Ещё» и «⋮» совпадают: ${moreLabel}`).not.toBe(kebabLabel);
 
-      // меню «Ещё» (D-21): два пункта, целиком внутри окна, Escape и клик вне закрывают.
-      // Пункты «Сохранить» и «Перезагрузить» не нажимаются: считаются и измеряются
+      // меню «Ещё» (D-21 + ActionMenu PRIM-05): портал в document.body, пункты >= 44 px,
+      // целиком внутри окна с отступом, Escape закрывает только меню и возвращает фокус.
       await more.click();
       const menu = page.locator('.overflow-dropdown[role="menu"]');
       await expect(menu).toBeVisible({ timeout: T.action });
-      const items = menu.locator('.dropdown-item');
+      expect(
+        await menu.evaluate((el) => el.parentElement?.tagName),
+        'меню «Ещё» порталировано в document.body'
+      ).toBe('BODY');
+      const menuBox = await boxOf(menu, 'меню «Ещё»');
+      expect(menuBox.x, 'отступ меню «Ещё» от левого края >= 8 px').toBeGreaterThanOrEqual(7.5);
+      expect(
+        menuBox.x + menuBox.width,
+        'отступ меню «Ещё» от правого края >= 8 px'
+      ).toBeLessThanOrEqual(VP_PHONE.width - 7.5);
+      const items = menu.locator('.dropdown-item[role="menuitem"]');
       expect(await items.count(), 'пунктов в меню «Ещё»').toBe(2);
       await expectInside(page, menu, 'меню «Ещё»');
       for (let i = 0; i < 2; i++) {
         await expectInside(page, items.nth(i), `пункт меню «Ещё» №${i + 1}`);
+        const itemBox = await boxOf(items.nth(i), `пункт меню «Ещё» №${i + 1}`);
+        expect(
+          itemBox.height,
+          `высота пункта меню «Ещё» №${i + 1} на 390 px не ниже 44 px`
+        ).toBeGreaterThanOrEqual(43.5);
       }
       await expectNoHorizontalScroll(page, 'меню «Ещё» открыто');
       await page.keyboard.press('Escape');
       await expect(page.locator('.overflow-dropdown')).toHaveCount(0, { timeout: T.action });
+      await expect(more, 'после Escape фокус возвращён на кнопку «Ещё»').toBeFocused();
+      await expect(page.locator(MAIN_CARD).first()).toBeVisible();
 
       await more.click();
       await expect(menu).toBeVisible({ timeout: T.action });
       await page.locator('.cm-content').first().click();
       await expect(page.locator('.overflow-dropdown')).toHaveCount(0, { timeout: T.action });
 
-      // меню файла «⋮»: появляется с затуханием, после него рамка стабильна
+      // меню файла «⋮» (ActionMenu PRIM-05): портал в document.body, пункты >= 44 px, Escape
       await kebab.click();
-      const kebabMenu = page.locator('.kebab-dropdown');
+      const kebabMenu = page.locator('.kebab-dropdown[role="menu"]');
       await expect(kebabMenu).toBeVisible({ timeout: T.action });
       await waitAnimationsDone(kebabMenu, 'меню файла «⋮»');
+      expect(
+        await kebabMenu.evaluate((el) => el.parentElement?.tagName),
+        'меню файла «⋮» порталировано в document.body'
+      ).toBe('BODY');
+      const kebabBox = await boxOf(kebabMenu, 'меню файла «⋮»');
+      expect(kebabBox.x, 'отступ меню «⋮» от левого края >= 8 px').toBeGreaterThanOrEqual(7.5);
+      expect(
+        kebabBox.x + kebabBox.width,
+        'отступ меню «⋮» от правого края >= 8 px'
+      ).toBeLessThanOrEqual(VP_PHONE.width - 7.5);
       await expectInside(page, kebabMenu, 'меню файла «⋮»');
+      const kebabItems = kebabMenu.locator('[role="menuitem"]');
+      const kebabCount = await kebabItems.count();
+      expect(kebabCount, 'в меню файла «⋮» есть пункты').toBeGreaterThan(0);
+      for (let i = 0; i < kebabCount; i++) {
+        await expectInside(page, kebabItems.nth(i), `пункт меню «⋮» №${i + 1}`);
+        const kbItemBox = await boxOf(kebabItems.nth(i), `пункт меню «⋮» №${i + 1}`);
+        expect(
+          kbItemBox.height,
+          `высота пункта меню «⋮» №${i + 1} на 390 px не ниже 44 px`
+        ).toBeGreaterThanOrEqual(43.5);
+      }
       await expectNoHorizontalScroll(page, 'меню файла открыто');
-      await kebab.click();
+      await page.keyboard.press('Escape');
       await expect(page.locator('.kebab-dropdown')).toHaveCount(0, { timeout: T.action });
+      await expect(kebab, 'после Escape фокус возвращён на кнопку «⋮»').toBeFocused();
 
       // статус-бар (D-22, §7 D-23): одна строка, чипы с подписью, «Backups (N)» с числом из API
       const bar = page.locator('.editor-statusbar').first();

@@ -211,6 +211,37 @@ test(
     const first = (await readStatus(page)) as Status;
     expect(first.active, 'активное ядро в статусе').toBe(core);
 
+    // --- ConfirmDialog (PRIM-04, D-13, D-14): .modal-footer .confirm-actions и фокус на «Отмена»
+    const otherLabel = core === 'xray' ? 'Mihomo' : 'Xray';
+    const otherCard = page
+      .locator('.core-radio-card[role="radio"]')
+      .filter({ hasText: otherLabel })
+      .first();
+    await expect(otherCard).toHaveAttribute('aria-checked', 'false', { timeout: T.action });
+    await otherCard.click();
+    const confirmDialog = page
+      .locator('.modal-container[role="dialog"]')
+      .filter({ has: page.locator('.modal-footer .confirm-actions') });
+    await expect(confirmDialog).toBeVisible({ timeout: T.action });
+    expect(
+      await confirmDialog.evaluate((el) => el.parentElement?.parentElement?.tagName),
+      'ConfirmDialog порталирован в document.body'
+    ).toBe('BODY');
+    const cancelBtn = confirmDialog
+      .locator('.modal-footer .confirm-actions .btn-secondary')
+      .first();
+    const proceedBtn = confirmDialog.locator('.modal-footer .confirm-actions .btn-warning').first();
+    await expect(cancelBtn).toBeVisible();
+    await expect(cancelBtn).toHaveAttribute('data-initial-focus', '');
+    await expect(proceedBtn).toBeVisible();
+    await expect(cancelBtn, 'начальный фокус на кнопке отмены, а не на подтверждении').toBeFocused({
+      timeout: T.action
+    });
+    await expect(proceedBtn).not.toBeFocused();
+    await cancelBtn.click();
+    await expect(confirmDialog).toHaveCount(0, { timeout: T.action });
+    await expect(otherCard).toHaveAttribute('aria-checked', 'false');
+
     // --- остановка ------------------------------------------------------------------
     await expect(stopBtn).toBeEnabled({ timeout: T.action });
     await stopBtn.click();

@@ -251,10 +251,37 @@ async function expectAvailableBlock(
   } else {
     await expect(urgentBadge).toHaveCount(0);
   }
-  // ручная установка доступна при любом состоянии
-  await expect(
-    avail.getByRole('button', { name: text('ru', 'settings.install_update') })
-  ).toBeEnabled();
+  // ручная установка доступна при любом состоянии и открывает единый ConfirmDialog (showConfirm)
+  const installBtn = avail.getByRole('button', { name: text('ru', 'settings.install_update') });
+  await expect(installBtn).toBeEnabled();
+  await installBtn.click();
+  const confirmDialog = page
+    .locator('.modal-container[role="dialog"]')
+    .filter({ has: page.locator('.modal-footer .confirm-actions') });
+  await expect(confirmDialog).toBeVisible({ timeout: T.action });
+  await expect(confirmDialog.locator('.confirm-object')).toBeVisible();
+  await confirmDialog.locator('.modal-footer .confirm-actions .btn-secondary').first().click();
+  await expect(confirmDialog).toHaveCount(0, { timeout: T.action });
+}
+
+/** Проверяет, что каждый нативный контрол формы в текущей вкладке #/settings имеет непустой id или name. */
+async function assertSettingsFieldsHaveIdOrName(page: Page, tabLabel: string): Promise<number> {
+  const result = await page.evaluate(() => {
+    const fields = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '.main-content input:not([type="hidden"]), .main-content select, .main-content textarea'
+      )
+    );
+    const missing = fields
+      .filter((el) => !(el.getAttribute('id')?.trim() || el.getAttribute('name')?.trim()))
+      .map((el) => `${el.tagName.toLowerCase()}[type="${el.getAttribute('type') ?? ''}"]`);
+    return { total: fields.length, missing };
+  });
+  expect(
+    result.missing,
+    `#/settings (${tabLabel}): поля формы без id и name (${result.missing.join(', ')})`
+  ).toEqual([]);
+  return result.total;
 }
 
 for (const channel of ['stable', 'beta'] as const) {
@@ -325,6 +352,7 @@ for (const channel of ['stable', 'beta'] as const) {
       }
 
       await expectAvailableBlock(page, st, channel, code);
+      await assertSettingsFieldsHaveIdOrName(page, `updates (${channel}, auto_install)`);
 
       // Баннер на главной: код состояния или manual
       await page.goto('/#/dashboard');
@@ -496,12 +524,32 @@ test('update kinds: бейдж текущей версии', { tag: CORE_TAG }, 
   const kind = kindOf(version);
 
   await openUpdates(page, 'ru');
+  await expect(page.locator('.card.card-rows').first()).toBeVisible({ timeout: T.action });
   const badge = page.locator('[data-testid="update-kind-current"]');
   await expect(badge).toHaveText(text('ru', `settings.update_kind_${kind}`), {
     timeout: T.page
   });
   const cls = { stable: 'badge-success', beta: 'badge-info', alpha: 'badge-warning' }[kind];
   await expect(badge).toHaveClass(new RegExp(`\\b${cls}\\b`));
+  await assertSettingsFieldsHaveIdOrName(page, 'updates');
+
+  // Инвариант PRIM-01 / PRIM-03 на остальных вкладках #/settings (без доп. запросов к GitHub API)
+  for (const tab of ['general', 'security', 'connection', 'backups', 'about'] as const) {
+    await page.goto(`/#/settings?tab=${tab}`);
+    await expect(page.locator('.main-content').first()).toBeVisible({ timeout: T.page });
+    await page
+      .locator('.main-content .skeleton')
+      .first()
+      .waitFor({ state: 'hidden', timeout: T.action })
+      .catch(() => {});
+    const total = await assertSettingsFieldsHaveIdOrName(page, tab);
+    if (tab === 'general') {
+      await expect(page.locator('.card.card-rows').first()).toBeVisible({ timeout: T.action });
+      expect(total, '#/settings?tab=general содержит поля формы').toBeGreaterThan(0);
+    } else if (tab === 'security') {
+      expect(total, '#/settings?tab=security содержит поля формы').toBeGreaterThan(0);
+    }
+  }
 
   await guard.assertClean();
 });
