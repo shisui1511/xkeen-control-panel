@@ -106,6 +106,10 @@
   const positionAndDismiss: Attachment<HTMLElement> = (menu) => {
     const place = () => {
       if (!triggerEl || typeof window === 'undefined') return;
+      if (!triggerEl.isConnected || triggerEl.getClientRects().length === 0) {
+        open = false;
+        return;
+      }
       const anchor = triggerEl.getBoundingClientRect();
       const rect = menu.getBoundingClientRect();
       const width = rect.width || menu.offsetWidth || 180;
