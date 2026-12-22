@@ -50,7 +50,13 @@ const isComment = (token) => token.startsWith('/') || token.startsWith('<!--');
 function inspect(file) {
   if (inspected.has(file)) return inspected.get(file);
   try {
-    if (neverInspect.has(file) || file.startsWith('.planning/')) {
+    if (
+      neverInspect.has(file) ||
+      file.startsWith('.planning/') ||
+      file.startsWith('.gsd/') ||
+      file.startsWith('.gsd-backups/') ||
+      file.startsWith('.gsd-graph/')
+    ) {
       throw new Error('запрещённый предмет проверки');
     }
     const absolute = path.join(root, file);

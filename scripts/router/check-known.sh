@@ -93,16 +93,17 @@ esac
 
 ROOT=$(rt_repo_root)
 MAIN=$(rt_main_root)
-PENDING="$MAIN/.planning/todos/pending"
+STATE_DIR=$(rt_state_dir)
+PENDING="${STATE_DIR:+$STATE_DIR/todos/pending}"
 TAB=$(printf '\t')
 TODAY=$(date +%F)
 
-if [ ! -d "$MAIN/.planning" ]; then
+if [ -z "$STATE_DIR" ]; then
   if [ "$MODE" = set ]; then
-    echo "check-known: нет каталога .planning в основной копии — сроки проставлять некуда" >&2
+    echo "check-known: нет каталога .gsd или .planning в основной копии — сроки проставлять некуда" >&2
     exit 1
   fi
-  echo "check-known: нет каталога .planning в основной копии — метки не проверяются (CI или чужая машина)" >&2
+  echo "check-known: нет каталога .gsd или .planning в основной копии — метки не проверяются (CI или чужая машина)" >&2
   exit 0
 fi
 
