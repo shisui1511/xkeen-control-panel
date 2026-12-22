@@ -37,6 +37,18 @@ rt_main_root() {
   dirname "$(rt_common_dir)"
 }
 
+# Активный каталог состояния проекта (.gsd для gsd-pi, иначе .planning для gsd-core; пусто в CI).
+# Простая проверка [ -d .gsd ] не подходит: gsd-core создаёт служебный .gsd/dispatch-isolation.
+rt_state_dir() {
+  _rsd_main=$(rt_main_root)
+  if [ -f "$_rsd_main/.gsd/gsd.db" ] || [ -f "$_rsd_main/.gsd/PROJECT.md" ] || \
+     [ -f "$_rsd_main/.gsd/PREFERENCES.md" ] || [ -f "$_rsd_main/.gsd/preferences.md" ]; then
+    printf '%s\n' "$_rsd_main/.gsd"
+  elif [ -d "$_rsd_main/.planning" ]; then
+    printf '%s\n' "$_rsd_main/.planning"
+  fi
+}
+
 # Путь к локальному файлу целей; нет файла — ошибка с подсказкой.
 rt_targets_file() {
   _tf="${XCP_TARGETS_FILE:-$(rt_main_root)/scripts/router/targets.local.env}"

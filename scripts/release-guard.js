@@ -328,13 +328,59 @@ function frontmatter(text) {
   return out;
 }
 
+function isGsdPiDir(dir) {
+  if (!dir) return false;
+  return (
+    fs.existsSync(path.join(dir, 'gsd.db')) ||
+    fs.existsSync(path.join(dir, 'PROJECT.md')) ||
+    fs.existsSync(path.join(dir, 'PREFERENCES.md')) ||
+    fs.existsSync(path.join(dir, 'preferences.md'))
+  );
+}
+
 function defaultPlanning() {
+  const gsdDir = path.join(root(), '.gsd');
+  if (isGsdPiDir(gsdDir)) return gsdDir;
   return path.join(root(), '.planning');
 }
 
-// Значения milestone и milestone_name из STATE.md и первая строка ROADMAP.md с 🚧.
+// Безопасное чтение таблицы milestones из .gsd/gsd.db через встроенный node:sqlite (readOnly).
+function readGsdPiMilestones(planning) {
+  const dbPath = path.join(planning, 'gsd.db');
+  if (!fs.existsSync(dbPath)) return [];
+  let db = null;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    return db.prepare('SELECT id, title, status, completed_at FROM milestones ORDER BY sequence ASC, id ASC').all();
+  } catch {
+    return [];
+  } finally {
+    if (db) {
+      try {
+        db.close();
+      } catch {
+        // ignore close error
+      }
+    }
+  }
+}
+
+// Значения активных вех из gsd.db (.gsd/), STATE.md и первая строка ROADMAP.md с 🚧.
 function planningText(planning) {
   const parts = [];
+  const dbMilestones = readGsdPiMilestones(planning);
+  for (const m of dbMilestones) {
+    const st = String(m.status || '').toLowerCase();
+    if (st === 'complete' || st === 'done' || st === 'shipped') continue;
+    if (m.id) parts.push(String(m.id));
+    if (m.title) parts.push(String(m.title));
+    const mRoad = readFile(path.join(planning, 'milestones', String(m.id), `${m.id}-ROADMAP.md`));
+    if (mRoad) {
+      const h1 = mRoad.split('\n').find(l => l.startsWith('# '));
+      if (h1) parts.push(h1);
+    }
+  }
   const fm = frontmatter(readFile(path.join(planning, 'STATE.md')));
   if (fm.milestone) parts.push(fm.milestone);
   if (fm.milestone_name) parts.push(fm.milestone_name);
@@ -456,13 +502,19 @@ function cmdTailTag() {
   }
 }
 
-function requireFullCloseGate() {
+function requireFullCloseGate(planning) {
+  const dir = planning || defaultPlanning();
   try {
-    const cfg = JSON.parse(readFile(path.join(root(), '.planning', 'config.json')));
-    return Boolean(cfg && cfg.workflow && cfg.workflow.xcp_router_full_close_gate === true);
+    const cfg = JSON.parse(readFile(path.join(dir, 'config.json')));
+    if (cfg && cfg.workflow && cfg.workflow.xcp_router_full_close_gate === true) return true;
   } catch {
-    return false;
+    // fallback to PREFERENCES.md
   }
+  for (const name of ['PREFERENCES.md', 'preferences.md']) {
+    const fm = frontmatter(readFile(path.join(dir, name)));
+    if (fm.xcp_router_full_close_gate === 'true') return true;
+  }
+  return false;
 }
 
 function checkStandForClose(tail, stand) {
@@ -534,10 +586,10 @@ function cmdCloseGate() {
 const GSD_CALL_SRC =
   '(?:^|[;&|({`!]|\\$\\(|\\b(?:if|then|do|elif|else|while|until)\\s|\\b(?:bash|sh|zsh|dash)\\s+(?:-[A-Za-z]+\\s+)*-[A-Za-z]*c\\s+["\']?)' +
   '\\s*(?:(?:time|env|command|exec|nohup|sudo)\\s+|[A-Za-z_]\\w*=\\S*\\s+)*' +
-  '(?:gsd_run|gsd-sdk|\\S*gsd-tools(?:\\.cjs)?|node\\s+\\S+)\\s+(?:query\\s+)?' +
-  '(milestone[. ]complete|state[. ]milestone-switch|phases[. ]clear)(?=[\\s\'"`;)&|]|$)';
+  '(?:gsd_run|gsd-sdk|gsd-pi|gsd-cli|gsd|\\S*gsd-tools(?:\\.cjs)?|node\\s+\\S+)\\s+(?:(?:query|headless)\\s+)?' +
+  '(milestone[. ]complete|complete-milestone|state[. ]milestone-switch|phases[. ]clear)(?=[\\s\'"`;)&|]|$)';
 
-// Вызовы: { sub: 'milestone.complete'|'state.milestone-switch'|'phases.clear', rest, line };
+// Вызовы: { sub: 'milestone.complete'|'complete-milestone'|'state.milestone-switch'|'phases.clear', rest, line };
 // rest — строка от подкоманды. Упоминание слов в тексте (grep/printf/echo, JSON) вызовом не считается.
 function gsdCalls(command) {
   const calls = [];
@@ -552,8 +604,11 @@ function gsdCalls(command) {
   return calls;
 }
 
-// Вызов закрытия вехи: milestone.complete, в строке есть --confirm и нет --dry-run.
+// Вызов закрытия вехи: milestone.complete с --confirm (без --dry-run) или gsd complete-milestone (без --dry-run).
 function isClosing(call) {
+  if (call.sub === 'complete-milestone') {
+    return !/--dry-run(?![\w-])/.test(call.line);
+  }
   return (
     call.sub === 'milestone.complete' &&
     /--confirm(?![\w-])/.test(call.line) &&
@@ -563,16 +618,22 @@ function isClosing(call) {
 
 const LABEL_RES = {
   'milestone.complete': /milestone[. ]complete\s+["']?([^\s"']+)/,
+  'complete-milestone': /complete-milestone\s+["']?([^\s"']+)/,
   'state.milestone-switch': /state[. ]milestone-switch\b.*--milestone\s+["']?([^\s"']+)/,
   'phases.clear': /phases[. ]clear\b.*--archive-version\s+["']?([^\s"']+)/
 };
 
 // Метка вехи из вызова; если её не разобрать (нет аргумента, флаг, переменная, подстановка) —
-// значение milestone из STATE.md; нет файла — пустая строка.
+// активная веха из gsd.db или значение milestone из STATE.md; нет файла — пустая строка.
 function callLabel(call, planning) {
   const m = LABEL_RES[call.sub].exec(call.rest);
   const label = m ? m[1] : '';
   if (label && !label.startsWith('-') && !/[$`]/.test(label)) return label;
+  const activeDb = readGsdPiMilestones(planning).find(ms => {
+    const st = String(ms.status || '').toLowerCase();
+    return st !== 'complete' && st !== 'done' && st !== 'shipped';
+  });
+  if (activeDb && activeDb.id) return String(activeDb.id);
   const fm = frontmatter(readFile(path.join(planning, 'STATE.md')));
   return fm.milestone || '';
 }
@@ -672,9 +733,26 @@ function toCore(a, b, c) {
   return { major: Number(a), minor: Number(b), patch: Number(c) };
 }
 
+// Варианты метки вехи для сопоставления M002 <-> M2 между gsd-pi и MILESTONES.md.
+function milestoneLabelVariants(label) {
+  const out = [];
+  const push = v => {
+    if (v && !out.includes(v)) out.push(v);
+  };
+  push(label);
+  const m = /^M0*(\d+)$/i.exec(String(label || ''));
+  if (m) {
+    const num = String(Number(m[1]));
+    push(`M${num}`);
+    push(`M${num.padStart(3, '0')}`);
+  }
+  return out;
+}
+
 // Границы записи вехи в MILESTONES.md: [заголовок, начало следующей записи) или null.
 function entryBounds(lines, label) {
-  const h = lines.findIndex(l => l === `## ${label}` || l.startsWith(`## ${label} `));
+  const variants = milestoneLabelVariants(label);
+  const h = lines.findIndex(l => variants.some(v => l === `## ${v}` || l.startsWith(`## ${v} `)));
   if (h < 0) return null;
   let end = lines.length;
   for (let i = h + 1; i < lines.length; i++) {
@@ -684,6 +762,20 @@ function entryBounds(lines, label) {
     }
   }
   return { h, end };
+}
+
+function findArchivedRoadmap(planning, label) {
+  const variants = milestoneLabelVariants(label);
+  for (const v of variants) {
+    for (const candidate of [
+      path.join(planning, 'milestones', `${v}-ROADMAP.md`),
+      path.join(planning, 'milestones', v, `${v}-ROADMAP.md`),
+      path.join(planning, 'milestones', v, 'ROADMAP.md')
+    ]) {
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return '';
 }
 
 // Конец предыдущего диапазона (записи идут от новых к старым) или null.
@@ -700,7 +792,11 @@ function previousRangeEnd(planning, label) {
 }
 
 function startMarker(planning, label) {
-  for (const f of [path.join(planning, 'milestones', `${label}-ROADMAP.md`), path.join(planning, 'ROADMAP.md')]) {
+  const candidates = [];
+  const archived = findArchivedRoadmap(planning, label);
+  if (archived) candidates.push(archived);
+  candidates.push(path.join(planning, 'ROADMAP.md'));
+  for (const f of candidates) {
     const m = START_MARKER_RE.exec(readFile(f) || '');
     if (m) return toCore(m[1], m[2], m[3]);
   }
@@ -774,21 +870,38 @@ function writeRange(file, label, line) {
   return '';
 }
 
-// Метка вехи по самому свежему архиву M<n>-ROADMAP.md не старше 10 мин.
+// Метка вехи по самому свежему архиву M<n>-ROADMAP.md (или подкаталогу M<n>/ в gsd-pi) не старше 10 мин.
 function freshArchiveLabel(planning) {
   let best = null;
-  let dir;
+  const consider = (label, mtime) => {
+    if (Date.now() - mtime > 10 * 60 * 1000) return;
+    if (!best || mtime > best.mtime) best = { label, mtime };
+  };
   try {
-    dir = fs.readdirSync(path.join(planning, 'milestones'));
+    for (const entry of fs.readdirSync(path.join(planning, 'milestones'), { withFileTypes: true })) {
+      if (entry.isFile()) {
+        const m = /^(M\d+)-ROADMAP\.md$/.exec(entry.name);
+        if (!m) continue;
+        consider(m[1], fs.statSync(path.join(planning, 'milestones', entry.name)).mtimeMs);
+      } else if (entry.isDirectory() && /^M\d+$/.test(entry.name)) {
+        for (const sub of [`${entry.name}-SUMMARY.md`, `${entry.name}-ROADMAP.md`, 'ROADMAP.md']) {
+          const p = path.join(planning, 'milestones', entry.name, sub);
+          if (fs.existsSync(p)) {
+            consider(entry.name, fs.statSync(p).mtimeMs);
+            break;
+          }
+        }
+      }
+    }
   } catch {
-    return '';
+    // ignore
   }
-  for (const name of dir) {
-    const m = /^(M\d+)-ROADMAP\.md$/.exec(name);
-    if (!m) continue;
-    const mtime = fs.statSync(path.join(planning, 'milestones', name)).mtimeMs;
-    if (Date.now() - mtime > 10 * 60 * 1000) continue;
-    if (!best || mtime > best.mtime) best = { label: m[1], mtime };
+  for (const ms of readGsdPiMilestones(planning)) {
+    const st = String(ms.status || '').toLowerCase();
+    if ((st === 'complete' || st === 'done' || st === 'shipped') && ms.completed_at) {
+      const t = Date.parse(String(ms.completed_at));
+      if (Number.isFinite(t)) consider(String(ms.id), t);
+    }
   }
   return best ? best.label : '';
 }
@@ -818,15 +931,48 @@ function spawnPreviewWatcher(stableTag) {
   }
 }
 
+function isMilestoneCompleted(planning, label) {
+  if (findArchivedRoadmap(planning, label)) return true;
+  const variants = milestoneLabelVariants(label);
+  return readGsdPiMilestones(planning).some(ms => {
+    const st = String(ms.status || '').toLowerCase();
+    return variants.includes(String(ms.id)) && (st === 'complete' || st === 'done' || st === 'shipped');
+  });
+}
+
+function promoteTailAfterClose(tail) {
+  const parts = [];
+  const parsed = rv.parseTag(tail.tag);
+  if (!parsed.pre) {
+    parts.push(`хвост уже stable ${tail.tag}`);
+    if (readPreviewReleaseMarker() !== tail.tag && spawnPreviewWatcher(tail.tag)) {
+      parts.push(`фоновое обновление превью запущено для ${tail.tag}`);
+    }
+    return parts;
+  }
+  const base = rv.formatCore(parsed);
+  if (process.env.HOOK_DRY_RUN === '1') {
+    parts.push(`DRY_RUN: запустил бы auto-release.yml promote_base=${base}`);
+    return parts;
+  }
+  try {
+    gh(['workflow', 'run', 'auto-release.yml', '-f', `promote_base=${base}`, '-f', 'dry_run=false'], 20000);
+    parts.push(`автовыпуск продвигает ${tail.tag} в stable без выдержки`);
+    if (spawnPreviewWatcher(base)) parts.push(`фоновое обновление превью ждёт публикации ${base}`);
+  } catch (err) {
+    parts.push(`запуск автовыпуска не удался (${err.message}); запустить вручную: promote_base=${base}`);
+  }
+  return parts;
+}
+
 // Что делать после успешного закрытия вехи: диапазон в MILESTONES.md и выпуск хвоста.
 // Возвращает текст для additionalContext или '' (архива нет — закрытие не состоялось).
-function afterClose(call, planning) {
-  const m = /milestone[. ]complete\s+["']?(M\d+)/.exec(call.rest);
-  const label = m ? m[1] : freshArchiveLabel(planning);
+function afterClose(call, planning, explicitLabel) {
+  const m = call && call.rest ? /(?:milestone[. ]complete|complete-milestone)\s+["']?(M\d+)/.exec(call.rest) : null;
+  const label = explicitLabel || (m ? m[1] : freshArchiveLabel(planning));
   if (!label) return 'Метку вехи не удалось определить, диапазон версий не записан.';
-  if (!fs.existsSync(path.join(planning, 'milestones', `${label}-ROADMAP.md`))) return '';
+  if (!isMilestoneCompleted(planning, label)) return '';
 
-  const parts = [];
   let tail;
   let range;
   try {
@@ -837,34 +983,13 @@ function afterClose(call, planning) {
     return `Веха ${label} закрыта, но диапазон версий не записан и хвост не выпущен: ${err.message}.`;
   }
   const wrote = writeRange(path.join(planning, 'MILESTONES.md'), label, range.line);
-  parts.push(
+  const parts = [
     wrote
       ? `Веха ${label} закрыта, диапазон версий не записан: ${wrote}`
       : `Веха ${label} закрыта: ${range.line}`
-  );
+  ];
   if (range.warn) parts.push(range.warn);
-
-  const parsed = rv.parseTag(tail.tag);
-  if (!parsed.pre) {
-    parts.push(`хвост уже stable ${tail.tag}`);
-    if (readPreviewReleaseMarker() !== tail.tag && spawnPreviewWatcher(tail.tag)) {
-      parts.push(`фоновое обновление превью запущено для ${tail.tag}`);
-    }
-  } else {
-    const base = rv.formatCore(parsed);
-    if (process.env.HOOK_DRY_RUN === '1') {
-      parts.push(`DRY_RUN: запустил бы auto-release.yml promote_base=${base}`);
-    } else {
-      try {
-        gh(['workflow', 'run', 'auto-release.yml', '-f', `promote_base=${base}`, '-f', 'dry_run=false'], 20000);
-        parts.push(`автовыпуск продвигает ${tail.tag} в stable без выдержки`);
-        if (spawnPreviewWatcher(base)) parts.push(`фоновое обновление превью ждёт публикации ${base}`);
-      } catch (err) {
-        parts.push(`запуск автовыпуска не удался (${err.message}); запустить вручную: promote_base=${base}`);
-      }
-    }
-  }
-  return parts.join('; ');
+  return parts.concat(promoteTailAfterClose(tail)).join('; ');
 }
 
 function emitContext(eventName, text) {
@@ -896,8 +1021,8 @@ function prContext(command) {
 const STATUS_TOTAL_MS = 7000;
 const STATUS_CALL_MS = 6000;
 const STATUS_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PostToolUse'];
-const PROGRESS_PROMPT_RE = /^\s*\/gsd[-:](progress|next)\b/;
-const PROGRESS_SKILL_RE = /^gsd[-:](progress|next)$/;
+const PROGRESS_PROMPT_RE = /^\s*\/gsd(?:[-:]|\s+)(progress|next|status)\b/;
+const PROGRESS_SKILL_RE = /^gsd[-:](progress|next|status)$/;
 const children = new Set();
 
 // Асинхронный gh с тайм-аутом; ошибка — { ok: false }.
@@ -1184,6 +1309,14 @@ async function postHook(argv) {
   return 0;
 }
 
+function cmdAfterClose(argv) {
+  const planning = flag(argv, '--planning') || defaultPlanning();
+  const explicitLabel = flag(argv, '--label');
+  const text = afterClose(null, planning, explicitLabel);
+  if (text) process.stdout.write(`${text}\n`);
+  return 0;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Точка входа
 // ---------------------------------------------------------------------------------------------
@@ -1203,13 +1336,15 @@ async function main() {
       return cmdTailTag();
     case 'range':
       return cmdRange(argv);
+    case 'after-close':
+      return cmdAfterClose(argv);
     case 'post-hook':
       return postHook(argv);
     case 'status':
       return cmdStatus(argv);
     default:
       process.stderr.write(
-        'Usage: node scripts/release-guard.js <scan|planning-check|pre-hook|close-gate|tail-tag|range|post-hook|status> [аргументы]\n'
+        'Usage: node scripts/release-guard.js <scan|planning-check|pre-hook|close-gate|tail-tag|range|after-close|post-hook|status> [аргументы]\n'
       );
       return 2;
   }

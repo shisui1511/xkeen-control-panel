@@ -538,6 +538,14 @@ plan_wt_one() { # <путь> <HEAD> <ветка|-> <detached> <locked> <prunable
         ;;
     esac
   fi
+  case "$_po_p" in
+    "$MAIN/.gsd/worktrees/"*)
+      if [ "$_po_f" != 1 ]; then
+        pl_skip "$_po_c" "$_po_p" "управляется gsd-pi (.gsd/worktrees)"
+        return 0
+      fi
+      ;;
+  esac
   if [ "$_po_f" != 1 ] && ! wt_is_merged "$_po_h" "$_po_d"; then
     pl_skip "$_po_c" "$_po_p" "не слита"
     return 0
@@ -649,11 +657,12 @@ wt_drop_branch() { # <ветка|-> <detached>
   git branch -D "$1" >/dev/null
 }
 
-# todo о спасённом (формат существующих todo); нет .planning/todos/pending — только строка в выводе.
+# todo о спасённом (формат существующих todo); нет todos/pending в активном каталоге состояния — только строка в выводе.
 wt_todo() { # <имя rescue> <имя worktree> <ветка|-> <detached> <HEAD> <коммит> <файл со списком путей>
-  _wt_dir="$MAIN/.planning/todos/pending"
-  if [ ! -d "$_wt_dir" ]; then
-    echo "tidy: todo не записан (нет .planning/todos/pending): rescue/$1" >&2
+  _wt_sd=$(rt_state_dir)
+  _wt_dir=${_wt_sd:+$_wt_sd/todos/pending}
+  if [ -z "$_wt_dir" ] || [ ! -d "$_wt_dir" ]; then
+    echo "tidy: todo не записан (нет каталога todos/pending): rescue/$1" >&2
     return 0
   fi
   _wt_f="$_wt_dir/rescue-$1.md"
@@ -691,7 +700,7 @@ wt_todo() { # <имя rescue> <имя worktree> <ветка|-> <detached> <HEAD>
     fi
     printf '\n%s\n' 'Нужное перенести в работу или отбросить. Ветку `rescue/*` удаляет только владелец; на origin она не отправляется.'
   } >"$_wt_f"
-  echo "tidy: todo записан: .planning/todos/pending/$(basename "$_wt_f")" >&2
+  echo "tidy: todo записан: ${_wt_dir#"$MAIN"/}/$(basename "$_wt_f")" >&2
 }
 
 # Спасение: WIP-коммит поверх HEAD worktree во временном индексе (индекс и файлы worktree не

@@ -468,8 +468,9 @@ tidy_protected_keys() {
       esac
     done
   fi
-  _tlp_td=$(rt_main_root)/.planning/todos/pending
-  if [ -d "$_tlp_td" ]; then
+  _tlp_sd=$(rt_state_dir)
+  _tlp_td=${_tlp_sd:+$_tlp_sd/todos/pending}
+  if [ -n "$_tlp_td" ] && [ -d "$_tlp_td" ]; then
     grep -rHEo --include='*.md' "$_TL_KEY_RE" "$_tlp_td" 2>/dev/null |
       sed -E "s#^.*/([^/:]*)\\.md:(.*)\$#\\2${_TL_TAB}ссылка из todo \\1#" || true
   fi
@@ -579,7 +580,8 @@ tidy_plan_legacy() {
     _tll_tl=$(basename "$(readlink "$_tll_rd/last")")
   fi
   _tll_names=$(mktemp)
-  _tll_todos=$(rt_main_root)/.planning/todos/pending
+  _tll_sd=$(rt_state_dir)
+  _tll_todos=${_tll_sd:+$_tll_sd/todos/pending}
   _tl_legacy_names "$_tll_rd" >"$_tll_names"
   while IFS= read -r _tll_n; do
     _tll_p=$_tll_rd/$_tll_n
@@ -587,7 +589,7 @@ tidy_plan_legacy() {
       _tl_emit1 skip "$_tll_cat" "$_tll_p" "цель session-last" 0
     elif [ "$_tll_n" = "$_tll_tl" ]; then
       _tl_emit1 skip "$_tll_cat" "$_tll_p" "цель last" 0
-    elif [ -d "$_tll_todos" ] && grep -rqF --include='*.md' -- "build/router/$_tll_n" "$_tll_todos" 2>/dev/null; then
+    elif [ -n "$_tll_todos" ] && [ -d "$_tll_todos" ] && grep -rqF --include='*.md' -- "build/router/$_tll_n" "$_tll_todos" 2>/dev/null; then
       _tl_emit1 skip "$_tll_cat" "$_tll_p" "ссылка из todo в pending" 0
     elif _tl_older "$_tll_p" "${XCP_TIDY_REPORT_LIGHT_DAYS:-30}"; then
       _tl_emit1 rm "$_tll_cat" "$_tll_p" "старше ${XCP_TIDY_REPORT_LIGHT_DAYS:-30} дн."
