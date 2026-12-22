@@ -81,7 +81,9 @@
   // Mobile drawer modal gate (D-10): drawer behaves as an accessible modal dialog
   // only when isMobile (<=768px) AND the drawer is open. Desktop keeps the sidebar
   // as a plain, non-modal neighbor of the content.
-  let isMobile = $state(window.matchMedia('(max-width: 768px)').matches);
+  let isMobile = $state(
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 768px)').matches : false
+  );
   const drawerIsModal = $derived(isMobile && $isSidebarOpen);
 
   let previouslyFocusedElement: HTMLElement | null = null;
@@ -120,19 +122,21 @@
 
   function handleHashChange() {
     if (applyLegacyRedirect()) return;
-    currentHash = window.location.hash;
-    const targetTab = tabFromHash(window.location.hash);
+    const nextHash = window.location.hash;
+    const targetTab = tabFromHash(nextHash);
     if (targetTab !== currentTab && isAnySourceDirty()) {
       pendingTargetTab = targetTab;
-      pendingTargetHash = window.location.hash;
+      pendingTargetHash = nextHash;
       dirtySourceNames = getDirtySources().map((s) => s.source.name || s.id);
 
-      // Revert hash in URL to currentTab without re-triggering hashchange handling
-      history.replaceState(null, '', `/#/${currentTab}`);
+      // Возвращаем прежний хэш (включая подраздел #/config/...) без повторного hashchange
+      history.replaceState(null, '', currentHash || `/#/${currentTab}`);
       showUnsavedModal = true;
       return;
     }
+    currentHash = nextHash;
     if (targetTab !== currentTab) {
+      lastChunkErrorTab = null;
       resetScrollForNewTab();
     }
     currentTab = targetTab;
@@ -157,9 +161,12 @@
         pendingTargetTab = null;
         pendingTargetHash = null;
         if (target) {
+          const resolvedHash = hash || '#/' + target;
+          lastChunkErrorTab = null;
           resetScrollForNewTab();
           currentTab = target;
-          window.location.hash = hash || '#/' + target;
+          currentHash = resolvedHash;
+          window.location.hash = resolvedHash;
         }
       } else {
         showToast('error', $t('nav.save_error'));
@@ -179,9 +186,12 @@
     pendingTargetTab = null;
     pendingTargetHash = null;
     if (target) {
+      const resolvedHash = hash || '#/' + target;
+      lastChunkErrorTab = null;
       resetScrollForNewTab();
       currentTab = target;
-      window.location.hash = hash || '#/' + target;
+      currentHash = resolvedHash;
+      window.location.hash = resolvedHash;
     }
   }
 
@@ -290,6 +300,15 @@
     window.location.hash = '#/' + tab;
   }
 
+  // В hash-маршрутизации (#/<tab>) переход по href="#main-content" перезаписал бы
+  // location.hash и сбросил вкладку на dashboard: переводим фокус на <main> вручную.
+  function skipToMainContent(e: MouseEvent) {
+    e.preventDefault();
+    const main = document.getElementById('main-content');
+    main?.focus();
+    main?.scrollIntoView({ block: 'start' });
+  }
+
   function toggleSidebar() {
     isSidebarOpen.update((v) => !v);
   }
@@ -386,7 +405,9 @@
 </script>
 
 <div class="dashboard-layout">
-  <a class="skip-link" href="#main-content">{$t('nav.skip_to_content')}</a>
+  <a class="skip-link" href="#main-content" onclick={skipToMainContent}>
+    {$t('nav.skip_to_content')}
+  </a>
 
   <!-- Mobile header bar -->
   <header class="mobile-header" inert={drawerIsModal}>
@@ -395,6 +416,8 @@
       class="burger-btn"
       onclick={toggleSidebar}
       aria-label={$t('nav.open_menu')}
+      aria-haspopup="dialog"
+      aria-expanded={$isSidebarOpen}
       title={$t('nav.open_menu')}
     >
       <Icon name="menu" size={22} />

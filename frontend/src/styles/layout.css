@@ -437,11 +437,21 @@ body.drawer-locked {
   }
 
   .sidebar.rail .nav-badge-warn,
-  .sidebar.rail .nav-badge-update {
+  .sidebar.rail .nav-badge-update,
+  .sidebar.rail .nav-badge-config {
     margin-left: 0;
     position: absolute;
     top: var(--spacing-1);
     right: var(--spacing-2);
+  }
+
+  /* Свёрнутое меню: вместо числа — точка, как у .nav-badge-update */
+  .sidebar.rail .nav-badge-config {
+    min-width: 0;
+    width: 8px;
+    height: 8px;
+    padding: 0;
+    font-size: 0;
   }
 }
 

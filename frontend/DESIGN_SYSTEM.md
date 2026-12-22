@@ -279,8 +279,10 @@ passive: true }`, `resize` с `{ passive: true }`, не чаще 1 `requestAnima
     ленивые вкладки и подмодули (`ProxiesRuntime.svelte`) оборачивает в `loadChunk()` из
     `src/lib/lazyChunk.ts` с состоянием ошибки `data-testid="chunk-error-state"` и без
     `event.preventDefault()` в `vite:preloadError`.
-  - `src/lib/shellTelemetry.svelte.ts` — реактивный контроллер фоновой телеметрии каркаса
-    (`/api/system/stats`, поток трафика для `SystemStatusCapsule` и `SystemAboutModal`).
+  - `src/lib/shellTelemetry.svelte.ts` — реактивный контроллер фоновой телеметрии и действий каркаса
+    (`/api/service/status`, `/api/kernels`, `/api/system/stats`, `/api/version`,
+    `/api/config/preflight` для `AppShell`, `DashboardPage`, `SystemStatusCapsule` и
+    `SystemAboutModal`).
   - `SystemBannersSlot.svelte` — единый приоритетный слот глобальных баннеров (`<= 1` видимого
     баннера одновременно, шкала `1..6`):
     1. `panel-unreachable` (связь с панелью потеряна);

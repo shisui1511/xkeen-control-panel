@@ -361,13 +361,15 @@ function twinSignature(prefix: (typeof TWIN_PREFIXES)[number], n: LayerNotice): 
       normalizedCabinetUrl(p.web_url)
     ]);
   }
+  const retryKey =
+    p.retry_at && Number.isFinite(Date.parse(p.retry_at)) ? p.retry_at : (p.in ?? '');
   return JSON.stringify([
     prefix,
     sourceId,
     name,
     day,
     p.no_retry ? 'no_retry' : 'retry',
-    p.no_retry ? '' : (p.retry_at ?? p.in ?? '')
+    p.no_retry ? '' : retryKey
   ]);
 }
 

@@ -305,14 +305,22 @@ async function refreshPreflight(kernel: string, signal?: AbortSignal): Promise<v
   preflightCache = { kernel, ready, at: now };
 }
 
+let liveStatusSeq = 0;
+let statsSeq = 0;
+let versionSeq = 0;
+
 async function fetchLiveStatus(signal?: AbortSignal): Promise<void> {
-  statusError = false;
+  const seq = ++liveStatusSeq;
   try {
     const svcRes = await apiFetch('/api/service/status', { signal });
+    if (signal?.aborted || seq !== liveStatusSeq) return;
 
+    let nextStatusError = false;
     let svcData: ServiceStatusData | null = null;
+    let nextWatchdog: WatchdogStatus | undefined;
     if (svcRes.ok) {
       const text = await svcRes.text();
+      if (signal?.aborted || seq !== liveStatusSeq) return;
       try {
         svcData = parseServiceStatus(JSON.parse(text));
       } catch {
@@ -320,16 +328,16 @@ async function fetchLiveStatus(signal?: AbortSignal): Promise<void> {
       }
       if (svcData) {
         if (svcData.watchdog) {
-          watchdogStatus = svcData.watchdog as WatchdogStatus;
+          nextWatchdog = svcData.watchdog as WatchdogStatus;
         }
       } else {
         // Не JSON-конверт: запасной разбор по тексту ответа
         svcData = { is_running: guessXkeenRunning(text) };
       }
     } else {
-      statusError = true;
+      nextStatusError = true;
     }
-    svcSnapshot = svcData;
+
     const currentCaps = get(capabilities);
     const currentXkeenState = xkeenState(currentCaps, svcData);
 
@@ -340,6 +348,7 @@ async function fetchLiveStatus(signal?: AbortSignal): Promise<void> {
     let mihomoProcessStatus = 'unknown';
     try {
       const kernels = await apiFetchJSON<KernelEntry[]>('/api/kernels', { signal });
+      if (signal?.aborted || seq !== liveStatusSeq) return;
       if (Array.isArray(kernels)) {
         for (const k of kernels) {
           if (k.name === 'xray') {
@@ -357,11 +366,18 @@ async function fetchLiveStatus(signal?: AbortSignal): Promise<void> {
       }
     } catch (e: unknown) {
       const err = e as { name?: string; status?: number } | null;
-      if (err?.name === 'AbortError' || err?.status === 401) return;
+      if (err?.name === 'AbortError' || err?.status === 401 || signal?.aborted) return;
+      if (seq !== liveStatusSeq) return;
       xrayProcessStatus = 'error';
       mihomoProcessStatus = 'error';
     }
 
+    if (signal?.aborted || seq !== liveStatusSeq) return;
+    if (nextWatchdog !== undefined) {
+      watchdogStatus = nextWatchdog;
+    }
+    statusError = nextStatusError;
+    svcSnapshot = svcData;
     serviceStatus = {
       xkeen: xkeenCardStatus(currentXkeenState),
       xray: xrayProcessStatus,
@@ -369,25 +385,29 @@ async function fetchLiveStatus(signal?: AbortSignal): Promise<void> {
       xrayVersion: xrayVer,
       mihomoVersion: mihomoVer
     };
+    statusLoading = false;
 
     if (currentXkeenState === 'stopped' && anyKernelInstalled(currentCaps) === true) {
       void refreshPreflight(get(activeKernelName), signal);
     }
   } catch (e: unknown) {
     const err = e as { name?: string; status?: number } | null;
-    if (err?.name === 'AbortError' || err?.status === 401) return;
+    if (err?.name === 'AbortError' || err?.status === 401 || signal?.aborted) return;
+    if (seq !== liveStatusSeq) return;
     statusError = true;
     serviceStatus = { ...serviceStatus, xray: 'error', mihomo: 'error' };
-  } finally {
     statusLoading = false;
   }
 }
 
 async function fetchSystemStats(signal?: AbortSignal): Promise<void> {
+  const seq = ++statsSeq;
   try {
     const res = await apiFetch('/api/system/stats', { signal });
+    if (signal?.aborted || seq !== statsSeq) return;
     if (res.ok) {
       const next = await res.json();
+      if (signal?.aborted || seq !== statsSeq) return;
       // Неполный или чужой по форме ответ не затирает прежние данные и не роняет виджеты
       if (!next || typeof next !== 'object' || !Array.isArray(next.load)) return;
       systemStats = next as SystemStats;
@@ -403,8 +423,10 @@ async function fetchSystemStats(signal?: AbortSignal): Promise<void> {
 }
 
 async function fetchVersion(): Promise<void> {
+  const seq = ++versionSeq;
   try {
     const data = await apiFetchJSON<{ version: string; panel_version: string }>('/api/version');
+    if (seq !== versionSeq) return;
     versionRaw = data.version;
     panelVersionRaw = data.panel_version;
     versionError = false;
@@ -415,7 +437,7 @@ async function fetchVersion(): Promise<void> {
     }
   } catch (e: unknown) {
     const err = e as { status?: number } | null;
-    if (err?.status === 401) return;
+    if (err?.status === 401 || seq !== versionSeq) return;
     versionError = true;
   }
 }
@@ -476,6 +498,32 @@ async function restartXkeen(): Promise<void> {
   }
 }
 
+function resetTelemetryState(): void {
+  liveStatusSeq++;
+  statsSeq++;
+  versionSeq++;
+  versionRaw = null;
+  panelVersionRaw = null;
+  versionError = false;
+  serviceStatus = {
+    xkeen: 'loading',
+    xray: 'loading',
+    mihomo: 'loading',
+    xrayVersion: '',
+    mihomoVersion: ''
+  };
+  statusError = false;
+  statusLoading = true;
+  svcSnapshot = null;
+  watchdogStatus = null;
+  isResettingWatchdog = false;
+  systemStats = null;
+  loadHistory = [];
+  statsLastFetched = '';
+  isRefreshing = false;
+  preflightCache = null;
+}
+
 let activeStarts = 0;
 let livePoller: PollerControls | null = null;
 let statsPoller: PollerControls | null = null;
@@ -502,6 +550,7 @@ function start(): () => void {
         clearTimeout(restartRefreshTimer);
         restartRefreshTimer = null;
       }
+      resetTelemetryState();
     }
   };
 }

@@ -286,7 +286,7 @@
     <span class="lbl">{$t('nav.config')}</span>
     {#if $navBadgeCount}
       <span
-        class={['nav-badge-config', $isSidebarCollapsed && 'dot']}
+        class="nav-badge-config"
         role="img"
         aria-label={$t('nav.config_badge_aria', { n: $badgeTotal })}
       >
@@ -674,15 +674,6 @@
     line-height: 1;
     margin-left: auto;
     flex-shrink: 0;
-  }
-
-  /* Свёрнутое меню: вместо числа — точка, как у .nav-badge-update */
-  .nav-badge-config.dot {
-    min-width: 0;
-    width: 8px;
-    height: 8px;
-    padding: 0;
-    font-size: 0;
   }
 
   .nav-badge-warn {

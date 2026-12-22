@@ -7,7 +7,7 @@
   "components/BottomDock.svelte": 1,
   "components/LatencyHistoryPopover.svelte": 4,
   "components/PingTargetQuickMenu.svelte": 3,
-  "components/Sidebar.svelte": 4,
+  "components/Sidebar.svelte": 3,
   "components/Tabs.svelte": 5,
   "components/Terminal.svelte": 2,
   "components/config/dns/DnsLocalZones.svelte": 1,

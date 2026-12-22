@@ -321,16 +321,18 @@ export function dismissToast(id: number): void {
 export function showToast(
   type: ToastItem['type'],
   message: string,
-  duration = 4000,
+  duration?: number,
   action?: ToastAction
 ): void {
   if (type === 'error' && get(panelUnreachable)) return;
   // Ошибки и предупреждения — без сырого JSON и технических фраз бэкенда
   if (type === 'error' || type === 'warning') message = humanizeError(message);
 
-  // Дедупликация: активный тост с тем же type + message обновляется на месте с перезапуском таймера
+  // Дедупликация: активный тост с тем же type + message обновляется на месте с перезапуском таймера;
+  // если новый duration не передан явно, сохраняется duration существующего (в т.ч. 0 у закреплённых).
+  const fallbackDuration = duration ?? 4000;
   let dedupedId: number | null = null;
-  let nextDuration = duration;
+  let nextDuration = fallbackDuration;
   const evictedIds: number[] = [];
 
   toastStore.update((items) => {
@@ -339,7 +341,7 @@ export function showToast(
       const existing = items[existingIdx];
       dedupedId = existing.id;
       const mergedAction = action ?? existing.action;
-      nextDuration = duration;
+      nextDuration = duration ?? existing.duration ?? 4000;
       const updated: ToastItem = {
         ...existing,
         duration: nextDuration,
@@ -350,6 +352,7 @@ export function showToast(
 
     const id = ++_toastCounter;
     dedupedId = id;
+    nextDuration = fallbackDuration;
     const next = [...items];
     // При переполнении вытесняем только старейшие автозакрываемые тосты (никогда закреплённые)
     while (next.length >= MAX_VISIBLE_TOASTS) {
@@ -358,7 +361,7 @@ export function showToast(
       evictedIds.push(next[evictIdx].id);
       next.splice(evictIdx, 1);
     }
-    next.push({ id, type, message, duration, action });
+    next.push({ id, type, message, duration: nextDuration, action });
     return next;
   });
 

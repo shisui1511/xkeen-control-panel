@@ -12,7 +12,7 @@ import { routes } from './lib/pages';
 // На каждой странице: она отрисовалась, консоль и сеть чистые (D-14), axe не находит
 // нарушений critical/serious (WCAG 2.0/2.1 A/AA), на 390 px нет горизонтальной прокрутки.
 //
-// Список маршрутов берётся из Dashboard.svelte во время прогона (lib/pages.ts): новая
+// Список маршрутов берётся из AppShell.svelte во время прогона (lib/pages.ts): новая
 // страница попадает в обход без правки этого файла. Страницы из обхода и проверки из
 // axe не исключаются: находка размечается knownFailure с todo (D-12).
 //
@@ -139,7 +139,12 @@ test(
         'meta[name="mobile-web-app-capable"] присутствует в <head>'
       ).toHaveCount(1);
       await expect(page.locator('main#main-content')).toBeVisible();
-      await expect(page.locator('.skip-link[href="#main-content"]')).toBeAttached();
+      const skipLink = page.locator('.skip-link[href="#main-content"]');
+      await expect(skipLink).toBeAttached();
+      await skipLink.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('main#main-content')).toBeFocused();
+      expect(await page.evaluate(() => window.location.hash)).toBe('#/dashboard');
       await expect(page.getByTestId('nav-skeleton')).toHaveCount(0, { timeout: T.action });
       const sidebarStructure = await page.evaluate(() => {
         const nav = document.querySelector('.sidebar-nav');
