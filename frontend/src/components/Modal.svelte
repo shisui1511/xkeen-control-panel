@@ -135,6 +135,8 @@
     ).find(
       (el) =>
         !el.matches(':disabled') &&
+        el.getAttribute('aria-disabled') !== 'true' &&
+        !el.closest('[inert], [aria-hidden="true"]') &&
         el.getClientRects().length > 0 &&
         getComputedStyle(el).visibility !== 'hidden'
     );
@@ -228,14 +230,21 @@
   };
 
   function getFocusableElements(dialog: HTMLElement): HTMLElement[] {
-    const selectors = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+    const selectors =
+      'button, [href], input:not([type="hidden"]), select, textarea, summary, [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
     // getClientRects() пуст для display:none (на самом элементе или предке) — callers
     // like the dat-drawer variant hide Modal's own header (and its close button) via
     // CSS in favor of a custom in-content header. .focus() on such an element is a
     // silent no-op, so it must be excluded here rather than merely deprioritized.
     // Проверка через offsetParent не годится: у position: fixed он null и у видимых.
     return Array.from(dialog.querySelectorAll<HTMLElement>(selectors)).filter(
-      (el) => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length > 0
+      (el) =>
+        el.tabIndex >= 0 &&
+        !el.matches(':disabled') &&
+        el.getAttribute('aria-disabled') !== 'true' &&
+        !el.closest('[inert], [aria-hidden="true"]') &&
+        el.getClientRects().length > 0 &&
+        getComputedStyle(el).visibility !== 'hidden'
     );
   }
 

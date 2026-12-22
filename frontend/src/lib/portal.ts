@@ -60,9 +60,10 @@ export function releaseBodyScrollLock(): void {
 }
 
 const FOCUSABLE_SELECTOR =
-  'button:not(:disabled):not([aria-disabled="true"]), [href]:not([aria-disabled="true"]), input:not(:disabled):not([aria-disabled="true"]), select:not(:disabled):not([aria-disabled="true"]), textarea:not(:disabled):not([aria-disabled="true"]), [tabindex]:not([tabindex="-1"]):not([aria-disabled="true"])';
+  'button:not(:disabled):not([aria-disabled="true"]), [href]:not([aria-disabled="true"]), input:not([type="hidden"]):not(:disabled):not([aria-disabled="true"]), select:not(:disabled):not([aria-disabled="true"]), textarea:not(:disabled):not([aria-disabled="true"]), summary:not([aria-disabled="true"]), [contenteditable="true"]:not([aria-disabled="true"]), [tabindex]:not([tabindex="-1"]):not([aria-disabled="true"])';
 
 function isFocusableVisible(el: HTMLElement): boolean {
+  if (el.tabIndex < 0) return false;
   if (el.getAttribute('aria-disabled') === 'true') return false;
   if (el.closest('[inert], [aria-hidden="true"]')) return false;
   if (el.getClientRects().length === 0) return false;

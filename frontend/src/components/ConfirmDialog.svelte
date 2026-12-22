@@ -31,6 +31,8 @@
       const dialog = actionsNode.closest<HTMLElement>('[role="dialog"]') ?? actionsNode;
       const isVisible = (el: HTMLElement) =>
         !el.matches(':disabled') &&
+        el.getAttribute('aria-disabled') !== 'true' &&
+        !el.closest('[inert], [aria-hidden="true"]') &&
         el.getClientRects().length > 0 &&
         getComputedStyle(el).visibility !== 'hidden';
       const preferred = Array.from(
@@ -42,7 +44,7 @@
       }
       const firstFocusable = Array.from(
         dialog.querySelectorAll<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+          'button, [href], input:not([type="hidden"]), select, textarea, summary, [contenteditable="true"], [tabindex]:not([tabindex="-1"])'
         )
       ).find((el) => el.tabIndex >= 0 && isVisible(el));
       (firstFocusable ?? dialog).focus({ preventScroll: true });
