@@ -2,10 +2,10 @@ package routing
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hash/fnv"
 	"log"
 	"slices"
 	"sort"
@@ -698,12 +698,14 @@ func liveSelection(live configlayer.Sections) map[string]string {
 	return out
 }
 
-// hashParts — sha256 от частей, разделённых нулевым байтом.
+// hashParts — 128-битный отпечаток FNV-1a от частей, разделённых нулевым байтом.
+// Используется только для ключей мемоизации и эфемерных поколений в памяти, не
+// для защиты секретов.
 func hashParts(parts ...string) string {
-	h := sha256.New()
+	h := fnv.New128a()
 	for _, p := range parts {
-		h.Write([]byte(p))
-		h.Write([]byte{0})
+		_, _ = h.Write([]byte(p))
+		_, _ = h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

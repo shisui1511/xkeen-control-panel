@@ -1,10 +1,10 @@
 package sources
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"net"
 	"regexp"
@@ -306,12 +306,14 @@ func uniqueName(base string, used map[string]bool) string {
 	}
 }
 
-// hash — sha256 от частей, разделённых нулевым байтом.
+// hash — 128-битный отпечаток FNV-1a от частей, разделённых нулевым байтом.
+// Используется только для ключей мемоизации, дедупликации и отпечатка параметров
+// подписки, не для криптографической защиты секретов.
 func hash(parts ...string) string {
-	h := sha256.New()
+	h := fnv.New128a()
 	for _, p := range parts {
-		h.Write([]byte(p))
-		h.Write([]byte{0})
+		_, _ = h.Write([]byte(p))
+		_, _ = h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

@@ -1263,7 +1263,7 @@ func seedAWGOptionsFromNode(wg *WireGuard, explicitVer string) (*AWGOptions, map
 	// и existing, чтобы не затереть явную версию INI (например "3.1") и не скрыть
 	// конфликтную версию ("1.5" / "2.0") из JSON-дополнения.
 	awg := &AWGOptions{RawOptions: map[string]any{}}
-	existing := make(map[string]bool, len(wg.AWG)+1)
+	existing := make(map[string]bool)
 	if explicitVer != "" {
 		awg.Version = explicitVer
 		existing["version"] = true
@@ -1626,7 +1626,7 @@ func writeWgQuickAWGSection(b *strings.Builder, wg *WireGuard) {
 	if len(wg.AWG) == 0 && wg.AWGVersion == "" {
 		return
 	}
-	written := make(map[string]bool, len(wg.AWG)+1)
+	written := make(map[string]bool)
 	if sanitizeINILine(wg.AWGVersion) != "" {
 		writeWgQuickAWGKV(b, "version", wg.AWGVersion)
 		written["version"] = true

@@ -92,7 +92,7 @@ func deepCopyJSONMap(m map[string]any) map[string]any {
 	return out
 }
 
-// cloudConfigPrint возвращает канонический sha256-отпечаток облачной конфигурации
+// cloudConfigPrint возвращает канонический отпечаток облачной конфигурации
 // для candidatePrint и metaFor. Пустая конфигурация даёт пустую строку.
 func cloudConfigPrint(cfg *CloudSubscriptionConfig) string {
 	if cfg == nil {
