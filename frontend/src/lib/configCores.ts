@@ -273,7 +273,11 @@ export function setForceProxyGroup(kernel: CoreKernel, group: string): Promise<D
  * запущенного Xray; отказ применения лежит в result, отказ запроса — ошибка с кодом.
  */
 export function setAccessLog(enabled: boolean, ackComments = false): Promise<LayerApply> {
-  return post<LayerApply>(`${BASE}/access-log`, { enabled, ack_comments: ackComments });
+  return post<LayerApply>(
+    `${BASE}/access-log`,
+    { enabled, ack_comments: ackComments },
+    { timeoutMs: 120_000 }
+  );
 }
 
 /** Разбор сырого блока «Дополнительно»; черновик не меняется, ревизия не нужна. */

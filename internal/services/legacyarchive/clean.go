@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -25,9 +26,9 @@ const (
 )
 
 var (
-	errValidation = errors.New("ядро не подтвердило конфигурацию после очистки")
-	errRollback   = errors.New("не удалось восстановить весь набор файлов из копии")
-	errRestart    = errors.New("не удалось применить очищенную конфигурацию")
+	errValidation = fmt.Errorf("%w: ядро не подтвердило конфигурацию после очистки", configlayer.ErrLegacyCleanValidation)
+	errRollback   = fmt.Errorf("%w: не удалось восстановить весь набор файлов из копии", configlayer.ErrLegacyCleanRollback)
+	errRestart    = fmt.Errorf("%w: не удалось применить очищенную конфигурацию", configlayer.ErrLegacyCleanRestart)
 )
 
 // Cleanup использует существующий цикл сверки слоя и общий замок применения.
@@ -187,7 +188,7 @@ func (c *Cleanup) run(ctx context.Context, startup bool, restart configlayer.Leg
 			return Result{}, validation
 		}
 		if !startup && len(edits) == 0 {
-			return Result{}, nil
+			return Result{}, configlayer.ErrLegacyCleanEmpty
 		}
 		return inLegacy(data, true, func(legacy archiveDir) (Result, error) {
 			if stored == nil {
@@ -208,9 +209,16 @@ func (c *Cleanup) run(ctx context.Context, startup bool, restart configlayer.Leg
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, errValidation), errors.Is(err, errRollback), errors.Is(err, errRestart),
-		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, configlayer.ErrLegacyCleanValidation),
+		errors.Is(err, configlayer.ErrLegacyCleanRollback),
+		errors.Is(err, configlayer.ErrLegacyCleanRestart),
+		errors.Is(err, configlayer.ErrLegacyCleanEmpty),
+		errors.Is(err, configlayer.ErrLegacyCleanMarker):
 		return err
+	case errors.Is(err, errMarker):
+		return fmt.Errorf("%w: %s", configlayer.ErrLegacyCleanMarker, errMarker.Error())
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("%w: %w", configlayer.ErrLegacyCleanCanceled, err)
 	default:
 		return errors.New(archiveWarning(err))
 	}

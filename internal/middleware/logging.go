@@ -21,6 +21,10 @@ func (rw *responseWriter) WriteHeader(code int) {
 	rw.ResponseWriter.WriteHeader(code)
 }
 
+func (rw *responseWriter) Unwrap() http.ResponseWriter {
+	return rw.ResponseWriter
+}
+
 func (rw *responseWriter) Flush() {
 	if flusher, ok := rw.ResponseWriter.(http.Flusher); ok {
 		flusher.Flush()
@@ -35,8 +39,13 @@ func (rw *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return hijacker.Hijack()
 }
 
-// slowRequestThreshold marks read requests worth logging even when they succeed.
-const slowRequestThreshold = 3 * time.Second
+const (
+	// slowRequestThreshold marks read requests worth logging even when they succeed.
+	slowRequestThreshold = 3 * time.Second
+	// fastRequestDebugThreshold separates fast successful requests logged with [DEBUG]
+	// from slower requests that stay visible at the default log level.
+	fastRequestDebugThreshold = 1 * time.Second
+)
 
 // shouldLogRequest keeps the access log useful on router flash: the UI polls
 // status endpoints every few seconds, so successful reads are skipped while
@@ -67,7 +76,13 @@ func Logging(next http.Handler) http.Handler {
 		next.ServeHTTP(wrapped, r)
 		elapsed := time.Since(start)
 		if shouldLogRequest(r.Method, path, wrapped.statusCode, elapsed) {
-			log.Printf("%s %s %d %s", utils.SanitizeLogInput(r.Method), utils.SanitizeLogInput(path), wrapped.statusCode, elapsed)
+			method := utils.SanitizeLogInput(r.Method)
+			cleanPath := utils.SanitizeLogInput(path)
+			if wrapped.statusCode < http.StatusBadRequest && elapsed < fastRequestDebugThreshold {
+				log.Printf("[DEBUG] %s %s %d %s", method, cleanPath, wrapped.statusCode, elapsed)
+			} else {
+				log.Printf("%s %s %d %s", method, cleanPath, wrapped.statusCode, elapsed)
+			}
 		}
 	})
 }

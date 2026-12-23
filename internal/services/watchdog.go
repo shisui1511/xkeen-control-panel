@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -122,6 +123,7 @@ type WatchdogService struct {
 	startedAt time.Time
 
 	mu                     sync.Mutex
+	stopped                bool
 	consecutiveFailures    int
 	idle                   bool
 	idleRecheckCounter     int
@@ -215,21 +217,58 @@ func (w *WatchdogService) inGraceLocked() bool {
 	return w.now().Sub(w.startedAt) < watchdogStartGracePeriod
 }
 
+// takeRearmLocked извлекает колбэк возврата перехвата (G1), если правила были
+// удалены аварийным снятием, служба не остановлена и выдержан интервал
+// watchdogRearmMinInterval. Caller holds w.mu.
+func (w *WatchdogService) takeRearmLocked() func() error {
+	if w.stopped || !w.rearmPending || w.rearmFn == nil {
+		return nil
+	}
+	if !w.lastRearmAt.IsZero() && w.now().Sub(w.lastRearmAt) < watchdogRearmMinInterval {
+		return nil
+	}
+	fn := w.rearmFn
+	w.rearmPending = false
+	w.lastRearmAt = w.now()
+	return fn
+}
+
+// canDisarmLocked сообщает, можно ли запускать новое аварийное снятие TPROXY
+// (служба не остановлена, порог провалов достигнут, нет активной попытки/grace/backoff).
+// Caller holds w.mu.
+func (w *WatchdogService) canDisarmLocked() bool {
+	return !w.stopped &&
+		w.consecutiveFailures >= watchdogMaxFailures &&
+		!w.disarmed &&
+		!w.disarmInFlight &&
+		w.degradedAt.IsZero() &&
+		!w.inGraceLocked() &&
+		!w.now().Before(w.nextDisarmAttempt)
+}
+
 // Start launches the background health-check loop.
 func (w *WatchdogService) Start() {
 	w.mu.Lock()
+	if w.stopped {
+		w.mu.Unlock()
+		return
+	}
 	w.startedAt = w.now()
+	w.wg.Add(1)
 	w.mu.Unlock()
 
-	w.wg.Add(1)
 	go w.loop()
 }
 
 // Stop signals the loop to exit and waits for it to finish. Safe to call multiple times.
 // Идущая проверка здоровья прерывается (процесс `xkeen -status` убивается, его
-// выход не ждётся); аварийное снятие TPROXY и возврат перехвата Stop дожидается.
+// выход не ждётся); аварийное снятие TPROXY Stop дожидается, а фоновый возврат
+// перехвата (rearmInterception) отменяется по stopCtx и не блокирует выход панели.
 func (w *WatchdogService) Stop() {
 	w.stopOnce.Do(func() {
+		w.mu.Lock()
+		w.stopped = true
+		w.mu.Unlock()
 		close(w.stopCh)
 		w.cancelStop()
 	})
@@ -374,16 +413,9 @@ func (w *WatchdogService) CheckHealth() {
 
 		w.mu.Lock()
 		// Возврат перехвата (G1): правила были действительно удалены аварийным
-		// снятием, ядро восстановилось. Не чаще watchdogRearmMinInterval; само
-		// выполнение — ниже, вне w.mu.
-		var rearmFn func() error
-		if w.rearmPending && w.rearmFn != nil &&
-			(w.lastRearmAt.IsZero() || w.now().Sub(w.lastRearmAt) >= watchdogRearmMinInterval) {
-			rearmFn = w.rearmFn
-			w.rearmPending = false
-			w.lastRearmAt = w.now()
-			w.wg.Add(1)
-		}
+		// снятием, ядро восстановилось. Выполняется вне w.mu и без w.wg, чтобы
+		// долгий xkeen -restart не блокировал выход панели (WR-01).
+		rearmFn := w.takeRearmLocked()
 		wasDegraded := !w.degradedAt.IsZero()
 		wasIdle := w.idle
 		if wasDegraded {
@@ -521,18 +553,11 @@ func (w *WatchdogService) CheckHealth() {
 	log.Printf("Watchdog: kernel health check failed (%d/%d): status=%q err=%v",
 		displayFailures, watchdogMaxFailures, strings.TrimSpace(status), err)
 
-	canDisarm := w.consecutiveFailures >= watchdogMaxFailures &&
-		!w.disarmed &&
-		!w.disarmInFlight &&
-		w.degradedAt.IsZero() &&
-		!w.inGraceLocked() &&
-		!w.now().Before(w.nextDisarmAttempt)
-
-	if canDisarm {
+	if w.canDisarmLocked() {
 		w.disarmInFlight = true
 		epoch := w.disarmEpoch
 		log.Printf("Watchdog: %d consecutive kernel failures — triggering emergency TPROXY disarm", watchdogMaxFailures)
-		// Tracked by wg so Stop() (called during graceful shutdown/restart)
+		// Tracked by wg (внутри w.mu.Lock после проверки !w.stopped) so Stop()
 		// waits for an in-flight disarm sequence instead of abandoning it
 		// mid-way through mutating iptables state.
 		w.wg.Add(1)
@@ -582,14 +607,21 @@ func (w *WatchdogService) CheckHealth() {
 }
 
 // rearmInterception возвращает перехват после восстановления ядра, если правил
-// TPROXY в mangle нет. Вызывается в горутине под w.wg (Add сделан вызывающим),
-// вне w.mu: перезапуск XKeen долгий.
+// TPROXY в mangle нет. Запускается вне w.mu и без w.wg, отменяется по w.stopCtx,
+// чтобы долгий xkeen -restart не блокировал остановку панели (WR-01).
 func (w *WatchdogService) rearmInterception(fn func() error) {
-	defer w.wg.Done()
+	if w.stopCtx.Err() != nil {
+		return
+	}
 
-	// Возврат перехвата Stop дожидается: проверка правил здесь не прерывается.
-	if v4, v6 := w.tproxyInterceptionFamilies(context.Background()); v4 || v6 {
+	if v4, v6 := w.tproxyInterceptionFamilies(w.stopCtx); w.stopCtx.Err() != nil {
+		return
+	} else if v4 || v6 {
 		log.Printf("Watchdog: TPROXY rules already present after recovery — rearm skipped")
+		return
+	}
+
+	if w.stopCtx.Err() != nil {
 		return
 	}
 
@@ -677,17 +709,22 @@ func (w *WatchdogService) TryReset() (WatchdogSnapshot, error) {
 		NextAttemptAt:       w.nextDisarmAttempt,
 		DegradedAt:          w.degradedAt,
 	}
+	triggerCheck := !w.stopped
+	if triggerCheck {
+		w.wg.Add(1)
+	}
 	w.mu.Unlock()
 
 	if w.xkeenSvc != nil {
 		w.xkeenSvc.RecordAction("watchdog_reset", "", nil)
 	}
 
-	w.wg.Add(1)
-	go func() {
-		defer w.wg.Done()
-		w.CheckHealth()
-	}()
+	if triggerCheck {
+		go func() {
+			defer w.wg.Done()
+			w.CheckHealth()
+		}()
+	}
 
 	return snapshot, nil
 }
@@ -896,16 +933,42 @@ func splitIptablesRule(line string) []string {
 }
 
 // listMangleRules lists all rule appending lines ("-A ") from the mangle table using saveBin.
+// Использует cmd.Start() + cmd.Wait() в отдельной горутине и select по saveCtx.Done(),
+// чтобы при отмене контекста немедленно убивать процесс и не зависать в Stop(),
+// если iptables-save застрял в D-state на USB-носителе (WR-03).
 func listMangleRules(ctx context.Context, saveBin string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	saveCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	out, err := exec.CommandContext(saveCtx, saveBin, "-t", "mangle").Output()
-	cancel()
-	if err != nil {
+	defer cancel()
+
+	cmd := exec.Command(saveBin, "-t", "mangle")
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 
+	done := make(chan error, 1)
+	go func() {
+		done <- cmd.Wait()
+	}()
+
+	select {
+	case <-saveCtx.Done():
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		return nil, saveCtx.Err()
+	case err := <-done:
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	var lines []string
-	for _, l := range strings.Split(string(out), "\n") {
+	for _, l := range strings.Split(stdout.String(), "\n") {
 		if l = strings.TrimSpace(l); strings.HasPrefix(l, "-A ") {
 			lines = append(lines, l)
 		}

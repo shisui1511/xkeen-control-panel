@@ -324,7 +324,11 @@ export function resetNow(): void {
  * ответ приходит после исхода на ядрах.
  */
 export async function selectNode(group: string, member: string): Promise<SelectResult> {
-  return post<SelectResult>('/api/configlayer/routing/select', { group, member });
+  return post<SelectResult>(
+    '/api/configlayer/routing/select',
+    { group, member },
+    { timeoutMs: 120_000 }
+  );
 }
 
 /** Сохранение окна расписания ручной группы; ответ — окно с ID сервера. */
@@ -351,7 +355,11 @@ export async function setScheduleWindowEnabled(
 
 /** «Вернуть расписание»: снимает перехват и ставит узел действующего окна (D-04). */
 export async function restoreSchedule(group: string): Promise<SelectResult> {
-  return post<SelectResult>('/api/configlayer/routing/schedule/restore', { group });
+  return post<SelectResult>(
+    '/api/configlayer/routing/schedule/restore',
+    { group },
+    { timeoutMs: 120_000 }
+  );
 }
 
 /** Запуск пачки пинга: всех групп или одной; повтор во время пачки присоединяется к ней. */

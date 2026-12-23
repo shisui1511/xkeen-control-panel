@@ -3,47 +3,55 @@ package configlayer
 import (
 	"errors"
 	"log"
-	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
-var ErrLegacyState = errors.New("не удалось сохранить закрытие окна старого слоя")
+var (
+	ErrLegacyState           = errors.New("не удалось сохранить закрытие окна старого слоя")
+	ErrLegacyCleanValidation = errors.New("configlayer: legacy clean validation failed")
+	ErrLegacyCleanRollback   = errors.New("configlayer: legacy clean rollback failed")
+	ErrLegacyCleanRestart    = errors.New("configlayer: legacy clean restart failed")
+	ErrLegacyCleanEmpty      = errors.New("configlayer: legacy clean nothing to clean")
+	ErrLegacyCleanCanceled   = errors.New("configlayer: legacy clean canceled")
+	ErrLegacyCleanMarker     = errors.New("configlayer: legacy clean marker invalid")
+)
 
 // LegacyResetState хранит серверное закрытие окна в прежней схеме состояния.
 type LegacyResetState struct {
 	ClosedAt time.Time `json:"closed_at"`
 }
 
-// MarkLegacyClosed фиксирует закрытие на диске до публикации в памяти.
+// MarkLegacyClosed быстро обновляет состояние закрытия окна в памяти под s.mu,
+// атомарно пишет файл без fsync вне s.mu (AtomicWriteFileNoSync) и запускает
+// фоновый scheduleSync(), чтобы POST /api/configlayer/legacy/close не зависал
+// на застое носителя сразу после старта панели.
 func (s *Store) MarkLegacyClosed(now time.Time) (bool, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err := s.loadLocked(); err != nil {
+		s.mu.Unlock()
 		return false, err
 	}
 	if s.st.Legacy != nil {
+		s.mu.Unlock()
 		return false, nil
 	}
 	next := s.st.clone()
 	next.Legacy = &LegacyResetState{ClosedAt: now.UTC()}
-	err := s.writeVersion(next, s.ver+1, func(path string, data []byte, perm os.FileMode) error {
-		if err := utils.AtomicWriteFile(path, data, perm); err != nil {
-			return err
+	s.commitLocked(next)
+	ver := s.ver
+	s.mu.Unlock()
+
+	if err := s.writeVersion(next, ver, utils.AtomicWriteFileNoSync); err != nil {
+		s.mu.Lock()
+		if s.ver == ver {
+			s.st.Legacy = nil
 		}
-		dir, err := os.Open(filepath.Dir(path))
-		if err != nil {
-			return err
-		}
-		defer dir.Close()
-		return dir.Sync()
-	})
-	if err != nil {
+		s.mu.Unlock()
 		return false, err
 	}
-	s.commitLocked(next)
+	s.scheduleSync()
 	return true, nil
 }
 

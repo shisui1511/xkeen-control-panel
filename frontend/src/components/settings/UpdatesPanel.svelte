@@ -15,11 +15,14 @@
     type ReleaseKind
   } from '../../lib/releaseNotes';
   import Icon from '../../lib/components/Icon.svelte';
+  import Badge, { type BadgeTone } from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Card from '../Card.svelte';
   import SegmentedControl, { type SegmentItem } from '../SegmentedControl.svelte';
   import Section from '../Section.svelte';
   import Select from '../Select.svelte';
+  import Spinner from '../Spinner.svelte';
+  import { humanizeError } from '../../lib/errorText';
   import { updateState, refreshUpdateState, type UpdateCheckState } from '../../lib/updateNotify';
   import {
     stepLabel,
@@ -233,8 +236,8 @@
     installing || (!!status && !['idle', 'done', 'failed'].includes(status.status))
   );
 
-  function kindBadge(kind: ReleaseKind): string {
-    return kind === 'stable' ? 'badge-success' : kind === 'beta' ? 'badge-info' : 'badge-warning';
+  function kindTone(kind: ReleaseKind): BadgeTone {
+    return kind === 'stable' ? 'success' : kind === 'beta' ? 'info' : 'warning';
   }
 
   function formatDate(value: string | number | undefined): string {
@@ -301,7 +304,7 @@
     } catch (e: any) {
       if (e?.status === 401) return;
       const view = apiErrorView(e);
-      checkError = view ? $t(view.key) : e instanceof Error ? e.message : String(e);
+      checkError = view ? $t(view.key) : humanizeError(e instanceof Error ? e.message : String(e));
       checkErrorDetail = view?.detail ?? '';
     } finally {
       checking = false;
@@ -423,7 +426,10 @@
   async function installUpdate() {
     installing = true;
     try {
-      await apiFetchJSON(`/api/update/install?channel=${channel}`, { method: 'POST' });
+      await apiFetchJSON(`/api/update/install?channel=${channel}`, {
+        method: 'POST',
+        timeoutMs: 120_000
+      });
       startStatusSSE();
     } catch (e: any) {
       installing = false;
@@ -448,7 +454,8 @@
       await apiFetchJSON('/api/update/rollback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ backup: backup.name })
+        body: JSON.stringify({ backup: backup.name }),
+        timeoutMs: 120_000
       });
       startStatusSSE();
     } catch (e: any) {
@@ -485,12 +492,9 @@
           <span class="field-row-val version-val">
             <span class="mono">{version}</span>
             {#if version && version !== '...'}
-              <span
-                class="badge badge--tag {kindBadge(currentKind)}"
-                data-testid="update-kind-current"
-              >
+              <Badge variant="tag" tone={kindTone(currentKind)} testid="update-kind-current">
                 {$t(`settings.update_kind_${currentKind}`)}
-              </span>
+              </Badge>
             {/if}
           </span>
         </div>
@@ -524,7 +528,14 @@
             {/if}
           </div>
           {#if status.status !== 'failed'}
-            <div class="progress-bar">
+            <div
+              class="progress-bar"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={reconnecting ? undefined : Math.round(status.progress)}
+              aria-label={stageLabel(status.status)}
+            >
               <div
                 class={['progress-fill', { 'progress-pulse': reconnecting }]}
                 style:width="{reconnecting ? 100 : status.progress}%"
@@ -545,8 +556,8 @@
       {/if}
 
       {#if reconnecting}
-        <div class="reconnect-overlay">
-          <div class="spinner reconnect-spinner"></div>
+        <div class="reconnect-overlay" role="status" aria-live="polite">
+          <Spinner size={28} />
           <div class="reconnect-text">
             <span>{$t('settings.update_reconnecting')}</span>
             <span class="reconnect-dots" aria-hidden="true">
@@ -559,7 +570,7 @@
         </div>
       {:else if !busy}
         {#if checkError}
-          <div class="update-state state-error">
+          <div class="update-state state-error" role="alert">
             {checkError}
             {#if checkErrorDetail}
               <span class="progress-detail">{checkErrorDetail}</span>
@@ -572,13 +583,13 @@
               <span class="available-title">
                 {$t('settings.update_available_title', { version: info.latest_version })}
               </span>
-              <span class="badge badge--tag {kindBadge(kind)}">
+              <Badge variant="tag" tone={kindTone(kind)}>
                 {$t(`settings.update_kind_${kind}`)}
-              </span>
+              </Badge>
               {#if availableUrgent}
-                <span class="badge badge--tag badge-warning" data-testid="update-urgent-badge">
+                <Badge variant="tag" tone="warning" testid="update-urgent-badge">
                   {$t('settings.update_urgent_badge')}
-                </span>
+                </Badge>
               {/if}
             </div>
             <div class="available-meta">
@@ -602,14 +613,19 @@
             </Button>
           </div>
         {:else if info}
-          <div class="update-state state-ok">
+          <div class="update-state state-ok" role="status">
             {$t('settings.update_up_to_date')}
           </div>
         {/if}
       {/if}
 
       {#snippet footer()}
-        <Button variant="secondary" onclick={checkUpdate} disabled={checking || busy}>
+        <Button
+          variant="secondary"
+          loading={checking}
+          onclick={checkUpdate}
+          disabled={checking || busy}
+        >
           {checking ? $t('settings.checking') : $t('settings.check_update')}
         </Button>
         {#if checkedAt && !checking}
@@ -651,7 +667,7 @@
             />
           </div>
           {#if auto.auto_install}
-            <div class="field-row">
+            <div class="field-row window-row">
               <div>
                 <label class="field-row-name" for="update-install-window">
                   {$t('settings.update_window')}
@@ -856,11 +872,6 @@
 </div>
 
 <style>
-  .mono {
-    font-family: var(--font-family-mono);
-    font-size: var(--font-size-xs);
-  }
-
   .field-group {
     display: flex;
     flex-direction: column;
@@ -871,6 +882,11 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--spacing-4);
+  }
+
+  .field-row > :first-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   /* Сообщения и прогресс внутри карточки-списка — полосы на всю ширину
@@ -890,6 +906,7 @@
   .field-row-name {
     font-size: var(--font-size-base);
     font-weight: 600;
+    line-height: var(--leading-tight);
     color: var(--fg-primary);
   }
 
@@ -901,6 +918,7 @@
 
   .field-row-desc {
     font-size: var(--font-size-xs);
+    line-height: var(--leading-normal);
     color: var(--fg-dim);
     margin-top: var(--spacing-0-5);
   }
@@ -913,7 +931,9 @@
 
   .checked-at {
     font-size: var(--font-size-xs);
+    line-height: var(--leading-normal);
     color: var(--fg-dim);
+    font-variant-numeric: tabular-nums;
   }
 
   .update-state {
@@ -921,6 +941,7 @@
     padding: var(--spacing-2-5) var(--spacing-3);
     border-radius: var(--radius-md);
     font-size: var(--font-size-sm);
+    line-height: var(--leading-normal);
   }
 
   .state-ok {
@@ -973,6 +994,7 @@
   .available-title {
     font-size: var(--font-size-lg);
     font-weight: 600;
+    line-height: var(--leading-tight);
     color: var(--fg-primary);
   }
 
@@ -981,6 +1003,7 @@
     flex-wrap: wrap;
     gap: var(--spacing-1) var(--spacing-3-5);
     font-size: var(--font-size-xs);
+    line-height: var(--leading-normal);
     color: var(--fg-secondary);
   }
 
@@ -989,6 +1012,7 @@
     display: flex;
     gap: var(--spacing-2);
     font-size: var(--font-size-xs);
+    line-height: var(--leading-normal);
     color: var(--fg-secondary);
     overflow-wrap: anywhere;
   }
@@ -1008,6 +1032,7 @@
   .progress-stage {
     font-size: var(--font-size-sm);
     font-weight: 600;
+    line-height: var(--leading-tight);
     color: var(--fg-primary);
   }
 
@@ -1017,6 +1042,7 @@
 
   .progress-bytes {
     color: var(--fg-secondary);
+    font-variant-numeric: tabular-nums;
   }
 
   .progress-bar {
@@ -1061,6 +1087,7 @@
 
   .progress-text {
     font-size: var(--font-size-xs);
+    line-height: var(--leading-normal);
     color: var(--fg-secondary);
     overflow-wrap: anywhere;
   }
@@ -1070,6 +1097,9 @@
     display: block;
     font-family: var(--font-family-mono);
     font-size: var(--font-size-2xs);
+    line-height: var(--leading-mono);
+    font-variant-ligatures: none;
+    hyphens: none;
     color: var(--fg-secondary);
     overflow-wrap: anywhere;
   }
@@ -1086,18 +1116,13 @@
     border-radius: var(--radius-md);
   }
 
-  .reconnect-spinner {
-    --spinner-size: 28px;
-    --spinner-w: 3px;
-    --spinner-track: color-mix(in srgb, var(--accent) 25%, transparent);
-  }
-
   .reconnect-text {
     display: flex;
     align-items: center;
     gap: var(--spacing-1);
     font-size: var(--font-size-base);
     font-weight: 600;
+    line-height: var(--leading-tight);
     color: var(--fg-primary);
   }
 
@@ -1134,6 +1159,7 @@
 
   .reconnect-sub {
     font-size: var(--font-size-xs);
+    line-height: var(--leading-normal);
     color: var(--fg-secondary);
     text-align: center;
   }
@@ -1236,11 +1262,13 @@
   .group-title {
     font-size: var(--font-size-base);
     font-weight: 600;
+    line-height: var(--leading-tight);
     color: var(--fg-primary);
   }
 
   .group-count {
     font-size: var(--font-size-xs);
+    line-height: var(--leading-tight);
     color: var(--fg-dim);
     font-variant-numeric: tabular-nums;
   }
@@ -1349,6 +1377,7 @@
   .group-more {
     margin: var(--spacing-2-5) 0 0 var(--spacing-5);
     font-size: var(--font-size-xs);
+    line-height: var(--leading-normal);
     color: var(--fg-dim);
   }
 
@@ -1359,6 +1388,7 @@
   .release-link {
     font-size: var(--font-size-sm);
     font-weight: 500;
+    line-height: var(--leading-normal);
     color: var(--accent-text);
     text-decoration: none;
   }
@@ -1366,6 +1396,7 @@
   .release-empty {
     margin: 0;
     font-size: var(--font-size-sm);
+    line-height: var(--leading-normal);
     color: var(--fg-dim);
   }
 
@@ -1400,7 +1431,8 @@
   }
 
   @media (max-width: 768px) {
-    .channel-row {
+    .channel-row,
+    .window-row {
       flex-direction: column;
       align-items: flex-start;
     }

@@ -515,20 +515,22 @@
     }
     try {
       const res = await apiFetch(`/api/kernels/${name}/check`, {
-        method: 'POST'
+        method: 'POST',
+        timeoutMs: 90_000
       });
       if (!res.ok) {
         throw new Error(await res.text());
       }
       startPolling(name);
     } catch (e: any) {
-      if (e?.status === 401) return;
-      showToast('error', `${$t('svc.action_error')}: ${e.message || e}`);
       const idx = kernels.findIndex((k) => k.name === name);
       if (idx >= 0) {
         kernels[idx] = { ...kernels[idx], status: 'idle' };
         kernels = [...kernels];
       }
+      checkIfFinishedChecking();
+      if (e?.status === 401) return;
+      showToast('error', `${$t('svc.action_error')}: ${e.message || e}`);
     }
   }
 
@@ -605,7 +607,8 @@
     actionLoading[`rollback-${name}`] = true;
     try {
       const res = await apiFetch(`/api/kernels/${name}/rollback`, {
-        method: 'POST'
+        method: 'POST',
+        timeoutMs: 90_000
       });
       if (!res.ok) {
         throw new Error(await res.text());
@@ -636,7 +639,8 @@
       formData.append('file', file);
       const res = await apiFetch(`/api/kernels/${name}/upload`, {
         method: 'POST',
-        body: formData
+        body: formData,
+        timeoutMs: 0
       });
       if (!res.ok) {
         throw new Error(await res.text());

@@ -143,7 +143,7 @@ export class BatchLatencyTester {
       const url = `/api/mihomo/proxy/proxies/${encodeURIComponent(node)}/delay?url=${encodeURIComponent(targetUrl)}&timeout=${timeoutMs}`;
 
       try {
-        const res = await apiFetch(url, { signal, skip401Redirect: false });
+        const res = await apiFetch(url, { signal, skip401Redirect: false, timeoutMs: 60_000 });
 
         if (res.status === 429) {
           if (attempt > maxRetries) {

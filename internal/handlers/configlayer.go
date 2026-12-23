@@ -70,9 +70,36 @@ func (a *API) writeLayerError(w http.ResponseWriter, r *http.Request, err error)
 	case errors.Is(err, configlayer.ErrDevModeRequired):
 		JSONErrorCode(w, http.StatusForbidden, "dev_mode_required", a.t(r, "configlayer.dev_mode_required"))
 	default:
+		if status, code, key, ok := mapLegacyCleanError(err); ok {
+			JSONErrorCode(w, status, code, a.t(r, key))
+			return
+		}
 		// Деталь — текст ошибки без управляющих ANSI-последовательностей и без
 		// адресов: в тексте сетевой ошибки бывает URL подписки с ключом доступа.
 		JSONErrorCodeDetail(w, http.StatusInternalServerError, "internal", a.t(r, "error.internal"), maskURLsInText(utils.StripANSI(err.Error())))
+	}
+}
+
+// mapLegacyCleanError переводит ошибки очистки и закрытия окна старого слоя в
+// HTTP-статус, машиночитаемый код и ключ словаря бэкенда без утечки сырого detail.
+func mapLegacyCleanError(err error) (status int, code, key string, ok bool) {
+	switch {
+	case errors.Is(err, configlayer.ErrLegacyCleanValidation):
+		return http.StatusConflict, "legacy_clean_validation", "configlayer.legacy_clean_validation", true
+	case errors.Is(err, configlayer.ErrLegacyCleanRollback):
+		return http.StatusInternalServerError, "legacy_clean_rollback", "configlayer.legacy_clean_rollback", true
+	case errors.Is(err, configlayer.ErrLegacyCleanRestart):
+		return http.StatusInternalServerError, "legacy_clean_restart", "configlayer.legacy_clean_restart", true
+	case errors.Is(err, configlayer.ErrLegacyCleanEmpty):
+		return http.StatusConflict, "legacy_clean_empty", "configlayer.legacy_clean_empty", true
+	case errors.Is(err, configlayer.ErrLegacyCleanCanceled):
+		return http.StatusRequestTimeout, "legacy_clean_canceled", "configlayer.legacy_clean_canceled", true
+	case errors.Is(err, configlayer.ErrLegacyCleanMarker):
+		return http.StatusConflict, "legacy_clean_marker", "configlayer.legacy_clean_marker", true
+	case errors.Is(err, configlayer.ErrLegacyState):
+		return http.StatusInternalServerError, "legacy_state_failed", "configlayer.legacy_state_failed", true
+	default:
+		return 0, "", "", false
 	}
 }
 

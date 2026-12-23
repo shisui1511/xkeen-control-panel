@@ -125,7 +125,14 @@
     "/api/templates/list",
     "/api/smart-proxy",
     "/api/traffic/quotas",
-    "/api/traffic/alerts"
+    "/api/traffic/alerts",
+    "/api/service/watchdog/status",
+    "/api/xray/reality/keygen",
+    "/api/xray/uuid",
+    "/api/traffic/stats",
+    "/api/kernels/debug",
+    "/api/kernels/{name}/download",
+    "/api/update/changelog"
   ],
   "scopes": {
     "entry-routes": {

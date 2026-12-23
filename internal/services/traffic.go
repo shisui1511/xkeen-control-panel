@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -196,8 +197,9 @@ type TrafficQuotaService struct {
 	connectionTracker sync.Map
 
 	// fan-out: подписчики получают raw JSON-снимки подключений
-	connSubs   map[chan []byte]struct{}
-	connSubsMu sync.RWMutex
+	connSubs       map[chan []byte]struct{}
+	connSubsClosed bool
+	connSubsMu     sync.RWMutex
 
 	peaks             TrafficPeaks
 	activeConnsCount  int64
@@ -206,6 +208,7 @@ type TrafficQuotaService struct {
 	topClients        []ClientTraffic
 	totalClientsBytes int64 // sum across ALL LAN clients, before topClients is truncated to 5
 	trafficSubs       map[chan []byte]struct{}
+	trafficSubsClosed bool
 	lastTrafficRaw    []byte // последний JSON-снимок трафика (защищено trafficSubsMu)
 	trafficSubsMu     sync.RWMutex
 
@@ -215,7 +218,13 @@ type TrafficQuotaService struct {
 
 	// Kernel liveness check and sleep coordination (WD-05).
 	kernelAliveCheck func() bool
-	asleep           bool
+	asleep           bool            // производный флаг: len(asleepByStream) > 0 (для initialTrafficSnapshot и диагностики)
+	asleepByStream   map[string]bool // состояние сна по потокам ("connections", "traffic")
+	sleepBroadcast   bool            // нулевой снимок и очистка трекера уже выполнены для текущего эпизода сна
+
+	// Фоновая досинхронизация периодического сохранения traffic-stats.json вне s.mu (WR-04).
+	syncing    atomic.Bool
+	syncWanted atomic.Bool
 
 	// connDeltaHook получает ненулевые дельты всех соединений снимка (D-02);
 	// вызывается вне s.mu. Защищено s.mu.
@@ -235,14 +244,15 @@ type TrafficQuotaService struct {
 func NewTrafficQuotaService(dataDir, secret string, mihomo *MihomoService) *TrafficQuotaService {
 	ctx, cancel := context.WithCancel(context.Background())
 	svc := &TrafficQuotaService{
-		mihomoSvc:   mihomo,
-		secret:      secret,
-		proxyStats:  make(map[string]*ProxyTraffic),
-		ctx:         ctx,
-		cancel:      cancel,
-		connSubs:    make(map[chan []byte]struct{}),
-		trafficSubs: make(map[chan []byte]struct{}),
-		wsLinks:     make(map[string]*wsLinkState),
+		mihomoSvc:      mihomo,
+		secret:         secret,
+		proxyStats:     make(map[string]*ProxyTraffic),
+		ctx:            ctx,
+		cancel:         cancel,
+		connSubs:       make(map[chan []byte]struct{}),
+		trafficSubs:    make(map[chan []byte]struct{}),
+		asleepByStream: make(map[string]bool),
+		wsLinks:        make(map[string]*wsLinkState),
 	}
 	path := filepath.Join(dataDir, trafficStatsFileName)
 	if clean, err := utils.NewPathValidator([]string{dataDir}).ValidateUnder(path, dataDir); err != nil {
@@ -426,18 +436,29 @@ func (s *TrafficQuotaService) kernelAlive() bool {
 	return fn()
 }
 
-// handleKernelSleep завершает наблюдение и очищает временные счётчики потоков.
+// handleKernelSleep завершает наблюдение для потока label и при первом уходе
+// в сон очищает временные счётчики и рассылает нулевой снимок подписчикам.
 func (s *TrafficQuotaService) handleKernelSleep(label string, stopped bool) {
 	s.mu.Lock()
-	if s.asleep {
+	if s.asleepByStream == nil {
+		s.asleepByStream = make(map[string]bool)
+	}
+	if s.asleepByStream[label] {
 		s.mu.Unlock()
 		return
 	}
-	s.asleep = true
+	s.asleepByStream[label] = true
+	s.asleep = len(s.asleepByStream) > 0
 
 	if stopped {
 		log.Printf("TrafficQuota: [%s] Mihomo kernel is not running, entering sleep mode", label)
 	}
+
+	if s.sleepBroadcast {
+		s.mu.Unlock()
+		return
+	}
+	s.sleepBroadcast = true
 
 	// Clear connection tracking map so deltas start from zero upon resume.
 	s.connectionTracker.Range(func(key, value interface{}) bool {
@@ -486,14 +507,16 @@ func (s *TrafficQuotaService) handleKernelSleep(label string, stopped bool) {
 	}
 }
 
-// handleKernelWake transitions the service out of asleep state when the kernel is running (D-26).
+// handleKernelWake transitions the stream label out of asleep state when the kernel is running (D-26).
 func (s *TrafficQuotaService) handleKernelWake(label string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.asleep {
+	if !s.asleepByStream[label] {
 		return
 	}
-	s.asleep = false
+	delete(s.asleepByStream, label)
+	s.asleep = len(s.asleepByStream) > 0
+	s.sleepBroadcast = false
 	log.Printf("TrafficQuota: [%s] Mihomo Unix controller configured, resuming monitoring", label)
 }
 
@@ -531,6 +554,8 @@ func (s *TrafficQuotaService) Start() {
 func (s *TrafficQuotaService) Stop() {
 	s.cancel()
 	s.wg.Wait()
+	s.closeConnSubs()
+	s.closeTrafficSubs()
 
 	// Последняя запись — без fsync (см. saveLocked): новый процесс панели читает
 	// файл из кэша страниц, а ожидание носителя держало выход панели дольше окна
@@ -542,13 +567,47 @@ func (s *TrafficQuotaService) Stop() {
 	s.mu.Unlock()
 }
 
-// load читает файл статистики. Нет файла, путь не прошёл проверку или содержимое
-// повреждено — статистика начинается с нуля.
+func (s *TrafficQuotaService) closeConnSubs() {
+	s.connSubsMu.Lock()
+	defer s.connSubsMu.Unlock()
+	if s.connSubsClosed {
+		return
+	}
+	s.connSubsClosed = true
+	for ch := range s.connSubs {
+		delete(s.connSubs, ch)
+		close(ch)
+	}
+}
+
+func (s *TrafficQuotaService) closeTrafficSubs() {
+	s.trafficSubsMu.Lock()
+	defer s.trafficSubsMu.Unlock()
+	if s.trafficSubsClosed {
+		return
+	}
+	s.trafficSubsClosed = true
+	s.lastTrafficRaw = nil
+	for ch := range s.trafficSubs {
+		delete(s.trafficSubs, ch)
+		close(ch)
+	}
+}
+
+// load читает файл статистики. Если основной файл пуст, повреждён или пропал
+// после ротации — пытается восстановиться из самой свежей валидной резервной
+// копии <path>.*.bak (WR-04); иначе статистика начинается с нуля.
 func (s *TrafficQuotaService) load() {
 	var store TrafficStore
 	data, err := s.readStore()
 	if err == nil {
 		err = json.Unmarshal(data, &store)
+	}
+	if err != nil {
+		if backup, ok := s.loadLatestBackup(); ok {
+			store = backup
+			err = nil
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -566,6 +625,31 @@ func (s *TrafficQuotaService) load() {
 	}
 }
 
+// loadLatestBackup ищет самую свежую валидную резервную копию <path>.*.bak (WR-04).
+func (s *TrafficQuotaService) loadLatestBackup() (TrafficStore, bool) {
+	if s.path == "" {
+		return TrafficStore{}, false
+	}
+	matches, err := filepath.Glob(s.path + ".*.bak")
+	if err != nil || len(matches) == 0 {
+		return TrafficStore{}, false
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(matches)))
+	for _, bak := range matches {
+		data, err := os.ReadFile(bak)
+		if err != nil || len(data) == 0 {
+			continue
+		}
+		var store TrafficStore
+		if err := json.Unmarshal(data, &store); err != nil {
+			continue
+		}
+		log.Printf("traffic: %s повреждён или пуст, статистика восстановлена из резервной копии %s", trafficStatsFileName, filepath.Base(bak))
+		return store, true
+	}
+	return TrafficStore{}, false
+}
+
 // readStore читает файл статистики по проверенному пути.
 func (s *TrafficQuotaService) readStore() ([]byte, error) {
 	if s.path == "" {
@@ -579,11 +663,10 @@ func (s *TrafficQuotaService) readStore() ([]byte, error) {
 // within saveLockThrottle — suitable for high-frequency periodic saves.
 // Pass force=true for the reset of statistics so it is persisted immediately.
 //
-// Периодическое сохранение (force=false) идёт без fsync: под идущей записью на
-// флешку fsync ждёт фиксации журнала ext4 десятки секунд, держа s.mu и цикл
-// WebSocket, а остановка панели ждала этот цикл дольше окна init-скрипта. Потеря
-// последнего снимка счётчиков при обрыве питания допустима (подмена файла
-// остаётся атомарной, utils.AtomicWriteFileNoSync); сброс статистики пишется с fsync.
+// Периодическое сохранение (force=false) идёт без fsync под мьютексом, после чего
+// запускается фоновая досинхронизация scheduleSync() вне s.mu (WR-04): под идущей
+// записью на флешку fsync не блокирует s.mu, цикл WebSocket и остановку панели.
+// Сброс статистики (force=true) пишется с fsync сразу.
 func (s *TrafficQuotaService) saveLocked(force bool) error {
 	if !force && !s.lastSave.IsZero() && time.Since(s.lastSave) < saveLockThrottle {
 		return nil
@@ -596,8 +679,49 @@ func (s *TrafficQuotaService) saveLocked(force bool) error {
 		return err
 	}
 	s.lastSave = time.Now()
+	if !force {
+		s.scheduleSync()
+	}
 	s.rotateIfNeeded()
 	return nil
+}
+
+// scheduleSync планирует неблокирующую фоновую досинхронизацию файла статистики
+// на носитель вне s.mu (WR-04). Не учитывается в s.wg, чтобы медленный fsync на
+// флешке не задерживал Stop().
+func (s *TrafficQuotaService) scheduleSync() {
+	if s.path == "" {
+		return
+	}
+	s.syncWanted.Store(true)
+	if !s.syncing.CompareAndSwap(false, true) {
+		return
+	}
+	path := s.path
+	go func() {
+		for {
+			for s.syncWanted.Swap(false) {
+				if s.ctx.Err() != nil {
+					s.syncing.Store(false)
+					return
+				}
+				syncFilePath(path)
+			}
+			s.syncing.Store(false)
+			if !s.syncWanted.Load() || !s.syncing.CompareAndSwap(false, true) {
+				return
+			}
+		}
+	}()
+}
+
+func syncFilePath(path string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	_ = f.Sync()
+	_ = f.Close()
 }
 
 // writeStoreLocked сериализует состояние и пишет файл статистики функцией write.
@@ -642,28 +766,6 @@ func (s *TrafficQuotaService) rotateIfNeeded() {
 
 // --- Stats ---
 
-func (s *TrafficQuotaService) GetStats() map[string]interface{} {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	proxyList := make([]ProxyTraffic, 0, len(s.proxyStats))
-	var totalUpload, totalDownload int64
-	for _, stat := range s.proxyStats {
-		proxyList = append(proxyList, *stat)
-		totalUpload += stat.UploadBytes
-		totalDownload += stat.DownloadBytes
-	}
-
-	return map[string]interface{}{
-		"proxies":        proxyList,
-		"total_upload":   totalUpload,
-		"total_download": totalDownload,
-		"total":          totalUpload + totalDownload,
-		"peaks":          s.peaks,
-		"reset_time":     s.resetTime,
-	}
-}
-
 func (s *TrafficQuotaService) ResetStats() error {
 	s.mu.Lock()
 
@@ -696,6 +798,17 @@ func (s *TrafficQuotaService) connectionsWSLoop() {
 	s.wsReconnectLoop("connections", s.streamConnections)
 }
 
+// waitContextOrInterval ждёт отмены ctx или истечения интервала d, освобождая
+// таймер сразу при отмене контекста.
+func waitContextOrInterval(ctx context.Context, d time.Duration) {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+}
+
 // wsReconnectLoop повторяет сетевые отказы только у настроенного Unix-контроллера.
 func (s *TrafficQuotaService) wsReconnectLoop(label string, streamFn func(context.Context, ControllerInfo) error) {
 	defer s.wg.Done()
@@ -716,10 +829,7 @@ func (s *TrafficQuotaService) wsReconnectLoop(label string, streamFn func(contex
 		if !s.kernelAlive() {
 			s.streamDown(label, nil)
 			s.handleKernelSleep(label, true)
-			select {
-			case <-ctx.Done():
-			case <-time.After(kernelAsleepPollInterval):
-			}
+			waitContextOrInterval(ctx, kernelAsleepPollInterval)
 			cancel()
 			backoff, consecutiveFailures = baseBackoff, 0
 			continue
@@ -728,7 +838,9 @@ func (s *TrafficQuotaService) wsReconnectLoop(label string, streamFn func(contex
 		if err != nil {
 			s.streamDown(label, nil)
 			s.handleKernelSleep(label, false)
-			<-ctx.Done()
+			// Периодическая перепроверка выводит поток из сна, даже если конфиг
+			// Mihomo с external-controller-unix был изменён вне панели (BKD2-03).
+			waitContextOrInterval(ctx, kernelAsleepPollInterval)
 			cancel()
 			backoff, consecutiveFailures = baseBackoff, 0
 			continue
@@ -764,12 +876,14 @@ func (s *TrafficQuotaService) wsReconnectLoop(label string, streamFn func(contex
 		// повторы с той же нарастающей паузой идут молча.
 		s.streamDown(label, err)
 
+		timer := time.NewTimer(backoff)
 		select {
-		case <-time.After(backoff):
+		case <-timer.C:
 			backoff = min(backoff*2, backoffCap)
 		case <-ctx.Done():
 			backoff, consecutiveFailures = baseBackoff, 0
 		}
+		timer.Stop()
 		cancel()
 	}
 }
@@ -827,11 +941,19 @@ func (s *TrafficQuotaService) broadcastConnections(raw []byte) {
 func (s *TrafficQuotaService) SubscribeConnections() (ch chan []byte, unsub func()) {
 	ch = make(chan []byte, 4)
 	s.connSubsMu.Lock()
+	if s.connSubsClosed {
+		s.connSubsMu.Unlock()
+		close(ch)
+		return ch, func() {}
+	}
 	s.connSubs[ch] = struct{}{}
 	s.connSubsMu.Unlock()
 	unsub = func() {
 		s.connSubsMu.Lock()
-		delete(s.connSubs, ch)
+		if _, ok := s.connSubs[ch]; ok {
+			delete(s.connSubs, ch)
+			close(ch)
+		}
 		s.connSubsMu.Unlock()
 	}
 	return
@@ -1047,6 +1169,11 @@ func (s *TrafficQuotaService) SubscribeTraffic() (ch chan []byte, unsub func()) 
 	ch = make(chan []byte, 4)
 
 	s.trafficSubsMu.Lock()
+	if s.trafficSubsClosed {
+		s.trafficSubsMu.Unlock()
+		close(ch)
+		return ch, func() {}
+	}
 	if len(s.lastTrafficRaw) > 0 {
 		initial := append([]byte(nil), s.lastTrafficRaw...)
 		s.trafficSubs[ch] = struct{}{}
@@ -1059,6 +1186,11 @@ func (s *TrafficQuotaService) SubscribeTraffic() (ch chan []byte, unsub func()) 
 		s.trafficSubsMu.Unlock()
 		fallback := s.initialTrafficSnapshot()
 		s.trafficSubsMu.Lock()
+		if s.trafficSubsClosed {
+			s.trafficSubsMu.Unlock()
+			close(ch)
+			return ch, func() {}
+		}
 		initial := fallback
 		if len(s.lastTrafficRaw) > 0 {
 			initial = append([]byte(nil), s.lastTrafficRaw...)
@@ -1075,7 +1207,10 @@ func (s *TrafficQuotaService) SubscribeTraffic() (ch chan []byte, unsub func()) 
 
 	unsub = func() {
 		s.trafficSubsMu.Lock()
-		delete(s.trafficSubs, ch)
+		if _, ok := s.trafficSubs[ch]; ok {
+			delete(s.trafficSubs, ch)
+			close(ch)
+		}
 		s.trafficSubsMu.Unlock()
 	}
 	return
@@ -1087,6 +1222,9 @@ func (s *TrafficQuotaService) SubscribeTraffic() (ch chan []byte, unsub func()) 
 func (s *TrafficQuotaService) sendTraffic(raw []byte, cache bool) {
 	s.trafficSubsMu.Lock()
 	defer s.trafficSubsMu.Unlock()
+	if s.trafficSubsClosed {
+		return
+	}
 	if cache {
 		s.lastTrafficRaw = append([]byte(nil), raw...)
 	} else {

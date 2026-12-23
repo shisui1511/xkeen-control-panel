@@ -29,6 +29,10 @@ const xrayPollInterval = 10 * time.Second
 // xrayPollTimeout — предел одного опроса: подключение и запрос (сам запрос — 3 с).
 const xrayPollTimeout = 5 * time.Second
 
+// xrayFlushTimeout — короткий предел внеочередного снятия финальной дельты
+// счётчиков Xray перед Stop/Restart/SwitchKernel.
+const xrayFlushTimeout = 2 * time.Second
+
 // XrayCounterSource — источник клиента gRPC Xray (его реализует *XrayGRPCService).
 // release вызывается после запроса.
 type XrayCounterSource interface {
@@ -45,12 +49,33 @@ func (s *LimitsService) SetXrayCounters(src XrayCounterSource) {
 	s.mu.Unlock()
 }
 
-// xrayPollState — базовая линия опроса; принадлежит циклу опроса.
+// SetXrayPIDFunc задаёт источник текущего PID процесса Xray (0 — не запущен).
+// Смена ненулевого PID позволяет точно отличить перезапуск Xray с накоплением
+// трафика >= прошлой базы от обычного прироста в том же процессе.
+func (s *LimitsService) SetXrayPIDFunc(fn func() int) {
+	s.mu.Lock()
+	s.xrayPIDF = fn
+	s.mu.Unlock()
+}
+
+func (s *LimitsService) xrayPID() int {
+	s.mu.RLock()
+	fn := s.xrayPIDF
+	s.mu.RUnlock()
+	if fn == nil {
+		return 0
+	}
+	return fn()
+}
+
+// xrayPollState — базовая линия опроса; защищена s.xrayPollMu.
 type xrayPollState struct {
 	// base — последнее значение uplink+downlink по тегу исходящего.
 	base map[string]int64
 	// primed — базовая линия снята: следующее чтение даёт дельты.
 	primed bool
+	// lastPID — последний ненулевой PID процесса Xray, с которого снята база.
+	lastPID int
 	// lastData — последнее записанное состояние данных (для журнала переходов).
 	lastData string
 }
@@ -59,6 +84,58 @@ type xrayPollState struct {
 func (p *xrayPollState) reset() {
 	p.base = nil
 	p.primed = false
+	p.lastPID = 0
+}
+
+// computeXrayDeltas вычисляет дельты по тегам исходящих Xray и обновляет p.
+// При первом чтении (!p.primed) только фиксирует базовую линию и возвращает nil.
+// При смене ненулевого PID (pid != p.lastPID) считает базу обнулённой и начисляет
+// полное cur[tag] даже если v >= last.
+func computeXrayDeltas(cur map[string]int64, pid int, p *xrayPollState) map[string]int64 {
+	if !p.primed {
+		base := make(map[string]int64, len(cur))
+		for tag, v := range cur {
+			base[tag] = v
+		}
+		p.base = base
+		p.primed = true
+		if pid > 0 {
+			p.lastPID = pid
+		}
+		return nil
+	}
+
+	delta := make(map[string]int64, len(cur))
+	pidChanged := pid > 0 && p.lastPID > 0 && pid != p.lastPID
+	if pidChanged {
+		// Процесс Xray перезапустился: счётчики нового процесса начинаются с 0,
+		// поэтому все текущие значения — новая дельта, даже если v >= прошлой базы.
+		p.base = make(map[string]int64, len(cur))
+		for tag, v := range cur {
+			delta[tag] = v
+			p.base[tag] = v
+		}
+		p.lastPID = pid
+		return delta
+	}
+
+	if p.base == nil {
+		p.base = make(map[string]int64, len(cur))
+	}
+	for tag, v := range cur {
+		last := p.base[tag]
+		if v >= last {
+			delta[tag] = v - last
+		} else {
+			// Счётчик уменьшился — ядро сбросило его (перезапуск Xray).
+			delta[tag] = v
+		}
+		p.base[tag] = v
+	}
+	if pid > 0 {
+		p.lastPID = pid
+	}
+	return delta
 }
 
 // xrayLoop опрашивает счётчики Xray раз в xrayPollInterval до Stop.
@@ -75,20 +152,34 @@ func (s *LimitsService) xrayLoop() {
 	}()
 	t := time.NewTicker(xrayPollInterval)
 	defer t.Stop()
-	var p xrayPollState
 	for {
 		select {
 		case <-s.stopCh:
 			return
 		case <-t.C:
-			s.pollXray(ctx, &p)
+			s.pollXray(ctx, xrayPollTimeout)
 		}
 	}
 }
 
+// FlushXrayCounters внеочередно снимает финальную дельту счётчиков Xray с коротким
+// таймаутом перед остановкой, перезапуском или сменой ядра.
+func (s *LimitsService) FlushXrayCounters(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	flushCtx, cancel := context.WithTimeout(ctx, xrayFlushTimeout)
+	defer cancel()
+	s.pollXray(flushCtx, xrayFlushTimeout)
+}
+
 // pollXray — один опрос. Активное ядро не Xray — базовая линия сбрасывается, данные
 // не трогаются (состояние списка при другом ядре считает List).
-func (s *LimitsService) pollXray(ctx context.Context, p *xrayPollState) {
+func (s *LimitsService) pollXray(ctx context.Context, timeout time.Duration) {
+	s.xrayPollMu.Lock()
+	defer s.xrayPollMu.Unlock()
+	p := &s.xrayPoll
+
 	if s.activeKernel() != "xray" {
 		p.reset()
 		return
@@ -106,27 +197,16 @@ func (s *LimitsService) pollXray(ctx context.Context, p *xrayPollState) {
 		s.xrayData(p, LimitDataNoCounters)
 		return
 	}
-	cur, err := s.readXrayCounters(ctx)
+	cur, err := s.readXrayCounters(ctx, timeout)
 	if err != nil || len(cur) == 0 {
 		s.xrayData(p, LimitDataNoCounters)
 		return
 	}
-	if !p.primed {
-		p.base, p.primed = cur, true
+	pid := s.xrayPID()
+	delta := computeXrayDeltas(cur, pid, p)
+	if delta == nil {
 		s.xrayData(p, LimitDataOK)
 		return
-	}
-
-	delta := make(map[string]int64, len(cur))
-	for tag, v := range cur {
-		last := p.base[tag]
-		if v >= last {
-			delta[tag] = v - last
-		} else {
-			// Счётчик уменьшился — ядро сбросило его (перезапуск Xray).
-			delta[tag] = v
-		}
-		p.base[tag] = v
 	}
 
 	groupBytes := map[string]int64{}
@@ -153,14 +233,17 @@ func (s *LimitsService) pollXray(ctx context.Context, p *xrayPollState) {
 }
 
 // readXrayCounters читает счётчики исходящих: тег → uplink+downlink.
-func (s *LimitsService) readXrayCounters(ctx context.Context) (map[string]int64, error) {
+func (s *LimitsService) readXrayCounters(ctx context.Context, timeout time.Duration) (map[string]int64, error) {
 	s.mu.RLock()
 	src := s.xraySrc
 	s.mu.RUnlock()
 	if src == nil {
 		return nil, nil
 	}
-	callCtx, cancel := context.WithTimeout(ctx, xrayPollTimeout)
+	if timeout <= 0 {
+		timeout = xrayPollTimeout
+	}
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	client, release, err := src.Acquire(callCtx)
 	if err != nil {

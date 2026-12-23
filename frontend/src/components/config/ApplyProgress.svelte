@@ -51,9 +51,9 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
-  import { derived } from 'svelte/store';
   import { t } from '../../i18n';
   import Button from '../Button.svelte';
+  import Spinner from '../Spinner.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { motion } from '../../lib/motion.svelte';
   import {
@@ -77,28 +77,43 @@
   const running = $derived(apply?.running ?? false);
   const result = $derived(apply?.result ?? null);
 
-  // Фоновое обновление источника (D-29) идёт тем же конвейером, но тихо: панель хода
-  // не открывается ни во время запуска, ни по итогу. Отказ виден в уведомлениях раздела.
+  // Фоновое обновление источника (D-29) и автоусечение хвоста лимита (limit_tail) идут
+  // тем же конвейером, но тихо: панель хода не открывается ни во время запуска, ни по
+  // итогу. Отказ виден в уведомлениях раздела.
   // Запуск перехвата DNS, отменённый до записи файлов, тоже тихий: исход
   // транзакции перехвата показывают её карточка и история, а не общий ход применения
+  const isSilentTrigger = (trigger?: string) =>
+    trigger === 'source_refresh' || trigger === 'limit_tail';
+
   const silent = $derived(
-    apply?.trigger === 'source_refresh' ||
+    isSilentTrigger(apply?.trigger) ||
       (apply?.trigger === 'dns_takeover' && !running && result?.code === 'before_write_failed')
   );
 
-  // Фаза запуска: starting — запущено здесь, но ход ещё не пошёл; фоновое обновление — idle.
-  // Каждый переход в starting или running открывает ход заново: «Скрыть», нажатое между
-  // «Применить» и началом хода, снимается этим началом
-  const runPhase = derived([layerSnapshot, applyStartedHere], ([s, here]) => {
-    if (s?.apply.trigger === 'source_refresh') return 'idle';
-    if (s?.apply.running) return 'running';
-    return here ? 'starting' : 'idle';
-  });
-  onDestroy(
-    runPhase.subscribe((phase) => {
-      if (phase === 'idle') return;
+  // Фаза запуска: запущено здесь или уже бежит (не тихий фоновый триггер) — открывает ход
+  // и сбрасывает «Скрыть», нажатое до начала нового прогона
+  let latestTrigger: string | undefined;
+  let latestRunning = false;
+  let latestHere = false;
+
+  function syncRunPhase(): void {
+    if (isSilentTrigger(latestTrigger)) return;
+    if (latestRunning || latestHere) {
       seenRunning = true;
       dismissed = false;
+    }
+  }
+  onDestroy(
+    layerSnapshot.subscribe((s) => {
+      latestTrigger = s?.apply.trigger;
+      latestRunning = s?.apply.running ?? false;
+      syncRunPhase();
+    })
+  );
+  onDestroy(
+    applyStartedHere.subscribe((here) => {
+      latestHere = here;
+      syncRunPhase();
     })
   );
 
@@ -235,7 +250,7 @@
         <li class="step" data-step={step.id} data-state={step.state}>
           <span class="marker marker-{step.state}" role="img" aria-label={markerLabel(step.state)}>
             {#if step.state === 'running'}
-              <span class="spinner" aria-hidden="true"></span>
+              <Spinner size={16} />
             {:else if step.state === 'done'}
               <Icon name="check" size={16} />
             {:else if step.state === 'failed'}
@@ -332,7 +347,7 @@
 
     {#if !running && result}
       <div class="progress-actions">
-        <Button variant="secondary" class="btn-sm" onclick={() => (dismissed = true)}>
+        <Button variant="secondary" size="sm" onclick={() => (dismissed = true)}>
           {$t('cfg.hide')}
         </Button>
       </div>
@@ -388,17 +403,12 @@
     color: var(--fg-secondary);
   }
 
-  .marker .spinner {
-    --spinner-size: 16px;
-    --spinner-color: var(--accent);
-  }
-
   .ring {
     box-sizing: border-box;
     width: 12px;
     height: 12px;
     border-radius: var(--radius-full);
-    border: 2px solid var(--fg-faint);
+    border: 2px solid var(--border-control);
   }
 
   .dash {
@@ -417,13 +427,13 @@
   .step-label {
     font-size: var(--font-size-base);
     font-weight: 600;
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     color: var(--fg-primary);
   }
 
   .step-note {
     font-size: var(--font-size-xs);
-    line-height: 1.4;
+    line-height: var(--leading-normal);
     color: var(--fg-dim);
   }
 
@@ -443,7 +453,7 @@
     min-width: 0;
     overflow-wrap: anywhere;
     font-size: var(--font-size-sm);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     color: var(--fg-secondary);
   }
 
@@ -468,7 +478,7 @@
 
   .caption {
     font-size: var(--font-size-xs);
-    line-height: 1.4;
+    line-height: var(--leading-normal);
     color: var(--fg-dim);
   }
 
@@ -481,7 +491,9 @@
     color: var(--fg-primary);
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
-    line-height: 1.5;
+    line-height: var(--leading-mono);
+    font-variant-ligatures: none;
+    hyphens: none;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     max-height: 200px;
@@ -498,8 +510,11 @@
     background: transparent;
   }
   .kernel-output::-webkit-scrollbar-thumb {
-    background: var(--border);
+    background: var(--scrollbar-thumb);
     border-radius: var(--radius-sm);
+  }
+  .kernel-output::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
   }
 
   .issues {

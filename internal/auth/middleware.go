@@ -11,8 +11,8 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		// Prevent MIME sniffing
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 
-		// XSS protection (legacy, but still useful)
-		w.Header().Set("X-XSS-Protection", "1; mode=block")
+		// Disable legacy XSS auditor (OWASP recommends 0 when CSP is active)
+		w.Header().Set("X-XSS-Protection", "0")
 
 		// Content Security Policy
 		//
@@ -28,6 +28,9 @@ func SecurityHeaders(next http.Handler) http.Handler {
 				"img-src 'self' data: https://cdn.jsdelivr.net https://raw.githubusercontent.com https://github.com https://www.redditstatic.com https://www.svgrepo.com; "+
 				"connect-src 'self' https://ipinfo.io https://*.ipinfo.io https://api.ipify.org https://api64.ipify.org https://icanhazip.com https://*.icanhazip.com https://ipapi.co https://api.my-ip.io; "+
 				"font-src 'self' https://fonts.gstatic.com; "+
+				"base-uri 'self'; "+
+				"form-action 'self'; "+
+				"object-src 'none'; "+
 				"frame-ancestors 'none'")
 
 		// Referrer policy

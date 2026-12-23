@@ -819,7 +819,8 @@
         headers: {
           'Content-Type': 'application/json'
         },
-        body: content
+        body: content,
+        timeoutMs: 90_000
       });
 
       if (!res.ok) {
@@ -884,7 +885,8 @@
         headers: {
           'Content-Type': 'application/json'
         },
-        body: content
+        body: content,
+        timeoutMs: 90_000
       });
 
       if (!saveRes.ok) {
@@ -920,7 +922,11 @@
       try {
         result = await applyToKernel({ path: selectedFile });
       } catch (applyErr: any) {
-        if (applyErr?.status === 401) return;
+        if (applyErr?.status === 401) {
+          applyLoading = false;
+          backgroundStatusText = '';
+          return;
+        }
         // Файл уже записан: это не ошибка сохранения
         console.error('handleSaveAndApply apply error:', applyErr);
         // Ответ гейта ядра ('kernel_conflict', 'kernel_inactive', 'kernel_op_in_progress'):
@@ -953,6 +959,8 @@
         backgroundStatusText = '';
       }
     } catch (e: any) {
+      applyLoading = false;
+      backgroundStatusText = '';
       if (e?.status === 401) return;
       console.error('handleSaveAndApply error:', e);
       saveError = true;
@@ -964,8 +972,6 @@
             ? e.message
             : $t('editor.save_error') + ': ' + e.message
         );
-      applyLoading = false;
-      backgroundStatusText = '';
     }
   }
 

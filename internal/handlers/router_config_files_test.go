@@ -89,13 +89,19 @@ func TestRouterConfigFilesScope(t *testing.T) {
 	// Фоновая сборка включения пишет файлы панели: владелец сверяется после неё.
 	e.rtRstIdle()
 
-	// Объём «Файлов» (D-04): данные панели вне трёх каталогов — отказ.
+	// Объём «Файлов» (D-04) и default-deny изоляция DataDir: каталог данных
+	// панели и его файлы закрыты для файлового API как со scope=files, так и без него.
 	if st, _ := e.rtFilesList("/opt/etc/xcp", true); st != http.StatusForbidden {
 		t.Errorf("список /opt/etc/xcp со scope=files: статус %d, ожидался 403", st)
 	}
-	// Без scope поведение прежнее.
-	if st, _ := e.rtFilesList("/opt/etc/xcp", false); st != http.StatusOK {
-		t.Errorf("список /opt/etc/xcp без scope: статус %d, ожидался 200", st)
+	if st, _ := e.rtFilesList("/opt/etc/xcp", false); st != http.StatusForbidden {
+		t.Errorf("список /opt/etc/xcp без scope: статус %d, ожидался 403", st)
+	}
+	for _, protectedFile := range []string{"/opt/etc/xcp/xcp.env", "/opt/etc/xcp/config.json"} {
+		q := url.Values{"path": {protectedFile}}.Encode()
+		if r := e.call(http.MethodGet, "/api/config/read?"+q, nil); r.Status != http.StatusForbidden {
+			t.Errorf("чтение %s: статус %d, ожидался 403", protectedFile, r.Status)
+		}
 	}
 	// Архив прежних данных выдаёт только окно закрытия: общий файловый API на
 	// каталог legacy/ отвечает 403 и без scope, есть каталог на устройстве или нет.

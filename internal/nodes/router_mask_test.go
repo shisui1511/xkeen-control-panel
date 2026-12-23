@@ -165,4 +165,44 @@ func TestRouterMask(t *testing.T) {
 			t.Errorf("MaskText повредил ссылку (нет %q): %s", keep, got)
 		}
 	}
+
+	// Частные сети RFC 1918, loopback и link-local в диагностике ответа Mihomo
+	// (например route-exclude-address) сохраняются читаемыми, а секреты и
+	// учётные данные при публичных IP маскируются.
+	diagYAML := strings.Join([]string{
+		"route-exclude-address:",
+		"  - 10.0.0.0/8",
+		"  - 172.16.0.0/12",
+		"  - 192.168.0.0/16",
+		"  - 192.168.1.0/24",
+		"  - 127.0.0.0/8",
+		"  - 169.254.0.0/16",
+		"  - ::1/128",
+		"  - fe80::/10",
+		"mihomo_secret: SuperControllerKey99",
+		"obfs-password: ObfsSecretValue88",
+		"auth-str: HyAuthSecret77",
+		"secret-key: WgSecretKey66",
+		"shortIds: [\"a1b2c3d4\"]",
+		`{"id": "12345678-1234-1234-1234-123456789abc", "server": "203.0.113.5"}`,
+		"proxy: socks5://admin:PubPass55@203.0.113.5:1080",
+	}, "\n")
+	maskedDiag := MaskText(diagYAML, nil)
+	for _, keep := range []string{
+		"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "192.168.1.0/24",
+		"127.0.0.0/8", "169.254.0.0/16", "::1/128", "fe80::/10",
+	} {
+		if !strings.Contains(maskedDiag, keep) {
+			t.Errorf("MaskText замаскировал частную подсеть %q: %s", keep, maskedDiag)
+		}
+	}
+	for _, leak := range []string{
+		"SuperControllerKey99", "ObfsSecretValue88", "HyAuthSecret77",
+		"WgSecretKey66", "a1b2c3d4", "12345678-1234-1234-1234-123456789abc",
+		"PubPass55",
+	} {
+		if strings.Contains(maskedDiag, leak) {
+			t.Errorf("MaskText оставил секрет %q: %s", MaskSecret(leak), maskedDiag)
+		}
+	}
 }

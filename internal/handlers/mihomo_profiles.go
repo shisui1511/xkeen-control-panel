@@ -137,6 +137,14 @@ func (a *API) mihomoReturnTarget() string {
 	return a.configLayer.MihomoReturnTarget()
 }
 
+// notifyMihomoControllerChanged уведомляет службу Mihomo об изменении
+// активного профиля, чтобы переподключить потоки контроллера (TrafficQuotaService и др.).
+func (a *API) notifyMihomoControllerChanged() {
+	if a.mihomoSvc != nil {
+		a.mihomoSvc.NotifyControllerChanged()
+	}
+}
+
 // mihomoRunningPID — PID работающего процесса Mihomo, 0 — не запущен. По
 // процессам, без определения версии: опрос не ждёт конца операции XKeen.
 func (a *API) mihomoRunningPID() int {
@@ -202,6 +210,7 @@ func (a *API) activateByOwner(w http.ResponseWriter, r *http.Request, name strin
 			a.writeRoutingError(w, r, err)
 		default:
 			a.ClearCapabilitiesCache()
+			a.notifyMihomoControllerChanged()
 			JSONSuccess(w, mihomoSwitchResult(view, name, panelMihomoProfileName))
 		}
 		return true
@@ -490,6 +499,7 @@ func (a *API) MihomoProfileAction(w http.ResponseWriter, r *http.Request) {
 		res, err = svc.ActivateAdopting(req.Name)
 		if err == nil {
 			a.ClearCapabilitiesCache()
+			a.notifyMihomoControllerChanged()
 			result = a.profileActivationResult(res)
 		}
 	default:

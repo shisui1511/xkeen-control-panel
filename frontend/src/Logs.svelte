@@ -434,6 +434,10 @@
       reconnectTimeout = null;
     }
     if (ws) {
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
       ws.close();
       ws = null;
     }
@@ -500,11 +504,15 @@
     URL.revokeObjectURL(url);
   }
 
+  let exportingFull = $state(false);
+
   // Файл забирается запросом, а не переходом по ссылке: ответ с ошибкой (нет ни
   // одного лога) не должен подменять страницу панели JSON-сообщением.
   async function exportFull() {
+    if (exportingFull) return;
+    exportingFull = true;
     try {
-      const res = await apiFetch('/api/logs/download');
+      const res = await apiFetch('/api/logs/download', { timeoutMs: 120_000 });
       if (!res.ok) {
         showToast('error', $t('logs.export_full_failed'));
         return;
@@ -525,6 +533,8 @@
     } catch (e: any) {
       if (e?.status === 401) return;
       showToast('error', $t('logs.export_full_failed'));
+    } finally {
+      exportingFull = false;
     }
   }
 
@@ -830,6 +840,8 @@
               type="button"
               class="btn btn-secondary btn-sm btn-icon-only"
               onclick={exportFull}
+              disabled={exportingFull}
+              aria-busy={exportingFull || undefined}
               title={$t('logs.export_full')}
               aria-label={$t('logs.export_full')}
             >

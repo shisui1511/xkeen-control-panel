@@ -94,11 +94,27 @@ function hideLegacy(): void {
   forgetLegacy();
 }
 
+/** Машинные коды ошибок очистки и закрытия окна старого слоя -> ключи локализации. */
+const LEGACY_ERROR_KEYS: Record<string, string> = {
+  legacy_clean_validation: 'cfg.notice.legacy_clean_validation',
+  legacy_clean_rollback: 'cfg.notice.legacy_clean_rollback',
+  legacy_clean_restart: 'cfg.notice.legacy_clean_restart',
+  legacy_clean_empty: 'cfg.notice.legacy_clean_empty',
+  legacy_clean_canceled: 'cfg.notice.legacy_clean_canceled',
+  legacy_clean_marker: 'cfg.notice.legacy_clean_marker',
+  legacy_state_failed: 'cfg.notice.legacy_state_failed'
+};
+
 /**
- * Причина отказа для тоста: конверт ошибки кладёт настоящую причину в `detail`, а `message`
- * при ответе 500 — общее «Внутренняя ошибка сервера».
+ * Причина отказа для тоста: машинные коды `legacy_clean_*` / `legacy_state_failed`
+ * переводятся локально без сырого `detail`; для прочих ошибок конверт кладёт причину в
+ * `detail`, а `message` при ответе 500 — общее «Внутренняя ошибка сервера».
  */
 export function legacyErrorReason(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  if (typeof code === 'string' && code in LEGACY_ERROR_KEYS) {
+    return get(t)(LEGACY_ERROR_KEYS[code]).replace(/[.\s]+$/, '');
+  }
   const detail = (err as { detail?: unknown } | null)?.detail;
   const raw =
     typeof detail === 'string' && detail !== ''
@@ -111,6 +127,11 @@ export function legacyErrorReason(err: unknown): string {
 }
 
 function closeFailed(err: unknown): void {
+  const code = (err as { code?: unknown } | null)?.code;
+  if (typeof code === 'string' && code in LEGACY_ERROR_KEYS) {
+    showToast('warning', get(t)(LEGACY_ERROR_KEYS[code]), 6000);
+    return;
+  }
   const reason = legacyErrorReason(err);
   showToast('warning', get(t)('cfg.reset.close_failed', { reason }), 6000);
 }
@@ -146,6 +167,6 @@ export function dismissLegacy(): void {
  * исчезает, когда следов не осталось.
  */
 export async function cleanLegacy(): Promise<void> {
-  await post<unknown>(`${BASE}/clean`, {});
+  await post<unknown>(`${BASE}/clean`, {}, { timeoutMs: 120_000 });
   await refetchLayerState();
 }

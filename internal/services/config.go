@@ -33,11 +33,19 @@ func (s *ConfigService) resolvePath(path string) (string, error) {
 	if s.inLegacyArchive(clean, validated) {
 		return "", ErrLegacyArchivePath
 	}
+	if s.isProtectedPath(path, clean, validated) {
+		return "", ErrProtectedPanelDataPath
+	}
 	// Extra guard: path must be within one of the known allowed roots (CWE-22).
 	for _, root := range s.validator.AllowedRoots {
-		cleanRoot := filepath.Clean(root)
-		if validated == cleanRoot || strings.HasPrefix(validated, cleanRoot+string(filepath.Separator)) {
-			return validated, nil
+		bases := []string{filepath.Clean(root)}
+		if resolved, err := filepath.EvalSymlinks(root); err == nil {
+			bases = append(bases, filepath.Clean(resolved))
+		}
+		for _, base := range bases {
+			if validated == base || strings.HasPrefix(validated, base+string(filepath.Separator)) {
+				return validated, nil
+			}
 		}
 	}
 	return "", errors.New("path not within allowed configuration roots")
@@ -48,18 +56,31 @@ func (s *ConfigService) resolvePath(path string) (string, error) {
 // окном закрытия, общий файловый API его не читает и не правит.
 var ErrLegacyArchivePath = errors.New("path not allowed: legacy archive")
 
+// ErrProtectedPanelDataPath — путь ведёт в защищённый каталог данных панели
+// (DataDir) вне разрешённых каталогов конфигов ядер.
+var ErrProtectedPanelDataPath = errors.New("path not allowed: protected panel data")
+
 type ConfigService struct {
 	ConfigDir string
 	validator *utils.PathValidator
-	// dataDir — каталог данных панели; его подкаталог архива закрыт для сервиса.
+	// dataDir — каталог данных панели; по умолчанию закрыт для общего файлового API.
 	dataDir string
+	// allowedDataDirs — разрешённые каталоги конфигов ядер (XRayConfigDir, MihomoConfigDir).
+	allowedDataDirs []string
 }
 
-func NewConfigService(dir string, roots []string, dataDir string) *ConfigService {
+func NewConfigService(dir string, roots []string, dataDir string, allowedDataDirs ...string) *ConfigService {
+	allowed := make([]string, 0, len(allowedDataDirs))
+	for _, d := range allowedDataDirs {
+		if d != "" {
+			allowed = append(allowed, d)
+		}
+	}
 	return &ConfigService{
-		ConfigDir: dir,
-		validator: utils.NewPathValidator(roots),
-		dataDir:   dataDir,
+		ConfigDir:       dir,
+		validator:       utils.NewPathValidator(roots),
+		dataDir:         dataDir,
+		allowedDataDirs: allowed,
 	}
 }
 
@@ -68,6 +89,17 @@ func NewConfigService(dir string, roots []string, dataDir string) *ConfigService
 func (s *ConfigService) inLegacyArchive(paths ...string) bool {
 	for _, p := range paths {
 		if utils.IsLegacyArchivePath(s.dataDir, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// isProtectedPath сообщает, что хотя бы один из путей ведёт в защищённую часть
+// каталога данных панели DataDir вне разрешённых каталогов конфигов ядер.
+func (s *ConfigService) isProtectedPath(paths ...string) bool {
+	for _, p := range paths {
+		if utils.IsProtectedPanelDataPath(s.dataDir, p, s.allowedDataDirs...) {
 			return true
 		}
 	}
@@ -90,7 +122,12 @@ func (s *ConfigService) List(dir string) ([]string, error) {
 		if err != nil {
 			continue
 		}
-		allFiles = append(allFiles, files...)
+		for _, f := range files {
+			if s.inLegacyArchive(f) || s.isProtectedPath(f) {
+				continue
+			}
+			allFiles = append(allFiles, f)
+		}
 	}
 	sort.Strings(allFiles)
 	return allFiles, nil
@@ -121,7 +158,7 @@ func (s *ConfigService) Save(path string, data []byte) error {
 			if err := os.MkdirAll(backupDir, 0755); err != nil {
 				return err
 			}
-			if err := utils.AtomicWriteFile(backupPath, oldData, 0644); err != nil {
+			if err := utils.AtomicWriteFile(backupPath, oldData, 0600); err != nil {
 				return err
 			}
 		}
@@ -132,7 +169,7 @@ func (s *ConfigService) Save(path string, data []byte) error {
 		return err
 	}
 
-	return utils.AtomicWriteFile(safePath, data, 0644)
+	return utils.AtomicReplaceFile(safePath, data)
 }
 
 func (s *ConfigService) Exists(path string) bool {
@@ -241,6 +278,9 @@ func (s *ConfigService) withinRoots(path string) (string, error) {
 	clean := filepath.Clean(path)
 	if s.inLegacyArchive(clean) {
 		return "", ErrLegacyArchivePath
+	}
+	if s.isProtectedPath(path, clean) {
+		return "", ErrProtectedPanelDataPath
 	}
 	for _, root := range s.validator.AllowedRoots {
 		bases := []string{filepath.Clean(root)}
