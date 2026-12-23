@@ -241,11 +241,15 @@ func hasKeyDeep(v any, key string, depth int) bool {
 // credentialKeys — ключи структурных записей (Xray-JSON, Clash, sing-box), значения
 // которых — учётные данные; имена приведены к нижнему регистру без «-» и «_».
 var credentialKeys = map[string]bool{
-	"id": true, "uuid": true, "pass": true, "passwd": true, "password": true, "pwd": true,
+	"id": true, "uuid": true, "clientuuid": true,
+	"pass": true, "passwd": true, "password": true, "pwd": true,
 	"auth": true, "authstr": true, "authpayload": true, "authdata": true,
 	"token": true, "secret": true, "apikey": true, "vpnkey": true,
-	"psk": true, "presharedkey": true, "privatekey": true, "headerprotectionkey": true,
-	"obfspassword": true, "shortid": true, "key": true,
+	"psk": true, "pskkey": true, "presharedkey": true,
+	"privatekey": true, "clientprivkey": true, "clientprivatekey": true,
+	"serverprivkey": true, "serverprivatekey": true,
+	"headerprotectionkey": true,
+	"obfspassword":        true, "shortid": true, "key": true,
 	"echserverkeys": true, "echkey": true,
 }
 

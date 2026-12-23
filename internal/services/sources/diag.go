@@ -321,7 +321,7 @@ func collectDiagJSONSecrets(v any) []string {
 				lk := strings.ToLower(k)
 				sensitive := forceAll ||
 					lk == "auth_data" || lk == "api_key" || lk == "apikey" ||
-					lk == "password" || lk == "pass" || lk == "uuid" ||
+					lk == "password" || lk == "pass" || lk == "uuid" || lk == "client_uuid" || lk == "clientuuid" ||
 					lk == "private_key" || lk == "privatekey" || lk == "client_priv_key" || lk == "client_private_key" ||
 					lk == "psk_key" || lk == "preshared_key" || lk == "pre_shared_key" || lk == "presharedkey" ||
 					lk == "header_protection_key" || lk == "header-protection-key" || lk == "headerprotectionkey" ||

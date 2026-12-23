@@ -242,13 +242,14 @@ func TestRouterMask(t *testing.T) {
 		"ssd://" + ssdBody,
 		`{"auth_data": "` + authStr + `", "api_key": "` + apiKeySec + `"}`,
 		`{"auth_data": {"token": "` + authObj + `"}, "header-protection-key": "` + hpkSec + `", "echServerKeys": "` + echSrvKey + `"}`,
+		`{"client_priv_key": "` + awgPriv + `", "psk_key": "` + wgPriv + `", "client_uuid": "33333333-3333-4333-8333-333333333333"}`,
 	}, "\n")
 	extraSec := []string{authObj}
 	maskedNodes := MaskText(sensitiveBlock, extraSec)
 	redactedUtils := utils.RedactSensitiveText(sensitiveBlock)
 	allNewLeaks := []string{
 		vpnBody, vpnBody[:8], awgPriv, wgPriv, anyPass, ssdBody, ssdBody[:8],
-		authStr, apiKeySec, hpkSec, echSrvKey,
+		authStr, apiKeySec, hpkSec, echSrvKey, "33333333-3333-4333-8333-333333333333",
 	}
 	for _, leak := range allNewLeaks {
 		if strings.Contains(maskedNodes, leak) {
