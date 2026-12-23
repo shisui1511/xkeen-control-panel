@@ -359,4 +359,59 @@ func TestRouterMask(t *testing.T) {
 	if !strings.Contains(redactedMulti, "&v=1") {
 		t.Errorf("RedactSensitiveText затёр безопасный хвост URL '&v=1': %s", redactedMulti)
 	}
+
+	// Многострочные и усечённые массивы shortIds/echServerKeys, двойное JSON-экранирование,
+	// auth_payload, anytls/hy2 без '@', перенесённый vpn:// с закрывающей пунктуацией
+	// и регистронезависимый HeaderProtectionKey в Secrets(n).
+	const (
+		mlShort1     = "MultiShortIdSecret01"
+		mlEchKey1    = "MultiECHServerKeySecret02="
+		truncEchKey  = "TruncatedECHArraySecret03="
+		dblEscPass   = "DoubleEscapedPassSecret04"
+		dblEscAuth   = "DoubleEscapedAuthObjSecret05"
+		authPayVal   = "AuthPayloadSecret06"
+		bareAnyPass  = "AnyTLS.NoAtSecret07"
+		bareHy2Pass  = "Hy2.NoAtSecret08"
+		punctVPNTail = "LastLineWrappedVPNTokenSecret09"
+		mixedHPKSec  = "MixedCaseHeaderProtKeySecret10=="
+	)
+	mixedAWGNode := Node{
+		Protocol: "wireguard", Host: "node13.example", Port: 51820,
+		WG: &WireGuard{
+			PrivateKey: awgPriv,
+			AWG:        map[string]any{"HeaderProtectionKey": mixedHPKSec},
+		},
+	}
+	if s := Secrets(mixedAWGNode); !has(s, mixedHPKSec) {
+		t.Errorf("Secrets не извлёк HeaderProtectionKey в смешанном регистре")
+	}
+	deepRedactInput := strings.Join([]string{
+		"\"shortIds\": [\n  \"" + mlShort1 + "\"\n]",
+		"\"echServerKeys\": [\n  \"" + mlEchKey1 + "\"\n]",
+		`"echServerKeys":["` + truncEchKey,
+		`{"outer":"{\\\"password\\\":\\\"` + dblEscPass + `\\\",\\\"auth_data\\\":{\\\"k\\\":\\\"` + dblEscAuth + `\\\"},\\\"ok\\\":true}"}`,
+		`{"auth_payload":"` + authPayVal + `"}`,
+		"anytls://" + bareAnyPass,
+		"hy2://" + bareHy2Pass,
+		"{\"tok\":\"vpn://" + vpnBody + "\n" + punctVPNTail + "\"}",
+	}, "\n")
+	redactedDeep := utils.RedactSensitiveText(deepRedactInput)
+	maskedDeep := MaskText(deepRedactInput, nil)
+	for _, leak := range []string{
+		mlShort1, mlEchKey1, truncEchKey, dblEscPass, dblEscAuth, authPayVal,
+		bareAnyPass, bareHy2Pass, punctVPNTail[:10],
+	} {
+		if strings.Contains(redactedDeep, leak) {
+			t.Errorf("RedactSensitiveText оставил секрет %q…", leak[:min(8, len(leak))])
+		}
+		if strings.Contains(maskedDeep, leak) {
+			t.Errorf("MaskText оставил секрет %q…", leak[:min(8, len(leak))])
+		}
+	}
+	if !strings.Contains(redactedDeep, `\"ok\":true`) {
+		t.Errorf("RedactSensitiveText повредил соседнее поле в двойном экранировании: %s", redactedDeep)
+	}
+	if !strings.Contains(redactedDeep, `{"tok":"vpn://[REDACTED]"}`) {
+		t.Errorf("RedactSensitiveText повредил закрывающую пунктуацию после wrapped vpn://: %s", redactedDeep)
+	}
 }

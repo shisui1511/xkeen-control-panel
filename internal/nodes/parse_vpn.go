@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -32,36 +34,82 @@ const (
 // больше limit и поддельный малый заголовок со сжатым потоком больше limit)
 // отсекаются через io.LimitReader(zr, limit+1).
 func UnpackVPNPayload(rawText string, limit int64) ([]byte, *SourceError) {
+	unpacked, _, serr := unpackVPNPayloadCounted(rawText, limit)
+	return unpacked, serr
+}
+
+func unpackVPNPayloadCounted(rawText string, limit int64) ([]byte, int64, *SourceError) {
 	if limit <= 0 {
 		limit = MaxInputBytes
 	}
 	s := strings.TrimPrefix(rawText, "\xef\xbb\xbf")
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return nil, NewError(CodeEmptyResponse)
+		return nil, 0, NewError(CodeEmptyResponse)
 	}
 	if s[0] == '{' {
 		if int64(len(s)) > limit {
-			return nil, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
+			return nil, limit, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
 		}
-		return []byte(s), nil
+		return []byte(s), int64(len(s)), nil
 	}
 	if hasPrefixFold(s, "vpn://") {
 		s = s[len("vpn://"):]
 	}
-	s = strings.Join(strings.Fields(s), "")
-	if s == "" {
-		return nil, NewError(CodeUnrecognized)
-	}
 	maxEnc := int64(base64.StdEncoding.EncodedLen(int(limit))) + 16
-	if int64(len(s)) > maxEnc {
-		return nil, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
+	compact, tooBig := stripWhitespaceLimited(s, maxEnc)
+	if tooBig {
+		return nil, limit, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
 	}
-	raw, err := decodeVPNBase64(s)
+	if compact == "" {
+		return nil, 0, NewError(CodeUnrecognized)
+	}
+	raw, err := decodeVPNBase64(compact)
 	if err != nil {
-		return nil, NewError(CodeBadBase64)
+		return nil, 0, NewError(CodeBadBase64)
 	}
-	return unpackVPNBinary(raw, limit, true)
+	return unpackVPNBinaryCounted(raw, limit, true)
+}
+
+// stripWhitespaceLimited удаляет пробельные символы потоково без аллокации []string
+// (в отличие от strings.Fields) и немедленно останавливается при превышении maxLen.
+func stripWhitespaceLimited(s string, maxLen int64) (string, bool) {
+	if maxLen <= 0 {
+		return "", len(s) > 0
+	}
+	var b strings.Builder
+	initCap := len(s)
+	if int64(initCap) > maxLen {
+		initCap = int(maxLen)
+	}
+	b.Grow(initCap)
+	var written int64
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c < 0x80 {
+			i++
+			if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f' {
+				continue
+			}
+			written++
+			if written > maxLen {
+				return "", true
+			}
+			b.WriteByte(c)
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		if unicode.IsSpace(r) {
+			continue
+		}
+		written += int64(size)
+		if written > maxLen {
+			return "", true
+		}
+		b.WriteRune(r)
+	}
+	return b.String(), false
 }
 
 // decodeVPNBase64 пробует варианты Base64 в порядке приоритета контейнеров vpn://.
@@ -104,19 +152,25 @@ func looksLikeZlibPayload(raw []byte) bool {
 //   - Qt qCompress (4-байтовый big-endian размер или сигнатура API v2 0x000000ff + zlib);
 //   - сырой RFC 1950 zlib-поток без 4-байтового префикса.
 func unpackVPNBinary(raw []byte, limit int64, strictVPN bool) ([]byte, *SourceError) {
+	unpacked, _, serr := unpackVPNBinaryCounted(raw, limit, strictVPN)
+	return unpacked, serr
+}
+
+func unpackVPNBinaryCounted(raw []byte, limit int64, strictVPN bool) ([]byte, int64, *SourceError) {
 	if limit <= 0 {
 		limit = MaxInputBytes
 	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) > 0 && trimmed[0] == '{' {
 		if int64(len(raw)) > limit {
-			return nil, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
+			return nil, limit, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
 		}
-		return trimmed, nil
+		return trimmed, int64(len(trimmed)), nil
 	}
 	if int64(len(raw)) > limit+64 {
-		return nil, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
+		return nil, limit, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
 	}
+	var totalRead int64
 	if len(raw) > 4 && looksLikeZlibHeader(raw[4:]) {
 		declared := binary.BigEndian.Uint32(raw[:4])
 		if int64(declared) > limit {
@@ -124,50 +178,54 @@ func unpackVPNBinary(raw []byte, limit int64, strictVPN bool) ([]byte, *SourceEr
 			// случайно похожи на заголовок zlib, а raw[0] >= 0x08 даёт declared >= 128 МиБ.
 			if looksLikeZlibHeader(raw) {
 				if zr, zerr := zlib.NewReader(bytes.NewReader(raw)); zerr == nil {
-					unpacked, rerr := readAllLimited(zr, limit)
+					unpacked, spent, rerr := readAllLimited(zr, limit)
+					totalRead += spent
 					_ = zr.Close()
 					if rerr == nil {
-						return unpacked, nil
+						return unpacked, totalRead, nil
 					}
 					if rerr.Code == CodeTooLarge {
-						return nil, rerr
+						return nil, max(totalRead, limit), rerr
 					}
 				}
 			}
-			return nil, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
+			return nil, max(totalRead, limit), NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
 		}
 		if zr, zerr := zlib.NewReader(bytes.NewReader(raw[4:])); zerr == nil {
-			unpacked, rerr := readAllLimited(zr, limit)
+			unpacked, spent, rerr := readAllLimited(zr, limit)
+			totalRead += spent
 			_ = zr.Close()
 			if rerr != nil {
-				return nil, rerr
+				return nil, totalRead, rerr
 			}
-			return unpacked, nil
+			return unpacked, totalRead, nil
 		}
 	}
 	if looksLikeZlibHeader(raw) {
 		if zr, zerr := zlib.NewReader(bytes.NewReader(raw)); zerr == nil {
-			unpacked, rerr := readAllLimited(zr, limit)
+			unpacked, spent, rerr := readAllLimited(zr, limit)
+			totalRead += spent
 			_ = zr.Close()
 			if rerr != nil {
-				return nil, rerr
+				return nil, totalRead, rerr
 			}
-			return unpacked, nil
+			return unpacked, totalRead, nil
 		}
 	}
 	_ = strictVPN
-	return nil, NewError(CodeUnrecognized)
+	return nil, totalRead, NewError(CodeUnrecognized)
 }
 
-func readAllLimited(r io.Reader, limit int64) ([]byte, *SourceError) {
+func readAllLimited(r io.Reader, limit int64) ([]byte, int64, *SourceError) {
 	unpacked, err := io.ReadAll(io.LimitReader(r, limit+1))
-	if int64(len(unpacked)) > limit {
-		return nil, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
+	spent := int64(len(unpacked))
+	if spent > limit {
+		return nil, spent, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
 	}
 	if err != nil {
-		return nil, NewError(CodeUnrecognized)
+		return nil, spent, NewError(CodeUnrecognized)
 	}
-	return unpacked, nil
+	return unpacked, spent, nil
 }
 
 // looksVPNJSON определяет, является ли разобранный JSON контейнером .vpn / vpn://.
@@ -216,15 +274,16 @@ func ParseVPNWithVars(rawText string, limit int64, vars map[string]string) (Pars
 }
 
 func parseVPNCounted(rawText string, limit int64, vars map[string]string) (ParseResult, *CloudAPIConfig, []string, int64, error) {
-	unpacked, serr := UnpackVPNPayload(rawText, limit)
+	unpacked, spent, serr := unpackVPNPayloadCounted(rawText, limit)
 	if serr != nil {
-		var spent int64
-		if serr.Code == CodeTooLarge && limit > 0 {
+		if serr.Code == CodeTooLarge && limit > 0 && spent < limit {
 			spent = limit
 		}
 		return ParseResult{Format: "vpn"}, nil, nil, spent, serr
 	}
-	spent := int64(len(unpacked))
+	if int64(len(unpacked)) > spent {
+		spent = int64(len(unpacked))
+	}
 	v, jerr := decodeJSON(unpacked)
 	if jerr != nil {
 		return ParseResult{Format: "vpn"}, nil, nil, spent, jerr
@@ -438,6 +497,11 @@ func parseVPNValue(v any, vars map[string]string) (ParseResult, *CloudAPIConfig,
 				} else if unsupportedVPN == "" {
 					unsupportedVPN = short
 				}
+			}
+			if len(extracted) > maxNodes {
+				secrets := collectVPNSecrets(doc, nil, extraSecrets...)
+				res.SkippedSecrets = secrets
+				return res, nil, secrets, NewError(CodeTooLarge)
 			}
 		}
 
@@ -1144,11 +1208,17 @@ func enrichWGNodeFromMaps(n *Node, lcMap, sub map[string]any, dns1, dns2 string,
 	}
 
 	// Переносим существующие AWG-поля узла в AWGOptions и дополняем из JSON.
+	// Синтетический ключ "version": 3 из awgOptionsMap не копируем в awg.Version
+	// и existing, чтобы не затереть явную версию INI (например "3.1") и не скрыть
+	// конфликтную версию ("1.5" / "2.0") из JSON-дополнения.
 	awg := &AWGOptions{RawOptions: map[string]any{}}
 	if explicitVer != "" {
 		awg.Version = explicitVer
 	}
 	for k, v := range n.WG.AWG {
+		if normAWGKey(k) == "version" {
+			continue
+		}
 		s := strings.TrimSpace(strOf(v))
 		if s == "" {
 			continue
@@ -1172,18 +1242,30 @@ func enrichWGNodeFromMaps(n *Node, lcMap, sub map[string]any, dns1, dns2 string,
 		"content_padding_addition", "content-padding-addition", "ContentPaddingAddition", "cpa", "CPA",
 		"random_trailers", "random-trailers", "RandomTrailers",
 		"disable_cookies", "disable-cookies", "DisableCookies",
-		"rekey_after_time", "rekey-after-time", "RekeyAfterTime",
+		"rekey_after_time", "rekey-after-time", "RekeyAfterTime", "rekey", "Rekey",
 		"rekey_timeout", "rekey-timeout", "RekeyTimeout",
 		"reject_after_time", "reject-after-time", "RejectAfterTime",
 		"keepalive_timeout", "keepalive-timeout", "KeepaliveTimeout",
 		"max_handshake_attempts", "max-handshake-attempts", "MaxHandshakeAttempts",
+	}
+	canonAWGNorm := func(nk string) string {
+		switch nk {
+		case "cpa":
+			return "contentpaddingaddition"
+		case "rekey":
+			return "rekeyaftertime"
+		default:
+			return nk
+		}
 	}
 	existing := make(map[string]bool, len(n.WG.AWG)+1)
 	if explicitVer != "" {
 		existing["version"] = true
 	}
 	for k := range n.WG.AWG {
-		existing[normAWGKey(k)] = true
+		if nk := canonAWGNorm(normAWGKey(k)); nk != "version" {
+			existing[nk] = true
+		}
 	}
 	for _, m := range sources {
 		if m == nil {
@@ -1194,7 +1276,7 @@ func enrichWGNodeFromMaps(n *Node, lcMap, sub map[string]any, dns1, dns2 string,
 			if !ok || val == nil {
 				continue
 			}
-			nk := normAWGKey(k)
+			nk := canonAWGNorm(normAWGKey(k))
 			if existing[nk] {
 				continue
 			}
@@ -1513,7 +1595,7 @@ func renderWgQuickConf(n Node) string {
 			b.WriteString(cs)
 			b.WriteByte('\n')
 		}
-		if _, hasVer := wg.AWG["version"]; !hasVer && sanitizeINILine(wg.AWGVersion) != "" {
+		if sanitizeINILine(wg.AWGVersion) != "" {
 			writeKV("version", wg.AWGVersion)
 			written["version"] = true
 		}

@@ -34,8 +34,17 @@ func isBase64TokenByte(c byte) bool {
 		c == '+' || c == '/' || c == '=' || c == '_' || c == '-'
 }
 
+func isVPNTrailingPunct(c byte) bool {
+	switch c {
+	case '"', '\'', '\\', '.', ',', ';', ')', ']', '}':
+		return true
+	}
+	return false
+}
+
 // consumeWrappedVPNTail расширяет конец ссылки vpn:// на непосредственно
-// следующие строки, целиком состоящие из символов base64 (перенесённый по ширине токен).
+// следующие строки, целиком состоящие из символов base64 (перенесённый по ширине токен),
+// включая последнюю строку, оканчивающуюся закрывающей пунктуацией (кавычка, скобка, запятая).
 func consumeWrappedVPNTail(s string, end, limit int) int {
 	cur := end
 	for cur < limit {
@@ -57,18 +66,36 @@ func consumeWrappedVPNTail(s string, end, limit int) int {
 		for lineEnd < limit && s[lineEnd] != '\r' && s[lineEnd] != '\n' {
 			lineEnd++
 		}
-		trimmed := strings.TrimSpace(s[lineStart:lineEnd])
-		if len(trimmed) == 0 {
+		start := lineStart
+		for start < lineEnd && (s[start] == ' ' || s[start] == '\t') {
+			start++
+		}
+		trimEnd := lineEnd
+		for trimEnd > start && (s[trimEnd-1] == ' ' || s[trimEnd-1] == '\t') {
+			trimEnd--
+		}
+		if start == trimEnd {
+			break
+		}
+		b64End := trimEnd
+		for b64End > start && isVPNTrailingPunct(s[b64End-1]) {
+			b64End--
+		}
+		if b64End == start {
 			break
 		}
 		allB64 := true
-		for i := 0; i < len(trimmed); i++ {
-			if !isBase64TokenByte(trimmed[i]) {
+		for i := start; i < b64End; i++ {
+			if !isBase64TokenByte(s[i]) {
 				allB64 = false
 				break
 			}
 		}
 		if !allB64 {
+			break
+		}
+		if b64End < trimEnd {
+			cur = b64End
 			break
 		}
 		cur = lineEnd
@@ -222,8 +249,11 @@ func Secrets(n Node) []string {
 		add(n.WG.PrivateKey)
 		add(n.WG.PreSharedKey)
 		if len(n.WG.AWG) > 0 {
-			add(strOf(n.WG.AWG["header-protection-key"]))
-			add(strOf(n.WG.AWG["header_protection_key"]))
+			for k, v := range n.WG.AWG {
+				if normAWGKey(k) == "headerprotectionkey" {
+					add(strOf(v))
+				}
+			}
 		}
 	}
 	if n.Hy2 != nil {

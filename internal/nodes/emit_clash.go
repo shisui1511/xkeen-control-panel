@@ -15,6 +15,9 @@ import (
 // выражает, возвращается как *SourceError с кодом причины.
 func EmitClash(n Node) (map[string]any, error) {
 	proto := normProtocol(n.Protocol)
+	if (n.TLS != nil && n.TLS.LegacyXTLS) || (proto == "vless" && isLegacyXTLSFlow(n.Flow)) {
+		return nil, NewError(CodeXrayRemovedXTLS)
+	}
 	if n.TLS != nil && n.TLS.SubTLS != "" {
 		return nil, NewError(CodeUnsupportedType, "type", n.TLS.SubTLS)
 	}
@@ -301,8 +304,10 @@ func normalizeRawClashIPStack(m map[string]any) {
 	}
 	if stack := buildClashIPStack(mode, cc); len(stack) > 0 {
 		m["ip-stack"] = stack
-		delete(m, "congestion-controller")
+	} else {
+		delete(m, "ip-stack")
 	}
+	delete(m, "congestion-controller")
 }
 
 func clashWireGuard(n Node, m map[string]any) error {
@@ -566,6 +571,9 @@ func ClashProxy(n Node, name string) (map[string]any, error) {
 	var m map[string]any
 	if n.Origin == OriginClash && n.Raw != nil {
 		m = deepCopyMap(n.Raw)
+		if (n.TLS != nil && n.TLS.LegacyXTLS) || (normProtocol(n.Protocol) == "vless" && isLegacyXTLSFlow(strOf(m["flow"]))) {
+			return nil, NewError(CodeXrayRemovedXTLS)
+		}
 		if normProtocol(n.Protocol) == "shadowsocks" {
 			if cipher := strOf(m["cipher"]); isRemovedStreamSSCipher(cipher) {
 				return nil, NewError(CodeSSCipherRemoved, "type", cipher)

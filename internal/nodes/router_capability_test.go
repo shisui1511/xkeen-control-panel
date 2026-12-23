@@ -675,8 +675,40 @@ func TestRouterCapabilityAWG(t *testing.T) {
 		}
 		rtCapExpect(t, "detour/xray", Support(sbDetour.Nodes[0], "xray", latest), false, CodeUnsupportedType, nil)
 		rtCapExpect(t, "detour/mihomo", Support(sbDetour.Nodes[0], "mihomo", latest), false, CodeUnsupportedType, nil)
-		if got := normXrayBandwidth("-10 mbps"); got != "" {
-			t.Errorf("normXrayBandwidth(-10 mbps) = %q, ожидалась пустая строка", got)
+		for rawBW, wantBW := range map[string]string{
+			"-10 mbps":                   "",
+			"1_000":                      "",
+			"1e2":                        "",
+			"0x1p4":                      "",
+			"999999999999999999999 mbps": "",
+			"100":                        "100 mbps",
+			"0.5":                        "500 kbps",
+			"1.5 mbps":                   "1500 kbps",
+			"100 MBPS":                   "100 mbps",
+			"100 MBps":                   "800 mbps",
+			"100 MB/S":                   "800 mbps",
+		} {
+			if got := normXrayBandwidth(rawBW); got != wantBW {
+				t.Errorf("normXrayBandwidth(%q) = %q, ожидалось %q", rawBW, got, wantBW)
+			}
+		}
+		// Регистронезависимая канонизация ключей amnezia-wg-option в ClashProxy (HeaderProtectionKey, CPA, Rekey, Version).
+		mixedAWG := "proxies:\n  - name: awg-mixed\n    type: wireguard\n    server: node13.example\n    port: 51820\n    private-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n    public-key: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\n    ip: 10.8.0.2/32\n    amnezia-wg-option:\n      Version: \"3.1\"\n      HeaderProtectionKey: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\n      CPA: 16\n      Rekey: 120\n"
+		if pr, err := ParseClash([]byte(mixedAWG)); err != nil || len(pr.Nodes) != 1 {
+			t.Fatalf("ParseClash mixed AWG: %v", err)
+		} else if px, err := ClashProxy(pr.Nodes[0], "awg-mixed"); err != nil {
+			t.Fatalf("ClashProxy mixed AWG: %v", err)
+		} else {
+			opt := mapOf(px["amnezia-wg-option"])
+			if opt["version"] != 3 || opt["content-padding-addition"] != 16 || opt["rekey-after-time"] != 120 ||
+				opt["header-protection-key"] != "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=" {
+				t.Errorf("clashAWGOptions не канонизировал смешанный регистр: %#v", opt)
+			}
+			for _, stale := range []string{"Version", "HeaderProtectionKey", "CPA", "Rekey"} {
+				if _, exists := opt[stale]; exists {
+					t.Errorf("clashAWGOptions оставил неканонический ключ %q: %#v", stale, opt)
+				}
+			}
 		}
 
 		// Native-транспорты: xdrive (Xray), masque и shadow-tls-opts/restls-opts (Clash).

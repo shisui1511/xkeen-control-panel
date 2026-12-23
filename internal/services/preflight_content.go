@@ -683,8 +683,8 @@ var flatAwgKeys = []string{
 	"j1", "j2", "j3", "itime",
 	"h1", "h2", "h3", "h4",
 	"header-protection-key", "i1", "i2", "i3", "i4", "i5",
-	"content-padding-addition", "random-trailers", "disable-cookies",
-	"rekey-after-time", "rekey-timeout", "reject-after-time", "keepalive-timeout", "max-handshake-attempts",
+	"content-padding-addition", "cpa", "random-trailers", "disable-cookies",
+	"rekey-after-time", "rekey", "rekey-timeout", "reject-after-time", "keepalive-timeout", "max-handshake-attempts",
 }
 
 var awg31Keys = []string{
@@ -694,6 +694,7 @@ var awg31Keys = []string{
 	"random-trailers",
 	"disable-cookies",
 	"rekey-after-time",
+	"rekey",
 	"rekey-timeout",
 	"reject-after-time",
 	"keepalive-timeout",

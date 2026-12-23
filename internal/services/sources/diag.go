@@ -227,32 +227,50 @@ func expandDiagVPNBody(raw []byte, format string) (string, []string, bool) {
 	if trimmed == "" {
 		return "", nil, false
 	}
-	if strings.HasPrefix(trimmed, "{") && len(trimmed) <= maxDiagBody && nodes.WithinJSONDepth([]byte(trimmed), maxDiagJSONDepth) {
-		var doc map[string]any
-		if err := json.Unmarshal([]byte(trimmed), &doc); err == nil && doc != nil {
-			if cfgStr, ok := doc["config"].(string); ok {
-				cs := strings.TrimSpace(cfgStr)
-				if cs != "" && (hasVPNPrefix(cs) || !strings.HasPrefix(cs, "{")) {
-					unpacked, serr := nodes.UnpackVPNPayload(cs, maxDiagBody)
-					if serr != nil || !nodes.WithinJSONDepth(unpacked, maxDiagJSONDepth) {
-						doc["config"] = "vpn://[REDACTED]"
+	if strings.HasPrefix(trimmed, "{") {
+		if len(trimmed) > maxDiagBody || !nodes.WithinJSONDepth([]byte(trimmed), maxDiagJSONDepth) {
+			if format == "vpn" || looksLikeCloudConfigEnvelope(trimmed) {
+				return `{"config":"vpn://[REDACTED]"}`, nil, true
+			}
+		} else {
+			var doc map[string]any
+			if err := json.Unmarshal([]byte(trimmed), &doc); err == nil && doc != nil {
+				if cfgStr, ok := doc["config"].(string); ok {
+					cs := strings.TrimSpace(cfgStr)
+					if cs != "" && (hasVPNPrefix(cs) || !strings.HasPrefix(cs, "{")) {
+						unpacked, serr := nodes.UnpackVPNPayload(cs, maxDiagBody)
+						if serr != nil || !nodes.WithinJSONDepth(unpacked, maxDiagJSONDepth) {
+							doc["config"] = "vpn://[REDACTED]"
+							extra := collectDiagJSONSecrets(doc)
+							if pretty, ok := nodes.FormatJSONLimited(doc, maxDiagBody); ok {
+								return pretty, extra, true
+							}
+							return `{"config":"vpn://[REDACTED]"}`, extra, true
+						}
+						var inner any
+						if err := json.Unmarshal(unpacked, &inner); err != nil {
+							// Распакованное поле не является валидным JSON: не оставляем сырую
+							// строку внутри doc["config"] (чтобы избежать двойного экранирования
+							// секретов), а закрываем контейнер fail-closed.
+							doc["config"] = "vpn://[REDACTED]"
+							extra := append(collectDiagJSONSecrets(doc), collectDiagTextSecrets(string(unpacked))...)
+							if pretty, ok := nodes.FormatJSONLimited(doc, maxDiagBody); ok {
+								return pretty, extra, true
+							}
+							return `{"config":"vpn://[REDACTED]"}`, extra, true
+						}
+						// Собираем секреты внешнего doc и вложенного inner раздельно с depth=0,
+						// чтобы суммарная глубина > maxDiagJSONDepth после объединения не скрывала
+						// вложенные учётные данные.
+						doc["config"] = nil
 						extra := collectDiagJSONSecrets(doc)
+						extra = append(extra, collectDiagJSONSecrets(inner)...)
+						doc["config"] = inner
 						if pretty, ok := nodes.FormatJSONLimited(doc, maxDiagBody); ok {
 							return pretty, extra, true
 						}
-						return `{"config":"vpn://[REDACTED]"}`, extra, true
+						return string(unpacked), extra, true
 					}
-					var inner any
-					if err := json.Unmarshal(unpacked, &inner); err == nil {
-						doc["config"] = inner
-					} else {
-						doc["config"] = string(unpacked)
-					}
-					extra := collectDiagJSONSecrets(doc)
-					if pretty, ok := nodes.FormatJSONLimited(doc, maxDiagBody); ok {
-						return pretty, extra, true
-					}
-					return string(unpacked), extra, true
 				}
 			}
 		}
@@ -273,6 +291,29 @@ func expandDiagVPNBody(raw []byte, format string) (string, []string, bool) {
 		return string(unpacked), collectDiagTextSecrets(string(unpacked)), true
 	}
 	return "", nil, false
+}
+
+// looksLikeCloudConfigEnvelope проверяет, содержит ли крупный/глубокий JSON-объект
+// строковое поле "config" со сжатым/закодированным контейнером (fail-closed защита
+// от записи сырого base64 qCompress в диагностику без префикса vpn://).
+func looksLikeCloudConfigEnvelope(trimmed string) bool {
+	const needle = `"config"`
+	for off := 0; off < len(trimmed); {
+		rel := strings.Index(trimmed[off:], needle)
+		if rel < 0 {
+			return false
+		}
+		pos := off + rel + len(needle)
+		rest := strings.TrimSpace(trimmed[pos:])
+		if strings.HasPrefix(rest, ":") {
+			rest = strings.TrimSpace(rest[1:])
+			if strings.HasPrefix(rest, `"`) {
+				return true
+			}
+		}
+		off = pos
+	}
+	return false
 }
 
 func hasVPNPrefix(s string) bool {

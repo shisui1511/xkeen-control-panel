@@ -20,7 +20,7 @@ var (
 	subURLShortPathTokenRegex = regexp.MustCompile(`(?i)(https?://[^\s"'<>?#]+/s/)([A-Za-z0-9_\-]{8,}[^\s"'<>?#…]*)`)
 
 	// urlTokenRegex matches sensitive URL query parameters.
-	urlTokenRegex = regexp.MustCompile(`(?i)(\b(?:header[-_]?protection[-_]?key|auth[-_]?data|vpn[-_]?key|access_token|api_key|apikey|token|secret|key|password|passwd|pwd|auth[-_]?str|obfs[-_]?password|auth|pbk|public[-_]?key|private[-_]?key|pre[-_]?shared[-_]?key|psk|sid|short[-_]?id|uuid|sub|subscription)=)([^&\s"'<>#]+)`)
+	urlTokenRegex = regexp.MustCompile(`(?i)(\b(?:header[-_]?protection[-_]?key|auth[-_]?data|auth[-_]?payload|vpn[-_]?key|access_token|api_key|apikey|token|secret|key|password|passwd|pwd|auth[-_]?str|obfs[-_]?password|auth|pbk|public[-_]?key|private[-_]?key|pre[-_]?shared[-_]?key|psk|sid|short[-_]?id|uuid|sub|subscription)=)([^&\s"'<>#]+)`)
 
 	// bearerRegex matches Authorization Bearer tokens.
 	bearerRegex = regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9_\-\.+=/]+`)
@@ -32,13 +32,14 @@ var (
 	authDataObjectRegex = regexp.MustCompile(`(?i)((?:\\*["'])?\b(?:auth_data|auth-data|authData)\b(?:\\*["'])?\s*:\s*)\{`)
 
 	// sensitiveKeyAlt is the shared alternation of sensitive key names.
-	sensitiveKeyAlt = `(?:mihomo_secret|mihomo-secret|mihomoSecret|obfs-password|obfs_password|obfsPassword|auth-str|auth_str|authStr|auth_data|auth-data|authData|authentication|vpn_key|vpn-key|vpnKey|echServerKeys|ech_server_keys|ech-server-keys|ech_key|ech-key|echKey|mldsa65Seed|mldsa65_seed|mldsa65-seed|decryption|secret-key|secret_key|secretKey|shortIds|short_ids|short-ids|shortId|short_id|short-id|password_hash|password-hash|passwordHash|access_token|access-token|accessToken|api_key|api-key|apiKey|client_priv_key|client-priv-key|clientPrivKey|client_private_key|client-private-key|clientPrivateKey|server_priv_key|server-priv-key|serverPrivKey|server_private_key|server-private-key|serverPrivateKey|privateKey|private_key|private-key|publicKey|public_key|public-key|pre-shared-key|pre_shared_key|preSharedKey|preshared_key|preshared-key|presharedKey|psk_key|psk-key|pskKey|header-protection-key|header_protection_key|headerProtectionKey|client_uuid|client-uuid|clientUuid|clientUUID|psk|password|passwd|pass|pwd|secret|seed|uuid|token|auth)`
+	sensitiveKeyAlt = `(?:mihomo_secret|mihomo-secret|mihomoSecret|obfs-password|obfs_password|obfsPassword|auth-str|auth_str|authStr|auth_data|auth-data|authData|auth-payload|auth_payload|authPayload|authentication|vpn_key|vpn-key|vpnKey|echServerKeys|ech_server_keys|ech-server-keys|ech_key|ech-key|echKey|mldsa65Seed|mldsa65_seed|mldsa65-seed|decryption|secret-key|secret_key|secretKey|shortIds|short_ids|short-ids|shortId|short_id|short-id|password_hash|password-hash|passwordHash|access_token|access-token|accessToken|api_key|api-key|apiKey|client_priv_key|client-priv-key|clientPrivKey|client_private_key|client-private-key|clientPrivateKey|server_priv_key|server-priv-key|serverPrivKey|server_private_key|server-private-key|serverPrivateKey|privateKey|private_key|private-key|publicKey|public_key|public-key|pre-shared-key|pre_shared_key|preSharedKey|preshared_key|preshared-key|presharedKey|psk_key|psk-key|pskKey|header-protection-key|header_protection_key|headerProtectionKey|client_uuid|client-uuid|clientUuid|clientUUID|psk|password|passwd|pass|pwd|secret|seed|uuid|token|auth)`
 
-	// sensitiveKVArrayRegex masks inline JSON/YAML array values for shortIds without breaking brackets.
-	sensitiveKVArrayRegex = regexp.MustCompile(`(?i)((?:\\*["'])?\b(?:shortIds|short_ids|short-ids)\b(?:\\*["'])?\s*[:=]\s*\[)([^\]\r\n]*)(\])`)
+	// sensitiveKVArrayPrefixRegex matches the key and opening '[' of sensitive JSON/YAML array values
+	// (shortIds, echServerKeys, auth_data), including multi-line, JSON-escaped, and truncated arrays.
+	sensitiveKVArrayPrefixRegex = regexp.MustCompile(`(?i)((?:\\*["'])?\b(?:shortIds|short_ids|short-ids|echServerKeys|ech_server_keys|ech-server-keys|auth_data|auth-data|authData)\b(?:\\*["'])?\s*[:=]\s*)\[`)
 
-	// sensitiveKVQuotedPrefixRegex matches the key/separator and opening quote (including JSON-escaped \") of quoted sensitive values.
-	sensitiveKVQuotedPrefixRegex = regexp.MustCompile(`(?i)((?:\\*["'])?\b` + sensitiveKeyAlt + `\b(?:\\*["'])?\s*[:=]\s*)(\\"|["'])`)
+	// sensitiveKVQuotedPrefixRegex matches the key/separator and opening quote (including multi-escaped \", \\\" etc.) of quoted sensitive values.
+	sensitiveKVQuotedPrefixRegex = regexp.MustCompile(`(?i)((?:\\*["'])?\b` + sensitiveKeyAlt + `\b(?:\\*["'])?\s*[:=]\s*)(\\*["'])`)
 
 	// sensitiveKVUnquotedPrefixRegex matches the key and separator of unquoted sensitive key-value pairs.
 	sensitiveKVUnquotedPrefixRegex = regexp.MustCompile(`(?i)((?:\\*["'])?\b` + sensitiveKeyAlt + `\b(?:\\*["'])?\s*[:=]\s*)`)
@@ -118,6 +119,14 @@ func isRedactedB64Byte(c byte) bool {
 		c == '+' || c == '/' || c == '=' || c == '_' || c == '-'
 }
 
+func isRedactedVPNTrailingPunct(c byte) bool {
+	switch c {
+	case '"', '\'', '\\', '.', ',', ';', ')', ']', '}':
+		return true
+	}
+	return false
+}
+
 func consumeWrappedVPNLines(s string, end, limit int) int {
 	cur := end
 	for cur < limit {
@@ -139,18 +148,36 @@ func consumeWrappedVPNLines(s string, end, limit int) int {
 		for le < limit && s[le] != '\r' && s[le] != '\n' {
 			le++
 		}
-		trimmed := strings.TrimSpace(s[ls:le])
-		if len(trimmed) == 0 {
+		start := ls
+		for start < le && (s[start] == ' ' || s[start] == '\t') {
+			start++
+		}
+		trimEnd := le
+		for trimEnd > start && (s[trimEnd-1] == ' ' || s[trimEnd-1] == '\t') {
+			trimEnd--
+		}
+		if start == trimEnd {
+			break
+		}
+		b64End := trimEnd
+		for b64End > start && isRedactedVPNTrailingPunct(s[b64End-1]) {
+			b64End--
+		}
+		if b64End == start {
 			break
 		}
 		allB64 := true
-		for i := 0; i < len(trimmed); i++ {
-			if !isRedactedB64Byte(trimmed[i]) {
+		for i := start; i < b64End; i++ {
+			if !isRedactedB64Byte(s[i]) {
 				allB64 = false
 				break
 			}
 		}
 		if !allB64 {
+			break
+		}
+		if b64End < trimEnd {
+			cur = b64End
 			break
 		}
 		cur = le
@@ -237,6 +264,7 @@ func redactProxyShareLinks(s string) string {
 			isOpaque := lowerScheme == "vmess" || lowerScheme == "ssr" || lowerScheme == "ss" ||
 				lowerScheme == "awg" || lowerScheme == "wireguard" || lowerScheme == "wg" ||
 				lowerScheme == "vless" || lowerScheme == "trojan" || lowerScheme == "tuic" ||
+				lowerScheme == "anytls" || lowerScheme == "hy2" || lowerScheme == "hysteria2" || lowerScheme == "hysteria" ||
 				(!strings.ContainsAny(body, ".:") && len(body) > 0)
 			if isOpaque && !isAlreadyMasked(body) {
 				b.WriteString(scheme)
@@ -326,8 +354,84 @@ func redactURLTokens(s string) string {
 	return b.String()
 }
 
+// detectJSONQuoteToken extracts the quote token (`"`, `\"`, `\\\"`, ...) and its
+// backslash count from a matched key prefix (e.g. `\"auth_data\":`).
+func detectJSONQuoteToken(prefix string) (qTok string, bsCount int) {
+	idx := strings.IndexByte(prefix, '"')
+	if idx < 0 {
+		return `"`, 0
+	}
+	for idx-1-bsCount >= 0 && prefix[idx-1-bsCount] == '\\' {
+		bsCount++
+	}
+	if bsCount == 0 {
+		return `"`, 0
+	}
+	return strings.Repeat(`\`, bsCount) + `"`, bsCount
+}
+
+// scanBalancedDelim scans a JSON object ({...}) or array ([...]) starting at
+// openPos, handling arbitrary JSON string escaping depths (bsCount = 0, 1, 3, ...).
+// Returns end offset and closed=true if balanced, or the truncation offset and
+// closed=false if terminated early by EOF, outer quote, or raw EOL inside escaped JSON.
+func scanBalancedDelim(s string, openPos int, openCh, closeCh byte, bsCount int) (end int, closed bool) {
+	unit := bsCount + 1
+	depth := 0
+	inStr := false
+	bsRun := 0
+	for i := openPos; i < len(s); i++ {
+		c := s[i]
+		if c == '\\' {
+			bsRun++
+			continue
+		}
+		if c == '"' {
+			k := bsRun
+			bsRun = 0
+			if !inStr {
+				if k == bsCount {
+					inStr = true
+					continue
+				}
+				if k < bsCount {
+					return i - k, false
+				}
+				continue
+			}
+			if k < bsCount {
+				return i - k, false
+			}
+			rem := k - bsCount
+			if rem%(2*unit) == 0 {
+				inStr = false
+				continue
+			}
+			if rem%(2*unit) == unit {
+				continue
+			}
+			return i, false
+		}
+		bsRun = 0
+		if bsCount > 0 && (c == '\r' || c == '\n') {
+			return i, false
+		}
+		if inStr {
+			continue
+		}
+		if c == openCh {
+			depth++
+		} else if c == closeCh {
+			depth--
+			if depth == 0 {
+				return i + 1, true
+			}
+		}
+	}
+	return len(s), false
+}
+
 // redactSensitiveJSONObjects replaces nested JSON objects assigned to auth_data
-// (both compact, pretty-printed, and JSON-escaped \"auth_data\":{...}) with "[*REDACTED*]".
+// (compact, pretty-printed, single/multi-level JSON-escaped, or truncated) with "[*REDACTED*]".
 func redactSensitiveJSONObjects(s string) string {
 	var b strings.Builder
 	last := 0
@@ -337,78 +441,14 @@ func redactSensitiveJSONObjects(s string) string {
 			break
 		}
 		prefix := s[last+loc[2] : last+loc[3]]
-		escapedJSON := strings.Contains(prefix, `\"`)
+		qTok, bsCount := detectJSONQuoteToken(prefix)
 		bracePos := last + loc[1] - 1
 		b.WriteString(s[last:bracePos])
 
-		depth := 0
-		inStr := false
-		end := len(s)
-		for i := bracePos; i < len(s); i++ {
-			if escapedJSON {
-				if inStr {
-					if strings.HasPrefix(s[i:], `\\\\`) || strings.HasPrefix(s[i:], `\\\"`) {
-						i += 3
-						continue
-					}
-					if strings.HasPrefix(s[i:], `\"`) {
-						inStr = false
-						i++
-						continue
-					}
-					if strings.HasPrefix(s[i:], `\\`) {
-						i++
-						continue
-					}
-					if s[i] == '"' || s[i] == '\r' || s[i] == '\n' {
-						// Unescaped outer quote terminated the string prematurely.
-						end = i
-						goto done
-					}
-					continue
-				}
-				if strings.HasPrefix(s[i:], `\"`) {
-					inStr = true
-					i++
-					continue
-				}
-				if s[i] == '"' {
-					end = i
-					goto done
-				}
-			} else {
-				if inStr {
-					if s[i] == '\\' {
-						i++
-						continue
-					}
-					if s[i] == '"' {
-						inStr = false
-					}
-					continue
-				}
-				if s[i] == '"' {
-					inStr = true
-					continue
-				}
-			}
-			switch s[i] {
-			case '{':
-				depth++
-			case '}':
-				depth--
-				if depth == 0 {
-					end = i + 1
-					goto done
-				}
-			}
-		}
-	done:
-		if escapedJSON {
-			b.WriteString(`\"[*REDACTED*]\"`)
-		} else {
-			b.WriteString(`"[*REDACTED*]"`)
-		}
+		end, _ := scanBalancedDelim(s, bracePos, '{', '}', bsCount)
+		b.WriteString(qTok)
+		b.WriteString("[*REDACTED*]")
+		b.WriteString(qTok)
 		last = end
 		if last >= len(s) {
 			break
@@ -423,41 +463,15 @@ func redactSensitiveJSONObjects(s string) string {
 
 // findMatchingQuoteEnd returns the start/end indices of the closing quote matching
 // qOpen on the same line and closed=true; if the value is truncated by EOL, EOF,
-// or an outer unescaped '"' (for `\"`), returns the truncation offset and closed=false
-// so callers redact fail-closed instead of leaking truncated secrets.
+// or an outer quote (fewer backslashes than qOpen), returns the truncation offset
+// and closed=false so callers redact fail-closed instead of leaking truncated secrets.
 func findMatchingQuoteEnd(s string, valStart int, qOpen string) (closeStart, closeEnd int, closed bool) {
-	switch qOpen {
-	case `\"`:
-		for i := valStart; i < len(s); i++ {
-			if s[i] == '\r' || s[i] == '\n' || s[i] == '"' {
-				return i, i, false
-			}
-			if strings.HasPrefix(s[i:], `\\\\`) || strings.HasPrefix(s[i:], `\\\"`) {
-				i += 3
-				continue
-			}
-			if strings.HasPrefix(s[i:], `\"`) {
-				return i, i + 2, true
-			}
-			if strings.HasPrefix(s[i:], `\\`) {
-				i++
-				continue
-			}
-		}
-	case `"`:
-		for i := valStart; i < len(s); i++ {
-			if s[i] == '\r' || s[i] == '\n' {
-				return i, i, false
-			}
-			if s[i] == '\\' {
-				i++
-				continue
-			}
-			if s[i] == '"' {
-				return i, i + 1, true
-			}
-		}
-	case `'`:
+	if len(qOpen) == 0 {
+		return len(s), len(s), false
+	}
+	quoteChar := qOpen[len(qOpen)-1]
+	bsCount := len(qOpen) - 1
+	if quoteChar == '\'' && bsCount == 0 {
 		for i := valStart; i < len(s); i++ {
 			if s[i] == '\r' || s[i] == '\n' {
 				return i, i, false
@@ -469,6 +483,38 @@ func findMatchingQuoteEnd(s string, valStart int, qOpen string) (closeStart, clo
 				}
 				return i, i + 1, true
 			}
+		}
+		return len(s), len(s), false
+	}
+	if quoteChar != '"' && quoteChar != '\'' {
+		return len(s), len(s), false
+	}
+	unit := bsCount + 1
+	bsRun := 0
+	for i := valStart; i < len(s); i++ {
+		c := s[i]
+		if c == '\\' {
+			bsRun++
+			continue
+		}
+		if c == quoteChar {
+			k := bsRun
+			bsRun = 0
+			if k < bsCount {
+				return i - k, i - k, false
+			}
+			rem := k - bsCount
+			if rem%(2*unit) == 0 {
+				return i - bsCount, i + 1, true
+			}
+			if rem%(2*unit) == unit {
+				continue
+			}
+			return i, i, false
+		}
+		bsRun = 0
+		if c == '\r' || c == '\n' {
+			return i, i, false
 		}
 	}
 	return len(s), len(s), false
@@ -511,27 +557,49 @@ func redactSensitiveKVQuoted(s string) string {
 	return b.String()
 }
 
-func redactSensitiveKVArrays(s string) string {
-	idx := sensitiveKVArrayRegex.FindAllStringSubmatchIndex(s, -1)
-	if len(idx) == 0 {
-		return s
+func isAlreadyMaskedArrayInner(inner, qTok string) bool {
+	t := strings.TrimSpace(inner)
+	if t == "" {
+		return true
 	}
+	if qTok != "" && strings.HasPrefix(t, qTok) && strings.HasSuffix(t, qTok) && len(t) >= 2*len(qTok) {
+		t = t[len(qTok) : len(t)-len(qTok)]
+	}
+	return isAlreadyMasked(t)
+}
+
+func redactSensitiveKVArrays(s string) string {
 	var b strings.Builder
-	b.Grow(len(s))
 	last := 0
-	for _, m := range idx {
-		b.WriteString(s[last:m[0]])
-		prefix := s[m[2]:m[3]]
-		inner := strings.TrimSpace(s[m[4]:m[5]])
-		suffix := s[m[6]:m[7]]
-		if inner == "" || isAlreadyMasked(inner) {
-			b.WriteString(s[m[0]:m[1]])
-		} else {
-			b.WriteString(prefix)
-			b.WriteString(`"*REDACTED*"`)
-			b.WriteString(suffix)
+	for {
+		loc := sensitiveKVArrayPrefixRegex.FindStringSubmatchIndex(s[last:])
+		if loc == nil {
+			break
 		}
-		last = m[1]
+		prefix := s[last+loc[2] : last+loc[3]]
+		qTok, bsCount := detectJSONQuoteToken(prefix)
+		bracketPos := last + loc[1] - 1
+		end, closed := scanBalancedDelim(s, bracketPos, '[', ']', bsCount)
+
+		if closed && isAlreadyMaskedArrayInner(s[bracketPos+1:end-1], qTok) {
+			b.WriteString(s[last:end])
+		} else {
+			b.WriteString(s[last:bracketPos])
+			b.WriteByte('[')
+			b.WriteString(qTok)
+			b.WriteString("*REDACTED*")
+			b.WriteString(qTok)
+			if closed {
+				b.WriteByte(']')
+			}
+		}
+		last = end
+		if last >= len(s) {
+			break
+		}
+	}
+	if last == 0 {
+		return s
 	}
 	b.WriteString(s[last:])
 	return b.String()

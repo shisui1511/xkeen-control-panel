@@ -305,8 +305,13 @@ func cloudHTTPClient(base *http.Client) *http.Client {
 	return &c
 }
 
-// fetchCloudRaw выполняет один HTTP POST-запрос к шлюзу API v2 через SafeHTTPClient
-// с защитой от SSRF, запретом редиректов и ограничением тела maxFetchBody. Тело
+// maxCloudFetchBody — предел сырого ответа облачного шлюза API v2 (4 МиБ):
+// вмещает base64-кодированный контейнер до maxDiagBody (2 МиБ) и JSON-конверт,
+// защищая роутеры MIPSLE 128 МБ от OOM при json.Unmarshal.
+const maxCloudFetchBody = 4 << 20
+
+// fetchCloudRaw выполняет один HTTPS POST-запрос к шлюзу API v2 через SafeHTTPClient
+// с защитой от SSRF, запретом редиректов и ограничением тела maxCloudFetchBody. Тело
 // читается для любых статусов ответа (включая 402 и 422), чтобы классифицировать
 // CAPTCHA и истечение.
 func (s *Service) fetchCloudRaw(ctx context.Context, target string, cfg CloudSubscriptionConfig, pubKey string) fetchResult {
@@ -331,7 +336,7 @@ func (s *Service) fetchCloudRaw(ctx context.Context, target string, cfg CloudSub
 	defer resp.Body.Close()
 
 	res := fetchResult{Header: resp.Header, Status: resp.StatusCode, Secrets: secrets}
-	body, rerr := readBody(resp.Body, maxFetchBody)
+	body, rerr := readBody(resp.Body, maxCloudFetchBody)
 	if rerr != nil {
 		res.Err = rerr
 		return res
@@ -371,7 +376,13 @@ func evaluateCloudResponse(
 
 	var doc map[string]any
 	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) > maxCloudFetchBody {
+		return parsed{}, Meta{}, nodes.NewError(nodes.CodeTooLarge, "unit", "bytes", "limit", strconv.Itoa(maxCloudFetchBody))
+	}
 	if len(trimmed) > 0 && trimmed[0] == '{' {
+		if !nodes.WithinJSONDepth(trimmed, maxDiagJSONDepth) {
+			return parsed{}, Meta{}, nodes.NewError(nodes.CodeJSONError)
+		}
 		_ = json.Unmarshal(trimmed, &doc)
 	}
 
@@ -415,11 +426,11 @@ func evaluateCloudResponse(
 		case string:
 			rawConfig = strings.TrimSpace(v)
 		case map[string]any:
-			b, err := json.Marshal(v)
-			if err != nil {
-				return parsed{}, Meta{}, nodes.NewError(nodes.CodeUnrecognized)
+			formatted, ok := nodes.FormatJSONLimited(v, maxDiagBody)
+			if !ok {
+				return parsed{}, Meta{}, nodes.NewError(nodes.CodeTooLarge, "unit", "bytes", "limit", strconv.Itoa(maxDiagBody))
 			}
-			rawConfig = string(b)
+			rawConfig = formatted
 		default:
 			if doc["containers"] != nil {
 				rawConfig = string(trimmed)

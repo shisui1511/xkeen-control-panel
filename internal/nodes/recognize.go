@@ -525,12 +525,19 @@ func (r *recognizer) base64Block(file, block string, lineNo, depth int) {
 				r.addSourceError(file, lineNo, MaskSecret(block), berr)
 				return
 			}
-			if unpacked, uerr := unpackVPNBinary(raw, perLimit, false); uerr != nil && uerr.Code == CodeTooLarge {
-				r.vpnBytes += perLimit
+			unpacked, spent, uerr := unpackVPNBinaryCounted(raw, perLimit, false)
+			r.vpnBytes += spent
+			if uerr != nil && uerr.Code == CodeTooLarge {
+				if spent < perLimit {
+					r.vpnBytes += perLimit - spent
+				}
+				if perLimit < int64(MaxInputBytes) {
+					uerr = NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(maxRecognizeVPNBytes)))
+				}
 				r.addSourceError(file, lineNo, MaskSecret(block), uerr)
 				return
-			} else if uerr == nil {
-				r.vpnBytes += int64(len(unpacked))
+			}
+			if uerr == nil {
 				if v, jerr := decodeJSON(unpacked); jerr == nil && looksVPNJSON(v) {
 					r.vpnValue(file, v, lineNo)
 					return
@@ -586,12 +593,19 @@ func (r *recognizer) wrappedBase64(file, trimmed string, depth int) bool {
 			r.addSourceError(file, 1, MaskSecret(joined), berr)
 			return true
 		}
-		if unpacked, uerr := unpackVPNBinary(raw, perLimit, false); uerr != nil && uerr.Code == CodeTooLarge {
-			r.vpnBytes += perLimit
+		unpacked, spent, uerr := unpackVPNBinaryCounted(raw, perLimit, false)
+		r.vpnBytes += spent
+		if uerr != nil && uerr.Code == CodeTooLarge {
+			if spent < perLimit {
+				r.vpnBytes += perLimit - spent
+			}
+			if perLimit < int64(MaxInputBytes) {
+				uerr = NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(maxRecognizeVPNBytes)))
+			}
 			r.addSourceError(file, 1, MaskSecret(joined), uerr)
 			return true
-		} else if uerr == nil {
-			r.vpnBytes += int64(len(unpacked))
+		}
+		if uerr == nil {
 			if v, jerr := decodeJSON(unpacked); jerr == nil && looksVPNJSON(v) {
 				r.vpnValue(file, v, 1)
 				return true
@@ -642,7 +656,8 @@ func dedupeNodes(list []Node) (out []Node, collapsed int) {
 // открытым хостом.
 func schemeRequiresCredentials(scheme string) bool {
 	switch scheme {
-	case "vmess", "ss", "ssr", "awg", "wireguard", "wg", "vless", "trojan", "tuic":
+	case "vmess", "ss", "ssr", "awg", "wireguard", "wg", "vless", "trojan", "tuic",
+		"anytls", "hy2", "hysteria2", "hysteria":
 		return true
 	}
 	return false

@@ -5,6 +5,8 @@
 package nodes
 
 import (
+	"bytes"
+	"compress/zlib"
 	"encoding/base64"
 	"os"
 	"path/filepath"
@@ -422,6 +424,24 @@ func TestRouterRecognizeLimits(t *testing.T) {
 	if len(rec.Errors) != MaxInputLines {
 		t.Errorf("5000 строк: ошибок %d, ожидалось %d нераспознанных", len(rec.Errors), MaxInputLines)
 	}
+	// Кумулятивный бюджет распаковки списывается и для усечённых zlib-потоков в голых base64-строках.
+	var zbuf bytes.Buffer
+	zw := zlib.NewWriter(&zbuf)
+	_, _ = zw.Write(bytes.Repeat([]byte("A"), 700*1024))
+	_ = zw.Close()
+	truncZlib := zbuf.Bytes()[:len(zbuf.Bytes())-6] // обрываем поток без финальной контрольной суммы
+	b64Line := base64.StdEncoding.EncodeToString(truncZlib)
+	rec = Recognize(Input{Text: strings.Join([]string{b64Line, b64Line, b64Line, b64Line, b64Line}, "\n")})
+	hasTooLarge := false
+	for _, e := range rec.Errors {
+		if e.Err != nil && e.Err.Code == CodeTooLarge {
+			hasTooLarge = true
+			break
+		}
+	}
+	if !hasTooLarge {
+		t.Errorf("усечённые zlib-строки в base64 должны исчерпать бюджет maxRecognizeVPNBytes и дать too_large: %+v", rec.Errors)
+	}
 }
 
 func TestRouterRecognizeFragments(t *testing.T) {
@@ -436,15 +456,17 @@ func TestRouterRecognizeFragments(t *testing.T) {
 	// Ссылка с секретами в userinfo и запросе: во фрагменте нет ни того, ни другого.
 	text := "ftp://user:topsecretpass@h.example:2121/path?token=abcdef123456\n" +
 		"vmess://eyJhZGQiOiJub2RlMS5leGFtcGxlIiwicG9ydCI6IjQ0MyJ9\n" +
-		"password=hunter2hunter2 token=abcdef123456\n"
+		"password=hunter2hunter2 token=abcdef123456\n" +
+		"anytls://AnyNoAt.Secret11\n" +
+		"hy2://Hy2NoAt.Secret22\n"
 	rec = Recognize(Input{Text: text})
-	if len(rec.Errors) != 3 {
+	if len(rec.Errors) != 5 {
 		t.Fatalf("ошибок %d: %+v", len(rec.Errors), rec.Errors)
 	}
 	if e := rtErrorAt(rec, "", 1, CodeUnknownScheme); e == nil || e.Fragment != "ftp://h.example:2121" {
 		t.Errorf("ftp: %+v", e)
 	}
-	rtCheckFragments(t, rec, "topsecretpass", "abcdef123456", "hunter2hunter2", "eyJhZGQi")
+	rtCheckFragments(t, rec, "topsecretpass", "abcdef123456", "hunter2hunter2", "eyJhZGQi", "AnyNoAt", "Secret11", "Hy2NoAt", "Secret22")
 }
 
 // Исходный текст узла (D-13): повторное распознавание Text даёт один узел с той

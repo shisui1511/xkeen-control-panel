@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"net"
 	"strconv"
 	"strings"
@@ -208,39 +209,108 @@ func pinsDropped(n Node, kernel string) bool {
 }
 
 // normXrayBandwidth приводит скорость Hysteria2 к формату Xray finalmask.quicParams:
-// голые числа ("100") превращаются в "100 mbps" (Xray Bandwidth.Bps трактует число
-// без суффикса как биты/с и падает при < 65536 Bps), единицы приводятся к нижнему регистру.
+// голые числа ("100") трактуются как Мбит/с (Xray Bandwidth.Bps трактует число
+// без суффикса как биты/с и отвергает скорости < 65536 Bps), единицы в байтах/с
+// ("100 MBps", "100 MB/s", "100 MB") переводятся в биты/с (*8), сплошной верхний
+// регистр ("100 MBPS") остаётся в битах/с, а итоговое значение округляется до
+// целого беззнакового числа (Xray StringToBps принимает только ^([0-9]+)\s*([a-zA-Z]+)$).
+// Go-литералы (1_000, 1e2, 0x1p4), NaN/Inf, неизвестные суффиксы, значения < 65536 бит/с
+// и переполнение (> 1 Pbps) отбрасываются.
 func normXrayBandwidth(raw string) string {
+	const (
+		minXrayBps = 65536.0
+		maxXrayBps = 1e15 // 1 Pbps, заведомо меньше math.MaxUint64
+	)
 	s := strings.TrimSpace(raw)
 	if s == "" || strings.HasPrefix(s, "-") {
 		return ""
 	}
-	if v, err := strconv.ParseFloat(s, 64); err == nil {
-		if v <= 0 {
+	numEnd := 0
+	if s[0] == '+' {
+		numEnd = 1
+	}
+	dots := 0
+	digits := 0
+	for numEnd < len(s) {
+		c := s[numEnd]
+		if c >= '0' && c <= '9' {
+			digits++
+			numEnd++
+			continue
+		}
+		if c == '.' && dots == 0 {
+			dots++
+			numEnd++
+			continue
+		}
+		break
+	}
+	if digits == 0 {
+		return ""
+	}
+	val, err := strconv.ParseFloat(s[:numEnd], 64)
+	if err != nil || math.IsNaN(val) || math.IsInf(val, 0) || val <= 0 {
+		return ""
+	}
+	rawUnit := strings.TrimSpace(s[numEnd:])
+	if len(rawUnit) >= 2 && strings.EqualFold(rawUnit[len(rawUnit)-2:], "/s") {
+		rawUnit = strings.TrimSpace(rawUnit[:len(rawUnit)-2])
+	}
+	mult := 1e6
+	if rawUnit != "" {
+		// Байты/с только при явном регистре "B" (MBps, Bps, MB, KB, B и т.д.),
+		// но не при сплошном верхнем регистре "MBPS"/"KBPS"/"BPS"/"GBPS"/"TBPS".
+		isAllUpperPS := rawUnit == strings.ToUpper(rawUnit) && len(rawUnit) >= 3 && strings.HasSuffix(rawUnit, "PS")
+		isBytes := !isAllUpperPS && strings.Contains(rawUnit, "B") && !strings.Contains(rawUnit, "b")
+		switch strings.ToLower(rawUnit) {
+		case "b", "bps":
+			mult = 1
+		case "k", "kb", "kbps":
+			mult = 1e3
+		case "m", "mb", "mbps":
+			mult = 1e6
+		case "g", "gb", "gbps":
+			mult = 1e9
+		case "t", "tb", "tbps":
+			mult = 1e12
+		default:
 			return ""
 		}
-		return s + " mbps"
+		if isBytes {
+			val *= 8
+		}
 	}
-	low := strings.ToLower(s)
-	numEnd := 0
-	for numEnd < len(low) && ((low[numEnd] >= '0' && low[numEnd] <= '9') || low[numEnd] == '.') {
-		numEnd++
-	}
-	if numEnd == 0 {
+	bps := math.Round(val * mult)
+	if math.IsNaN(bps) || math.IsInf(bps, 0) || bps < minXrayBps || bps > maxXrayBps {
 		return ""
 	}
-	if v, err := strconv.ParseFloat(low[:numEnd], 64); err != nil || v <= 0 {
-		return ""
+	u := uint64(bps)
+	switch {
+	case u%1_000_000 == 0:
+		return strconv.FormatUint(u/1_000_000, 10) + " mbps"
+	case u%1_000 == 0:
+		return strconv.FormatUint(u/1_000, 10) + " kbps"
+	default:
+		return strconv.FormatUint(u, 10) + " bps"
 	}
-	return low
 }
 
-// xrayECHConfigList возвращает значение tlsSettings.echConfigList для Xray.
+// xrayECHConfigList возвращает значение tlsSettings.echConfigList для Xray:
+// DoH-строка «domain+https://...» передаётся как есть, а статический ECHConfigList
+// (URL-safe/unpadded base64 или PEM) приводится к base64.StdEncoding.
 func xrayECHConfigList(t *TLS) string {
 	if t == nil {
 		return ""
 	}
-	return strings.TrimSpace(t.ECHConfig)
+	s := strings.TrimSpace(t.ECHConfig)
+	if s == "" {
+		return ""
+	}
+	if strings.Contains(s, "://") {
+		return s
+	}
+	cfg, _ := normECHConfigStdBase64(s)
+	return cfg
 }
 
 // xrayHysteria2Outbound строит нативный outbound Hysteria2 для Xray-core >= 26.11.9
@@ -714,6 +784,7 @@ func isLegacyXTLSFlow(flow string) bool {
 // xrayAllowedSSCiphers — единственный набор шифров Shadowsocks (AEAD + SS-2022),
 // поддерживаемый в Xray-core v26.11.9.
 var xrayAllowedSSCiphers = setOf(
+	"none", "plain",
 	"aes-128-gcm", "aead_aes_128_gcm",
 	"aes-256-gcm", "aead_aes_256_gcm",
 	"chacha20-poly1305", "aead_chacha20_poly1305", "chacha20-ietf-poly1305",

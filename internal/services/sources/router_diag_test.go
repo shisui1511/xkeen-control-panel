@@ -231,6 +231,23 @@ func TestRouterDiagMaskedAndCapped(t *testing.T) {
 	if strings.Contains(string(deepXrayDiag), deepXrayKey) {
 		t.Errorf("collectDiagJSONSecrets пропустил секрет на глубине >10 внутри last_config")
 	}
+
+	// Невалидный/усечённый распакованный JSON внутри doc["config"] закрывается fail-closed (vpn://[REDACTED]),
+	// а слишком глубокий внешний конверт с полем "config" не пропускает сырой base64.
+	const badInnerSec = "BadInnerConfigSecretLeak7788"
+	badInnerCloud := `{"config":"` + base64.RawURLEncoding.EncodeToString([]byte(`{"password":"`+badInnerSec)) + `","status":"ok"}`
+	e.svc.writeDiag("b8c7d6e5", kernelMihomo, fetchResult{Body: []byte(badInnerCloud), Status: 200}, nodes.ParseResult{Format: "vpn"})
+	_, _, badInnerDiag := rtReadDiag(t, filepath.Join(rtDiagDir(e), "b8c7d6e5."+kernelMihomo+".json"))
+	if strings.Contains(string(badInnerDiag), badInnerSec) || !strings.Contains(string(badInnerDiag), "vpn://[REDACTED]") {
+		t.Errorf("невалидный распакованный config должен закрываться в vpn://[REDACTED]")
+	}
+	const deepRawB64 = "eJzDeepEnvelopeRawBase64Secret990011223344"
+	deepEnv := `{"config":"` + deepRawB64 + `","pad":` + strings.Repeat("[", maxDiagJSONDepth+8) + "1" + strings.Repeat("]", maxDiagJSONDepth+8) + `}`
+	e.svc.writeDiag("c7d6e5f4", kernelMihomo, fetchResult{Body: []byte(deepEnv), Status: 500}, nodes.ParseResult{})
+	_, _, deepEnvDiag := rtReadDiag(t, filepath.Join(rtDiagDir(e), "c7d6e5f4."+kernelMihomo+".json"))
+	if strings.Contains(string(deepEnvDiag), deepRawB64[:12]) || !strings.Contains(string(deepEnvDiag), "vpn://[REDACTED]") {
+		t.Errorf("глубокий JSON-конверт с config должен закрываться fail-closed")
+	}
 }
 
 // Тело подписки в base64 хранится расшифрованным и замаскированным: учётные данные

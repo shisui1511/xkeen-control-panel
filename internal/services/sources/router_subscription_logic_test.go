@@ -980,6 +980,16 @@ func TestRouterPreviewDupSubscription(t *testing.T) {
 				t.Errorf("evaluateCloudResponse(%d): ожидался отказ со статусом %d, получено %+v", redirStatus, redirStatus, rerr)
 			}
 		}
+
+		// 10. Защита MIPSLE от OOM: глубоко вложенный JSON и превышение maxCloudFetchBody
+		// отклоняются до json.Unmarshal.
+		deepCloudBody := []byte(`{"a":` + strings.Repeat("[", maxDiagJSONDepth+16) + "1" + strings.Repeat("]", maxDiagJSONDepth+16) + `}`)
+		if _, _, derr := evaluateCloudResponse(http.StatusOK, http.Header{"Content-Type": {"application/json"}}, deepCloudBody, *cfg, vars1, now); derr == nil || derr.Code != nodes.CodeJSONError {
+			t.Errorf("evaluateCloudResponse(deep JSON): ожидался %s, получено %+v", nodes.CodeJSONError, derr)
+		}
+		if _, _, berr := evaluateCloudResponse(http.StatusOK, http.Header{"Content-Type": {"application/json"}}, bytes.Repeat([]byte("{"), maxCloudFetchBody+1), *cfg, vars1, now); berr == nil || berr.Code != nodes.CodeTooLarge {
+			t.Errorf("evaluateCloudResponse(>maxCloudFetchBody): ожидался %s, получено %+v", nodes.CodeTooLarge, berr)
+		}
 	})
 }
 

@@ -236,9 +236,20 @@ func shouldExcludeFromDiagnostics(path string) bool {
 }
 
 // isPrivatePanelEntry matches private panel files and directories inside DataDir
-// when a config directory is configured to coincide with DataDir.
+// when a config directory is configured to coincide with DataDir, including
+// backup/temporary siblings (.prev, .tmp, .bak, .old).
 func isPrivatePanelEntry(name string) bool {
 	lower := strings.ToLower(name)
+	for {
+		trimmed := lower
+		for _, suf := range []string{".tmp", ".prev", ".bak", ".old"} {
+			trimmed = strings.TrimSuffix(trimmed, suf)
+		}
+		if trimmed == lower {
+			break
+		}
+		lower = trimmed
+	}
 	switch lower {
 	case "config.json", "sessions.json", "ratelimit.json", "setup_code", "xcp.env",
 		"dns_takeover.json", "config_layer_state.json", "geodata_state.json",
