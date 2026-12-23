@@ -454,6 +454,11 @@ func (r *recognizer) base64Block(file, block string, lineNo, depth int) {
 		r.addSourceError(file, lineNo, MaskSecret(block), NewError(CodeUnrecognized))
 		return
 	}
+	if strings.Count(decoded, "\n")+1 > MaxInputLines {
+		r.addSourceError(file, lineNo, MaskSecret(block),
+			NewError(CodeTooLarge, "unit", "lines", "limit", itoa(MaxInputLines)))
+		return
+	}
 	errFrom, urlFrom := len(r.res.Errors), len(r.res.URLs)
 	r.document(file, decoded, depth+1)
 	for i := errFrom; i < len(r.res.Errors); i++ {

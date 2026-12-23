@@ -839,7 +839,7 @@ func copyDirConfigs(srcDir, dstDir string, targetFilename string, newContent str
 		dstFile := filepath.Join(dstDir, entry.Name())
 
 		if entry.Name() == targetFilename {
-			if err := os.WriteFile(dstFile, []byte(newContent), 0644); err != nil {
+			if err := os.WriteFile(dstFile, []byte(newContent), 0600); err != nil {
 				return err
 			}
 		} else {
@@ -850,7 +850,7 @@ func copyDirConfigs(srcDir, dstDir string, targetFilename string, newContent str
 					if err != nil {
 						return err
 					}
-					if err := os.WriteFile(dstFile, data, 0644); err != nil {
+					if err := os.WriteFile(dstFile, data, 0600); err != nil {
 						return err
 					}
 				}
@@ -859,7 +859,7 @@ func copyDirConfigs(srcDir, dstDir string, targetFilename string, newContent str
 				if err != nil {
 					return err
 				}
-				if err := os.WriteFile(dstFile, data, 0644); err != nil {
+				if err := os.WriteFile(dstFile, data, 0600); err != nil {
 					return err
 				}
 			}
@@ -868,7 +868,7 @@ func copyDirConfigs(srcDir, dstDir string, targetFilename string, newContent str
 
 	targetPath := filepath.Join(dstDir, targetFilename)
 	if _, err := os.Stat(targetPath); os.IsNotExist(err) {
-		if err := os.WriteFile(targetPath, []byte(newContent), 0644); err != nil {
+		if err := os.WriteFile(targetPath, []byte(newContent), 0600); err != nil {
 			return err
 		}
 	}

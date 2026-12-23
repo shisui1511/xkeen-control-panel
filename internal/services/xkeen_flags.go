@@ -30,10 +30,11 @@ const (
 	defaultXKeenCronFile = "/opt/var/spool/cron/crontabs/root"
 	defaultXKeenCronDir  = "/opt/etc/cron.d"
 
-	xkeenFlagExecTimeout   = 60 * time.Second
-	xkeenFlagStatusTimeout = 10 * time.Second
-	xkeenFlagErrMaxLines   = 8
-	xkeenFlagErrMaxBytes   = 2048
+	xkeenFlagExecTimeout    = 60 * time.Second
+	xkeenFlagStatusTimeout  = 10 * time.Second
+	xkeenFlagErrMaxLines    = 8
+	xkeenFlagErrMaxBytes    = 2048
+	xkeenFlagOutputBufLimit = 64 << 10
 )
 
 var (
@@ -236,9 +237,13 @@ func (s *XKeenFlagsService) Installed() bool {
 }
 
 // Status читает текущее состояние 5 прикладных флагов XKeen без захвата
-// LifecycleLock (чтение cron/xkeen.json/init-скрипта и безопасный вызов
-// `xkeen -sb status` под AcquireKernelHelper).
+// LifecycleLock (чтение cron/xkeen.json/init-скрипта и неблокирующий вызов
+// `xkeen -sb status` под TryAcquireKernelHelper).
 func (s *XKeenFlagsService) Status(ctx context.Context) XKeenFlagsStatus {
+	return s.statusWithSpeedBalancer(ctx, nil)
+}
+
+func (s *XKeenFlagsService) statusWithSpeedBalancer(ctx context.Context, sbOverride *XKeenFlagState) XKeenFlagsStatus {
 	if !s.Installed() {
 		return XKeenFlagsStatus{
 			Installed: false,
@@ -251,6 +256,12 @@ func (s *XKeenFlagsService) Status(ctx context.Context) XKeenFlagsStatus {
 
 	xkeenJSON := s.readXKeenJSONFields()
 	initData := s.readInitScript()
+	var sbState XKeenFlagState
+	if sbOverride != nil {
+		sbState = *sbOverride
+	} else {
+		sbState = s.readSpeedBalancerState(ctx)
+	}
 
 	return XKeenFlagsStatus{
 		Installed: true,
@@ -258,7 +269,7 @@ func (s *XKeenFlagsService) Status(ctx context.Context) XKeenFlagsStatus {
 			XKeenFlagGeoCron:       s.readGeoCronState(),
 			XKeenFlagPBR:           s.readPBRState(xkeenJSON, initData),
 			XKeenFlagKillswitch:    s.readKillswitchState(xkeenJSON, initData),
-			XKeenFlagSpeedBalancer: s.readSpeedBalancerState(ctx),
+			XKeenFlagSpeedBalancer: sbState,
 			XKeenFlagDSCP:          s.readDSCPState(xkeenJSON, initData),
 		},
 	}
@@ -295,18 +306,18 @@ func (s *XKeenFlagsService) Toggle(ctx context.Context, flag, action string, ena
 		}, nil
 	}
 
+	var unlock func()
 	if affectsKernel {
-		unlock, lockErr := lockKernelLifecycleExec(ctx)
+		var lockErr error
+		unlock, lockErr = lockKernelLifecycleExec(ctx)
 		if lockErr != nil {
 			return XKeenFlagToggleResult{}, &XKeenFlagCommandError{Detail: lockErr.Error(), Err: lockErr}
 		}
-		defer unlock()
 		if s.xkeenSvc != nil {
 			s.xkeenSvc.MarkRestartWindow()
 		}
 	} else if flag == XKeenFlagSpeedBalancer && action == "status" {
-		release := AcquireKernelHelper(ctx)
-		defer release()
+		unlock = AcquireKernelHelper(ctx)
 	}
 
 	timeout := xkeenFlagExecTimeout
@@ -315,18 +326,31 @@ func (s *XKeenFlagsService) Toggle(ctx context.Context, flag, action string, ena
 	}
 
 	out, runErr := s.execXKeenArgs(ctx, timeout, args...)
+	if unlock != nil {
+		// ВАЖНО: освобождаем kernelExecGate строго до вызова s.Status(ctx),
+		// иначе вложенное чтение статуса с RLock вызовет self-deadlock RWMutex.
+		unlock()
+	}
 	if runErr != nil {
-		if affectsKernel && s.xkeenSvc != nil {
+		if affectsKernel && s.xkeenSvc != nil && ctx.Err() == nil &&
+			!errors.Is(runErr, context.DeadlineExceeded) && !errors.Is(cmdErrCause(ctx, runErr), context.DeadlineExceeded) &&
+			!xkeenLifecycleRunning() {
 			s.xkeenSvc.ClearRestartWindow()
 		}
 		detail := formatXKeenFlagError(out, runErr)
 		return XKeenFlagToggleResult{}, &XKeenFlagCommandError{Detail: detail, Err: runErr}
 	}
 
+	var sbOverride *XKeenFlagState
+	if flag == XKeenFlagSpeedBalancer && action == "status" {
+		st := parseSpeedBalancerStateOutput(out, nil)
+		sbOverride = &st
+	}
+
 	return XKeenFlagToggleResult{
 		Flag:   flag,
 		Output: out,
-		Status: s.Status(ctx),
+		Status: s.statusWithSpeedBalancer(ctx, sbOverride),
 	}, nil
 }
 
@@ -366,11 +390,15 @@ func (s *XKeenFlagsService) execXKeenArgs(ctx context.Context, timeout time.Dura
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	stdout := &xkeenTailBuffer{limit: xkeenFlagOutputBufLimit}
+	stderr := &xkeenTailBuffer{limit: xkeenFlagOutputBufLimit}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 
 	err := cmd.Run()
+	if errors.Is(cmdCtx.Err(), context.DeadlineExceeded) && err != nil {
+		err = fmt.Errorf("%w: %v", context.DeadlineExceeded, err)
+	}
 	combined := strings.TrimSpace(utils.StripANSI(stdout.String()))
 	errOut := strings.TrimSpace(utils.StripANSI(stderr.String()))
 	if errOut != "" {
@@ -381,6 +409,41 @@ func (s *XKeenFlagsService) execXKeenArgs(ctx context.Context, timeout time.Dura
 		}
 	}
 	return combined, err
+}
+
+func cmdErrCause(ctx context.Context, err error) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+
+// xkeenTailBuffer удерживает только последние limit байт вывода процесса,
+// защищая ОЗУ роутера от аномально большого stdout/stderr.
+type xkeenTailBuffer struct {
+	buf   []byte
+	limit int
+}
+
+func (b *xkeenTailBuffer) Write(p []byte) (int, error) {
+	total := len(p)
+	if b.limit <= 0 || total == 0 {
+		return total, nil
+	}
+	if total >= b.limit {
+		b.buf = append(b.buf[:0], p[total-b.limit:]...)
+		return total, nil
+	}
+	if overflow := len(b.buf) + total - b.limit; overflow > 0 {
+		copy(b.buf, b.buf[overflow:])
+		b.buf = b.buf[:len(b.buf)-overflow]
+	}
+	b.buf = append(b.buf, p...)
+	return total, nil
+}
+
+func (b *xkeenTailBuffer) String() string {
+	return string(b.buf)
 }
 
 func boolPtr(v bool) *bool { return &v }
@@ -588,10 +651,17 @@ func (s *XKeenFlagsService) readDSCPState(xj xkeenJSONFlagFields, initData strin
 }
 
 func (s *XKeenFlagsService) readSpeedBalancerState(ctx context.Context) XKeenFlagState {
-	release := AcquireKernelHelper(ctx)
+	release, ok := TryAcquireKernelHelper()
+	if !ok {
+		return XKeenFlagState{Supported: true, Enabled: nil}
+	}
 	defer release()
 
 	out, err := s.execXKeenArgs(ctx, xkeenFlagStatusTimeout, "-sb", "status")
+	return parseSpeedBalancerStateOutput(out, err)
+}
+
+func parseSpeedBalancerStateOutput(out string, err error) XKeenFlagState {
 	cleaned := truncateXKeenFlagText(out, xkeenFlagErrMaxLines, xkeenFlagErrMaxBytes)
 	lower := strings.ToLower(cleaned)
 

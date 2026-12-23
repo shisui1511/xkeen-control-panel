@@ -142,7 +142,7 @@ func (s *Service) SetSchedule(sch Schedule) error {
 	}
 	s.markSlotLocked()
 	s.mu.Unlock()
-	s.changed()
+	s.changedAsync()
 	s.syncCron(true)
 	return nil
 }

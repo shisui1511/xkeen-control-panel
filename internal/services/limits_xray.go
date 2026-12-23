@@ -212,19 +212,17 @@ func (s *LimitsService) shouldKeepXrayBackoff() bool {
 		return false
 	}
 	pid := s.xrayPID()
-	if pid > 0 {
-		s.xrayPollMu.Lock()
-		changed := s.xrayPoll.lastSeenPID > 0 && pid != s.xrayPoll.lastSeenPID
-		if changed {
-			s.xrayPoll.noCountersStreak = 0
-			s.xrayPoll.lastSeenPID = pid
-		}
-		s.xrayPollMu.Unlock()
-		if changed {
-			return false
-		}
+	s.xrayPollMu.Lock()
+	changed := false
+	if pid <= 0 {
+		s.xrayPoll.lastSeenPID = 0
+	} else if pid != s.xrayPoll.lastSeenPID {
+		s.xrayPoll.noCountersStreak = 0
+		s.xrayPoll.lastSeenPID = pid
+		changed = true
 	}
-	return true
+	s.xrayPollMu.Unlock()
+	return !changed
 }
 
 // FlushXrayCounters внеочередно снимает финальную дельту счётчиков Xray с коротким
@@ -252,8 +250,10 @@ func (s *LimitsService) pollXray(ctx context.Context, timeout time.Duration) tim
 	}
 
 	pid := s.xrayPID()
-	if pid > 0 {
-		if p.lastSeenPID > 0 && pid != p.lastSeenPID {
+	if pid <= 0 {
+		p.lastSeenPID = 0
+	} else {
+		if pid != p.lastSeenPID {
 			p.noCountersStreak = 0
 		}
 		p.lastSeenPID = pid

@@ -424,15 +424,15 @@ func (b *mihomoBuild) prepare() {
 	if !b.groupsOK {
 		return
 	}
+	if b.speed != nil && b.speed.ready() {
+		b.prepareSpeedGroup()
+	}
 	for _, g := range b.groups {
 		if b.isEmitted(g.ID) {
 			mg := b.shapeOf(g)
 			b.shapes = append(b.shapes, mg)
 			b.shapeByID[g.ID] = mg
 		}
-	}
-	if b.speed != nil && b.speed.ready() {
-		b.prepareSpeedGroup()
 	}
 }
 
@@ -837,7 +837,7 @@ func uses(srcs []string) []string {
 // DIRECT/REJECT (D-13) — в самом конце (manualShape). У
 // каждой группы empty-fallback: REJECT. nil — групп нет.
 func groupsSection(b *mihomoBuild) *yaml.Node {
-	hasSpeed := b.speed != nil && b.speed.ready()
+	hasSpeed := b.groupsOK && b.speed != nil && b.speed.ready() && (len(b.speedProxies) > 0 || len(b.speedUse) > 0)
 	if len(b.shapes) == 0 && !hasSpeed {
 		return nil
 	}

@@ -345,6 +345,13 @@ func (s *XKeenService) MarkRestartWindow() {
 	s.markRestartWindowFor("")
 }
 
+// MarkRestartWindowFor открывает окно планового перезапуска с явно заданным
+// целевым ядром ("xray" или "mihomo") — для консольных команд переключения
+// ядра (-xray / -mihomo), где ConfiguredKernel() до запуска ещё хранит прежнее ядро.
+func (s *XKeenService) MarkRestartWindowFor(target string) {
+	s.markRestartWindowFor(target)
+}
+
 // ClearRestartWindow досрочно закрывает окно планового перезапуска (например,
 // при немедленной ошибке команды до перезапуска ядра).
 func (s *XKeenService) ClearRestartWindow() {

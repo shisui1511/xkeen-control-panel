@@ -124,8 +124,9 @@ func lowerQuery(q url.Values) map[string]string {
 			continue
 		}
 		k := strings.ToLower(strings.TrimSpace(rawKey))
-		if _, dup := out[k]; !dup {
-			out[k] = strings.TrimSpace(v[0])
+		val := strings.TrimSpace(v[0])
+		if cur, dup := out[k]; !dup || (cur == "" && val != "") {
+			out[k] = val
 		}
 	}
 	return out
@@ -638,8 +639,9 @@ func parseWireGuard(line string) (Node, error) {
 			continue
 		}
 		k := strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(strings.TrimSpace(rawKey)))
-		if _, dup := q[k]; !dup {
-			q[k] = strings.TrimSpace(v[0])
+		val := strings.TrimSpace(v[0])
+		if cur, dup := q[k]; !dup || (cur == "" && val != "") {
+			q[k] = val
 		}
 	}
 	priv := ""

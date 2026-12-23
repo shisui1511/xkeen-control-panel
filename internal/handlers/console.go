@@ -52,7 +52,11 @@ func (a *API) ConsoleExecute(w http.ResponseWriter, r *http.Request) {
 			switch req.Command {
 			case "-stop":
 				a.xkeenSvc.MarkIntentionalStop()
-			case "-restart", "-start", "-mihomo", "-xray", "-dns", "-ipv6", "-tp":
+			case "-mihomo":
+				a.xkeenSvc.MarkRestartWindowFor("mihomo")
+			case "-xray":
+				a.xkeenSvc.MarkRestartWindowFor("xray")
+			case "-restart", "-start", "-dns", "-ipv6", "-tp":
 				a.xkeenSvc.MarkRestartWindow()
 			}
 			defer a.xkeenSvc.NotifyLifecycle()

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
@@ -305,6 +306,34 @@ func TestRouterLiveStore(t *testing.T) {
 		reset := NewStore(dir, nil).Snapshot()
 		if !reset.Notices.SchemaReset {
 			t.Error("при повреждении обоих файлов ожидался SchemaReset")
+		}
+
+		// Серия быстрых UpdateNoSync не должна перезаписывать синхронизированный
+		// state.json.prev несинхронизированным промежуточным inode.
+		dirNoSync := rtLiveDir(t)
+		sn := NewStore(dirNoSync, nil)
+		sn.syncDebounce = time.Hour
+		if err := sn.Update(func(st *State) error {
+			st.Live["k"] = rtRaw(`{"v":10}`)
+			return nil
+		}); err != nil {
+			t.Fatalf("Update synced v10: %v", err)
+		}
+		for _, val := range []string{`{"v":11}`, `{"v":12}`} {
+			if err := sn.UpdateNoSync(func(st *State) error {
+				st.Live["k"] = rtRaw(val)
+				return nil
+			}); err != nil {
+				t.Fatalf("UpdateNoSync %s: %v", val, err)
+			}
+		}
+		sn.cancelScheduledSync()
+		if err := os.WriteFile(filepath.Join(dirNoSync, StateFileName), []byte("{corrupted"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		recNoSync := NewStore(dirNoSync, nil).Snapshot()
+		if !SectionEqual(recNoSync.Live["k"], rtRaw(`{"v":10}`)) {
+			t.Errorf("серия UpdateNoSync затёрла синхронизированный .prev: получено %q, ожидалось {\"v\":10}", recNoSync.Live["k"])
 		}
 	})
 }

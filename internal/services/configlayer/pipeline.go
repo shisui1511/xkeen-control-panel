@@ -1047,6 +1047,18 @@ func (bt *buildTimes) log(trigger Trigger) {
 // от файлов запуска (или есть только с одной стороны). Файлы, которых слушатель не
 // касается, сюда не попадают, поэтому ручная правка в них не перезаписывается.
 func (p *Pipeline) listenerFileKeys(used Input, snap State, installed InstalledKernels, req ApplyRequest, files []GeneratedFile) ([]string, error) {
+	explicitOnly := make(map[string]bool, len(req.Only))
+	for _, k := range req.Only {
+		explicitOnly[k] = true
+	}
+	isReleased := func(key string) bool {
+		if explicitOnly[key] {
+			return false
+		}
+		e, ok := snap.Manifest[key]
+		return ok && e.Status == StatusReleased
+	}
+
 	before := used
 	before.Live = snap.Live
 	before.Preview = true
@@ -1054,13 +1066,17 @@ func (p *Pipeline) listenerFileKeys(used Input, snap State, installed InstalledK
 	if err != nil {
 		// Прежние живые данные (например, удалённая из черновика DNS-группа)
 		// могут ломать сборку before: не блокируем снятие слушателя :53 ошибкой
-		// build_failed, а считаем затронутыми все файлы запуска целевого ядра.
+		// build_failed, а считаем затронутыми управляемые файлы запуска целевого
+		// ядра (исключая отпущенные пользователем StatusReleased).
 		log.Printf("configlayer: listenerFileKeys: сборка прежнего состояния не удалась (%v); снимаем слушатель по всем файлам области (kernel=%q)", err, req.Kernel)
 		scoped := filesOfScope(files, req.Kernel)
 		keys := make([]string, 0, len(scoped))
 		seen := make(map[string]bool, len(scoped))
 		for _, f := range scoped {
 			key := f.Key()
+			if isReleased(key) {
+				continue
+			}
 			if !seen[key] {
 				seen[key] = true
 				keys = append(keys, key)
@@ -1079,12 +1095,15 @@ func (p *Pipeline) listenerFileKeys(used Input, snap State, installed InstalledK
 	for _, f := range files {
 		key := f.Key()
 		seen[key] = true
+		if isReleased(key) {
+			continue
+		}
 		if prevContent, ok := old[key]; !ok || !bytes.Equal(prevContent, f.Content) {
 			keys = append(keys, key)
 		}
 	}
 	for key := range old {
-		if !seen[key] {
+		if !seen[key] && !isReleased(key) {
 			keys = append(keys, key)
 		}
 	}

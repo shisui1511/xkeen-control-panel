@@ -286,7 +286,7 @@ func (a xraySpeedAdapter) Open(ctx context.Context, ref string) (speedtest.Route
 	}
 	if err := a.s.speedXrayInstallOutbound(ctx, proof.Outbound); err != nil {
 		a.s.speedXrayResetBlackhole(proof.State.Port)
-		return nil, &speedtest.UnavailableError{Reason: reasonSpeedAPI}
+		return nil, &speedtest.UnavailableError{Reason: publicSpeedReason(reasonSpeedAPI)}
 	}
 	route, routeErr := a.s.speedXrayTestRoute(ctx, proof.State.InboundTag)
 	if routeErr != nil || route != proof.State.OutboundTag {
@@ -402,7 +402,7 @@ func (l *xraySpeedLease) DialContext(ctx context.Context, network, addr string) 
 	}
 	dialer, err := proxy.SOCKS5("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(st.Port)), &proxy.Auth{User: st.User, Password: st.Pass}, &net.Dialer{Timeout: 1500 * time.Millisecond})
 	if err != nil {
-		return nil, &speedtest.UnavailableError{Reason: reasonSpeedAPI}
+		return nil, &speedtest.UnavailableError{Reason: publicSpeedReason(reasonSpeedAPI)}
 	}
 	cd, ok := dialer.(proxy.ContextDialer)
 	if !ok {
@@ -1160,9 +1160,24 @@ func speedXrayBindOf(port int) speedXrayBind {
 	return out
 }
 
-func speedXrayPortReusable(port int) bool {
+func speedPortReusableBy(port int, isOwner func(pid int) bool) bool {
 	bind := speedXrayBindOf(port)
-	return bind.Other == 0
+	if bind.Other > 0 {
+		return false
+	}
+	if bind.Loopback == 0 {
+		return true
+	}
+	pid, _ := speedXrayPID(bind.Inodes)
+	return pid > 0 && isOwner != nil && isOwner(pid)
+}
+
+func speedXrayPortReusable(port int) bool {
+	return speedPortReusableBy(port, speedXrayIsXray)
+}
+
+func speedMihomoPortReusable(port int) bool {
+	return speedPortReusableBy(port, speedMihomoIsMihomo)
 }
 
 func speedXrayAllocatePort() (int, error) {

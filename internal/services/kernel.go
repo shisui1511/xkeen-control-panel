@@ -1507,7 +1507,14 @@ func verifyKernelBinary(ctx context.Context, binPath, kernelName string) error {
 	defer cancel()
 
 	cmd := exec.CommandContext(probeCtx, binPath, arg)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = time.Second
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		detail := err.Error()

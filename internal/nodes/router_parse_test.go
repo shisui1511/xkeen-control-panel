@@ -672,4 +672,17 @@ func TestRouterParseClashErrors(t *testing.T) {
 			t.Fatalf("lowerQuery недетерминирован: получено %q, ожидалось upper.example", q["sni"])
 		}
 	}
+	if q := lowerQuery(url.Values{"SNI": {""}, "sni": {"nonempty.example"}}); q["sni"] != "nonempty.example" {
+		t.Errorf("lowerQuery затёр непустой параметр пустым верхнерегистровым дубликатом: %q", q["sni"])
+	}
+	midCapsCheck := CapsLatest()
+	midCapsCheck.XrayMKCPLegacy = Gate{OK: false, Min: "26.6.22"}
+	kcpNoneRaw := `{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"kcp","kcpSettings":{"header":{"type":"none"}}}}`
+	if pr, perr := ParseXray([]byte(kcpNoneRaw)); perr != nil || len(pr.Nodes) != 1 {
+		t.Fatalf("ParseXray kcp header none: %v", perr)
+	} else if _, xerr := XrayOutboundWithCaps(pr.Nodes[0], "xcp-kcp", midCapsCheck); xerr == nil {
+		t.Error("checkXrayRaw пропустил kcpSettings.header={type:none} на Xray 26.3.0")
+	} else {
+		rtMustCode(t, xerr, CodeXrayForbiddenKey)
+	}
 }

@@ -100,12 +100,8 @@ func ValidateXray(ctx context.Context, tmpBase string, roots Roots, bin string, 
 	if err := overlayXrayRouting(tmp, plan.Routing); err != nil {
 		return notRun(KernelXray, err)
 	}
-	// Нейтрализуем log.access/log.error во временном зеркале: Xray >= 26.11.9
-	// при -test открывает пути из секции log с O_CREATE на реальной ФС.
-	if err := services.SanitizeXrayMirrorLogs(tmp); err != nil {
-		return notRun(KernelXray, err)
-	}
-
+	// ValidateXrayTree выполняет SanitizeXrayMirrorLogs(tmp) перед запуском xray -test,
+	// чтобы Xray >= 26.11.9 не создавал файлы из секции log на реальной ФС.
 	return ValidateXrayTree(ctx, bin, tmp, roots.Xray, env)
 }
 

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -274,6 +276,34 @@ func xrayAPIInboundAddr(root map[string]interface{}) string {
 	return ""
 }
 
+type xrayFileStatSig struct {
+	name    string
+	size    int64
+	modNano int64
+}
+
+type xrayAPIFragmentCacheEntry struct {
+	files []xrayFileStatSig
+	info  XrayAPIFragmentInfo
+}
+
+var (
+	xrayAPIFragmentCacheMu sync.Mutex
+	xrayAPIFragmentCache   = make(map[string]xrayAPIFragmentCacheEntry)
+)
+
+func xrayFileSigsEqual(a, b []xrayFileStatSig) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func findXrayAPIFragment(configDir string, allowComments bool) XrayAPIFragmentInfo {
 	if configDir == "" {
 		return XrayAPIFragmentInfo{Path: "config.json"}
@@ -291,17 +321,28 @@ func findXrayAPIFragment(configDir string, allowComments bool) XrayAPIFragmentIn
 	}
 
 	var jsonFiles []string
+	var sigs []xrayFileStatSig
 	hasConfigJSON := false
 	hasModularAPI := false
 
 	for _, entry := range entries {
 		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
-			jsonFiles = append(jsonFiles, entry.Name())
-			if entry.Name() == "config.json" {
+			name := entry.Name()
+			jsonFiles = append(jsonFiles, name)
+			if name == "config.json" {
 				hasConfigJSON = true
 			}
-			if entry.Name() == "00_api.json" {
+			if name == "00_api.json" {
 				hasModularAPI = true
+			}
+			if fi, statErr := os.Stat(filepath.Join(configDir, name)); statErr == nil {
+				sigs = append(sigs, xrayFileStatSig{
+					name:    name,
+					size:    fi.Size(),
+					modNano: fi.ModTime().UnixNano(),
+				})
+			} else {
+				sigs = append(sigs, xrayFileStatSig{name: name, size: -1})
 			}
 		}
 	}
@@ -314,6 +355,30 @@ func findXrayAPIFragment(configDir string, allowComments bool) XrayAPIFragmentIn
 			IsModular:  false,
 			HasAnyJSON: false,
 		}
+	}
+
+	cacheKey := configDir
+	if allowComments {
+		cacheKey += "#jsonc"
+	}
+	xrayAPIFragmentCacheMu.Lock()
+	if cached, ok := xrayAPIFragmentCache[cacheKey]; ok && xrayFileSigsEqual(cached.files, sigs) {
+		xrayAPIFragmentCacheMu.Unlock()
+		return cached.info
+	}
+	xrayAPIFragmentCacheMu.Unlock()
+
+	storeCache := func(res XrayAPIFragmentInfo) XrayAPIFragmentInfo {
+		xrayAPIFragmentCacheMu.Lock()
+		if len(xrayAPIFragmentCache) >= 16 {
+			clear(xrayAPIFragmentCache)
+		}
+		xrayAPIFragmentCache[cacheKey] = xrayAPIFragmentCacheEntry{
+			files: sigs,
+			info:  res,
+		}
+		xrayAPIFragmentCacheMu.Unlock()
+		return res
 	}
 
 	isModular := len(jsonFiles) > 1 || (len(jsonFiles) == 1 && !hasConfigJSON)
@@ -350,36 +415,36 @@ func findXrayAPIFragment(configDir string, allowComments bool) XrayAPIFragmentIn
 		if addr == "" {
 			addr = inboundAddr
 		}
-		return XrayAPIFragmentInfo{
+		return storeCache(XrayAPIFragmentInfo{
 			Path:       apiPath,
 			APIPresent: true,
 			FileExists: true,
 			IsModular:  isModular,
 			HasAnyJSON: true,
 			Addr:       addr,
-		}
+		})
 	}
 
 	// Not found in any file: determine target path
 	if isModular {
 		targetPath := filepath.Join(configDir, "00_api.json")
-		return XrayAPIFragmentInfo{
+		return storeCache(XrayAPIFragmentInfo{
 			Path:       targetPath,
 			APIPresent: false,
 			FileExists: hasModularAPI,
 			IsModular:  true,
 			HasAnyJSON: true,
-		}
+		})
 	}
 
 	targetPath := filepath.Join(configDir, "config.json")
-	return XrayAPIFragmentInfo{
+	return storeCache(XrayAPIFragmentInfo{
 		Path:       targetPath,
 		APIPresent: false,
 		FileExists: hasConfigJSON,
 		IsModular:  false,
 		HasAnyJSON: true,
-	}
+	})
 }
 
 // xrayValidateTimeout — жёсткий предел времени на один запуск `xray -test`
@@ -387,10 +452,11 @@ func findXrayAPIFragment(configDir string, allowComments bool) XrayAPIFragmentIn
 const xrayValidateTimeout = 30 * time.Second
 
 // SanitizeXrayMirrorLogs обходит все *.json верхнего уровня во временном
-// зеркале dir и нейтрализует пути log.access и log.error на "none", чтобы
-// запуск `xray run -test` (начиная с Xray 26.11.9) не открывал и не создавал
-// файлы логов на реальной ФС. Синтаксически битые файлы и невалидные типы
-// ключа "log" не изменяются — их проверку оставляет сам `xray -test`.
+// зеркале dir и нейтрализует пути log.access и log.error на "none" (с учётом
+// регистронезависимого сопоставления JSON-ключей в encoding/json самого Xray),
+// чтобы запуск `xray run -test` (начиная с Xray 26.11.9) не открывал и не создавал
+// файлы логов на реальной ФС. Синтаксически битые файлы и нестроковые значения
+// log / log.access / log.error не затираются — их проверку оставляет сам `xray -test`.
 func SanitizeXrayMirrorLogs(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -413,36 +479,31 @@ func SanitizeXrayMirrorLogs(dir string) error {
 		if json.Unmarshal([]byte(cleaned), &root) != nil || root == nil {
 			continue
 		}
-		logRaw, hasLog := root["log"]
-		if !hasLog {
+
+		fileChanged := false
+		for k, logRaw := range root {
+			if !strings.EqualFold(k, "log") {
+				continue
+			}
+			var logObj map[string]json.RawMessage
+			if json.Unmarshal(logRaw, &logObj) != nil || logObj == nil {
+				continue
+			}
+			changedObj, ok := sanitizeSingleXrayLogObject(logObj)
+			if !ok {
+				continue
+			}
+			safeLog, marshalErr := json.Marshal(changedObj)
+			if marshalErr != nil {
+				return marshalErr
+			}
+			root[k] = safeLog
+			fileChanged = true
+		}
+		if !fileChanged {
 			continue
 		}
-		var logObj map[string]json.RawMessage
-		if json.Unmarshal(logRaw, &logObj) != nil || logObj == nil {
-			continue
-		}
-		var accStr, errStr string
-		accIsNone := false
-		if v, ok := logObj["access"]; ok && json.Unmarshal(v, &accStr) == nil && accStr == "none" {
-			accIsNone = true
-		}
-		errIsNone := false
-		if v, ok := logObj["error"]; ok && json.Unmarshal(v, &errStr) == nil && errStr == "none" {
-			errIsNone = true
-		}
-		if accIsNone && errIsNone {
-			continue
-		}
-		logObj["access"] = json.RawMessage(`"none"`)
-		logObj["error"] = json.RawMessage(`"none"`)
-		if _, hasLevel := logObj["loglevel"]; !hasLevel {
-			logObj["loglevel"] = json.RawMessage(`"warning"`)
-		}
-		safeLog, marshalErr := json.Marshal(logObj)
-		if marshalErr != nil {
-			return marshalErr
-		}
-		root["log"] = safeLog
+
 		out, marshalErr := json.MarshalIndent(root, "", "  ")
 		if marshalErr != nil {
 			return marshalErr
@@ -454,11 +515,75 @@ func SanitizeXrayMirrorLogs(dir string) error {
 				return rmErr
 			}
 		}
-		if writeErr := os.WriteFile(p, out, 0o644); writeErr != nil {
+		if writeErr := os.WriteFile(p, out, 0o600); writeErr != nil {
 			return writeErr
 		}
 	}
 	return nil
+}
+
+// sanitizeSingleXrayLogObject приводит строковые/null ключи access и error (в
+// любом регистре) к каноническим `"access": "none"` и `"error": "none"`, не
+// затирая нестроковые типы (чтобы xray -test не пропускал ошибки схемы).
+func sanitizeSingleXrayLogObject(logObj map[string]json.RawMessage) (map[string]json.RawMessage, bool) {
+	hasNonStringAccess := false
+	hasNonStringError := false
+	hasLevel := false
+	var accessKeys, errorKeys []string
+	canonAccessNone := false
+	canonErrorNone := false
+
+	for lk, raw := range logObj {
+		switch {
+		case strings.EqualFold(lk, "access"):
+			trimmed := bytes.TrimSpace(raw)
+			var s string
+			if bytes.Equal(trimmed, []byte("null")) || json.Unmarshal(trimmed, &s) == nil {
+				accessKeys = append(accessKeys, lk)
+				if lk == "access" && s == "none" && !bytes.Equal(trimmed, []byte("null")) {
+					canonAccessNone = true
+				}
+			} else {
+				hasNonStringAccess = true
+			}
+		case strings.EqualFold(lk, "error"):
+			trimmed := bytes.TrimSpace(raw)
+			var s string
+			if bytes.Equal(trimmed, []byte("null")) || json.Unmarshal(trimmed, &s) == nil {
+				errorKeys = append(errorKeys, lk)
+				if lk == "error" && s == "none" && !bytes.Equal(trimmed, []byte("null")) {
+					canonErrorNone = true
+				}
+			} else {
+				hasNonStringError = true
+			}
+		case strings.EqualFold(lk, "loglevel"):
+			hasLevel = true
+		}
+	}
+
+	needAccess := !hasNonStringAccess && (!canonAccessNone || len(accessKeys) != 1)
+	needError := !hasNonStringError && (!canonErrorNone || len(errorKeys) != 1)
+	if !needAccess && !needError {
+		return nil, false
+	}
+
+	if needAccess {
+		for _, lk := range accessKeys {
+			delete(logObj, lk)
+		}
+		logObj["access"] = json.RawMessage(`"none"`)
+	}
+	if needError {
+		for _, lk := range errorKeys {
+			delete(logObj, lk)
+		}
+		logObj["error"] = json.RawMessage(`"none"`)
+	}
+	if !hasLevel {
+		logObj["loglevel"] = json.RawMessage(`"warning"`)
+	}
+	return logObj, true
 }
 
 // ValidateXrayConfigDir validates an Xray configuration directory or file using `xray -test`
@@ -511,7 +636,7 @@ func ValidateXrayConfigDir(configPath string) (bool, string) {
 				}
 				return false, fmt.Sprintf("failed to copy Xray config %s: %v", entry.Name(), fileErr)
 			}
-			if writeErr := os.WriteFile(filepath.Join(tmpDir, entry.Name()), data, 0o644); writeErr != nil {
+			if writeErr := os.WriteFile(filepath.Join(tmpDir, entry.Name()), data, 0o600); writeErr != nil {
 				return false, fmt.Sprintf("failed to write temp Xray config %s: %v", entry.Name(), writeErr)
 			}
 		}
@@ -529,7 +654,7 @@ func ValidateXrayConfigDir(configPath string) (bool, string) {
 			baseName += ".json"
 		}
 		dstFile := filepath.Join(tmpDir, baseName)
-		if writeErr := os.WriteFile(dstFile, data, 0o644); writeErr != nil {
+		if writeErr := os.WriteFile(dstFile, data, 0o600); writeErr != nil {
 			return false, fmt.Sprintf("failed to write temp Xray config: %v", writeErr)
 		}
 		if sanErr := SanitizeXrayMirrorLogs(tmpDir); sanErr != nil {

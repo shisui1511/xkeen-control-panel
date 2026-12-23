@@ -96,6 +96,7 @@
             "go:TestRouterSwitchKernelDuringDetachedRestart",
             "go:TestRouterGeodataView",
             "go:TestRouterGeodataEdit",
+            "go:TestRouterSetupChannel",
             "tests/router/config-lists-actions.spec.ts"
           ]
         }

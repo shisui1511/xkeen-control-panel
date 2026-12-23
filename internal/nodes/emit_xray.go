@@ -475,10 +475,10 @@ func checkXrayRaw(raw map[string]any, c Caps) *SourceError {
 		}
 	}
 	if ks, ok := ss["kcpSettings"].(map[string]any); ok && c.XrayFinalmask.OK && !c.XrayMKCPLegacy.OK {
-		if strings.TrimSpace(strOf(ks["seed"])) != "" {
+		if v, has := ks["seed"]; has && v != nil {
 			return NewError(CodeXrayForbiddenKey, "key", "kcpSettings.seed")
 		}
-		if hdr := mapOf(ks["header"]); hdr != nil && normKCPHeaderType(strOf(hdr["type"])) != "" {
+		if v, has := ks["header"]; has && v != nil {
 			return NewError(CodeXrayForbiddenKey, "key", "kcpSettings.header")
 		}
 	}

@@ -662,8 +662,11 @@ func (w *WatchdogService) rearmInterception(fn func() error) {
 
 	if v4, v6, err := w.tproxyInterceptionFamilies(w.stopCtx); w.stopCtx.Err() != nil {
 		return
-	} else if err == nil && (v4 || v6) {
+	} else if v4 || v6 {
 		log.Printf("Watchdog: TPROXY rules already present after recovery — rearm skipped")
+		return
+	} else if err != nil {
+		log.Printf("Watchdog: failed to inspect mangle table before rearm — skipping restart: %v", err)
 		return
 	}
 
@@ -682,8 +685,11 @@ func (w *WatchdogService) rearmInterception(fn func() error) {
 		}
 		if v4, v6, err := w.tproxyInterceptionFamilies(w.stopCtx); w.stopCtx.Err() != nil {
 			return
-		} else if err == nil && (v4 || v6) {
+		} else if v4 || v6 {
 			log.Printf("Watchdog: TPROXY rules already present after acquiring lifecycle lock — rearm skipped")
+			return
+		} else if err != nil {
+			log.Printf("Watchdog: failed to inspect mangle table under lifecycle lock — skipping restart: %v", err)
 			return
 		}
 	}

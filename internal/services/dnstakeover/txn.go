@@ -352,11 +352,17 @@ func (s *Service) Enable(ctx context.Context) error {
 	if !s.reserveOp(opEnable) {
 		return errCode(CodeBusy)
 	}
+	activated := false
+	defer func() {
+		if !activated {
+			s.abortReservedOp()
+		}
+	}()
 	pl, err := s.enablePreflight(ctx)
 	if err != nil {
-		s.abortReservedOp()
 		return err
 	}
+	activated = true
 	s.activateOpSteps(enableSteps)
 	s.clearOutcome()
 	ctx = context.WithoutCancel(ctx)
@@ -858,11 +864,17 @@ func (s *Service) Disable(ctx context.Context) error {
 	if !s.reserveOp(opDisable) {
 		return errCode(CodeBusy)
 	}
+	activated := false
+	defer func() {
+		if !activated {
+			s.abortReservedOp()
+		}
+	}()
 	pl, err := s.disablePreflight(ctx)
 	if err != nil {
-		s.abortReservedOp()
 		return err
 	}
+	activated = true
 	s.activateOpSteps(disableSteps)
 	s.clearOutcome()
 	ctx = context.WithoutCancel(ctx)

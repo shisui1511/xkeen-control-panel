@@ -46,11 +46,21 @@ func XrayValueIssues(id string, value json.RawMessage, keep []string) []configla
 }
 
 // logIssues проверяет пути log.access и log.error на принадлежность
-// utils.LogRoot (/opt/var/log) без сегментов ".." и обхода корня.
-// Пустое значение и "none" (в любом регистре) допустимы.
+// utils.LogRoot (/opt/var/log) без сегментов "..", крайних пробелов,
+// неканонического регистра JSON-ключей и обхода корня.
+// Пустое значение и "none" (без крайних пробелов) допустимы.
 func logIssues(obj *configlayer.OrderedObject) []configlayer.KeyIssue {
 	var out []configlayer.KeyIssue
-	for _, key := range []string{"access", "error"} {
+	for _, key := range obj.Keys() {
+		isAccess := strings.EqualFold(key, "access")
+		isError := strings.EqualFold(key, "error")
+		if !isAccess && !isError {
+			continue
+		}
+		if key != "access" && key != "error" {
+			out = append(out, configlayer.KeyIssue{Key: key, Code: configlayer.IssueCoreSectionInvalid})
+			continue
+		}
 		raw, ok := obj.Get(key)
 		if !ok || isEmptyValue(raw) {
 			continue
@@ -60,7 +70,10 @@ func logIssues(obj *configlayer.OrderedObject) []configlayer.KeyIssue {
 			out = append(out, configlayer.KeyIssue{Key: key, Code: configlayer.IssueCoreSectionInvalid})
 			continue
 		}
-		path = strings.TrimSpace(path)
+		if path != strings.TrimSpace(path) {
+			out = append(out, configlayer.KeyIssue{Key: key, Code: configlayer.IssueCoreSectionInvalid})
+			continue
+		}
 		if path == "" || strings.EqualFold(path, "none") {
 			continue
 		}

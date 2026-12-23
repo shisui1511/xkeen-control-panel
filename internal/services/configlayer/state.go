@@ -83,6 +83,7 @@ type Store struct {
 	// syncMu защищает отложенную досинхронизацию файла (scheduleSync):
 	// коалесцирующий таймер syncTimer (1500 мс), прерываемый в FlushSync/FlushNoSync.
 	syncMu       sync.Mutex
+	syncDone     *sync.Cond
 	syncTimer    *time.Timer
 	syncRunning  bool
 	syncWanted   bool
@@ -103,6 +104,7 @@ func NewStore(dataDir string, broker *Broker) *Store {
 		syncDebounce: defaultSyncDebounce,
 	}
 	s.flushDone = sync.NewCond(&s.mu)
+	s.syncDone = sync.NewCond(&s.syncMu)
 	return s
 }
 
@@ -367,8 +369,14 @@ func (s *Store) flushLoop() {
 // таймер, снимая конкуренцию с записью cache.db (bbolt) Mihomo после PUT /proxies.
 // Таймер прерывается немедленно в FlushSync() и FlushNoSync().
 func (s *Store) scheduleSync() {
+	if w := s.written.Load(); w > 0 && s.synced.Load() >= w {
+		return
+	}
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
+	if w := s.written.Load(); w > 0 && s.synced.Load() >= w {
+		return
+	}
 	s.syncWanted = true
 	if s.syncRunning {
 		return
@@ -384,7 +392,8 @@ func (s *Store) scheduleSync() {
 	s.syncTimer = time.AfterFunc(delay, s.runScheduledSync)
 }
 
-// cancelScheduledSync отменяет ожидающий таймер фоновой досинхронизации.
+// cancelScheduledSync отменяет ожидающий таймер фоновой досинхронизации без ожидания
+// уже запущенного fsync (используется на неблокирующем пути FlushNoSync).
 func (s *Store) cancelScheduledSync() {
 	s.syncMu.Lock()
 	if s.syncTimer != nil {
@@ -392,6 +401,22 @@ func (s *Store) cancelScheduledSync() {
 		s.syncTimer = nil
 	}
 	s.syncWanted = false
+	s.syncMu.Unlock()
+}
+
+// cancelAndWaitScheduledSync отменяет таймер debounce и дожидается завершения
+// активной горутины runScheduledSync, чтобы после FlushSync / Layer.Stop не
+// оставалось фоновых обращений к файлу состояния.
+func (s *Store) cancelAndWaitScheduledSync() {
+	s.syncMu.Lock()
+	if s.syncTimer != nil {
+		s.syncTimer.Stop()
+		s.syncTimer = nil
+	}
+	s.syncWanted = false
+	for s.syncRunning && s.syncDone != nil {
+		s.syncDone.Wait()
+	}
 	s.syncMu.Unlock()
 }
 
@@ -414,12 +439,19 @@ func (s *Store) runScheduledSync() {
 
 	s.syncMu.Lock()
 	s.syncRunning = false
+	if s.syncDone != nil {
+		s.syncDone.Broadcast()
+	}
 	if s.syncWanted && s.syncTimer == nil {
-		delay := s.syncDebounce
-		if delay <= 0 {
-			delay = defaultSyncDebounce
+		if w := s.written.Load(); w == 0 || s.synced.Load() < w {
+			delay := s.syncDebounce
+			if delay <= 0 {
+				delay = defaultSyncDebounce
+			}
+			s.syncTimer = time.AfterFunc(delay, s.runScheduledSync)
+		} else {
+			s.syncWanted = false
 		}
-		s.syncTimer = time.AfterFunc(delay, s.runScheduledSync)
 	}
 	s.syncMu.Unlock()
 }
@@ -505,7 +537,7 @@ func syncParentDir(filePath string) error {
 // f.Sync() (s.synced >= target, IN-02).
 func (s *Store) FlushSync() error {
 	s.Flush()
-	s.cancelScheduledSync()
+	s.cancelAndWaitScheduledSync()
 	s.mu.Lock()
 	if !s.loaded {
 		s.mu.Unlock()
@@ -557,7 +589,7 @@ func (s *Store) writeVersion(st State, ver uint64, syncWrite bool) error {
 		}
 		return s.syncCurrentFileLocked()
 	}
-	if err := s.writeRaw(st, syncWrite, true); err != nil {
+	if err := s.writeRaw(st, syncWrite, s.shouldPreservePrevLocked()); err != nil {
 		return err
 	}
 	s.written.Store(ver)
@@ -570,12 +602,25 @@ func (s *Store) writeVersion(st State, ver uint64, syncWrite bool) error {
 	return nil
 }
 
+// shouldPreservePrevLocked разрешает обновлять state.json.prev текущим s.path,
+// только если текущий файл уже прошёл физический fsync либо резервная копия ещё
+// не создана (чтобы серия быстрых UpdateNoSync не затёрла единственную
+// гарантированно синхронизированную копию на диске). Вызывается под s.wmu.
+func (s *Store) shouldPreservePrevLocked() bool {
+	w := s.written.Load()
+	if w == 0 || s.synced.Load() >= w {
+		return true
+	}
+	_, err := os.Lstat(s.prevPath())
+	return errors.Is(err, os.ErrNotExist)
+}
+
 // savePrev сохраняет текущую валидную версию файла состояния в state.json.prev
 // (0600) перед атомарной подменой основного файла (IN-03). Предпочитает
 // мгновенный hardlink старого inode без копирования данных и без лишнего fsync;
 // на ФС без hardlink или при отличающихся правах делает атомарную копию.
 func (s *Store) savePrev(writeFile func(path string, data []byte, perm os.FileMode) error) {
-	fi, err := os.Stat(s.path)
+	fi, err := os.Lstat(s.path)
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
 		return
 	}

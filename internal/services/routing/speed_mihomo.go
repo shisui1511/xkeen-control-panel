@@ -503,15 +503,25 @@ func (s *Service) syncSpeedMihomo(
 	owner := s.ownerLocked()
 
 	if in.Preview {
-		if reason != "" || prevErr != nil || prev.Owner != owner ||
-			prev.Port <= 0 || prev.User == "" || prev.Pass == "" ||
-			prev.Listener != speedMihomoListener || prev.GroupName != speedMihomoGroup {
+		if reason != "" {
 			return speedMihomoEmit{}
 		}
-		return speedMihomoEmit{
-			Generation: prev.Generation, Name: speedMihomoListener, GroupName: speedMihomoGroup,
-			Port: prev.Port, User: prev.User, Pass: prev.Pass,
+		if prevErr == nil && prev.Owner == owner &&
+			prev.Port > 0 && prev.User != "" && prev.Pass != "" &&
+			prev.Listener == speedMihomoListener && prev.GroupName == speedMihomoGroup {
+			return speedMihomoEmit{
+				Generation: prev.Generation, Name: speedMihomoListener, GroupName: speedMihomoGroup,
+				Port: prev.Port, User: prev.User, Pass: prev.Pass,
+			}
 		}
+		if port, user, pass, ok := s.readSpeedMihomoListenerLocked(); ok {
+			return speedMihomoEmit{
+				Generation: hashParts("slot-mihomo", strconv.Itoa(port), user),
+				Name:       speedMihomoListener, GroupName: speedMihomoGroup,
+				Port: port, User: user, Pass: pass,
+			}
+		}
+		return speedMihomoEmit{}
 	}
 
 	if !canMint {
@@ -520,7 +530,7 @@ func (s *Service) syncSpeedMihomo(
 		}
 		if prevErr == nil && prev.Owner == owner &&
 			prev.Listener == speedMihomoListener && prev.GroupName == speedMihomoGroup &&
-			prev.Port > 0 && prev.User != "" && prev.Pass != "" && speedXrayPortReusable(prev.Port) {
+			prev.Port > 0 && prev.User != "" && prev.Pass != "" && speedMihomoPortReusable(prev.Port) {
 			return speedMihomoEmit{
 				Generation: prev.Generation, Name: speedMihomoListener, GroupName: speedMihomoGroup,
 				Port: prev.Port, User: prev.User, Pass: prev.Pass,
@@ -543,12 +553,12 @@ func (s *Service) syncSpeedMihomo(
 
 	reuse := prevErr == nil && prev.Owner == owner &&
 		prev.Listener == speedMihomoListener && prev.GroupName == speedMihomoGroup &&
-		prev.Port > 0 && prev.User != "" && prev.Pass != "" && speedXrayPortReusable(prev.Port)
+		prev.Port > 0 && prev.User != "" && prev.Pass != "" && speedMihomoPortReusable(prev.Port)
 	port, user, pass := prev.Port, prev.User, prev.Pass
 	if !reuse {
 		if pend := s.pendingSpeedMihomo; pend != nil && !pend.drop && pend.state.Owner == owner &&
 			pend.state.Port > 0 && pend.state.User != "" && pend.state.Pass != "" &&
-			speedXrayPortReusable(pend.state.Port) {
+			speedMihomoPortReusable(pend.state.Port) {
 			port, user, pass = pend.state.Port, pend.state.User, pend.state.Pass
 		} else {
 			var err error

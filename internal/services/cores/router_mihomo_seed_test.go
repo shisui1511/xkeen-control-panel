@@ -522,8 +522,20 @@ func TestRouterCoresMihomoSeedRoundTrip(t *testing.T) {
 		}
 		rtMihomoSeedKernelCheck(t, prof)
 	})
-	t.Run("sniffer: очистка ссылок rule-set без rule-providers", func(t *testing.T) {
+	t.Run("sniffer/dns: очистка ссылок rule-set без rule-providers", func(t *testing.T) {
 		const zkeenLike = "mode: rule\n" +
+			"dns:\n" +
+			"  enable: true\n" +
+			"  nameserver:\n" +
+			"    - 1.1.1.1\n" +
+			"  fake-ip-filter:\n" +
+			"    - rule-set:private_domains\n" +
+			"    - \"+.lan\"\n" +
+			"  nameserver-policy:\n" +
+			"    \"rule-set:cn_domains\": 223.5.5.5\n" +
+			"    \"rule-set:corp_domains,+.corp.test\": 10.0.0.1\n" +
+			"  proxy-server-nameserver-policy:\n" +
+			"    \"RULE-SET:only_set\": 8.8.8.8\n" +
 			"sniffer:\n" +
 			"  enable: true\n" +
 			"  sniff:\n" +
@@ -573,6 +585,18 @@ func TestRouterCoresMihomoSeedRoundTrip(t *testing.T) {
 		}
 		if _, ok := sn.Get("skip-domain"); ok {
 			t.Fatalf("опустевший skip-domain остался в sniffer: %s", seeded["sniffer"])
+		}
+		dnsObj := rtMihomoSeedObject(t, seeded["dns"])
+		if _, ok := dnsObj.Get("proxy-server-nameserver-policy"); ok {
+			t.Fatalf("опустевший proxy-server-nameserver-policy остался в dns: %s", seeded["dns"])
+		}
+		polRaw, ok := dnsObj.Get("nameserver-policy")
+		if !ok {
+			t.Fatalf("nameserver-policy пропал целиком, хотя остался +.corp.test: %s", seeded["dns"])
+		}
+		polObj := rtMihomoSeedObject(t, polRaw)
+		if _, ok := polObj.Get("+.corp.test"); !ok || polObj.Len() != 1 {
+			t.Fatalf("nameserver-policy очищен некорректно: %s", polRaw)
 		}
 		prof := rtMihomoSeedProfile(t, rtMihomoSeedSections(t, seeded, rtMihomoSeedAll...), configlayer.MihomoPorts{})
 		if strings.Contains(strings.ToLower(prof), "rule-set:") {

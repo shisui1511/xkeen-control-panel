@@ -171,11 +171,17 @@ func (s *Service) AroundKernelStop(ctx context.Context, kernel string, stop func
 	if !s.reserveOp(opKernelStop) {
 		return errCode(CodeBusy)
 	}
+	activated := false
+	defer func() {
+		if !activated {
+			s.abortReservedOp()
+		}
+	}()
 	liveKernel, on := s.takeoverLive()
 	if !on || (kernel != "" && liveKernel != kernel) {
-		s.abortReservedOp()
 		return stop()
 	}
+	activated = true
 	s.activateOpSteps(kernelStopSteps)
 	handed := false
 	defer func() {
@@ -334,7 +340,10 @@ func (s *Service) AfterKernelStart(_ context.Context) {
 	if s.ctx.Err() != nil {
 		return
 	}
-	if !s.wantsRestore() && !s.kernelStopActive() {
+	// Сначала проверяем kernelStopActive: finishKernelStop сбрасывает s.op в endOp()
+	// строго после записи disabledLive и обновления s.st, поэтому наблюдение
+	// !kernelStopActive() гарантирует отсутствие TOCTOU при последующем wantsRestore().
+	if !s.kernelStopActive() && !s.wantsRestore() {
 		return
 	}
 	s.spawn(func() {
@@ -387,19 +396,24 @@ func (s *Service) restoreDesired(ctx context.Context) error {
 	if !s.reserveOp(opRestore) {
 		return errCode(CodeBusy)
 	}
+	activated := false
+	defer func() {
+		if !activated {
+			s.abortReservedOp()
+		}
+	}()
 	pl, err := s.restorePreflight(ctx)
 	switch {
 	case errors.Is(err, errNothingToRestore):
-		s.abortReservedOp()
 		return nil
 	case err != nil:
-		s.abortReservedOp()
 		var de *Error
 		if errors.As(err, &de) && de.Code != CodeBusy && de.Code != CodeKernelStopped && de.Code != CodeDraftOpen {
 			s.setFailure(&Failure{Code: de.Code, Params: de.Params, Detail: de.Detail})
 		}
 		return err
 	}
+	activated = true
 	s.activateOpSteps(restoreSteps)
 	defer s.endOp()
 	if fail := s.runRestore(ctx, pl); fail != nil {

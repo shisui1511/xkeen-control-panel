@@ -872,11 +872,20 @@ func (s *Service) touch() {
 	s.publish()
 }
 
-// changed вызывается после каждой правки состояния: сохраняет файл состояния под
-// очередью smu, публикует событие geodata и планирует неблокирующую коалесцированную
-// пересборку уведомлений в фоне, чтобы правки вроде SetSchedule не ждали Layer.SetNotices
-// во время долгого «Применить».
+// changed вызывается после правки состояния: сохраняет файл состояния под
+// очередью smu, публикует событие geodata и синхронно пересобирает уведомления.
 func (s *Service) changed() {
+	s.changedWith(false)
+}
+
+// changedAsync сохраняет состояние и публикует событие синхронно, а пересборку
+// уведомлений ставит в неблокирующую коалесцированную горутину, чтобы пользовательские
+// правки вроде SetSchedule не ждали Layer.SetNotices во время долгого «Применить».
+func (s *Service) changedAsync() {
+	s.changedWith(true)
+}
+
+func (s *Service) changedWith(asyncNotices bool) {
 	s.mu.Lock()
 	s.seq++
 	seq := s.seq
@@ -895,7 +904,11 @@ func (s *Service) changed() {
 	}
 	s.smu.Unlock()
 	s.publish()
-	s.scheduleRebuildNotices()
+	if asyncNotices {
+		s.scheduleRebuildNotices()
+		return
+	}
+	s.rebuildNotices()
 }
 
 // publish отправляет слою событие geodata не чаще одного за publishInterval: события

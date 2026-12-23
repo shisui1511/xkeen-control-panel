@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -77,6 +79,37 @@ func (s *XrayGRPCService) Start() {
 	// Ready for on-demand connections
 }
 
+// validateLoopbackGRPCAddr проверяет и нормализует адрес Xray gRPC API строго
+// в loopback host:port (127.0.0.1 / ::1 / localhost, порт 1..65535), чтобы
+// произвольные значения api.listen из конфига не вызывали незашифрованных внешних соединений.
+func validateLoopbackGRPCAddr(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, "/?#@ \t\r\n") {
+		return "", false
+	}
+	host, portStr, err := net.SplitHostPort(s)
+	if err != nil {
+		return "", false
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return "", false
+	}
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	if !strings.EqualFold(host, "localhost") {
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return "", false
+		}
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), true
+}
+
 // Acquire gets or creates an on-demand gRPC connection and returns an xrayapi.Client
 // along with a release function. The caller MUST call release() when finished.
 func (s *XrayGRPCService) Acquire(ctx context.Context) (*xrayapi.Client, func(), error) {
@@ -99,7 +132,7 @@ func (s *XrayGRPCService) Acquire(ctx context.Context) (*xrayapi.Client, func(),
 
 	targetAddr := fallbackAddr
 	if resolver != nil {
-		if resolved := strings.TrimSpace(resolver()); resolved != "" {
+		if resolved, ok := validateLoopbackGRPCAddr(resolver()); ok {
 			targetAddr = resolved
 		}
 	}
