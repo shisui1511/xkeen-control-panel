@@ -18,6 +18,7 @@ import (
 
 	"github.com/shisui1511/xkeen-control-panel/internal/config"
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 // Каналы установщика и чистая переустановка: настоящий scripts/setup.sh этой
@@ -392,6 +393,199 @@ func TestRouterSetupChannel(t *testing.T) {
 		}
 		if status, err := p.GetJSON("/api/auth/me", nil); err != nil || status != http.StatusOK {
 			t.Errorf("живая панель стенда не отвечает после изолированного --uninstall --purge: статус %d, ошибка %v", status, err)
+		}
+	})
+
+	t.Run("ensure-updated-init-script", func(t *testing.T) {
+		dir := t.TempDir()
+		initPath := filepath.Join(dir, "S99xcp")
+		legacy := "#!/bin/sh\nENABLED=yes\nPROCS=xcp\nARGS=\"-config " + filepath.Join(dir, "config.json") + "\"\n. /opt/etc/init.d/rc.func\n"
+		if err := os.WriteFile(initPath, []byte(legacy), 0o644); err != nil {
+			t.Fatalf("запись устаревшего init-скрипта: %v", err)
+		}
+
+		updated, err := EnsureUpdatedInitScript(initPath)
+		if err != nil {
+			t.Fatalf("EnsureUpdatedInitScript: %v", err)
+		}
+		if !updated {
+			t.Fatal("EnsureUpdatedInitScript: ожидалось updated=true для устаревшего скрипта")
+		}
+
+		raw, err := os.ReadFile(initPath)
+		if err != nil {
+			t.Fatalf("чтение обновлённого init-скрипта: %v", err)
+		}
+		if !strings.Contains(string(raw), "xcp_stop()") {
+			t.Error("обновлённый init-скрипт не содержит xcp_stop()")
+		}
+		info, err := os.Stat(initPath)
+		if err != nil {
+			t.Fatalf("stat обновлённого init-скрипта: %v", err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o755 {
+			t.Errorf("права обновлённого init-скрипта = %#o, ожидались 0755", perm)
+		}
+
+		updatedAgain, err := EnsureUpdatedInitScript(initPath)
+		if err != nil {
+			t.Fatalf("повторный EnsureUpdatedInitScript: %v", err)
+		}
+		if updatedAgain {
+			t.Error("повторный EnsureUpdatedInitScript должен быть идемпотентным (updated=false)")
+		}
+
+		missingUpdated, err := EnsureUpdatedInitScript(filepath.Join(dir, "S99missing"))
+		if err != nil || missingUpdated {
+			t.Errorf("отсутствующий init-скрипт: updated=%v err=%v, ожидались false и nil", missingUpdated, err)
+		}
+
+		linkPath := filepath.Join(dir, "S99link")
+		if err := os.Symlink(initPath, linkPath); err != nil {
+			t.Fatalf("создание симлинка init-скрипта: %v", err)
+		}
+		if _, err := EnsureUpdatedInitScript(linkPath); err == nil {
+			t.Error("EnsureUpdatedInitScript должен отклонять симлинк вместо обычного файла")
+		}
+	})
+
+	t.Run("cleanup-stale-temp-files", func(t *testing.T) {
+		base := t.TempDir()
+		dataDir := filepath.Join(base, "data")
+		tmpDir := filepath.Join(base, "tmp")
+		for _, d := range []string{dataDir, tmpDir} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatalf("создание %s: %v", d, err)
+			}
+		}
+
+		oldAtomic := filepath.Join(dataDir, "atomic-old.tmp")
+		freshAtomic := filepath.Join(dataDir, "atomic-fresh.tmp")
+		regularCfg := filepath.Join(dataDir, "config.json")
+		atomicLink := filepath.Join(dataDir, "atomic-link")
+		for _, f := range []string{oldAtomic, freshAtomic, regularCfg} {
+			if err := os.WriteFile(f, []byte("{}"), 0o600); err != nil {
+				t.Fatalf("создание %s: %v", f, err)
+			}
+		}
+		if err := os.Symlink(regularCfg, atomicLink); err != nil {
+			t.Fatalf("создание симлинка %s: %v", atomicLink, err)
+		}
+
+		now := time.Now()
+		if err := os.Chtimes(oldAtomic, now.Add(-20*time.Minute), now.Add(-20*time.Minute)); err != nil {
+			t.Fatalf("os.Chtimes %s: %v", oldAtomic, err)
+		}
+		if err := os.Chtimes(regularCfg, now.Add(-2*time.Hour), now.Add(-2*time.Hour)); err != nil {
+			t.Fatalf("os.Chtimes %s: %v", regularCfg, err)
+		}
+
+		oldRestore := filepath.Join(tmpDir, "restore-old")
+		freshRestore := filepath.Join(tmpDir, "restore-fresh")
+		otherOldDir := filepath.Join(tmpDir, "other-old")
+		for _, d := range []string{oldRestore, freshRestore, otherOldDir} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatalf("создание каталога %s: %v", d, err)
+			}
+			if err := os.WriteFile(filepath.Join(d, "marker.txt"), []byte("x"), 0o600); err != nil {
+				t.Fatalf("запись маркера в %s: %v", d, err)
+			}
+		}
+		if err := os.Chtimes(oldRestore, now.Add(-2*time.Hour), now.Add(-2*time.Hour)); err != nil {
+			t.Fatalf("os.Chtimes %s: %v", oldRestore, err)
+		}
+		if err := os.Chtimes(otherOldDir, now.Add(-2*time.Hour), now.Add(-2*time.Hour)); err != nil {
+			t.Fatalf("os.Chtimes %s: %v", otherOldDir, err)
+		}
+
+		removed := utils.CleanupStaleTempFiles([]string{dataDir}, tmpDir, utils.DefaultMaxAtomicAge, utils.DefaultMaxRestoreAge)
+		if removed != 2 {
+			t.Errorf("CleanupStaleTempFiles удалил %d артефактов, ожидалось 2", removed)
+		}
+
+		for _, gone := range []string{oldAtomic, oldRestore} {
+			if _, err := os.Lstat(gone); !os.IsNotExist(err) {
+				t.Errorf("просроченный артефакт %s не удалён: err=%v", gone, err)
+			}
+		}
+		for _, kept := range []string{freshAtomic, regularCfg, atomicLink, freshRestore, otherOldDir} {
+			if _, err := os.Lstat(kept); err != nil {
+				t.Errorf("актуальный файл/каталог %s был удалён: err=%v", kept, err)
+			}
+		}
+	})
+
+	t.Run("path-validator-broken-symlink-and-datadir", func(t *testing.T) {
+		base := t.TempDir()
+		allowedDir := filepath.Join(base, "allowed")
+		outsideDir := filepath.Join(base, "outside")
+		dataDir := filepath.Join(base, "xcp-data")
+		xraySubdir := filepath.Join(dataDir, "xray")
+		outsideXray := filepath.Join(base, "xray-out")
+		for _, d := range []string{allowedDir, outsideDir, dataDir, xraySubdir, outsideXray} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatalf("создание каталога %s: %v", d, err)
+			}
+		}
+
+		// Битый симлинк, ведущий за пределы allowedDir, должен отклоняться
+		// и Validate, и ValidateUnderPath.
+		danglingEscape := filepath.Join(allowedDir, "escape.json")
+		if err := os.Symlink(filepath.Join(outsideDir, "missing.json"), danglingEscape); err != nil {
+			t.Fatalf("создание битого симлинка: %v", err)
+		}
+		pv := utils.NewPathValidator([]string{allowedDir})
+		if got, err := pv.Validate(danglingEscape); err == nil {
+			t.Errorf("PathValidator.Validate пропустил битый симлинк за пределы корня: %q", got)
+		}
+		if got, err := pv.ValidateUnderPath(danglingEscape, allowedDir); err == nil {
+			t.Errorf("PathValidator.ValidateUnderPath пропустил битый симлинк за пределы корня: %q", got)
+		}
+		validNewFile := filepath.Join(allowedDir, "ok.json")
+		if _, err := pv.Validate(validNewFile); err != nil {
+			t.Errorf("PathValidator.Validate отклонил легитимный путь %q: %v", validNewFile, err)
+		}
+		if _, err := pv.ValidateUnderPath(validNewFile, allowedDir); err != nil {
+			t.Errorf("PathValidator.ValidateUnderPath отклонил легитимный путь %q: %v", validNewFile, err)
+		}
+
+		// Default-deny изоляция DataDir: корень DataDir, config.json, xcp.env,
+		// живой и битый обратный симлинк из каталога ядра в DataDir блокируются;
+		// обычный файл в подкаталоге ядра и путь вне DataDir разрешены.
+		cfgFile := filepath.Join(dataDir, "config.json")
+		if err := os.WriteFile(cfgFile, []byte("{}"), 0o600); err != nil {
+			t.Fatalf("запись config.json: %v", err)
+		}
+		backLink := filepath.Join(xraySubdir, "leak.json")
+		if err := os.Symlink(cfgFile, backLink); err != nil {
+			t.Fatalf("создание обратного симлинка: %v", err)
+		}
+		danglingBackLink := filepath.Join(xraySubdir, "dangling-leak.json")
+		if err := os.Symlink(filepath.Join(dataDir, "future-secret.json"), danglingBackLink); err != nil {
+			t.Fatalf("создание битого обратного симлинка: %v", err)
+		}
+
+		for _, blocked := range []string{
+			dataDir,
+			cfgFile,
+			filepath.Join(dataDir, "xcp.env"),
+			backLink,
+			danglingBackLink,
+		} {
+			if !utils.IsProtectedPanelDataPath(dataDir, blocked, xraySubdir) {
+				t.Errorf("IsProtectedPanelDataPath должен блокировать %q", blocked)
+			}
+		}
+		if !utils.IsProtectedPanelDataPath(dataDir, cfgFile, dataDir) {
+			t.Error("IsProtectedPanelDataPath не должен принимать сам dataDir в качестве исключения allowedDirs")
+		}
+		for _, allowed := range []string{
+			filepath.Join(xraySubdir, "05_routing.json"),
+			filepath.Join(outsideXray, "05_routing.json"),
+		} {
+			if utils.IsProtectedPanelDataPath(dataDir, allowed, xraySubdir) {
+				t.Errorf("IsProtectedPanelDataPath не должен блокировать легитимный путь %q", allowed)
+			}
 		}
 	})
 }

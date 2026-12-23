@@ -2810,10 +2810,208 @@ func TestRouterRoutingProtected(t *testing.T) {
 		e.rtRtExpect("limits/save: действие "+action, r, http.StatusBadRequest, "action_invalid")
 	}
 
-	// Снятые маршруты — обычный 404 общего обработчика.
-	for _, path := range []string{"/api/smart-proxy/profiles", "/api/traffic/quotas", "/api/traffic/alerts"} {
+	// Снятые маршруты — обычный 404 общего обработчика (151 D-12 + 160 BKD2-06).
+	for _, path := range []string{
+		"/api/smart-proxy/profiles",
+		"/api/traffic/quotas",
+		"/api/traffic/alerts",
+		"/api/service/watchdog/status",
+		"/api/xray/reality/keygen",
+		"/api/xray/uuid",
+		"/api/traffic/stats",
+		"/api/kernels/debug",
+		"/api/kernels/xray/download",
+		"/api/update/changelog",
+	} {
 		e.rtRtExpect("снятый маршрут "+path, e.call(http.MethodGet, path, nil), http.StatusNotFound, "")
 	}
+
+	// Защита и контракт POST /api/routing/diagnose (160 BKD2-06):
+	// 401 без сессии, 403 без CSRF, 405 на GET, 400 на невалидный target/port,
+	// 200 со структурой 4 шагов на валидном целевом адресе.
+	t.Run("routing-diagnose-contract", func(t *testing.T) {
+		const diagPath = "/api/routing/diagnose"
+		c := e.with(t)
+
+		status, _, err := c.p.Request(http.MethodPost, diagPath, []byte(`{"target":"1.1.1.1"}`), routertest.AuthNone)
+		if err != nil {
+			t.Fatalf("POST %s без сессии: %v", diagPath, err)
+		}
+		if status != http.StatusUnauthorized {
+			t.Errorf("POST %s без сессии: статус %d, ожидался 401", diagPath, status)
+		}
+
+		status, _, err = c.p.Request(http.MethodPost, diagPath, []byte(`{"target":"1.1.1.1"}`), routertest.AuthNoCSRF)
+		if err != nil {
+			t.Fatalf("POST %s без CSRF: %v", diagPath, err)
+		}
+		if status != http.StatusForbidden {
+			t.Errorf("POST %s без X-CSRF-Token: статус %d, ожидался 403", diagPath, status)
+		}
+
+		if r := c.call(http.MethodGet, diagPath, nil); r.Status != http.StatusMethodNotAllowed {
+			t.Errorf("GET %s: статус %d, ожидался 405", diagPath, r.Status)
+		}
+
+		invalidCases := []struct {
+			name string
+			body map[string]any
+		}{
+			{"empty-target", map[string]any{"target": ""}},
+			{"whitespace-target", map[string]any{"target": "   "}},
+			{"bad-chars-target", map[string]any{"target": "bad host"}},
+			{"userinfo-target", map[string]any{"target": "user@example.com"}},
+			{"negative-port", map[string]any{"target": "1.1.1.1", "port": -1}},
+			{"port-too-high", map[string]any{"target": "1.1.1.1", "port": 70000}},
+		}
+		for _, tc := range invalidCases {
+			r := c.call(http.MethodPost, diagPath, tc.body)
+			c.rtRtExpect("diagnose "+tc.name, r, http.StatusBadRequest, "invalid_target")
+		}
+
+		okResp := c.callSlow(http.MethodPost, diagPath, map[string]any{"target": "1.1.1.1", "port": 443})
+		if okResp.Status != http.StatusOK {
+			t.Fatalf("POST %s (1.1.1.1:443): статус %d %s", diagPath, okResp.Status, okResp.Code)
+		}
+		obj := okResp.object(t)
+		if got, _ := obj["target"].(string); got != "1.1.1.1" {
+			t.Errorf("diagnose: target=%q, ожидался 1.1.1.1", got)
+		}
+		if got, _ := obj["port"].(float64); int(got) != 443 {
+			t.Errorf("diagnose: port=%v, ожидался 443", obj["port"])
+		}
+		if got, _ := obj["kernel"].(string); got == "" {
+			t.Error("diagnose: пустое поле kernel")
+		}
+		if _, ok := obj["broken_at"].(string); !ok {
+			t.Errorf("diagnose: отсутствует строковое поле broken_at (значение %T)", obj["broken_at"])
+		}
+		steps, _ := obj["steps"].(map[string]any)
+		if steps == nil {
+			t.Fatal("diagnose: отсутствует объект steps")
+		}
+		for _, stepName := range []string{"dns", "rule", "arbiter", "node"} {
+			stepObj, _ := steps[stepName].(map[string]any)
+			if stepObj == nil {
+				t.Errorf("diagnose: отсутствует шаг steps.%s", stepName)
+				continue
+			}
+			if st, _ := stepObj["status"].(string); st != "ok" && st != "error" && st != "skipped" {
+				t.Errorf("diagnose: steps.%s.status=%q, ожидались ok/error/skipped", stepName, st)
+			}
+		}
+	})
+
+	// Контракт dashboard_layout в GET/POST /api/settings с обязательным откатом
+	// исходного состояния (160 BKD2-06).
+	t.Run("settings-dashboard-layout", func(t *testing.T) {
+		const settingsPath = "/api/settings"
+		c := e.with(t)
+
+		origResp := c.call(http.MethodGet, settingsPath, nil)
+		if origResp.Status != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", settingsPath, origResp.Status, origResp.Code)
+		}
+		var origEnv struct {
+			DashboardLayout *config.DashboardLayout `json:"dashboard_layout"`
+		}
+		if err := json.Unmarshal(origResp.Data, &origEnv); err != nil {
+			t.Fatalf("разбор исходного GET %s: %v", settingsPath, err)
+		}
+		t.Cleanup(func() {
+			cc := e.with(t)
+			restore := map[string]any{"dashboard_layout": origEnv.DashboardLayout}
+			r := cc.call(http.MethodPost, settingsPath, restore)
+			if r.Status != http.StatusOK {
+				t.Errorf("откат dashboard_layout: %d %s", r.Status, r.Code)
+			}
+		})
+
+		invalidLayouts := []struct {
+			name string
+			body map[string]any
+			code string
+		}{
+			{
+				name: "unknown-order-widget",
+				body: map[string]any{"dashboard_layout": map[string]any{"order": []string{"unknown_widget"}}},
+				code: "invalid_dashboard_layout",
+			},
+			{
+				name: "unknown-hidden-widget",
+				body: map[string]any{"dashboard_layout": map[string]any{"hidden": []string{"unknown_widget"}}},
+				code: "invalid_dashboard_layout",
+			},
+			{
+				name: "duplicate-order",
+				body: map[string]any{"dashboard_layout": map[string]any{"order": []string{"problems", "problems"}}},
+				code: "invalid_dashboard_layout",
+			},
+			{
+				name: "duplicate-hidden",
+				body: map[string]any{"dashboard_layout": map[string]any{"hidden": []string{"traffic", "traffic"}}},
+				code: "invalid_dashboard_layout",
+			},
+			{
+				name: "hide-problems",
+				body: map[string]any{"dashboard_layout": map[string]any{"hidden": []string{"problems"}}},
+				code: "dashboard_critical_widget",
+			},
+			{
+				name: "hide-services",
+				body: map[string]any{"dashboard_layout": map[string]any{"hidden": []string{"services"}}},
+				code: "dashboard_critical_widget",
+			},
+		}
+		for _, tc := range invalidLayouts {
+			r := c.call(http.MethodPost, settingsPath, tc.body)
+			c.rtRtExpect("settings "+tc.name, r, http.StatusBadRequest, tc.code)
+		}
+
+		wantOrder := []string{"problems", "services", "traffic", "resources", "quick_actions", "system_info"}
+		wantHidden := []string{"system_info"}
+		saved := c.call(http.MethodPost, settingsPath, map[string]any{
+			"dashboard_layout": map[string]any{
+				"order":  wantOrder,
+				"hidden": wantHidden,
+			},
+		})
+		if saved.Status != http.StatusOK {
+			t.Fatalf("POST %s (валидный dashboard_layout): %d %s", settingsPath, saved.Status, saved.Code)
+		}
+
+		afterSave := c.call(http.MethodGet, settingsPath, nil)
+		if afterSave.Status != http.StatusOK {
+			t.Fatalf("GET %s после сохранения: %d %s", settingsPath, afterSave.Status, afterSave.Code)
+		}
+		var gotEnv struct {
+			DashboardLayout *config.DashboardLayout `json:"dashboard_layout"`
+		}
+		if err := json.Unmarshal(afterSave.Data, &gotEnv); err != nil {
+			t.Fatalf("разбор GET %s после сохранения: %v", settingsPath, err)
+		}
+		if gotEnv.DashboardLayout == nil {
+			t.Fatal("GET /api/settings: dashboard_layout == nil после сохранения")
+		}
+		if !slices.Equal(gotEnv.DashboardLayout.Order, wantOrder) {
+			t.Errorf("dashboard_layout.order = %v, ожидалось %v", gotEnv.DashboardLayout.Order, wantOrder)
+		}
+		if !slices.Equal(gotEnv.DashboardLayout.Hidden, wantHidden) {
+			t.Errorf("dashboard_layout.hidden = %v, ожидалось %v", gotEnv.DashboardLayout.Hidden, wantHidden)
+		}
+
+		resetResp := c.call(http.MethodPost, settingsPath, map[string]any{"dashboard_layout": nil})
+		if resetResp.Status != http.StatusOK {
+			t.Fatalf("POST %s (сброс dashboard_layout=null): %d %s", settingsPath, resetResp.Status, resetResp.Code)
+		}
+		afterReset := c.call(http.MethodGet, settingsPath, nil)
+		if afterReset.Status != http.StatusOK {
+			t.Fatalf("GET %s после сброса: %d %s", settingsPath, afterReset.Status, afterReset.Code)
+		}
+		if _, exists := afterReset.object(t)["dashboard_layout"]; exists {
+			t.Error("GET /api/settings: dashboard_layout остался после сброса null")
+		}
+	})
 }
 
 func TestRouterHeavyAdmission(t *testing.T) {
