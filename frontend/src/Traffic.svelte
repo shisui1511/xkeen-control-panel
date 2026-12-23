@@ -523,7 +523,8 @@
       const res = await apiFetch('/api/xray/grpc/monitoring', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: targetState })
+        body: JSON.stringify({ enabled: targetState }),
+        timeoutMs: 120_000
       });
       const data = await res.json();
       if (res.status === 401) return;

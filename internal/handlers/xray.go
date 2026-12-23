@@ -118,6 +118,9 @@ func (a *API) XrayGRPCMonitoring(w http.ResponseWriter, r *http.Request) {
 			a.errorResponse(w, fmt.Sprintf("invalid config path: %v", err), http.StatusBadRequest)
 			return
 		}
+		if a.rejectProtectedPath(w, r, configPath, cleanPath) {
+			return
+		}
 		configPath = cleanPath
 	}
 

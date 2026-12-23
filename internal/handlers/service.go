@@ -407,6 +407,9 @@ func (a *API) serviceApply(w http.ResponseWriter, r *http.Request) {
 			a.errorResponse(w, a.t(r, "config.path_not_allowed"), http.StatusForbidden)
 			return
 		}
+		if a.rejectProtectedPath(w, r, path, cleanPath) {
+			return
+		}
 		target = a.kernelForConfigPath(cleanPath)
 	} else {
 		target = r.URL.Query().Get("kernel")

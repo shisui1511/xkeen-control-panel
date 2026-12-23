@@ -286,14 +286,50 @@ func shouldExcludeFromDiagnostics(path string) bool {
 func isPrivatePanelEntry(name string) bool {
 	lower := strings.ToLower(name)
 	switch lower {
-	case "config.json", "sessions.json", "xcp.env", "dns_takeover.json",
+	case "config.json", "sessions.json", "ratelimit.json", "setup_code", "xcp.env",
+		"dns_takeover.json", "config_layer_state.json", "geodata_state.json",
+		"update-auto.json", "restart_log.json", "channels.json", "channel",
+		"xcp_hwid.txt", "templates.json", "assets-definition.json",
+		"cert.pem", "key.pem",
+		"config_layer", "configlayer", "sources", "geodata", "kernels", "diag",
+		"mihomo-profiles", "tmp", "cache",
 		"ssl", "subscriptions", "snapshots", "backups", "backup", "legacy":
 		return true
 	}
 	return strings.HasPrefix(lower, "traffic") ||
 		strings.HasPrefix(lower, "speed-") ||
+		strings.HasPrefix(lower, "speedtest-") ||
 		strings.HasPrefix(lower, "atomic-") ||
-		strings.HasPrefix(lower, "restore-")
+		strings.HasPrefix(lower, "restore-") ||
+		strings.HasSuffix(lower, ".pem") ||
+		strings.HasSuffix(lower, ".key")
+}
+
+// isPrivatePanelPathInDataDir checks both the basename and the top-level
+// relative path segment under DataDir (raw and symlink-resolved), preventing
+// symlinks inside DataDir from leaking nested private panel artifacts.
+func isPrivatePanelPathInDataDir(cleanData, resolvedData, candidate string) bool {
+	if candidate == "" {
+		return false
+	}
+	cleanCand := filepath.Clean(candidate)
+	if isPrivatePanelEntry(filepath.Base(cleanCand)) {
+		return true
+	}
+	for _, root := range []string{cleanData, resolvedData} {
+		if root == "" {
+			continue
+		}
+		rel, err := filepath.Rel(root, cleanCand)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		firstSeg, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+		if isPrivatePanelEntry(firstSeg) {
+			return true
+		}
+	}
+	return false
 }
 
 // addFileToTar builds a tar header and writes the file content into the tar writer.
@@ -374,9 +410,10 @@ func (a *API) walkDiagnosticConfigDir(tw *tar.Writer, dir, prefix string) {
 	// конфигурация), защищаем известные приватные файлы/подкаталоги панели; во
 	// всех остальных случаях действует строгий default-deny IsProtectedPanelDataPath.
 	dirIsDataDir := false
+	var cleanData, resolvedData string
 	if a.cfg.DataDir != "" {
-		cleanData := filepath.Clean(a.cfg.DataDir)
-		resolvedData := cleanData
+		cleanData = filepath.Clean(a.cfg.DataDir)
+		resolvedData = cleanData
 		if rd, rerr := filepath.EvalSymlinks(cleanData); rerr == nil {
 			resolvedData = rd
 		}
@@ -388,7 +425,7 @@ func (a *API) walkDiagnosticConfigDir(tw *tar.Writer, dir, prefix string) {
 			return true
 		}
 		if dirIsDataDir {
-			return isPrivatePanelEntry(filepath.Base(p))
+			return isPrivatePanelPathInDataDir(cleanData, resolvedData, p)
 		}
 		return utils.IsProtectedPanelDataPath(a.cfg.DataDir, p, a.cfg.XRayConfigDir, a.cfg.MihomoConfigDir)
 	}
@@ -474,7 +511,9 @@ func (a *API) DiagnosticsDownload(w http.ResponseWriter, r *http.Request) {
 	// 2. iptables-save (redacted via sanitizeDiagnosticFile)
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "iptables-save").Output()
+	iptCmd := exec.CommandContext(ctx, "iptables-save")
+	iptCmd.WaitDelay = 2 * time.Second
+	out, err := iptCmd.Output()
 	if err != nil {
 		out = []byte("iptables-save unavailable: " + err.Error())
 	}

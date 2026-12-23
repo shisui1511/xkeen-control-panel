@@ -213,12 +213,14 @@ export async function apiFetch(url: string, options: ApiFetchOptions = {}): Prom
       err && typeof err === 'object' && 'name' in err
         ? (err as { name?: unknown }).name
         : undefined;
+    const isAborted =
+      errName === 'AbortError' || errName === 'TimeoutError' || Boolean(externalSignal?.aborted);
     // A rejected fetch() (TypeError, connection refused/reset) means the
     // panel process itself is unreachable — the restart/update/deploy case
     // D-20 targets. An aborted or timed-out request (component unmount,
     // poller cancellation, slow operation timeout) is not an outage and must
     // not trigger the banner.
-    if (errName !== 'AbortError' && errName !== 'TimeoutError') {
+    if (!isAborted) {
       reportPanelUnreachable();
     }
     throw err;

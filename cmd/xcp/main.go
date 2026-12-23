@@ -1253,10 +1253,22 @@ func cleanupStaleDataFiles(cfg *config.Config) {
 		cfg.XRayConfigDir,
 		cfg.MihomoConfigDir,
 	}
+	if cfg.XRayConfigDir != "" {
+		dirs = append(dirs, filepath.Join(cfg.XRayConfigDir, "backups"))
+	}
+	if cfg.MihomoConfigDir != "" {
+		dirs = append(dirs,
+			filepath.Join(cfg.MihomoConfigDir, "profiles"),
+			filepath.Join(cfg.MihomoConfigDir, "backups"),
+		)
+	}
 	if cfg.DataDir != "" {
 		dirs = append(dirs,
-			filepath.Join(cfg.DataDir, "configlayer"),
-			filepath.Join(cfg.DataDir, "sources"),
+			filepath.Join(cfg.DataDir, "config_layer", "snapshots"),
+			filepath.Join(cfg.DataDir, "config_layer", "diag"),
+			filepath.Join(cfg.DataDir, "snapshots"),
+			filepath.Join(cfg.DataDir, "kernels"),
+			filepath.Join(cfg.DataDir, "backup", "config-layer", "state"),
 		)
 	}
 	if cfg.ConfigPath != "" {

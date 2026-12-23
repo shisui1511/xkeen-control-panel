@@ -587,5 +587,47 @@ func TestRouterSetupChannel(t *testing.T) {
 				t.Errorf("IsProtectedPanelDataPath не должен блокировать легитимный путь %q", allowed)
 			}
 		}
+
+		// Защита приватных артефактов панели при совпадении каталога конфигов с DataDir:
+		// вложенные снимки config_layer, ключи, setup_code и ratelimit блокируются,
+		// а обычные конфиги ядра остаются видимыми.
+		for _, priv := range []string{
+			filepath.Join(dataDir, "config_layer", "snapshots", "a1b2c3d4.json"),
+			filepath.Join(dataDir, "ssl", "server.crt"),
+			filepath.Join(dataDir, "ratelimit.json"),
+			filepath.Join(dataDir, "setup_code"),
+			filepath.Join(dataDir, "speedtest-state.json"),
+			filepath.Join(dataDir, "custom.key"),
+		} {
+			if !isPrivatePanelPathInDataDir(dataDir, dataDir, priv) {
+				t.Errorf("isPrivatePanelPathInDataDir должен блокировать %q", priv)
+			}
+		}
+		if isPrivatePanelPathInDataDir(dataDir, dataDir, filepath.Join(dataDir, "05_routing.json")) {
+			t.Error("isPrivatePanelPathInDataDir не должен блокировать конфиг ядра 05_routing.json")
+		}
+
+		// Классификация терминальных прокси Mihomo, UDP-протоколов и редактуры ошибок diagnose.
+		if got := classifyDiagnoseTerminalProxy("DIRECT", "proxy"); got != "direct" {
+			t.Errorf("classifyDiagnoseTerminalProxy(DIRECT) = %q, ожидался direct", got)
+		}
+		if got := classifyDiagnoseTerminalProxy("REJECT-DROP", "Reject"); got != "reject" {
+			t.Errorf("classifyDiagnoseTerminalProxy(REJECT-DROP) = %q, ожидался reject", got)
+		}
+		if got := classifyDiagnoseTerminalProxy("Direct-NL", "Shadowsocks"); got != "" {
+			t.Errorf("classifyDiagnoseTerminalProxy(Direct-NL) = %q, ожидалась пустая строка", got)
+		}
+		if !diagnoseNodeOverUDP("wireguard") || !diagnoseNodeOverUDP("awg") || diagnoseNodeOverUDP("vless") {
+			t.Error("diagnoseNodeOverUDP классифицировал протоколы вне контракта")
+		}
+		redactedDiag := sanitizeDiagnoseError("dial https://user:secretpass@192.168.1.1:8443/sub/tok123456?token=zzz failed")
+		for _, leak := range []string{"secretpass", "tok123456", "zzz"} {
+			if strings.Contains(redactedDiag, leak) {
+				t.Errorf("sanitizeDiagnoseError оставил секрет %q: %s", leak, redactedDiag)
+			}
+		}
+		if !strings.Contains(redactedDiag, "192.168.1.1") {
+			t.Errorf("sanitizeDiagnoseError скрыл частный адрес RFC 1918: %s", redactedDiag)
+		}
 	})
 }

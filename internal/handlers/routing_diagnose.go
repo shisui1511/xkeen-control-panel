@@ -18,6 +18,7 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/services"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/proxyping"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing"
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 	"github.com/shisui1511/xkeen-control-panel/internal/xrayapi"
 )
 
@@ -188,6 +189,11 @@ func (a *API) RoutingDiagnose(w http.ResponseWriter, r *http.Request) {
 
 	// Шаг 4: Живая проба конечного узла
 	resp.Steps.Node = a.diagnoseStepNode(ctx, kernel, kernelRunning, effectiveAction, probeURL, resolvedRef, resp.Steps.Rule, resp.Steps.Arbiter)
+
+	resp.Steps.DNS.Error = sanitizeDiagnoseError(resp.Steps.DNS.Error)
+	resp.Steps.Rule.Error = sanitizeDiagnoseError(resp.Steps.Rule.Error)
+	resp.Steps.Arbiter.Error = sanitizeDiagnoseError(resp.Steps.Arbiter.Error)
+	resp.Steps.Node.Error = sanitizeDiagnoseError(resp.Steps.Node.Error)
 
 	switch {
 	case resp.Steps.DNS.Status == "error":
@@ -593,15 +599,30 @@ func (a *API) diagnoseStepRule(ctx context.Context, host string, port int, isIP 
 	}
 }
 
-func normalizeDiagnoseAction(action, target string) string {
-	for _, raw := range []string{action, target} {
-		v := strings.ToLower(strings.TrimSpace(raw))
-		switch v {
+func classifyDiagnoseTerminalProxy(values ...string) string {
+	for _, raw := range values {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
 		case "direct", "freedom":
 			return "direct"
-		case "reject", "reject-drop", "block", "blackhole":
+		case "reject", "reject-drop", "rejectdrop", "block", "blackhole":
 			return "reject"
-		case "proxy":
+		}
+	}
+	return ""
+}
+
+func sanitizeDiagnoseError(msg string) string {
+	if msg == "" {
+		return ""
+	}
+	return strings.TrimSpace(utils.RedactSensitiveTextPreservePrivate(msg))
+}
+func normalizeDiagnoseAction(action, target string) string {
+	if term := classifyDiagnoseTerminalProxy(action, target); term != "" {
+		return term
+	}
+	for _, raw := range []string{action, target} {
+		if strings.EqualFold(strings.TrimSpace(raw), "proxy") {
 			return "proxy"
 		}
 	}
@@ -634,6 +655,11 @@ func (a *API) diagnoseStepArbiter(ctx context.Context, kernel string, kernelRunn
 		step.Status = "skipped"
 		step.ReasonCode = "routing_unavailable"
 		step.SelectedNode = firstNonEmpty(ruleStep.SelectedProxy, ruleStep.TargetGroup, ruleStep.OutboundTag)
+		if effectiveAction == "proxy" {
+			if term := classifyDiagnoseTerminalProxy(step.SelectedNode, ruleStep.SelectedProxy, ruleStep.ProxyType); term != "" {
+				effectiveAction = term
+			}
+		}
 		step.DurationMs = time.Since(start).Milliseconds()
 		return step, "", effectiveAction, probeURL
 	}
@@ -656,6 +682,11 @@ func (a *API) diagnoseStepArbiter(ctx context.Context, kernel string, kernelRunn
 		step.Managed = false
 		step.ReasonCode = "unmanaged_group"
 		step.SelectedNode = firstNonEmpty(ruleStep.SelectedProxy, ruleStep.TargetGroup, ruleStep.OutboundTag)
+		if effectiveAction == "proxy" {
+			if term := classifyDiagnoseTerminalProxy(step.SelectedNode, ruleStep.SelectedProxy, ruleStep.ProxyType); term != "" {
+				effectiveAction = term
+			}
+		}
 		step.DurationMs = time.Since(start).Milliseconds()
 		return step, "", effectiveAction, probeURL
 	}
@@ -727,6 +758,11 @@ func (a *API) diagnoseStepArbiter(ctx context.Context, kernel string, kernelRunn
 
 	if nodeRef != "" && step.SelectedProto == "" {
 		step.SelectedProto = lookupMemberProto(rv.Groups, nodeRef)
+	}
+	if effectiveAction == "proxy" {
+		if term := classifyDiagnoseTerminalProxy(step.SelectedNode, ruleStep.SelectedProxy, ruleStep.ProxyType); term != "" {
+			effectiveAction = term
+		}
 	}
 
 	if group.Hold != nil && (group.Hold.Kind == "node_missing" || group.Hold.Stalled) {
@@ -832,6 +868,14 @@ func (a *API) diagnoseStepNode(
 	switch kernel {
 	case "mihomo":
 		proxyName := firstNonEmpty(ruleStep.SelectedProxy, arbStep.SelectedNode, arbStep.CurrentLabel, ruleStep.TargetGroup)
+		if term := classifyDiagnoseTerminalProxy(proxyName, ruleStep.ProxyType); term != "" {
+			step.Action = term
+			step.Status = "skipped"
+			step.Method = "none"
+			step.ReasonCode = "action_" + term
+			step.DurationMs = time.Since(start).Milliseconds()
+			return step
+		}
 		step.NodeName = proxyName
 		step.Method = "mihomo"
 		if !kernelRunning || a.mihomoSvc == nil || !a.mihomoSvc.HasController() {
@@ -929,6 +973,14 @@ func (a *API) diagnoseNodeXray(
 	}
 
 	// Фоллбек: прямая TLS/TCP-проба хоста узла, если раннер занят или не подключён.
+	// Для UDP-протоколов (WireGuard/AmneziaWG/Hysteria2/TUIC) TCP/TLS-рукопожатие неприменимо.
+	if diagnoseNodeOverUDP(target.Node.Protocol) {
+		step.Status = "skipped"
+		step.Method = "none"
+		step.ReasonCode = "udp_direct_unsupported"
+		step.DurationMs = time.Since(start).Milliseconds()
+		return step
+	}
 	latencyMs, method, reason, err := probeDiagnoseNodeDirect(ctx, target.Node)
 	step.Method = method
 	step.DurationMs = time.Since(start).Milliseconds()
@@ -1042,7 +1094,7 @@ func probeDiagnoseNodeDirect(ctx context.Context, n nodes.Node) (latencyMs int, 
 
 func diagnoseNodeOverUDP(protocol string) bool {
 	switch strings.ToLower(protocol) {
-	case "hysteria2", "hysteria", "tuic", "wireguard":
+	case "hysteria2", "hysteria", "tuic", "wireguard", "awg":
 		return true
 	}
 	return false
