@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ParseSingbox разбирает JSON sing-box: объект с outbounds или массив outbound.
@@ -79,6 +80,7 @@ func singboxOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceErr
 		n.Protocol = "vless"
 		n.UUID = strOf(ob["uuid"])
 		n.Flow = strOf(ob["flow"])
+		n.Encryption = strOf(ob["encryption"])
 		n.PacketEncoding = strOf(ob["packet_encoding"])
 	case "vmess":
 		n.Protocol = "vmess"
@@ -128,6 +130,20 @@ func singboxOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceErr
 			ReduceRTT:         truthyOf(ob["zero_rtt_handshake"]),
 		}
 		alwaysTLS = true
+	case "anytls":
+		n.Protocol = "anytls"
+		n.Password = strOf(ob["password"])
+		check := parseDurationSeconds(ob["idle_session_check_interval"])
+		timeout := parseDurationSeconds(ob["idle_session_timeout"])
+		minIdle := intOf(ob["min_idle_session"])
+		if check > 0 || timeout > 0 || minIdle > 0 {
+			n.AnyTLS = &AnyTLSOpts{
+				IdleSessionCheckInterval: check,
+				IdleSessionTimeout:       timeout,
+				MinIdleSession:           minIdle,
+			}
+		}
+		alwaysTLS = true
 	case "wireguard":
 		n.Protocol = "wireguard"
 		var h string
@@ -154,8 +170,35 @@ func singboxOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceErr
 		singboxTLSIR(&n, ob, alwaysTLS)
 		singboxTransportIR(&n, mapOf(ob["transport"]))
 	}
+	if n.Protocol == "vless" && isLegacyXTLSFlow(n.Flow) {
+		if n.TLS == nil {
+			n.TLS = &TLS{}
+		}
+		n.TLS.LegacyXTLS = true
+	}
+	if detour := strings.TrimSpace(strOf(ob["detour"])); detour != "" {
+		if n.TLS == nil {
+			n.TLS = &TLS{}
+		}
+		n.TLS.SubTLS = "detour"
+	}
 	n.Text = marshalIndent(ob)
 	return n, false, nil
+}
+
+// parseDurationSeconds разбирает интервал sing-box в целых секундах (число или "30s"/"1m").
+func parseDurationSeconds(v any) int {
+	if n := intOf(v); n > 0 {
+		return n
+	}
+	s := strings.TrimSpace(strOf(v))
+	if s == "" {
+		return 0
+	}
+	if d, err := time.ParseDuration(s); err == nil && d > 0 {
+		return int(d.Seconds())
+	}
+	return 0
 }
 
 // singboxMbps — скорость sing-box (число Мбит/с) в виде строки Mihomo.
@@ -204,10 +247,49 @@ func singboxTLSIR(n *Node, ob map[string]any, alwaysTLS bool) {
 	if u := mapOf(tls["utls"]); u != nil && (u["enabled"] == nil || truthyOf(u["enabled"])) {
 		t.Fingerprint = strOf(u["fingerprint"])
 	}
+	if ech := mapOf(tls["ech"]); len(ech) > 0 && truthyOf(ech["enabled"]) {
+		t.ECHEnabled = true
+		t.ECHConfig = singboxECHConfig(ech["config"])
+		t.ECHQueryServerName = strOf(ech["query_server_name"])
+	}
 	n.TLS = t
 	if realityOn {
 		n.Reality = &Reality{PublicKey: strOf(reality["public_key"]), ShortID: strOf(reality["short_id"])}
 	}
+}
+
+// singboxECHConfig извлекает base64 ECHConfigList из поля tls.ech.config
+// (массив строк PEM или одиночная строка PEM/base64).
+func singboxECHConfig(v any) string {
+	var lines []string
+	switch x := v.(type) {
+	case []any:
+		for _, e := range x {
+			if s := strings.TrimSpace(strOf(e)); s != "" {
+				lines = append(lines, s)
+			}
+		}
+	case []string:
+		for _, s := range x {
+			if s = strings.TrimSpace(s); s != "" {
+				lines = append(lines, s)
+			}
+		}
+	case string:
+		for _, s := range strings.Split(x, "\n") {
+			if s = strings.TrimSpace(s); s != "" {
+				lines = append(lines, s)
+			}
+		}
+	}
+	var b strings.Builder
+	for _, line := range lines {
+		if strings.HasPrefix(line, "-----") {
+			continue
+		}
+		b.WriteString(line)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // singboxCertPins переводит certificate_sha256 sing-box (SHA-256 всего

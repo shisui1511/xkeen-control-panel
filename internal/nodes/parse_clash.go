@@ -29,7 +29,7 @@ var yamlStringKeys = map[string]bool{
 	"header-protection-key": true, "content-padding-addition": true, "cpa": true,
 	"rekey-after-time": true, "rekey-timeout": true, "reject-after-time": true,
 	"keepalive-timeout": true, "max-handshake-attempts": true,
-	"congestion-controller": true,
+	"congestion-controller": true, "query-server-name": true,
 }
 
 // maxYAMLDepth — предел вложенности при разворачивании дерева YAML.
@@ -304,6 +304,12 @@ func clashProxyNode(raw map[string]any) (n Node, ignore bool, err *SourceError) 
 		n.PacketEncoding = strOf(raw["packet-encoding"])
 		udp()
 		clashStreamIR(&n, raw, false)
+		if isLegacyXTLSFlow(n.Flow) {
+			if n.TLS == nil {
+				n.TLS = &TLS{}
+			}
+			n.TLS.LegacyXTLS = true
+		}
 	case "vmess":
 		n.Protocol = "vmess"
 		n.UUID = strOf(raw["uuid"])
@@ -342,6 +348,10 @@ func clashProxyNode(raw map[string]any) (n Node, ignore bool, err *SourceError) 
 				SNI:      pickStr(raw, "sni", "servername"),
 				Insecure: truthyOf(raw["skip-cert-verify"]),
 			}
+			if fp := strOf(raw["fingerprint"]); fp != "" {
+				n.TLS.PinSHA256 = []string{fp}
+			}
+			applyClashECH(n.TLS, raw)
 		}
 	case "hysteria2":
 		n.Protocol = "hysteria2"
@@ -364,6 +374,22 @@ func clashProxyNode(raw map[string]any) (n Node, ignore bool, err *SourceError) 
 			ReduceRTT:         truthyOf(raw["reduce-rtt"]),
 		}
 		n.TLS = clashPlainTLS2IR(raw)
+	case "anytls":
+		n.Protocol = "anytls"
+		n.Password = strOf(raw["password"])
+		udp()
+		n.TLS = clashPlainTLS2IR(raw)
+		n.TLS.Fingerprint = strOf(raw["client-fingerprint"])
+		check := intOf(raw["idle-session-check-interval"])
+		timeout := intOf(raw["idle-session-timeout"])
+		minIdle := intOf(raw["min-idle-session"])
+		if check > 0 || timeout > 0 || minIdle > 0 {
+			n.AnyTLS = &AnyTLSOpts{
+				IdleSessionCheckInterval: check,
+				IdleSessionTimeout:       timeout,
+				MinIdleSession:           minIdle,
+			}
+		}
 	case "wireguard":
 		n.Protocol = "wireguard"
 		var wgErr *SourceError
@@ -373,9 +399,15 @@ func clashProxyNode(raw map[string]any) (n Node, ignore bool, err *SourceError) 
 		}
 		udp()
 	default:
-		// Тип, которого модель не знает (anytls, ssh, mieru, snell, hysteria…),
+		// Тип, которого модель не знает (ssh, mieru, snell, hysteria, masque, shadowtls…),
 		// проходит насквозь: протокол — сам type, адрес и порт из Raw.
 		n.Protocol = typ
+	}
+	if sub := clashSubTLS(raw); sub != "" {
+		if n.TLS == nil {
+			n.TLS = &TLS{}
+		}
+		n.TLS.SubTLS = sub
 	}
 	n.Text = clashProxyText(raw)
 	// Ссылка на чужой прокси (dialer-proxy) висит в файле провайдера без цели: узел
@@ -403,7 +435,7 @@ func truthyOf(v any) bool {
 	return b
 }
 
-// clashPlainTLS2IR — TLS протоколов, у которых он всегда включён (hysteria2, tuic).
+// clashPlainTLS2IR — TLS протоколов, у которых он всегда включён (hysteria2, tuic, anytls).
 func clashPlainTLS2IR(raw map[string]any) *TLS {
 	t := &TLS{
 		Enabled:  true,
@@ -414,7 +446,41 @@ func clashPlainTLS2IR(raw map[string]any) *TLS {
 	if fp := strOf(raw["fingerprint"]); fp != "" {
 		t.PinSHA256 = []string{fp}
 	}
+	applyClashECH(t, raw)
 	return t
+}
+
+// applyClashECH переносит блок ech-opts прокси Clash в поля TLS.ECH*.
+func applyClashECH(t *TLS, raw map[string]any) {
+	if t == nil {
+		return
+	}
+	ech := mapOf(raw["ech-opts"])
+	if len(ech) == 0 {
+		return
+	}
+	cfg := strings.TrimSpace(strOf(ech["config"]))
+	qsn := strings.TrimSpace(strOf(ech["query-server-name"]))
+	if truthyOf(ech["enable"]) || cfg != "" || qsn != "" {
+		t.ECHEnabled = true
+		t.ECHConfig = cfg
+		t.ECHQueryServerName = qsn
+	}
+}
+
+// clashSubTLS определяет вложенную TLS-обёртку Mihomo, которую Xray не выражает.
+func clashSubTLS(raw map[string]any) string {
+	switch {
+	case len(mapOf(raw["shadow-tls-opts"])) > 0:
+		return "shadowtls"
+	case len(mapOf(raw["restls-opts"])) > 0:
+		return "restls"
+	case len(mapOf(raw["jls-opts"])) > 0:
+		return "jls"
+	case len(mapOf(raw["tlsmirror-opts"])) > 0:
+		return "tlsmirror"
+	}
+	return ""
 }
 
 func clashWireGuardIR(raw map[string]any) (*WireGuard, *SourceError) {
@@ -581,6 +647,7 @@ func clashStreamIR(n *Node, raw map[string]any, trojan bool) {
 	if fp := strOf(raw["fingerprint"]); fp != "" {
 		tls.PinSHA256 = []string{fp}
 	}
+	applyClashECH(tls, raw)
 	n.TLS = tls
 	if reality != nil {
 		n.Reality = &Reality{

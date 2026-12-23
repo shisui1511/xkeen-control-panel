@@ -26,6 +26,9 @@ func EmitXrayWithCaps(n Node, c Caps) (map[string]any, error) {
 	var settings map[string]any
 	switch proto {
 	case "vless":
+		if isLegacyXTLSFlow(n.Flow) {
+			return nil, NewError(CodeXrayRemovedXTLS)
+		}
 		user := map[string]any{"id": n.UUID, "encryption": orDefault(n.Encryption, "none")}
 		if n.Flow != "" {
 			user["flow"] = n.Flow
@@ -41,6 +44,9 @@ func EmitXrayWithCaps(n Node, c Caps) (map[string]any, error) {
 	case "trojan":
 		settings = serversSettings(n, map[string]any{"password": n.Password})
 	case "shadowsocks":
+		if !isXrayAllowedSSCipher(n.Method) {
+			return nil, NewError(CodeSSCipherRemoved, "type", n.Method)
+		}
 		if n.Plugin != "" {
 			return nil, NewError(CodeSSPluginXray, "plugin", n.Plugin)
 		}
@@ -58,10 +64,20 @@ func EmitXrayWithCaps(n Node, c Caps) (map[string]any, error) {
 		}
 	case "tuic":
 		return nil, NewError(CodeTUICXray)
+	case "anytls":
+		return nil, NewError(CodeAnyTLSXray)
+	case "ssr", "shadowsocksr":
+		return nil, NewError(CodeSSRRemoved, "scheme", "ssr")
 	case "hysteria2":
-		return nil, NewError(CodeHysteria2Xray)
+		return xrayHysteria2Outbound(n, c)
 	default:
 		return nil, NewError(CodeUnsupportedType, "type", n.Protocol)
+	}
+	if n.TLS != nil && n.TLS.LegacyXTLS {
+		return nil, NewError(CodeXrayRemovedXTLS)
+	}
+	if n.TLS != nil && n.TLS.SubTLS != "" {
+		return nil, NewError(CodeUnsupportedType, "type", n.TLS.SubTLS)
 	}
 	ob := map[string]any{"protocol": proto, "settings": settings}
 	if proto == "wireguard" {
@@ -156,12 +172,21 @@ func pinsRequested(t *TLS) bool {
 	return t != nil && (len(t.PinSHA256) > 0 || len(t.PinPubKeySHA256) > 0)
 }
 
+// tlsAlwaysEnabled — протоколы, у которых TLS всегда включён.
+func tlsAlwaysEnabled(n Node) bool {
+	switch normProtocol(n.Protocol) {
+	case "hysteria2", "tuic", "anytls":
+		return true
+	}
+	return false
+}
+
 // pinLostInsecure — проверка сертификата отключена, а заданное закрепление ядро
 // не выражает (открытый ключ или значение не sha256). Без закрепления ядро с
 // отключённой проверкой доверяло бы любому серверу, поэтому узел не уходит ни в
 // одно ядро. Reality сертификат не проверяет, правило к нему не применяется.
 func pinLostInsecure(n Node) bool {
-	return n.Reality == nil && n.TLS != nil && n.TLS.Enabled && n.TLS.Insecure &&
+	return n.Reality == nil && n.TLS != nil && (n.TLS.Enabled || tlsAlwaysEnabled(n)) && n.TLS.Insecure &&
 		pinsRequested(n.TLS) && len(normPins(n.TLS.PinSHA256)) == 0
 }
 
@@ -169,7 +194,7 @@ func pinLostInsecure(n Node) bool {
 // попала: открытый ключ не выражается, значение не sha256, а Mihomo пишет только
 // первое из нескольких. Ядро проверяет сертификат цепочкой доверия.
 func pinsDropped(n Node, kernel string) bool {
-	if n.Reality != nil || n.TLS == nil || !n.TLS.Enabled {
+	if n.Reality != nil || n.TLS == nil || (!n.TLS.Enabled && !tlsAlwaysEnabled(n)) {
 		return false
 	}
 	if len(n.TLS.PinPubKeySHA256) > 0 {
@@ -180,6 +205,145 @@ func pinsDropped(n Node, kernel string) bool {
 		return true
 	}
 	return kernel == kernelMihomo && len(pins) > 1
+}
+
+// normXrayBandwidth приводит скорость Hysteria2 к формату Xray finalmask.quicParams:
+// голые числа ("100") превращаются в "100 mbps" (Xray Bandwidth.Bps трактует число
+// без суффикса как биты/с и падает при < 65536 Bps), единицы приводятся к нижнему регистру.
+func normXrayBandwidth(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if v, err := strconv.ParseFloat(s, 64); err == nil {
+		if v <= 0 {
+			return ""
+		}
+		return s + " mbps"
+	}
+	low := strings.ToLower(s)
+	numEnd := 0
+	for numEnd < len(low) && ((low[numEnd] >= '0' && low[numEnd] <= '9') || low[numEnd] == '.') {
+		numEnd++
+	}
+	if numEnd > 0 {
+		if v, err := strconv.ParseFloat(low[:numEnd], 64); err == nil && v <= 0 {
+			return ""
+		}
+	}
+	return low
+}
+
+// xrayECHConfigList возвращает значение tlsSettings.echConfigList для Xray.
+func xrayECHConfigList(t *TLS) string {
+	if t == nil {
+		return ""
+	}
+	return strings.TrimSpace(t.ECHConfig)
+}
+
+// xrayHysteria2Outbound строит нативный outbound Hysteria2 для Xray-core >= 26.11.9
+// (protocol: "hysteria", version: 2, finalmask для salamander/udphop/brutal).
+func xrayHysteria2Outbound(n Node, c Caps) (map[string]any, error) {
+	if !c.XrayHysteria2.OK {
+		return nil, NewError(CodeNeedsXray, "kernel_min", orDefault(c.XrayHysteria2.Min, "26.11.9"))
+	}
+	if n.TLS != nil && n.TLS.LegacyXTLS {
+		return nil, NewError(CodeXrayRemovedXTLS)
+	}
+	if n.TLS != nil && n.TLS.SubTLS != "" {
+		return nil, NewError(CodeUnsupportedType, "type", n.TLS.SubTLS)
+	}
+	if pinLostInsecure(n) {
+		return nil, NewError(CodePinNotExpressible)
+	}
+	if xrayInsecureForbidden(n) {
+		return nil, NewError(CodeXrayNoInsecure)
+	}
+	if n.Hy2 != nil && n.Hy2.Obfs != "" && !strings.EqualFold(n.Hy2.Obfs, "salamander") {
+		return nil, NewError(CodeUnsupportedType, "type", n.Hy2.Obfs)
+	}
+	settings := map[string]any{
+		"version": 2,
+		"address": n.Host,
+		"port":    n.Port,
+	}
+	hs := map[string]any{"version": 2}
+	if n.Password != "" {
+		hs["auth"] = n.Password
+	}
+	ts := map[string]any{}
+	var alpn []string
+	if n.TLS != nil {
+		if n.TLS.SNI != "" {
+			ts["serverName"] = n.TLS.SNI
+		}
+		alpn = n.TLS.ALPN
+		if fp, _ := XrayFingerprint(n.TLS.Fingerprint, false); fp != "" {
+			ts["fingerprint"] = fp
+		}
+		if pins := normPins(n.TLS.PinSHA256); len(pins) > 0 {
+			ts["pinnedPeerCertSha256"] = strings.Join(pins, ",")
+		}
+		if ech := xrayECHConfigList(n.TLS); ech != "" {
+			ts["echConfigList"] = ech
+		}
+	}
+	if len(alpn) == 0 {
+		alpn = []string{"h3"}
+	}
+	ts["alpn"] = stringsToAny(alpn)
+
+	ss := map[string]any{
+		"network":          "hysteria",
+		"hysteriaSettings": hs,
+		"security":         "tls",
+		"tlsSettings":      ts,
+	}
+
+	fm := map[string]any{}
+	var udp []any
+	if n.Hy2 != nil {
+		if strings.EqualFold(n.Hy2.Obfs, "salamander") {
+			udp = append(udp, map[string]any{
+				"type":     "salamander",
+				"settings": map[string]any{"password": n.Hy2.ObfsPassword},
+			})
+		}
+		if ports := strings.TrimSpace(n.Hy2.Ports); ports != "" {
+			udp = append(udp, map[string]any{
+				"type": "udphop",
+				"settings": map[string]any{
+					"mode":        "intervalRemote",
+					"remotePorts": ports,
+				},
+			})
+		}
+		up := normXrayBandwidth(n.Hy2.Up)
+		down := normXrayBandwidth(n.Hy2.Down)
+		if up != "" || down != "" {
+			qp := map[string]any{"congestion": "brutal"}
+			if up != "" {
+				qp["brutalUp"] = up
+			}
+			if down != "" {
+				qp["brutalDown"] = down
+			}
+			fm["quicParams"] = qp
+		}
+	}
+	if len(udp) > 0 {
+		fm["udp"] = udp
+	}
+	if len(fm) > 0 {
+		ss["finalmask"] = fm
+	}
+
+	return map[string]any{
+		"protocol":       "hysteria",
+		"settings":       settings,
+		"streamSettings": ss,
+	}, nil
 }
 
 func stringsToAny(in []string) []any {
@@ -327,7 +491,7 @@ func xrayStream(n Node, c Caps) (map[string]any, error) {
 			}
 			ss["kcpSettings"] = k
 		}
-	case "h2", "http", "quic":
+	case "h2", "h3", "http", "quic", "domainsocket", "ds":
 		return nil, NewError(CodeXrayNoHTTPTransport, "network", network)
 	default:
 		return nil, NewError(CodeUnsupportedType, "type", network)
@@ -357,6 +521,9 @@ func xrayStream(n Node, c Caps) (map[string]any, error) {
 		ss["security"] = "reality"
 		ss["realitySettings"] = rs
 	case n.TLS != nil && n.TLS.Enabled:
+		if n.TLS.LegacyXTLS {
+			return nil, NewError(CodeXrayRemovedXTLS)
+		}
 		if pinLostInsecure(n) {
 			return nil, NewError(CodePinNotExpressible)
 		}
@@ -377,6 +544,9 @@ func xrayStream(n Node, c Caps) (map[string]any, error) {
 			// Xray 26.x: строка, несколько хешей — через запятую (массив отвергается)
 			ts["pinnedPeerCertSha256"] = strings.Join(pins, ",")
 		}
+		if ech := xrayECHConfigList(n.TLS); ech != "" {
+			ts["echConfigList"] = ech
+		}
 		ss["security"] = "tls"
 		ss["tlsSettings"] = ts
 	}
@@ -389,7 +559,7 @@ func xrayStream(n Node, c Caps) (map[string]any, error) {
 // узел принимается: поле allowInsecure не пишется, сертификат сверяется по хешу.
 // Reality сертификат не проверяет вовсе.
 func xrayInsecureForbidden(n Node) bool {
-	return n.Reality == nil && n.TLS != nil && n.TLS.Enabled && n.TLS.Insecure && len(normPins(n.TLS.PinSHA256)) == 0
+	return n.Reality == nil && n.TLS != nil && (n.TLS.Enabled || tlsAlwaysEnabled(n)) && n.TLS.Insecure && len(normPins(n.TLS.PinSHA256)) == 0
 }
 
 // xrayPinsValid повторяет разбор tlsSettings.pinnedPeerCertSha256 в Xray 26.x:
@@ -425,12 +595,36 @@ func checkXrayRaw(raw map[string]any, c Caps) *SourceError {
 	if _, ok := raw["transport"]; ok {
 		return NewError(CodeXrayForbiddenKey, "key", "transport")
 	}
+	proto := strings.ToLower(strings.TrimSpace(strOf(raw["protocol"])))
+	switch proto {
+	case "hysteria", "hysteria2":
+		if !c.XrayHysteria2.OK {
+			return NewError(CodeNeedsXray, "kernel_min", orDefault(c.XrayHysteria2.Min, "26.11.9"))
+		}
+	case "anytls":
+		return NewError(CodeAnyTLSXray)
+	case "ssr", "shadowsocksr":
+		return NewError(CodeSSRRemoved, "scheme", "ssr")
+	case "shadowsocks":
+		srv := xrayServer(mapOf(raw["settings"]))
+		if method := strOf(srv["method"]); !isXrayAllowedSSCipher(method) {
+			return NewError(CodeSSCipherRemoved, "type", method)
+		}
+	case "vless":
+		_, user := xrayVnext(mapOf(raw["settings"]))
+		if isLegacyXTLSFlow(strOf(user["flow"])) {
+			return NewError(CodeXrayRemovedXTLS)
+		}
+	}
 	ss, _ := raw["streamSettings"].(map[string]any)
 	if ss == nil {
 		return nil
 	}
 	if _, ok := ss["transport"]; ok {
 		return NewError(CodeXrayForbiddenKey, "key", "transport")
+	}
+	if strings.EqualFold(strings.TrimSpace(strOf(ss["security"])), "xtls") || ss["xtlsSettings"] != nil {
+		return NewError(CodeXrayRemovedXTLS)
 	}
 	if tls, ok := ss["tlsSettings"].(map[string]any); ok {
 		if rawTruthy(tls["allowInsecure"]) {
@@ -459,7 +653,7 @@ func checkXrayRaw(raw map[string]any, c Caps) *SourceError {
 			return NewError(CodeXrayNoHTTPTransport, "network", strings.ToLower(v))
 		}
 	}
-	for _, k := range []string{"httpSettings", "quicSettings"} {
+	for _, k := range []string{"httpSettings", "quicSettings", "dsSettings"} {
 		if _, ok := ss[k]; ok {
 			return NewError(CodeXrayNoHTTPTransport, "key", k)
 		}
@@ -498,10 +692,60 @@ func checkXrayRaw(raw map[string]any, c Caps) *SourceError {
 
 func isRemovedTransport(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "h2", "http", "quic":
+	case "h2", "h3", "http", "quic", "domainsocket", "ds":
 		return true
 	}
 	return false
+}
+
+// isLegacyXTLSFlow сообщает, что flow относится к удалённому в Xray 26.x
+// режиму XTLS (direct/splice/origin); актуальный xtls-rprx-vision разрешён.
+func isLegacyXTLSFlow(flow string) bool {
+	switch strings.ToLower(strings.TrimSpace(flow)) {
+	case "xtls-rprx-direct", "xtls-rprx-direct-udp443",
+		"xtls-rprx-splice", "xtls-rprx-splice-udp443",
+		"xtls-rprx-origin", "xtls-rprx-origin-udp443":
+		return true
+	}
+	return false
+}
+
+// xrayAllowedSSCiphers — единственный набор шифров Shadowsocks (AEAD + SS-2022),
+// поддерживаемый в Xray-core v26.11.9.
+var xrayAllowedSSCiphers = setOf(
+	"aes-128-gcm", "aead_aes_128_gcm",
+	"aes-256-gcm", "aead_aes_256_gcm",
+	"chacha20-poly1305", "aead_chacha20_poly1305", "chacha20-ietf-poly1305",
+	"xchacha20-poly1305", "aead_xchacha20_poly1305", "xchacha20-ietf-poly1305",
+	"2022-blake3-aes-128-gcm",
+	"2022-blake3-aes-256-gcm",
+	"2022-blake3-chacha20-poly1305",
+)
+
+func isXrayAllowedSSCipher(method string) bool {
+	return xrayAllowedSSCiphers[strings.ToLower(strings.TrimSpace(method))]
+}
+
+// removedStreamSSCiphers — удалённые небезопасные stream-шифры Shadowsocks,
+// отклоняемые парсером ссылок и эмиттером Clash.
+var removedStreamSSCiphers = setOf(
+	"rc4", "rc4-md5", "rc4-md5-6",
+	"aes-128-cfb", "aes-192-cfb", "aes-256-cfb",
+	"aes-128-ctr", "aes-192-ctr", "aes-256-ctr",
+	"bf-cfb",
+	"camellia-128-cfb", "camellia-192-cfb", "camellia-256-cfb",
+	"des-cfb",
+	"salsa20", "chacha20", "chacha20-ietf",
+	"seed-cfb", "idea-cfb", "cast5-cfb",
+	"table",
+)
+
+func isRemovedStreamSSCipher(method string) bool {
+	m := strings.ToLower(strings.TrimSpace(method))
+	if removedStreamSSCiphers[m] {
+		return true
+	}
+	return strings.HasPrefix(m, "rc4-md5") || strings.HasSuffix(m, "-cfb") || strings.HasSuffix(m, "-ctr")
 }
 
 // rawTruthy — значение флага из JSON: bool или строка.

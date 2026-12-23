@@ -50,6 +50,10 @@ func ParseLink(line string) (Node, error) {
 		n, err = parseHysteria(line, "hysteria")
 	case "tuic":
 		n, err = parseTUIC(line)
+	case "anytls":
+		n, err = parseAnyTLS(line)
+	case "ssr", "ssd":
+		return Node{}, NewError(CodeSSRRemoved, "scheme", scheme)
 	case "socks", "socks5":
 		n, err = parseSocksHTTP(line, "socks")
 	case "http", "http-proxy":
@@ -223,14 +227,63 @@ func applyStream(n *Node, q map[string]string, defaultSecurity string) error {
 		Insecure:    queryInsecure(q),
 		PinSHA256:   splitList(pick(q, "pcs", "pinsha256", "pin_sha256")),
 	}
+	applyQueryECH(tls, q["ech"])
 	switch security {
-	case "tls", "xtls":
+	case "tls":
+		n.TLS = tls
+	case "xtls":
+		tls.LegacyXTLS = true
 		n.TLS = tls
 	case "reality":
 		n.TLS = tls
 		n.Reality = &Reality{PublicKey: strings.TrimSpace(q["pbk"]), ShortID: q["sid"], SpiderX: q["spx"]}
 	}
 	return nil
+}
+
+// applyQueryECH разбирает параметр ech из share-ссылки: доменное имя попадает в
+// ECHQueryServerName, base64/Xray-строка (в том числе domain+https://...) — в ECHConfig.
+func applyQueryECH(t *TLS, raw string) {
+	if t == nil {
+		return
+	}
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return
+	}
+	t.ECHEnabled = true
+	if truthy(s) {
+		return
+	}
+	if strings.Contains(s, "://") {
+		t.ECHConfig = s
+		return
+	}
+	if isECHDomainName(s) {
+		t.ECHQueryServerName = s
+		return
+	}
+	// В net/url.ParseQuery неэкранированный '+' в base64 превращается в пробел.
+	if strings.Contains(s, " ") {
+		if fixed := strings.ReplaceAll(s, " ", "+"); func() bool { _, err := decodeBase64Any(fixed); return err == nil }() {
+			t.ECHConfig = fixed
+			return
+		}
+	}
+	t.ECHConfig = s
+}
+
+func isECHDomainName(s string) bool {
+	if !strings.Contains(s, ".") || strings.HasPrefix(s, ".") || strings.HasSuffix(s, ".") {
+		return false
+	}
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func defaultName(host string, port int) string {
@@ -265,6 +318,12 @@ func parseVless(line string) (Node, error) {
 	}
 	if err := applyStream(&n, q, ""); err != nil {
 		return Node{}, err
+	}
+	if isLegacyXTLSFlow(n.Flow) {
+		if n.TLS == nil {
+			n.TLS = &TLS{}
+		}
+		n.TLS.LegacyXTLS = true
 	}
 	return n, nil
 }
@@ -388,6 +447,7 @@ func parseVmess(line string) (Node, error) {
 			Fingerprint: jsonString(m["fp"]),
 			Insecure:    queryInsecure(vmQ),
 		}
+		applyQueryECH(n.TLS, jsonString(m["ech"]))
 	}
 	return n, nil
 }
@@ -461,6 +521,9 @@ func parseShadowsocks(line string) (Node, error) {
 	if !ok || method == "" {
 		return Node{}, NewError(CodeUnrecognized)
 	}
+	if isRemovedStreamSSCipher(method) {
+		return Node{}, NewError(CodeSSCipherRemoved, "type", method)
+	}
 	host, portStr, err := net.SplitHostPort(hostport)
 	port, perr := strconv.Atoi(portStr)
 	if err != nil || perr != nil || host == "" || port < 1 || port > 65535 {
@@ -532,6 +595,7 @@ func parseHysteria(line, protocol string) (Node, error) {
 			PinSHA256: splitList(pick(q, "pinsha256", "pin_sha256")),
 		},
 	}
+	applyQueryECH(n.TLS, q["ech"])
 	if n.Name == "" {
 		n.Name = defaultName(host, port)
 	}
@@ -579,6 +643,65 @@ func parseTUIC(line string) (Node, error) {
 			Insecure:  queryInsecure(q),
 			PinSHA256: splitList(pick(q, "pinsha256", "pin_sha256")),
 		},
+	}
+	applyQueryECH(n.TLS, q["ech"])
+	if n.Name == "" {
+		n.Name = defaultName(host, port)
+	}
+	return n, nil
+}
+
+// parseAnyTLS разбирает URI anytls://[password@]host[:port]/?sni=...&insecure=1&fp=...&alpn=...&ech=...#Name.
+// При опущенном порте используется 443; литеральный IP в sni игнорируется (RFC 6066 / anytls-go).
+func parseAnyTLS(line string) (Node, error) {
+	body, name := splitFragment(line)
+	u, err := url.Parse(body)
+	if err != nil {
+		return Node{}, NewError(CodeUnrecognized)
+	}
+	host := u.Hostname()
+	if host == "" {
+		return Node{}, NewError(CodeUnrecognized)
+	}
+	port := 443
+	if ps := u.Port(); ps != "" {
+		p, perr := strconv.Atoi(ps)
+		if perr != nil || p < 1 || p > 65535 {
+			return Node{}, NewError(CodeUnrecognized)
+		}
+		port = p
+	}
+	q := lowerQuery(u.Query())
+	sni := pick(q, "sni", "peer", "servername")
+	if net.ParseIP(strings.Trim(sni, "[]")) != nil {
+		sni = ""
+	}
+	tls := &TLS{
+		Enabled:     true,
+		SNI:         sni,
+		ALPN:        splitList(q["alpn"]),
+		Fingerprint: q["fp"],
+		Insecure:    queryInsecure(q),
+		PinSHA256:   splitList(pick(q, "pcs", "pinsha256", "pin_sha256")),
+	}
+	applyQueryECH(tls, q["ech"])
+	n := Node{
+		Name:     name,
+		Protocol: "anytls",
+		Host:     host,
+		Port:     port,
+		Password: userPassword(u),
+		TLS:      tls,
+	}
+	check := intOf(pick(q, "idle_session_check_interval", "idle-session-check-interval"))
+	timeout := intOf(pick(q, "idle_session_timeout", "idle-session-timeout"))
+	minIdle := intOf(pick(q, "min_idle_session", "min-idle-session"))
+	if check > 0 || timeout > 0 || minIdle > 0 {
+		n.AnyTLS = &AnyTLSOpts{
+			IdleSessionCheckInterval: check,
+			IdleSessionTimeout:       timeout,
+			MinIdleSession:           minIdle,
+		}
 	}
 	if n.Name == "" {
 		n.Name = defaultName(host, port)

@@ -2,6 +2,7 @@ package nodes
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net"
 	"sort"
@@ -16,7 +17,7 @@ func EmitClash(n Node) (map[string]any, error) {
 	proto := normProtocol(n.Protocol)
 	if n.Transport.Finalmask {
 		switch proto {
-		case "vless", "vmess", "trojan", "shadowsocks", "socks", "http", "hysteria2", "tuic":
+		case "vless", "vmess", "trojan", "shadowsocks", "socks", "http", "hysteria2", "tuic", "anytls":
 			return nil, NewError(CodeFinalmaskMihomo)
 		}
 	}
@@ -52,6 +53,9 @@ func EmitClash(n Node) (map[string]any, error) {
 		m["udp"] = udpValue(n)
 		return clashStream(n, m, "sni")
 	case "shadowsocks":
+		if isRemovedStreamSSCipher(n.Method) {
+			return nil, NewError(CodeSSCipherRemoved, "type", n.Method)
+		}
 		m["type"] = "ss"
 		m["cipher"] = n.Method
 		m["password"] = n.Password
@@ -94,6 +98,7 @@ func EmitClash(n Node) (map[string]any, error) {
 			if pins := normPins(n.TLS.PinSHA256); len(pins) > 0 {
 				m["fingerprint"] = pins[0]
 			}
+			applyClashECHEmit(n.TLS, m)
 		}
 	case "hysteria2":
 		m["type"] = "hysteria2"
@@ -136,6 +141,27 @@ func EmitClash(n Node) (map[string]any, error) {
 		if err := clashPlainTLS(n, m); err != nil {
 			return nil, err
 		}
+	case "anytls":
+		m["type"] = "anytls"
+		m["password"] = n.Password
+		m["udp"] = udpValue(n)
+		if err := clashPlainTLS(n, m); err != nil {
+			return nil, err
+		}
+		if n.TLS != nil && n.TLS.Fingerprint != "" {
+			m["client-fingerprint"], _ = MihomoFingerprint(n.TLS.Fingerprint, false)
+		}
+		if a := n.AnyTLS; a != nil {
+			if a.IdleSessionCheckInterval > 0 {
+				m["idle-session-check-interval"] = a.IdleSessionCheckInterval
+			}
+			if a.IdleSessionTimeout > 0 {
+				m["idle-session-timeout"] = a.IdleSessionTimeout
+			}
+			if a.MinIdleSession > 0 {
+				m["min-idle-session"] = a.MinIdleSession
+			}
+		}
 	case "wireguard":
 		if n.WG == nil {
 			return nil, NewError(CodeUnsupportedType, "type", n.Protocol)
@@ -150,7 +176,7 @@ func EmitClash(n Node) (map[string]any, error) {
 }
 
 // clashPlainTLS пишет TLS-поля протоколов, у которых TLS всегда включён
-// (hysteria2, tuic): sni, alpn, skip-cert-verify, закрепление сертификата.
+// (hysteria2, tuic, anytls): sni, alpn, skip-cert-verify, закрепление сертификата, ech-opts.
 // Отключённая проверка при закреплении, которое ядро не выражает, — отказ.
 func clashPlainTLS(n Node, m map[string]any) error {
 	t := n.TLS
@@ -172,7 +198,57 @@ func clashPlainTLS(n Node, m map[string]any) error {
 	if pins := normPins(t.PinSHA256); len(pins) > 0 {
 		m["fingerprint"] = pins[0]
 	}
+	applyClashECHEmit(t, m)
 	return nil
+}
+
+// normECHConfigStdBase64 приводит ECHConfigList к каноническому base64.StdEncoding,
+// который ожидает Mihomo (adapter/outbound/ech.go). Возвращает ("", qsn) для
+// Xray-строки вида "domain+https://...", чтобы не передавать невалидный base64 в Mihomo.
+func normECHConfigStdBase64(raw string) (cfg, fallbackQSN string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", ""
+	}
+	if strings.Contains(s, "-----BEGIN") {
+		var b strings.Builder
+		for _, line := range strings.Split(s, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "-----") {
+				continue
+			}
+			b.WriteString(line)
+		}
+		s = b.String()
+	}
+	if strings.Contains(s, "://") {
+		if before, _, ok := strings.Cut(s, "+"); ok && isECHDomainName(strings.TrimSpace(before)) {
+			return "", strings.TrimSpace(before)
+		}
+		return "", ""
+	}
+	if decoded, err := decodeBase64Any(s); err == nil && len(decoded) > 0 {
+		return base64.StdEncoding.EncodeToString(decoded), ""
+	}
+	return "", ""
+}
+
+// applyClashECHEmit записывает ech-opts для Mihomo при включённом TLS ECH.
+func applyClashECHEmit(t *TLS, m map[string]any) {
+	if t == nil || (!t.ECHEnabled && t.ECHConfig == "" && t.ECHQueryServerName == "") {
+		return
+	}
+	opts := map[string]any{"enable": true}
+	qsn := strings.TrimSpace(t.ECHQueryServerName)
+	if cfg, fbQSN := normECHConfigStdBase64(t.ECHConfig); cfg != "" {
+		opts["config"] = cfg
+	} else if qsn == "" && fbQSN != "" {
+		qsn = fbQSN
+	}
+	if qsn != "" {
+		opts["query-server-name"] = qsn
+	}
+	m["ech-opts"] = opts
 }
 
 // normMihomoIPStackMode нормализует режим стека IP для Mihomo v1.19.35:
@@ -450,6 +526,7 @@ func clashStream(n Node, m map[string]any, sniKey string) (map[string]any, error
 			if pins := normPins(n.TLS.PinSHA256); len(pins) > 0 {
 				m["fingerprint"] = pins[0]
 			}
+			applyClashECHEmit(n.TLS, m)
 			fp = n.TLS.Fingerprint
 		}
 		m["client-fingerprint"], _ = MihomoFingerprint(fp, reality)
@@ -486,6 +563,11 @@ func ClashProxy(n Node, name string) (map[string]any, error) {
 	var m map[string]any
 	if n.Origin == OriginClash && n.Raw != nil {
 		m = deepCopyMap(n.Raw)
+		if normProtocol(n.Protocol) == "shadowsocks" {
+			if cipher := strOf(m["cipher"]); isRemovedStreamSSCipher(cipher) {
+				return nil, NewError(CodeSSCipherRemoved, "type", cipher)
+			}
+		}
 		if normProtocol(n.Protocol) == "wireguard" {
 			for _, kk := range []string{"private-key", "public-key", "pre-shared-key"} {
 				if v := strOf(m[kk]); v != "" {

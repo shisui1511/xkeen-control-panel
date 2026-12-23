@@ -84,12 +84,19 @@ func Support(n Node, kernel string, c Caps) Verdict {
 }
 
 func supportXray(n Node, c Caps) Verdict {
+	proto := normProtocol(n.Protocol)
+	if proto == "hysteria2" && !c.XrayHysteria2.OK {
+		return needs(CodeNeedsXray, c.XrayHysteria2)
+	}
 	// Запреты Xray 26.x не зависят от происхождения узла: у неродного узла их
 	// отсекает проверка по IR, у родного (оригинал уходит ядру как есть) — пробная
-	// эмиссия через checkXrayRaw: allowInsecure даже с закреплением, h2/http/quic,
-	// httpSettings, Host в заголовках xhttp, отпечаток вне таблиц Xray. Вердикт OK
-	// для оригинала невозможен без успешной проверки оригинала.
+	// эмиссия через checkXrayRaw: allowInsecure даже с закреплением, h2/h3/http/quic/ds,
+	// httpSettings/quicSettings/dsSettings, xtls, Host в заголовках xhttp, отпечаток
+	// вне таблиц Xray. Вердикт OK для оригинала невозможен без успешной проверки оригинала.
 	if !nativeXray(n) && reachesXrayStream(n) {
+		if (n.TLS != nil && n.TLS.LegacyXTLS) || (proto == "vless" && isLegacyXTLSFlow(n.Flow)) {
+			return fromError(NewError(CodeXrayRemovedXTLS))
+		}
 		if network := normNetwork(n.Transport.Network); isRemovedTransport(network) {
 			return fromError(NewError(CodeXrayNoHTTPTransport, "network", network))
 		}
@@ -111,10 +118,13 @@ func supportXray(n Node, c Caps) Verdict {
 	if _, err := XrayOutboundWithCaps(n, "xcp-probe", c); err != nil {
 		return fromError(err)
 	}
-	return Verdict{OK: true, Notes: levelBNotes(n, kernelXray)}
+	return Verdict{OK: true, Notes: mergeNotes(levelBNotes(n, kernelXray), deprecationNotes(n, kernelXray))}
 }
 
 func supportMihomo(n Node, c Caps) Verdict {
+	if normProtocol(n.Protocol) == "anytls" && !c.MihomoAnyTLS.OK {
+		return needs(CodeNeedsMihomo, c.MihomoAnyTLS)
+	}
 	if normNetwork(n.Transport.Network) == "xhttp" {
 		if !c.MihomoXHTTP.OK {
 			return needs(CodeNeedsMihomo, c.MihomoXHTTP)
@@ -146,10 +156,10 @@ func nativeXray(n Node) bool { return n.Origin == OriginXrayJSON && n.Raw != nil
 // и TLS применимы только к нему, иначе они подменили бы код отказа эмиттера.
 func reachesXrayStream(n Node) bool {
 	switch normProtocol(n.Protocol) {
-	case "vless", "vmess", "trojan", "socks", "http":
+	case "vless", "vmess", "trojan", "socks", "http", "hysteria2":
 		return true
 	case "shadowsocks":
-		return n.Plugin == ""
+		return n.Plugin == "" && isXrayAllowedSSCipher(n.Method)
 	}
 	return false
 }
@@ -207,6 +217,49 @@ func levelBNotes(n Node, kernel string) []string {
 	return notes
 }
 
+// deprecationNotes возвращает неблокирующие заметки уровня B для устаревших,
+// но пока поддерживаемых механизмов Xray 26.x (включая родные узлы Xray JSON).
+// Вердикт OK при этом никогда не меняется на false.
+func deprecationNotes(n Node, kernel string) []string {
+	if kernel != kernelXray {
+		return nil
+	}
+	var notes []string
+	switch normNetwork(n.Transport.Network) {
+	case "ws", "grpc", "httpupgrade":
+		notes = append(notes, CodeNoteXrayDeprecatedTransport)
+	}
+	if normProtocol(n.Protocol) == "vmess" && n.AlterID > 0 {
+		notes = append(notes, CodeNoteVMessAlterID)
+	}
+	return notes
+}
+
+// mergeNotes объединяет два списка примечаний без дубликатов, сохраняя порядок.
+func mergeNotes(a, b []string) []string {
+	if len(b) == 0 {
+		return a
+	}
+	if len(a) == 0 {
+		return b
+	}
+	out := make([]string, 0, len(a)+len(b))
+	seen := make(map[string]bool, len(a)+len(b))
+	for _, s := range a {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	for _, s := range b {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // fingerprintEmitted — эмиттер ядра пишет отпечаток uTLS этого узла: TLS или
 // Reality у протоколов с транспортом (у hysteria2, tuic и wireguard отпечатка нет).
 func fingerprintEmitted(n Node, kernel string) bool {
@@ -218,6 +271,8 @@ func fingerprintEmitted(n Node, kernel string) bool {
 		return true
 	case "shadowsocks", "socks", "http":
 		return kernel == kernelXray
+	case "anytls":
+		return kernel == kernelMihomo && n.TLS.Fingerprint != ""
 	}
 	return false
 }
