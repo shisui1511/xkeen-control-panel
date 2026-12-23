@@ -516,7 +516,7 @@
       <span class="notice-text">
         {$t('cfg.files.drift_notice', { k: $driftCount })}
         <a
-          class="notice-link"
+          class="notice-link tap-zone-44"
           href="#/config/files"
           data-testid="config-drift-notice-link"
           onclick={openFirstDrift}
@@ -578,7 +578,7 @@
           {text}
           {#if cabinet}
             <a
-              class="notice-link"
+              class="notice-link tap-zone-44"
               href={cabinet}
               target="_blank"
               rel="noopener noreferrer"
@@ -616,7 +616,7 @@
   .config-notices .alert {
     margin: 0;
     font-size: var(--font-size-base);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
   }
 
   .config-notices .alert :global(svg) {
@@ -654,6 +654,7 @@
   .legacy-file {
     font-family: var(--font-family-mono);
     font-size: var(--font-size-sm);
+    line-height: var(--leading-mono);
     overflow-wrap: anywhere;
   }
 

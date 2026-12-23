@@ -7,6 +7,8 @@
   import Setup from './Setup.svelte';
   import AppShell from './components/shell/AppShell.svelte';
   import Button from './components/Button.svelte';
+  import Card from './components/Card.svelte';
+  import Spinner from './components/Spinner.svelte';
   import Toast from './components/Toast.svelte';
 
   let authError = $state('');
@@ -57,20 +59,23 @@
 
 {#if $authStatus === 'loading'}
   <div class="center-container">
-    <div class="card">
-      <p>{$t('app.loading')}</p>
-    </div>
+    <Card>
+      <div class="auth-loading" role="status" aria-live="polite">
+        <Spinner size={16} />
+        <span>{$t('app.loading')}</span>
+      </div>
+    </Card>
   </div>
 {:else if authError}
   <div class="center-container">
-    <div class="card auth-error-card">
+    <Card class="auth-error-card">
       <h1 class="text-center">{$t('app.conn_error')}</h1>
-      <p class="text-center text-secondary mb-3">{authError}</p>
+      <p class="text-center text-secondary mb-3" role="alert">{authError}</p>
       <p class="text-center text-secondary">{$t('app.conn_error_desc')}</p>
       <Button variant="primary" class="reload-btn" onclick={() => location.reload()}>
         {$t('app.reload')}
       </Button>
-    </div>
+    </Card>
   </div>
 {:else if $authStatus === 'setup'}
   <Setup />
@@ -83,7 +88,18 @@
 <Toast />
 
 <style>
-  .auth-error-card :global(.reload-btn) {
+  .auth-loading {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-2-5);
+  }
+
+  :global(.auth-error-card) {
+    width: 100%;
+    max-width: var(--modal-max-w);
+  }
+
+  :global(.auth-error-card .reload-btn) {
     width: 100%;
     margin-top: var(--spacing-4);
   }

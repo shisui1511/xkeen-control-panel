@@ -60,11 +60,7 @@
   >
     <span class="dock-led" aria-hidden="true"></span>
     <span class="dock-icon">
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-        <circle cx="4" cy="10" r="1.8" />
-        <circle cx="10" cy="10" r="1.8" />
-        <circle cx="16" cy="10" r="1.8" />
-      </svg>
+      <Icon name="more" size={20} />
       {#if $updateState?.has_update}
         <span
           class="dock-badge"
@@ -210,6 +206,16 @@
 
   .dock-item:active .dock-icon {
     transform: scale(0.9);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .dock-item:active .dock-icon {
+      transform: none;
+    }
+  }
+
+  :global(:root[data-motion='reduced']) .dock-item:active .dock-icon {
+    transform: none;
   }
 
   .dock-badge {

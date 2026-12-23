@@ -15,6 +15,7 @@ import {
 import { xkeenState, xkeenCardStatus } from './xkeenState';
 import { nextStep, preflightConfigReady } from './nextStep';
 import { anyKernelInstalled } from './navCaps';
+import type { BadgeTone } from '../components/Badge.svelte';
 
 interface KernelEntry {
   name: string;
@@ -42,7 +43,7 @@ export interface WatchdogStatus {
 }
 
 export interface WatchdogBadge {
-  cssClass: string;
+  tone: BadgeTone;
   labelKey: string;
   hintKey: string;
 }
@@ -157,25 +158,25 @@ const watchdogBadge = $derived.by<WatchdogBadge | null>(() => {
   switch (watchdogStatus.state) {
     case 'armed':
       return {
-        cssClass: 'badge badge--tag badge-success',
+        tone: 'success',
         labelKey: 'watchdog.state_armed',
         hintKey: 'watchdog.state_armed_hint'
       };
     case 'idle':
       return {
-        cssClass: 'badge badge--tag',
+        tone: 'neutral',
         labelKey: 'watchdog.state_idle',
         hintKey: 'watchdog.state_idle_hint'
       };
     case 'degraded':
       return {
-        cssClass: 'badge badge--tag badge-danger',
+        tone: 'danger',
         labelKey: 'watchdog.state_degraded',
         hintKey: 'watchdog.state_degraded_hint'
       };
     case 'disarmed':
       return {
-        cssClass: 'badge badge--tag badge-warning',
+        tone: 'warning',
         labelKey: 'watchdog.state_disarmed',
         hintKey: 'watchdog.state_disarmed_hint'
       };
@@ -507,7 +508,7 @@ async function restartXkeen(): Promise<void> {
   const tr = get(t);
   try {
     await serviceAction('restart');
-    showToast('success', tr('app.restart') + ' XKeen...');
+    showToast('info', tr('capsule.toast_restarting_xkeen'));
     if (restartRefreshTimer !== null) clearTimeout(restartRefreshTimer);
     restartRefreshTimer = setTimeout(() => {
       restartRefreshTimer = null;

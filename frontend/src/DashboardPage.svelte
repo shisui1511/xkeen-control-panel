@@ -7,6 +7,7 @@
   import { pullToRefresh } from './lib/gestures';
   import { shellTelemetry } from './lib/shellTelemetry.svelte';
   import PageHeader from './PageHeader.svelte';
+  import Badge from './components/Badge.svelte';
   import Button from './components/Button.svelte';
   import Icon from './lib/components/Icon.svelte';
   import Section from './components/Section.svelte';
@@ -118,9 +119,9 @@
               {#if shellTelemetry.watchdogBadge}
                 <div class="dash-watchdog-meta" title={$t(shellTelemetry.watchdogBadge.hintKey)}>
                   <span class="dash-watchdog-label">{$t('watchdog.section_title')}</span>
-                  <span class={shellTelemetry.watchdogBadge.cssClass}>
+                  <Badge variant="tag" tone={shellTelemetry.watchdogBadge.tone}>
                     {$t(shellTelemetry.watchdogBadge.labelKey)}
-                  </span>
+                  </Badge>
                 </div>
               {/if}
             {/snippet}

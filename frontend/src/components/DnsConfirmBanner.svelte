@@ -306,8 +306,8 @@
     <div class="dns-banner__actions">
       <Button
         variant="primary"
-        class="btn-sm"
-        data-testid="dns-confirm-keep"
+        size="sm"
+        testid="dns-confirm-keep"
         loading={keeping}
         disabled={busy}
         onclick={keep}
@@ -316,8 +316,8 @@
       </Button>
       <Button
         variant="secondary"
-        class="btn-sm"
-        data-testid="dns-confirm-rollback"
+        size="sm"
+        testid="dns-confirm-rollback"
         loading={rolling}
         disabled={busy}
         onclick={rollback}
@@ -344,12 +344,12 @@
     background-color: var(--bg-card);
   }
 
-  /* Иконка по первой строке заголовка (Heading 16/1.2): высота .icon-first-line — 1lh */
+  /* Иконка по первой строке заголовка (Heading 16/leading-tight): высота .icon-first-line — 1lh */
   .dns-banner__icon {
     display: inline-flex;
     flex: none;
     font-size: var(--font-size-lg);
-    line-height: 1.2;
+    line-height: var(--leading-tight);
   }
 
   .dns-banner__main {
@@ -363,7 +363,7 @@
   .dns-banner__main strong {
     font-size: var(--font-size-lg);
     font-weight: 600;
-    line-height: 1.2;
+    line-height: var(--leading-tight);
     overflow-wrap: anywhere;
   }
 
@@ -371,7 +371,7 @@
     margin: 0;
     font-size: var(--font-size-base);
     font-weight: 400;
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     color: var(--fg-primary);
     overflow-wrap: anywhere;
   }

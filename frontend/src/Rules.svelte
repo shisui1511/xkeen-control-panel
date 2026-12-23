@@ -73,17 +73,27 @@
 
   // Tab definitions
   let tabItems = $derived<TabItem[]>([
-    { value: 'providers', label: $t('rules.tab_providers'), testId: 'tab-providers' },
+    {
+      value: 'providers',
+      label: $t('rules.tab_providers'),
+      testId: 'tab-providers',
+      id: 'rules-tab-providers',
+      controls: 'rules-tabpanel'
+    },
     {
       value: 'diagnostic',
       label: $t('rules.tab_diagnostic'),
       testId: 'tab-diagnostic',
+      id: 'rules-tab-diagnostic',
+      controls: 'rules-tabpanel',
       disabled: offline
     },
     {
       value: 'all_rules',
       label: $t('rules.tab_all_rules'),
       testId: 'tab-all_rules',
+      id: 'rules-tab-all_rules',
+      controls: 'rules-tabpanel',
       disabled: offline
     }
   ]);
@@ -249,7 +259,7 @@
     {#snippet actions()}
       <Button
         variant="secondary"
-        class="btn-sm"
+        size="sm"
         loading={flushingFakeIP}
         disabled={flushingFakeIP || offline}
         title={offline ? needApiText : undefined}
@@ -260,7 +270,7 @@
       </Button>
       <Button
         variant="secondary"
-        class="btn-sm"
+        size="sm"
         loading={flushingDNS}
         disabled={flushingDNS || offline}
         title={offline ? needApiText : $t('rules.flush_dns_title')}
@@ -287,7 +297,12 @@
     {/if}
   </div>
 
-  <div class="tab-content" role="tabpanel">
+  <div
+    id="rules-tabpanel"
+    class="tab-content"
+    role="tabpanel"
+    aria-labelledby="rules-tab-{activeTab}"
+  >
     {#if !stateKnown}
       <Skeleton type="card" height="280px" />
     {:else if activeTab === 'providers'}

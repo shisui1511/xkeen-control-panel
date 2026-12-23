@@ -88,7 +88,7 @@
   async function restartMihomoFromBanner() {
     try {
       await serviceAction('restart');
-      showToast('success', $t('app.restart') + ' Mihomo...');
+      showToast('info', $t('capsule.toast_restarting_kernel', { kernel: 'Mihomo' }));
       await fetchCapabilities();
     } catch (e: unknown) {
       const err = e as { status?: number; message?: string } | null;
@@ -107,21 +107,21 @@
   <DnsConfirmBanner visible={activeBanner === 'dns'} />
 
   {#if activeBanner === 'panel-unreachable'}
-    <div class="panel-reconnect-banner" role="status" aria-live="polite">
+    <div class="alert alert-info panel-reconnect-banner" role="status" aria-live="polite">
       <Spinner size={16} />
       <span>{$t('service.panel_unreachable')}</span>
     </div>
   {:else if activeBanner === 'conflict'}
     <KernelConflictBanner />
   {:else if activeBanner === 'panel-new-version'}
-    <div class="panel-reconnect-banner" role="status" aria-live="polite">
+    <div class="alert alert-info panel-reconnect-banner" role="status" aria-live="polite">
       <span>{$t('service.panel_new_version')}</span>
       <Button variant="secondary" size="sm" onclick={() => window.location.reload()}>
         {$t('service.panel_reload')}
       </Button>
     </div>
   {:else if activeBanner === 'service-restarting'}
-    <div class="service-restarting-banner" role="status" aria-live="polite">
+    <div class="alert alert-info service-restarting-banner" role="status" aria-live="polite">
       <Spinner size={16} />
       <span>{$t('service.restarting_wait')}</span>
     </div>
@@ -154,10 +154,6 @@
     margin: var(--spacing-4) max(var(--spacing-4), var(--safe-right)) 0
       max(var(--spacing-4), var(--safe-left));
     padding: var(--spacing-4);
-    background: var(--accent-soft);
-    border: 1px solid var(--accent);
-    border-radius: var(--radius-md);
-    display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: var(--spacing-3);

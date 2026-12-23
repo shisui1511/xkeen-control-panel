@@ -143,7 +143,7 @@
       aria-expanded={isMenuOpen}
     >
       <span class="capsule-mobile">
-        <span class={['led-dot', ledClass]}></span>
+        <span class={['led-dot', ledClass]} aria-hidden="true"></span>
         <span class={['mobile-kernel', (!activeKernel || activeKernel === 'none') && 'is-wide']}>
           {kernelDisplayName}
         </span>
@@ -173,12 +173,14 @@
       onclick={toggleMenu}
       {@attach trackTrigger}
       data-label="{$t('capsule.kernel_status')}: {kernelDisplayName}"
-      aria-label={$t('capsule.quick_actions')}
+      aria-label="{$t('capsule.kernel_status')}: {kernelDisplayName} — {$t(
+        'capsule.quick_actions'
+      )}"
+      aria-haspopup="menu"
       aria-expanded={isMenuOpen}
-      title={$t('capsule.quick_actions')}
     >
-      <span class={['led-dot', ledClass]}></span>
-      <span class="rail-code">
+      <span class={['led-dot', ledClass]} aria-hidden="true"></span>
+      <span class="rail-code" aria-hidden="true">
         {$isConflict ? 'X+M' : activeKernel ? activeKernel.slice(0, 3).toUpperCase() : 'OFF'}
       </span>
     </button>
@@ -309,7 +311,7 @@
     flex-direction: column;
     flex: 1 1 auto;
     min-width: 0;
-    line-height: 1.25;
+    line-height: var(--leading-tight);
   }
 
   .kernel-name {

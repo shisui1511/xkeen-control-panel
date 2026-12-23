@@ -37,7 +37,7 @@
       aria-live={toast.type === 'error' ? 'assertive' : 'polite'}
       aria-atomic="true"
     >
-      <span class="toast__icon">
+      <span class="toast__icon" aria-hidden="true">
         <Icon name={getIconName(toast.type)} size={16} />
       </span>
       <span class="toast__message">{toast.message}</span>
@@ -144,6 +144,7 @@
     justify-content: center;
     background: transparent;
     border: 0;
+    border-radius: var(--radius-sm);
     cursor: pointer;
     touch-action: manipulation;
     color: var(--fg-dim);

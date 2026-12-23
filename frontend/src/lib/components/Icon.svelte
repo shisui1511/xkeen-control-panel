@@ -1,5 +1,6 @@
 <script module lang="ts">
   export type IconName =
+    | 'activity'
     | 'add'
     | 'arrow-down'
     | 'arrow-right'
@@ -32,6 +33,7 @@
     | 'logs'
     | 'menu'
     | 'moon'
+    | 'more'
     | 'network'
     | 'pause'
     | 'play'
@@ -106,6 +108,8 @@
   import SaveApply from './icons/SaveApply.svelte';
   import Search from './icons/Search.svelte';
   import Menu from './icons/Menu.svelte';
+  import Activity from './icons/Activity.svelte';
+  import More from './icons/More.svelte';
 
   let {
     name,
@@ -227,6 +231,10 @@
     <Search {size} {color} class={svgClass} />
   {:else if name === 'menu'}
     <Menu {size} {color} class={svgClass} />
+  {:else if name === 'activity'}
+    <Activity {size} {color} class={svgClass} />
+  {:else if name === 'more'}
+    <More {size} {color} class={svgClass} />
   {/if}
 {/snippet}
 

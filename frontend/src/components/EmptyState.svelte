@@ -131,6 +131,7 @@
   .empty-state__title {
     font-size: var(--font-size-lg);
     font-weight: 600;
+    line-height: var(--leading-tight);
     color: var(--fg-primary);
     margin: 0;
   }
@@ -143,7 +144,7 @@
   .empty-state__description {
     font-size: var(--font-size-sm);
     color: var(--fg-secondary);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     max-width: 420px;
     margin: 0;
   }

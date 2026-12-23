@@ -41,10 +41,10 @@
     {#each $runningKernels as kernel (kernel)}
       <Button
         variant="secondary"
-        class="btn-sm"
+        size="sm"
         title={$t('kernel.conflict_stop_title', { kernel: kernelLabel(kernel) })}
         ariaLabel={$t('kernel.conflict_stop_title', { kernel: kernelLabel(kernel) })}
-        data-testid={'kernel-conflict-stop-' + kernel}
+        testid={'kernel-conflict-stop-' + kernel}
         loading={stopping === kernel}
         disabled={stopping !== null}
         onclick={() => stopKernel(kernel)}
@@ -82,7 +82,7 @@
   .kernel-conflict__text strong {
     font-size: var(--font-size-lg);
     font-weight: 600;
-    line-height: 1.2;
+    line-height: var(--leading-tight);
     overflow-wrap: anywhere;
   }
 
@@ -90,7 +90,7 @@
     margin: 0;
     font-size: var(--font-size-base);
     font-weight: 400;
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     color: var(--fg-primary);
     overflow-wrap: anywhere;
   }

@@ -143,7 +143,12 @@
 
   // Page-global Ctrl+B / Cmd+B hotkey toggles icon-rail collapse (D-13),
   // ignored on mobile viewports and while a text input/textarea/select/contenteditable has focus.
+  // Escape dismisses the hover/focus rail tooltip (WCAG 1.4.13 Dismissible).
   function handleGlobalKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && railTooltip !== null) {
+      railTooltip = null;
+      return;
+    }
     if (!(e.ctrlKey || e.metaKey) || (e.key !== 'b' && e.key !== 'B') || !isDesktopViewport()) {
       return;
     }
@@ -326,17 +331,7 @@
     <summary>
       <span class="group-ttl">
         <!-- Наблюдение → activity/pulse -->
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M3 12h4l2-7 4 14 2-7h6" />
-        </svg>
+        <Icon name="activity" size={16} />
         <span class="lbl" title={$t('nav.group_observability')}>
           {$t('nav.group_observability')}
         </span>
@@ -651,15 +646,24 @@
     transform: translateY(-50%);
     background: var(--bg-deep);
     color: var(--on-deep);
+    border: 1px solid var(--on-deep-line);
     padding: var(--spacing-1-5) var(--spacing-2-5);
     border-radius: var(--radius-md);
     font-size: var(--font-size-xs);
     font-weight: 600;
-    line-height: 1.2;
+    line-height: var(--leading-tight);
     white-space: nowrap;
     pointer-events: none;
     box-shadow: var(--shadow-md);
     z-index: var(--z-popover);
+  }
+
+  @media (forced-colors: active) {
+    .rail-tooltip {
+      background: Canvas;
+      color: CanvasText;
+      border-color: CanvasText;
+    }
   }
 
   .nav-badge-update {
