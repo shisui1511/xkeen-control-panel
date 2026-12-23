@@ -84,7 +84,7 @@ func (a *API) ConfigList(w http.ResponseWriter, r *http.Request) {
 		a.errorResponse(w, a.t(r, "config.path_not_allowed"), http.StatusForbidden)
 		return
 	}
-	if a.rejectLegacyArchive(w, r, dir, cleanDir) {
+	if a.rejectProtectedPath(w, r, dir, cleanDir) {
 		return
 	}
 	// Вкладка «Файлы» видит только три каталога (D-04): данные панели, логи и
@@ -151,8 +151,8 @@ func (a *API) ConfigList(w http.ResponseWriter, r *http.Request) {
 			restricted(f)
 			continue
 		}
-		// Ссылка из видимого каталога в архив прежних данных в списке не показывается.
-		if utils.IsLegacyArchivePath(a.cfg.DataDir, f) || utils.IsLegacyArchivePath(a.cfg.DataDir, cleanF) {
+		// Ссылка из видимого каталога в архив прежних данных или защищённый DataDir не показывается.
+		if a.isProtectedConfigPath(f) || a.isProtectedConfigPath(cleanF) {
 			continue
 		}
 		// Explicit inline validation for CodeQL path sanitization
@@ -219,7 +219,7 @@ func (a *API) ConfigRead(w http.ResponseWriter, r *http.Request) {
 		}
 		cleanPath, read = safe, a.configSvc.ReadValidated
 	}
-	if a.rejectLegacyArchive(w, r, path, cleanPath) {
+	if a.rejectProtectedPath(w, r, path, cleanPath) {
 		return
 	}
 
@@ -319,7 +319,7 @@ func (a *API) ConfigSave(w http.ResponseWriter, r *http.Request) {
 		a.errorResponse(w, a.t(r, "config.path_not_allowed"), http.StatusForbidden)
 		return
 	}
-	if a.rejectLegacyArchive(w, r, path, cleanPath) {
+	if a.rejectProtectedPath(w, r, path, cleanPath) {
 		return
 	}
 	// Файл панели под управлением слоя: отказ до чтения тела и до замков.
@@ -399,6 +399,8 @@ func (a *API) ConfigSave(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	a.notifyActiveMihomoConfigSaved(cleanPath)
+
 	kernelType := detectKernelFromPath(cleanPath)
 	filename := filepath.Base(cleanPath)
 	var kVer string
@@ -425,7 +427,7 @@ func (a *API) ConfigBackups(w http.ResponseWriter, r *http.Request) {
 		a.errorResponse(w, a.t(r, "config.path_not_allowed"), http.StatusForbidden)
 		return
 	}
-	if a.rejectLegacyArchive(w, r, path, cleanPath) {
+	if a.rejectProtectedPath(w, r, path, cleanPath) {
 		return
 	}
 
@@ -500,7 +502,7 @@ func (a *API) ConfigCreate(w http.ResponseWriter, r *http.Request) {
 		a.errorResponse(w, a.t(r, "config.path_not_allowed"), http.StatusForbidden)
 		return
 	}
-	if a.rejectLegacyArchive(w, r, path, cleanPath) {
+	if a.rejectProtectedPath(w, r, path, cleanPath) {
 		return
 	}
 
@@ -550,7 +552,7 @@ func (a *API) ConfigDelete(w http.ResponseWriter, r *http.Request) {
 		}
 		cleanPath, remove = safe, a.configSvc.DeleteValidated
 	}
-	if a.rejectLegacyArchive(w, r, path, cleanPath) {
+	if a.rejectProtectedPath(w, r, path, cleanPath) {
 		return
 	}
 
@@ -602,7 +604,7 @@ func (a *API) ConfigRename(w http.ResponseWriter, r *http.Request) {
 		a.errorResponse(w, a.t(r, "config.path_not_allowed"), http.StatusForbidden)
 		return
 	}
-	if a.rejectLegacyArchive(w, r, oldPath, cleanOldPath, newPath, cleanNewPath) {
+	if a.rejectProtectedPath(w, r, oldPath, cleanOldPath, newPath, cleanNewPath) {
 		return
 	}
 
@@ -896,7 +898,7 @@ func (a *API) ConfigValidate(w http.ResponseWriter, r *http.Request) {
 		a.errorResponse(w, a.t(r, "config.path_not_allowed"), http.StatusForbidden)
 		return
 	}
-	if a.rejectLegacyArchive(w, r, req.Path, cleanPath) {
+	if a.rejectProtectedPath(w, r, req.Path, cleanPath) {
 		return
 	}
 
@@ -1023,11 +1025,22 @@ func (a *API) validateConfigAndRollback(r *http.Request, cleanPath string, data 
 	}
 	// Rollback!
 	if backupExists {
-		_ = utils.AtomicWriteFile(cleanPath, backupData, 0644)
+		_ = utils.AtomicReplaceFile(cleanPath, backupData)
 	} else {
 		_ = os.Remove(cleanPath)
 	}
 	return msg
+}
+
+// notifyActiveMihomoConfigSaved уведомляет службу Mihomo об изменении
+// активного конфига, чтобы переподключить контроллер с актуальными параметрами.
+func (a *API) notifyActiveMihomoConfigSaved(cleanPath string) {
+	if a.mihomoSvc == nil {
+		return
+	}
+	if a.isActiveMihomoConfig(cleanPath) {
+		a.mihomoSvc.NotifyControllerChanged()
+	}
 }
 
 // validateConfigContent проверяет содержимое ядром во временном каталоге, файл на
@@ -1073,13 +1086,22 @@ func (a *API) validateConfigContent(r *http.Request, cleanPath string, data []by
 	return msg
 }
 
-// rejectLegacyArchive отвечает 403 path_not_allowed и возвращает true, если хотя
-// бы один из путей (исходный или развёрнутый PathValidator) лежит в каталоге
-// архива прежних данных. Архив с адресами прежних подписок выдаётся только окном
-// закрытия; общий файловый API его не читает, не правит и не копирует в backups/.
-func (a *API) rejectLegacyArchive(w http.ResponseWriter, r *http.Request, paths ...string) bool {
+// isProtectedConfigPath сообщает, что путь ведёт в архив прежних данных или в
+// защищённый каталог данных панели DataDir вне разрешённых каталогов конфигов ядер.
+func (a *API) isProtectedConfigPath(p string) bool {
+	if p == "" {
+		return false
+	}
+	return utils.IsLegacyArchivePath(a.cfg.DataDir, p) ||
+		utils.IsProtectedPanelDataPath(a.cfg.DataDir, p, a.cfg.XRayConfigDir, a.cfg.MihomoConfigDir)
+}
+
+// rejectProtectedPath отвечает 403 config.path_not_allowed и возвращает true,
+// если хотя бы один из путей (исходный или развёрнутый PathValidator) ведёт в
+// архив прежних данных или в защищённую часть каталога данных панели DataDir.
+func (a *API) rejectProtectedPath(w http.ResponseWriter, r *http.Request, paths ...string) bool {
 	for _, p := range paths {
-		if utils.IsLegacyArchivePath(a.cfg.DataDir, p) {
+		if a.isProtectedConfigPath(p) {
 			a.errorResponse(w, a.t(r, "config.path_not_allowed"), http.StatusForbidden)
 			return true
 		}

@@ -12,6 +12,13 @@ import (
 // LogRoot is the only directory the panel reads core logs from.
 const LogRoot = "/opt/var/log"
 
+// maxSymlinkHops limits recursive symlink expansion (including dangling links)
+// to prevent symlink loops from stalling or bypassing PathValidator.
+const maxSymlinkHops = 16
+
+// ErrSymlinkLoop is returned when symlink expansion exceeds maxSymlinkHops.
+var ErrSymlinkLoop = errors.New("too many levels of symbolic links")
+
 // PathValidator validates file paths against allowed root directories to prevent path traversal attacks.
 type PathValidator struct {
 	AllowedRoots []string
@@ -59,7 +66,7 @@ func (v *PathValidator) Validate(path string) (string, error) {
 		}
 
 		resolvedRoot := absRoot
-		if rr, err := filepath.EvalSymlinks(absRoot); err == nil {
+		if rr, err := resolveExisting(absRoot); err == nil {
 			resolvedRoot = rr
 		}
 
@@ -115,9 +122,17 @@ func (v *RootNameValidator) ValidateRootName(name string) (string, error) {
 	if filepath.Dir(joined) != cleanRoot {
 		return "", errName
 	}
+	// Симлинки (живые и битые) в узкой проверке имени не допускаются.
+	if fi, lerr := os.Lstat(joined); lerr == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return "", errName
+		}
+	} else if !os.IsNotExist(lerr) {
+		return "", errName
+	}
 	// codeql[go/path-injection] - name is a single path element (no separators, "..",
 	// NUL or backslash, Unicode letters/digits only) joined to the fixed root that passed
-	// PathValidator.Validate; the parent is re-checked against the root below.
+	// PathValidator.Validate; symlinks are rejected above and the parent is re-checked below.
 	resolved, err := filepath.EvalSymlinks(joined)
 	switch {
 	case err == nil:
@@ -155,24 +170,214 @@ func (v *PathValidator) ValidateUnder(path, root string) (string, error) {
 	return clean, nil
 }
 
+// ValidateUnderPath checks that userPath (which may contain non-ASCII characters
+// such as localized config or profile names in snapshots) has no NUL byte or
+// ".." segments, resolves symlinks including dangling targets, and lies within
+// both root and v.AllowedRoots.
+func (v *PathValidator) ValidateUnderPath(userPath, root string) (string, error) {
+	errDenied := errors.New("path traversal detected or path not allowed")
+	if v == nil || userPath == "" || root == "" {
+		return "", errDenied
+	}
+	if strings.ContainsRune(userPath, 0) || strings.ContainsRune(root, 0) {
+		return "", errDenied
+	}
+	if hasDotDotSegment(userPath) || hasDotDotSegment(root) {
+		return "", errDenied
+	}
+
+	absPath, err := filepath.Abs(filepath.Clean(userPath))
+	if err != nil {
+		return "", errDenied
+	}
+	resolved, err := resolveExisting(absPath)
+	if err != nil {
+		return "", errDenied
+	}
+
+	absRoot, err := filepath.Abs(filepath.Clean(root))
+	if err != nil {
+		return "", errDenied
+	}
+	resolvedRoot, err := resolveExisting(absRoot)
+	if err != nil {
+		return "", errDenied
+	}
+	if !withinDirectory(resolvedRoot, resolved) {
+		return "", errDenied
+	}
+
+	for _, allowedRoot := range v.AllowedRoots {
+		absAllowed, err := filepath.Abs(filepath.Clean(allowedRoot))
+		if err != nil {
+			continue
+		}
+		resolvedAllowed := absAllowed
+		if rr, err := resolveExisting(absAllowed); err == nil {
+			resolvedAllowed = rr
+		}
+		if withinDirectory(resolvedAllowed, resolved) {
+			return resolved, nil
+		}
+	}
+	return "", errDenied
+}
+
+func hasDotDotSegment(p string) bool {
+	for _, seg := range strings.FieldsFunc(p, func(r rune) bool {
+		return r == '/' || r == '\\'
+	}) {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 // resolveExisting resolves symlinks of the longest existing prefix of absPath
-// and appends the rest unchanged.
+// and appends the missing tail. When a segment is a dangling symlink (so
+// EvalSymlinks reports os.ErrNotExist), it inspects the segment with os.Lstat,
+// reads the link target via os.Readlink, and recursively expands the chain up
+// to maxSymlinkHops hops.
 func resolveExisting(absPath string) (string, error) {
+	return resolveExistingDepth(absPath, 0)
+}
+
+func resolveExistingDepth(absPath string, hops int) (string, error) {
+	if hops > maxSymlinkHops {
+		return "", ErrSymlinkLoop
+	}
 	tail := ""
-	cur := absPath
+	cur := filepath.Clean(absPath)
 	for {
 		if rp, err := filepath.EvalSymlinks(cur); err == nil {
+			if tail == "" {
+				return rp, nil
+			}
 			return filepath.Join(rp, tail), nil
 		} else if !os.IsNotExist(err) {
 			return "", err
 		}
+
+		// EvalSymlinks returns os.ErrNotExist both for missing segments and for
+		// dangling symlinks; follow dangling symlinks explicitly so a target
+		// outside allowed roots cannot slip past validation.
+		if fi, lerr := os.Lstat(cur); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			target, rerr := os.Readlink(cur)
+			if rerr != nil {
+				return "", rerr
+			}
+			if !filepath.IsAbs(target) {
+				parentDir := filepath.Dir(cur)
+				if rp, perr := filepath.EvalSymlinks(parentDir); perr == nil {
+					parentDir = rp
+				}
+				target = filepath.Join(parentDir, target)
+			}
+			nextPath := filepath.Clean(target)
+			if tail != "" {
+				nextPath = filepath.Join(nextPath, tail)
+			}
+			return resolveExistingDepth(nextPath, hops+1)
+		}
+
 		parent := filepath.Dir(cur)
 		if parent == cur {
 			return "", os.ErrNotExist
 		}
-		tail = filepath.Join(filepath.Base(cur), tail)
+		if tail == "" {
+			tail = filepath.Base(cur)
+		} else {
+			tail = filepath.Join(filepath.Base(cur), tail)
+		}
 		cur = parent
 	}
+}
+
+// IsProtectedPanelDataPath реализует default-deny изоляцию каталога данных
+// панели dataDir: блокирует сам корень dataDir и любые пути внутри него (как по
+// очищенному пути, так и после разворачивания симлинков, включая битые).
+// Исключение допускается только для путей, строго лежащих внутри переданных
+// непустых подкаталогов конфигов ядер allowedDirs (если они являются
+// собственными подкаталогами dataDir, отличными от самого dataDir), при условии
+// что развёрнутая цель симлинка не возвращается в защищённую часть dataDir.
+func IsProtectedPanelDataPath(dataDir, candidate string, allowedDirs ...string) bool {
+	if dataDir == "" || candidate == "" {
+		return false
+	}
+	absData, err := filepath.Abs(filepath.Clean(dataDir))
+	if err != nil {
+		return false
+	}
+	resolvedData := absData
+	if rd, err := resolveExisting(absData); err == nil {
+		resolvedData = rd
+	}
+
+	absCand, err := filepath.Abs(filepath.Clean(candidate))
+	if err != nil {
+		return true
+	}
+	resolvedCand, resolveErr := resolveExisting(absCand)
+
+	inData := func(p string) bool {
+		return withinDirectory(absData, p) || withinDirectory(resolvedData, p)
+	}
+
+	absInData := inData(absCand)
+	resInData := resolveErr == nil && inData(resolvedCand)
+	if !absInData && !resInData {
+		if resolveErr != nil && inData(resolveArchiveAlias(absCand)) {
+			return true
+		}
+		return false
+	}
+
+	type dirPair struct {
+		abs      string
+		resolved string
+	}
+	var exceptions []dirPair
+	for _, ad := range allowedDirs {
+		if ad == "" {
+			continue
+		}
+		absAD, err := filepath.Abs(filepath.Clean(ad))
+		if err != nil {
+			continue
+		}
+		resolvedAD := absAD
+		if rd, err := resolveExisting(absAD); err == nil {
+			resolvedAD = rd
+		}
+		if absAD == absData || resolvedAD == resolvedData || absAD == resolvedData || resolvedAD == absData {
+			continue
+		}
+		if !inData(absAD) && !inData(resolvedAD) {
+			continue
+		}
+		exceptions = append(exceptions, dirPair{abs: absAD, resolved: resolvedAD})
+	}
+
+	inException := func(p string) bool {
+		for _, ex := range exceptions {
+			if withinDirectory(ex.abs, p) || withinDirectory(ex.resolved, p) {
+				return true
+			}
+		}
+		return false
+	}
+
+	if absInData && !inException(absCand) {
+		return true
+	}
+	if resolveErr != nil {
+		return true
+	}
+	if resInData && !inException(resolvedCand) {
+		return true
+	}
+	return false
 }
 
 // LegacyArchiveDirectory is the private archive directory in DataDir.
