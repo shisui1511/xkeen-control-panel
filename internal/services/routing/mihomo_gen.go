@@ -134,8 +134,11 @@ type mihomoBuild struct {
 	// которую их ведут строки IN-NAME первыми. Пусто или nil — строк нет.
 	forceNames []string
 	forceGroup *Group
-	// speed — слушатель замера. nil — обычный профиль, без отдельного входа.
-	speed *speedMihomoEmit
+	// speed — слушатель и скрытая группа замера xcp-spd-grp. nil — обычный профиль.
+	speed          *speedMihomoEmit
+	speedProxies   []string
+	speedUse       []string
+	speedNodeNames map[string]string
 
 	byID      map[string]*Group
 	nodeByRef map[string]sources.CatalogNode
@@ -333,8 +336,11 @@ func (b *mihomoBuild) exactFilter(list []sources.CatalogNode) (filter string, ok
 // freeName подбирает имя, которого нет среди занятых (группы, скрытые группы,
 // зарезервированные слова и другие копии): дубли получают суффикс « 2», « 3».
 func (b *mihomoBuild) freeName(base string) string {
+	if strings.HasPrefix(strings.ToLower(base), "xcp-spd-") {
+		base = "node-" + base
+	}
 	taken := func(s string) bool {
-		if b.used[s] {
+		if b.used[s] || strings.HasPrefix(strings.ToLower(s), "xcp-spd-") {
 			return true
 		}
 		for _, r := range reservedNames {
@@ -414,6 +420,11 @@ func (b *mihomoBuild) prepare() {
 		b.used[g.Name] = true
 		b.used[hiddenName(g.ID)] = true
 	}
+	// Всегда резервируем служебные имена контура замера скорости независимо от
+	// наличия b.speed, чтобы имена пользовательских копий (b.copyName) были 100%
+	// одинаковыми в generateMihomo (speed != nil) и selection/runtime (speed == nil).
+	b.used[speedMihomoGroup] = true
+	b.used[speedMihomoListener] = true
 	if !b.groupsOK {
 		return
 	}
@@ -424,6 +435,127 @@ func (b *mihomoBuild) prepare() {
 			b.shapeByID[g.ID] = mg
 		}
 	}
+	if b.speed != nil && b.speed.ready() {
+		b.prepareSpeedGroup()
+	}
+}
+
+type speedNameSeen struct {
+	ref    string
+	source string
+}
+
+// prepareSpeedGroup собирает скрытую служебную группу xcp-spd-grp: первым
+// элементом всегда стоит REJECT, провайдеры со строго уникальными во всём
+// каталоге именами подключаются через use, а источники с коллизиями имён узлов
+// (оба источника пары, либо пересечение с именами групп / зарезервированными
+// именами) материализуются через выделенные служебные копии xcp-spd-n-<ref>,
+// не мутируя b.copyName и имена пользовательских групп.
+func (b *mihomoBuild) prepareSpeedGroup() {
+	b.speedNodeNames = make(map[string]string, len(b.catalog))
+	b.speedProxies = []string{mihomoReject}
+
+	groupOrReserved := b.speedBlockedNames()
+	badSource := b.detectBadSpeedSources(groupOrReserved)
+	b.speedUse = uses(b.goodSpeedSources(badSource))
+	b.assignSpeedNodes(badSource, groupOrReserved)
+}
+
+func (b *mihomoBuild) speedBlockedNames() map[string]bool {
+	blocked := make(map[string]bool)
+	for _, g := range b.groups {
+		blocked[g.Name] = true
+		blocked[hiddenName(g.ID)] = true
+	}
+	blocked[speedMihomoGroup] = true
+	blocked[speedMihomoListener] = true
+	return blocked
+}
+
+func isSpeedBlockedName(s string, blocked map[string]bool) bool {
+	if s == "" || blocked[s] || strings.HasPrefix(strings.ToLower(s), "xcp-spd-") {
+		return true
+	}
+	for _, r := range reservedNames {
+		if strings.EqualFold(s, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// detectBadSpeedSources определяет источники с дублирующимися в каталоге
+// именами или пересечениями с именами групп / зарезервированными именами
+// (помечаются оба источника конфликтной пары, чтобы top-level proxies не перекрыл use:).
+func (b *mihomoBuild) detectBadSpeedSources(blocked map[string]bool) map[string]bool {
+	nameOwner := make(map[string]speedNameSeen, len(b.catalog))
+	badSource := make(map[string]bool)
+	for _, n := range b.catalog {
+		if isSpeedBlockedName(n.MihomoName, blocked) {
+			badSource[n.Source] = true
+			continue
+		}
+		if prev, seen := nameOwner[n.MihomoName]; seen && prev.ref != n.Ref {
+			badSource[prev.source] = true
+			badSource[n.Source] = true
+		} else if !seen {
+			nameOwner[n.MihomoName] = speedNameSeen{ref: n.Ref, source: n.Source}
+		}
+	}
+	return badSource
+}
+
+func (b *mihomoBuild) goodSpeedSources(badSource map[string]bool) []string {
+	var useSrc []string
+	for _, srcID := range sourcesOf(b.catalog) {
+		if !badSource[srcID] {
+			useSrc = append(useSrc, srcID)
+		}
+	}
+	return useSrc
+}
+
+func (b *mihomoBuild) assignSpeedNodes(badSource, groupOrReserved map[string]bool) {
+	speedUsed := make(map[string]bool)
+	for k := range groupOrReserved {
+		speedUsed[k] = true
+	}
+	for _, n := range b.catalog {
+		if !badSource[n.Source] {
+			speedUsed[n.MihomoName] = true
+			b.speedNodeNames[n.Ref] = n.MihomoName
+		}
+	}
+	for _, n := range b.catalog {
+		if !badSource[n.Source] {
+			continue
+		}
+		name := b.speedCopyOf(n, speedUsed)
+		if name == "" {
+			continue
+		}
+		b.speedNodeNames[n.Ref] = name
+		if !slices.Contains(b.speedProxies, name) {
+			b.speedProxies = append(b.speedProxies, name)
+		}
+	}
+}
+
+func (b *mihomoBuild) speedCopyOf(n sources.CatalogNode, speedUsed map[string]bool) string {
+	base := "xcp-spd-n-" + n.Ref
+	name := base
+	for i := 2; speedUsed[name]; i++ {
+		name = base + "-" + strconv.Itoa(i)
+	}
+	node, err := clashProxyNode(n.Node, name)
+	if err != nil {
+		log.Printf("[routing] узел %s не записан служебной копией замера для Mihomo", n.Ref)
+		return ""
+	}
+	speedUsed[name] = true
+	b.used[name] = true
+	b.copies = append(b.copies, node)
+	return name
 }
 
 // shapeOf описывает материализацию одной группы.
@@ -750,7 +882,8 @@ func uses(srcs []string) []string {
 // DIRECT/REJECT (D-13) — в самом конце (manualShape). У
 // каждой группы empty-fallback: REJECT. nil — групп нет.
 func groupsSection(b *mihomoBuild) *yaml.Node {
-	if len(b.shapes) == 0 {
+	hasSpeed := b.groupsOK && b.speed != nil && b.speed.ready() && (len(b.speedProxies) > 0 || len(b.speedUse) > 0)
+	if len(b.shapes) == 0 && !hasSpeed {
 		return nil
 	}
 	seq := &yaml.Node{Kind: yaml.SequenceNode}
@@ -770,6 +903,9 @@ func groupsSection(b *mihomoBuild) *yaml.Node {
 			}
 			seq.Content = append(seq.Content, b.groupNode(g.Name, "fallback", false, []string{hidden, reserve}, nil, "", true))
 		}
+	}
+	if hasSpeed {
+		seq.Content = append(seq.Content, b.groupNode(speedMihomoGroup, "select", true, b.speedProxies, b.speedUse, "", false))
 	}
 	return yMap("proxy-groups", seq)
 }
@@ -881,11 +1017,11 @@ func (s *Service) generateMihomo(in configlayer.Input, installed configlayer.Ins
 	if g, ok := forceProxyTarget(in, groups.Items, configlayer.KernelMihomo); ok && len(forceNames) > 0 {
 		forceGroup = &g
 	}
-	// Подготовка замера не меняет обычный профиль: флаг выключен, слушатель
-	// не пишется. Отказ подготовки не валит «Применить».
+	// Подготовка loopback-слушателя и скрытой группы замера xcp-spd-grp.
+	// Отказ подготовки (версия ниже порога, коллизия имён) не валит «Применить».
 	var speedEmit speedMihomoEmit
 	if s.speedMihomoAllowed() {
-		speedEmit = s.syncSpeedMihomo(groups.Items, cat.Mihomo, liveSelection(in.Live), cores.MihomoListenerNames(in.Sections), in)
+		speedEmit = s.syncSpeedMihomo(groups.Items, cat.Mihomo, cores.MihomoListenerNames(in.Sections), in)
 	}
 	b := newMihomoBuild(mihomoBuild{
 		groups: groups.Items, rules: rules, probe: probe, catalog: cat.Mihomo,

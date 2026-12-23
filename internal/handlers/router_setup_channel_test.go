@@ -18,6 +18,7 @@ import (
 
 	"github.com/shisui1511/xkeen-control-panel/internal/config"
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
+	"github.com/shisui1511/xkeen-control-panel/internal/services"
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
@@ -628,6 +629,290 @@ func TestRouterSetupChannel(t *testing.T) {
 		}
 		if !strings.Contains(redactedDiag, "192.168.1.1") {
 			t.Errorf("sanitizeDiagnoseError скрыл частный адрес RFC 1918: %s", redactedDiag)
+		}
+	})
+
+	// Контракт GET/POST /api/xkeen/flags на живой панели (401 без сессии, 403 без
+	// X-CSRF-Token, 405 на неподдерживаемые методы, белый список 5 флагов, 400
+	// invalid_flag на произвольные/опасные аргументы, статус speed_balancer) и
+	// отсутствие self-deadlock kernelExecGate в Toggle для флага с affectsKernel.
+	t.Run("xkeen-flags-contract", func(t *testing.T) {
+		p := routertest.NewPanel(t)
+
+		allowedFlags := []string{
+			services.XKeenFlagGeoCron,
+			services.XKeenFlagPBR,
+			services.XKeenFlagKillswitch,
+			services.XKeenFlagSpeedBalancer,
+			services.XKeenFlagDSCP,
+		}
+		for _, f := range allowedFlags {
+			if !services.IsValidXKeenFlag(f) {
+				t.Errorf("IsValidXKeenFlag(%q) = false, ожидалось true", f)
+			}
+			en := true
+			if err := services.ValidateXKeenFlagRequest(f, "", &en); err != nil {
+				t.Errorf("ValidateXKeenFlagRequest(%q, enabled=true): %v", f, err)
+			}
+		}
+
+		// Защита HandleProtected: без сессии -> 401, POST без X-CSRF-Token -> 403.
+		if code, _, err := p.Request(http.MethodGet, "/api/xkeen/flags", nil, routertest.AuthNone); err != nil || code != http.StatusUnauthorized {
+			t.Errorf("GET /api/xkeen/flags без сессии: статус %d, err=%v, ожидался 401", code, err)
+		}
+		if code, _, err := p.Request(http.MethodPost, "/api/xkeen/flags", []byte(`{"flag":"pbr","enabled":true}`), routertest.AuthNone); err != nil || code != http.StatusUnauthorized {
+			t.Errorf("POST /api/xkeen/flags без сессии: статус %d, err=%v, ожидался 401", code, err)
+		}
+		if code, _, err := p.Request(http.MethodPost, "/api/xkeen/flags", []byte(`{"flag":"pbr","enabled":true}`), routertest.AuthNoCSRF); err != nil || code != http.StatusForbidden {
+			t.Errorf("POST /api/xkeen/flags без X-CSRF-Token: статус %d, err=%v, ожидался 403", code, err)
+		}
+
+		// Неподдерживаемые методы -> HTTP 405.
+		for _, method := range []string{http.MethodPut, http.MethodDelete, http.MethodPatch} {
+			if code, _, err := p.Request(method, "/api/xkeen/flags", nil, routertest.AuthFull); err != nil || code != http.StatusMethodNotAllowed {
+				t.Errorf("%s /api/xkeen/flags: статус %d, err=%v, ожидался 405", method, code, err)
+			}
+		}
+
+		// GET на живой панели возвращает 200 со сводкой установленности и картой 5 флагов.
+		var getEnv rtUpdEnv[services.XKeenFlagsStatus]
+		if status, err := p.GetJSON("/api/xkeen/flags", &getEnv); err != nil || status != http.StatusOK {
+			t.Fatalf("GET /api/xkeen/flags: статус %d, err=%v", status, err)
+		}
+		if !getEnv.Success {
+			t.Errorf("GET /api/xkeen/flags: success=false")
+		}
+		if getEnv.Data.Installed {
+			for _, f := range allowedFlags {
+				if _, ok := getEnv.Data.Flags[f]; !ok {
+					t.Errorf("GET /api/xkeen/flags: отсутствует флаг %q", f)
+				}
+			}
+		}
+
+		// Произвольные/опасные флаги и действия -> HTTP 400 invalid_flag.
+		invalidBodies := []struct {
+			name string
+			body string
+		}{
+			{"remove-arg", `{"flag":"-remove","enabled":true}`},
+			{"shell-semicolon", `{"flag":"pbr; id","enabled":true}`},
+			{"shell-subshell", `{"flag":"$(reboot)","enabled":true}`},
+			{"empty-flag", `{"flag":"","enabled":true}`},
+			{"unknown-action", `{"flag":"pbr","action":"--remove"}`},
+			{"status-on-pbr", `{"flag":"pbr","action":"status"}`},
+			{"toggle-on-geo-cron", `{"flag":"geo_cron","action":"toggle"}`},
+		}
+		for _, tc := range invalidBodies {
+			code, raw, err := p.Request(http.MethodPost, "/api/xkeen/flags", []byte(tc.body), routertest.AuthFull)
+			if err != nil || code != http.StatusBadRequest {
+				t.Errorf("POST %s: статус %d, err=%v, ожидался 400", tc.name, code, err)
+				continue
+			}
+			var errEnv APIResponse
+			if err := json.Unmarshal(raw, &errEnv); err != nil {
+				t.Errorf("POST %s: разбор ответа: %v", tc.name, err)
+				continue
+			}
+			if errEnv.Code != "invalid_flag" {
+				t.Errorf("POST %s: code=%q, ожидался invalid_flag", tc.name, errEnv.Code)
+			}
+		}
+
+		// Чтение статуса speed_balancer через POST action=status на живой панели.
+		if getEnv.Data.Installed {
+			code, _, err := p.Request(http.MethodPost, "/api/xkeen/flags", []byte(`{"flag":"speed_balancer","action":"status"}`), routertest.AuthFull)
+			if err != nil || code != http.StatusOK {
+				t.Errorf("POST speed_balancer status: статус %d, err=%v, ожидался 200", code, err)
+			}
+		}
+
+		// Проверка Toggle на флаге с affectsKernel=true (pbr) с системным /bin/true
+		// во временном каталоге: подтверждает отсутствие self-deadlock kernelExecGate
+		// при переходе lockKernelLifecycleExec -> Status() без вмешательства в стенд.
+		if trueBin := "/bin/true"; func() bool { _, err := os.Stat(trueBin); return err == nil }() {
+			tmp := t.TempDir()
+			xk := services.NewXKeenService(trueBin, tmp)
+			flagsSvc := services.NewXKeenFlagsService(xk, trueBin, tmp)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := flagsSvc.Toggle(ctx, services.XKeenFlagPBR, "toggle", nil); err != nil {
+				t.Errorf("Toggle(pbr, toggle) на /bin/true: %v", err)
+			}
+		}
+	})
+
+	// Контракт SanitizeXrayMirrorLogs и runSanitizedXrayDirTest: нейтрализация
+	// log.access / log.error (включая регистронезависимые Log/Access/ERROR,
+	// JSONC-комментарии и симлинки), сохранение нестроковых типов для проверки
+	// схемой и запуск настоящего /opt/sbin/xray без создания логов вне зеркала.
+	t.Run("sanitize-xray-mirror-logs", func(t *testing.T) {
+		base := t.TempDir()
+		mirrorDir := filepath.Join(base, "mirror")
+		outsideDir := filepath.Join(base, "outside")
+		for _, d := range []string{mirrorDir, outsideDir} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatalf("создание каталога %s: %v", d, err)
+			}
+		}
+
+		extAccess := filepath.Join(outsideDir, "access.log")
+		extError := filepath.Join(outsideDir, "error.log")
+		jsoncLog := "{\n  // комментарий до секции log\n  \"log\": {\n    /* блочный комментарий */\n    \"access\": " +
+			`"` + extAccess + `",` + "\n    \"error\": " + `"` + extError + `",` + "\n    \"dnsLog\": true\n  }\n}\n"
+		logFile := filepath.Join(mirrorDir, "01_log.json")
+		if err := os.WriteFile(logFile, []byte(jsoncLog), 0o644); err != nil {
+			t.Fatalf("запись 01_log.json: %v", err)
+		}
+
+		// Симлинк на внешний файл не должен перезаписывать исходник.
+		origOutside := filepath.Join(outsideDir, "orig_log.json")
+		origBody := `{"log":{"access":"` + extAccess + `","error":"` + extError + `"}}`
+		if err := os.WriteFile(origOutside, []byte(origBody), 0o644); err != nil {
+			t.Fatalf("запись исходника %s: %v", origOutside, err)
+		}
+		symFile := filepath.Join(mirrorDir, "02_symlink.json")
+		if err := os.Symlink(origOutside, symFile); err != nil {
+			t.Fatalf("создание симлинка %s: %v", symFile, err)
+		}
+
+		// Регистронезависимые ключи Log / Access / ERROR, #-комментарии Xray и висячие запятые нейтрализуются.
+		caseLogFile := filepath.Join(mirrorDir, "03_case_log.json")
+		caseLogBody := "\xef\xbb\xbf# комментарий стиля Xray\n{\"Log\":{\"Access\":\"" + extAccess + "\",\"ERROR\":\"" + extError + "\",},}\n"
+		if err := os.WriteFile(caseLogFile, []byte(caseLogBody), 0o644); err != nil {
+			t.Fatalf("запись 03_case_log.json: %v", err)
+		}
+
+		// Нестроковое значение access не затирается на "none", чтобы xray -test отклонил ошибку типа.
+		badTypeFile := filepath.Join(mirrorDir, "04_bad_type.json")
+		badTypeBody := `{"log":{"access":123,"error":"` + extError + `"}}`
+		if err := os.WriteFile(badTypeFile, []byte(badTypeBody), 0o644); err != nil {
+			t.Fatalf("запись 04_bad_type.json: %v", err)
+		}
+
+		// Битый JSON пропускается без ошибки.
+		brokenFile := filepath.Join(mirrorDir, "05_broken.json")
+		const brokenBody = "{not-valid-json"
+		if err := os.WriteFile(brokenFile, []byte(brokenBody), 0o644); err != nil {
+			t.Fatalf("запись битого файла: %v", err)
+		}
+
+		if err := services.SanitizeXrayMirrorLogs(mirrorDir); err != nil {
+			t.Fatalf("SanitizeXrayMirrorLogs: %v", err)
+		}
+
+		for _, name := range []string{"01_log.json", "02_symlink.json"} {
+			p := filepath.Join(mirrorDir, name)
+			if fi, statErr := os.Lstat(p); statErr != nil || fi.Mode().Perm() != 0o600 {
+				t.Errorf("%s: права %v (err=%v), ожидались 0600", name, fi, statErr)
+			}
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatalf("чтение %s: %v", name, err)
+			}
+			var doc struct {
+				Log map[string]any `json:"log"`
+			}
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				t.Fatalf("разбор %s: %v", name, err)
+			}
+			if doc.Log["access"] != "none" || doc.Log["error"] != "none" {
+				t.Errorf("%s: log.access=%v log.error=%v, ожидались none", name, doc.Log["access"], doc.Log["error"])
+			}
+			if doc.Log["loglevel"] != "warning" {
+				t.Errorf("%s: log.loglevel=%v, ожидался warning", name, doc.Log["loglevel"])
+			}
+		}
+
+		// Регистронезависимый блок Log очищен от Access/ERROR и содержит канонические none.
+		rawCase, err := os.ReadFile(caseLogFile)
+		if err != nil {
+			t.Fatalf("чтение 03_case_log.json: %v", err)
+		}
+		var caseDoc map[string]map[string]any
+		if err := json.Unmarshal(rawCase, &caseDoc); err != nil {
+			t.Fatalf("разбор 03_case_log.json: %v", err)
+		}
+		if lg := caseDoc["Log"]; lg["access"] != "none" || lg["error"] != "none" || lg["Access"] != nil || lg["ERROR"] != nil {
+			t.Errorf("03_case_log.json санитизирован неверно: %#v", lg)
+		}
+
+		// Нестроковый access остался числом, а строковый error переведён в "none".
+		rawBadType, err := os.ReadFile(badTypeFile)
+		if err != nil {
+			t.Fatalf("чтение 04_bad_type.json: %v", err)
+		}
+		var badTypeDoc struct {
+			Log map[string]any `json:"log"`
+		}
+		if err := json.Unmarshal(rawBadType, &badTypeDoc); err != nil {
+			t.Fatalf("разбор 04_bad_type.json: %v", err)
+		}
+		if badTypeDoc.Log["access"] != float64(123) || badTypeDoc.Log["error"] != "none" {
+			t.Errorf("04_bad_type.json: log=%#v, ожидались access=123 и error=none", badTypeDoc.Log)
+		}
+
+		// Прочие поля log в 01_log.json сохранены.
+		var checkDNS struct {
+			Log struct {
+				DNSLog bool `json:"dnsLog"`
+			} `json:"log"`
+		}
+		rawLog, _ := os.ReadFile(logFile)
+		if err := json.Unmarshal(rawLog, &checkDNS); err != nil || !checkDNS.Log.DNSLog {
+			t.Errorf("01_log.json: поле dnsLog не сохранилось после санитизации: %s", string(rawLog))
+		}
+
+		// Исходник за симлинком не тронут, а в зеркале симлинк заменён обычным файлом.
+		if fi, err := os.Lstat(symFile); err != nil || fi.Mode()&os.ModeSymlink != 0 {
+			t.Errorf("02_symlink.json остался симлинком: err=%v", err)
+		}
+		gotOrig, err := os.ReadFile(origOutside)
+		if err != nil || string(gotOrig) != origBody {
+			t.Errorf("исходник за симлинком %s был изменён: %q", origOutside, string(gotOrig))
+		}
+
+		// Битый файл остался нетронутым, а внешние лог-файлы не созданы.
+		if gotBroken, err := os.ReadFile(brokenFile); err != nil || string(gotBroken) != brokenBody {
+			t.Errorf("05_broken.json был изменён: %q", string(gotBroken))
+		}
+		for _, outsideLog := range []string{extAccess, extError} {
+			if _, err := os.Lstat(outsideLog); !os.IsNotExist(err) {
+				t.Errorf("создан внешний файл %s при санитизации зеркала", outsideLog)
+			}
+		}
+
+		// Идемпотентность повторного запуска.
+		if err := services.SanitizeXrayMirrorLogs(mirrorDir); err != nil {
+			t.Errorf("повторный SanitizeXrayMirrorLogs: %v", err)
+		}
+
+		// Проверка runSanitizedXrayDirTest на настоящем бинарнике Xray устройства:
+		// исходный каталог не изменяется, а реальный `xray run -test` не создаёт
+		// файлы логов за пределами зеркала даже при ключах Log/Access/ERROR.
+		const realXrayBin = "/opt/sbin/xray"
+		if _, err := os.Stat(realXrayBin); err == nil {
+			liveDir := filepath.Join(base, "live")
+			if err := os.MkdirAll(liveDir, 0o755); err != nil {
+				t.Fatalf("создание liveDir: %v", err)
+			}
+			liveBody := `{"Log":{"Access":"` + extAccess + `","ERROR":"` + extError + `"},"outbounds":[{"protocol":"freedom","tag":"direct"}]}`
+			liveLogPath := filepath.Join(liveDir, "01_log.json")
+			if err := os.WriteFile(liveLogPath, []byte(liveBody), 0o600); err != nil {
+				t.Fatalf("запись live 01_log.json: %v", err)
+			}
+			out, runErr := runSanitizedXrayDirTest(context.Background(), realXrayBin, liveDir)
+			if runErr != nil {
+				t.Errorf("runSanitizedXrayDirTest на реальном xray: %v (%s)", runErr, out)
+			}
+			if gotLive, err := os.ReadFile(liveLogPath); err != nil || string(gotLive) != liveBody {
+				t.Errorf("исходный %s изменён после runSanitizedXrayDirTest: %q", liveLogPath, string(gotLive))
+			}
+			for _, outsideLog := range []string{extAccess, extError} {
+				if _, err := os.Lstat(outsideLog); !os.IsNotExist(err) {
+					t.Errorf("реальный xray run -test создал внешний лог %s", outsideLog)
+				}
+			}
 		}
 	})
 }

@@ -113,6 +113,13 @@ type Service struct {
 	viewNodes map[string][]nodes.Node
 	viewOrder []string
 
+	// capsMu защищает кэш версионных ворот по установленности и версиям ядер (caps.go).
+	capsMu    sync.Mutex
+	capsKey   capsCacheKey
+	capsVal   nodes.Caps
+	capsJSON  string
+	capsValid bool
+
 	xray   xrayGen
 	mihomo mihomoGen
 

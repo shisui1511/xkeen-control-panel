@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 // writeOutcome — итог записи плана. При ошибке откат уже выполнен: Set остаётся
@@ -32,6 +34,8 @@ func (p *Pipeline) writePlan(plan Plan, trigger Trigger) (writeOutcome, error) {
 	if err != nil {
 		return writeOutcome{}, err
 	}
+	noSync := trigger == TriggerSelect
+	set.NoSync = noSync
 	out := writeOutcome{Set: set}
 
 	// Прежние версии — до любой записи в рабочие каталоги.
@@ -86,7 +90,7 @@ func (p *Pipeline) writePlan(plan Plan, trigger Trigger) (writeOutcome, error) {
 		return out, err
 	}
 	startedAt := p.d.Now().UTC()
-	err = p.d.Store.Update(func(st *State) error {
+	err = p.updateStore(noSync, func(st *State) error {
 		st.Journal = &Journal{BackupDir: set.Dir, Trigger: string(trigger), StartedAt: startedAt, Files: journal, Routing: routingJournal}
 		return nil
 	})
@@ -100,6 +104,10 @@ func (p *Pipeline) writePlan(plan Plan, trigger Trigger) (writeOutcome, error) {
 		out.RollbackErr = p.rollback(set)
 		return out, err
 	}
+	writeFile := p.d.WriteFile
+	if noSync && !p.writeFileCustom {
+		writeFile = utils.AtomicReplaceFileNoSync
+	}
 	// Файлы панели пишутся первыми: ни в один момент ядро не остаётся без файла
 	// routing панели и без чужого (T-146-16).
 	for _, fp := range plan.Files {
@@ -112,7 +120,7 @@ func (p *Pipeline) writePlan(plan Plan, trigger Trigger) (writeOutcome, error) {
 		if err := os.MkdirAll(filepath.Dir(fp.AbsPath), 0o755); err != nil {
 			return fail(fmt.Errorf("%s: %w", fp.Key, err))
 		}
-		if err := p.d.WriteFile(fp.AbsPath, fp.Content); err != nil {
+		if err := writeFile(fp.AbsPath, fp.Content); err != nil {
 			return fail(fmt.Errorf("%s: %w", fp.Key, err))
 		}
 		out.Written++

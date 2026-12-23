@@ -3,9 +3,12 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,6 +45,7 @@ type API struct {
 	kernelSwitcher      *services.KernelSwitcher
 	networkSvc          *services.NetworkToolsService
 	xkeenSettingsSvc    *services.XKeenSettingsService
+	xkeenFlagsSvc       *services.XKeenFlagsService
 	mihomoProfileSvc    *services.MihomoProfileService
 	xrayAccessLogSvc    *services.XrayAccessLogService
 	trafficQuotaSvc     *services.TrafficQuotaService
@@ -430,4 +434,45 @@ func (a *API) errorResponse(w http.ResponseWriter, message string, status int) {
 // to ensure Xray can find geodata (.dat) files during syntax validation.
 func setupXrayCmdEnv(cmd *exec.Cmd, configDir string) {
 	cmd.Env = utils.XrayAssetEnv(os.Environ(), configDir)
+}
+
+// runSanitizedXrayDirTest копирует *.json верхнего уровня из configDir во
+// временное зеркало, санитизирует пути log.access и log.error на "none"
+// (SanitizeXrayMirrorLogs) и выполняет `xray run -test -confdir <tmp>`, чтобы
+// проверка конфигурации Xray >= 26.11.9 никогда не создавала файлы логов на ФС.
+func runSanitizedXrayDirTest(ctx context.Context, xrayBin, configDir string) (string, error) {
+	tmpDir, err := os.MkdirTemp("", "xcp-xray-chk-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmpDir)
+
+	entries, err := os.ReadDir(configDir)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		data, fileErr := os.ReadFile(filepath.Join(configDir, entry.Name()))
+		if fileErr != nil {
+			if errors.Is(fileErr, os.ErrNotExist) {
+				continue
+			}
+			return "", fileErr
+		}
+		if writeErr := os.WriteFile(filepath.Join(tmpDir, entry.Name()), data, 0o600); writeErr != nil {
+			return "", writeErr
+		}
+	}
+	if err := services.SanitizeXrayMirrorLogs(tmpDir); err != nil {
+		return "", err
+	}
+
+	cmd := exec.CommandContext(ctx, xrayBin, "run", "-test", "-confdir", tmpDir)
+	setupXrayCmdEnv(cmd, configDir)
+	cmd.WaitDelay = configlayer.ValidateWaitDelay
+	out, runErr := cmd.CombinedOutput()
+	return strings.ReplaceAll(string(out), tmpDir, configDir), runErr
 }

@@ -281,13 +281,14 @@ type Service struct {
 	started  atomic.Bool
 	slowLog  atomic.Int64 // UnixNano последней строки о долгом чтении вида
 	done     chan struct{}
+	// bgWG отслеживает активные горутины runRead и runWrite (WR-02): Stop ждёт их
+	// завершения до FlushSync слоя; новые запуски запрещаются флагом stopped под cacheMu.
+	bgWG sync.WaitGroup
 
-	// tickMu — только запись признака (WR-03): done тика по фактам слоя,
-	// перечитанным под ним; closed, hidden и сброс — через очередь submitWrite.
-	// Ядра под ним не перечитываются: сброс и «Закрыть» ядро не меняют, гарантию
-	// WR-03 дают факты слоя, перечитанные под замком записи. Ответ POST его не
-	// ждёт дольше wizardWriteWait, проверки наблюдателя его не держат на чтениях
-	// (G-149.1-6).
+	// tickMu — только запись признака (WR-01, WR-03): done тика по фактам слоя и
+	// состоянию ядер, перечитанным под ним; closed, hidden и сброс — через очередь
+	// submitWrite. Ответ POST его не ждёт дольше wizardWriteWait, проверки
+	// наблюдателя его не держат на чтениях (G-149.1-6).
 	tickMu sync.Mutex
 
 	// checkMu — одна проверка шагов за раз (тик наблюдателя и хук после
@@ -295,9 +296,10 @@ type Service struct {
 	checkMu sync.Mutex
 	lastSig string
 
-	// cacheMu — кэш наблюдения, чтения вида и статус службы (не tickMu: ответы
-	// POST и GET читают их, не дожидаясь записи признака).
+	// cacheMu — кэш наблюдения, чтения вида, статус службы и флаг остановки
+	// (не tickMu: ответы POST и GET читают их, не дожидаясь записи признака).
 	cacheMu sync.Mutex
+	stopped bool
 	// reading — идущее чтение вида; nextRead — следующее, общее для всех GET,
 	// пришедших за время идущего (начнётся после их прихода, поэтому свежее).
 	reading  *readCall
@@ -495,11 +497,23 @@ func (s *Service) readObservation() (observation, readTimes) {
 // стартовала) — ждать без предела.
 func (s *Service) observe(wait time.Duration) (observation, bool) {
 	s.cacheMu.Lock()
+	if s.stopped {
+		if s.obs != nil {
+			o := *s.obs
+			o.take = s.take
+			s.cacheMu.Unlock()
+			return o, false
+		}
+		s.cacheMu.Unlock()
+		o, _ := s.readObservation()
+		return o, true
+	}
 	var c *readCall
 	switch {
 	case s.reading == nil:
 		c = &readCall{done: make(chan struct{})}
 		s.reading = c
+		s.bgWG.Add(1)
 		go s.runRead(c)
 	case s.nextRead == nil:
 		c = &readCall{done: make(chan struct{})}
@@ -538,10 +552,10 @@ func (s *Service) slowViewDue() bool {
 }
 
 // runRead — одно чтение вида: кладёт наблюдение в кэш, запускает следующее
-// чтение, если оно записано, и публикует событие wizard, если вид отличается от
-// отданного из кэша за время чтения. Одно чтение без цикла — не фоновая служба:
-// Stop его не ждёт, ресурсов оно не держит.
+// чтение, если оно записано и сервис не остановлен, и публикует событие wizard,
+// если вид отличается от отданного из кэша за время чтения. Учитывается в bgWG (WR-02).
 func (s *Service) runRead(c *readCall) {
+	defer s.bgWG.Done()
 	start := time.Now()
 	o, rt := s.readObservation()
 	s.storeObservation(o)
@@ -555,9 +569,15 @@ func (s *Service) runRead(c *readCall) {
 	close(c.done)
 	next := s.nextRead
 	s.nextRead = nil
-	s.reading = next
-	if next != nil {
+	if next != nil && !s.stopped {
+		s.reading = next
+		s.bgWG.Add(1)
 		go s.runRead(next)
+	} else {
+		s.reading = nil
+		if next != nil {
+			close(next.done)
+		}
 	}
 	now := ""
 	if len(served) > 0 {
@@ -758,12 +778,18 @@ func (s *Service) postView(status configlayer.WizardStatus) View {
 // журнал и событие wizard.
 func (s *Service) submitWrite(op writeOp) (configlayer.WizardStatus, error) {
 	s.cacheMu.Lock()
+	if s.stopped {
+		st := s.currentStatusLocked()
+		s.cacheMu.Unlock()
+		return st, configlayer.ErrStopped
+	}
 	s.writeID++
 	id := s.writeID
 	prev := s.writeTail
 	done := make(chan struct{})
 	s.writeTail = done
 	s.pending = append(s.pending, pendingWrite{id: id, op: op})
+	s.bgWG.Add(1)
 	s.cacheMu.Unlock()
 
 	call := &writeCall{res: make(chan writeResult, 1)}
@@ -789,9 +815,10 @@ func (s *Service) submitWrite(op writeOp) (configlayer.WizardStatus, error) {
 }
 
 // runWrite — одна запись из очереди: ждёт предыдущую (prev), под tickMu пишет
-// признак и обновляет статус службы, закрывает done и отдаёт итог. Одна запись
-// без цикла — не фоновая служба.
+// признак и обновляет статус службы, закрывает done и отдаёт итог. Учитывается
+// в bgWG, чтобы Stop дожидался записи до FlushSync слоя (WR-02).
 func (s *Service) runWrite(id uint64, op writeOp, prev, done chan struct{}, call *writeCall) {
+	defer s.bgWG.Done()
 	queued := time.Now()
 	<-prev
 	waited := time.Since(queued)

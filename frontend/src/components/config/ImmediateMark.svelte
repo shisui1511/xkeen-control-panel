@@ -79,10 +79,19 @@
     max-width: 40ch;
     margin-top: var(--spacing-1);
     font-size: var(--font-size-xs);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     color: var(--fg-secondary);
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 768px), (pointer: coarse) {
+    .immediate-summary {
+      align-items: center;
+      min-width: 44px;
+      min-height: 44px;
+      touch-action: manipulation;
+    }
   }
 
   @media (max-width: 480px) {

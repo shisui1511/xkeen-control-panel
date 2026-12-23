@@ -3,11 +3,14 @@ package cores
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 // Проверка значений секций Xray до записи (D-08, D-10, SEC-02). Быстрая,
@@ -32,12 +35,75 @@ func XrayValueIssues(id string, value json.RawMessage, keep []string) []configla
 		return []configlayer.KeyIssue{{Code: configlayer.IssueCoreSectionInvalid}}
 	}
 	switch id {
+	case "log":
+		return logIssues(obj)
 	case "other":
 		return otherIssues(obj)
 	case "policy":
 		return policyIssues(obj)
 	}
 	return nil
+}
+
+// logIssues проверяет пути log.access и log.error на принадлежность
+// utils.LogRoot (/opt/var/log) без сегментов "..", крайних пробелов,
+// неканонического регистра JSON-ключей и обхода корня.
+// Пустое значение и "none" (без крайних пробелов) допустимы.
+func logIssues(obj *configlayer.OrderedObject) []configlayer.KeyIssue {
+	var out []configlayer.KeyIssue
+	for _, key := range obj.Keys() {
+		isAccess := strings.EqualFold(key, "access")
+		isError := strings.EqualFold(key, "error")
+		if !isAccess && !isError {
+			continue
+		}
+		if key != "access" && key != "error" {
+			out = append(out, configlayer.KeyIssue{Key: key, Code: configlayer.IssueCoreSectionInvalid})
+			continue
+		}
+		raw, ok := obj.Get(key)
+		if !ok || isEmptyValue(raw) {
+			continue
+		}
+		var path string
+		if json.Unmarshal(raw, &path) != nil {
+			out = append(out, configlayer.KeyIssue{Key: key, Code: configlayer.IssueCoreSectionInvalid})
+			continue
+		}
+		if path != strings.TrimSpace(path) {
+			out = append(out, configlayer.KeyIssue{Key: key, Code: configlayer.IssueCoreSectionInvalid})
+			continue
+		}
+		if path == "" || strings.EqualFold(path, "none") {
+			continue
+		}
+		if !isSafeLogPath(path) {
+			out = append(out, configlayer.KeyIssue{Key: key, Code: configlayer.IssueCoreSectionInvalid})
+		}
+	}
+	return out
+}
+
+// isSafeLogPath проверяет путь к файлу лога без чтения ФС: путь должен быть
+// абсолютным, без управляющих символов, обратных слэшей и сегментов "..", и
+// лежать строго внутри utils.LogRoot (/opt/var/log).
+func isSafeLogPath(p string) bool {
+	if !strings.HasPrefix(p, "/") {
+		return false
+	}
+	for _, r := range p {
+		if r == '\\' || unicode.IsControl(r) {
+			return false
+		}
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return false
+		}
+	}
+	clean := filepath.Clean(p)
+	root := filepath.Clean(utils.LogRoot)
+	return strings.HasPrefix(clean, root+string(filepath.Separator))
 }
 
 // otherIssues отклоняет в «Прочих ключах» ключи других частей панели и ключи

@@ -5,6 +5,7 @@
 package nodes
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"sort"
@@ -205,6 +206,37 @@ func TestRouterRecognizeStructured(t *testing.T) {
 	rec2 := Recognize(Input{Text: strings.Join(wrapped, "\n")})
 	if len(rec2.Nodes) != len(rec.Nodes) {
 		t.Errorf("base64 с переносами: узлов %d, ожидалось %d, ошибки %+v", len(rec2.Nodes), len(rec.Nodes), rec2.Errors)
+	}
+
+	// base64-кодированные Clash YAML, Xray JSON и WireGuard INI (одной строкой и с переносами).
+	for _, tc := range []struct {
+		name string
+		raw  []byte
+		want int
+	}{
+		{name: "base64-clash", raw: rtInput(t, "clash_anchors.yaml"), want: 2},
+		{name: "base64-xray", raw: rtInput(t, "xray_outbounds.json"), want: 2},
+		{name: "base64-wg", raw: rtInput(t, "wg_classic.conf"), want: 1},
+	} {
+		enc := base64.StdEncoding.EncodeToString(tc.raw)
+		recOne := Recognize(Input{Text: enc})
+		if len(recOne.Nodes) != tc.want || len(recOne.Errors) != 0 {
+			t.Errorf("%s (1 строка): узлов %d (ожидалось %d), ошибки %+v", tc.name, len(recOne.Nodes), tc.want, recOne.Errors)
+		}
+		var lines []string
+		for i := 0; i < len(enc); i += 48 {
+			lines = append(lines, enc[i:min(i+48, len(enc))])
+		}
+		recWrap := Recognize(Input{Text: strings.Join(lines, "\n")})
+		if len(recWrap.Nodes) != tc.want || len(recWrap.Errors) != 0 {
+			t.Errorf("%s (переносы): узлов %d (ожидалось %d), ошибки %+v", tc.name, len(recWrap.Nodes), tc.want, recWrap.Errors)
+		}
+	}
+	// Двойной base64 ограничен защитой глубины depth и не разворачивается рекурсивно.
+	doubleB64 := base64.StdEncoding.EncodeToString([]byte(base64.StdEncoding.EncodeToString([]byte(rtLink(t, "vless_ws")))))
+	rec = Recognize(Input{Text: doubleB64})
+	if len(rec.Nodes) != 0 || rtErrorAt(rec, "", 1, CodeUnrecognized) == nil {
+		t.Errorf("двойной base64: узлов %d, ошибки %+v", len(rec.Nodes), rec.Errors)
 	}
 
 	// base64 без «://» после декодирования — unrecognized, а не bad_base64.

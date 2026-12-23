@@ -14,6 +14,12 @@ import (
 // выражает, возвращается как *SourceError с кодом причины.
 func EmitClash(n Node) (map[string]any, error) {
 	proto := normProtocol(n.Protocol)
+	if n.Transport.Finalmask {
+		switch proto {
+		case "vless", "vmess", "trojan", "shadowsocks", "socks", "http", "hysteria2", "tuic":
+			return nil, NewError(CodeFinalmaskMihomo)
+		}
+	}
 	m := map[string]any{"server": n.Host, "port": n.Port}
 	switch proto {
 	case "vless":
@@ -315,12 +321,10 @@ func clashStream(n Node, m map[string]any, sniKey string) (map[string]any, error
 		m["network"] = "ws"
 		m["ws-opts"] = opts
 	case "grpc":
-		opts := map[string]any{}
-		if t.ServiceName != "" {
-			opts["grpc-service-name"] = t.ServiceName
-		}
 		m["network"] = "grpc"
-		m["grpc-opts"] = opts
+		if t.ServiceName != "" {
+			m["grpc-opts"] = map[string]any{"grpc-service-name": t.ServiceName}
+		}
 	case "h2":
 		opts := map[string]any{}
 		if t.Path != "" {
@@ -377,7 +381,11 @@ func clashStream(n Node, m map[string]any, sniKey string) (map[string]any, error
 		}
 		m["client-fingerprint"], _ = MihomoFingerprint(fp, reality)
 		if reality {
-			ro := map[string]any{"public-key": n.Reality.PublicKey}
+			pbk := strings.TrimSpace(n.Reality.PublicKey)
+			if pbk == "" {
+				return nil, NewError(CodeRealityNoPublicKey)
+			}
+			ro := map[string]any{"public-key": pbk}
 			if n.Reality.ShortID != "" {
 				ro["short-id"] = n.Reality.ShortID
 			}
@@ -398,6 +406,9 @@ func udpValue(n Node) bool {
 // ClashProxy — прокси с именем. Родной узел Clash (Origin clash с Raw)
 // отдаётся копией оригинала.
 func ClashProxy(n Node, name string) (map[string]any, error) {
+	if n.Reality != nil && strings.TrimSpace(n.Reality.PublicKey) == "" {
+		return nil, NewError(CodeRealityNoPublicKey)
+	}
 	var m map[string]any
 	if n.Origin == OriginClash && n.Raw != nil {
 		m = deepCopyMap(n.Raw)

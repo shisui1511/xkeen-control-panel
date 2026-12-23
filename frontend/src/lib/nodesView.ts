@@ -35,6 +35,7 @@ export interface KernelStatusView {
   variant: StatusVariant;
   key: string;
   params: Record<string, string>;
+  errorParams?: Record<string, string>;
 }
 
 /** Пометка узла в просматриваемом наборе; null — узел обычный. */
@@ -138,9 +139,72 @@ const P = 'cfg.nodes.status.';
 function view(
   variant: StatusVariant,
   key: string,
-  params: Record<string, string> = {}
+  params: Record<string, string> = {},
+  errorParams?: Record<string, string>
 ): KernelStatusView {
-  return { variant, key: P + key, params };
+  return errorParams
+    ? { variant, key: P + key, params, errorParams }
+    : { variant, key: P + key, params };
+}
+
+function statusErrorParams(st: KernelStateView['status']): Record<string, string> | undefined {
+  if (!st.params && !(st.http && st.http > 0)) return undefined;
+  const out: Record<string, string> = { ...(st.params ?? {}) };
+  if (!out.status && st.http && st.http > 0) out.status = String(st.http);
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function networkStatusView(st: KernelStateView['status'], now: Date): KernelStatusView {
+  if (st.retry_off) return view('warning', 'network_no_retry');
+  if (st.retry_after_apply) return view('warning', 'network_after_apply');
+  let minutes = 0;
+  if (st.retry_at) {
+    const ms = new Date(st.retry_at).getTime() - now.getTime();
+    if (Number.isFinite(ms) && ms > 0) minutes = Math.ceil(ms / 60000);
+  }
+  return view('warning', 'network', { in: String(minutes) });
+}
+
+function kernelStatusErrorView(k: KernelStateView, now: Date): KernelStatusView | null {
+  const st = k.status;
+  const snapshot = formatDate(k.snapshot_at);
+  switch (st.code) {
+    case 'refused':
+      return view('stopped', 'refused');
+    case 'deferred':
+      return view('warning', 'deferred');
+    case 'rejected':
+      return view(
+        'warning',
+        'rejected',
+        { date: snapshot, code: st.error_code ?? '' },
+        statusErrorParams(st)
+      );
+    case 'provider_error':
+      return view(
+        'warning',
+        'provider_error',
+        { date: snapshot, code: st.error_code ?? '' },
+        statusErrorParams(st)
+      );
+    case 'network':
+      return networkStatusView(st, now);
+    default:
+      return null;
+  }
+}
+
+function kernelStatusOkView(k: KernelStateView, now: Date): KernelStatusView {
+  const at = k.updated_at ?? k.snapshot_at;
+  if (!at) return view('running', 'ready');
+  const ago = agoParts(new Date(at), now);
+  const params: Record<string, string> = { ago_unit: ago.unit, ago_n: String(ago.n) };
+  if (k.delta && (k.delta.added !== 0 || k.delta.removed !== 0)) {
+    params.a = String(k.delta.added);
+    params.b = String(k.delta.removed);
+    return view('running', 'ok_delta', params);
+  }
+  return view('running', 'ok', params);
 }
 
 /**
@@ -158,42 +222,11 @@ export function kernelStatusView(
   if (!s.enabled) return view('idle', 'disabled');
   if (!k) return view('idle', 'none');
 
-  const st = k.status;
-  const snapshot = formatDate(k.snapshot_at);
-  switch (st.code) {
-    case 'refused':
-      return view('stopped', 'refused');
-    case 'deferred':
-      return view('warning', 'deferred');
-    case 'rejected':
-      return view('warning', 'rejected', { date: snapshot, code: st.error_code ?? '' });
-    case 'provider_error':
-      return view('warning', 'provider_error', { date: snapshot, code: st.error_code ?? '' });
-    case 'network': {
-      if (st.retry_off) return view('warning', 'network_no_retry');
-      if (st.retry_after_apply) return view('warning', 'network_after_apply');
-      let minutes = 0;
-      if (st.retry_at) {
-        const ms = new Date(st.retry_at).getTime() - now.getTime();
-        if (Number.isFinite(ms) && ms > 0) minutes = Math.ceil(ms / 60000);
-      }
-      return view('warning', 'network', { in: String(minutes) });
-    }
-  }
+  const errView = kernelStatusErrorView(k, now);
+  if (errView) return errView;
   if (k.pending && s.draft_state !== 'applied') return view('info', 'draft');
   if (k.stopped) return view('idle', 'stopped');
-  if (st.code === 'ok') {
-    const at = k.updated_at ?? k.snapshot_at;
-    if (!at) return view('running', 'ready');
-    const ago = agoParts(new Date(at), now);
-    const params: Record<string, string> = { ago_unit: ago.unit, ago_n: String(ago.n) };
-    if (k.delta && (k.delta.added !== 0 || k.delta.removed !== 0)) {
-      params.a = String(k.delta.added);
-      params.b = String(k.delta.removed);
-      return view('running', 'ok_delta', params);
-    }
-    return view('running', 'ok', params);
-  }
+  if (k.status.code === 'ok') return kernelStatusOkView(k, now);
   return view('idle', 'none');
 }
 
@@ -213,7 +246,7 @@ export function statusLabel(v: KernelStatusView, t: TFn): string {
     p.snapshot = p.date ? t(P + 'snapshot_from', { date: p.date }) : '';
     if (v.key === P + 'provider_error') {
       p.reason = p.code
-        ? sourceErrorText({ code: p.code }, t).title
+        ? sourceErrorText({ code: p.code, params: v.errorParams }, t).title
         : t(P + 'provider_error_plain');
     }
   }

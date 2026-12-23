@@ -559,6 +559,24 @@ func (s *ruleSetStore) convertedMRS(ctx context.Context, path, behavior string) 
 	cached := filepath.Join(s.cacheDir, fmt.Sprintf("%s-%d-%d.txt", prefix, st.Size(), st.ModTime().Unix()))
 
 	s.mu.Lock()
+	if f, err := os.Open(cached); err == nil {
+		s.mu.Unlock()
+		return f, nil
+	}
+	s.mu.Unlock()
+
+	// Detached from the request: an aborted trace must not waste the
+	// conversion, the next trace reuses the cache.
+	// Конвертация не идёт во время операции XKeen над ядром (kernel_exec_gate.go).
+	// Ожидание тоже отвязано от запроса: по отмене ctx AcquireKernelHelper вернулся
+	// бы сразу, и convert-ruleset пошёл бы посреди `xkeen -restart`.
+	// Замок s.mu отпущен на время ожидания AcquireKernelHelper (IN-04), чтобы
+	// готовые попадания в кэш не блокировались операцией ядра.
+	detached := context.WithoutCancel(ctx)
+	release := AcquireKernelHelper(detached)
+	defer release()
+
+	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if f, err := os.Open(cached); err == nil {
@@ -568,13 +586,6 @@ func (s *ruleSetStore) convertedMRS(ctx context.Context, path, behavior string) 
 		return nil, err
 	}
 	tmp := cached + ".tmp"
-	// Detached from the request: an aborted trace must not waste the
-	// conversion, the next trace reuses the cache.
-	// Конвертация не идёт во время операции XKeen над ядром (kernel_exec_gate.go).
-	// Ожидание тоже отвязано от запроса: по отмене ctx AcquireKernelHelper вернулся
-	// бы сразу, и convert-ruleset пошёл бы посреди `xkeen -restart`.
-	detached := context.WithoutCancel(ctx)
-	defer AcquireKernelHelper(detached)()
 	cctx, cancel := context.WithTimeout(detached, 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, s.mihomoBin, "convert-ruleset", behavior, "mrs", path, tmp)

@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -57,9 +58,40 @@ var rtNotExpressibleMihomo = map[string]string{
 
 // rtLinkMarks — метки известных падений по шагам схем: ключ «схема/шаг».
 // Шаги: parse, xray, mihomo.
-var rtLinkMarks = map[string]routertest.KnownMark{
-	// mKCP header и seed удалены в стабильном Xray 26.2.x на mipsle; Xray 26.10.x на arm64 их принимает
-	"vless_kcp/xray": routertest.Known("mipsle", "xray-mkcp-header-seed-finalmask"),
+var rtLinkMarks = map[string]routertest.KnownMark{}
+
+var rtXrayVerRe = regexp.MustCompile(`Xray\s+(\d+)\.(\d+)\.(\d+)`)
+
+// rtXrayCaps определяет версионные ворота установленного Xray на устройстве
+// (для корректного выбора формата mKCP finalmask на ветках 26.2..26.6+).
+func rtXrayCaps(t *testing.T) Caps {
+	t.Helper()
+	caps := CapsLatest()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	stdout, stderr, code := routertest.Exec(ctx, rtXrayBin, "version")
+	if code != 0 {
+		return caps
+	}
+	m := rtXrayVerRe.FindStringSubmatch(stdout + " " + stderr)
+	if m == nil {
+		return caps
+	}
+	maj, _ := strconv.Atoi(m[1])
+	minV, _ := strconv.Atoi(m[2])
+	pat, _ := strconv.Atoi(m[3])
+	ge := func(a, b, c int) bool {
+		if maj != a {
+			return maj > a
+		}
+		if minV != b {
+			return minV > b
+		}
+		return pat >= c
+	}
+	caps.XrayFinalmask.OK = ge(26, 2, 6)
+	caps.XrayMKCPLegacy.OK = ge(26, 6, 22)
+	return caps
 }
 
 func rtStep(t *testing.T, scheme, step string, ok bool, format string, args ...any) {
@@ -180,6 +212,7 @@ func TestRouterNodeLinks(t *testing.T) {
 	}
 	sort.Strings(files)
 
+	caps := rtXrayCaps(t)
 	const src = "ab12cd34"
 	for _, file := range files {
 		scheme := strings.TrimSuffix(filepath.Base(file), ".txt")
@@ -209,16 +242,16 @@ func TestRouterNodeLinks(t *testing.T) {
 				work = d
 			}
 
-			rtCheckXray(t, scheme, n, src, work, redact)
+			rtCheckXray(t, scheme, n, src, work, caps, redact)
 			rtCheckMihomo(t, scheme, n, work, redact)
 		})
 	}
 }
 
-func rtCheckXray(t *testing.T, scheme string, n Node, src, work string, redact func(string) string) {
+func rtCheckXray(t *testing.T, scheme string, n Node, src, work string, caps Caps, redact func(string) string) {
 	t.Helper()
 	tag := XrayTag(src, n.Key(src))
-	ob, err := XrayOutbound(n, tag)
+	ob, err := XrayOutboundWithCaps(n, tag, caps)
 	if want, skip := rtNotExpressibleXray[scheme]; skip {
 		rtExpectCode(t, "xray", err, want)
 		t.Logf("XRAY-SKIP scheme=%s: невыразимо в Xray, код %s", scheme, want)
@@ -233,7 +266,7 @@ func rtCheckXray(t *testing.T, scheme string, n Node, src, work string, redact f
 	if err != nil {
 		t.Fatalf("XrayFile: %v", err)
 	}
-	again, _ := XrayFile([]map[string]any{mustXray(t, n, tag), {"protocol": "freedom", "tag": "direct"}})
+	again, _ := XrayFile([]map[string]any{mustXrayWithCaps(t, n, tag, caps), {"protocol": "freedom", "tag": "direct"}})
 	if !bytes.Equal(file, again) {
 		t.Errorf("XrayFile недетерминирован для схемы %s", scheme)
 	}
@@ -271,11 +304,11 @@ func rtCheckXray(t *testing.T, scheme string, n Node, src, work string, redact f
 	t.Logf("xray -test: код %d", code)
 }
 
-func mustXray(t *testing.T, n Node, tag string) map[string]any {
+func mustXrayWithCaps(t *testing.T, n Node, tag string, caps Caps) map[string]any {
 	t.Helper()
-	ob, err := XrayOutbound(n, tag)
+	ob, err := XrayOutboundWithCaps(n, tag, caps)
 	if err != nil {
-		t.Fatalf("XrayOutbound: %v", err)
+		t.Fatalf("XrayOutboundWithCaps: %v", err)
 	}
 	return ob
 }

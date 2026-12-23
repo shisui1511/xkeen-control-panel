@@ -534,6 +534,40 @@ func TestRouterCoresAPIFlow(t *testing.T) {
 		}
 		c.rtRtExpectReleased(tg, routingBefore)
 	})
+
+	t.Run("api: 409 xray_api_managed при управляемых секциях", func(t *testing.T) {
+		c := e.with(t)
+		view := c.rtCoresView("xray")
+		if installed, _ := view["installed"].(bool); !installed {
+			t.Skip("Xray не установлен на стенде")
+		}
+		checked := 0
+		for _, id := range []string{"policy", "inbounds"} {
+			sec := rtCoresSection(c.rtCoresView("xray"), id)
+			if sec == nil {
+				continue
+			}
+			if blocked, _ := sec["blocked"].(string); blocked != "" {
+				continue
+			}
+			t.Cleanup(func() { e.with(t).resetDraft() })
+			r := c.rtCoresPost("/take", map[string]any{"kernel": "xray", "sections": []string{id}, "ack_comments": true})
+			if r.Status != http.StatusOK {
+				t.Fatalf("take %s: %d %s", id, r.Status, r.Code)
+			}
+			sums := rtCoresDirSums(t)
+			mon := c.call(http.MethodPost, "/api/xray/grpc/monitoring", map[string]bool{"enabled": true})
+			c.rtRtExpect("мониторинг при управляемой секции "+id, mon, http.StatusConflict, "xray_api_managed")
+			if after := rtCoresDirSums(t); !rtCoresSumsEqual(sums, after) {
+				t.Errorf("отказанное включение мониторинга при секции %s изменило файлы configs/", id)
+			}
+			c.resetDraft()
+			checked++
+		}
+		if checked == 0 {
+			t.Skip("секции policy и inbounds Xray заблокированы на стенде")
+		}
+	})
 }
 
 // rtCoresSumsEqual сравнивает карты имя → sha256.

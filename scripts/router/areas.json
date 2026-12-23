@@ -58,7 +58,8 @@
             "go:TestRouterSwitchKernelDuringDetachedRestart",
             "go:TestRouterTproxyRules",
             "tests/router/service-control.spec.ts",
-            "tests/router/core-switch.spec.ts"
+            "tests/router/core-switch.spec.ts",
+            "tests/router/config-setup.spec.ts"
           ]
         },
         "kernel-watchdog": {
@@ -78,10 +79,12 @@
           "title": "XKeen: статус, перезапуск, проверка конфигурации, установщик и настройки",
           "paths": [
             "internal/services/xkeen.go",
+            "internal/services/xkeen_flags.go",
             "internal/services/xkeen_installer.go",
             "internal/services/xkeen_names.go",
             "internal/services/xkeen_settings.go",
             "internal/services/xkeen_status_cache.go",
+            "internal/handlers/xkeen_flags.go",
             "internal/handlers/xkeen_settings.go"
           ],
           "tests": [
@@ -93,6 +96,7 @@
             "go:TestRouterSwitchKernelDuringDetachedRestart",
             "go:TestRouterGeodataView",
             "go:TestRouterGeodataEdit",
+            "go:TestRouterSetupChannel",
             "tests/router/config-lists-actions.spec.ts"
           ]
         }
@@ -117,6 +121,7 @@
       "paths": [
         "internal/services/configlayer/**",
         "internal/handlers/configlayer.go",
+        "internal/handlers/router_draft_dirty_disk_test.go",
         "internal/handlers/config.go",
         "internal/handlers/snapshots.go",
         "internal/services/config.go",
@@ -125,6 +130,8 @@
         "internal/services/mihomo.go",
         "internal/services/setupwizard/**",
         "internal/handlers/setup_wizard.go",
+        "frontend/src/components/config/setup/**",
+        "frontend/src/lib/configWizard.ts",
         "internal/services/legacyarchive/**",
         "internal/handlers/legacy.go"
       ],
@@ -296,7 +303,8 @@
             "internal/services/configlayer/ordered.go",
             "internal/services/configlayer/describe.go",
             "internal/services/configlayer/versions.go",
-            "internal/handlers/configlayer.go"
+            "internal/handlers/configlayer.go",
+            "internal/handlers/router_draft_dirty_disk_test.go"
           ],
           "tests": [
             "go:TestRouterLiveStore",
@@ -319,12 +327,15 @@
             "internal/services/configlayer/types.go",
             "internal/services/configlayer/events.go",
             "internal/services/setupwizard/**",
-            "internal/handlers/setup_wizard.go"
+            "internal/handlers/setup_wizard.go",
+            "frontend/src/components/config/setup/**",
+            "frontend/src/lib/configWizard.ts"
           ],
           "tests": [
             "go:TestRouterWizardState",
             "go:TestRouterWizardAPI",
             "go:TestRouterWizardConflict",
+            "go:TestRouterDraftEditWithDirtyDisk",
             "tests/router/config-setup.spec.ts"
           ]
         },

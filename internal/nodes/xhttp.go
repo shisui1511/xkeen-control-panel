@@ -12,6 +12,7 @@ type xhttpField struct{ xray, mihomo string }
 
 var xhttpFields = []xhttpField{
 	{"noGRPCHeader", "no-grpc-header"},
+	{"noSSEHeader", "no-sse-header"},
 	{"xPaddingBytes", "x-padding-bytes"},
 	{"xPaddingObfsMode", "x-padding-obfs-mode"},
 	{"xPaddingKey", "x-padding-key"},

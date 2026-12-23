@@ -743,7 +743,13 @@ function applyEvent(name: string, data: unknown): void {
     syncStartedHere();
     syncGeodataHolder();
   }
-  if (name === 'apply_done') applyStartedHere.set(false);
+  if (name === 'apply_done') {
+    applyStartedHere.set(false);
+    // После «Применить» снимки источников становятся применёнными: перечитываем
+    // список источников через общий дебаунсированный обработчик, чтобы статусы
+    // карточек не оставались на «Изменено в черновике».
+    notifySourcesChanged();
+  }
 }
 
 /** Держатель замка из снимка кладётся в geodataHolder при каждом снимке. */
@@ -989,6 +995,21 @@ export async function diagAction(
   applyDraftAck(ack);
 }
 
+function formatInvalidRequestToast(
+  err: unknown,
+  tr: (key: string, params?: Record<string, string>) => string
+): string | null {
+  if (!isObject(err) && !(err instanceof Error)) return null;
+  const params = (err as { params?: Record<string, unknown> }).params;
+  const field = typeof params?.field === 'string' ? params.field : '';
+  const reason = typeof params?.reason === 'string' ? params.reason : '';
+  if (field === '' || reason === '') return null;
+  const key = `cfg.nodes.invalid.${field}_${reason}`;
+  const limit = typeof params?.limit === 'string' && params.limit !== '' ? params.limit : '?';
+  const localized = tr(key, { limit });
+  return localized !== key ? localized : null;
+}
+
 /**
  * Единый разбор ошибок слоя: draft_conflict — предупреждение и тихое
  * перечитывание (D-05); apply_busy — информационный тост (D-16); прочее —
@@ -1012,6 +1033,13 @@ export function handleLayerError(err: unknown): void {
     showToast('warning', err instanceof Error ? err.message : tr('editor.managed_readonly_hint'));
     void refetchLayerState();
     return;
+  }
+  if (code === 'invalid_request') {
+    const localized = formatInvalidRequestToast(err, tr);
+    if (localized !== null) {
+      showToast('error', localized);
+      return;
+    }
   }
   showToast('error', err instanceof Error ? err.message : String(err));
 }

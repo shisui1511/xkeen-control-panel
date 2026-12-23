@@ -397,23 +397,28 @@ func TestRouterDNSMihomoPaths(t *testing.T) {
 	})
 
 	// D-24, D-19: запись пользователя nameserver-policy с ключом встроенной зоны
-	// сохраняет его значение, свои записи идут первыми, ключи панели — после них.
+	// сохраняет его значение, запись на резолвер прошивки (порт != 53) остаётся,
+	// петля 127.0.0.1:53 вычищается, свои записи идут первыми, ключи панели — после них.
 	t.Run("user_policy", func(t *testing.T) {
+		const realisticFW = "127.0.0.1:40500"
 		rtdmRestoreSection(t, e)
 		rtdmSection(t, e, `{"enable":true,"ipv6":false,"nameserver-policy":{`+
-			`"+.corp.example":"udp://127.0.0.1:53","+.lan":"`+rtdmUserDoH+`"}}`)
-		polFiles := rtdmMustGen(t, e, rtdmLive(svc, rtdmFirmware, false))
+			`"+.corp.example":"udp://`+realisticFW+`",`+
+			`"+.loop.example":"udp://127.0.0.1:53",`+
+			`"+.lan":"`+rtdmUserDoH+`"}}`)
+		polFiles := rtdmMustGen(t, e, rtdmLive(svc, realisticFW, false))
 		data, pd := rtdmProfile(t, polFiles)
 		policy := rtdmPolicy(pd)
 		userKept := rtdmEqual(policy["+.lan"], []string{rtdmUserDoH}) &&
-			rtdmEqual(policy["+.corp.example"], []string{"udp://" + rtdmFirmware})
-		panelAdded := rtdmEqual(policy["+.local"], []string{"udp://" + rtdmFirmware})
+			rtdmEqual(policy["+.corp.example"], []string{"udp://" + realisticFW})
+		_, loopKept := policy["+.loop.example"]
+		panelAdded := rtdmEqual(policy["+.local"], []string{"udp://" + realisticFW})
 		keys := rtdmPolicyKeys(t, data)
 		order := len(keys) > 2 && keys[0] == "+.corp.example" && keys[1] == "+.lan"
-		t.Logf("записи пользователя сохранены: %s, ключи панели добавлены: %s, порядок пользователя первым: %s",
-			rtxYesNo(userKept), rtxYesNo(panelAdded), rtxYesNo(order))
-		if !userKept || !panelAdded || !order {
-			t.Error("nameserver-policy: запись пользователя перезаписана, ключи панели не добавлены или порядок нарушен")
+		t.Logf("записи пользователя сохранены: %s, петля :53 вычищена: %s, ключи панели добавлены: %s, порядок пользователя первым: %s",
+			rtxYesNo(userKept), rtxYesNo(!loopKept), rtxYesNo(panelAdded), rtxYesNo(order))
+		if !userKept || loopKept || !panelAdded || !order {
+			t.Error("nameserver-policy: запись пользователя перезаписана, петля :53 не вычищена, ключи панели не добавлены или порядок нарушен")
 		}
 		rtdmCheck(t, rtdmDir(t, e, polFiles))
 	})

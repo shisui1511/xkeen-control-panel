@@ -172,6 +172,10 @@ func TestRouterFeatureThresholdsNodes(t *testing.T) {
 		{"mihomo", "alpha-abc", FeatureMihomoXHTTP, Undetermined},
 		{"xray", "24.11.20", FeatureXrayXHTTP, Unavailable},
 		{"xray", "24.11.21", FeatureXrayXHTTP, Available},
+		{"xray", "26.2.5", FeatureXrayFinalmask, Unavailable},
+		{"xray", "26.2.6", FeatureXrayFinalmask, Available},
+		{"xray", "26.6.21", FeatureXrayMKCPLegacy, Unavailable},
+		{"xray", "26.6.22", FeatureXrayMKCPLegacy, Available},
 		{"xray", "26.6.21", FeatureXraySessionIDFields, Unavailable},
 		{"xray", "26.6.22", FeatureXraySessionIDFields, Available},
 		{"mihomo", "1.19.22", FeatureMihomoXHTTPReuse, Unavailable},
@@ -204,7 +208,8 @@ func TestRouterFeatureThresholdsNodes(t *testing.T) {
 		{Name: "mihomo", Installed: true, Version: "1.19.31"},
 	})
 	for _, f := range []Feature{
-		FeatureXrayXHTTP, FeatureXraySessionIDFields, FeatureMihomoXHTTP, FeatureMihomoXHTTPReuse,
+		FeatureXrayXHTTP, FeatureXrayFinalmask, FeatureXrayMKCPLegacy, FeatureXraySessionIDFields,
+		FeatureMihomoXHTTP, FeatureMihomoXHTTPReuse,
 		FeatureMihomoAWG, FeatureMihomoAWG15, FeatureMihomoAWG20, FeatureMihomoAWG3,
 	} {
 		if features[f] != Available {

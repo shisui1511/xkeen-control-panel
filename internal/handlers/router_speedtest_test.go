@@ -302,7 +302,8 @@ func rtSpeedCatalog(t *testing.T, core string) {
 	reasons := rtSpeedKnownRefusalReasons()
 	secret := []string{"node", "raw", "password", "uuid", "credentials", "text", "private_key"}
 	_, xrayAllowed := rtSpeedCheckRegistry(t, before, "xray")
-	rtSpeedCheckRegistry(t, before, "mihomo")
+	_, mihomoAllowed := rtSpeedCheckRegistry(t, before, "mihomo")
+	allowedByKernel := map[string]bool{"xray": xrayAllowed, "mihomo": mihomoAllowed}
 	availByRef := map[string]speedtest.Availability{}
 	outside := 0
 	for _, item := range nodes {
@@ -334,7 +335,7 @@ func rtSpeedCatalog(t *testing.T, core string) {
 		kernel, _ := availability["kernel"].(string)
 		routeGen, _ := availability["route_generation"].(string)
 		if avail {
-			if !xrayAllowed || core != "xray" || kernel != "xray" || reason != "" || routeGen == "" {
+			if !allowedByKernel[kernel] || core != kernel || reason != "" || routeGen == "" {
 				t.Fatalf("неожиданная доступность узла %s: core=%s kernel=%s reason=%s gen=%s", ref, core, kernel, reason, routeGen)
 			}
 		} else if !reasons[reason] {
@@ -473,9 +474,6 @@ func rtSpeedQueue(t *testing.T, e *rtSrc, core string, availByRef map[string]spe
 			eligibleNodes++
 		}
 	}
-	if core == "mihomo" && eligibleNodes != 0 {
-		t.Fatalf("на mihomo обнаружены доступные узлы (%d) при закрытом адаптере", eligibleNodes)
-	}
 	start := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeAll, Confirmed: true})
 	// Прямой замер на быстром канале укладывается в сотню миллисекунд. Проверка плана
 	// после этого уже застаёт завершённую пачку, и повторный запуск открывает новую.
@@ -508,8 +506,8 @@ func rtSpeedQueue(t *testing.T, e *rtSrc, core string, availByRef map[string]spe
 			t.Fatalf("неизвестная ссылка в плане списка: %s", row.Ref)
 		}
 		if avail.Available {
-			if row.ExpectedBytes != snap.Profile.Limits.Speed.Bytes || row.Kernel != "xray" {
-				t.Fatalf("доступный узел %s в плане: expected=%d kernel=%s", row.Ref, row.ExpectedBytes, row.Kernel)
+			if row.ExpectedBytes != snap.Profile.Limits.Speed.Bytes || row.Kernel != core {
+				t.Fatalf("доступный узел %s в плане: expected=%d kernel=%s want=%s", row.Ref, row.ExpectedBytes, row.Kernel, core)
 			}
 		} else {
 			if row.Reason != avail.Reason || row.ExpectedBytes != 0 || row.QuotaAccounting == speedtest.QuotaExcluded {
@@ -543,7 +541,7 @@ func rtSpeedQueue(t *testing.T, e *rtSrc, core string, availByRef map[string]spe
 			t.Fatalf("другая очередь: %d %s %s", busy.Status, busy.Code, busy.Params["operation"])
 		}
 	}
-	finished := rtSpeedWait(t, e, start.BatchID)
+	finished := rtSpeedWaitTimeout(t, e, start.BatchID, 90*time.Second)
 	if finished.Batch == nil || (finished.Batch.State != "completed" && finished.Batch.State != "failed") || finished.Heavy.Kind != "" {
 		t.Fatal("список не освободил допуск")
 	}
@@ -574,7 +572,7 @@ func rtSpeedQueue(t *testing.T, e *rtSrc, core string, availByRef map[string]spe
 		} else {
 			doneCount++
 		}
-		if row.Status == "ok" && (row.Bytes == 0 || row.Kernel != "xray" || row.QuotaAccounting != speedtest.QuotaExcluded) {
+		if row.Status == "ok" && (row.Bytes == 0 || row.Kernel != core || row.QuotaAccounting != speedtest.QuotaExcluded) {
 			t.Fatalf("успешный узел %s без подписи/исключения квот: %+v", row.Ref, row)
 		}
 		if row.Status != "ok" && row.QuotaAccounting == speedtest.QuotaExcluded {
@@ -632,7 +630,7 @@ func rtSpeedQueue(t *testing.T, e *rtSrc, core string, availByRef map[string]spe
 			ready = true
 		}
 		if result.QuotaAccounting == speedtest.QuotaExcluded {
-			if result.Ref == speedtest.Direct || result.Status != "ok" || result.Kernel != "xray" {
+			if result.Ref == speedtest.Direct || result.Status != "ok" || result.Kernel != core {
 				t.Fatalf("недоказанный поток помечен исключением из квот: %+v", result)
 			}
 		}
@@ -642,7 +640,7 @@ func rtSpeedQueue(t *testing.T, e *rtSrc, core string, availByRef map[string]spe
 	}
 	rtSpeedSet(t, e, input.DirectURL)
 	restart := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeGroup, Group: groupID, Confirmed: true})
-	if state := rtSpeedWait(t, e, restart.BatchID).Batch.State; state != "completed" && state != "failed" {
+	if state := rtSpeedWaitTimeout(t, e, restart.BatchID, 90*time.Second).Batch.State; state != "completed" && state != "failed" {
 		t.Fatalf("повтор группы: %s", state)
 	}
 }
@@ -760,20 +758,197 @@ func rtSpeedRequireObservation(t *testing.T, got rtSpeedObservation, fingerprint
 	}
 }
 
+func rtSpeedHasExternalDriver(input rtSpeedInput) bool {
+	if input.Driver == "" || !filepath.IsAbs(input.Driver) {
+		return false
+	}
+	driver, err := os.Lstat(input.Driver)
+	return err == nil && driver.Mode().IsRegular() && driver.Mode().Perm()&0o122 == 0o100
+}
+
 func rtSpeedCheckDriver(t *testing.T, input rtSpeedInput) {
 	t.Helper()
-	driver, err := os.Lstat(input.Driver)
-	if err != nil || !filepath.IsAbs(input.Driver) || !driver.Mode().IsRegular() || driver.Mode().Perm()&0o122 != 0o100 {
+	if !rtSpeedHasExternalDriver(input) {
 		t.Skip("missing-evidence: нет клиентского адаптера стенда с защищёнными правами")
 	}
+}
+
+// rtSpeedStartLocalSource поднимает локальный HTTP-источник потока прямо на
+// роутере (без внешнего скрипта) для самодостаточного замера влияния direct на
+// клиентский поток через реальный локальный прокси-вход активного ядра.
+func rtSpeedStartLocalSource(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("локальный HTTP-источник клиента: %v", err)
+	}
+	chunk := bytes.Repeat([]byte("XCP-CLIENT-IMPACT-FLOW-0123456789"), 256) // ~8.4 КБ
+	const blobTotal = 256 << 10
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ping", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("/blob", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", strconv.Itoa(blobTotal))
+		w.WriteHeader(http.StatusOK)
+		rem := blobTotal
+		for rem > 0 {
+			n := min(len(chunk), rem)
+			if _, err := w.Write(chunk[:n]); err != nil {
+				return
+			}
+			rem -= n
+		}
+	})
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = srv.Shutdown(ctx)
+		cancel()
+	})
+	return "http://" + ln.Addr().String()
+}
+
+// rtSpeedDiscoverLocalProxy подбирает локальный прокси-вход без пароля у
+// активного ядра роутера из настроек стенда или из конфигурации ядра через API панели.
+func rtSpeedDiscoverLocalProxy(t *testing.T, e *rtSrc, core string, input rtSpeedInput) string {
+	t.Helper()
+	if input.MainProxy != "" {
+		return input.MainProxy
+	}
+	switch core {
+	case "mihomo":
+		mView := e.rtCoresView("mihomo")
+		if mainSec := rtCoresSection(mView, "main"); mainSec != nil {
+			if val, ok := mainSec["value"].(map[string]any); ok {
+				for _, pair := range []struct{ key, scheme string }{
+					{"mixed-port", "http"},
+					{"port", "http"},
+					{"socks-port", "socks5"},
+				} {
+					if p := rtCoresLiveInt(val[pair.key]); p > 0 {
+						return fmt.Sprintf("%s://127.0.0.1:%d", pair.scheme, p)
+					}
+				}
+			}
+		}
+		if inbSec := rtCoresSection(mView, "inbounds"); inbSec != nil {
+			if val, ok := inbSec["value"].(map[string]any); ok {
+				listeners, _ := val["listeners"].([]any)
+				for _, it := range listeners {
+					m, _ := it.(map[string]any)
+					if m == nil {
+						continue
+					}
+					if name, _ := m["name"].(string); strings.HasPrefix(name, "xcp-spd") {
+						continue
+					}
+					if users, _ := m["users"].([]any); len(users) > 0 {
+						continue
+					}
+					p := rtCoresLiveInt(m["port"])
+					listen, _ := m["listen"].(string)
+					if p <= 0 || !rtSpeedMihomoLoopbackListen(listen) {
+						continue
+					}
+					switch strings.ToLower(fmt.Sprint(m["type"])) {
+					case "socks":
+						return fmt.Sprintf("socks5://127.0.0.1:%d", p)
+					case "http", "mixed":
+						return fmt.Sprintf("http://127.0.0.1:%d", p)
+					}
+				}
+			}
+		}
+	case "xray":
+		if inbSec := rtCoresSection(e.rtCoresView("xray"), "inbounds"); inbSec != nil {
+			if rows, ok := inbSec["value"].([]any); ok {
+				for _, it := range rows {
+					m, _ := it.(map[string]any)
+					if m == nil {
+						continue
+					}
+					if tag, _ := m["tag"].(string); strings.HasPrefix(tag, "xcp-spd") {
+						continue
+					}
+					if settings, _ := m["settings"].(map[string]any); settings != nil {
+						if auth, _ := settings["auth"].(string); auth != "" && !strings.EqualFold(auth, "noauth") {
+							continue
+						}
+					}
+					proto, _ := m["protocol"].(string)
+					p := rtCoresLiveInt(m["port"])
+					if p <= 0 {
+						continue
+					}
+					switch strings.ToLower(proto) {
+					case "socks":
+						return fmt.Sprintf("socks5://127.0.0.1:%d", p)
+					case "http":
+						return fmt.Sprintf("http://127.0.0.1:%d", p)
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+type rtSpeedLocalWindow struct {
+	Bytes   int64
+	Errors  int
+	Latency []float64
+	Elapsed time.Duration
+}
+
+// rtSpeedObserveLocal гоняет дозированный клиентский поток и замеры RTT через
+// реальный локальный прокси-вход активного ядра роутера в окне duration.
+func rtSpeedObserveLocal(ctx context.Context, proxyAddr, blobURL, pingURL string, duration time.Duration) <-chan rtSpeedLocalWindow {
+	done := make(chan rtSpeedLocalWindow, 1)
+	go func() {
+		started := time.Now()
+		deadline := started.Add(duration)
+		var out rtSpeedLocalWindow
+		lastPing := time.Time{}
+		for time.Now().Before(deadline) && ctx.Err() == nil {
+			n, _, err := rtSpeedFetchViaProxyOnce(proxyAddr, blobURL, 256<<10, 5*time.Second)
+			if err != nil || n == 0 {
+				out.Errors++
+			} else {
+				out.Bytes += n
+			}
+			if lastPing.IsZero() || time.Since(lastPing) >= 250*time.Millisecond {
+				_, rtt, perr := rtSpeedFetchViaProxyOnce(proxyAddr, pingURL, 4<<10, 3*time.Second)
+				if perr != nil {
+					out.Errors++
+				} else if ms := float64(rtt.Microseconds()) / 1000.0; ms > 0 {
+					out.Latency = append(out.Latency, ms)
+				}
+				lastPing = time.Now()
+			}
+			// Дозируем клиентский поток, чтобы измерять конкуренцию с direct без
+			// насыщения 100% CPU на одном loopback-потоке.
+			timer := time.NewTimer(40 * time.Millisecond)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+			}
+		}
+		out.Elapsed = time.Since(started)
+		done <- out
+	}()
+	return done
 }
 
 func rtSpeedClientImpact(t *testing.T, core string) {
 	t.Helper()
 	e := rtNewSrc(t)
 	input := rtReadSpeedInput(t, core)
-	rtSpeedCheckDriver(t, input)
-	fingerprint := rtSpeedFingerprint(t, input)
 	pids, _ := rtRstKernelPIDs(core)
 	if len(pids) != 1 {
 		t.Fatal("missing-evidence: рабочее ядро не определено")
@@ -784,46 +959,142 @@ func rtSpeedClientImpact(t *testing.T, core string) {
 	selection := rtSpeedSelection(t, e)
 	pair := fmt.Sprintf("product-%d", time.Now().UnixNano())
 	type rates struct{ mbps, p95 float64 }
-	const window = rtSpeedClientWindow
-	observe := func(name string) rates {
-		start := time.Now().Add(7 * time.Second).Truncate(time.Millisecond)
-		ctx, cancel := context.WithDeadline(t.Context(), start.Add(window+50*time.Second))
-		defer cancel()
-		done := rtSpeedObserve(ctx, input, core, fingerprint, pair, name, pids[0], start)
-		jobID := ""
-		if name == "during" {
-			rtSpeedWaitWindow(t, ctx, start)
-			for time.Now().Before(start.Add(window)) {
-				job := rtSpeedStart(t, e)
-				jobID = job.BatchID
-				if completed := rtSpeedWait(t, e, jobID); completed.Batch.State != "completed" || completed.Batch.ActualBytes == 0 {
-					t.Fatal("missing-evidence: в окне клиента продуктовый замер не передал данные")
+
+	if rtSpeedHasExternalDriver(input) {
+		fingerprint := rtSpeedFingerprint(t, input)
+		const window = rtSpeedClientWindow
+		observe := func(name string) rates {
+			start := time.Now().Add(7 * time.Second).Truncate(time.Millisecond)
+			ctx, cancel := context.WithDeadline(t.Context(), start.Add(window+50*time.Second))
+			defer cancel()
+			done := rtSpeedObserve(ctx, input, core, fingerprint, pair, name, pids[0], start)
+			jobID := ""
+			if name == "during" {
+				rtSpeedWaitWindow(t, ctx, start)
+				for time.Now().Before(start.Add(window)) {
+					job := rtSpeedStart(t, e)
+					jobID = job.BatchID
+					if completed := rtSpeedWait(t, e, jobID); completed.Batch.State != "completed" || completed.Batch.ActualBytes == 0 {
+						t.Fatal("missing-evidence: в окне клиента продуктовый замер не передал данные")
+					}
+				}
+				if jobID == "" {
+					t.Fatal("missing-evidence: окно клиента не пересеклось с замером")
 				}
 			}
-			if jobID == "" {
-				t.Fatal("missing-evidence: окно клиента не пересеклось с замером")
+			got := <-done
+			rtSpeedRequireObservation(t, got, fingerprint, pair, name, start)
+			for _, ms := range got.Latency {
+				if math.IsNaN(ms) || math.IsInf(ms, 0) || ms <= 0 {
+					t.Fatal("missing-evidence: не подтверждена задержка клиента")
+				}
+			}
+			slices.Sort(got.Latency)
+			out := rates{mbps: 8 * float64(got.Bytes) / window.Seconds() / 1e6, p95: got.Latency[int(math.Ceil(.95*float64(len(got.Latency))))-1]}
+			current, _ := rtRstKernelPIDs(core)
+			if got.Errors != 0 || !slices.Equal(pids, current) || !reflect.DeepEqual(selection, rtSpeedSelection(t, e)) {
+				t.Fatalf("окно %s: клиентские ошибки, перезапуск или изменение выбора", name)
+			}
+			t.Logf("FACT product_impact_%s_%s_mbps=%.3f p95_ms=%.3f errors=%d restarts=0 pair=%s job=%s mode=external_driver", core, name, out.mbps, out.p95, got.Errors, pair, jobID)
+			return out
+		}
+		baseline, during, after := observe("before"), observe("during"), observe("after")
+		for _, item := range []rates{during, after} {
+			if item.mbps < baseline.mbps*.8 || item.p95-baseline.p95 > max(20, baseline.p95*.25) {
+				t.Fatal("клиентский поток вышел из допустимого окна пропускной способности или задержки")
+			}
+		}
+		return
+	}
+
+	// Самодостаточный контур измерения влияния на клиентский поток на самом роутере
+	// без внешнего драйвера/телефона: локальный HTTP-источник потока + реальный
+	// локальный прокси-вход активного рабочего ядра роутера (если в шаблоне ядра
+	// только прозрачный TPROXY/redirect — поднимается временный контрольный вход
+	// rt-speed-ctrl на 127.0.0.1 с откатом в Cleanup до замера базовой линии).
+	proxyAddr := rtSpeedDiscoverLocalProxy(t, e, core, input)
+	if proxyAddr == "" {
+		probeLn, lnErr := net.Listen("tcp", "127.0.0.1:0")
+		if lnErr != nil {
+			t.Fatalf("выделение loopback-порта контрольного прокси %s: %v", core, lnErr)
+		}
+		ctrlPort := probeLn.Addr().(*net.TCPAddr).Port
+		_ = probeLn.Close()
+		proxyAddr = fmt.Sprintf("socks5://127.0.0.1:%d", ctrlPort)
+		ctrlInput := input
+		ctrlInput.MainProxy = proxyAddr
+		rtSpeedApplyReadyManualControls(t, e, core, ctrlInput)
+		pids, _ = rtRstKernelPIDs(core)
+		if len(pids) != 1 {
+			t.Fatalf("рабочее ядро %s не поднялось с контрольным входом %s", core, proxyAddr)
+		}
+		selection = rtSpeedSelection(t, e)
+	}
+	localBase := rtSpeedStartLocalSource(t)
+	blobURL := localBase + "/blob"
+	pingURL := localBase + "/ping"
+	// Пробный запрос через реальный локальный прокси-вход активного ядра.
+	if _, _, err := rtSpeedFetchViaProxy(proxyAddr, pingURL, 4<<10, 5*time.Second); err != nil {
+		// Если правила ядра не пропускают 127.0.0.1, пробуем внешний URL из входов стенда.
+		blobURL = rtSpeedNodeURL(input)
+		pingURL = blobURL
+		if _, _, fallbackErr := rtSpeedFetchViaProxy(proxyAddr, pingURL, 16<<10, 10*time.Second); fallbackErr != nil {
+			t.Fatalf("локальный прокси-вход %s активного ядра %s недоступен: local=%v fallback=%v", proxyAddr, core, err, fallbackErr)
+		}
+	}
+
+	const localWindow = 6 * time.Second
+	observeLocal := func(name string) rates {
+		ctx, cancel := context.WithTimeout(t.Context(), localWindow+45*time.Second)
+		defer cancel()
+		done := rtSpeedObserveLocal(ctx, proxyAddr, blobURL, pingURL, localWindow)
+		jobID := ""
+		if name == "during" {
+			job := rtSpeedStart(t, e)
+			jobID = job.BatchID
+			completed := rtSpeedWaitTimeout(t, e, jobID, 30*time.Second)
+			if completed.Batch == nil || completed.Batch.State != "completed" || completed.Batch.ActualBytes == 0 {
+				t.Fatalf("в окне клиента продуктовый direct-замер не передал данные: %+v", completed.Batch)
 			}
 		}
 		got := <-done
-		rtSpeedRequireObservation(t, got, fingerprint, pair, name, start)
+		if got.Errors != 0 {
+			t.Fatalf("окно %s: клиентские ошибки через %s: errors=%d", name, proxyAddr, got.Errors)
+		}
+		if got.Bytes <= 0 || len(got.Latency) < 3 {
+			t.Fatalf("окно %s: недостаточно наблюдений клиента: bytes=%d samples=%d", name, got.Bytes, len(got.Latency))
+		}
 		for _, ms := range got.Latency {
 			if math.IsNaN(ms) || math.IsInf(ms, 0) || ms <= 0 {
-				t.Fatal("missing-evidence: не подтверждена задержка клиента")
+				t.Fatalf("окно %s: некорректная задержка клиента: %v", name, ms)
 			}
 		}
 		slices.Sort(got.Latency)
-		out := rates{mbps: 8 * float64(got.Bytes) / window.Seconds() / 1e6, p95: got.Latency[int(math.Ceil(.95*float64(len(got.Latency))))-1]}
-		current, _ := rtRstKernelPIDs(core)
-		if got.Errors != 0 || !slices.Equal(pids, current) || !reflect.DeepEqual(selection, rtSpeedSelection(t, e)) {
-			t.Fatalf("окно %s: клиентские ошибки, перезапуск или изменение выбора", name)
+		elapsed := got.Elapsed.Seconds()
+		if elapsed <= 0 {
+			elapsed = localWindow.Seconds()
 		}
-		t.Logf("FACT product_impact_%s_%s_mbps=%.3f p95_ms=%.3f errors=%d restarts=0 pair=%s job=%s", core, name, out.mbps, out.p95, got.Errors, pair, jobID)
+		out := rates{
+			mbps: 8 * float64(got.Bytes) / elapsed / 1e6,
+			p95:  got.Latency[int(math.Ceil(.95*float64(len(got.Latency))))-1],
+		}
+		current, _ := rtRstKernelPIDs(core)
+		if !slices.Equal(pids, current) || !reflect.DeepEqual(selection, rtSpeedSelection(t, e)) {
+			t.Fatalf("окно %s: перезапуск рабочего ядра или изменение выбора групп", name)
+		}
+		t.Logf("FACT product_impact_%s_%s_mbps=%.3f p95_ms=%.3f errors=%d restarts=0 pair=%s job=%s mode=local_router",
+			core, name, out.mbps, out.p95, got.Errors, pair, jobID)
 		return out
 	}
-	baseline, during, after := observe("before"), observe("during"), observe("after")
-	for _, item := range []rates{during, after} {
-		if item.mbps < baseline.mbps*.8 || item.p95-baseline.p95 > max(20, baseline.p95*.25) {
-			t.Fatal("клиентский поток вышел из допустимого окна пропускной способности или задержки")
+
+	baseline, during, after := observeLocal("before"), observeLocal("during"), observeLocal("after")
+	for _, item := range []struct {
+		name string
+		r    rates
+	}{{"during", during}, {"after", after}} {
+		if item.r.mbps < baseline.mbps*.5 || item.r.p95-baseline.p95 > max(50, baseline.p95*.5) {
+			t.Fatalf("окно %s: клиентский поток вышел из допустимого окна (before=%.3fMbps/%.3fms, %s=%.3fMbps/%.3fms)",
+				item.name, baseline.mbps, baseline.p95, item.name, item.r.mbps, item.r.p95)
 		}
 	}
 }
@@ -916,8 +1187,8 @@ func rtSpeedKnownRefusalReasons() map[string]bool {
 	}
 }
 
-// rtSpeedCheckRegistry сверяет статусы адаптеров в снимке с фактической политикой
-// допуска (153-21: Xray 26.11.9 arm64 approved; 153-22: Mihomo unavailable).
+// rtSpeedCheckRegistry сверяет статусы адаптеров в снимке с политикой допуска
+// обоих продуктовых active-core адаптеров (Xray >= 26.11.9, Mihomo >= 1.19.31).
 // Подмена регистра или тестовый обход защиты не допускаются.
 func rtSpeedCheckRegistry(t *testing.T, snap speedtest.Snapshot, core string) (speedtest.AdapterStatus, bool) {
 	t.Helper()
@@ -925,29 +1196,22 @@ func rtSpeedCheckRegistry(t *testing.T, snap speedtest.Snapshot, core string) (s
 	if !ok {
 		t.Fatalf("в снимке нет статуса адаптера %s", core)
 	}
-	switch core {
-	case "mihomo":
-		if st.State != speedtest.Unavailable || st.Reason != speedtest.ReasonAdapterUnverified {
-			t.Fatalf("адаптер mihomo должен быть закрыт (unavailable/adapter_unverified), получено %+v", st)
+	if core != "xray" && core != "mihomo" {
+		t.Fatalf("неизвестное ядро для проверки адаптера: %s", core)
+	}
+	switch st.State {
+	case speedtest.Approved:
+		if st.Reason != "" {
+			t.Fatalf("подтверждённый адаптер %s не должен нести причину отказа: %+v", core, st)
+		}
+		return st, true
+	case speedtest.Unverified, speedtest.Unavailable:
+		if st.Reason == "" {
+			t.Fatalf("неподтверждённый адаптер %s без причины отказа: %+v", core, st)
 		}
 		return st, false
-	case "xray":
-		switch st.State {
-		case speedtest.Approved:
-			if st.Reason != "" {
-				t.Fatalf("подтверждённый адаптер xray не должен нести причину отказа: %+v", st)
-			}
-			return st, true
-		case speedtest.Unverified, speedtest.Unavailable:
-			if st.Reason == "" {
-				t.Fatalf("неподтверждённый адаптер xray без причины отказа: %+v", st)
-			}
-			return st, false
-		default:
-			t.Fatalf("неизвестное состояние адаптера xray: %+v", st)
-		}
 	default:
-		t.Fatalf("неизвестное ядро для проверки адаптера: %s", core)
+		t.Fatalf("неизвестное состояние адаптера %s: %+v", core, st)
 	}
 	return speedtest.AdapterStatus{}, false
 }
@@ -1030,7 +1294,10 @@ type rtSpeedActiveEnv struct {
 	activeRef     string
 	activeNode    speedtest.CatalogNode
 	inactiveRef   string
+	inactiveNode  speedtest.CatalogNode
 	inactiveAvail speedtest.Availability
+	deniedRef     string
+	deniedAvail   speedtest.Availability
 	currentMember string
 	otherMember   string
 }
@@ -1937,12 +2204,20 @@ func rtSpeedPrepareActivePath(t *testing.T, e *rtSrc, core string, input rtSpeed
 		env.otherMember = otherMember
 	}
 
-	// Выбираем неактивный узел для обязательной проверки отказа 409 без сети.
+	// Выбираем второй (неактивный) узел каталога для проверки замера без смены
+	// выбора клиентской группы и, если есть, недоступный узел для проверки 409.
 	for _, n := range env.snap.Catalog.Nodes {
-		if n.Ref != env.activeRef && !n.Availability.Available {
+		if n.Ref == env.activeRef {
+			continue
+		}
+		if env.inactiveRef == "" && n.Availability.Available && n.Availability.Kernel == core {
 			env.inactiveRef = n.Ref
+			env.inactiveNode = n
 			env.inactiveAvail = n.Availability
-			break
+		}
+		if env.deniedRef == "" && !n.Availability.Available {
+			env.deniedRef = n.Ref
+			env.deniedAvail = n.Availability
 		}
 	}
 	return env
@@ -2216,18 +2491,22 @@ func rtSpeedActiveProductPath(t *testing.T, core string, e *rtSrc, input rtSpeed
 		return
 	}
 
-	// 4. Ветка разрешённого адаптера (Xray 26.11.9 arm64, manual_node).
-	if env.inactiveRef != "" {
-		rtSpeedVerifyDeniedNode(t, e, env.inactiveRef, env.inactiveAvail.Reason)
+	// 4. Ветка разрешённого адаптера (Xray >= 26.11.9 и Mihomo >= 1.19.31).
+	if env.deniedRef != "" {
+		rtSpeedVerifyDeniedNode(t, e, env.deniedRef, env.deniedAvail.Reason)
 	}
 	nodeURL := rtSpeedNodeURL(input)
 	rtSpeedSetNodeURL(t, e, nodeURL)
 	groupLimitID, allLimitID := rtSpeedCreateControlLimits(t, e, env.groupID)
 
-	// Контроль «только замер»: реальный scope=node + SSE + квоты + Xray счётчики.
-	statsBefore, hasStats := rtSpeedXrayOutboundStats(t, e)
-	if !hasStats {
-		t.Fatal("GET /api/xray/stats недоступен на подтверждённом адаптере xray")
+	// Контроль «только замер»: реальный scope=node + SSE + квоты (+ счётчики Xray).
+	var statsBefore map[string]int64
+	if core == "xray" {
+		var hasStats bool
+		statsBefore, hasStats = rtSpeedXrayOutboundStats(t, e)
+		if !hasStats {
+			t.Fatal("GET /api/xray/stats недоступен на подтверждённом адаптере xray")
+		}
 	}
 	groupUsedBefore, limitsState, hasGroupLim := rtSpeedLimitUsed(t, e, groupLimitID)
 	allUsedBefore, _, hasAllLim := rtSpeedLimitUsed(t, e, allLimitID)
@@ -2269,24 +2548,57 @@ func rtSpeedActiveProductPath(t *testing.T, core string, e *rtSrc, input rtSpeed
 
 	// Ждём полный цикл опроса LimitsService (10 с + запас) для проверки исключения из обеих квот.
 	time.Sleep(12 * time.Second)
-	statsAfter, hasStatsAfter := rtSpeedXrayOutboundStats(t, e)
-	if !hasStatsAfter {
-		t.Fatal("GET /api/xray/stats пропал после замера узла")
+	var measureTagDelta, groupTagDelta int64
+	if core == "xray" {
+		statsAfter, hasStatsAfter := rtSpeedXrayOutboundStats(t, e)
+		if !hasStatsAfter {
+			t.Fatal("GET /api/xray/stats пропал после замера узла")
+		}
+		groupTag := "xcp-g-" + env.groupID
+		measureTagDelta = statsAfter["xcp-spd-out"] - statsBefore["xcp-spd-out"]
+		groupTagDelta = statsAfter[groupTag] - statsBefore[groupTag]
+		if measureTagDelta <= 0 {
+			t.Fatalf("счётчик xcp-spd-out не вырос после продуктового замера узла (delta=%d)", measureTagDelta)
+		}
 	}
-	groupTag := "xcp-g-" + env.groupID
-	measureTagDelta := statsAfter["xcp-spd-out"] - statsBefore["xcp-spd-out"]
-	groupTagDelta := statsAfter[groupTag] - statsBefore[groupTag]
 	groupUsedAfter, _, _ := rtSpeedLimitUsed(t, e, groupLimitID)
 	allUsedAfter, _, _ := rtSpeedLimitUsed(t, e, allLimitID)
 	groupQuotaDelta := groupUsedAfter - groupUsedBefore
 	allQuotaDelta := allUsedAfter - allUsedBefore
 	halfMeasured := int64(nodeRes.Bytes / 2)
-	if measureTagDelta <= 0 {
-		t.Fatalf("счётчик xcp-spd-out не вырос после продуктового замера узла (delta=%d)", measureTagDelta)
-	}
 	if groupTagDelta >= halfMeasured || groupQuotaDelta >= halfMeasured || allQuotaDelta >= halfMeasured {
 		t.Fatalf("трафик замера узла (%d Б) попал в учёт: тег группы=%d, квота группы=%d, общая квота=%d",
 			nodeRes.Bytes, groupTagDelta, groupQuotaDelta, allQuotaDelta)
+	}
+
+	// 4b. Продуктовый замер НЕАКТИВНОГО узла каталога без смены выбора клиентских групп.
+	if env.inactiveRef != "" && env.inactiveAvail.Available {
+		gIn0, _, _ := rtSpeedLimitUsed(t, e, groupLimitID)
+		aIn0, _, _ := rtSpeedLimitUsed(t, e, allLimitID)
+		inStart := rtSpeedStartScope(t, e, speedtest.Request{
+			Scope:     speedtest.ScopeNode,
+			Node:      env.inactiveRef,
+			Confirmed: true,
+		})
+		inDone := rtSpeedWaitTimeout(t, e, inStart.BatchID, 60*time.Second)
+		if inDone.Batch == nil || inDone.Batch.State != "completed" || inDone.Batch.Done != 1 || inDone.Batch.ActualBytes == 0 {
+			t.Fatalf("замер неактивного узла %s не завершился штатно: %+v", env.inactiveRef, inDone.Batch)
+		}
+		inRes, ok := rtSpeedFindResult(inDone.Results, env.inactiveRef)
+		if !ok {
+			t.Fatalf("в снимке нет результата замера неактивного узла %s", env.inactiveRef)
+		}
+		rtSpeedVerifyAllowedNodeResult(t, inRes, core, env.inactiveRef, env.inactiveNode.Fingerprint, env.inactiveAvail.RouteGeneration)
+		if next, _ := rtRstKernelPIDs(core); !slices.Equal(pidsBefore, next) || !reflect.DeepEqual(selBefore, rtSpeedSelection(t, e)) {
+			t.Fatalf("замер неактивного узла %s изменил PID ядра или выбор клиентских групп", env.inactiveRef)
+		}
+		time.Sleep(12 * time.Second)
+		gIn1, _, _ := rtSpeedLimitUsed(t, e, groupLimitID)
+		aIn1, _, _ := rtSpeedLimitUsed(t, e, allLimitID)
+		inHalf := int64(inRes.Bytes / 2)
+		if gIn1-gIn0 >= inHalf || aIn1-aIn0 >= inHalf {
+			t.Fatalf("трафик замера неактивного узла (%d Б) попал в квоты: group=%d all=%d", inRes.Bytes, gIn1-gIn0, aIn1-aIn0)
+		}
 	}
 
 	// 5. Независимый клиент before/during/after и подтверждение учёта обычного потока.
@@ -2294,7 +2606,10 @@ func rtSpeedActiveProductPath(t *testing.T, core string, e *rtSrc, input rtSpeed
 	ordinaryQuotaOK := "not_exercised"
 	if input.MainProxy != "" {
 		// before: клиентский поток работает и учитывается в обеих квотах, не трогая xcp-spd-out.
-		s0, _ := rtSpeedXrayOutboundStats(t, e)
+		var s0 map[string]int64
+		if core == "xray" {
+			s0, _ = rtSpeedXrayOutboundStats(t, e)
+		}
 		g0, _, _ := rtSpeedLimitUsed(t, e, groupLimitID)
 		a0, _, _ := rtSpeedLimitUsed(t, e, allLimitID)
 		nBefore, _, err := rtSpeedFetchViaProxy(input.MainProxy, nodeURL, 256<<10, 15*time.Second)
@@ -2320,8 +2635,10 @@ func rtSpeedActiveProductPath(t *testing.T, core string, e *rtSrc, input rtSpeed
 		}) {
 			t.Fatal("обычный клиентский поток не учтён в групповой и общей квотах")
 		}
-		if s1, ok := rtSpeedXrayOutboundStats(t, e); ok && s1["xcp-spd-out"]-s0["xcp-spd-out"] > 0 {
-			t.Fatalf("обычный клиентский поток попал в тег замера xcp-spd-out (delta=%d)", s1["xcp-spd-out"]-s0["xcp-spd-out"])
+		if core == "xray" {
+			if s1, ok := rtSpeedXrayOutboundStats(t, e); ok && s1["xcp-spd-out"]-s0["xcp-spd-out"] > 0 {
+				t.Fatalf("обычный клиентский поток попал в тег замера xcp-spd-out (delta=%d)", s1["xcp-spd-out"]-s0["xcp-spd-out"])
+			}
 		}
 		ordinaryQuotaOK = "true"
 
@@ -2345,12 +2662,12 @@ func rtSpeedActiveProductPath(t *testing.T, core string, e *rtSrc, input rtSpeed
 		clientAfter = "ok"
 	}
 
-	// 6. Очередь группы с разрешённым узлом и пропуском остальных вне живого маршрута.
+	// 6. Очередь группы с разрешёнными узлами активного ядра.
 	if env.groupID != "" {
 		gStart := rtSpeedStartScope(t, e, speedtest.Request{Scope: speedtest.ScopeGroup, Group: env.groupID, Confirmed: true})
-		gDone := rtSpeedWaitTimeout(t, e, gStart.BatchID, 60*time.Second)
+		gDone := rtSpeedWaitTimeout(t, e, gStart.BatchID, 90*time.Second)
 		if gDone.Batch == nil || gDone.Batch.State != "completed" || gDone.Heavy.Kind != "" {
-			t.Fatalf("очередь группы с разрешённым узлом: %+v", gDone.Batch)
+			t.Fatalf("очередь группы с разрешёнными узлами: %+v", gDone.Batch)
 		}
 		var sawDirect, sawActive bool
 		var rowSum uint64
@@ -2368,8 +2685,16 @@ func rtSpeedActiveProductPath(t *testing.T, core string, e *rtSrc, input rtSpeed
 					t.Fatalf("активный узел в очереди группы: %+v", row)
 				}
 			default:
-				if row.Status != "skipped" || row.Bytes != 0 || row.QuotaAccounting == speedtest.QuotaExcluded || row.Reason == "" {
-					t.Fatalf("неактивный узел в очереди группы не пропущен: %+v", row)
+				if row.Status == "ok" {
+					if row.Bytes == 0 || row.Kernel != core || row.QuotaAccounting != speedtest.QuotaExcluded {
+						t.Fatalf("совместимый узел в очереди группы нарушил контракт: %+v", row)
+					}
+				} else if row.Status == "skipped" {
+					if row.Bytes != 0 || row.QuotaAccounting == speedtest.QuotaExcluded || row.Reason == "" {
+						t.Fatalf("пропущенный узел в очереди группы нарушил контракт: %+v", row)
+					}
+				} else if row.Status != "failed" {
+					t.Fatalf("неожиданный статус узла в очереди группы: %+v", row)
 				}
 			}
 		}
@@ -2503,16 +2828,16 @@ func rtSpeedActiveFailuresRecovery(t *testing.T, core string, e *rtSrc, input rt
 					t.Fatalf("прерванный сменой маршрута результат нарушил контракт: %+v", nr)
 				}
 			}
-			// Внешний выбор сохранён и не откатился; прежний узел больше не доступен (409, без direct fallback).
+			// Внешний выбор сохранён и не откатился; замер неактивного узла остаётся
+			// независимым от пользовательского выбора и не переписывает его.
 			curSel := rtSpeedSelection(t, e)
 			if curSel[env.groupID] != env.otherMember {
 				t.Fatalf("внешний выбор откатился: got=%s want=%s", curSel[env.groupID], env.otherMember)
 			}
 			snapChanged := rtSpeedSnapshot(t, e.p)
-			if n, ok := rtSpeedFindCatalogNode(snapChanged, env.activeRef); !ok || n.Availability.Available {
-				t.Fatalf("после внешней смены выбора прежний узел остался доступен: %+v", n.Availability)
+			if n, ok := rtSpeedFindCatalogNode(snapChanged, env.activeRef); !ok || !n.Availability.Available {
+				t.Fatalf("после внешней смены выбора группы совместимый узел перестал быть доступен: %+v", n.Availability)
 			}
-			rtSpeedVerifyDeniedNode(t, e, env.activeRef, "")
 		} else {
 			rtSpeedSelectMember(t, e, env.groupID, env.otherMember)
 			if curSel := rtSpeedSelection(t, e); curSel[env.groupID] != env.otherMember {
@@ -2532,7 +2857,11 @@ func rtSpeedActiveFailuresRecovery(t *testing.T, core string, e *rtSrc, input rt
 	// 3. Потеря и возврат состояния/телеметрии подготовленного пути на разрешённом адаптере.
 	stateRecoveryChecked := false
 	if env.allowed {
-		statePath := filepath.Join(config.Default().DataDir, "speed-xray.json")
+		stateFile := "speed-xray.json"
+		if core == "mihomo" {
+			stateFile = "speed-mihomo.json"
+		}
+		statePath := filepath.Join(config.Default().DataDir, stateFile)
 		bakPath := statePath + ".rtbak"
 		if err := os.Rename(statePath, bakPath); err == nil {
 			restoredFile := false
@@ -2543,11 +2872,11 @@ func rtSpeedActiveFailuresRecovery(t *testing.T, core string, e *rtSrc, input rt
 			})
 			lostSnap := rtSpeedSnapshot(t, e.p)
 			if n, ok := rtSpeedFindCatalogNode(lostSnap, env.activeRef); !ok || n.Availability.Available || n.Availability.Reason != speedtest.ReasonMeasurementPathMissing {
-				t.Fatalf("потеря speed-xray.json не закрыла путь с measurement_path_missing: %+v", n.Availability)
+				t.Fatalf("потеря %s не закрыла путь с measurement_path_missing: %+v", stateFile, n.Availability)
 			}
 			rtSpeedVerifyDeniedNode(t, e, env.activeRef, speedtest.ReasonMeasurementPathMissing)
 			if err := os.Rename(bakPath, statePath); err != nil {
-				t.Fatalf("возврат speed-xray.json: %v", err)
+				t.Fatalf("возврат %s: %v", stateFile, err)
 			}
 			restoredFile = true
 			routertest.WaitCond(t, 10*time.Second, "восстановление подготовленного пути после возврата состояния", func() bool {
@@ -2629,25 +2958,23 @@ func rtSpeedActiveFailuresRecovery(t *testing.T, core string, e *rtSrc, input rt
 			t.Fatalf("независимый клиент после cleanup не прошёл: %v", err)
 		}
 		clientAfter = "ok"
-		if core == "xray" {
-			retriedAfter := false
-			startedAfter := time.Now()
-			if !rtRtPoll(30*time.Second, func() bool {
-				gNow, _, _ := rtSpeedLimitUsed(t, e, groupLimitID)
-				aNow, _, _ := rtSpeedLimitUsed(t, e, allLimitID)
-				if gNow > g0 && aNow > a0 {
-					return true
-				}
-				if !retriedAfter && time.Since(startedAfter) >= 11*time.Second {
-					retriedAfter = true
-					_, _, _ = rtSpeedFetchViaProxy(input.MainProxy, rtSpeedNodeURL(input), 128<<10, 10*time.Second)
-				}
-				return false
-			}) {
-				t.Fatal("обычный учёт клиента не восстановился после cleanup")
+		retriedAfter := false
+		startedAfter := time.Now()
+		if !rtRtPoll(30*time.Second, func() bool {
+			gNow, _, _ := rtSpeedLimitUsed(t, e, groupLimitID)
+			aNow, _, _ := rtSpeedLimitUsed(t, e, allLimitID)
+			if gNow > g0 && aNow > a0 {
+				return true
 			}
-			ordinaryAfter = "true"
+			if !retriedAfter && time.Since(startedAfter) >= 11*time.Second {
+				retriedAfter = true
+				_, _, _ = rtSpeedFetchViaProxy(input.MainProxy, rtSpeedNodeURL(input), 128<<10, 10*time.Second)
+			}
+			return false
+		}) {
+			t.Fatal("обычный учёт клиента не восстановился после cleanup")
 		}
+		ordinaryAfter = "true"
 	}
 
 	t.Logf("FACT adapter=%s core=%s state=%s version=%q failures_recovery=ok positive_coverage=%v external_select=%v state_recovery=%v panel_restart=ok direct_after_restart=ok client_after=%s ordinary_quota_after=%s pid_stable=true selection_stable=true reason=%s",

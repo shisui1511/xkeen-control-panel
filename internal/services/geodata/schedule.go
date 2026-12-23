@@ -116,6 +116,9 @@ func validSchedule(sch Schedule) bool {
 // Сохранение включённого расписания снимает приостановку (D-36), если перенимать
 // нечего: строки cron XKeen нет или её расписание нестандартное. Стандартную строку
 // перенимает только кнопка «Перенять расписание» — до неё приостановка остаётся.
+// Состояние сохраняется синхронно под smu, а пересчёт уведомлений слоя уходит в
+// коалесцированную фоновую горутину (changed → scheduleRebuildNotices), чтобы ответ
+// не блокировался на Layer.SetNotices во время долгого «Применить».
 // Код отказа — schedule_invalid.
 func (s *Service) SetSchedule(sch Schedule) error {
 	if !validSchedule(sch) {
@@ -139,7 +142,7 @@ func (s *Service) SetSchedule(sch Schedule) error {
 	}
 	s.markSlotLocked()
 	s.mu.Unlock()
-	s.changed()
+	s.changedAsync()
 	s.syncCron(true)
 	return nil
 }

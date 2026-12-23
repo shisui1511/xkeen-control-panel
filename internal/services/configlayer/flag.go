@@ -50,6 +50,8 @@ func (l *Layer) commitDiskPlan(ctx context.Context, plan Plan, trigger Trigger, 
 		return err
 	}
 
+	prevMihomoCtrl := l.pipeline.capturePrevMihomoController(plan)
+
 	// Возврат чужого routing и прежнего профиля — раньше, чем уйдут файлы панели:
 	// иначе Xray остался бы без routing, а config.yaml повис бы на удалённом профиле.
 	if err := l.pipeline.applyRoutingOps(plan.Routing); err != nil {
@@ -67,7 +69,7 @@ func (l *Layer) commitDiskPlan(ctx context.Context, plan Plan, trigger Trigger, 
 	// При неудаче restartKernels сам возвращает файлы из набора и поднимает ядро на
 	// прежних файлах (D-17).
 	if l.pipeline.d.Applier != nil {
-		if _, err := l.pipeline.restartKernels(ctx, plan, set); err != nil {
+		if _, err := l.pipeline.restartKernels(ctx, plan, set, prevMihomoCtrl); err != nil {
 			// Остановка панели: журнал остаётся, файлы вернёт RecoverJournal (как в Run).
 			if errors.Is(err, errInterrupted) {
 				return err

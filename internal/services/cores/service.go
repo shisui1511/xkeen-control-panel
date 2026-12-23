@@ -372,6 +372,48 @@ func valueIDs(items json.RawMessage, idKey string) []string {
 
 // --- вид ---
 
+// TakeableXrayCount возвращает число секций Xray, которые ещё можно взять в
+// черновик (не управляемых в черновике и не заблокированных), без разборки форм
+// SplitForm, XrayPinned, Snapshot, Running и повторного ReadState.
+// Если все секции Xray уже управляются в черновике или применённом состоянии,
+// сканирование файлов Xray на диске не выполняется.
+func (s *Service) TakeableXrayCount(st configlayer.StateView) (int, bool) {
+	if !s.d.Installed().Xray {
+		return 0, true
+	}
+	desired := configlayer.DesiredCores(st.Draft)
+	applied := configlayer.DesiredCores(st.Applied)
+	var needScan []XraySpec
+	n := 0
+	for _, spec := range XraySpecs {
+		if desired[spec.Section].Managed {
+			continue
+		}
+		// Отпущенная в черновике, но ещё взятая в применённом состоянии секция
+		// возвращается диалогом без проверки блокировки (как в Preview/Take).
+		if applied[spec.Section].Managed {
+			n++
+			continue
+		}
+		needScan = append(needScan, spec)
+	}
+	if len(needScan) == 0 {
+		return n, true
+	}
+	scans, _, err := s.d.Layer.ScanXraySections()
+	if err != nil {
+		return 0, false
+	}
+	tooOld := s.xkeenTooOld()
+	for _, spec := range needScan {
+		if code, _ := xrayBlock(spec.ID, scans[spec.ID], tooOld); code != "" {
+			continue
+		}
+		n++
+	}
+	return n, true
+}
+
 // View возвращает секции ядра: владельца, файлы, действующее значение, поля формы,
 // «Дополнительно», закреплённые значения, признаки правок и блокировок.
 func (s *Service) View(kernel string) (KernelView, error) {

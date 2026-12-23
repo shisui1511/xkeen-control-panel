@@ -140,11 +140,7 @@ func subscriptionRef(mode configlayer.SourceKind, kernel, id string, live LiveSo
 // kernelNodes). Ничего не пишет и не меняет; читает только снимки подписок, как
 // и генерация. Результат мемоизируется в том же ограниченном кэше, что файлы.
 func (s *Service) Catalog(in configlayer.Input, installed configlayer.InstalledKernels) (Catalog, error) {
-	caps := s.caps(installed)
-	capsJSON, err := json.Marshal(caps)
-	if err != nil {
-		return Catalog{}, err
-	}
+	caps, capsJSON := s.capsWithJSON(installed)
 	names := make([]string, 0, len(in.Sections))
 	for name := range in.Sections {
 		if _, ok := sourceID(name); ok {
@@ -153,7 +149,7 @@ func (s *Service) Catalog(in configlayer.Input, installed configlayer.InstalledK
 	}
 	sort.Strings(names)
 
-	parts := []string{"catalog", fmt.Sprint(in.Mode), fmt.Sprint(installed.Xray), fmt.Sprint(installed.Mihomo), string(capsJSON),
+	parts := []string{"catalog", fmt.Sprint(in.Mode), fmt.Sprint(installed.Xray), fmt.Sprint(installed.Mihomo), capsJSON,
 		string(in.Live[LiveKeyCandidates]), string(in.Live[LiveKeyCandidatePrints])}
 	for _, name := range names {
 		id, _ := sourceID(name)

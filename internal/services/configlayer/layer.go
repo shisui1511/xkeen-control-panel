@@ -471,9 +471,11 @@ func (l *Layer) RequestCheck() {
 // истёкший дедлайн не должен выглядеть остановкой панели.
 func (l *Layer) Context() context.Context { return l.ctx }
 
-// Stop останавливает слой: отменяет контекст, дожидается всех горутин и
-// фоновой записи черновика (без fsync, WR-01) и закрывает шину. Безопасен при
-// повторном вызове.
+// Stop останавливает слой: отменяет контекст, дожидается всех горутин, сначала
+// атомарно записывает несохранённый остаток в кэш страниц (FlushStateNoSync на
+// случай длинного застоя носителя, WR-01), затем гарантирует физический fsync
+// под бюджетом shutdownSteps.save (FlushState / Store.FlushSync, CORE2-04/IN-02)
+// и закрывает шину. Безопасен при повторном вызове.
 func (l *Layer) Stop() {
 	l.stopOnce.Do(func() {
 		l.mu.Lock()
@@ -483,6 +485,7 @@ func (l *Layer) Stop() {
 	})
 	l.wg.Wait()
 	l.FlushStateNoSync()
+	l.FlushState()
 	l.broker.Close()
 }
 
@@ -1047,6 +1050,18 @@ func (l *Layer) UpdateLive(fn func(live Sections) error) error {
 	})
 }
 
+// UpdateLiveNoSync — UpdateLive без синхронного fsync: пишет файл состояния
+// через AtomicWriteFileNoSync и планирует отложенную досинхронизацию
+// scheduleSync(). Используется на горячем пути выбора узла (TriggerSelect).
+func (l *Layer) UpdateLiveNoSync(fn func(live Sections) error) error {
+	return l.store.UpdateNoSync(func(st *State) error {
+		if st.Live == nil {
+			st.Live = Sections{}
+		}
+		return fn(st.Live)
+	})
+}
+
 // UpdateLiveWith — как UpdateLive, но fn видит и черновик с применённым
 // состоянием той же записи: сервис может сверить, что конфигурация, по которой он
 // считал живые данные, не изменилась, пока шёл долгий запрос. Draft и Applied в
@@ -1085,6 +1100,25 @@ func (l *Layer) ReadState() (StateView, error) {
 	}, nil
 }
 
+// ReadStateSnapshot возвращает глубокие копии черновика, применённого состояния
+// и живых данных вместе с монотонной версией хранилища, без чтения каталогов
+// ядер с диска (RoutingFacts). Используется горячим путём выбора узла, которому
+// не нужны дисковые факты чужих файлов.
+func (l *Layer) ReadStateSnapshot() (StateView, uint64) {
+	st, ver := l.store.SnapshotWithVersion()
+	return StateView{
+		DraftRevision: st.DraftRevision,
+		Draft:         st.Draft,
+		Applied:       st.Applied,
+		Live:          st.Live,
+	}, ver
+}
+
+// StateVersion возвращает монотонную версию состояния в памяти хранилища.
+func (l *Layer) StateVersion() uint64 {
+	return l.store.Version()
+}
+
 // RegisterGenerator добавляет генератор в реестр. Допустима только до Start;
 // генератор с уже занятым ID отклоняется.
 func (l *Layer) RegisterGenerator(g Generator) error {
@@ -1114,6 +1148,21 @@ func (l *Layer) AddLiveCommitter(fn func(st *State, req ApplyRequest, used Input
 		return ErrAlreadyStarted
 	}
 	l.pipeline.addCommitLive(fn)
+	return nil
+}
+
+// AddOnApplyFailed добавляет хук сброса отложенного состояния генераторов при
+// неуспешном завершении или откате Pipeline.Run. Допустим только до Start.
+func (l *Layer) AddOnApplyFailed(fn func()) error {
+	if fn == nil {
+		return errors.New("configlayer: хук сброса при отказе применения не задан")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.started {
+		return ErrAlreadyStarted
+	}
+	l.pipeline.addOnRunFailed(fn)
 	return nil
 }
 
@@ -1284,7 +1333,10 @@ type Hooks struct {
 	// ApplyEdit до запуска конвейера и получает копию состояния (черновик, который
 	// сейчас применится, прежнее Applied, Live). Хук должен быть коротким: он
 	// держит замок применения; паника хука применение не валит.
-	BeforeApply     func(st StateView)
+	BeforeApply func(st StateView)
+	// OnApplyFailed вызывается синхронно при неуспешном завершении или откате
+	// Pipeline.Run (!res.OK), чтобы сбросить некоммитнутое состояние генераторов.
+	OnApplyFailed   func()
 	OnDriftResolved func()
 	// Describer — описатель строк изменений секций сервиса (D-12): из его строк
 	// считаются draft_changes и окно изменений перед применением. Чистая функция
@@ -1338,6 +1390,9 @@ func (l *Layer) Register(h Hooks) error {
 	}
 	if h.BeforeApply != nil {
 		l.beforeApply = append(l.beforeApply, h.BeforeApply)
+	}
+	if h.OnApplyFailed != nil {
+		l.pipeline.addOnRunFailed(h.OnApplyFailed)
 	}
 	if h.OnDriftResolved != nil {
 		l.onDriftResolved = h.OnDriftResolved
@@ -1467,13 +1522,20 @@ func (l *Layer) ApplyEdit(ctx context.Context, edit func(st StateView) (map[stri
 	if err != nil {
 		return ApplyView{}, err
 	}
-	ev, err := l.store.EditDraftBatch(st.DraftRevision, sections, nil)
+	ev, snap, err := l.store.EditDraftBatchSnapshot(st.DraftRevision, sections, nil)
 	if err != nil {
 		return ApplyView{}, err
 	}
-	// Хуки до применения видят черновик с правкой, которая сейчас применится.
-	seq := l.fireBeforeApply(nil)
-	req := ApplyRequest{Trigger: TriggerUser, Source: SourceDraft, ApplySeq: seq}
+	// Хуки до применения и конвейер видят атомарный снимок черновика с этой
+	// правкой без подмешивания параллельных правок из других вкладок.
+	seq := l.fireBeforeApply(snap)
+	req := ApplyRequest{
+		Trigger:        TriggerUser,
+		Source:         SourceDraft,
+		ApplySeq:       seq,
+		ExpectRevision: ev.DraftRevision,
+		draftSnapshot:  snap,
+	}
 	view := l.runPipeline(req)
 	if view.Result == nil || !view.Result.OK {
 		l.discardEdit(ev.DraftRevision, st.Draft, sections)

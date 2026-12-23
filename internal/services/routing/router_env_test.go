@@ -220,6 +220,9 @@ func rtNewEnv(t *testing.T, opts ...rtOption) *rtEnv {
 			t.Fatalf("AddLiveCommitter (speed): %v", err)
 		}
 	}
+	if err := layer.AddOnApplyFailed(svc.ResetPendingSpeed); err != nil {
+		t.Fatalf("AddOnApplyFailed (speed): %v", err)
+	}
 	layer.Start()
 	svc.Start()
 	return &rtEnv{layer: layer, src: src, svc: svc, dir: dir, installed: o.installed}

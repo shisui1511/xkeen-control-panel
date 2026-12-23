@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -80,21 +80,18 @@ func NewMihomoService(binary, xkeenPath, configDir string) *MihomoService {
 }
 
 func (s *MihomoService) Status() (string, error) {
-	// Status checks if the binary is in the process list
-	cmd := exec.Command("pidof", filepath.Base(s.BinaryPath))
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "stopped", nil
-	}
-	pids := strings.Fields(strings.TrimSpace(string(out)))
-	var activePids []string
-	for _, pidStr := range pids {
-		if !isShortLivedOrHelperProcess(pidStr) {
-			activePids = append(activePids, pidStr)
+	binPath := s.BinaryPath
+	if binPath != "" && !filepath.IsAbs(binPath) {
+		if resolved := findKernelBinary(binPath); resolved != "" {
+			binPath = resolved
 		}
 	}
-	if len(activePids) > 0 {
-		return "running (pid: " + strings.Join(activePids, " ") + ")", nil
+	status, pid, _ := kernelProcessStatusDetailed(binPath)
+	if status == "running" {
+		if pid > 0 {
+			return fmt.Sprintf("running (pid: %d)", pid), nil
+		}
+		return "running", nil
 	}
 	return "stopped", nil
 }
@@ -499,15 +496,82 @@ func (s *MihomoService) HasController() bool {
 	return err == nil
 }
 
+// resetControllerClient сбрасывает кэш HTTP-клиента и кэш параметров
+// контроллера после горячей перезагрузки конфигурации (смена секрета/сокета).
+func (s *MihomoService) resetControllerClient() {
+	s.clientMu.Lock()
+	if s.cachedClient != nil {
+		s.cachedClient.CloseIdleConnections()
+		s.cachedClient = nil
+	}
+	s.cachedTarget = ""
+	s.clientMu.Unlock()
+
+	s.ctrlCacheMu.Lock()
+	s.ctrlFile = nil
+	s.ctrlPath = ""
+	s.ctrlCache = ControllerInfo{}
+	s.ctrlCacheMu.Unlock()
+}
+
 // ReloadConfig reloads Mihomo configuration at runtime via PUT /configs?force=true.
 func (s *MihomoService) ReloadConfig(configPath string) error {
-	info, err := s.UnixController()
-	if err != nil {
-		return err
-	}
-	reqURL := mihomoControllerURL + "/configs?force=true"
+	return s.ReloadConfigWithPrev(configPath, nil)
+}
 
-	payload := map[string]string{"path": configPath}
+// ReloadConfigWithPrev reloads Mihomo configuration at runtime via PUT /configs?force=true,
+// обращаясь к сокету/адресу и секрету текущего работающего процесса (prevInfo),
+// снятым до перезаписи симлинка config.yaml. Если prevInfo пуст, используется
+// текущий UnixController(). Путь configPath разрешается через filepath.EvalSymlinks
+// (с фолбэком на исходный путь). После успешного reload сбрасывается cachedTarget
+// и вызывается NotifyControllerChanged().
+func (s *MihomoService) ReloadConfigWithPrev(configPath string, prevInfo *ControllerInfo) error {
+	var info ControllerInfo
+	if prevInfo != nil && (prevInfo.Type == "unix" || prevInfo.Type == "tcp") && prevInfo.Target != "" {
+		info = *prevInfo
+	} else {
+		var err error
+		info, err = s.UnixController()
+		if err != nil {
+			return err
+		}
+	}
+
+	realPath := configPath
+	if resolved, err := filepath.EvalSymlinks(configPath); err == nil && resolved != "" {
+		realPath = resolved
+	}
+
+	var (
+		reqURL string
+		client *http.Client
+	)
+	switch info.Type {
+	case "unix":
+		reqURL = mihomoControllerURL + "/configs?force=true"
+		client = s.httpClient(info.Target)
+	case "tcp":
+		addr, normErr := normalizeLoopbackTCPController(info.Target)
+		if normErr != nil {
+			return fmt.Errorf("invalid tcp controller address: %w", normErr)
+		}
+		reqURL = (&url.URL{
+			Scheme:   "http",
+			Host:     addr,
+			Path:     "/configs",
+			RawQuery: "force=true",
+		}).String()
+		client = &http.Client{
+			Timeout: 10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	default:
+		return ErrMihomoNoSocket
+	}
+
+	payload := map[string]string{"path": realPath}
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("failed to marshal reload payload: %w", err)
@@ -525,7 +589,6 @@ func (s *MihomoService) ReloadConfig(configPath string) error {
 		req.Header.Set("Authorization", "Bearer "+info.Secret)
 	}
 
-	client := s.httpClient(info.Target)
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -533,10 +596,46 @@ func (s *MihomoService) ReloadConfig(configPath string) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("failed to reload mihomo config (status %d): %s", resp.StatusCode, string(body))
 	}
+	s.resetControllerClient()
+	s.NotifyControllerChanged()
 	return nil
+}
+
+// normalizeLoopbackTCPController проверяет и нормализует TCP-адрес external-controller
+// Mihomo строго в loopback (127.0.0.1 / ::1 / localhost) и валидный порт 1..65535,
+// исключая SSRF и утечку Bearer-секрета при сторонних профилях.
+func normalizeLoopbackTCPController(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "http://")
+	s = strings.TrimPrefix(s, "https://")
+	s = strings.TrimRight(s, "/")
+	if s == "" || strings.ContainsAny(s, "/?#@ \t\r\n") {
+		return "", fmt.Errorf("unsupported controller target %q", raw)
+	}
+	host, portStr, err := net.SplitHostPort(s)
+	if err != nil {
+		return "", err
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return "", fmt.Errorf("invalid controller port %q", portStr)
+	}
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	if !strings.EqualFold(host, "localhost") {
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return "", fmt.Errorf("non-loopback controller host %q", host)
+		}
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), nil
 }
 
 // clashErrBodyMax — сколько символов тела ответа Clash API попадает в ошибку

@@ -211,7 +211,7 @@ func (s *Service) myFile(mode configlayer.SourceKind, kernel, id string, raw jso
 	}
 	switch kernel {
 	case kernelXray:
-		return xrayFile(id, list)
+		return xrayFile(id, list, caps)
 	case kernelMihomo:
 		return mihomoFile(id, list, managed)
 	}
@@ -220,11 +220,11 @@ func (s *Service) myFile(mode configlayer.SourceKind, kernel, id string, raw jso
 
 // xrayFile — outbounds узлов списка ядра Xray (kernelList); тег xcp-my-<id
 // записи> не зависит от текста узла (D-22). Состав и теги решает список, файл
-// только эмитит.
-func xrayFile(id string, list []CatalogNode) (*configlayer.GeneratedFile, error) {
+// только эмитит с учётом версионных возможностей установленного Xray (caps).
+func xrayFile(id string, list []CatalogNode, caps nodes.Caps) (*configlayer.GeneratedFile, error) {
 	outbounds := make([]map[string]any, 0, len(list))
 	for _, k := range list {
-		ob, err := nodes.XrayOutbound(k.Node, k.XrayTag)
+		ob, err := nodes.XrayOutboundWithCaps(k.Node, k.XrayTag, caps)
 		if err != nil {
 			// Вердикт OK означает, что пробная эмиссия прошла; сюда не доходим.
 			log.Printf("[sources] узел %s источника %s не записан для Xray", utils.SanitizeLogInput(k.XrayTag), utils.SanitizeLogInput(id))
@@ -403,7 +403,7 @@ func (s *Service) subscriptionFile(mode configlayer.SourceKind, kernel, id strin
 	var file *configlayer.GeneratedFile
 	switch kernel {
 	case kernelXray:
-		file, err = xrayFile(id, list)
+		file, err = xrayFile(id, list, caps)
 	case kernelMihomo:
 		file, err = mihomoFile(id, list, managed)
 	}

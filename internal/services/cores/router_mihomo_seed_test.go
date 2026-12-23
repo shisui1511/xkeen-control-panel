@@ -522,4 +522,86 @@ func TestRouterCoresMihomoSeedRoundTrip(t *testing.T) {
 		}
 		rtMihomoSeedKernelCheck(t, prof)
 	})
+	t.Run("sniffer/dns: очистка ссылок rule-set без rule-providers", func(t *testing.T) {
+		const zkeenLike = "mode: rule\n" +
+			"dns:\n" +
+			"  enable: true\n" +
+			"  nameserver:\n" +
+			"    - 1.1.1.1\n" +
+			"  fake-ip-filter:\n" +
+			"    - rule-set:private_domains\n" +
+			"    - \"+.lan\"\n" +
+			"  nameserver-policy:\n" +
+			"    \"rule-set:cn_domains\": 223.5.5.5\n" +
+			"    \"rule-set:corp_domains,+.corp.test\": 10.0.0.1\n" +
+			"  proxy-server-nameserver-policy:\n" +
+			"    \"RULE-SET:only_set\": 8.8.8.8\n" +
+			"sniffer:\n" +
+			"  enable: true\n" +
+			"  sniff:\n" +
+			"    TLS:\n" +
+			"      ports: [443]\n" +
+			"  skip-dst-address:\n" +
+			"    - rule-set:telegram@ipcidr\n" +
+			"    - 192.168.0.0/16\n" +
+			"  skip-src-address:\n" +
+			"    - RULE-SET:local@ipcidr\n" +
+			"  force-domain:\n" +
+			"    - rule-set:custom_force\n" +
+			"    - \"+.example.test\"\n" +
+			"  skip-domain:\n" +
+			"    - \"  Rule-Set:custom_skip \"\n" +
+			"rule-providers:\n" +
+			"  telegram@ipcidr:\n" +
+			"    type: file\n" +
+			"    behavior: ipcidr\n" +
+			"    path: ./telegram.yaml\n" +
+			"proxies: []\n" +
+			"rules:\n" +
+			"  - MATCH,DIRECT\n"
+		seeded, err := SeedMihomo([]byte(zkeenLike), configlayer.MihomoPorts{})
+		if err != nil {
+			t.Fatalf("SeedMihomo zkeen-like: %v", err)
+		}
+		sn := rtMihomoSeedObject(t, seeded["sniffer"])
+		dstRaw, ok := sn.Get("skip-dst-address")
+		if !ok {
+			t.Fatalf("skip-dst-address пропал целиком, хотя остался 192.168.0.0/16: %s", seeded["sniffer"])
+		}
+		var dst []string
+		if err := json.Unmarshal(dstRaw, &dst); err != nil || len(dst) != 1 || dst[0] != "192.168.0.0/16" {
+			t.Fatalf("skip-dst-address: %s, ожидался [\"192.168.0.0/16\"]", dstRaw)
+		}
+		if _, ok := sn.Get("skip-src-address"); ok {
+			t.Fatalf("опустевший skip-src-address остался в sniffer: %s", seeded["sniffer"])
+		}
+		forceRaw, ok := sn.Get("force-domain")
+		if !ok {
+			t.Fatalf("force-domain пропал целиком, хотя остался +.example.test: %s", seeded["sniffer"])
+		}
+		var force []string
+		if err := json.Unmarshal(forceRaw, &force); err != nil || len(force) != 1 || force[0] != "+.example.test" {
+			t.Fatalf("force-domain: %s, ожидался [\"+.example.test\"]", forceRaw)
+		}
+		if _, ok := sn.Get("skip-domain"); ok {
+			t.Fatalf("опустевший skip-domain остался в sniffer: %s", seeded["sniffer"])
+		}
+		dnsObj := rtMihomoSeedObject(t, seeded["dns"])
+		if _, ok := dnsObj.Get("proxy-server-nameserver-policy"); ok {
+			t.Fatalf("опустевший proxy-server-nameserver-policy остался в dns: %s", seeded["dns"])
+		}
+		polRaw, ok := dnsObj.Get("nameserver-policy")
+		if !ok {
+			t.Fatalf("nameserver-policy пропал целиком, хотя остался +.corp.test: %s", seeded["dns"])
+		}
+		polObj := rtMihomoSeedObject(t, polRaw)
+		if _, ok := polObj.Get("+.corp.test"); !ok || polObj.Len() != 1 {
+			t.Fatalf("nameserver-policy очищен некорректно: %s", polRaw)
+		}
+		prof := rtMihomoSeedProfile(t, rtMihomoSeedSections(t, seeded, rtMihomoSeedAll...), configlayer.MihomoPorts{})
+		if strings.Contains(strings.ToLower(prof), "rule-set:") {
+			t.Fatalf("в собранном профиле осталась ссылка rule-set:\n%s", prof)
+		}
+		rtMihomoSeedKernelCheck(t, prof)
+	})
 }

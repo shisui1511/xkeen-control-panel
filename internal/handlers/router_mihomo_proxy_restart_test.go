@@ -131,10 +131,10 @@ type rtMprRun struct {
 }
 
 // rtMprAttempt — одна попытка сценария: ядро готово и API отвечает, опросы через
-// панель и прямая проба сокета, перезапуск кнопкой панели, новый PID, API нового
+// панель и прямая проба сокета, перезапуск через trigger, новый PID, API нового
 // процесса, хвост опросов. Провал перезапуска, нового процесса или его API — провал
 // теста: это ответы продукта, повтор их не скрывает.
-func rtMprAttempt(t *testing.T, p *routertest.Panel, network, addr string) rtMprRun {
+func rtMprAttempt(t *testing.T, p *routertest.Panel, network, addr, triggerName string, trigger func() (int, []byte, error)) rtMprRun {
 	t.Helper()
 	// Сосед мог оставить ядро поднимающимся или второе ядро рядом: сначала один
 	// устойчивый процесс Mihomo, затем прежнее ожидание его API.
@@ -219,18 +219,18 @@ func rtMprAttempt(t *testing.T, p *routertest.Panel, network, addr string) rtMpr
 		wg.Wait()
 	}
 
-	// Опросы уже идут: перезапуск кнопкой панели.
+	// Опросы уже идут: запускаем перезапуск ядра.
 	time.Sleep(time.Second)
-	status, raw, err := p.CallSlow(http.MethodPost, "/api/service/control?action=restart", nil)
+	status, raw, err := trigger()
 	answered := since()
 	if err != nil || status != http.StatusOK {
 		stopAll()
-		t.Fatalf("POST restart: %d %v %.300s", status, err, raw)
+		t.Fatalf("%s: %d %v %.300s", triggerName, status, err, raw)
 	}
 	next, out := rtHelperWaitNewPID("mihomo", pid, rtMprRestartWait)
 	if next == 0 {
 		stopAll()
-		t.Fatalf("за %v после перезапуска нет нового процесса Mihomo (pidof: %q)", rtMprRestartWait, out)
+		t.Fatalf("за %v после %s нет нового процесса Mihomo (pidof: %q)", rtMprRestartWait, triggerName, out)
 	}
 	newPID := since()
 
@@ -253,24 +253,8 @@ func rtMprAttempt(t *testing.T, p *routertest.Panel, network, addr string) rtMpr
 	return run
 }
 
-func TestRouterMihomoProxyDuringRestart(t *testing.T) {
-	tg := routertest.CoreSpecific(t)
-	if tg.Core != "mihomo" {
-		t.Skip("ядро ветви не Mihomo: Clash API через панель не опрашивается")
-	}
-	p := routertest.NewPanel(t)
-	network, addr := rtMprAPIAddr(t)
-
-	// Ядро, оставшееся лежать после провала, поднимается: следующие проверки
-	// работают с тем же стендом.
-	t.Cleanup(func() {
-		if pids, _ := rtRstKernelPIDs("mihomo"); len(pids) > 0 {
-			return
-		}
-		_, _, _ = p.CallSlow(http.MethodPost, "/api/service/control?action=start", nil)
-		rtHelperWaitNewPID("mihomo", 0, rtMprRestartWait)
-	})
-
+func rtMprVerifyRestartFlow(t *testing.T, p *routertest.Panel, network, addr, triggerName string, trigger func() (int, []byte, error)) {
+	t.Helper()
 	round := func(d time.Duration) time.Duration { return d.Round(10 * time.Millisecond) }
 	first := func(lines []string) string {
 		if len(lines) > 5 {
@@ -279,15 +263,9 @@ func TestRouterMihomoProxyDuringRestart(t *testing.T) {
 		return strings.Join(lines, "\n")
 	}
 
-	// Окно недоступности API длится доли секунды, и попасть в него удаётся не каждый
-	// раз: попытка, которая окно не застала прямой пробой или не пересекла его ни
-	// одним опросом, сценарий не проверила — она повторяется, всего не больше
-	// rtMprAttempts. Ответы 5xx, обрывы, иные статусы и долгие опросы — вердикт
-	// продукта на любой попытке, после них повтора нет.
 	for attempt := 1; ; attempt++ {
-		run := rtMprAttempt(t, p, network, addr)
+		run := rtMprAttempt(t, p, network, addr, triggerName, trigger)
 
-		// Окно недоступности API по прямой пробе: от первого отказа до последнего.
 		var downFrom, downTo time.Duration = -1, -1
 		for _, pr := range run.probes {
 			if pr.up {
@@ -298,8 +276,8 @@ func TestRouterMihomoProxyDuringRestart(t *testing.T) {
 			}
 			downTo = pr.at
 		}
-		t.Logf("попытка %d: ответ на restart через %v, новый PID %d через %v, API не принимал соединения с %v по %v (проб %d)",
-			attempt, round(run.answered), run.next, round(run.newPID), round(downFrom), round(downTo), len(run.probes))
+		t.Logf("%s, попытка %d: ответ через %v, новый PID %d через %v, API не принимал соединения с %v по %v (проб %d)",
+			triggerName, attempt, round(run.answered), run.next, round(run.newPID), round(downFrom), round(downTo), len(run.probes))
 
 		byStatus := map[string]int{}
 		var inWindow, okAfter int
@@ -331,8 +309,8 @@ func TestRouterMihomoProxyDuringRestart(t *testing.T) {
 				slow = append(slow, line)
 			}
 		}
-		t.Logf("попытка %d: опросов через панель: %d, по статусам %v, пересекли окно недоступности API: %d",
-			attempt, len(run.calls), byStatus, inWindow)
+		t.Logf("%s, попытка %d: опросов через панель: %d, по статусам %v, пересекли окно недоступности API: %d",
+			triggerName, attempt, len(run.calls), byStatus, inWindow)
 
 		verified := downFrom >= 0 && inWindow > 0
 		findings := len(bad) + len(other) + len(slow)
@@ -341,25 +319,106 @@ func TestRouterMihomoProxyDuringRestart(t *testing.T) {
 			if downFrom < 0 {
 				reason = "прямая проба не застала API ядра недоступным"
 			}
-			t.Logf("попытка %d из %d: %s — сценарий не проверен, повтор", attempt, rtMprAttempts, reason)
+			t.Logf("%s, попытка %d из %d: %s — сценарий не проверен, повтор", triggerName, attempt, rtMprAttempts, reason)
 			continue
 		}
 
 		routertest.Verdict(t, len(bad) == 0, routertest.KnownMark{},
-			"во время перезапуска ядра панель ответила ошибкой сервера или оборвала опрос %d раз из %d:\n%s",
-			len(bad), len(run.calls), first(bad))
+			"во время %s панель ответила ошибкой сервера или оборвала опрос %d раз из %d:\n%s",
+			triggerName, len(bad), len(run.calls), first(bad))
 		routertest.Verdict(t, len(other) == 0, routertest.KnownMark{},
-			"ответы кроме 200 и 409 kernel_restarting: %d\n%s", len(other), first(other))
+			"во время %s ответы кроме 200 и 409 kernel_restarting: %d\n%s", triggerName, len(other), first(other))
 		routertest.Verdict(t, len(slow) == 0, routertest.KnownMark{},
-			"опросы дольше %v: %d\n%s", rtMprCallLimit, len(slow), first(slow))
+			"во время %s опросы дольше %v: %d\n%s", triggerName, rtMprCallLimit, len(slow), first(slow))
 		if downFrom < 0 {
-			t.Fatalf("прямая проба ни разу не застала API ядра недоступным: окно перезапуска не проверено")
+			t.Fatalf("%s: прямая проба ни разу не застала API ядра недоступным: окно перезапуска не проверено", triggerName)
 		}
 		if inWindow == 0 {
-			t.Fatalf("ни один опрос панели не пересёк окно недоступности API (%v–%v): сценарий не проверен", round(downFrom), round(downTo))
+			t.Fatalf("%s: ни один опрос панели не пересёк окно недоступности API (%v–%v): сценарий не проверен", triggerName, round(downFrom), round(downTo))
 		}
 		routertest.Verdict(t, okAfter > 0, routertest.KnownMark{},
-			"после возврата API ни один опрос через панель не получил 200")
+			"после возврата API (%s) ни один опрос через панель не получил 200", triggerName)
 		return
 	}
+}
+
+func TestRouterMihomoProxyDuringRestart(t *testing.T) {
+	tg := routertest.CoreSpecific(t)
+	if tg.Core != "mihomo" {
+		t.Skip("ядро ветви не Mihomo: Clash API через панель не опрашивается")
+	}
+	p := routertest.NewPanel(t)
+	network, addr := rtMprAPIAddr(t)
+
+	// Ядро, оставшееся лежать после провала, поднимается: следующие проверки
+	// работают с тем же стендом.
+	t.Cleanup(func() {
+		if pids, _ := rtRstKernelPIDs("mihomo"); len(pids) > 0 {
+			return
+		}
+		_, _, _ = p.CallSlow(http.MethodPost, "/api/service/control?action=start", nil)
+		rtHelperWaitNewPID("mihomo", 0, rtMprRestartWait)
+	})
+
+	t.Run("service_control_restart", func(t *testing.T) {
+		rtMprVerifyRestartFlow(t, p, network, addr, "POST /api/service/control?action=restart", func() (int, []byte, error) {
+			return p.CallSlow(http.MethodPost, "/api/service/control?action=restart", nil)
+		})
+	})
+
+	t.Run("console_restart", func(t *testing.T) {
+		rtMprVerifyRestartFlow(t, p, network, addr, "POST /api/console/execute (-restart)", func() (int, []byte, error) {
+			return p.CallSlow(http.MethodPost, "/api/console/execute", map[string]string{"command": "-restart"})
+		})
+	})
+
+	t.Run("after_stop", func(t *testing.T) {
+		routertest.WaitKernelReady(t, "mihomo", rtMprRestartWait)
+		rtMprWaitReady(t, p)
+
+		status, raw, err := p.CallSlow(http.MethodPost, "/api/service/control?action=stop", nil)
+		if err != nil || status != http.StatusOK {
+			t.Fatalf("POST stop: %d %v %.300s", status, err, raw)
+		}
+		// Опрашиваем Clash API сразу после stop до остановки процесса и ещё 2 с:
+		// в окне допустимы только 200 (пока старый процесс гаснет) или 409 kernel_inactive,
+		// но никогда 502/5xx.
+		deadline := time.Now().Add(20 * time.Second)
+		var inactiveSeen int
+		var bad []string
+		for time.Now().Before(deadline) {
+			for _, path := range rtMprPaths {
+				st, body, callErr := p.Call(http.MethodGet, path, nil)
+				var env struct {
+					Code string `json:"code"`
+				}
+				_ = json.Unmarshal(body, &env)
+				switch {
+				case callErr != nil || st >= 500:
+					bad = append(bad, fmt.Sprintf("GET %s: %d %v %.200s", path, st, callErr, body))
+				case st == http.StatusConflict && env.Code == "kernel_inactive":
+					inactiveSeen++
+				case st != http.StatusOK:
+					bad = append(bad, fmt.Sprintf("GET %s: неожиданный статус %d code=%q %.200s", path, st, env.Code, body))
+				}
+			}
+			if inactiveSeen >= 2 {
+				break
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+		routertest.Verdict(t, len(bad) == 0, routertest.KnownMark{},
+			"опрос MihomoProxy после stop дал 5xx или неожиданный ответ (%d):\n%s",
+			len(bad), strings.Join(bad, "\n"))
+		routertest.Verdict(t, inactiveSeen > 0, routertest.KnownMark{},
+			"после stop ни один опрос MihomoProxy не получил 409 kernel_inactive")
+
+		// Возвращаем ядро в работу для следующих тестов стенда.
+		status, raw, err = p.CallSlow(http.MethodPost, "/api/service/control?action=start", nil)
+		if err != nil || status != http.StatusOK {
+			t.Fatalf("POST start после stop: %d %v %.300s", status, err, raw)
+		}
+		rtHelperWaitNewPID("mihomo", 0, rtMprRestartWait)
+		rtMprWaitReady(t, p)
+	})
 }

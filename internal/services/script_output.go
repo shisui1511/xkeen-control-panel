@@ -64,6 +64,16 @@ func (o *scriptOutput) started() {
 	_ = o.w.Close()
 }
 
+// seal атомарно запрещает дальнейшее накопление вывода в буфере и освобождает
+// накопленный буфер: фоновая горутина io.Copy продолжает дочитывать пайп до EOF,
+// отбрасывая данные, чтобы при отмене ctx или таймауте не удерживать до 1 МиБ.
+func (o *scriptOutput) seal() {
+	o.mu.Lock()
+	o.sealed = true
+	o.buf = nil
+	o.mu.Unlock()
+}
+
 // snapshot ждёт EOF не дольше grace после выхода скрипта (и не дольше отмены
 // ctx) и возвращает собранный вывод; всё, что придёт позже, отбрасывается.
 func (o *scriptOutput) snapshot(ctx context.Context, grace time.Duration) string {

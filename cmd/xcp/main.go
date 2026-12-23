@@ -355,6 +355,11 @@ func main() {
 	srv.HandleProtected("/api/xkeen/settings/validate", api.XKeenSettingsValidate)
 	srv.HandleProtected("/api/xkeen/settings/save", api.XKeenSettingsSave)
 
+	// XKeen runtime flags: geo_cron, pbr, killswitch, speed_balancer, dscp
+	xkeenFlagsSvc := services.NewXKeenFlagsService(api.XKeenService(), cfg.XKeenBinary, services.DefaultXKeenConfigDir)
+	api.SetXKeenFlagsService(xkeenFlagsSvc)
+	srv.HandleProtected("/api/xkeen/flags", api.XKeenFlags)
+
 	// Mihomo profiles: profiles/<name>.yaml with config.yaml as a symlink
 	mihomoProfileSvc := services.NewMihomoProfileService(cfg.MihomoConfigDir, cfg.DataDir)
 	api.SetMihomoProfileService(mihomoProfileSvc)
@@ -423,6 +428,25 @@ func main() {
 	kernelSvc := services.NewKernelService(cfg.DataDir)
 	kernelSvc.SetMihomoConfigDir(cfg.MihomoConfigDir)
 	api.SetKernelService(kernelSvc)
+	// Подключаем источник процессов /proc и проверку готовности сокета контроллера
+	// для сверки целевого ядра/смены PID в runArgs и досрочного снятия InRestart().
+	api.XKeenService().SetProcessStates(kernelSvc.ProcessStates)
+	api.XKeenService().SetControllerReady(func() bool {
+		mSvc := api.MihomoService()
+		if mSvc == nil {
+			return true
+		}
+		info, err := mSvc.UnixController()
+		if err != nil {
+			return errors.Is(err, services.ErrMihomoNoSocket)
+		}
+		conn, err := net.DialTimeout("unix", info.Target, 200*time.Millisecond)
+		if err != nil {
+			return false
+		}
+		_ = conn.Close()
+		return true
+	})
 	// После start/stop/restart/switch кэш статуса и активного ядра обновляются
 	// сразу, без ожидания. Тот же сигнал обновляет потоки контроллера Mihomo.
 	api.XKeenService().SetLifecycleHook(func() {
@@ -436,6 +460,9 @@ func main() {
 	limitsSvc := services.NewLimitsService(cfg.DataDir)
 	trafficQuotaSvc := services.NewTrafficQuotaService(cfg.DataDir, cfg.MihomoSecret, api.MihomoService())
 	xrayGRPCSvc := services.NewXrayGRPCService(fmt.Sprintf("127.0.0.1:%d", cfg.XRayAPIPort))
+	xrayGRPCSvc.SetAddrResolver(func() string {
+		return services.FindXrayAPIFragment(cfg.XRayConfigDir).Addr
+	})
 	wireTelemetryHooks(api, kernelSvc, limitsSvc, trafficQuotaSvc, xrayGRPCSvc)
 
 	limitsSvc.Start()
@@ -464,7 +491,12 @@ func main() {
 	// писать ложные ошибки Xray в xcp.log при работающем Mihomo.
 	watchdogSvc.SetActiveKernelFunc(func() string { return kernelSvc.ActiveState().Kernel })
 	// Если аварийное снятие удалило правила перехвата, после восстановления ядра
-	// watchdog один раз возвращает их перезапуском XKeen (KERN-03).
+	// watchdog один раз возвращает их перезапуском XKeen под LifecycleLock (KERN-03).
+	watchdogSvc.SetLifecycleLock(func() func() {
+		mu := api.LifecycleLock()
+		mu.Lock()
+		return mu.Unlock
+	})
 	if xSvc := api.XKeenService(); xSvc != nil {
 		watchdogSvc.SetRearmFunc(func() error {
 			_, err := xSvc.Restart()
@@ -735,6 +767,7 @@ func main() {
 					Checker:       routingSvc.Checker(),
 					LiveCommitter: routingSvc.CommitLive,
 					AfterApply:    routingSvc.AfterApply,
+					OnApplyFailed: routingSvc.ResetPendingSpeed,
 					Describer:     routingSvc.Describer(),
 				})
 			}
@@ -747,11 +780,10 @@ func main() {
 					KernelHelper: services.TryAcquireKernelHelper, Publish: configLayer.PublishProxies,
 					DataDir: cfg.DataDir, Catalog: routingSvc.SpeedCatalog,
 					Adapters: map[string]speedtest.Adapter{
-						// Xray 26.11.9 (arm64, manual_node) прошёл физический gate 153-21;
-						// проверка версии, формы и живого маршрута выполняется в адаптере.
-						configlayer.KernelXray: routingSvc.XraySpeedAdapter(),
-						// Mihomo 1.19.34 (arm64) завершил gate 153-22 с verdict=unavailable
-						// (adapter_unverified) и регистрируется в закрытом режиме.
+						// Продуктовые active-core адаптеры (temp_process: no):
+						// Xray >= 26.11.9 через постоянный слот xcp-spd-out (rmo/ado),
+						// Mihomo >= 1.19.31 через xcp-spd-in -> скрытую группу xcp-spd-grp.
+						configlayer.KernelXray:   routingSvc.XraySpeedAdapter(),
 						configlayer.KernelMihomo: routingSvc.MihomoSpeedAdapter(),
 					},
 				})
@@ -1210,26 +1242,11 @@ func wizardXrayTakeable(layer *configlayer.Layer, svc *cores.Service) (int, bool
 	if layer == nil || svc == nil {
 		return 0, false
 	}
-	view, err := svc.View(configlayer.KernelXray)
-	if err != nil {
-		return 0, false
-	}
 	st, err := layer.ReadState()
 	if err != nil {
 		return 0, false
 	}
-	desired := configlayer.DesiredCores(st.Draft)
-	n := 0
-	for _, sec := range view.Sections {
-		if sec.Blocked != "" {
-			continue
-		}
-		if desired[configlayer.CoreSectionName(configlayer.KernelXray, sec.ID)].Managed {
-			continue
-		}
-		n++
-	}
-	return n, true
+	return svc.TakeableXrayCount(st)
 }
 
 // makeLogFlusher возвращает замыкание, синхронно дописывающее очередь

@@ -9,9 +9,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/services"
-	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
@@ -215,6 +215,11 @@ func (a *API) ServiceControl(w http.ResponseWriter, r *http.Request) {
 // ответ switch_kernel.
 const switchOutputLines = 20
 
+// switchConfigCheckTimeout — короткий таймаут вспомогательной проверки
+// конфигурации Xray после сбоя запуска (WR-03): укладывается в окно
+// SWITCH_GRACE_MS клиента и не держит lifecycleMu на 60/180 с ValidateTimeout.
+const switchConfigCheckTimeout = 10 * time.Second
+
 // serviceSwitchKernel — action=switch_kernel: скрипт XKeen, запуск и
 // подтверждение по процессам (D-03). Успех скрипта не означает успех
 // переключения, поэтому HTTP 200 несёт типизированный исход; ошибка самого
@@ -239,11 +244,12 @@ func (a *API) serviceSwitchKernel(w http.ResponseWriter, target, old string) {
 	}
 	if err != nil {
 		// Причину сбоя скрипт может не назвать: строки проверки конфигурации
-		// дописываются к тексту ошибки (G-149.1-8).
+		// дописываются к тексту ошибки (G-149.1-8). Вывод очищается от ANSI и
+		// ограничивается по строкам так же, как успешный ответ (WR-04).
 		if check := a.switchConfigCheck(target); check != "" {
 			out = strings.TrimRight(out, "\n") + "\n" + check
 		}
-		a.errorResponse(w, out, http.StatusInternalServerError)
+		a.errorResponse(w, lastNonEmptyLines(utils.StripANSI(out), switchOutputLines), http.StatusInternalServerError)
 		return
 	}
 
@@ -287,13 +293,10 @@ func (a *API) switchConfigCheck(target string) string {
 		return ""
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), configlayer.ValidateTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), switchConfigCheckTimeout)
 	defer cancel()
 	defer services.AcquireKernelHelper(ctx)()
-	cmd := exec.CommandContext(ctx, xrayBin, "-test", "-confdir", a.cfg.XRayConfigDir)
-	setupXrayCmdEnv(cmd, a.cfg.XRayConfigDir)
-	cmd.WaitDelay = configlayer.ValidateWaitDelay
-	out, err := cmd.CombinedOutput()
+	out, err := runSanitizedXrayDirTest(ctx, xrayBin, a.cfg.XRayConfigDir)
 	if err == nil || ctx.Err() != nil {
 		return ""
 	}
@@ -301,7 +304,7 @@ func (a *API) switchConfigCheck(target string) string {
 	if !errors.As(err, &exitErr) {
 		return ""
 	}
-	return lastNonEmptyLines(utils.StripANSI(string(out)), switchOutputLines)
+	return lastNonEmptyLines(utils.StripANSI(out), switchOutputLines)
 }
 
 // countLines — число строк непустого текста (для журнала без самих строк).

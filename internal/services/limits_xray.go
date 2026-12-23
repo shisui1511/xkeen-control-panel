@@ -23,8 +23,28 @@ import (
 // блока API панели, чужой api, ошибка gRPC, пустой ответ) — состояние no_counters,
 // а не ложный ноль.
 
-// xrayPollInterval — период опроса счётчиков Xray (не чаще, только при активном Xray).
+// xrayPollInterval — базовый период опроса счётчиков Xray (только при активном Xray).
 const xrayPollInterval = 10 * time.Second
+
+// xrayNoCountersBackoff — ступенчатый интервал опроса при последовательных
+// ответах LimitDataNoCounters (10s -> 20s -> 40s -> 60s), чтобы не спамить
+// gRPC-диалами при выключенной статистике Xray.
+var xrayNoCountersBackoff = []time.Duration{
+	10 * time.Second,
+	20 * time.Second,
+	40 * time.Second,
+	60 * time.Second,
+}
+
+func xrayBackoffDelay(streak int) time.Duration {
+	if streak <= 0 {
+		return xrayNoCountersBackoff[0]
+	}
+	if streak >= len(xrayNoCountersBackoff) {
+		return xrayNoCountersBackoff[len(xrayNoCountersBackoff)-1]
+	}
+	return xrayNoCountersBackoff[streak]
+}
 
 // xrayPollTimeout — предел одного опроса: подключение и запрос (сам запрос — 3 с).
 const xrayPollTimeout = 5 * time.Second
@@ -78,13 +98,20 @@ type xrayPollState struct {
 	lastPID int
 	// lastData — последнее записанное состояние данных (для журнала переходов).
 	lastData string
+	// noCountersStreak — число последовательных ответов LimitDataNoCounters.
+	noCountersStreak int
+	// lastSeenPID — последний наблюдаемый PID процесса Xray (включая ветку
+	// no_counters), чтобы смена процесса сбрасывала backoff к 10 с.
+	lastSeenPID int
 }
 
-// reset сбрасывает базовую линию: следующее чтение — только базовая линия.
+// reset сбрасывает базовую линию и backoff: следующее чтение — с базового периода.
 func (p *xrayPollState) reset() {
 	p.base = nil
 	p.primed = false
 	p.lastPID = 0
+	p.noCountersStreak = 0
+	p.lastSeenPID = 0
 }
 
 // computeXrayDeltas вычисляет дельты по тегам исходящих Xray и обновляет p.
@@ -138,7 +165,9 @@ func computeXrayDeltas(cur map[string]int64, pid int, p *xrayPollState) map[stri
 	return delta
 }
 
-// xrayLoop опрашивает счётчики Xray раз в xrayPollInterval до Stop.
+// xrayLoop опрашивает счётчики Xray раз в xrayPollInterval до Stop, применяя
+// ступенчатый backoff (10s -> 20s -> 40s -> 60s) при последовательных ответах
+// LimitDataNoCounters со сбросом на первом успехе или при смене PID Xray.
 func (s *LimitsService) xrayLoop() {
 	defer close(s.xrayDone)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -152,14 +181,48 @@ func (s *LimitsService) xrayLoop() {
 	}()
 	t := time.NewTicker(xrayPollInterval)
 	defer t.Stop()
+	skipTicks := 0
 	for {
 		select {
 		case <-s.stopCh:
 			return
 		case <-t.C:
-			s.pollXray(ctx, xrayPollTimeout)
+			if skipTicks > 0 && s.shouldKeepXrayBackoff() {
+				skipTicks--
+				continue
+			}
+			delay := s.pollXray(ctx, xrayPollTimeout)
+			if delay > xrayPollInterval {
+				skipTicks = int(delay/xrayPollInterval) - 1
+			} else {
+				skipTicks = 0
+			}
 		}
 	}
+}
+
+// shouldKeepXrayBackoff возвращает true, если активный backoff ещё действует.
+// Смена активного ядра или смена PID процесса Xray сбрасывают backoff сразу,
+// чтобы новый процесс Xray опрашивался с базового периода 10 с.
+func (s *LimitsService) shouldKeepXrayBackoff() bool {
+	if s.activeKernel() != "xray" {
+		s.xrayPollMu.Lock()
+		s.xrayPoll.reset()
+		s.xrayPollMu.Unlock()
+		return false
+	}
+	pid := s.xrayPID()
+	s.xrayPollMu.Lock()
+	changed := false
+	if pid <= 0 {
+		s.xrayPoll.lastSeenPID = 0
+	} else if pid != s.xrayPoll.lastSeenPID {
+		s.xrayPoll.noCountersStreak = 0
+		s.xrayPoll.lastSeenPID = pid
+		changed = true
+	}
+	s.xrayPollMu.Unlock()
+	return !changed
 }
 
 // FlushXrayCounters внеочередно снимает финальную дельту счётчиков Xray с коротким
@@ -170,45 +233,77 @@ func (s *LimitsService) FlushXrayCounters(ctx context.Context) {
 	}
 	flushCtx, cancel := context.WithTimeout(ctx, xrayFlushTimeout)
 	defer cancel()
-	s.pollXray(flushCtx, xrayFlushTimeout)
+	_ = s.pollXray(flushCtx, xrayFlushTimeout)
 }
 
-// pollXray — один опрос. Активное ядро не Xray — базовая линия сбрасывается, данные
-// не трогаются (состояние списка при другом ядре считает List).
-func (s *LimitsService) pollXray(ctx context.Context, timeout time.Duration) {
+// pollXray — один опрос. Возвращает рекомендуемый интервал до следующего опроса.
+// Активное ядро не Xray — базовая линия и backoff сбрасываются, данные не
+// трогаются (состояние списка при другом ядре считает List).
+func (s *LimitsService) pollXray(ctx context.Context, timeout time.Duration) time.Duration {
 	s.xrayPollMu.Lock()
 	defer s.xrayPollMu.Unlock()
 	p := &s.xrayPoll
 
 	if s.activeKernel() != "xray" {
 		p.reset()
-		return
+		return xrayPollInterval
 	}
+
+	pid := s.xrayPID()
+	trackXraySeenPID(p, pid)
+
 	t, ok := s.readTargets()
 	if !ok {
 		// Цели неизвестны: прибавлять некуда. Базовая линия остаётся — накопленное
 		// посчитается следующим удачным опросом.
-		s.xrayData(p, LimitDataNoCounters)
-		return
+		return s.recordXrayNoCounters(p)
 	}
 	if !t.XrayManaged {
 		// Маршрутизацией Xray не управляет панель: тегов групп нет.
-		p.reset()
-		s.xrayData(p, LimitDataNoCounters)
-		return
+		p.base = nil
+		p.primed = false
+		p.lastPID = 0
+		return s.recordXrayNoCounters(p)
 	}
 	cur, err := s.readXrayCounters(ctx, timeout)
 	if err != nil || len(cur) == 0 {
-		s.xrayData(p, LimitDataNoCounters)
-		return
+		return s.recordXrayNoCounters(p)
 	}
-	pid := s.xrayPID()
+	p.noCountersStreak = 0
 	delta := computeXrayDeltas(cur, pid, p)
 	if delta == nil {
 		s.xrayData(p, LimitDataOK)
-		return
+		return xrayPollInterval
 	}
 
+	groupBytes, all := aggregateXrayUsage(t, delta)
+	s.xrayData(p, LimitDataOK)
+	if all > 0 || len(groupBytes) > 0 {
+		s.AddUsage(groupBytes, all)
+	}
+	return xrayPollInterval
+}
+
+func trackXraySeenPID(p *xrayPollState, pid int) {
+	if pid <= 0 {
+		p.lastSeenPID = 0
+		return
+	}
+	if pid != p.lastSeenPID {
+		p.noCountersStreak = 0
+	}
+	p.lastSeenPID = pid
+}
+
+func (s *LimitsService) recordXrayNoCounters(p *xrayPollState) time.Duration {
+	s.xrayData(p, LimitDataNoCounters)
+	if p.noCountersStreak < len(xrayNoCountersBackoff)-1 {
+		p.noCountersStreak++
+	}
+	return xrayBackoffDelay(p.noCountersStreak)
+}
+
+func aggregateXrayUsage(t TrafficTargets, delta map[string]int64) (map[string]int64, int64) {
 	groupBytes := map[string]int64{}
 	for gid, g := range t.Groups {
 		if g.Direct {
@@ -226,10 +321,7 @@ func (s *LimitsService) pollXray(ctx context.Context, timeout time.Duration) {
 	for _, tag := range t.XrayGlobalTags {
 		all += delta[tag]
 	}
-	s.xrayData(p, LimitDataOK)
-	if all > 0 || len(groupBytes) > 0 {
-		s.AddUsage(groupBytes, all)
-	}
+	return groupBytes, all
 }
 
 // readXrayCounters читает счётчики исходящих: тег → uplink+downlink.

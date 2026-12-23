@@ -217,6 +217,8 @@ type xrayBuild struct {
 	sections configlayer.Sections
 	dnsLive  configlayer.DNSTakeoverLive
 	dnsOn    bool
+	nodeCaps nodes.Caps
+	hasCaps  bool
 
 	byID      map[string]*Group
 	nodeByRef map[string]sources.CatalogNode
@@ -235,6 +237,10 @@ type xrayBuild struct {
 // newXrayBuild готовит расчёт: состав каждой группы по списку узлов Xray и
 // balancer доступных режимов.
 func newXrayBuild(b xrayBuild) *xrayBuild {
+	if !b.hasCaps {
+		b.nodeCaps = nodes.CapsLatest()
+		b.hasCaps = true
+	}
 	b.byID = make(map[string]*Group, len(b.groups))
 	b.nodeByRef = make(map[string]sources.CatalogNode, len(b.catalog))
 	b.res = make(map[string]Resolved, len(b.groups))
@@ -364,7 +370,7 @@ func (b *xrayBuild) groupOutbound(top Group) map[string]any {
 			if !ok {
 				return blackholeOutbound(tag)
 			}
-			ob, err := nodes.XrayOutbound(n.Node, tag)
+			ob, err := nodes.XrayOutboundWithCaps(n.Node, tag, b.nodeCaps)
 			if err != nil {
 				// Узел каталога прошёл пробную эмиссию; сюда не доходим. Закрытый
 				// выход надёжнее, чем исходящий по умолчанию.
@@ -749,7 +755,9 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 	autoOK := s.xrayModeAvailable(configlayer.FeatureXrayAutoGroup)
 	fallbackOK := s.xrayModeAvailable(configlayer.FeatureXrayFallbackGroup)
 	apiOK := s.xrayModeAvailable(configlayer.FeatureXrayHotSwapAPI)
+	nodeCaps := s.xrayNodeCaps()
 	apiPort := s.xrayAPIPort()
+	apiInbound := xrayAPIInboundPresent(in)
 	forceTags := xrayForceProxyTags(in)
 	var forceGroup *Group
 	if g, ok := forceProxyTarget(in, groups.Items, configlayer.KernelXray); ok && len(forceTags) > 0 {
@@ -759,7 +767,11 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 	parts := []string{
 		xrayGenID, string(in.Mode), s.d.GOARCH,
 		strconv.FormatBool(autoOK), strconv.FormatBool(fallbackOK),
-		strconv.FormatBool(in.Routing.XrayAPIInbound),
+		strconv.FormatBool(nodeCaps.XrayXHTTP.OK),
+		strconv.FormatBool(nodeCaps.XrayFinalmask.OK),
+		strconv.FormatBool(nodeCaps.XrayMKCPLegacy.OK),
+		strconv.FormatBool(nodeCaps.XraySessionID.OK),
+		strconv.FormatBool(apiInbound),
 		strconv.FormatBool(in.Routing.XrayForeignAPI), strconv.FormatBool(in.Routing.XrayObservatory),
 		strconv.FormatBool(apiOK), strconv.Itoa(apiPort),
 		string(in.Sections[GroupsSection]), string(in.Sections[RulesSection]), string(in.Sections[ProbeSection]),
@@ -774,12 +786,12 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 	for _, n := range cat.Xray {
 		parts = append(parts, n.Ref, n.XrayTag, n.Node.Name, n.Node.Text)
 	}
-	// Подготовка замера не входит в обычный ключ. Пока версия не подтверждена,
-	// флаг выключен и файлы совпадают с прежним генератором. Отказ подготовки
-	// не валит «Применить»: путь просто не пишется.
+	// Подготовка постоянного loopback-слота замера (xcp-spd-in -> xcp-spd-out blackhole).
+	// Отказ подготовки (версия ниже порога, коллизия тегов) не валит «Применить»:
+	// путь просто не пишется.
 	var speedEmit speedXrayEmit
 	if s.speedXrayAllowed() {
-		speedEmit = s.syncSpeedXray(groups.Items, cat.Xray, liveSelection(in.Live), in)
+		speedEmit = s.syncSpeedXray(groups.Items, cat.Xray, in)
 		parts = append(parts, "speed-xray", speedEmit.Generation)
 	}
 	key := hashParts(parts...)
@@ -791,11 +803,12 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 	b := newXrayBuild(xrayBuild{
 		groups: groups.Items, rules: rules, probe: probe, catalog: cat.Xray,
 		live: liveSelection(in.Live), autoOK: autoOK, fallbackOK: fallbackOK,
-		apiInbound: in.Routing.XrayAPIInbound,
+		apiInbound: apiInbound,
 		forceTags:  forceTags, forceGroup: forceGroup,
 		foreignAPI: in.Routing.XrayForeignAPI, foreignObservatory: in.Routing.XrayObservatory,
 		apiOK: apiOK, apiPort: apiPort,
 		sections: in.Sections, dnsLive: dnsLive, dnsOn: dnsOn,
+		nodeCaps: nodeCaps, hasCaps: true,
 	})
 	if speedEmit.ready() {
 		b.speed = &speedEmit
@@ -836,6 +849,33 @@ func forceGroupID(g *Group) string {
 		return ""
 	}
 	return g.ID
+}
+
+// xrayAPIInboundPresent сообщает, есть ли входящий с тегом "api" в итоговой
+// раскладке Xray: либо в чужих файлах (in.Routing.XrayAPIInbound), либо во
+// взятой панелью секции inbounds (ScanXrayKeyFiles пропускает файлы панели,
+// поэтому после взятия inbounds чужой флаг сбрасывается, а входящий остаётся
+// в 03_inbounds.xcp-inbounds.json).
+func xrayAPIInboundPresent(in configlayer.Input) bool {
+	if in.Routing.XrayAPIInbound {
+		return true
+	}
+	cs := configlayer.DesiredCores(in.Sections)[configlayer.SectionXrayInbounds]
+	if !cs.Managed || len(bytes.TrimSpace(cs.Value)) == 0 {
+		return false
+	}
+	var items []struct {
+		Tag string `json:"tag"`
+	}
+	if json.Unmarshal(cs.Value, &items) != nil {
+		return false
+	}
+	for _, it := range items {
+		if it.Tag == "api" {
+			return true
+		}
+	}
+	return false
 }
 
 // xrayForceProxyTags возвращает теги входящих force-proxy* Xray: из чужих файлов

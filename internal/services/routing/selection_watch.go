@@ -87,6 +87,18 @@ func (w *SelectionWatcher) run() {
 
 // tick — один цикл наблюдения.
 func (w *SelectionWatcher) tick() {
+	if w.s.d.Mihomo == nil || !w.s.d.Mihomo.HasController() {
+		w.lastPID, w.pending, w.retries = 0, false, 0
+		w.s.reconcilePending.Store(false)
+		return
+	}
+	if w.s.d.KernelState != nil {
+		if active := w.s.d.KernelState(); active.Kernel != "" && active.Kernel != configlayer.KernelMihomo && !active.Conflict {
+			w.lastPID, w.pending, w.retries = 0, false, 0
+			w.s.reconcilePending.Store(false)
+			return
+		}
+	}
 	p := w.pid(configlayer.KernelMihomo)
 	if p == 0 {
 		w.lastPID, w.pending, w.retries = 0, false, 0
@@ -105,16 +117,16 @@ func (w *SelectionWatcher) tick() {
 	err := w.s.reconcileMihomo(w.ctx)
 	switch {
 	case err == nil:
-		w.pending = false
+		w.pending, w.retries = false, 0
 	case errors.Is(err, errReconcileRetry):
 		w.retries++
 		if w.retries >= selectionWatchRetries {
 			w.s.failReconcile()
-			w.pending = false
+			w.pending, w.retries = false, 0
 		}
 	case w.ctx.Err() != nil:
 		// Остановка: сверка прервана, дальше цикл не идёт.
 	default:
-		w.pending = false
+		w.pending, w.retries = false, 0
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -101,8 +102,10 @@ var xrayForeignKeys = map[string]bool{
 
 // XraySectionOfKey возвращает идентификатор секции Xray для ключа верхнего
 // уровня: log, dns, inbounds, policy; ключи других частей панели (routing, api,
-// observatory, burstObservatory, outbounds, transport) — пустая строка; любой
-// другой ключ — other.
+// observatory, burstObservatory, outbounds, transport) и любые неканонические
+// варианты регистра перечисленных ключей (например, "Log", "API", "Routing",
+// которые encoding/json в Xray сопоставит регистронезависимо) — пустая строка;
+// любой другой ключ — other.
 func XraySectionOfKey(key string) string {
 	switch key {
 	case xraySectionLog, xraySectionDNS, xraySectionInbounds, xraySectionPolicy:
@@ -110,6 +113,16 @@ func XraySectionOfKey(key string) string {
 	}
 	if xrayForeignKeys[key] {
 		return ""
+	}
+	for _, s := range XraySectionIDs {
+		if s != xraySectionOther && strings.EqualFold(key, s) {
+			return ""
+		}
+	}
+	for fk := range xrayForeignKeys {
+		if strings.EqualFold(key, fk) {
+			return ""
+		}
 	}
 	return xraySectionOther
 }

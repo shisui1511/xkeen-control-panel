@@ -34,6 +34,16 @@ type KernelFlags struct {
 	Mihomo bool `json:"mihomo"`
 }
 
+func (f KernelFlags) has(kernel string) bool {
+	switch kernel {
+	case kernelXray:
+		return f.Xray
+	case kernelMihomo:
+		return f.Mihomo
+	}
+	return false
+}
+
 // SourcesView — представление источников для API и интерфейса: только маски,
 // полного URL подписки, HWID и учётных данных узлов в нём нет (D-33, D-34).
 type SourcesView struct {
@@ -201,10 +211,12 @@ func (s *Service) View() (SourcesView, error) {
 		Installed:     KernelFlags{Xray: installed.Xray, Mihomo: installed.Mihomo},
 		Sources:       []SourceView{},
 	}
-	view.Running = KernelFlags{
-		Xray:   installed.Xray && s.d.Running(kernelXray),
-		Mihomo: installed.Mihomo && s.d.Running(kernelMihomo),
-	}
+	// Статус запущенных ядер вычисляется ровно один раз на весь запрос View(),
+	// без повторных обходов /proc на каждую подписку и «Мои узлы».
+	runningXray := installed.Xray && s.d.Running(kernelXray)
+	runningMihomo := installed.Mihomo && s.d.Running(kernelMihomo)
+	running := KernelFlags{Xray: runningXray, Mihomo: runningMihomo}
+	view.Running = running
 	view.DefaultKernel = s.defaultKernel(installed)
 
 	type subItem struct {
@@ -248,7 +260,7 @@ func (s *Service) View() (SourcesView, error) {
 		// Срок повтора считается так же, как у планировщика: по применённой
 		// конфигурации и только для применённой включённой подписки.
 		sched := schedulerOf(st, it.id)
-		sv := s.subViewOf(it.id, it.cfg, sched, st.Draft[sectionName(it.id)], st.Applied, live[it.id], installed, caps)
+		sv := s.subViewOf(it.id, it.cfg, sched, st.Draft[sectionName(it.id)], st.Applied, live[it.id], installed, running, caps)
 		view.Sources = append(view.Sources, sv.view)
 		for ident := range sv.idents {
 			identNames[ident] = append(identNames[ident], sv.view.Name)
@@ -262,7 +274,7 @@ func (s *Service) View() (SourcesView, error) {
 		if err != nil {
 			log.Printf("[sources] секция источника %s не разобрана", MySourceID)
 		} else {
-			view.Sources = append(view.Sources, s.myView(cfg, st.Draft[MySection], st.Applied, installed, caps, identNames))
+			view.Sources = append(view.Sources, s.myView(cfg, st.Draft[MySection], st.Applied, installed, running, caps, identNames))
 		}
 	}
 	return view, nil
@@ -319,7 +331,7 @@ func displayRef(kl *KernelLive) *Ref {
 // subViewOf строит представление одной подписки: наборы по установленным
 // ядрам объединяются по ключу узла, у каждого узла — вхождение в наборы и
 // вердикты по обоим ядрам.
-func (s *Service) subViewOf(id string, cfg SubscriptionConfig, sched schedule, draft json.RawMessage, applied configlayer.Sections, src *LiveSource, installed configlayer.InstalledKernels, caps nodes.Caps) subView {
+func (s *Service) subViewOf(id string, cfg SubscriptionConfig, sched schedule, draft json.RawMessage, applied configlayer.Sections, src *LiveSource, installed configlayer.InstalledKernels, running KernelFlags, caps nodes.Caps) subView {
 	v := SourceView{
 		ID:         id,
 		Kind:       KindSubscription,
@@ -456,7 +468,7 @@ func (s *Service) subViewOf(id string, cfg SubscriptionConfig, sched schedule, d
 		if src != nil {
 			kl = src.Kernels[kernel]
 		}
-		ks := kernelStateOf(kl, s.d.Running(kernel))
+		ks := kernelStateOf(kl, running.has(kernel))
 		if ks.Status.Code == StatusNetwork {
 			s.planRetry(&ks.Status, cfg, sched, src)
 		}
@@ -477,7 +489,7 @@ func (s *Service) subViewOf(id string, cfg SubscriptionConfig, sched schedule, d
 // myView строит представление источника «Мои узлы»: набор у обоих ядер общий,
 // различаются только вердикты матрицы. Запись, которая не даёт ровно один узел,
 // считается пропущенной.
-func (s *Service) myView(cfg MySourceConfig, draft json.RawMessage, applied configlayer.Sections, installed configlayer.InstalledKernels, caps nodes.Caps, identNames map[string][]string) SourceView {
+func (s *Service) myView(cfg MySourceConfig, draft json.RawMessage, applied configlayer.Sections, installed configlayer.InstalledKernels, running KernelFlags, caps nodes.Caps, identNames map[string][]string) SourceView {
 	v := SourceView{
 		ID:         MySourceID,
 		Kind:       KindMy,
@@ -508,7 +520,7 @@ func (s *Service) myView(cfg MySourceConfig, draft json.RawMessage, applied conf
 	v.Nodes = views
 	for _, kernel := range previewKernels {
 		if installed.Has(kernel) {
-			ks := kernelStateOf(nil, s.d.Running(kernel))
+			ks := kernelStateOf(nil, running.has(kernel))
 			ks.Status = StatusView{Code: StatusOK}
 			ks.Count = counts[kernel]
 			v.Kernels[kernel] = ks

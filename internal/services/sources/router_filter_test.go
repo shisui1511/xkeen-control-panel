@@ -134,7 +134,7 @@ func TestRouterGenerateExcludeFilter(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return e.svc.subViewOf(id, cfg, schedule{}, nil, nil, ls[id], rtBoth, e.svc.caps(rtBoth)).view
+		return e.svc.subViewOf(id, cfg, schedule{}, nil, nil, ls[id], rtBoth, KernelFlags{}, e.svc.caps(rtBoth)).view
 	}
 	v := viewOf([]string{"de-"})
 	names := map[string]bool{}

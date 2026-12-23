@@ -19,19 +19,21 @@ func CheckPortAvailable(port int) error {
 	return nil
 }
 
-// ProvisionXrayAPIBlock adds or updates the Xray gRPC api inbound, stats/policy counters,
-// and the mandatory routing rule (as rule 0) in the given JSON configuration.
-// It is idempotent: repeated calls do not duplicate the api inbound or rule.
+// ProvisionXrayAPIBlock adds or updates the Xray gRPC api object (using direct
+// api.listen for resilience against external routing.rules fragments) and
+// stats/policy counters in the given JSON configuration. Any legacy dokodemo-door
+// inbound or routing rule for tag "api" in the same file is removed to prevent
+// port-binding conflicts with api.listen. It is idempotent.
 func ProvisionXrayAPIBlock(existingContent string, apiPort int) (string, error) {
 	if apiPort <= 0 || apiPort > 65535 {
 		return existingContent, fmt.Errorf("invalid api port: %d", apiPort)
 	}
 
-	// 1. Parse existing JSON
+	// 1. Parse existing JSON (supporting JSONC comments)
 	var root map[string]interface{}
 	trimmed := strings.TrimSpace(existingContent)
 	if trimmed != "" {
-		if err := json.Unmarshal([]byte(trimmed), &root); err != nil {
+		if err := json.Unmarshal([]byte(StripJSONComments(trimmed)), &root); err != nil {
 			return "", fmt.Errorf("invalid existing Xray JSON: %w", err)
 		}
 	}
@@ -39,24 +41,33 @@ func ProvisionXrayAPIBlock(existingContent string, apiPort int) (string, error) 
 		root = make(map[string]interface{})
 	}
 
-	// 2. Check if API inbound is already configured on this port
+	expectedListen := fmt.Sprintf("127.0.0.1:%d", apiPort)
+
+	// 2. Check if API is already configured on this port (via api.listen or legacy inbound)
 	alreadyConfigured := false
-	if inbs, ok := root["inbounds"].([]interface{}); ok {
-		for _, inb := range inbs {
-			if m, ok := inb.(map[string]interface{}); ok {
-				if tag, _ := m["tag"].(string); tag == "api" {
-					switch p := m["port"].(type) {
-					case float64:
-						if int(p) == apiPort {
-							alreadyConfigured = true
-						}
-					case int:
-						if p == apiPort {
-							alreadyConfigured = true
-						}
-					case string:
-						if pInt, err := strconv.Atoi(strings.TrimSpace(p)); err == nil && pInt == apiPort {
-							alreadyConfigured = true
+	if apiObj, ok := root["api"].(map[string]interface{}); ok {
+		if listen, _ := apiObj["listen"].(string); strings.TrimSpace(listen) == expectedListen {
+			alreadyConfigured = true
+		}
+	}
+	if !alreadyConfigured {
+		if inbs, ok := root["inbounds"].([]interface{}); ok {
+			for _, inb := range inbs {
+				if m, ok := inb.(map[string]interface{}); ok {
+					if tag, _ := m["tag"].(string); tag == "api" {
+						switch p := m["port"].(type) {
+						case float64:
+							if int(p) == apiPort {
+								alreadyConfigured = true
+							}
+						case int:
+							if p == apiPort {
+								alreadyConfigured = true
+							}
+						case string:
+							if pInt, err := strconv.Atoi(strings.TrimSpace(p)); err == nil && pInt == apiPort {
+								alreadyConfigured = true
+							}
 						}
 					}
 				}
@@ -71,22 +82,24 @@ func ProvisionXrayAPIBlock(existingContent string, apiPort int) (string, error) 
 		}
 	}
 
-	// 3. Ensure "stats": {}
+	// 4. Ensure "stats": {}
 	if _, ok := root["stats"]; !ok {
 		root["stats"] = map[string]interface{}{}
 	}
 
-	// 4. Set "api" object with tag "api" and services
+	// 5. Set "api" object with tag "api", direct listen address and services
 	root["api"] = map[string]interface{}{
-		"tag": "api",
+		"tag":    "api",
+		"listen": expectedListen,
 		"services": []string{
+			"HandlerService",
 			"StatsService",
 			"RoutingService",
 			"LoggerService",
 		},
 	}
 
-	// 5. Ensure "policy.system" with stats flags
+	// 6. Ensure "policy.system" with stats flags
 	var policyMap map[string]interface{}
 	if p, ok := root["policy"].(map[string]interface{}); ok && p != nil {
 		policyMap = p
@@ -106,82 +119,55 @@ func ProvisionXrayAPIBlock(existingContent string, apiPort int) (string, error) 
 	systemMap["statsOutboundUplink"] = true
 	systemMap["statsOutboundDownlink"] = true
 
-	// 6. Inbound for dokodemo-door on 127.0.0.1:apiPort
-	apiInbound := map[string]interface{}{
-		"tag":      "api",
-		"listen":   "127.0.0.1",
-		"port":     apiPort,
-		"protocol": "dokodemo-door",
-		"settings": map[string]interface{}{
-			"address": "127.0.0.1",
-		},
-	}
-
-	var inbounds []interface{}
+	// 7. Remove legacy dokodemo-door api inbound if present in this file: api.listen
+	// binds the same address directly, so keeping both would cause bind conflicts.
 	if inbs, ok := root["inbounds"].([]interface{}); ok {
-		inbounds = inbs
-	}
-	replacedInb := false
-	for i, inb := range inbounds {
-		if m, ok := inb.(map[string]interface{}); ok {
-			if tag, ok := m["tag"].(string); ok && tag == "api" {
-				inbounds[i] = apiInbound
-				replacedInb = true
-				break
+		filteredInbounds := make([]interface{}, 0, len(inbs))
+		for _, inb := range inbs {
+			if m, ok := inb.(map[string]interface{}); ok {
+				if tag, _ := m["tag"].(string); tag == "api" {
+					continue
+				}
 			}
+			filteredInbounds = append(filteredInbounds, inb)
+		}
+		if len(filteredInbounds) == 0 {
+			delete(root, "inbounds")
+		} else {
+			root["inbounds"] = filteredInbounds
 		}
 	}
-	if !replacedInb {
-		inbounds = append(inbounds, apiInbound)
-	}
-	root["inbounds"] = inbounds
 
-	// 7. Routing rule: inboundTag ["api"] -> outboundTag "api", MUST be rule 0
-	apiRule := map[string]interface{}{
-		"type":        "field",
-		"inboundTag":  []string{"api"},
-		"outboundTag": "api",
-	}
-
-	var routingMap map[string]interface{}
+	// 8. Remove legacy api routing rule if present in this file; do not inject a
+	// routing block that could collide with external routing.rules fragments.
 	if r, ok := root["routing"].(map[string]interface{}); ok && r != nil {
-		routingMap = r
-	} else {
-		routingMap = make(map[string]interface{})
-		root["routing"] = routingMap
-	}
-
-	var rules []interface{}
-	if rs, ok := routingMap["rules"].([]interface{}); ok {
-		rules = rs
-	}
-
-	// Filter out any existing rule that routes api inbound
-	var filteredRules []interface{}
-	for _, r := range rules {
-		if rm, ok := r.(map[string]interface{}); ok {
-			isAPIRule := false
-			if inbTags, ok := rm["inboundTag"].([]interface{}); ok {
-				for _, t := range inbTags {
-					if s, ok := t.(string); ok && s == "api" {
+		if rs, ok := r["rules"].([]interface{}); ok {
+			filteredRules := make([]interface{}, 0, len(rs))
+			for _, rule := range rs {
+				if rm, ok := rule.(map[string]interface{}); ok {
+					isAPIRule := false
+					if inbTags, ok := rm["inboundTag"].([]interface{}); ok {
+						for _, t := range inbTags {
+							if s, ok := t.(string); ok && s == "api" {
+								isAPIRule = true
+								break
+							}
+						}
+					} else if inbTag, ok := rm["inboundTag"].(string); ok && inbTag == "api" {
 						isAPIRule = true
-						break
+					}
+					if isAPIRule && rm["outboundTag"] == "api" {
+						continue
 					}
 				}
-			} else if inbTag, ok := rm["inboundTag"].(string); ok && inbTag == "api" {
-				isAPIRule = true
+				filteredRules = append(filteredRules, rule)
 			}
-			if isAPIRule {
-				continue
+			r["rules"] = filteredRules
+			if len(filteredRules) == 0 && len(r) == 1 {
+				delete(root, "routing")
 			}
 		}
-		filteredRules = append(filteredRules, r)
 	}
-
-	newRules := make([]interface{}, 0, len(filteredRules)+1)
-	newRules = append(newRules, apiRule)
-	newRules = append(newRules, filteredRules...)
-	routingMap["rules"] = newRules
 
 	out, err := json.MarshalIndent(root, "", "  ")
 	if err != nil {
@@ -190,8 +176,9 @@ func ProvisionXrayAPIBlock(existingContent string, apiPort int) (string, error) 
 	return string(out), nil
 }
 
-// DeprovisionXrayAPIBlock removes the api inbound and routing rule from Xray JSON config.
-// The stats and policy blocks are preserved for future use.
+// DeprovisionXrayAPIBlock removes the api object, any legacy api inbound and
+// routing rule from Xray JSON config. The stats and policy blocks are preserved
+// for future use.
 func DeprovisionXrayAPIBlock(existingContent string) (string, error) {
 	trimmed := strings.TrimSpace(existingContent)
 	if trimmed == "" {
@@ -199,7 +186,7 @@ func DeprovisionXrayAPIBlock(existingContent string) (string, error) {
 	}
 
 	var root map[string]interface{}
-	if err := json.Unmarshal([]byte(trimmed), &root); err != nil {
+	if err := json.Unmarshal([]byte(StripJSONComments(trimmed)), &root); err != nil {
 		return "", fmt.Errorf("invalid existing Xray JSON: %w", err)
 	}
 	if root == nil {

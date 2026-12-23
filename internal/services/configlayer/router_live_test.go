@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
 )
@@ -201,6 +202,140 @@ func TestRouterLiveStore(t *testing.T) {
 			t.Error("в файле нет ключа live")
 		}
 	})
+
+	t.Run("EditDraftBatchSnapshot", func(t *testing.T) {
+		dir := rtLiveDir(t)
+		s := NewStore(dir, nil)
+		if _, err := s.EditDraft(0, "src_drop", rtRaw(`{"k":1}`)); err != nil {
+			t.Fatalf("EditDraft: %v", err)
+		}
+		ev, snap, err := s.EditDraftBatchSnapshot(1, map[string]json.RawMessage{"src_keep": rtRaw(`{"ok":true}`)}, []string{"src_drop"})
+		if err != nil {
+			t.Fatalf("EditDraftBatchSnapshot: %v", err)
+		}
+		if ev.DraftRevision != 2 || snap == nil || snap.DraftRevision != 2 {
+			t.Fatalf("ревизия снимка: ev=%d snap=%+v", ev.DraftRevision, snap)
+		}
+		if _, ok := snap.Draft["src_drop"]; ok {
+			t.Error("src_drop не удалена через clear")
+		}
+		if string(snap.Draft["src_keep"]) != `{"ok":true}` {
+			t.Errorf("src_keep = %q", snap.Draft["src_keep"])
+		}
+		// Параллельная правка после снимка не влияет на snap.
+		if _, err := s.EditDraft(2, "src_other", rtRaw(`{"other":1}`)); err != nil {
+			t.Fatalf("EditDraft parallel: %v", err)
+		}
+		if _, ok := snap.Draft["src_other"]; ok {
+			t.Error("параллельная правка попала в изолированный снимок")
+		}
+		if _, _, err := s.EditDraftBatchSnapshot(2, map[string]json.RawMessage{"src_x": rtRaw(`{}`)}, nil); !errors.Is(err, ErrDraftConflict) {
+			t.Errorf("ожидался ErrDraftConflict, получено %v", err)
+		}
+		if _, _, err := s.EditDraftBatchSnapshot(3, nil, []string{"Bad Name"}); !errors.Is(err, ErrInvalidSection) {
+			t.Errorf("ожидался ErrInvalidSection для clear, получено %v", err)
+		}
+		_ = s.FlushNoSync()
+	})
+
+	t.Run("UpdateNoSyncAndFlushSync", func(t *testing.T) {
+		dir := rtLiveDir(t)
+		s := NewStore(dir, nil)
+		if err := s.UpdateNoSync(func(st *State) error {
+			st.Live["sel"] = rtRaw(`{"g":"n1"}`)
+			return nil
+		}); err != nil {
+			t.Fatalf("UpdateNoSync: %v", err)
+		}
+		ver := s.Version()
+		if s.written.Load() < ver {
+			t.Errorf("written=%d < ver=%d после UpdateNoSync", s.written.Load(), ver)
+		}
+		if s.synced.Load() >= ver {
+			t.Errorf("synced=%d >= ver=%d сразу после UpdateNoSync", s.synced.Load(), ver)
+		}
+		if err := s.FlushSync(); err != nil {
+			t.Fatalf("FlushSync: %v", err)
+		}
+		if s.synced.Load() < ver {
+			t.Errorf("synced=%d < ver=%d после FlushSync", s.synced.Load(), ver)
+		}
+	})
+
+	t.Run("RecoverFromPrev", func(t *testing.T) {
+		dir := rtLiveDir(t)
+		s := NewStore(dir, nil)
+		if err := s.Update(func(st *State) error {
+			st.Live["k"] = rtRaw(`{"v":1}`)
+			return nil
+		}); err != nil {
+			t.Fatalf("Update 1: %v", err)
+		}
+		if err := s.Update(func(st *State) error {
+			st.Live["k"] = rtRaw(`{"v":2}`)
+			return nil
+		}); err != nil {
+			t.Fatalf("Update 2: %v", err)
+		}
+		prevPath := filepath.Join(dir, StateFileName+".prev")
+		fi, err := os.Stat(prevPath)
+		if err != nil {
+			t.Fatalf("state.json.prev не создан: %v", err)
+		}
+		if fi.Mode().Perm() != 0o600 {
+			t.Errorf("права state.json.prev %o, нужны 600", fi.Mode().Perm())
+		}
+		// Портим основной state.json: должно восстановиться из state.json.prev без SchemaReset.
+		if err := os.WriteFile(filepath.Join(dir, StateFileName), []byte("{corrupted"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		recovered := NewStore(dir, nil).Snapshot()
+		if recovered.Notices.SchemaReset {
+			t.Error("восстановление из .prev не должно выставлять SchemaReset")
+		}
+		if !SectionEqual(recovered.Live["k"], rtRaw(`{"v":1}`)) {
+			t.Errorf("восстановленный Live[k] = %q, ожидалось {\"v\":1}", recovered.Live["k"])
+		}
+		// Портим оба файла: должен сработать resetState с SchemaReset.
+		if err := os.WriteFile(filepath.Join(dir, StateFileName), []byte("{corrupted"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(prevPath, []byte("{corrupted"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		reset := NewStore(dir, nil).Snapshot()
+		if !reset.Notices.SchemaReset {
+			t.Error("при повреждении обоих файлов ожидался SchemaReset")
+		}
+
+		// Серия быстрых UpdateNoSync не должна перезаписывать синхронизированный
+		// state.json.prev несинхронизированным промежуточным inode.
+		dirNoSync := rtLiveDir(t)
+		sn := NewStore(dirNoSync, nil)
+		sn.syncDebounce = time.Hour
+		if err := sn.Update(func(st *State) error {
+			st.Live["k"] = rtRaw(`{"v":10}`)
+			return nil
+		}); err != nil {
+			t.Fatalf("Update synced v10: %v", err)
+		}
+		for _, val := range []string{`{"v":11}`, `{"v":12}`} {
+			if err := sn.UpdateNoSync(func(st *State) error {
+				st.Live["k"] = rtRaw(val)
+				return nil
+			}); err != nil {
+				t.Fatalf("UpdateNoSync %s: %v", val, err)
+			}
+		}
+		sn.cancelScheduledSync()
+		if err := os.WriteFile(filepath.Join(dirNoSync, StateFileName), []byte("{corrupted"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		recNoSync := NewStore(dirNoSync, nil).Snapshot()
+		if !SectionEqual(recNoSync.Live["k"], rtRaw(`{"v":10}`)) {
+			t.Errorf("серия UpdateNoSync затёрла синхронизированный .prev: получено %q, ожидалось {\"v\":10}", recNoSync.Live["k"])
+		}
+	})
 }
 
 func TestRouterLiveLayer(t *testing.T) {
@@ -278,6 +413,20 @@ func TestRouterLiveLayer(t *testing.T) {
 	layer.Start()
 	if err := layer.RegisterGenerator(&rtProbeGen{}); !errors.Is(err, ErrAlreadyStarted) {
 		t.Errorf("регистрация после Start: %v", err)
+	}
+
+	// После UpdateLiveNoSync и последующего layer.Stop() состояние слоя
+	// гарантированно проходит физический fsync (synced >= ver).
+	if err := layer.UpdateLiveNoSync(func(live Sections) error {
+		live["stop_sync"] = rtRaw(`{"ok":true}`)
+		return nil
+	}); err != nil {
+		t.Fatalf("UpdateLiveNoSync: %v", err)
+	}
+	wantVer := layer.StateVersion()
+	layer.Stop()
+	if layer.store.synced.Load() < wantVer {
+		t.Errorf("после Layer.Stop() synced=%d < ver=%d", layer.store.synced.Load(), wantVer)
 	}
 }
 

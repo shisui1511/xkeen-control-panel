@@ -142,8 +142,12 @@ type Service struct {
 	jqRun  uint64
 	runSeq uint64
 
-	// nmu сериализует сборку уведомлений.
-	nmu sync.Mutex
+	// nmu сериализует сборку уведомлений; noticesMu защищает коалесцированную
+	// фоновую пересборку уведомлений (SetSchedule/changed не ждут Layer.SetNotices).
+	nmu            sync.Mutex
+	noticesMu      sync.Mutex
+	noticesRunning bool
+	noticesDirty   bool
 
 	// ops — состояние операций записи (кэш проверок, уборка, jq).
 	ops opsState
@@ -868,31 +872,43 @@ func (s *Service) touch() {
 	s.publish()
 }
 
-// changed вызывается после каждой правки состояния: пересобирает уведомления раздела,
-// публикует событие со счётчиком и сохраняет файл состояния. Клиенты читают состояние из
-// памяти, поэтому запись на флешку (на роутере она бывает медленной, до десятков секунд)
-// идёт последней и не задерживает ни уведомления, ни событие.
+// changed вызывается после правки состояния: сохраняет файл состояния под
+// очередью smu, публикует событие geodata и синхронно пересобирает уведомления.
 func (s *Service) changed() {
+	s.changedWith(false)
+}
+
+// changedAsync сохраняет состояние и публикует событие синхронно, а пересборку
+// уведомлений ставит в неблокирующую коалесцированную горутину, чтобы пользовательские
+// правки вроде SetSchedule не ждали Layer.SetNotices во время долгого «Применить».
+func (s *Service) changedAsync() {
+	s.changedWith(true)
+}
+
+func (s *Service) changedWith(asyncNotices bool) {
 	s.mu.Lock()
 	s.seq++
 	seq := s.seq
 	st := s.st.clone()
 	s.mu.Unlock()
-	s.rebuildNotices()
-	s.publish()
 	// Записи идут по очереди, и в файл попадает самое свежее из снятых состояний: опоздавшая
 	// старая копия пропускается (иначе после перезапуска панели пропали бы, например,
 	// CronTaken и расписание после «Перенять»).
 	s.smu.Lock()
-	defer s.smu.Unlock()
-	if seq <= s.savedSeq {
+	if seq > s.savedSeq {
+		if err := saveState(s.state, st); err != nil {
+			log.Printf("[geodata] не удалось сохранить %s: %v", stateFileName, err)
+		} else {
+			s.savedSeq = seq
+		}
+	}
+	s.smu.Unlock()
+	s.publish()
+	if asyncNotices {
+		s.scheduleRebuildNotices()
 		return
 	}
-	if err := saveState(s.state, st); err != nil {
-		log.Printf("[geodata] не удалось сохранить %s: %v", stateFileName, err)
-		return
-	}
-	s.savedSeq = seq
+	s.rebuildNotices()
 }
 
 // publish отправляет слою событие geodata не чаще одного за publishInterval: события

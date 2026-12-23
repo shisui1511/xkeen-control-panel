@@ -102,21 +102,24 @@ func (s *Service) CommitLive(st *configlayer.State, req configlayer.ApplyRequest
 	}
 	delete(st.Live, LiveKeyCandidates)
 	delete(st.Live, LiveKeyCandidatePrints)
-	// Статусы могли измениться («Применить» делает снимки применёнными): уведомления
-	// пересобираются после записи состояния, из горутины — слой держит замок хранилища.
-	// Туда же уходит уборка: прежние применённые снимки и диагностика удалённых
-	// источников больше не нужны, а читать состояние под замком нельзя.
+	// Статусы могли измениться («Применить» делает снимки применёнными): событие
+	// sources и уведомления уходят после записи состояния, из горутины — слой держит
+	// замок хранилища. Туда же уходит фоновая уборка с защитным окном для свежих
+	// снимков: прежние применённые снимки и диагностика удалённых источников больше
+	// не нужны, а читать состояние под замком нельзя.
 	s.spawn(func() {
+		s.d.Layer.PublishSources()
 		s.rebuildNotices()
-		s.collectGarbage()
+		s.collectGarbageBackground()
 	})
 	return nil
 }
 
 // promote делает снимок применённым: разница составов считается по множествам
 // ключей старого и нового наборов, ожидающий снимок сбрасывается, статус — ok.
-// clearPending — сбросить ожидающий снимок даже другого хэша (обновление пришло
-// после него и свежее).
+// Информационные мета-параметры прежнего статуса ok сохраняются; параметры
+// ошибок (network/refused/rejected) сбрасываются. clearPending — сбросить
+// ожидающий снимок даже другого хэша (обновление пришло после него и свежее).
 func (s *Service) promote(id string, kl *KernelLive, ref *Ref, clearPending bool, now time.Time) {
 	if kl.Applied != nil && kl.Applied.Hash == ref.Hash {
 		// Состав не изменился: меняются только время запроса и статус.
@@ -129,7 +132,14 @@ func (s *Service) promote(id string, kl *KernelLive, ref *Ref, clearPending bool
 	if kl.Pending != nil && (clearPending || kl.Pending.Hash == ref.Hash) {
 		kl.Pending = nil
 	}
-	kl.setStatus(Status{Code: StatusOK}, now)
+	nextStatus := Status{Code: StatusOK}
+	if kl.Status.Code == StatusOK && len(kl.Status.Params) > 0 {
+		nextStatus.Params = make(map[string]string, len(kl.Status.Params))
+		for k, v := range kl.Status.Params {
+			nextStatus.Params[k] = v
+		}
+	}
+	kl.setStatus(nextStatus, now)
 }
 
 // delta считает, сколько узлов добавилось и убралось между наборами; нечитаемый

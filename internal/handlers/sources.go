@@ -51,6 +51,7 @@ func (a *API) requireSources(w http.ResponseWriter, r *http.Request) bool {
 // провайдера. Остальные ошибки идут по таблице слоя.
 func (a *API) writeSourceError(w http.ResponseWriter, r *http.Request, err error) {
 	var serr *nodes.SourceError
+	var ierr *sources.InvalidInputError
 	switch {
 	case errors.As(err, &serr):
 		JSONErrorCodeParams(w, http.StatusBadRequest, serr.Code, a.t(r, "configlayer.source_error"), serr.Params)
@@ -64,6 +65,22 @@ func (a *API) writeSourceError(w http.ResponseWriter, r *http.Request, err error
 		JSONErrorCode(w, http.StatusConflict, "source_disabled", a.t(r, "configlayer.source_disabled"))
 	case errors.Is(err, sources.ErrSourceChanged):
 		JSONErrorCode(w, http.StatusConflict, "source_changed", a.t(r, "configlayer.source_changed"))
+	case errors.As(err, &ierr):
+		msg := ierr.Message
+		if msg == "" {
+			msg = a.t(r, "configlayer.invalid_request")
+		}
+		params := make(map[string]string, len(ierr.Params)+2)
+		for k, v := range ierr.Params {
+			params[k] = v
+		}
+		if ierr.Field != "" {
+			params["field"] = ierr.Field
+		}
+		if ierr.Reason != "" {
+			params["reason"] = ierr.Reason
+		}
+		JSONErrorCodeParams(w, http.StatusBadRequest, "invalid_request", msg, params)
 	case errors.Is(err, sources.ErrInvalidInput):
 		JSONErrorCode(w, http.StatusBadRequest, "invalid_request", a.t(r, "configlayer.invalid_request"))
 	default:

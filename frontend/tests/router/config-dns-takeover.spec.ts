@@ -8,8 +8,6 @@ import { assertDnsReadyOrSkip, enterDnsFamily, type DnsFamilyHandle } from './li
 import { escapeRe } from './lib/regex';
 import {
   CORE_TAG,
-  coreTagsOf,
-  knownFailure,
   ONE_CORE_ANNOTATION,
   ONE_CORE_TAG,
   SLOW_ANNOTATION,
@@ -1440,12 +1438,10 @@ test.describe('dns-flow', () => {
     }
   );
 
-  const markProbeFail = (): void => knownFailure('*/mihomo', 'dns-flow-dead-group-mihomo-validate');
-
   test(
     'dns-flow: сбой пробы — причина, откат, DNS у прошивки',
     {
-      tag: [CORE_TAG, FULL_TAG, ...coreTagsOf(markProbeFail)],
+      tag: [CORE_TAG, FULL_TAG],
       annotation: {
         type: TIER_FULL_ANNOTATION,
         description: 'внесение сбоя: мёртвый узел группы-цели обрывает пробу, откат перехвата DNS'
@@ -1454,7 +1450,6 @@ test.describe('dns-flow', () => {
     async ({ page }) => {
       test.setTimeout(T.save * 8);
       test.skip(flow.skip !== '', flow.skip);
-      markProbeFail();
       const guard = attachConsoleGuard(page);
       await page.setViewportSize({ width: 1440, height: 900 });
       await startPage(page);
@@ -1465,7 +1460,7 @@ test.describe('dns-flow', () => {
       const port = randomPort();
       const uniq = `DnsDead${port}`;
       await addToDraft(page, nodeLink('vless_ws.txt', port, uniq));
-      flow.deadGroupName = `RT DNS ${port}`;
+      flow.deadGroupName = `RT-DNS-${port}`;
       const saved = await api(page, 'POST', '/api/configlayer/routing/groups/save', {
         revision: (await routingState(page)).revision,
         group: {

@@ -12,9 +12,16 @@ import (
 // xrayMark — метка исходящих пакетов, обязательная для XKeen (D-09).
 const xrayMark = 255
 
-// EmitXray строит outbound Xray из узла (без тега и метки). Всё, что Xray не
-// выражает, возвращается как *SourceError с кодом причины: узел не исчезает молча.
+// EmitXray строит outbound Xray из узла (без тега и метки) для актуальной
+// версии ядра (CapsLatest). Всё, что Xray не выражает, возвращается как
+// *SourceError с кодом причины: узел не исчезает молча.
 func EmitXray(n Node) (map[string]any, error) {
+	return EmitXrayWithCaps(n, CapsLatest())
+}
+
+// EmitXrayWithCaps строит outbound Xray с учётом версионных возможностей ядра
+// (в том числе формат маскировки mKCP finalmask для разных веток Xray).
+func EmitXrayWithCaps(n Node, c Caps) (map[string]any, error) {
 	proto := normProtocol(n.Protocol)
 	var settings map[string]any
 	switch proto {
@@ -60,7 +67,7 @@ func EmitXray(n Node) (map[string]any, error) {
 	if proto == "wireguard" {
 		return ob, nil
 	}
-	ss, err := xrayStream(n)
+	ss, err := xrayStream(n, c)
 	if err != nil {
 		return nil, err
 	}
@@ -190,8 +197,34 @@ func orDefault(s, def string) string {
 	return s
 }
 
+// normKCPHeaderType приводит тип заголовка mKCP к каноническому виду для
+// finalmask: «none» → пусто, «wechat-video» → «wechat».
+func normKCPHeaderType(s string) string {
+	switch s = strings.ToLower(strings.TrimSpace(s)); s {
+	case "", "none":
+		return ""
+	case "wechat-video", "wechat":
+		return "wechat"
+	default:
+		return s
+	}
+}
+
+// legacyKCPHeaderType возвращает имя заголовка mKCP для старого kcpSettings.header.type
+// (< 26.2.6): «wechat» переводится обратно в «wechat-video».
+func legacyKCPHeaderType(s string) string {
+	switch s = normKCPHeaderType(s); s {
+	case "":
+		return ""
+	case "wechat":
+		return "wechat-video"
+	default:
+		return s
+	}
+}
+
 // xrayStream строит streamSettings: транспорт, TLS и Reality.
-func xrayStream(n Node) (map[string]any, error) {
+func xrayStream(n Node, c Caps) (map[string]any, error) {
 	network := normNetwork(n.Transport.Network)
 	ss := map[string]any{"network": network}
 	t := n.Transport
@@ -252,14 +285,48 @@ func xrayStream(n Node) (map[string]any, error) {
 		}
 		ss["xhttpSettings"] = x
 	case "kcp":
-		k := map[string]any{}
-		if t.Path != "" {
-			k["seed"] = t.Path
+		hdr := normKCPHeaderType(t.HeaderType)
+		seed := t.Path
+		switch {
+		case c.XrayMKCPLegacy.OK:
+			ss["kcpSettings"] = map[string]any{}
+			entry := map[string]any{"type": "mkcp-legacy"}
+			settings := map[string]any{}
+			if hdr != "" {
+				settings["header"] = hdr
+			}
+			if seed != "" {
+				settings["value"] = seed
+			}
+			if len(settings) > 0 {
+				entry["settings"] = settings
+			}
+			ss["finalmask"] = map[string]any{"udp": []any{entry}}
+		case c.XrayFinalmask.OK:
+			ss["kcpSettings"] = map[string]any{}
+			var udp []any
+			if hdr != "" {
+				udp = append(udp, map[string]any{"type": "header-" + hdr})
+			}
+			if seed != "" {
+				udp = append(udp, map[string]any{
+					"type":     "mkcp-aes128gcm",
+					"settings": map[string]any{"password": seed},
+				})
+			} else {
+				udp = append(udp, map[string]any{"type": "mkcp-original"})
+			}
+			ss["finalmask"] = map[string]any{"udp": udp}
+		default:
+			k := map[string]any{}
+			if seed != "" {
+				k["seed"] = seed
+			}
+			if legacyHdr := legacyKCPHeaderType(hdr); legacyHdr != "" {
+				k["header"] = map[string]any{"type": legacyHdr}
+			}
+			ss["kcpSettings"] = k
 		}
-		if t.HeaderType != "" {
-			k["header"] = map[string]any{"type": t.HeaderType}
-		}
-		ss["kcpSettings"] = k
 	case "h2", "http", "quic":
 		return nil, NewError(CodeXrayNoHTTPTransport, "network", network)
 	default:
@@ -268,7 +335,11 @@ func xrayStream(n Node) (map[string]any, error) {
 
 	switch {
 	case n.Reality != nil:
-		rs := map[string]any{"publicKey": n.Reality.PublicKey}
+		pbk := strings.TrimSpace(n.Reality.PublicKey)
+		if pbk == "" {
+			return nil, NewError(CodeRealityNoPublicKey)
+		}
+		rs := map[string]any{"publicKey": pbk}
 		if n.Reality.ShortID != "" {
 			rs["shortId"] = n.Reality.ShortID
 		}
@@ -345,11 +416,12 @@ func xrayPinsValid(v any) bool {
 }
 
 // checkXrayRaw проверяет родной outbound Xray на ключи и формы, которые Xray
-// 26.x отвергает. Raw — оригинал с правками, обязательными для роутера
-// (noKernelTun, без sendThrough и sockopt.interface; их вносит разбор); здесь
-// только запреты Xray 26.x. Нарушение исключает узел из файла Xray с кодом
-// причины, остальные узлы применяются: иначе xray run -test откатит всё.
-func checkXrayRaw(raw map[string]any) *SourceError {
+// отвергает на текущей версии Caps. Raw — оригинал с правками, обязательными
+// для роутера (noKernelTun, без sendThrough и sockopt.interface; их вносит
+// разбор); здесь только запреты Xray и версионная совместимость mKCP/finalmask.
+// Нарушение исключает узел из файла Xray с кодом причины, остальные узлы
+// применяются: иначе xray run -test откатит всё.
+func checkXrayRaw(raw map[string]any, c Caps) *SourceError {
 	if _, ok := raw["transport"]; ok {
 		return NewError(CodeXrayForbiddenKey, "key", "transport")
 	}
@@ -371,6 +443,12 @@ func checkXrayRaw(raw map[string]any) *SourceError {
 			return NewError(CodeXrayForbiddenKey, "key", "tlsSettings.pinnedPeerCertSha256")
 		}
 	}
+	if strings.EqualFold(strings.TrimSpace(strOf(ss["security"])), "reality") {
+		rs := mapOf(ss["realitySettings"])
+		if rs == nil || (strings.TrimSpace(strOf(rs["publicKey"])) == "" && strings.TrimSpace(strOf(rs["password"])) == "") {
+			return NewError(CodeRealityNoPublicKey)
+		}
+	}
 	if rs, ok := ss["realitySettings"].(map[string]any); ok {
 		if fp, _ := rs["fingerprint"].(string); fp != "" && !validXrayFingerprint(fp, true) {
 			return NewError(CodeXrayForbiddenKey, "key", "realitySettings.fingerprint")
@@ -386,12 +464,33 @@ func checkXrayRaw(raw map[string]any) *SourceError {
 			return NewError(CodeXrayNoHTTPTransport, "key", k)
 		}
 	}
-	if xs, ok := ss["xhttpSettings"].(map[string]any); ok {
-		if rawHasHostHeader(xs["headers"]) {
-			return NewError(CodeXrayForbiddenKey, "key", "xhttpSettings.headers.Host")
+	for _, key := range []string{"xhttpSettings", "splithttpSettings"} {
+		if xs, ok := ss[key].(map[string]any); ok {
+			if rawHasHostHeader(xs["headers"]) {
+				return NewError(CodeXrayForbiddenKey, "key", key+".headers.Host")
+			}
+			if extra, ok := xs["extra"].(map[string]any); ok && rawHasHostHeader(extra["headers"]) {
+				return NewError(CodeXrayForbiddenKey, "key", key+".headers.Host")
+			}
 		}
-		if extra, ok := xs["extra"].(map[string]any); ok && rawHasHostHeader(extra["headers"]) {
-			return NewError(CodeXrayForbiddenKey, "key", "xhttpSettings.headers.Host")
+	}
+	if ks, ok := ss["kcpSettings"].(map[string]any); ok && c.XrayFinalmask.OK && !c.XrayMKCPLegacy.OK {
+		if v, has := ks["seed"]; has && v != nil {
+			return NewError(CodeXrayForbiddenKey, "key", "kcpSettings.seed")
+		}
+		if v, has := ks["header"]; has && v != nil {
+			return NewError(CodeXrayForbiddenKey, "key", "kcpSettings.header")
+		}
+	}
+	if fm, ok := ss["finalmask"].(map[string]any); ok && len(fm) > 0 {
+		if !c.XrayFinalmask.OK {
+			return NewError(CodeNeedsXray, "kernel_min", orDefault(c.XrayFinalmask.Min, "26.2.6"))
+		}
+		for _, e := range listOf(fm["udp"]) {
+			item := mapOf(e)
+			if item != nil && strings.EqualFold(strings.TrimSpace(strOf(item["type"])), "mkcp-legacy") && !c.XrayMKCPLegacy.OK {
+				return NewError(CodeNeedsXray, "kernel_min", orDefault(c.XrayMKCPLegacy.Min, "26.6.22"))
+			}
 		}
 	}
 	return nil
@@ -430,19 +529,25 @@ func rawHasHostHeader(v any) bool {
 }
 
 // XrayOutbound — outbound с тегом, меткой sockopt.mark и стратегией резолва
-// sockopt.domainStrategy=UseIP (если не задана в исходном Raw). Родной узел
-// Xray-JSON (Origin xray_json с Raw) идёт копией оригинала после проверки
-// запретов, остальные — через EmitXray.
+// sockopt.domainStrategy=UseIP (если не задана в исходном Raw) для CapsLatest.
 func XrayOutbound(n Node, tag string) (map[string]any, error) {
+	return XrayOutboundWithCaps(n, tag, CapsLatest())
+}
+
+// XrayOutboundWithCaps строит outbound с тегом, меткой sockopt.mark и стратегией
+// резолва с учётом версионных возможностей установленного Xray. Родной узел
+// Xray-JSON (Origin xray_json с Raw) идёт копией оригинала после проверки
+// запретов, остальные — через EmitXrayWithCaps.
+func XrayOutboundWithCaps(n Node, tag string, c Caps) (map[string]any, error) {
 	var ob map[string]any
 	if n.Origin == OriginXrayJSON && n.Raw != nil {
-		if e := checkXrayRaw(n.Raw); e != nil {
+		if e := checkXrayRaw(n.Raw, c); e != nil {
 			return nil, e
 		}
 		ob = deepCopyMap(n.Raw)
 	} else {
 		var err error
-		if ob, err = EmitXray(n); err != nil {
+		if ob, err = EmitXrayWithCaps(n, c); err != nil {
 			return nil, err
 		}
 	}

@@ -5,7 +5,9 @@
 package nodes
 
 import (
+	"encoding/base64"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -476,4 +478,211 @@ func TestRouterParseClashErrors(t *testing.T) {
 
 	_, err = ParseClash([]byte("   \n"))
 	rtMustCode(t, err, CodeEmptyResponse)
+
+	// --- CORE2-02: версионный mKCP finalmask, ложный TLS, пустой Reality publicKey,
+	// noSSEHeader, splithttpSettings.headers.Host, vmess.extra, tuic %3A/pinsha256,
+	// allow_insecure и детерминированный lowerQuery ---
+
+	// 1. Версионная эмиссия mKCP finalmask (< 26.2.6, 26.2.6..26.6.21, >= 26.6.22).
+	kcpNode, err := ParseLink("vless://11111111-1111-4111-8111-111111111111@node1.example:443?security=none&type=kcp&headerType=wechat-video&seed=kcp-seed#KCP")
+	if err != nil {
+		t.Fatalf("ParseLink kcp: %v", err)
+	}
+	if kcpNode.Transport.HeaderType != "wechat" || kcpNode.Transport.Path != "kcp-seed" {
+		t.Errorf("нормализация mKCP: header=%q path=%q", kcpNode.Transport.HeaderType, kcpNode.Transport.Path)
+	}
+	kcpNone, err := ParseLink("vless://11111111-1111-4111-8111-111111111111@node1.example:443?security=none&type=kcp&headerType=none#KCPNone")
+	if err != nil || kcpNone.Transport.HeaderType != "" {
+		t.Errorf("headerType=none должен нормализоваться в пустую строку: %q, err=%v", kcpNone.Transport.HeaderType, err)
+	}
+	latest := CapsLatest()
+	obLatest, err := EmitXrayWithCaps(kcpNode, latest)
+	if err != nil {
+		t.Fatalf("EmitXrayWithCaps latest kcp: %v", err)
+	}
+	udpLatest := listOf(rtDig(obLatest, "streamSettings", "finalmask", "udp"))
+	if len(udpLatest) != 1 || strOf(mapOf(udpLatest[0])["type"]) != "mkcp-legacy" ||
+		strOf(rtDig(mapOf(udpLatest[0]), "settings", "header")) != "wechat" ||
+		strOf(rtDig(mapOf(udpLatest[0]), "settings", "value")) != "kcp-seed" {
+		t.Errorf("mKCP >= 26.6.22 ожидался mkcp-legacy: %#v", udpLatest)
+	}
+
+	midCaps := latest
+	midCaps.XrayMKCPLegacy.OK = false
+	obMid, err := EmitXrayWithCaps(kcpNode, midCaps)
+	if err != nil {
+		t.Fatalf("EmitXrayWithCaps mid kcp: %v", err)
+	}
+	udpMid := listOf(rtDig(obMid, "streamSettings", "finalmask", "udp"))
+	if len(udpMid) != 2 || strOf(mapOf(udpMid[0])["type"]) != "header-wechat" ||
+		strOf(mapOf(udpMid[1])["type"]) != "mkcp-aes128gcm" ||
+		strOf(rtDig(mapOf(udpMid[1]), "settings", "password")) != "kcp-seed" {
+		t.Errorf("mKCP 26.2.6..26.6.21 ожидались header-wechat + mkcp-aes128gcm: %#v", udpMid)
+	}
+	obMidNoSeed, err := EmitXrayWithCaps(kcpNone, midCaps)
+	if err != nil {
+		t.Fatalf("EmitXrayWithCaps mid kcp no seed: %v", err)
+	}
+	udpMidNoSeed := listOf(rtDig(obMidNoSeed, "streamSettings", "finalmask", "udp"))
+	if len(udpMidNoSeed) != 1 || strOf(mapOf(udpMidNoSeed[0])["type"]) != "mkcp-original" {
+		t.Errorf("mKCP 26.2.6..26.6.21 без seed ожидался mkcp-original: %#v", udpMidNoSeed)
+	}
+
+	oldCaps := latest
+	oldCaps.XrayFinalmask.OK = false
+	oldCaps.XrayMKCPLegacy.OK = false
+	obOld, err := EmitXrayWithCaps(kcpNode, oldCaps)
+	if err != nil {
+		t.Fatalf("EmitXrayWithCaps old kcp: %v", err)
+	}
+	if strOf(rtDig(obOld, "streamSettings", "kcpSettings", "seed")) != "kcp-seed" ||
+		strOf(rtDig(obOld, "streamSettings", "kcpSettings", "header", "type")) != "wechat-video" ||
+		rtDig(obOld, "streamSettings", "finalmask") != nil {
+		t.Errorf("mKCP < 26.2.6 ожидался классический kcpSettings: %#v", obOld["streamSettings"])
+	}
+
+	// 2. Разбор streamSettings.finalmask в ParseXray, отказ в Mihomo (finalmask_mihomo)
+	// и версионные проверки checkXrayRaw.
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "mkcp-legacy",
+			raw:  `{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"kcp","kcpSettings":{},"finalmask":{"udp":[{"type":"mkcp-legacy","settings":{"header":"wechat","value":"s1"}}]}}}`,
+		},
+		{
+			name: "salamander",
+			raw:  `{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"tcp","finalmask":{"udp":[{"type":"salamander","settings":{"password":"p"}}]}}}`,
+		},
+		{
+			name: "quicParams",
+			raw:  `{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"tcp","finalmask":{"quicParams":{"congestion":"bbr"}}}}`,
+		},
+	} {
+		pr, perr := ParseXray([]byte(tc.raw))
+		if perr != nil || len(pr.Nodes) != 1 {
+			t.Fatalf("ParseXray(%s): %v", tc.name, perr)
+		}
+		fn := pr.Nodes[0]
+		if !fn.Transport.Finalmask {
+			t.Errorf("%s: Transport.Finalmask не выставлен", tc.name)
+		}
+		if tc.name == "mkcp-legacy" && (fn.Transport.HeaderType != "wechat" || fn.Transport.Path != "s1") {
+			t.Errorf("mkcp-legacy IR: header=%q path=%q", fn.Transport.HeaderType, fn.Transport.Path)
+		}
+		if v := Support(fn, "mihomo", latest); v.OK || v.Code != CodeFinalmaskMihomo {
+			t.Errorf("%s: Support(mihomo) = %+v, ожидался %s", tc.name, v, CodeFinalmaskMihomo)
+		}
+		if v := Support(fn, "xray", oldCaps); v.OK || v.Code != CodeNeedsXray {
+			t.Errorf("%s: Support(xray <26.2.6) = %+v, ожидался %s", tc.name, v, CodeNeedsXray)
+		}
+		if tc.name == "mkcp-legacy" {
+			if v := Support(fn, "xray", midCaps); v.OK || v.Code != CodeNeedsXray {
+				t.Errorf("mkcp-legacy: Support(xray 26.2.6) = %+v, ожидался %s", v, CodeNeedsXray)
+			}
+		}
+	}
+	legacyKCPRaw := `{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"kcp","kcpSettings":{"seed":"s","header":{"type":"wechat-video"}}}}`
+	if pr, perr := ParseXray([]byte(legacyKCPRaw)); perr != nil || len(pr.Nodes) != 1 {
+		t.Fatalf("ParseXray legacy kcp: %v", perr)
+	} else if v := Support(pr.Nodes[0], "xray", midCaps); v.OK || v.Code != CodeXrayForbiddenKey {
+		t.Errorf("сырой kcpSettings на 26.2.6: %+v, ожидался %s", v, CodeXrayForbiddenKey)
+	}
+
+	// 3. Ложный TLS при security: "none" и пустом tlsSettings: {}.
+	noTLSJSON := `{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":80,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"none","tlsSettings":{}}}`
+	if pr, perr := ParseXray([]byte(noTLSJSON)); perr != nil || len(pr.Nodes) != 1 {
+		t.Fatalf("ParseXray security=none: %v", perr)
+	} else if pr.Nodes[0].TLS != nil {
+		t.Errorf("security=none с tlsSettings:{} включил TLS: %+v", pr.Nodes[0].TLS)
+	}
+
+	// 4. Пустой Reality publicKey и пустой reality-opts: {}.
+	emptyPBKLink, err := ParseLink("vless://11111111-1111-4111-8111-111111111111@node1.example:443?security=reality&sni=cdn.example&pbk=#NoPBK")
+	if err != nil {
+		t.Fatalf("ParseLink reality no pbk: %v", err)
+	}
+	if _, xerr := EmitXray(emptyPBKLink); xerr == nil {
+		t.Error("EmitXray пропустил пустой Reality publicKey")
+	} else {
+		rtMustCode(t, xerr, CodeRealityNoPublicKey)
+	}
+	if _, cerr := ClashProxy(emptyPBKLink, "NoPBK"); cerr == nil {
+		t.Error("ClashProxy пропустил пустой Reality publicKey")
+	} else {
+		rtMustCode(t, cerr, CodeRealityNoPublicKey)
+	}
+	if v := Support(emptyPBKLink, "xray", latest); v.OK || v.Code != CodeRealityNoPublicKey {
+		t.Errorf("Support(xray) пустой pbk: %+v", v)
+	}
+	if v := Support(emptyPBKLink, "mihomo", latest); v.OK || v.Code != CodeRealityNoPublicKey {
+		t.Errorf("Support(mihomo) пустой pbk: %+v", v)
+	}
+	clashRealityCases, err := ParseClash([]byte("proxies:\n  - name: plain\n    type: vless\n    server: node1.example\n    port: 80\n    uuid: 11111111-1111-4111-8111-111111111111\n    tls: false\n    reality-opts: {}\n  - name: badreal\n    type: vless\n    server: node1.example\n    port: 443\n    uuid: 11111111-1111-4111-8111-111111111111\n    tls: true\n    reality-opts: {}\n"))
+	if err != nil || len(clashRealityCases.Nodes) != 2 {
+		t.Fatalf("ParseClash reality-opts: %v, узлов %d", err, len(clashRealityCases.Nodes))
+	}
+	if clashRealityCases.Nodes[0].TLS != nil || clashRealityCases.Nodes[0].Reality != nil {
+		t.Errorf("tls:false + reality-opts:{} активировал TLS/Reality: %+v", clashRealityCases.Nodes[0])
+	}
+	if v := Support(clashRealityCases.Nodes[1], "mihomo", latest); v.OK || v.Code != CodeRealityNoPublicKey {
+		t.Errorf("tls:true + reality-opts:{}: %+v, ожидался %s", v, CodeRealityNoPublicKey)
+	}
+
+	// 5. noSSEHeader, splithttpSettings.headers.Host, vmess.extra и allow_insecure.
+	xhttpSSE, err := xhttpSettings(Transport{Network: "xhttp", Path: "/x", XHTTP: map[string]any{"noSSEHeader": true}}, true)
+	if err != nil || xhttpSSE["no-sse-header"] != true {
+		t.Errorf("noSSEHeader → Mihomo: %#v, err=%v", xhttpSSE, err)
+	}
+	xhttpSSEBack, err := xhttpSettings(Transport{Network: "xhttp", Path: "/x", XHTTP: map[string]any{"no-sse-header": true}}, false)
+	if err != nil || xhttpSSEBack["noSSEHeader"] != true {
+		t.Errorf("no-sse-header → Xray: %#v, err=%v", xhttpSSEBack, err)
+	}
+	splitHostJSON := `{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"splithttp","splithttpSettings":{"path":"/x","headers":{"Host":"cdn.example"}}}}`
+	if pr, perr := ParseXray([]byte(splitHostJSON)); perr != nil || len(pr.Nodes) != 1 {
+		t.Fatalf("ParseXray splithttp Host: %v", perr)
+	} else if _, xerr := XrayOutbound(pr.Nodes[0], "xcp-t"); xerr == nil {
+		t.Error("checkXrayRaw пропустил splithttpSettings.headers.Host")
+	} else {
+		rtMustCode(t, xerr, CodeXrayForbiddenKey)
+	}
+	vmPayload := base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"vm-xhttp","add":"node1.example","port":"443","id":"11111111-1111-4111-8111-111111111111","aid":"0","net":"xhttp","type":"stream-up","path":"/xh","tls":"tls","sni":"cdn.example","allow_insecure":"1","extra":{"noSSEHeader":true}}`))
+	vmNode, err := ParseLink("vmess://" + vmPayload)
+	if err != nil {
+		t.Fatalf("ParseLink vmess xhttp extra: %v", err)
+	}
+	if vmNode.Transport.XHTTP["noSSEHeader"] != true || vmNode.TLS == nil || !vmNode.TLS.Insecure {
+		t.Errorf("vmess extra/allow_insecure: xhttp=%#v tls=%+v", vmNode.Transport.XHTTP, vmNode.TLS)
+	}
+
+	// 6. TUIC с %3A, pinsha256, allow_insecure и детерминированный lowerQuery.
+	pin := strings.Repeat("a", 64)
+	tuicNode, err := ParseLink("tuic://11111111-1111-4111-8111-111111111111%3Atuic-pw@node7.example:443?sni=cdn.example&pin_sha256=" + pin + "&allow_insecure=1#TUIC")
+	if err != nil {
+		t.Fatalf("ParseLink tuic %%3A: %v", err)
+	}
+	if tuicNode.UUID != "11111111-1111-4111-8111-111111111111" || tuicNode.Password != "tuic-pw" ||
+		tuicNode.TLS == nil || !tuicNode.TLS.Insecure || len(tuicNode.TLS.PinSHA256) != 1 || tuicNode.TLS.PinSHA256[0] != pin {
+		t.Errorf("parseTUIC %%3A/pin/insecure: uuid=%q pw=%q tls=%+v", tuicNode.UUID, tuicNode.Password, tuicNode.TLS)
+	}
+	for range 20 {
+		q := lowerQuery(url.Values{"sni": {"lower.example"}, "SNI": {"upper.example"}})
+		if q["sni"] != "upper.example" {
+			t.Fatalf("lowerQuery недетерминирован: получено %q, ожидалось upper.example", q["sni"])
+		}
+	}
+	if q := lowerQuery(url.Values{"SNI": {""}, "sni": {"nonempty.example"}}); q["sni"] != "nonempty.example" {
+		t.Errorf("lowerQuery затёр непустой параметр пустым верхнерегистровым дубликатом: %q", q["sni"])
+	}
+	midCapsCheck := CapsLatest()
+	midCapsCheck.XrayMKCPLegacy = Gate{OK: false, Min: "26.6.22"}
+	kcpNoneRaw := `{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"kcp","kcpSettings":{"header":{"type":"none"}}}}`
+	if pr, perr := ParseXray([]byte(kcpNoneRaw)); perr != nil || len(pr.Nodes) != 1 {
+		t.Fatalf("ParseXray kcp header none: %v", perr)
+	} else if _, xerr := XrayOutboundWithCaps(pr.Nodes[0], "xcp-kcp", midCapsCheck); xerr == nil {
+		t.Error("checkXrayRaw пропустил kcpSettings.header={type:none} на Xray 26.3.0")
+	} else {
+		rtMustCode(t, xerr, CodeXrayForbiddenKey)
+	}
 }

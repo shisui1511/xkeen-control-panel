@@ -80,6 +80,23 @@ func (s *Service) xrayHotApply(ctx context.Context, files []configlayer.HotFile,
 		log.Printf("[routing] горячая замена Xray: тегов %d, rmo→ado %s", len(tags), time.Since(started))
 	}()
 	for i, tag := range tags {
+		if tag == speedXrayOutboundTag {
+			// Переходные состояния служебного слота xcp-spd-out (добавление,
+			// удаление или обновление) обрабатываются идемпотентно: отсутствие
+			// старого тега в живом Xray не срывает горячую замену групп.
+			_, hasOld := prev[tag]
+			nextBody, hasNew := next[tag]
+			_, _ = hotCommand(ctx, bin, addr, "rmo", tag)
+			if hasNew {
+				if err := hotAdd(ctx, bin, addr, nextBody); err != nil {
+					if hasOld {
+						_ = hotAdd(ctx, bin, addr, prev[tag])
+					}
+					return fail(configlayer.HotReasonFailed, true)
+				}
+			}
+			continue
+		}
 		if _, err := hotCommand(ctx, bin, addr, "rmo", tag); err != nil {
 			return fail(configlayer.HotReasonFailed, i > 0)
 		}
@@ -96,6 +113,9 @@ func (s *Service) xrayHotApply(ctx context.Context, files []configlayer.HotFile,
 		}
 		// lso возвращает JSON: проверяем точные строки тегов, без совпадения префиксов.
 		for _, tag := range tags {
+			if _, hasNew := next[tag]; !hasNew {
+				continue
+			}
 			quoted, _ := json.Marshal(tag)
 			if !bytes.Contains(out, quoted) {
 				return fail(configlayer.HotReasonFailed, true)
@@ -152,13 +172,27 @@ func hotTags(old, next []byte) (changed []string, newOut, oldOut map[string]json
 	if newOut, err = parse(next); err != nil {
 		return
 	}
-	if len(oldOut) != len(newOut) {
-		err = errors.New("changed group tags")
-		return
+	// Различия состава тегов по всем тегам, кроме служебного speedXrayOutboundTag,
+	// по-прежнему запрещены и требуют полного перезапуска.
+	for tag := range oldOut {
+		if tag == speedXrayOutboundTag {
+			if _, ok := newOut[tag]; !ok {
+				changed = append(changed, tag)
+			}
+			continue
+		}
+		if _, ok := newOut[tag]; !ok {
+			err = errors.New("changed group tags")
+			return
+		}
 	}
 	for tag, body := range newOut {
 		before, ok := oldOut[tag]
 		if !ok {
+			if tag == speedXrayOutboundTag {
+				changed = append(changed, tag)
+				continue
+			}
 			err = errors.New("changed group tags")
 			return
 		}

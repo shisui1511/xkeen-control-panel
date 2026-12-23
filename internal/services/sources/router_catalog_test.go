@@ -129,10 +129,7 @@ func rtCatalogMatches(t *testing.T, e *rtEnv, in configlayer.Input, installed co
 
 // rtKernelsAccept прогоняет файлы источника через ядра устройства: xray run -test
 // по каталогу с журналом и файлами, mihomo -t по профилю с этим провайдером.
-//
-// xrayMark — метка известного отказа Xray от mKCP с header/seed (находка вне фазы):
-// применяется только к такому отказу, другой отказ остаётся провалом.
-func rtKernelsAccept(t *testing.T, e *rtEnv, xf, mf []configlayer.GeneratedFile, xrayMark routertest.KnownMark) {
+func rtKernelsAccept(t *testing.T, e *rtEnv, xf, mf []configlayer.GeneratedFile) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -151,11 +148,7 @@ func rtKernelsAccept(t *testing.T, e *rtEnv, xf, mf []configlayer.GeneratedFile,
 				t.Fatal(err)
 			}
 		}
-		out, err := exec.CommandContext(ctx, rtXrayBin, "run", "-test", "-confdir", dir).CombinedOutput()
-		switch {
-		case xrayMark.Slug != "" && (err == nil || strings.Contains(string(out), rtXrayMKCPRemoved)):
-			routertest.Verdict(t, err == nil, xrayMark, "xray run -test отверг файл источника: %v: %s", err, rtKernelReason(out))
-		case err != nil:
+		if out, err := exec.CommandContext(ctx, rtXrayBin, "run", "-test", "-confdir", dir).CombinedOutput(); err != nil {
 			t.Errorf("xray run -test отверг файл источника: %v: %s", err, rtKernelReason(out))
 		}
 	}
@@ -193,10 +186,6 @@ func rtKernelsAccept(t *testing.T, e *rtEnv, xf, mf []configlayer.GeneratedFile,
 		}
 	}
 }
-
-// rtXrayMKCPRemoved — отказ Xray 26.2.x–26.3.x от kcpSettings.header/seed (todo
-// xray-mkcp-header-seed-finalmask).
-const rtXrayMKCPRemoved = "mkcp header & seed has been removed"
 
 // rtKernelAddrRe — адреса и имена хостов в выводе ядра: в сообщение теста они не попадают.
 var rtKernelAddrRe = regexp.MustCompile(`([0-9]{1,3}\.){3}[0-9]{1,3}|\[?[0-9a-fA-F]*:[0-9a-fA-F:]+\]?|[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+`)
@@ -288,7 +277,7 @@ func TestRouterCatalogMatchesFiles(t *testing.T) {
 	}
 
 	// Ядра устройства принимают сгенерированные файлы.
-	rtKernelsAccept(t, e, xf, mf, routertest.Known("mipsle", "xray-mkcp-header-seed-finalmask"))
+	rtKernelsAccept(t, e, xf, mf)
 
 	// Установлено одно ядро — список другого пуст.
 	only := configlayer.InstalledKernels{Xray: true}
@@ -340,7 +329,7 @@ func TestRouterCatalogMatchesFiles(t *testing.T) {
 			t.Errorf("узел подписки: ссылка %s не согласована с тегом", n.Ref)
 		}
 	}
-	rtKernelsAccept(t, e, sxf, smf, routertest.KnownMark{})
+	rtKernelsAccept(t, e, sxf, smf)
 
 	// Исключение по имени: исключённый узел уходит и из каталога, и из файлов.
 	var firstName string

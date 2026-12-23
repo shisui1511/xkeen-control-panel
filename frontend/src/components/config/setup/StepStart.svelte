@@ -12,12 +12,13 @@
   import Icon from '../../../lib/components/Icon.svelte';
   import ImmediateMark from '../ImmediateMark.svelte';
   import { apiFetchJSON } from '../../../lib/api';
-  import { activeKernelName } from '../../../stores';
+  import { activeKernelName, showToast } from '../../../stores';
   // SWITCH_BANNER — строка скрипта XKeen о смене ядра, причиной и строкой хвоста не бывает;
   // ERROR_MARK — признак строки ошибки
   import {
     ERROR_MARK,
     SWITCH_BANNER,
+    isOpInProgress,
     notifySwitchOutcome,
     switchKernel
   } from '../../../lib/serviceControl';
@@ -90,6 +91,13 @@
 
   let root = $state<HTMLDivElement>();
 
+  function attachRoot(node: HTMLDivElement) {
+    root = node;
+    return () => {
+      if (root === node) root = undefined;
+    };
+  }
+
   // Причины нет — имя ядра не выдаётся за причину: текст называет ядро и отсылает к логу
   const failKey = $derived.by(() => {
     const withLog = logLines.length > 0;
@@ -121,18 +129,44 @@
   }
 
   interface LogHistory {
-    entries?: Array<{ message?: unknown }>;
+    entries?: Array<{ id?: unknown; message?: unknown }>;
   }
 
-  // Хвост лога ядра из истории панели: последние 8 записей, поле message каждой
-  async function loadLog(kernel: KernelName): Promise<string[]> {
+  function logSourceOf(kernel: KernelName): string {
+    // у Xray в буферах панели есть только xray-error и xray-access: хвост сбоя — в первом
+    return kernel === 'xray' ? 'xray-error' : kernel;
+  }
+
+  // Снимок последнего id буфера ядра до старта текущей попытки, чтобы не подмешать
+  // старые записи прошлых запусков при сбое (WR-05).
+  async function snapshotLastLogId(kernel: KernelName): Promise<number | null> {
     try {
-      // у Xray в буферах панели есть только xray-error и xray-access: хвост сбоя — в первом
-      const source = kernel === 'xray' ? 'xray-error' : kernel;
-      const data = await apiFetchJSON<LogHistory>('/api/logs/history?source=' + source);
+      const data = await apiFetchJSON<LogHistory>(
+        '/api/logs/history?source=' + logSourceOf(kernel)
+      );
+      const entries = Array.isArray(data?.entries) ? data.entries : [];
+      let maxId = 0;
+      for (const e of entries) {
+        if (typeof e?.id === 'number' && Number.isFinite(e.id) && e.id > maxId) maxId = e.id;
+      }
+      return maxId;
+    } catch {
+      return null;
+    }
+  }
+
+  // Хвост лога ядра из истории панели: только записи после afterId (текущая попытка,
+  // до 8 последних), поле message каждой (WR-05).
+  async function loadLog(kernel: KernelName, afterId: number | null): Promise<string[]> {
+    if (afterId === null) return [];
+    try {
+      const data = await apiFetchJSON<LogHistory>(
+        '/api/logs/history?source=' + logSourceOf(kernel)
+      );
       const entries = Array.isArray(data?.entries) ? data.entries : [];
       return entries
-        .slice(-8)
+        .filter((e) => typeof e?.id === 'number' && Number.isFinite(e.id) && e.id > afterId)
+        .slice(-TAIL_LINES)
         .map((e) => (typeof e?.message === 'string' ? e.message : ''))
         .filter((m) => m !== '');
     } catch {
@@ -141,13 +175,18 @@
   }
 
   // Сбой запуска: check — вывод проверки конфигурации сервером, output — вывод
-  // переключения (или текст ошибки запроса), затем буфер ядра. Хвост — строки в этом
-  // порядке без повторов, причина — из первого источника, где есть строка ошибки
-  async function fail(kernel: KernelName, check: string, output: string) {
+  // переключения (или текст ошибки запроса), затем буфер ядра текущей попытки. Хвост —
+  // строки в этом порядке без повторов, причина — из первого источника, где есть строка ошибки
+  async function fail(
+    kernel: KernelName,
+    check: string,
+    output: string,
+    afterLogId: number | null
+  ) {
     const sources: Array<['check' | 'output' | 'buffer', string[]]> = [
       ['check', textLines(check)],
       ['output', textLines(output)],
-      ['buffer', cleanLines(await loadLog(kernel))]
+      ['buffer', cleanLines(await loadLog(kernel, afterLogId))]
     ];
     const tail: string[] = [];
     for (const [, lines] of sources) {
@@ -198,48 +237,77 @@
     root.closest('.setup-step')?.querySelector<HTMLButtonElement>('.setup-step-toggle')?.focus();
   }
 
+  async function handleStartError(
+    kernel: KernelName,
+    e: unknown,
+    beforeLogId: number | null
+  ): Promise<boolean> {
+    const err = e as { code?: unknown; status?: unknown } | null;
+    if (err?.status === 401) {
+      clearFailure();
+      phase = 'idle';
+      return true;
+    }
+    if (err?.code === 'kernel_conflict') {
+      // Конфликт возник между ответом и нажатием: это не сбой запуска — шаг покажет
+      // причину конфликта после перечитывания
+      clearFailure();
+      phase = 'idle';
+      return false;
+    }
+    if (isOpInProgress(err)) {
+      // Уже выполняется другая операция над ядром (409 kernel_op_in_progress):
+      // это ожидание завершения идущей операции, а не ошибка запуска (WR-05).
+      showToast(
+        'info',
+        e instanceof Error && e.message !== '' ? e.message : $t('kernel.op_in_progress')
+      );
+      clearFailure();
+      phase = 'idle';
+      return false;
+    }
+    // При HTTP 500 сервер уже дописал к тексту ошибки строки проверки конфигурации
+    await fail(kernel, '', e instanceof Error ? e.message : String(e), beforeLogId);
+    return false;
+  }
+
   // Запрос уходит только по нажатию: автозапуска нет (FND-05)
   async function start() {
     const kernel = chosen;
     if (kernel === '' || running || conflict) return;
     const hadFocus = root?.contains(document.activeElement) === true;
+    let unauthorized = false;
     // В ошибке строка «Запустить …» скрыта: вход из ошибки — это повтор
     retrying = phase === 'error';
     phase = 'running';
     if (!retrying) clearFailure();
+    const beforeLogId = await snapshotLastLogId(kernel);
     try {
       const result = await switchKernel(kernel);
       notifySwitchOutcome(result);
       if (result.outcome === 'new_not_started') {
-        await fail(kernel, result.check, result.output);
+        await fail(kernel, result.check, result.output, beforeLogId);
       } else {
         clearFailure();
         phase = 'idle';
         if (result.outcome === 'switched') onstarted(kernel);
       }
     } catch (e: unknown) {
-      const err = e as { code?: unknown; status?: unknown } | null;
-      if (err?.code === 'kernel_conflict' || err?.status === 401) {
-        // Конфликт возник между ответом и нажатием: это не сбой запуска — шаг покажет
-        // причину конфликта после перечитывания
-        clearFailure();
-        phase = 'idle';
-      } else {
-        // При HTTP 500 сервер уже дописал к тексту ошибки строки проверки конфигурации
-        await fail(kernel, '', e instanceof Error ? e.message : String(e));
-      }
+      unauthorized = await handleStartError(kernel, e, beforeLogId);
     } finally {
       retrying = false;
-      void loadWizard();
-      if (hadFocus) {
-        await tick();
-        restoreFocus();
+      if (!unauthorized) {
+        void loadWizard();
+        if (hadFocus) {
+          await tick();
+          restoreFocus();
+        }
       }
     }
   }
 </script>
 
-<div class="step-start" bind:this={root}>
+<div class="step-start" aria-busy={running || undefined} {@attach attachRoot}>
   {#if installed.length === 0}
     <p class="step-start-note">{$t('cfg.setup.sections.need_kernel')}</p>
   {:else if done}
@@ -254,7 +322,10 @@
           items={segments}
           value={chosen}
           ariaLabel={$t('cfg.setup.start.segment_aria')}
-          onchange={(v) => (picked = v as KernelName)}
+          disabled={running}
+          onchange={(v) => {
+            if (!running) picked = v as KernelName;
+          }}
         />
         <p class="step-start-note">{$t('cfg.setup.start.choice_hint')}</p>
       </div>
@@ -351,6 +422,7 @@
   }
 
   .step-start-choice {
+    align-items: flex-start;
     gap: var(--spacing-2);
   }
 
@@ -365,8 +437,9 @@
 
   .step-start-note {
     margin: 0;
+    max-width: 100%;
     color: var(--fg-secondary);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
   }
 
@@ -379,7 +452,7 @@
     color: var(--warning);
     font-size: var(--font-size-xs);
     font-weight: 600;
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
   }
 
@@ -387,6 +460,7 @@
     display: inline-flex;
     flex-shrink: 0;
     align-items: center;
+    height: 1.5em;
     height: 1lh;
   }
 
@@ -401,40 +475,48 @@
     min-width: 0;
     color: var(--fg-primary);
     font-size: var(--font-size-base);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
   }
 
   /* Хвост лога: до 8 строк по высоте, дальше — внутренняя прокрутка */
   .step-start-log {
-    --log-line: 1.5;
+    --log-line: var(--leading-mono);
+    color-scheme: dark;
     margin: 0;
     padding: var(--spacing-2);
     max-height: calc(var(--log-line) * 8em + 2 * var(--spacing-2));
     overflow: auto;
+    overscroll-behavior: contain;
+    contain: content;
     background: var(--bg-terminal);
     color: var(--fg-terminal);
     border-radius: var(--radius-sm);
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
+    font-variant-ligatures: none;
+    hyphens: none;
     line-height: var(--log-line);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     user-select: text;
     scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
+    scrollbar-color: var(--scrollbar-terminal-thumb) var(--scrollbar-terminal-track);
   }
 
   .step-start-log::-webkit-scrollbar {
-    width: 4px;
-    height: 4px;
+    width: 6px;
+    height: 6px;
   }
   .step-start-log::-webkit-scrollbar-track {
-    background: transparent;
+    background: var(--scrollbar-terminal-track);
   }
   .step-start-log::-webkit-scrollbar-thumb {
-    background: var(--border);
+    background: var(--scrollbar-terminal-thumb);
     border-radius: var(--radius-sm);
+  }
+  .step-start-log::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-terminal-thumb-hover);
   }
 
   @media (max-width: 480px) {

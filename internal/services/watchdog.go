@@ -151,12 +151,14 @@ type WatchdogService struct {
 	busyActive   bool
 
 	// rearmFn возвращает перехват (перезапуск XKeen); nil — возврат отключён.
+	// lifecycleLock захватывает общий замок жизненного цикла ядра вокруг rearmFn.
 	// rearmPending: в эпизоде аварийное снятие действительно удалило правила
 	// (DisarmDisarmed, в том числе отброшенное по эпохе), возврат ещё не сделан.
 	// lastRearmAt — момент последнего решения о возврате (ограничение частоты).
-	rearmFn      func() error
-	rearmPending bool
-	lastRearmAt  time.Time
+	rearmFn       func() error
+	lifecycleLock func() func()
+	rearmPending  bool
+	lastRearmAt   time.Time
 
 	iptablesSaveBin  string
 	iptablesBin      string
@@ -204,6 +206,15 @@ func (w *WatchdogService) SetActiveKernelFunc(fn func() string) {
 func (w *WatchdogService) SetRearmFunc(fn func() error) {
 	w.mu.Lock()
 	w.rearmFn = fn
+	w.mu.Unlock()
+}
+
+// SetLifecycleLock подключает захват общего замка жизненного цикла ядра
+// вокруг rearmInterception, чтобы watchdog не вызывал перезапуск XKeen
+// параллельно с другими операциями панели. До Start(); nil отключает замок.
+func (w *WatchdogService) SetLifecycleLock(fn func() func()) {
+	w.mu.Lock()
+	w.lifecycleLock = fn
 	w.mu.Unlock()
 }
 
@@ -487,33 +498,67 @@ func (w *WatchdogService) CheckHealth() {
 	w.mu.Unlock()
 
 	if checkRules {
-		v4, v6 := w.tproxyInterceptionFamilies(w.stopCtx)
+		v4, v6, rulesErr := w.tproxyInterceptionFamilies(w.stopCtx)
 		if w.stopCtx.Err() != nil {
 			// Чтение правил прервала остановка сервиса: результат неполный, состояние
 			// не меняется (как при прерванном `xkeen -status` выше).
 			return
 		}
-		rulesActive = v4 || v6
-		var family string
-		switch {
-		case v4 && v6:
-			family = "ipv4+ipv6"
-		case v4:
-			family = "ipv4"
-		case v6:
-			family = "ipv6"
-		default:
-			family = ""
+		if rulesErr != nil {
+			// Реальная ошибка исполнения iptables-save/ip6tables-save (таймаут,
+			// блокировка xtables): не сбрасываем защиту в idle и не обнуляем счётчик
+			// отказов. Если вторая семья успела подтвердить правила (v4 || v6), считаем
+			// их активными; иначе в idle/disarmed пропускаем цикл, а в armed сохраняем
+			// текущее вооружённое состояние.
+			log.Printf("Watchdog: failed to inspect mangle table — preserving state: %v", rulesErr)
+			if v4 || v6 {
+				rulesActive = true
+				var family string
+				switch {
+				case v4 && v6:
+					family = "ipv4+ipv6"
+				case v4:
+					family = "ipv4"
+				case v6:
+					family = "ipv6"
+				}
+				w.mu.Lock()
+				w.interceptionActive = true
+				w.interceptionFamily = family
+				if w.disarmed && !w.disarmInFlight {
+					log.Printf("Watchdog: TPROXY interception rule reappeared while latched disarmed — unlatching to allow a fresh disarm attempt")
+					w.disarmed = false
+					isDisarmed = false
+				}
+				w.mu.Unlock()
+			} else if isIdle || isDisarmed || intentionalStop {
+				return
+			} else {
+				rulesActive = true
+			}
+		} else {
+			rulesActive = v4 || v6
+			var family string
+			switch {
+			case v4 && v6:
+				family = "ipv4+ipv6"
+			case v4:
+				family = "ipv4"
+			case v6:
+				family = "ipv6"
+			default:
+				family = ""
+			}
+			w.mu.Lock()
+			w.interceptionActive = rulesActive
+			w.interceptionFamily = family
+			if rulesActive && w.disarmed && !w.disarmInFlight {
+				log.Printf("Watchdog: TPROXY interception rule reappeared while latched disarmed — unlatching to allow a fresh disarm attempt")
+				w.disarmed = false
+				isDisarmed = false
+			}
+			w.mu.Unlock()
 		}
-		w.mu.Lock()
-		w.interceptionActive = rulesActive
-		w.interceptionFamily = family
-		if rulesActive && w.disarmed && !w.disarmInFlight {
-			log.Printf("Watchdog: TPROXY interception rule reappeared while latched disarmed — unlatching to allow a fresh disarm attempt")
-			w.disarmed = false
-			isDisarmed = false
-		}
-		w.mu.Unlock()
 	}
 
 	if !isDisarmed {
@@ -608,21 +653,45 @@ func (w *WatchdogService) CheckHealth() {
 
 // rearmInterception возвращает перехват после восстановления ядра, если правил
 // TPROXY в mangle нет. Запускается вне w.mu и без w.wg, отменяется по w.stopCtx,
-// чтобы долгий xkeen -restart не блокировал остановку панели (WR-01).
+// чтобы долгий xkeen -restart не блокировал остановку панели (WR-01). Выполнение
+// fn() оборачивается в захват LifecycleLock, если он подключён.
 func (w *WatchdogService) rearmInterception(fn func() error) {
 	if w.stopCtx.Err() != nil {
 		return
 	}
 
-	if v4, v6 := w.tproxyInterceptionFamilies(w.stopCtx); w.stopCtx.Err() != nil {
+	if v4, v6, err := w.tproxyInterceptionFamilies(w.stopCtx); w.stopCtx.Err() != nil {
 		return
 	} else if v4 || v6 {
 		log.Printf("Watchdog: TPROXY rules already present after recovery — rearm skipped")
+		return
+	} else if err != nil {
+		log.Printf("Watchdog: failed to inspect mangle table before rearm — skipping restart: %v", err)
 		return
 	}
 
 	if w.stopCtx.Err() != nil {
 		return
+	}
+
+	w.mu.Lock()
+	lockFn := w.lifecycleLock
+	w.mu.Unlock()
+	if lockFn != nil {
+		unlock := lockFn()
+		defer unlock()
+		if w.stopCtx.Err() != nil {
+			return
+		}
+		if v4, v6, err := w.tproxyInterceptionFamilies(w.stopCtx); w.stopCtx.Err() != nil {
+			return
+		} else if v4 || v6 {
+			log.Printf("Watchdog: TPROXY rules already present after acquiring lifecycle lock — rearm skipped")
+			return
+		} else if err != nil {
+			log.Printf("Watchdog: failed to inspect mangle table under lifecycle lock — skipping restart: %v", err)
+			return
+		}
 	}
 
 	err := fn()
@@ -800,8 +869,8 @@ func (w *WatchdogService) EmergencyDisarmTProxy() DisarmOutcome {
 	waitArgsV4 := xtables.WaitArgsFor(ctx, delV4)
 	waitArgsV6 := xtables.WaitArgsFor(ctx, delV6)
 
-	removedV4, okV4, failV4 := disarmTProxyFamily(ctx, saveV4, delV4, waitArgsV4)
-	removedV6, okV6, failV6 := disarmTProxyFamily(ctx, saveV6, delV6, waitArgsV6)
+	removedV4, okV4, failV4 := disarmTProxyFamily(ctx, saveV4, delV4, waitArgsV4, false)
+	removedV6, okV6, failV6 := disarmTProxyFamily(ctx, saveV6, delV6, waitArgsV6, true)
 
 	var lastErr string
 	switch {
@@ -859,26 +928,70 @@ func (w *WatchdogService) resolveXtablesBins() (saveV4, delV4, saveV6, delV6 str
 	return saveV4, delV4, saveV6, delV6
 }
 
+// isIPv6MangleUnsupported распознаёт штатное отсутствие поддержки IPv6 или
+// таблицы ip6table_mangle в ядре Linux роутера: установленный ip6tables-save
+// завершается с ошибкой, но перехвата IPv6 нет и сторож не должен падать в degraded.
+func isIPv6MangleUnsupported(err error) bool {
+	if err == nil {
+		return false
+	}
+	if xtables.IsCommandNotFound(err) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	for _, marker := range []string{
+		"table does not exist",
+		"ip6_tables",
+		"ip6table_mangle",
+		"address family not supported",
+		"protocol not supported",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // tproxyInterceptionFamilies performs a non-destructive check of both IPv4 and IPv6
 // mangle tables, returning whether TPROXY interception rules are present in each family.
+// Отсутствие iptables-save (IsCommandNotFound) или отсутствие поддержки IPv6/таблицы
+// mangle (isIPv6MangleUnsupported) трактуется как штатное отсутствие правил. Реальная
+// ошибка чтения (таймаут, блокировка xtables) возвращается в err, чтобы вызывающий не
+// сбрасывал защиту в idle.
 // Отмена ctx убивает идущую утилиту чтения правил и пропускает оставшуюся: проверка
 // здоровья передаёт сюда stopCtx, и Stop не ждёт iptables-save (до 10 с на таблицу).
 // После отмены результат неполный — вызывающий проверяет ctx.Err().
-func (w *WatchdogService) tproxyInterceptionFamilies(ctx context.Context) (v4, v6 bool) {
+func (w *WatchdogService) tproxyInterceptionFamilies(ctx context.Context) (v4, v6 bool, err error) {
 	saveV4, _, saveV6, _ := w.resolveXtablesBins()
 
-	check := func(saveBin string) bool {
-		if ctx.Err() != nil {
-			return false
+	var errs []string
+	if ctx.Err() == nil {
+		lines, errV4 := listMangleRules(ctx, saveV4)
+		if errV4 != nil {
+			if !xtables.IsCommandNotFound(errV4) {
+				errs = append(errs, fmt.Sprintf("ipv4 (%s): %v", saveV4, errV4))
+			}
+		} else {
+			v4 = len(selectTproxyRules(lines)) > 0
 		}
-		lines, err := listMangleRules(ctx, saveBin)
-		if err != nil {
-			return false
-		}
-		return len(selectTproxyRules(lines)) > 0
 	}
 
-	return check(saveV4), check(saveV6)
+	if ctx.Err() == nil {
+		lines, errV6 := listMangleRules(ctx, saveV6)
+		if errV6 != nil {
+			if !isIPv6MangleUnsupported(errV6) {
+				errs = append(errs, fmt.Sprintf("ipv6 (%s): %v", saveV6, errV6))
+			}
+		} else {
+			v6 = len(selectTproxyRules(lines)) > 0
+		}
+	}
+
+	if len(errs) > 0 {
+		return v4, v6, errors.New(strings.Join(errs, "; "))
+	}
+	return v4, v6, nil
 }
 
 // splitIptablesRule splits an iptables-save rule string into individual command-line
@@ -944,8 +1057,9 @@ func listMangleRules(ctx context.Context, saveBin string) ([]string, error) {
 	defer cancel()
 
 	cmd := exec.Command(saveBin, "-t", "mangle")
-	var stdout bytes.Buffer
+	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -963,6 +1077,9 @@ func listMangleRules(ctx context.Context, saveBin string) ([]string, error) {
 		return nil, saveCtx.Err()
 	case err := <-done:
 		if err != nil {
+			if msg := strings.TrimSpace(stderr.String()); msg != "" {
+				return nil, fmt.Errorf("%w: %s", err, msg)
+			}
 			return nil, err
 		}
 	}
@@ -1045,12 +1162,12 @@ func selectTproxyRules(lines []string) map[string]bool {
 // attempt). ok is false only on a genuine execution failure such as xtables
 // lock contention or a permission error, where we can't tell whether the
 // interception rule is actually gone.
-func disarmTProxyFamily(ctx context.Context, saveBin, delBin string, waitArgs []string) (removed int, ok bool, failReason string) {
+func disarmTProxyFamily(ctx context.Context, saveBin, delBin string, waitArgs []string, isIPv6 bool) (removed int, ok bool, failReason string) {
 	lines, err := listMangleRules(ctx, saveBin)
 	if err != nil {
-		if xtables.IsCommandNotFound(err) {
-			// This iptables family isn't present on this system — nothing to
-			// disarm here, not a failure.
+		if xtables.IsCommandNotFound(err) || (isIPv6 && isIPv6MangleUnsupported(err)) {
+			// This iptables family (or IPv6 mangle table in kernel) isn't present
+			// on this system — nothing to disarm here, not a failure.
 			return 0, true, ""
 		}
 		log.Printf("Watchdog: EmergencyDisarmTProxy: failed to list mangle table via %s: %v", saveBin, err)
@@ -1258,7 +1375,7 @@ func ValidateXrayRoutingTags(configDir string) []string {
 			continue
 		}
 		var frag xrayOutboundFragment
-		if err := json.Unmarshal(data, &frag); err != nil {
+		if err := json.Unmarshal([]byte(StripJSONComments(string(data))), &frag); err != nil {
 			continue
 		}
 		for _, ob := range frag.Outbounds {
@@ -1272,6 +1389,9 @@ func ValidateXrayRoutingTags(configDir string) []string {
 		// No outbound fragments found at all — nothing meaningful to validate.
 		return nil
 	}
+	// Встроенный служебный исходящий тег Xray для gRPC API (00_api.json):
+	// не объявляется в 04_outbounds*.json, но штатно используется в 05_routing*.json.
+	knownTags["api"] = true
 
 	var issues []string
 	routingFiles, _ := filepath.Glob(filepath.Join(configDir, "05_routing*.json"))
@@ -1281,7 +1401,7 @@ func ValidateXrayRoutingTags(configDir string) []string {
 			continue
 		}
 		var frag xrayRoutingFragment
-		if err := json.Unmarshal(data, &frag); err != nil {
+		if err := json.Unmarshal([]byte(StripJSONComments(string(data))), &frag); err != nil {
 			continue
 		}
 		rules := frag.Routing.Rules

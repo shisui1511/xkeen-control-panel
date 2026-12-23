@@ -262,6 +262,28 @@ func TestRouterParseMeta(t *testing.T) {
 	if m := parseMeta(nil, now); m.Title != "" || !m.UpdatedAt.Equal(now) {
 		t.Errorf("без заголовков: %+v", m)
 	}
+
+	// previewMeta: ответы 500/404/429 не переносят метаданные, а доверенные
+	// отказы (401/403/all_stubs) дают только отображаемые поля без HWIDLocked/IntervalH.
+	errMeta := Meta{Title: "Провайдер", WebURL: "https://cab.example/", IntervalH: 6, HWIDLocked: true}
+	if got := previewMeta(now, map[string]*kernelOutcome{
+		kernelXray:   {Err: classifyStatus(http.StatusInternalServerError), Meta: errMeta},
+		kernelMihomo: {Err: classifyStatus(http.StatusNotFound), Meta: errMeta},
+	}); got != (Meta{}) {
+		t.Errorf("previewMeta для 500/404 должен игнорировать метаданные, получили %+v", got)
+	}
+	gotRej := previewMeta(now, map[string]*kernelOutcome{
+		kernelXray: {Err: classifyStatus(http.StatusForbidden), Meta: errMeta},
+	})
+	if gotRej.Title != "Провайдер" || gotRej.WebURL != "https://cab.example/" || gotRej.HWIDLocked || gotRej.IntervalH != 0 {
+		t.Errorf("previewMeta для 403 должен брать только displayOnly, получили %+v", gotRej)
+	}
+	gotStubs := previewMeta(now, map[string]*kernelOutcome{
+		kernelXray: {Err: nodes.NewError(nodes.CodeAllStubs), Meta: errMeta},
+	})
+	if gotStubs.Title != "Провайдер" || gotStubs.HWIDLocked || gotStubs.IntervalH != 0 {
+		t.Errorf("previewMeta для all_stubs должен брать только displayOnly, получили %+v", gotStubs)
+	}
 }
 
 func TestRouterExpiredWarning(t *testing.T) {
@@ -555,9 +577,19 @@ func TestRouterCommitLive(t *testing.T) {
 		return ls
 	}
 
-	// «Применить» из черновика: ожидающие снимки становятся применёнными.
-	st := state(mk())
-	used := configlayer.Input{Sections: sections, Live: state(mk()).Live, Mode: configlayer.SourceDraft}
+	// «Применить» из черновика: ожидающие снимки становятся применёнными,
+	// CommitLive публикует событие sources и сохраняет информационные Params
+	// прежнего StatusOK, сбрасывая Params ошибок.
+	events, cancelEvents, err := e.layer.Subscribe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancelEvents()
+	mkWithParams := mk()
+	mkWithParams[id].Kernels[kernelMihomo].Status.Params = map[string]string{"note": "keep"}
+	mkWithParams[id].Kernels[kernelXray].Status.Params = map[string]string{"host": "err.invalid"}
+	st := state(mkWithParams)
+	used := configlayer.Input{Sections: sections, Live: state(mkWithParams).Live, Mode: configlayer.SourceDraft}
 	req := configlayer.ApplyRequest{Trigger: configlayer.TriggerUser, Source: configlayer.SourceDraft}
 	if err := e.svc.CommitLive(st, req, used); err != nil {
 		t.Fatalf("CommitLive: %v", err)
@@ -567,8 +599,33 @@ func TestRouterCommitLive(t *testing.T) {
 	if x.Applied.Hash != newRef.Hash || x.Pending != nil || x.Status.Code != StatusOK || x.Delta != (Delta{Added: 2, Removed: 1}) {
 		t.Errorf("Xray после фиксации: applied %v pending %v статус %s разница %+v", x.Applied.Hash == newRef.Hash, x.Pending != nil, x.Status.Code, x.Delta)
 	}
+	if len(x.Status.Params) != 0 {
+		t.Errorf("параметры ошибочного статуса не сброшены при promote: %+v", x.Status.Params)
+	}
 	if m.Applied == nil || m.Applied.Hash != newRef.Hash || m.Pending != nil || m.Delta != (Delta{Added: 3}) {
 		t.Errorf("Mihomo после фиксации: %+v", m)
+	}
+	if m.Status.Params["note"] != "keep" {
+		t.Errorf("информационные Params прежнего StatusOK потеряны при promote: %+v", m.Status.Params)
+	}
+	// Событие sources должно прийти после CommitLive.
+	gotSourcesEv := false
+	evDeadline := time.After(5 * time.Second)
+	for !gotSourcesEv {
+		select {
+		case ev := <-events:
+			if ev.Type == configlayer.EventSources {
+				gotSourcesEv = true
+			}
+		case <-evDeadline:
+			t.Fatal("CommitLive не опубликовал событие EventSources")
+		}
+	}
+	// Фоновая уборка с grace-окном сохраняет свежий снимок, ещё не привязанный в Live.
+	freshRef := rtPut(t, e, "vless_reality")
+	e.svc.collectGarbageBackground()
+	if _, err := os.Stat(filepath.Join(e.svc.blobs.dir, freshRef.Hash+".json")); err != nil {
+		t.Errorf("фоновая уборка удалила свежий снимок внутри grace-окна: %v", err)
 	}
 	if _, ok := ls[orphan]; ok {
 		t.Error("источник без секции остался в живых данных")

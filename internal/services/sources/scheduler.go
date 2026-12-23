@@ -51,7 +51,7 @@ func (s *Service) ensureStartup(ctx context.Context) {
 	if !s.startupDone.CompareAndSwap(false, true) {
 		return
 	}
-	s.collectGarbage()
+	s.collectGarbageBackground()
 	s.rebuildNotices()
 	s.retryDeferred(ctx)
 }

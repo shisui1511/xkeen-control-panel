@@ -392,22 +392,75 @@ func (r *recognizer) urlItem(file, line string, lineNo int) {
 	r.res.URLs = append(r.res.URLs, URLItem{Line: lineNo, File: file, URL: line})
 }
 
-// base64Block декодирует блок base64. Подпиской он считается, только если после
-// декодирования в нём есть «://»; иначе строка — unrecognized. Ошибки и URL
-// декодированного списка привязаны к строке блока.
+// isPrintableText проверяет, что декодированный base64 содержит валидный
+// печатный UTF-8 текст (без бинарных/управляющих байт, кроме \t, \n, \r).
+func isPrintableText(raw []byte) bool {
+	if !utf8.Valid(raw) {
+		return false
+	}
+	for _, r := range string(raw) {
+		if r < 0x20 && r != '\n' && r != '\r' && r != '\t' {
+			return false
+		}
+		if r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// looksRecognizableBase64Payload проверяет, что декодированный текст похож на
+// подписку/конфиг (ссылки со схемой, Clash YAML, Xray/sing-box JSON или wg.conf).
+func looksRecognizableBase64Payload(decoded string) bool {
+	trimmed := strings.TrimSpace(strings.TrimPrefix(decoded, "\xef\xbb\xbf"))
+	if trimmed == "" {
+		return false
+	}
+	if strings.Contains(trimmed, "://") {
+		return true
+	}
+	if yamlKind(trimmed) != yamlKindNone {
+		return true
+	}
+	if LooksLikeWgQuickConf(trimmed) {
+		return true
+	}
+	if trimmed[0] == '{' || (trimmed[0] == '[' && !hasPrefixFold(trimmed, "[interface]")) {
+		lower := strings.ToLower(trimmed)
+		return strings.Contains(lower, `"outbounds"`) ||
+			strings.Contains(lower, `"endpoints"`) ||
+			strings.Contains(lower, `"protocol"`) ||
+			strings.Contains(lower, `"type"`)
+	}
+	return false
+}
+
+// base64Block декодирует блок base64. Подпиской или конфигом он считается, если
+// после декодирования получился печатный текст со ссылками («://»), Clash YAML,
+// JSON (outbounds/endpoints) или wg.conf; иначе строка — unrecognized. Ошибки и
+// URL декодированного содержимого привязаны к строке блока.
 func (r *recognizer) base64Block(file, block string, lineNo, depth int) {
+	if depth > 0 {
+		r.addSourceError(file, lineNo, MaskSecret(block), NewError(CodeUnrecognized))
+		return
+	}
 	raw, err := decodeBase64Any(block)
 	if err != nil {
 		r.addSourceError(file, lineNo, MaskSecret(block), NewError(CodeBadBase64))
 		return
 	}
 	decoded := string(raw)
-	if !strings.Contains(decoded, "://") {
+	if !isPrintableText(raw) || !looksRecognizableBase64Payload(decoded) {
 		r.addSourceError(file, lineNo, MaskSecret(block), NewError(CodeUnrecognized))
 		return
 	}
+	if strings.Count(decoded, "\n")+1 > MaxInputLines {
+		r.addSourceError(file, lineNo, MaskSecret(block),
+			NewError(CodeTooLarge, "unit", "lines", "limit", itoa(MaxInputLines)))
+		return
+	}
 	errFrom, urlFrom := len(r.res.Errors), len(r.res.URLs)
-	r.lineDoc(file, decoded, depth+1)
+	r.document(file, decoded, depth+1)
 	for i := errFrom; i < len(r.res.Errors); i++ {
 		r.res.Errors[i].Line = lineNo
 		r.res.Errors[i].Err.Line = lineNo
@@ -418,8 +471,9 @@ func (r *recognizer) base64Block(file, block string, lineNo, depth int) {
 }
 
 // wrappedBase64 — документ из нескольких строк, целиком состоящий из base64 с
-// переносами (подписка, свёрнутая по ширине): склеивается и декодируется как один
-// блок. Если не декодируется или без «://» — документ идёт построчным путём.
+// переносами (подписка или конфиг, свёрнутые по ширине): склеивается и
+// декодируется как один блок. Если не декодируется или содержимое не похоже на
+// поддерживаемый формат — документ идёт построчным путём.
 func (r *recognizer) wrappedBase64(file, trimmed string, depth int) bool {
 	if depth != 0 || !strings.ContainsAny(trimmed, "\r\n") || !base64BodyRE.MatchString(trimmed) {
 		return false
@@ -429,7 +483,7 @@ func (r *recognizer) wrappedBase64(file, trimmed string, depth int) bool {
 		return false
 	}
 	raw, err := decodeBase64Any(joined)
-	if err != nil || !strings.Contains(string(raw), "://") {
+	if err != nil || !isPrintableText(raw) || !looksRecognizableBase64Payload(string(raw)) {
 		return false
 	}
 	r.base64Block(file, joined, 1, depth)

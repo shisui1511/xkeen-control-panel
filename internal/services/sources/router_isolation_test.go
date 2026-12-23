@@ -236,7 +236,7 @@ func TestRouterIsolationGeneratorPathsTable(t *testing.T) {
 		if sec := sectionName(id); sec != SectionPrefix+id {
 			t.Errorf("имя секции %q", sec)
 		}
-		xf, err := xrayFile(id, kernelList(kernelXray, id, "", list, caps))
+		xf, err := xrayFile(id, kernelList(kernelXray, id, "", list, caps), caps)
 		if err != nil || xf == nil {
 			t.Fatalf("файл Xray для %s: %v", id, err)
 		}

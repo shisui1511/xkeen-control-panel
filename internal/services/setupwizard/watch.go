@@ -32,13 +32,24 @@ func (s *Service) Start() {
 	go s.run()
 }
 
-// Stop останавливает наблюдатель и ждёт выхода цикла. Идемпотентен; без Start
-// не ждёт.
+// Stop останавливает наблюдатель и ждёт выхода цикла, завершения хвоста очереди
+// записей writeTail и активных чтений runRead (WR-02) до FlushSync слоя.
+// Идемпотентен; без Start цикл не ждёт.
 func (s *Service) Stop() {
-	s.stopOnce.Do(s.cancel)
+	s.stopOnce.Do(func() {
+		s.cancel()
+		s.cacheMu.Lock()
+		s.stopped = true
+		s.cacheMu.Unlock()
+	})
 	if s.started.Load() {
 		<-s.done
 	}
+	s.cacheMu.Lock()
+	tail := s.writeTail
+	s.cacheMu.Unlock()
+	<-tail
+	s.bgWG.Wait()
 }
 
 // run — цикл наблюдателя: первая проверка сразу, затем по тикеру.
@@ -75,9 +86,9 @@ func (s *Service) afterApply(_ context.Context, _ configlayer.AfterApplyInfo) {
 // Проверки идут по одной под checkMu. Установленность, факты слоя и состояние
 // ядер (один вызов) читаются вне tickMu и без предела — это фон; итог кладётся в
 // кэш наблюдения (счёт секций Xray тик не читает, кэшированный остаётся). Замок
-// записи tickMu берётся только для done: под ним факты слоя перечитываются и
-// done ставится, только если шаги 1–6 по ним выполнены (WR-03); ядра под ним не
-// перечитываются — сброс и «Закрыть» ядро не меняют.
+// записи tickMu берётся только для done: под ним перечитываются установленность,
+// факты слоя и состояние ядер (WR-01, WR-03), и необратимый признак done ставится,
+// только если шаги 1–6 по свежему снимку выполнены.
 func (s *Service) tick() {
 	s.checkMu.Lock()
 	defer s.checkMu.Unlock()
@@ -108,13 +119,15 @@ func (s *Service) tick() {
 	var writeTook time.Duration
 	if f.Status != configlayer.WizardDone && f.Status != configlayer.WizardHidden && ev.allDone() {
 		t = time.Now()
-		// Между чтением фактов и записью признака черновик могли поправить, а
-		// признак — сбросить или поставить: done — только если факты, перечитанные
-		// под замком записи, его подтверждают. Сброс, «Закрыть» и «Скрыть» пишут
-		// под тем же замком и сюда не вклиниваются.
+		// Между чтением фактов и записью признака черновик могли поправить, ядро —
+		// остановить или переключить, а признак — сбросить или поставить: done — только
+		// если установленность, факты слоя и состояние ядер, перечитанные под замком
+		// записи, его подтверждают (WR-01). Сброс, «Закрыть» и «Скрыть» пишут под тем
+		// же замком и сюда не вклиниваются.
 		s.tickMu.Lock()
 		inst = s.d.Installed()
 		fresh := layer.WizardFacts(probe(inst))
+		ks = s.d.Kernels()
 		if fresh.Status != configlayer.WizardDone && fresh.Status != configlayer.WizardHidden &&
 			evaluate(fresh, inst, s.d.XKeenInstalled(), ks).allDone() {
 			if changed, err := layer.MarkWizard(configlayer.WizardDone); err != nil {

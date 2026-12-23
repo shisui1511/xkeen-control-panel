@@ -105,22 +105,44 @@ func truncateDetail(s string) string {
 
 // --- ход операции -----------------------------------------------------------
 
-// opActive — идёт транзакция службы.
+// opActive — идёт транзакция службы или её предпроверка (слот операции занят).
 func (s *Service) opActive() bool {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	return s.op != ""
 }
 
-// beginOp начинает операцию с шагами ids (все pending) и сбрасывает прошлый сбой;
-// false — уже идёт другая операция (busy, T-148-30).
-func (s *Service) beginOp(op string, ids []string) bool {
+// kernelStopActive — идёт операция остановки ядра-перехватчика
+// (AroundKernelStop / finishKernelStop).
+func (s *Service) kernelStopActive() bool {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	return s.op == opKernelStop
+}
+
+// reserveOp занимает слот операции без публикации шагов и без изменения
+// steps/failure: вызывается до медленного preflight, закрывая окно TOCTOU между
+// предпроверкой и запуском транзакции. При отказе preflight слот тихо
+// освобождается через abortReservedOp; при успехе шаги выставляются через
+// activateOpSteps. false — слот уже занят (busy, T-148-30).
+func (s *Service) reserveOp(op string) bool {
 	s.opMu.Lock()
 	if s.op != "" {
 		s.opMu.Unlock()
 		return false
 	}
 	s.op = op
+	s.opReserved = true
+	s.opDone = make(chan struct{})
+	s.opMu.Unlock()
+	return true
+}
+
+// activateOpSteps переводит зарезервированный слот в активную транзакцию с
+// шагами ids (все pending), сбрасывает прошлый сбой и публикует событие dns.
+func (s *Service) activateOpSteps(ids []string) {
+	s.opMu.Lock()
+	s.opReserved = false
 	s.steps = make([]Step, len(ids))
 	for i, id := range ids {
 		s.steps[i] = Step{ID: id, Status: statusPending}
@@ -128,6 +150,29 @@ func (s *Service) beginOp(op string, ids []string) bool {
 	s.failure = nil
 	s.opMu.Unlock()
 	s.d.Layer.PublishDNS()
+}
+
+// abortReservedOp тихо освобождает слот, зарезервированный reserveOp, без
+// изменения steps/failure и без публикации пустых skipped-шагов.
+func (s *Service) abortReservedOp() {
+	s.opMu.Lock()
+	s.op = ""
+	s.opReserved = false
+	done := s.opDone
+	s.opDone = nil
+	s.opMu.Unlock()
+	if done != nil {
+		close(done)
+	}
+}
+
+// beginOp начинает операцию с шагами ids (все pending) и сбрасывает прошлый сбой;
+// false — уже идёт другая операция (busy, T-148-30).
+func (s *Service) beginOp(op string, ids []string) bool {
+	if !s.reserveOp(op) {
+		return false
+	}
+	s.activateOpSteps(ids)
 	return true
 }
 
@@ -135,13 +180,41 @@ func (s *Service) beginOp(op string, ids []string) bool {
 func (s *Service) endOp() {
 	s.opMu.Lock()
 	s.op = ""
+	s.opReserved = false
+	done := s.opDone
+	s.opDone = nil
 	for i := range s.steps {
 		if s.steps[i].Status == statusPending {
 			s.steps[i].Status = statusSkipped
 		}
 	}
 	s.opMu.Unlock()
+	if done != nil {
+		close(done)
+	}
 	s.d.Layer.PublishDNS()
+}
+
+// waitOpIdle ждёт освобождения слота идущей операции (или только операции
+// onlyOp, если onlyOp != "") до завершения операции или отмены ctx.
+func (s *Service) waitOpIdle(ctx context.Context, onlyOp string) error {
+	for {
+		s.opMu.Lock()
+		if s.op == "" || (onlyOp != "" && s.op != onlyOp) {
+			s.opMu.Unlock()
+			return nil
+		}
+		done := s.opDone
+		s.opMu.Unlock()
+		if done == nil {
+			return nil
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 // setStep меняет статус шага и публикует событие dns. Завершённый шаг (done,
@@ -205,7 +278,7 @@ func (s *Service) fillOp(v *View, on bool, waiting string) {
 		v.Failure = &f
 	}
 	switch {
-	case s.op != "":
+	case s.op != "" && !s.opReserved:
 		v.State = StateApplying
 	case v.State == StateUnavailable:
 	case v.Window != nil:
@@ -276,13 +349,21 @@ type enablePlan struct {
 // кодом сразу; затем транзакция в горутине службы под ctx без отмены (закрытая
 // вкладка её не обрывает). Ход и итог — в View и событиях dns.
 func (s *Service) Enable(ctx context.Context) error {
+	if !s.reserveOp(opEnable) {
+		return errCode(CodeBusy)
+	}
+	activated := false
+	defer func() {
+		if !activated {
+			s.abortReservedOp()
+		}
+	}()
 	pl, err := s.enablePreflight(ctx)
 	if err != nil {
 		return err
 	}
-	if !s.beginOp(opEnable, enableSteps) {
-		return errCode(CodeBusy)
-	}
+	activated = true
+	s.activateOpSteps(enableSteps)
 	s.clearOutcome()
 	ctx = context.WithoutCancel(ctx)
 	if !s.spawn(func() {
@@ -318,7 +399,7 @@ func (s *Service) enablePreflight(ctx context.Context) (enablePlan, error) {
 	switch {
 	case active.Conflict:
 		return enablePlan{}, errCode(CodeKernelConflict)
-	case snap.Apply.Running || snap.BusyHolder != "" || s.checking.Load() || s.opActive() || s.rollingClaim():
+	case snap.Apply.Running || snap.BusyHolder != "" || s.checking.Load() || s.rollingClaim():
 		return enablePlan{}, errCode(CodeBusy)
 	}
 	if s.windowOpen() {
@@ -780,13 +861,21 @@ type disablePlan struct {
 // возвращают откат (D-33) и пути, на которых перехват становится нежелаемым без
 // пользователя (releaseProxyLine).
 func (s *Service) Disable(ctx context.Context) error {
+	if !s.reserveOp(opDisable) {
+		return errCode(CodeBusy)
+	}
+	activated := false
+	defer func() {
+		if !activated {
+			s.abortReservedOp()
+		}
+	}()
 	pl, err := s.disablePreflight(ctx)
 	if err != nil {
 		return err
 	}
-	if !s.beginOp(opDisable, disableSteps) {
-		return errCode(CodeBusy)
-	}
+	activated = true
+	s.activateOpSteps(disableSteps)
 	s.clearOutcome()
 	ctx = context.WithoutCancel(ctx)
 	if !s.spawn(func() {
@@ -826,7 +915,7 @@ func (s *Service) disablePreflight(ctx context.Context) (disablePlan, error) {
 		return disablePlan{}, errCode(CodeKernelConflict)
 	}
 	layer := s.d.Layer.Snapshot()
-	if layer.Apply.Running || layer.BusyHolder != "" || s.checking.Load() || s.opActive() || s.rollingClaim() {
+	if layer.Apply.Running || layer.BusyHolder != "" || s.checking.Load() || s.rollingClaim() {
 		return disablePlan{}, errCode(CodeBusy)
 	}
 	pl := disablePlan{kernel: kernel, live: on, overrideBefore: overrideBefore}

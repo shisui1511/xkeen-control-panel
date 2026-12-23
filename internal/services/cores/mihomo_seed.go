@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -47,6 +48,134 @@ func mihomoHasTransparentListener(listeners json.RawMessage) bool {
 		}
 	}
 	return false
+}
+
+// mihomoSnifferRuleSetKeys — ключи секции sniffer, элементы которых могут
+// ссылаться на rule-providers через «rule-set:<имя>». Поскольку SeedMihomo не
+// переносит rule-providers в профиль панели, такие ссылки приводят к отказу
+// mihomo -t («not found rule-set»).
+var mihomoSnifferRuleSetKeys = []string{
+	"skip-dst-address",
+	"skip-src-address",
+	"force-domain",
+	"skip-domain",
+}
+
+// sanitizeSeedSniffer удаляет из списков секции sniffer элементы с префиксом
+// «rule-set:» (регистронезависимо), сохраняя остальные IP/CIDR/домены и порядок
+// ключей. Опустевший после очистки ключ удаляется из объекта.
+func sanitizeSeedSniffer(raw json.RawMessage) json.RawMessage {
+	obj, err := configlayer.ParseOrderedObject(raw)
+	if err != nil {
+		return raw
+	}
+	if !sanitizeRuleSetStringLists(obj, mihomoSnifferRuleSetKeys) {
+		return raw
+	}
+	return mihomoObjectRaw(obj)
+}
+
+var (
+	mihomoDNSRuleSetListKeys   = []string{"fake-ip-filter"}
+	mihomoDNSRuleSetPolicyKeys = []string{"nameserver-policy", "proxy-server-nameserver-policy"}
+)
+
+func hasRuleSetPrefix(s string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "rule-set:")
+}
+
+func sanitizeRuleSetStringLists(obj *configlayer.OrderedObject, keys []string) bool {
+	changed := false
+	for _, key := range keys {
+		val, ok := obj.Get(key)
+		if !ok {
+			continue
+		}
+		var items []json.RawMessage
+		if json.Unmarshal(val, &items) != nil {
+			continue
+		}
+		kept := make([]json.RawMessage, 0, len(items))
+		removed := false
+		for _, item := range items {
+			var s string
+			if json.Unmarshal(item, &s) == nil && hasRuleSetPrefix(s) {
+				removed = true
+				continue
+			}
+			kept = append(kept, item)
+		}
+		if !removed {
+			continue
+		}
+		changed = true
+		if len(kept) == 0 {
+			obj.Delete(key)
+		} else if encoded, err := json.Marshal(kept); err == nil {
+			obj.Set(key, encoded)
+		}
+	}
+	return changed
+}
+
+// sanitizeSeedDNS удаляет из секции dns ссылки на rule-set:<имя> (в списках
+// fake-ip-filter и ключах nameserver-policy / proxy-server-nameserver-policy,
+// включая составные ключи через запятую), чтобы профиль панели без rule-providers
+// проходил проверку mihomo -t.
+func sanitizeSeedDNS(raw json.RawMessage) json.RawMessage {
+	obj, err := configlayer.ParseOrderedObject(raw)
+	if err != nil {
+		return raw
+	}
+	changed := sanitizeRuleSetStringLists(obj, mihomoDNSRuleSetListKeys)
+	for _, pKey := range mihomoDNSRuleSetPolicyKeys {
+		val, ok := obj.Get(pKey)
+		if !ok || !mihomoIsObject(val) {
+			continue
+		}
+		pol, err := configlayer.ParseOrderedObject(val)
+		if err != nil {
+			continue
+		}
+		cleanedPol := configlayer.NewOrderedObject()
+		polChanged := false
+		for _, k := range pol.Keys() {
+			pv, _ := pol.Get(k)
+			parts := strings.Split(k, ",")
+			keptParts := make([]string, 0, len(parts))
+			for _, part := range parts {
+				if hasRuleSetPrefix(part) {
+					polChanged = true
+					continue
+				}
+				if trimmed := strings.TrimSpace(part); trimmed != "" {
+					keptParts = append(keptParts, trimmed)
+				}
+			}
+			if len(keptParts) == 0 {
+				polChanged = true
+				continue
+			}
+			newKey := k
+			if len(keptParts) != len(parts) {
+				newKey = strings.Join(keptParts, ",")
+			}
+			cleanedPol.Set(newKey, pv)
+		}
+		if !polChanged {
+			continue
+		}
+		changed = true
+		if cleanedPol.Len() == 0 {
+			obj.Delete(pKey)
+		} else {
+			obj.Set(pKey, mihomoObjectRaw(cleanedPol))
+		}
+	}
+	if !changed {
+		return raw
+	}
+	return mihomoObjectRaw(obj)
 }
 
 // withoutNonSeedKeys возвращает копию корня профиля без ключей, которые не
@@ -126,11 +255,11 @@ func SeedMihomo(profile []byte, ports configlayer.MihomoPorts) (map[string]json.
 		case mihomoDNS:
 			// dns: без значения (или не объект) — остаётся пресет.
 			if mihomoIsObject(val) {
-				dnsVal = val
+				dnsVal = sanitizeSeedDNS(val)
 			}
 		case mihomoSniffer:
 			if mihomoIsObject(val) {
-				snifferVal = val
+				snifferVal = sanitizeSeedSniffer(val)
 			}
 		case mihomoInbounds:
 			if !mihomoIsNull(val) {

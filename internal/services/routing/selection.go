@@ -368,10 +368,10 @@ func selectionBlocked(unconfirmed map[string]string, comp []string, groupID stri
 // clearUnconfirmed снимает маркер kernel с групп comp. Запись состояния идёт на
 // флешку, поэтому без маркера на comp ничего не пишется и не публикуется.
 func (s *Service) clearUnconfirmed(comp []string, kernel string) error {
-	if st, err := s.d.Layer.ReadState(); err == nil && !hasUnconfirmed(readUnconfirmed(st.Live), comp, kernel) {
+	if st, _ := s.d.Layer.ReadStateSnapshot(); !hasUnconfirmed(readUnconfirmed(st.Live), comp, kernel) {
 		return nil
 	}
-	err := s.d.Layer.UpdateLive(func(live configlayer.Sections) error {
+	err := s.d.Layer.UpdateLiveNoSync(func(live configlayer.Sections) error {
 		m := readUnconfirmed(live)
 		for _, id := range comp {
 			if m[id] == kernel {
@@ -469,7 +469,7 @@ func without(ids []string, id string) []string {
 // keepRepick — выбор ставит сам повторный выбор (selectSync): маркер снимет
 // repickOne после поставленного выбора, иначе он остаётся для следующего применения.
 func (s *Service) setSelection(gid, member string, pending []string, keepRepick bool) error {
-	return s.d.Layer.UpdateLive(func(live configlayer.Sections) error {
+	return s.d.Layer.UpdateLiveNoSync(func(live configlayer.Sections) error {
 		unconfirmed := readUnconfirmed(live)
 		if unconfirmed[gid] != "" {
 			return ErrSelectionUnconfirmed
@@ -495,7 +495,7 @@ func (s *Service) setSelection(gid, member string, pending []string, keepRepick 
 // restoreSelection возвращает прежнее значение выбора, если никто не успел его
 // сменить.
 func (s *Service) restoreSelection(gid, member, prev string, had bool, comp []string) error {
-	err := s.d.Layer.UpdateLive(func(live configlayer.Sections) error {
+	err := s.d.Layer.UpdateLiveNoSync(func(live configlayer.Sections) error {
 		sel := liveSelection(live)
 		if sel[gid] != member {
 			return nil
@@ -524,7 +524,7 @@ func (s *Service) restoreSelection(gid, member, prev string, had bool, comp []st
 
 // clearRepick снимает маркер повторного выбора с группы.
 func (s *Service) clearRepick(gid string) {
-	err := s.d.Layer.UpdateLive(func(live configlayer.Sections) error {
+	err := s.d.Layer.UpdateLiveNoSync(func(live configlayer.Sections) error {
 		ids := readRepick(live)
 		if len(ids) == 0 {
 			return nil
@@ -599,6 +599,39 @@ func (s *Service) selectArbiter(ctx context.Context, gid, member string) (Select
 	return s.selectOpts(ctx, gid, member, false, true, false)
 }
 
+// selectKernelStates — однократный снимок запущенных ядер на операцию выбора:
+// исключает 4–5 повторных обходов /proc по ходу selectOpts (150-38-gap2-m1/x1).
+type selectKernelStates struct {
+	xrayRunning   bool
+	mihomoRunning bool
+}
+
+func (s *Service) readSelectKernelStates(needXray, needMihomo bool) selectKernelStates {
+	var st selectKernelStates
+	if !needXray && !needMihomo {
+		return st
+	}
+	if s.d.KernelState != nil {
+		active := s.d.KernelState()
+		for _, k := range active.Running {
+			if k == configlayer.KernelXray {
+				st.xrayRunning = true
+			}
+			if k == configlayer.KernelMihomo {
+				st.mihomoRunning = true
+			}
+		}
+		return st
+	}
+	if needXray {
+		st.xrayRunning = s.d.Running(configlayer.KernelXray)
+	}
+	if needMihomo {
+		st.mihomoRunning = s.d.Running(configlayer.KernelMihomo)
+	}
+	return st
+}
+
 // selectOpts — тело выбора (Select, selectSync, selectArbiter). fast — разрешён
 // быстрый путь при запущенном Mihomo и остановленном Xray (ранний PUT и фоновый
 // хвост); false — прежний синхронный порядок: проход файла Xray, затем Mihomo по
@@ -609,10 +642,7 @@ func (s *Service) selectArbiter(ctx context.Context, gid, member string) (Select
 // сериализации параллельных выборов независимых групп.
 func (s *Service) selectOpts(ctx context.Context, groupID, member string, fast, arbiter, userClick bool) (retRes SelectResult, retErr error) {
 	start := time.Now()
-	st, err := s.d.Layer.ReadState()
-	if err != nil {
-		return SelectResult{}, err
-	}
+	st, stateVer := s.d.Layer.ReadStateSnapshot()
 	desired := configlayer.DesiredRouting(st.Applied)
 	if !desired.AnyManaged() {
 		return SelectResult{}, ErrGroupNotApplied
@@ -664,13 +694,12 @@ func (s *Service) selectOpts(ctx context.Context, groupID, member string, fast, 
 			undoArbiter()
 		}
 	}()
-	// Повторное чтение после захвата компоненты исключает устаревший маркер. Снимок
-	// модели остаётся для раннего PUT: при том же входе каталога цель считается по
-	// уже собранной модели (mihomoEntryFromModel).
-	modelSt := st
-	st, err = s.d.Layer.ReadState()
-	if err != nil {
-		return SelectResult{}, err
+	// Переиспользуем снимок состояния, если версия хранилища после захвата
+	// компоненты не менялась; иначе перечитываем без обхода каталогов ядер
+	// (исключает устаревший маркер без лишних ReadState).
+	modelSt, modelVer := st, stateVer
+	if s.d.Layer.StateVersion() != stateVer {
+		st, _ = s.d.Layer.ReadStateSnapshot()
 	}
 	// Маркер Xray ставится на всю компоненту (общий файл групп), маркер Mihomo —
 	// только на группу со сбоем: выбор в Mihomo у каждой группы свой. Связанная
@@ -682,18 +711,23 @@ func (s *Service) selectOpts(ctx context.Context, groupID, member string, fast, 
 	res := SelectResult{Member: member, Kernels: map[string]string{
 		configlayer.KernelXray: selNotInstalled, configlayer.KernelMihomo: selNotInstalled,
 	}}
+	xrayManaged := am.installed.Xray && desired.ManagedFor(configlayer.KernelXray)
 	mihomoManaged := am.installed.Mihomo && desired.ManagedFor(configlayer.KernelMihomo)
+	ks := s.readSelectKernelStates(xrayManaged, mihomoManaged)
 	// earlyTried — ранний PUT отправлялся, но ответ ушёл синхронным путём: Mihomo
 	// мог принять цель (в том числе после таймаута клиента, WR-02). Выходы, где
 	// выбор в Live не записан или возвращён, и постановка выбора из Live после
 	// успешного прохода ставят Mihomo по Live контекстом без отмены запроса: обрыв
 	// соединения клиента не оставляет ядро на цели и не даёт группе ложный маркер.
 	earlyTried := false
-	if am.installed.Xray && desired.ManagedFor(configlayer.KernelXray) {
+	if xrayManaged {
 		// Намерение пишется в Live под замками применения до сборки (Prepare), в
 		// одной пачке с выборами независимых групп, пришедшими за время идущего
 		// запуска (G-150-3).
-		in := &xrayIntent{gid: groupID, member: member, comp: comp, keepRepick: !fast}
+		in := &xrayIntent{
+			gid: groupID, member: member, comp: comp, keepRepick: !fast,
+			xrayRunning: ks.xrayRunning, xrayRunningKnown: true,
+		}
 		stages := newXrayStages(groupID, start, model, in)
 		restoreMihomo := func() {
 			if !earlyTried {
@@ -704,12 +738,12 @@ func (s *Service) selectOpts(ctx context.Context, groupID, member string, fast, 
 			s.selectMihomoLocked(context.WithoutCancel(ctx), groupID)
 			s.selMu.Unlock()
 		}
-		if fast && mihomoManaged && s.d.Running(configlayer.KernelMihomo) && !s.d.Running(configlayer.KernelXray) {
+		if fast && mihomoManaged && ks.mihomoRunning && !ks.xrayRunning {
 			clashStart := time.Now()
-			// pre — от захвата компоненты до раннего PUT (повторное чтение состояния,
-			// проверка маркеров, событие начала).
+			// pre — от захвата компоненты до раннего PUT (проверка версии и маркеров,
+			// событие начала, снимок запущенных ядер).
 			stages.pre = clashStart.Sub(start) - model
-			early, et := s.selectMihomoEarly(ctx, groupID, member, am, modelSt)
+			early, et := s.selectMihomoEarly(ctx, groupID, member, am, modelSt, modelVer, ks.mihomoRunning)
 			stages.clash = time.Since(clashStart)
 			stages.clashWait, stages.clashPlan, stages.clashPut = et.wait, et.plan, et.put
 			if early == selApplied {
@@ -812,7 +846,13 @@ func (s *Service) selectOpts(ctx context.Context, groupID, member string, fast, 
 			mctx = context.WithoutCancel(ctx)
 		}
 		s.selMu.Lock()
-		out, err := s.selectMihomoMarked(mctx, groupID)
+		var out string
+		var err error
+		if earlyTried {
+			out, err = s.selectMihomoMarked(mctx, groupID)
+		} else {
+			out, err = s.selectMihomoMarkedWith(mctx, groupID, true, ks.mihomoRunning, &am, modelSt)
+		}
 		s.selMu.Unlock()
 		res.Kernels[configlayer.KernelMihomo] = out
 		if out == selFailed {
@@ -828,11 +868,15 @@ func (s *Service) selectOpts(ctx context.Context, groupID, member string, fast, 
 // selectMihomoMarked ставит выбор группы из Live в Mihomo (selectMihomoLocked);
 // сбой — маркер Mihomo на группе (D-16). Вызывается под selMu.
 func (s *Service) selectMihomoMarked(ctx context.Context, gid string) (string, error) {
-	out := s.selectMihomoLocked(ctx, gid)
+	return s.selectMihomoMarkedWith(ctx, gid, false, false, nil, configlayer.StateView{})
+}
+
+func (s *Service) selectMihomoMarkedWith(ctx context.Context, gid string, runningKnown, running bool, am *appliedModel, modelSt configlayer.StateView) (string, error) {
+	out := s.selectMihomoWith(ctx, gid, runningKnown, running, am, modelSt)
 	if out != selFailed {
 		return out, nil
 	}
-	return out, s.d.Layer.UpdateLive(func(live configlayer.Sections) error {
+	return out, s.d.Layer.UpdateLiveNoSync(func(live configlayer.Sections) error {
 		m := readUnconfirmed(live)
 		m[gid] = configlayer.KernelMihomo
 		return writeUnconfirmed(live, m)
@@ -871,7 +915,7 @@ func memberAllowed(g Group, member string, am appliedModel) bool {
 }
 
 // xrayOutcome переводит итог запуска конвейера в исход выбора для Xray.
-func (s *Service) xrayOutcome(view configlayer.ApplyView) (string, string, string) {
+func (s *Service) xrayOutcome(view configlayer.ApplyView, runningKnown, running bool) (string, string, string) {
 	// Общий итог приоритетнее строки рестарта: commitState мог вызвать откат
 	// уже после успешного горячего пути.
 	if view.Result == nil {
@@ -909,7 +953,10 @@ func (s *Service) xrayOutcome(view configlayer.ApplyView) (string, string, strin
 			return selFailed, reason, r.Outcome
 		}
 	}
-	if s.d.Running(configlayer.KernelXray) {
+	if !runningKnown {
+		running = s.d.Running(configlayer.KernelXray)
+	}
+	if running {
 		return selApplied, "", ""
 	}
 	return selPendingStopped, "", ""
@@ -1032,7 +1079,7 @@ type earlyTiming struct {
 // снимку modelSt, если вход каталога со своим чтением тот же (catalogInputSame);
 // иначе — прежним расчётом по своему чтению (mihomoEntryFor). Цель в обоих
 // случаях одна и та же.
-func (s *Service) selectMihomoEarly(ctx context.Context, gid, member string, am appliedModel, modelSt configlayer.StateView) (out string, tm earlyTiming) {
+func (s *Service) selectMihomoEarly(ctx context.Context, gid, member string, am appliedModel, modelSt configlayer.StateView, modelVer uint64, mihomoRunning bool) (out string, tm earlyTiming) {
 	waitStart := time.Now()
 	s.selMu.Lock()
 	defer s.selMu.Unlock()
@@ -1041,18 +1088,20 @@ func (s *Service) selectMihomoEarly(ctx context.Context, gid, member string, am 
 	// plan — всё время под замком, кроме вызова Clash API; отложенный вызов идёт до
 	// снятия замка (порядок defer обратный).
 	defer func() { tm.plan = time.Since(locked) - tm.put }()
-	if !s.d.Running(configlayer.KernelMihomo) {
+	if !mihomoRunning {
 		return selPendingStopped, tm
 	}
-	st, err := s.d.Layer.ReadState()
-	if err != nil {
-		return selFailed, tm
-	}
 	var entry *mihomoSelEntry
-	if s.catalogInputSame(am, modelSt, st) {
-		entry, err = s.mihomoEntryFromModel(am, st, gid, member)
+	var err error
+	if modelVer != 0 && s.d.Layer.StateVersion() == modelVer {
+		entry, err = s.mihomoEntryFromModel(am, modelSt, gid, member)
 	} else {
-		entry, err = s.mihomoEntryFor(st, s.d.Installed(), gid, member)
+		st, _ := s.d.Layer.ReadStateSnapshot()
+		if s.catalogInputSame(am, modelSt, st) {
+			entry, err = s.mihomoEntryFromModel(am, st, gid, member)
+		} else {
+			entry, err = s.mihomoEntryFor(st, s.d.Installed(), gid, member)
+		}
 	}
 	if err != nil {
 		return selFailed, tm
@@ -1175,9 +1224,8 @@ func (s *Service) finishMihomoTail(in *xrayIntent, stages *xrayStages, passOK bo
 	defer s.selMu.Unlock()
 	earlyHolds := false
 	if passOK {
-		if st, err := s.d.Layer.ReadState(); err == nil {
-			earlyHolds = liveSelection(st.Live)[in.gid] == in.member
-		}
+		st, _ := s.d.Layer.ReadStateSnapshot()
+		earlyHolds = liveSelection(st.Live)[in.gid] == in.member
 	}
 	mihomoOK = true
 	stopping = s.ctx.Err() != nil
@@ -1246,25 +1294,37 @@ func (s *Service) noticeSelectFailed(gid, name, code, reason string, reverted bo
 }
 
 func (s *Service) selectMihomoLocked(ctx context.Context, gid string) string {
-	if !s.d.Running(configlayer.KernelMihomo) {
+	return s.selectMihomoWith(ctx, gid, false, false, nil, configlayer.StateView{})
+}
+
+func (s *Service) selectMihomoWith(ctx context.Context, gid string, runningKnown, running bool, am *appliedModel, modelSt configlayer.StateView) string {
+	if !runningKnown {
+		running = s.d.Running(configlayer.KernelMihomo)
+	}
+	if !running {
 		return selPendingStopped
 	}
-	st, err := s.d.Layer.ReadState()
-	if err != nil {
-		log.Printf("[routing] выбор Mihomo не поставлен: группа=%s состояние слоя не прочитано", utils.SanitizeLogInput(gid))
-		s.markReconcile()
-		return selFailed
-	}
-	plan, err := s.mihomoPlan(st, s.d.Installed())
-	if err != nil {
-		log.Printf("[routing] выбор Mihomo не поставлен: группа=%s профиль не рассчитан", utils.SanitizeLogInput(gid))
-		s.markReconcile()
-		return selFailed
-	}
+	st, _ := s.d.Layer.ReadStateSnapshot()
 	var entry *mihomoSelEntry
-	for i := range plan {
-		if plan[i].gid == gid {
-			entry = &plan[i]
+	if am != nil && s.catalogInputSame(*am, modelSt, st) {
+		var err error
+		entry, err = s.mihomoEntryFromModel(*am, st, gid, liveSelection(st.Live)[gid])
+		if err != nil {
+			log.Printf("[routing] выбор Mihomo не поставлен: группа=%s профиль не рассчитан", utils.SanitizeLogInput(gid))
+			s.markReconcile()
+			return selFailed
+		}
+	} else {
+		plan, err := s.mihomoPlan(st, s.d.Installed())
+		if err != nil {
+			log.Printf("[routing] выбор Mihomo не поставлен: группа=%s профиль не рассчитан", utils.SanitizeLogInput(gid))
+			s.markReconcile()
+			return selFailed
+		}
+		for i := range plan {
+			if plan[i].gid == gid {
+				entry = &plan[i]
+			}
 		}
 	}
 	if entry == nil {
@@ -1540,8 +1600,13 @@ func (s *Service) reconcileMihomo(ctx context.Context) error {
 	defer s.selMu.Unlock()
 
 	installed := s.d.Installed()
-	if !installed.Mihomo || s.d.Mihomo == nil {
+	if !installed.Mihomo || s.d.Mihomo == nil || !s.d.Mihomo.HasController() {
 		return nil
+	}
+	if s.d.KernelState != nil {
+		if active := s.d.KernelState(); active.Kernel != "" && active.Kernel != configlayer.KernelMihomo && !active.Conflict {
+			return nil
+		}
 	}
 	if !s.d.Running(configlayer.KernelMihomo) {
 		// Процесс, который увидел наблюдатель, источник состояния ещё не признал
@@ -1551,9 +1616,6 @@ func (s *Service) reconcileMihomo(ctx context.Context) error {
 	snap := s.d.Layer.Snapshot()
 	if mh := snap.Routing.Mihomo; mh == nil || !mh.Taken || len(mh.Drift) > 0 {
 		s.setReconcileNotices(nil)
-		return nil
-	}
-	if !s.d.Mihomo.HasController() {
 		return nil
 	}
 	st, err := s.d.Layer.ReadState()

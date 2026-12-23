@@ -163,20 +163,22 @@ type Service struct {
 	// пропал, ядро не приняло выбор).
 	schedNotes groupNotes
 
-	// speedXrayFixture — закрытая подготовка измерительного пути Xray для
-	// физического gate. Обычная служба его не включает: публичного переключателя
-	// нет, версия ядра ещё не подтверждена. speedMu защищает файл состояния и
-	// причину отказа; speedOwner — владелец этого процесса панели.
-	speedXrayFixture atomic.Bool
-	// speedMihomoFixture — такая же закрытая подготовка слушателя Mihomo.
-	// Обычный выпуск выключен, пока отдельная проверка не докажет контракт.
+	// speedXrayFixture / speedMihomoFixture — закрытые флаги стендовых gate-тестов
+	// для обхода версионного фильтра при проверке на изолированном ядре.
+	// speedMu защищает файлы состояния speed-*.json, pending-состояние и причины отказа;
+	// speedOwner — токен владельца текущего процесса панели;
+	// speedXraySlot / speedMihomoSlot сериализуют владение измерительным слотом ядра.
+	speedXrayFixture   atomic.Bool
 	speedMihomoFixture atomic.Bool
 	speedMu            sync.Mutex
 	speedOwner         string
 	speedRefusal       string
 	pendingSpeedXray   *pendingSpeedXray
 	speedMihomoRefusal string
+	pendingSpeedMihomo *pendingSpeedMihomo
 	speedMihomoClear   func(string)
+	speedXraySlot      chan struct{}
+	speedMihomoSlot    chan struct{}
 }
 
 // New создаёт сервис. Слой, сервис источников и источник «установленных ядер»
@@ -212,7 +214,8 @@ func New(d Deps) (*Service, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{d: d, ctx: ctx, cancel: cancel, gens: map[string][]configlayer.GeneratedFile{}, provs: map[string][]byte{},
 		repick: groupNotes{prefix: noticeRepickPrefix}, selNotes: groupNotes{prefix: noticeSelectPrefix},
-		schedNotes: groupNotes{prefix: noticeSchedulePrefix}}
+		schedNotes:    groupNotes{prefix: noticeSchedulePrefix},
+		speedXraySlot: make(chan struct{}, 1), speedMihomoSlot: make(chan struct{}, 1)}
 	return s, nil
 }
 
@@ -267,6 +270,15 @@ func (s *Service) CleanupSpeedState() {
 	// запущенного ядра здесь не снимаются: их убирает следующий штатный Apply.
 	s.deleteSpeedXrayState()
 	s.deleteSpeedMihomoState()
+}
+
+// ResetPendingSpeed сбрасывает некоммитнутое отложенное состояние путей замера
+// Xray и Mihomo после ошибки или отката Pipeline.Run.
+func (s *Service) ResetPendingSpeed() {
+	s.speedMu.Lock()
+	s.pendingSpeedXray = nil
+	s.pendingSpeedMihomo = nil
+	s.speedMu.Unlock()
 }
 
 // Context — контекст жизни сервиса: отменяется Stop.
@@ -339,7 +351,7 @@ func draftSourceIDs(draft configlayer.Sections) map[string]bool {
 // умолчанию не получают: до 1.0.0 без миграций (U-07). «Мои узлы» без записей
 // источником не считаются (sources.SourcePresent).
 func (s *Service) draftExtras(st configlayer.StateView, added []string) (map[string]json.RawMessage, error) {
-	if len(added) == 0 {
+	if len(added) == 0 || draftHasAnySource(st.Draft) {
 		return nil, nil
 	}
 	cfg, err := parseGroups(st.Draft[GroupsSection])
@@ -347,36 +359,73 @@ func (s *Service) draftExtras(st configlayer.StateView, added []string) (map[str
 		// Испорченную секцию сообщает проверка; добавлению источника она не мешает.
 		return nil, nil
 	}
-	for name, raw := range st.Draft {
-		if sources.SourcePresent(name, raw) {
-			return nil, nil
-		}
-	}
 	rules, err := parseRules(st.Draft[RulesSection])
 	if err != nil {
 		rules = RulesConfig{}
 	}
-	taken := takenIDs(cfg.Items, rules.Items)
-	autoID, err := s.newUniqueID(taken)
-	if err != nil {
-		return nil, err
-	}
-	taken[autoID] = true
-	proxyID, err := s.newUniqueID(taken)
-	if err != nil {
+	if err := s.appendDefaultGroups(&cfg, takenIDs(cfg.Items, rules.Items)); err != nil {
 		return nil, err
 	}
 	cfg.DefaultsDone = true
-	cfg.Items = append(cfg.Items,
-		Group{ID: autoID, Name: defaultAutoGroupName, Mode: ModeAuto, Sources: GroupSources{All: true}},
-		Group{ID: proxyID, Name: defaultProxyGroupName, Mode: ModeManual, Sources: GroupSources{All: true},
-			Members: []Member{{Kind: KindGroup, ID: autoID}}},
-	)
 	raw, err := encodeGroups(cfg)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]json.RawMessage{GroupsSection: raw}, nil
+}
+
+func draftHasAnySource(draft map[string]json.RawMessage) bool {
+	for name, raw := range draft {
+		if sources.SourcePresent(name, raw) {
+			return true
+		}
+	}
+	return false
+}
+
+func findDefaultGroups(items []Group) (autoID string, hasAuto, hasProxy bool) {
+	for _, g := range items {
+		name := strings.TrimSpace(g.Name)
+		if strings.EqualFold(name, defaultAutoGroupName) {
+			hasAuto = true
+			if autoID == "" {
+				autoID = g.ID
+			}
+		} else if strings.EqualFold(name, defaultProxyGroupName) {
+			hasProxy = true
+		}
+	}
+	return autoID, hasAuto, hasProxy
+}
+
+func (s *Service) appendDefaultGroups(cfg *GroupsConfig, taken map[string]bool) error {
+	autoID, hasAuto, hasProxy := findDefaultGroups(cfg.Items)
+	if !hasAuto {
+		id, err := s.newUniqueID(taken)
+		if err != nil {
+			return err
+		}
+		autoID = id
+		taken[autoID] = true
+		cfg.Items = append(cfg.Items,
+			Group{ID: autoID, Name: defaultAutoGroupName, Mode: ModeAuto, Sources: GroupSources{All: true}},
+		)
+	}
+	if !hasProxy {
+		proxyID, err := s.newUniqueID(taken)
+		if err != nil {
+			return err
+		}
+		var members []Member
+		if autoID != "" {
+			members = []Member{{Kind: KindGroup, ID: autoID}}
+		}
+		cfg.Items = append(cfg.Items,
+			Group{ID: proxyID, Name: defaultProxyGroupName, Mode: ModeManual, Sources: GroupSources{All: true},
+				Members: members},
+		)
+	}
+	return nil
 }
 
 // edit читает состояние, проверяет ревизию и записывает секции, которые вернул
