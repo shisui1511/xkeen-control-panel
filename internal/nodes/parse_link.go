@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -107,20 +108,38 @@ func linkURL(body string) (*url.URL, string, int, error) {
 	return u, host, port, nil
 }
 
-// lowerQuery приводит имена параметров к нижнему регистру (первое значение
-// побеждает): клиенты пишут serviceName, servicename и service_name по-разному.
+// lowerQuery приводит имена параметров к нижнему регистру детерминированно
+// (исходные ключи сортируются лексикографически перед приведением к нижнему
+// регистру, чтобы при дубликатах вроде sni/SNI выбор не зависел от порядка map).
 func lowerQuery(q url.Values) map[string]string {
+	keys := make([]string, 0, len(q))
+	for k := range q {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
 	out := make(map[string]string, len(q))
-	for k, v := range q {
+	for _, rawKey := range keys {
+		v := q[rawKey]
 		if len(v) == 0 {
 			continue
 		}
-		k = strings.ToLower(strings.TrimSpace(k))
+		k := strings.ToLower(strings.TrimSpace(rawKey))
 		if _, dup := out[k]; !dup {
 			out[k] = strings.TrimSpace(v[0])
 		}
 	}
 	return out
+}
+
+// queryInsecure проверяет все распространённые флаги отключения проверки
+// сертификата TLS в параметрах share-ссылок.
+func queryInsecure(q map[string]string) bool {
+	for _, k := range []string{"allow_insecure", "allowinsecure", "insecure", "skip-cert-verify", "skip_cert_verify"} {
+		if truthy(q[k]) {
+			return true
+		}
+	}
+	return false
 }
 
 // pick возвращает первое непустое значение из перечисленных параметров.
@@ -175,8 +194,11 @@ func applyStream(n *Node, q map[string]string, defaultSecurity string) error {
 	n.Transport.ServiceName = pick(q, "servicename", "service_name")
 	n.Transport.Mode = q["mode"]
 	n.Transport.HeaderType = pick(q, "headertype", "header_type")
-	if n.Transport.Network == "kcp" && n.Transport.Path == "" {
-		n.Transport.Path = q["seed"]
+	if n.Transport.Network == "kcp" {
+		n.Transport.HeaderType = normKCPHeaderType(n.Transport.HeaderType)
+		if n.Transport.Path == "" {
+			n.Transport.Path = q["seed"]
+		}
 	}
 	if extra := q["extra"]; extra != "" {
 		dec := json.NewDecoder(bytes.NewReader([]byte(extra)))
@@ -197,15 +219,15 @@ func applyStream(n *Node, q map[string]string, defaultSecurity string) error {
 		SNI:         pick(q, "sni", "peer", "servername"),
 		ALPN:        splitList(q["alpn"]),
 		Fingerprint: q["fp"],
-		Insecure:    truthy(q["allowinsecure"]) || truthy(q["insecure"]),
-		PinSHA256:   splitList(pick(q, "pcs", "pinsha256")),
+		Insecure:    queryInsecure(q),
+		PinSHA256:   splitList(pick(q, "pcs", "pinsha256", "pin_sha256")),
 	}
 	switch security {
 	case "tls", "xtls":
 		n.TLS = tls
 	case "reality":
 		n.TLS = tls
-		n.Reality = &Reality{PublicKey: q["pbk"], ShortID: q["sid"], SpiderX: q["spx"]}
+		n.Reality = &Reality{PublicKey: strings.TrimSpace(q["pbk"]), ShortID: q["sid"], SpiderX: q["spx"]}
 	}
 	return nil
 }
@@ -325,17 +347,45 @@ func parseVmess(line string) (Node, error) {
 	case "xhttp":
 		tr.Path = jsonString(m["path"])
 		tr.Mode = typ
+		if extra, has := m["extra"]; has && extra != nil {
+			switch ex := extra.(type) {
+			case map[string]any:
+				if len(ex) > 0 {
+					tr.XHTTP = deepCopyMap(ex)
+				}
+			case string:
+				if s := strings.TrimSpace(ex); s != "" {
+					dec := json.NewDecoder(bytes.NewReader([]byte(s)))
+					dec.UseNumber()
+					var em map[string]any
+					if err := dec.Decode(&em); err != nil {
+						return Node{}, NewError(CodeJSONError, "field", "extra")
+					}
+					tr.XHTTP = em
+				}
+			}
+		}
+	case "kcp":
+		tr.Path = jsonString(m["path"])
+		tr.HeaderType = normKCPHeaderType(typ)
 	default:
 		tr.Path = jsonString(m["path"])
 		tr.HeaderType = typ
 	}
 	if strings.EqualFold(jsonString(m["tls"]), "tls") {
+		vmQ := map[string]string{
+			"allow_insecure":   jsonString(m["allow_insecure"]),
+			"allowinsecure":    orDefault(jsonString(m["allowInsecure"]), jsonString(m["allowinsecure"])),
+			"insecure":         jsonString(m["insecure"]),
+			"skip-cert-verify": jsonString(m["skip-cert-verify"]),
+			"skip_cert_verify": jsonString(m["skip_cert_verify"]),
+		}
 		n.TLS = &TLS{
 			Enabled:     true,
 			SNI:         orDefault(jsonString(m["sni"]), tr.Host),
 			ALPN:        splitList(jsonString(m["alpn"])),
 			Fingerprint: jsonString(m["fp"]),
-			Insecure:    truthy(jsonString(m["allowInsecure"])),
+			Insecure:    queryInsecure(vmQ),
 		}
 	}
 	return n, nil
@@ -477,7 +527,7 @@ func parseHysteria(line, protocol string) (Node, error) {
 			Enabled:   true,
 			SNI:       pick(q, "sni", "peer"),
 			ALPN:      splitList(q["alpn"]),
-			Insecure:  truthy(pick(q, "insecure", "skip-cert-verify", "skip_cert_verify", "allowinsecure")),
+			Insecure:  queryInsecure(q),
 			PinSHA256: splitList(pick(q, "pinsha256", "pin_sha256")),
 		},
 	}
@@ -496,14 +546,25 @@ func parseTUIC(line string) (Node, error) {
 	if u.User == nil || u.User.Username() == "" {
 		return Node{}, NewError(CodeUnrecognized)
 	}
-	pw, _ := u.User.Password()
+	uuid := u.User.Username()
+	pw, hasPass := u.User.Password()
+	if !hasPass {
+		// В ссылках tuic://uuid%3Apass@host двоеточие экранировано, и net/url
+		// отдаёт всю пару в Username() уже после процентного декодирования.
+		if id, p, ok := strings.Cut(uuid, ":"); ok {
+			uuid, pw = id, p
+		}
+	}
+	if uuid == "" {
+		return Node{}, NewError(CodeUnrecognized)
+	}
 	q := lowerQuery(u.Query())
 	n := Node{
 		Name:     name,
 		Protocol: "tuic",
 		Host:     host,
 		Port:     port,
-		UUID:     u.User.Username(),
+		UUID:     uuid,
 		Password: pw,
 		TUIC: &TUIC{
 			CongestionControl: pick(q, "congestion_control", "congestion-control", "congestion", "congestion_controller"),
@@ -511,10 +572,11 @@ func parseTUIC(line string) (Node, error) {
 			ReduceRTT:         truthy(pick(q, "reduce_rtt", "reduce-rtt")),
 		},
 		TLS: &TLS{
-			Enabled:  true,
-			SNI:      pick(q, "sni", "peer"),
-			ALPN:     splitList(q["alpn"]),
-			Insecure: truthy(pick(q, "allow_insecure", "allowinsecure", "insecure")),
+			Enabled:   true,
+			SNI:       pick(q, "sni", "peer"),
+			ALPN:      splitList(q["alpn"]),
+			Insecure:  queryInsecure(q),
+			PinSHA256: splitList(pick(q, "pinsha256", "pin_sha256")),
 		},
 	}
 	if n.Name == "" {
@@ -561,13 +623,21 @@ func parseWireGuard(line string) (Node, error) {
 	if err != nil {
 		return Node{}, err
 	}
-	// Имена параметров приводятся к виду publickey, presharedkey, allowedips.
-	q := map[string]string{}
-	for k, v := range u.Query() {
+	// Имена параметров приводятся к виду publickey, presharedkey, allowedips;
+	// исходные ключи сортируются для детерминированного выбора при дубликатах.
+	rawQ := u.Query()
+	keys := make([]string, 0, len(rawQ))
+	for k := range rawQ {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	q := make(map[string]string, len(rawQ))
+	for _, rawKey := range keys {
+		v := rawQ[rawKey]
 		if len(v) == 0 {
 			continue
 		}
-		k = strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(strings.TrimSpace(k)))
+		k := strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(strings.TrimSpace(rawKey)))
 		if _, dup := q[k]; !dup {
 			q[k] = strings.TrimSpace(v[0])
 		}

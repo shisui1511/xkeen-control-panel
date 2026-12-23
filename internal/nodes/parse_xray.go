@@ -374,7 +374,7 @@ func xrayStreamIR(n *Node, ss map[string]any) {
 	case "kcp":
 		if k := mapOf(ss["kcpSettings"]); k != nil {
 			t.Path = strOf(k["seed"])
-			t.HeaderType = strOf(mapOf(k["header"])["type"])
+			t.HeaderType = normKCPHeaderType(strOf(mapOf(k["header"])["type"]))
 		}
 	case "h2", "http":
 		if h := mapOf(ss["httpSettings"]); h != nil {
@@ -382,8 +382,9 @@ func xrayStreamIR(n *Node, ss map[string]any) {
 			t.Host = firstStr(h["host"])
 		}
 	}
+	xrayFinalmaskIR(n, ss)
 
-	security := strings.ToLower(strOf(ss["security"]))
+	security := strings.ToLower(strings.TrimSpace(strOf(ss["security"])))
 	switch {
 	case security == "reality":
 		rs := mapOf(ss["realitySettings"])
@@ -393,11 +394,13 @@ func xrayStreamIR(n *Node, ss map[string]any) {
 			Fingerprint: strOf(rs["fingerprint"]),
 		}
 		n.Reality = &Reality{
-			PublicKey: strOf(rs["publicKey"]),
+			PublicKey: strings.TrimSpace(pickStr(rs, "publicKey", "password")),
 			ShortID:   strOf(rs["shortId"]),
 			SpiderX:   strOf(rs["spiderX"]),
 		}
-	case mapOf(ss["tlsSettings"]) != nil:
+	case security == "none":
+		// Явно выключенный TLS: даже пустой или остаточный tlsSettings не включает TLS.
+	case security == "tls" || security == "xtls":
 		ts := mapOf(ss["tlsSettings"])
 		n.TLS = &TLS{
 			Enabled:     true,
@@ -407,8 +410,85 @@ func xrayStreamIR(n *Node, ss map[string]any) {
 			Insecure:    rawTruthy(ts["allowInsecure"]),
 			PinSHA256:   strListOf(ts["pinnedPeerCertSha256"]),
 		}
-	case security == "tls" || security == "xtls":
-		n.TLS = &TLS{Enabled: true}
+	case security == "" && hasXrayTLSFields(mapOf(ss["tlsSettings"])):
+		ts := mapOf(ss["tlsSettings"])
+		n.TLS = &TLS{
+			Enabled:     true,
+			SNI:         strOf(ts["serverName"]),
+			ALPN:        strListOf(ts["alpn"]),
+			Fingerprint: strOf(ts["fingerprint"]),
+			Insecure:    rawTruthy(ts["allowInsecure"]),
+			PinSHA256:   strListOf(ts["pinnedPeerCertSha256"]),
+		}
+	}
+}
+
+// hasXrayTLSFields сообщает, что в tlsSettings заданы реальные параметры TLS,
+// а не пустая заглушка {}.
+func hasXrayTLSFields(ts map[string]any) bool {
+	if len(ts) == 0 {
+		return false
+	}
+	return strOf(ts["serverName"]) != "" ||
+		len(strListOf(ts["alpn"])) > 0 ||
+		strOf(ts["fingerprint"]) != "" ||
+		rawTruthy(ts["allowInsecure"]) ||
+		len(strListOf(ts["pinnedPeerCertSha256"])) > 0
+}
+
+// xrayFinalmaskIR переносит streamSettings.finalmask в IR: для mKCP извлекает
+// заголовок и seed из mkcp-legacy / header-* / mkcp-aes128gcm и отмечает наличие
+// finalmask для матрицы возможностей (Mihomo маскировку finalmask не выражает).
+func xrayFinalmaskIR(n *Node, ss map[string]any) {
+	fm := mapOf(ss["finalmask"])
+	if len(fm) == 0 {
+		return
+	}
+	t := &n.Transport
+	hasTCP := len(listOf(fm["tcp"])) > 0
+	udpList := listOf(fm["udp"])
+	hasUDP := len(udpList) > 0
+	hasQuic := len(mapOf(fm["quicParams"])) > 0
+	hasOther := false
+	for k, v := range fm {
+		if k != "tcp" && k != "udp" && k != "quicParams" && v != nil {
+			hasOther = true
+			break
+		}
+	}
+	if t.Network == "kcp" && hasUDP {
+		for _, e := range udpList {
+			item := mapOf(e)
+			if item == nil {
+				continue
+			}
+			typ := strings.ToLower(strings.TrimSpace(strOf(item["type"])))
+			settings := mapOf(item["settings"])
+			switch {
+			case typ == "mkcp-legacy":
+				if h := normKCPHeaderType(strOf(settings["header"])); h != "" && t.HeaderType == "" {
+					t.HeaderType = h
+				}
+				if v := strOf(settings["value"]); v != "" && t.Path == "" {
+					t.Path = v
+				}
+			case strings.HasPrefix(typ, "header-"):
+				if h := normKCPHeaderType(strings.TrimPrefix(typ, "header-")); h != "" && t.HeaderType == "" {
+					t.HeaderType = h
+				}
+			case typ == "mkcp-aes128gcm":
+				if pw := strOf(settings["password"]); pw != "" && t.Path == "" {
+					t.Path = pw
+				}
+			}
+		}
+	}
+	// У hysteria2 в Xray JSON finalmask.quicParams задаёт параметры самого QUIC
+	// (congestion/debug), а не внешнюю обфускацию: без tcp/udp-масок узел остаётся
+	// совместимым с Mihomo. Любые tcp/udp-маски или quicParams на прочих протоколах
+	// Mihomo не выражает.
+	if hasTCP || hasUDP || hasOther || (hasQuic && normProtocol(n.Protocol) != "hysteria2") {
+		t.Finalmask = true
 	}
 }
 

@@ -26,6 +26,8 @@ type Gate struct {
 // доступно»; неустановленное ядро оценивается по CapsLatest.
 type Caps struct {
 	XrayXHTTP        Gate
+	XrayFinalmask    Gate
+	XrayMKCPLegacy   Gate
 	XraySessionID    Gate
 	MihomoXHTTP      Gate
 	MihomoXHTTPReuse Gate
@@ -41,6 +43,8 @@ type Caps struct {
 func CapsLatest() Caps {
 	return Caps{
 		XrayXHTTP:        Gate{OK: true, Min: "24.11.21"},
+		XrayFinalmask:    Gate{OK: true, Min: "26.2.6"},
+		XrayMKCPLegacy:   Gate{OK: true, Min: "26.6.22"},
 		XraySessionID:    Gate{OK: true, Min: "26.6.22"},
 		MihomoXHTTP:      Gate{OK: true, Min: "1.19.22"},
 		MihomoXHTTPReuse: Gate{OK: true, Min: "1.19.23"},
@@ -100,7 +104,7 @@ func supportXray(n Node, c Caps) Verdict {
 			return needs(CodeNeedsXray, c.XraySessionID)
 		}
 	}
-	if _, err := XrayOutbound(n, "xcp-probe"); err != nil {
+	if _, err := XrayOutboundWithCaps(n, "xcp-probe", c); err != nil {
 		return fromError(err)
 	}
 	return Verdict{OK: true, Notes: levelBNotes(n, kernelXray)}

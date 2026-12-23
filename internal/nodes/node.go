@@ -29,6 +29,9 @@ type Transport struct {
 	Mode        string
 	HeaderType  string
 	XHTTP       map[string]any
+	// Finalmask — у узла в Xray задана маскировка streamSettings.finalmask,
+	// которую Mihomo не выражает. omitempty сохраняет хэш снимков без неё.
+	Finalmask bool `json:"Finalmask,omitempty"`
 }
 
 // TLS — параметры TLS (в том числе для Reality: SNI, ALPN, отпечаток).
@@ -180,7 +183,11 @@ func transportFingerprint(n Node) string {
 		pbk = n.Reality.PublicKey
 	}
 	t := n.Transport
-	return Hash8(t.Network + "|" + t.Path + "|" + t.Host + "|" + t.ServiceName + "|" + sni + "|" + pbk)
+	fm := ""
+	if t.Finalmask {
+		fm = "|fm"
+	}
+	return Hash8(t.Network + "|" + t.Path + "|" + t.Host + "|" + t.ServiceName + "|" + sni + "|" + pbk + fm)
 }
 
 // Uniq присваивает узлам источника ключи. Полные дубли (та же идентичность и

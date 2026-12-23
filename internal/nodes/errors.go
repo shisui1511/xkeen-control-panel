@@ -45,6 +45,8 @@ const (
 	CodeXHTTPBadMode           = "xhttp_bad_mode"
 	CodeUnsupportedType        = "unsupported_type"
 	CodeKCPMihomo              = "kcp_mihomo"
+	CodeFinalmaskMihomo        = "finalmask_mihomo"
+	CodeRealityNoPublicKey     = "reality_no_public_key"
 	CodeStub                   = "stub"
 	CodeNoteUDPDropped         = "note_udp_dropped"
 	CodeNoteSpiderXDropped     = "note_spiderx_dropped"
@@ -122,6 +124,7 @@ func AllCodes() []string {
 		CodeAWGXray, CodeHysteria2Xray, CodeSSPluginXray, CodeXrayNoHTTPTransport,
 		CodeXrayNoInsecure, CodeXrayForbiddenKey, CodeXHTTPUnknownField,
 		CodeXHTTPDownloadSettings, CodeXHTTPBadMode, CodeUnsupportedType, CodeKCPMihomo,
+		CodeFinalmaskMihomo, CodeRealityNoPublicKey,
 		CodeStub, CodeNoteUDPDropped, CodeNoteSpiderXDropped, CodeNotePacketEncDropped,
 		CodeNoteChainRemoved, CodeNoteFingerprintDropped, CodePinNotExpressible, CodeNotePinDropped,
 	}

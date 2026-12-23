@@ -518,6 +518,10 @@ func clashStreamIR(n *Node, raw map[string]any, trojan bool) {
 	if trojan && !tlsSet {
 		tlsOn = true
 	}
+	if reality != nil && len(reality) == 0 && !tlsOn {
+		// Пустой reality-opts: {} при выключенном TLS не активирует ни TLS, ни Reality.
+		reality = nil
+	}
 	if !tlsOn && reality == nil {
 		return
 	}
@@ -533,7 +537,10 @@ func clashStreamIR(n *Node, raw map[string]any, trojan bool) {
 	}
 	n.TLS = tls
 	if reality != nil {
-		n.Reality = &Reality{PublicKey: strOf(reality["public-key"]), ShortID: strOf(reality["short-id"])}
+		n.Reality = &Reality{
+			PublicKey: strings.TrimSpace(strOf(reality["public-key"])),
+			ShortID:   strOf(reality["short-id"]),
+		}
 	}
 }
 

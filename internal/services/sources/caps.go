@@ -38,6 +38,8 @@ func (s *Service) caps(installed configlayer.InstalledKernels) nodes.Caps {
 	}
 	return nodes.Caps{
 		XrayXHTTP:        gateFor(kernelXray, xVer, configlayer.FeatureXrayXHTTP, x, latest.XrayXHTTP),
+		XrayFinalmask:    gateFor(kernelXray, xVer, configlayer.FeatureXrayFinalmask, x, latest.XrayFinalmask),
+		XrayMKCPLegacy:   gateFor(kernelXray, xVer, configlayer.FeatureXrayMKCPLegacy, x, latest.XrayMKCPLegacy),
 		XraySessionID:    gateFor(kernelXray, xVer, configlayer.FeatureXraySessionIDFields, x, latest.XraySessionID),
 		MihomoXHTTP:      gateFor(kernelMihomo, mVer, configlayer.FeatureMihomoXHTTP, m, latest.MihomoXHTTP),
 		MihomoXHTTPReuse: gateFor(kernelMihomo, mVer, configlayer.FeatureMihomoXHTTPReuse, m, latest.MihomoXHTTPReuse),

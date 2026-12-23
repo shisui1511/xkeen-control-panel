@@ -50,6 +50,12 @@ const (
 
 	// Функции узлов (145, D-21). Пороги — по релизам ядер.
 	FeatureXrayXHTTP Feature = "xray_xhttp"
+	// FeatureXrayFinalmask — слой маскировки streamSettings.finalmask (в Xray 26.2.6+
+	// удалены kcpSettings.header и kcpSettings.seed, вместо них finalmask.udp).
+	FeatureXrayFinalmask Feature = "xray_finalmask"
+	// FeatureXrayMKCPLegacy — объединённый тип finalmask.udp «mkcp-legacy» с полями
+	// header и value (Xray >= 26.6.22).
+	FeatureXrayMKCPLegacy Feature = "xray_mkcp_legacy"
 	// FeatureXraySessionIDFields — поля sessionID транспорта xhttp. Порог взят по
 	// истории коммитов Xray и не бисектован (A9): проверка на роутере в 145-16.
 	FeatureXraySessionIDFields Feature = "xray_xhttp_session_id"
@@ -86,6 +92,8 @@ var featureThresholds = map[Feature]featureThreshold{
 	FeatureMihomoGroups:         {kernelMihomo, "1.19.27"},
 
 	FeatureXrayXHTTP:           {kernelXray, "24.11.21"},
+	FeatureXrayFinalmask:       {kernelXray, "26.2.6"},
+	FeatureXrayMKCPLegacy:      {kernelXray, "26.6.22"},
 	FeatureXraySessionIDFields: {kernelXray, "26.6.22"},
 	FeatureMihomoXHTTP:         {kernelMihomo, "1.19.22"},
 	FeatureMihomoXHTTPReuse:    {kernelMihomo, "1.19.23"},
