@@ -261,7 +261,8 @@ func mergeNotes(a, b []string) []string {
 }
 
 // fingerprintEmitted — эмиттер ядра пишет отпечаток uTLS этого узла: TLS или
-// Reality у протоколов с транспортом (у hysteria2, tuic и wireguard отпечатка нет).
+// Reality у протоколов с транспортом (у tuic и wireguard отпечатка нет; у
+// hysteria2 отпечаток эмитится только в Xray).
 func fingerprintEmitted(n Node, kernel string) bool {
 	if !n.TLS.Enabled && n.Reality == nil {
 		return false
@@ -269,7 +270,7 @@ func fingerprintEmitted(n Node, kernel string) bool {
 	switch normProtocol(n.Protocol) {
 	case "vless", "vmess", "trojan":
 		return true
-	case "shadowsocks", "socks", "http":
+	case "shadowsocks", "socks", "http", "hysteria2":
 		return kernel == kernelXray
 	case "anytls":
 		return kernel == kernelMihomo && n.TLS.Fingerprint != ""

@@ -288,4 +288,49 @@ func TestRouterMask(t *testing.T) {
 			t.Errorf("RedactSensitiveText оставил часть ключа/пароля со '/' или '@': %q", leak[:4])
 		}
 	}
+
+	// Неэкранированные '#'/'?' в пароле перед '@', битый trojan без '@', многострочный
+	// перенесённый vpn:// и экранированный JSON (\"id\", \"secretKey\", \"pass\", \"auth_data\").
+	const (
+		dotHashPass = "Secret.Pass1#TailOne"
+		qMarkPass   = "SecretPass2?TailTwo"
+		noAtPass    = "BareTrojan.SecretPass3"
+		wrapLine2   = "SecondLineSecretVPNPayload9876543210abcdef"
+		escWGSec    = "EscapedXrayWGSecretKey1234567890abcdefg="
+		escAuthTok  = "EscapedAuthDataToken9911"
+		escSocksPw  = "EscapedSocksPass8822"
+		escIDUUID   = "44444444-4444-4444-8444-444444444444"
+	)
+	edgeInput := strings.Join([]string{
+		"trojan://" + dotHashPass + "@node2.example:443",
+		"anytls://" + qMarkPass + "@node4.example:443",
+		"trojan://" + noAtPass,
+		"vpn://" + vpnBody + "\n" + wrapLine2,
+		`{"last_config":"{\"id\":\"` + escIDUUID + `\",\"secretKey\":\"` + escWGSec + `\",\"pass\":\"` + escSocksPw + `\",\"auth_data\":{\"token\":\"` + escAuthTok + `\"}}"}`,
+	}, "\n")
+	recEdge := Recognize(Input{Text: strings.Join([]string{
+		"trojan://" + dotHashPass + "@node2.example:443",
+		"anytls://" + qMarkPass + "@node4.example:443",
+		"trojan://" + noAtPass,
+	}, "\n") + "\n"})
+	for _, e := range recEdge.Errors {
+		for _, leak := range []string{"Secret.Pass1", "TailOne", "SecretPass2", "TailTwo", "BareTrojan", "SecretPass3"} {
+			if strings.Contains(e.Fragment, leak) {
+				t.Errorf("Fragment строки %d раскрыл пароль с '#'/'?' или без '@': %q", e.Line, e.Fragment)
+			}
+		}
+	}
+	maskedEdge := MaskText(edgeInput, nil)
+	redactedEdge := utils.RedactSensitiveText(edgeInput)
+	for _, leak := range []string{
+		"Secret.Pass1", "TailOne", "SecretPass2", "TailTwo", "BareTrojan", "SecretPass3",
+		wrapLine2[:10], escWGSec, escAuthTok, escSocksPw, escIDUUID,
+	} {
+		if strings.Contains(maskedEdge, leak) {
+			t.Errorf("MaskText оставил краевой секрет %q…", leak[:min(6, len(leak))])
+		}
+		if strings.Contains(redactedEdge, leak) {
+			t.Errorf("RedactSensitiveText оставил краевой секрет %q…", leak[:min(6, len(leak))])
+		}
+	}
 }

@@ -20,162 +20,64 @@ import (
 
 const maxLogSize = 512 * 1024 // 512 KB
 
-var sensitiveYAMLKeys = map[string]bool{
-	"password":              true,
-	"password_hash":         true,
-	"password-hash":         true,
-	"passwordhash":          true,
-	"secret":                true,
-	"mihomo_secret":         true,
-	"mihomo-secret":         true,
-	"mihomosecret":          true,
-	"secret-key":            true,
-	"secret_key":            true,
-	"secretkey":             true,
-	"obfs-password":         true,
-	"obfs_password":         true,
-	"obfspassword":          true,
-	"auth-str":              true,
-	"auth_str":              true,
-	"authstr":               true,
-	"auth":                  true,
-	"shortid":               true,
-	"short_id":              true,
-	"short-id":              true,
-	"shortids":              true,
-	"short_ids":             true,
-	"short-ids":             true,
-	"url":                   true,
-	"username":              true,
-	"user":                  true,
-	"uuid":                  true,
-	"public-key":            true,
-	"public_key":            true,
-	"publickey":             true,
-	"private-key":           true,
-	"private_key":           true,
-	"privatekey":            true,
-	"client_priv_key":       true,
-	"client-priv-key":       true,
-	"clientprivkey":         true,
-	"client_private_key":    true,
-	"client-private-key":    true,
-	"clientprivatekey":      true,
-	"client_uuid":           true,
-	"client-uuid":           true,
-	"clientuuid":            true,
-	"token":                 true,
-	"access_token":          true,
-	"access-token":          true,
-	"accesstoken":           true,
-	"api_key":               true,
-	"api-key":               true,
-	"apikey":                true,
-	"auth_data":             true,
-	"auth-data":             true,
-	"authdata":              true,
-	"vpn_key":               true,
-	"vpn-key":               true,
-	"vpnkey":                true,
-	"ech-key":               true,
-	"ech_key":               true,
-	"echkey":                true,
-	"echserverkeys":         true,
-	"ech_server_keys":       true,
-	"ech-server-keys":       true,
-	"header-protection-key": true,
-	"header_protection_key": true,
-	"headerprotectionkey":   true,
-	"pre-shared-key":        true,
-	"pre_shared_key":        true,
-	"presharedkey":          true,
-	"preshared_key":         true,
-	"preshared-key":         true,
-	"psk_key":               true,
-	"psk-key":               true,
-	"pskkey":                true,
-	"psk":                   true,
+var diagKeyReplacer = strings.NewReplacer("-", "", "_", "")
+
+func normDiagKey(k string) string {
+	return strings.ToLower(diagKeyReplacer.Replace(strings.TrimSpace(k)))
 }
 
-// sensitiveJSONKeys stores all keys in lower case; lookups lower-case the key
-// first (see sanitizeJSONNode), so camelCase / PascalCase / kebab / snake forms
-// are all covered by a single entry.
-var sensitiveJSONKeys = map[string]bool{
-	"id":                    true,
-	"uuid":                  true,
-	"secret":                true,
-	"mihomo_secret":         true,
-	"mihomo-secret":         true,
-	"mihomosecret":          true,
-	"secret-key":            true,
-	"secret_key":            true,
-	"secretkey":             true,
-	"password":              true,
-	"password_hash":         true,
-	"password-hash":         true,
-	"passwordhash":          true,
-	"obfs-password":         true,
-	"obfs_password":         true,
-	"obfspassword":          true,
-	"auth-str":              true,
-	"auth_str":              true,
-	"authstr":               true,
-	"auth":                  true,
-	"shortid":               true,
-	"short_id":              true,
-	"short-id":              true,
-	"shortids":              true,
-	"short_ids":             true,
-	"short-ids":             true,
-	"url":                   true,
-	"username":              true,
-	"user":                  true,
-	"publickey":             true,
-	"public_key":            true,
-	"public-key":            true,
-	"privatekey":            true,
-	"private_key":           true,
-	"private-key":           true,
-	"client_priv_key":       true,
-	"client-priv-key":       true,
-	"clientprivkey":         true,
-	"client_private_key":    true,
-	"client-private-key":    true,
-	"clientprivatekey":      true,
-	"client_uuid":           true,
-	"client-uuid":           true,
-	"clientuuid":            true,
-	"token":                 true,
-	"access_token":          true,
-	"access-token":          true,
-	"accesstoken":           true,
-	"api_key":               true,
-	"api-key":               true,
-	"apikey":                true,
-	"auth_data":             true,
-	"auth-data":             true,
-	"authdata":              true,
-	"vpn_key":               true,
-	"vpn-key":               true,
-	"vpnkey":                true,
-	"ech-key":               true,
-	"ech_key":               true,
-	"echkey":                true,
-	"echserverkeys":         true,
-	"ech_server_keys":       true,
-	"ech-server-keys":       true,
-	"header-protection-key": true,
-	"header_protection_key": true,
-	"headerprotectionkey":   true,
-	"pre-shared-key":        true,
-	"pre_shared_key":        true,
-	"presharedkey":          true,
-	"preshared_key":         true,
-	"preshared-key":         true,
-	"psk_key":               true,
-	"psk-key":               true,
-	"pskkey":                true,
-	"psk":                   true,
+// sensitiveDiagNormKeys contains normalized (lowercase, without '-' or '_')
+// sensitive key names redacted in both YAML and JSON diagnostic files.
+var sensitiveDiagNormKeys = map[string]bool{
+	"password":            true,
+	"pass":                true,
+	"passwd":              true,
+	"pwd":                 true,
+	"passwordhash":        true,
+	"secret":              true,
+	"mihomosecret":        true,
+	"secretkey":           true,
+	"obfspassword":        true,
+	"authstr":             true,
+	"auth":                true,
+	"authpayload":         true,
+	"authdata":            true,
+	"authentication":      true,
+	"shortid":             true,
+	"shortids":            true,
+	"url":                 true,
+	"username":            true,
+	"user":                true,
+	"uuid":                true,
+	"clientuuid":          true,
+	"publickey":           true,
+	"privatekey":          true,
+	"clientprivkey":       true,
+	"clientprivatekey":    true,
+	"serverprivkey":       true,
+	"serverprivatekey":    true,
+	"token":               true,
+	"accesstoken":         true,
+	"apikey":              true,
+	"vpnkey":              true,
+	"echkey":              true,
+	"echserverkeys":       true,
+	"headerprotectionkey": true,
+	"presharedkey":        true,
+	"pskkey":              true,
+	"psk":                 true,
+	"decryption":          true,
+	"mldsa65seed":         true,
+	"seed":                true,
+}
+
+func isSensitiveYAMLKey(k string) bool {
+	return sensitiveDiagNormKeys[normDiagKey(k)]
+}
+
+func isSensitiveJSONKey(k string) bool {
+	nk := normDiagKey(k)
+	return nk == "id" || sensitiveDiagNormKeys[nk]
 }
 
 // sanitizeYAML parses YAML data, recursively replaces sensitive keys with
@@ -196,7 +98,7 @@ func sanitizeYAMLNode(v interface{}) interface{} {
 	switch node := v.(type) {
 	case map[string]interface{}:
 		for k, val := range node {
-			if sensitiveYAMLKeys[strings.ToLower(k)] {
+			if isSensitiveYAMLKey(k) {
 				node[k] = "*REDACTED*"
 			} else {
 				node[k] = sanitizeYAMLNode(val)
@@ -205,7 +107,7 @@ func sanitizeYAMLNode(v interface{}) interface{} {
 		return node
 	case map[interface{}]interface{}:
 		for k, val := range node {
-			if strK, ok := k.(string); ok && sensitiveYAMLKeys[strings.ToLower(strK)] {
+			if strK, ok := k.(string); ok && isSensitiveYAMLKey(strK) {
 				node[k] = "*REDACTED*"
 			} else {
 				node[k] = sanitizeYAMLNode(val)
@@ -279,7 +181,7 @@ func sanitizeJSONNode(v interface{}) interface{} {
 	switch node := v.(type) {
 	case map[string]interface{}:
 		for k, val := range node {
-			if sensitiveJSONKeys[strings.ToLower(k)] {
+			if isSensitiveJSONKey(k) {
 				node[k] = "*REDACTED*"
 			} else {
 				node[k] = sanitizeJSONNode(val)

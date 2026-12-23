@@ -828,9 +828,11 @@ func TestRouterParseClashErrors(t *testing.T) {
 			t.Errorf("адресная подстановка XRAY UUID: got %q, want %q", injRes.Nodes[1].UUID, dynUUID)
 		}
 
-		// Плейсхолдер секрета в нецелевом поле (комментарий/tag/PublicKey) не подставляется и даёт CodeVPNMissingClientConfig.
+		// Плейсхолдер секрета в нецелевом поле (комментарий/tag/PublicKey или PrivateKey в секции [Peer])
+		// не подставляется и даёт CodeVPNMissingClientConfig.
 		for _, badLeakJSON := range []string{
 			`{"containers":[{"container":"amnezia-awg2","awg":{"last_config":"[Interface]\nPrivateKey = ` + privKey + `\nAddress = 10.0.0.2/32\n\n[Peer]\n# $WIREGUARD_CLIENT_PRIVATE_KEY\nPublicKey = ` + pubKey + `\nEndpoint = node13.example:51820\nAllowedIPs = 0.0.0.0/0\n"}}]}`,
+			`{"containers":[{"container":"amnezia-awg2","awg":{"last_config":"[Interface]\nPrivateKey = ` + privKey + `\nAddress = 10.0.0.2/32\n\n[Peer]\nPrivateKey = $WIREGUARD_CLIENT_PRIVATE_KEY\nPublicKey = ` + pubKey + `\nEndpoint = node13.example:51820\nAllowedIPs = 0.0.0.0/0\n"}}]}`,
 			`{"containers":[{"container":"amnezia-xray","xray":{"last_config":"{\"outbounds\":[{\"protocol\":\"vless\",\"tag\":\"$XRAY_CLIENT_UUID\",\"settings\":{\"vnext\":[{\"address\":\"node1.example\",\"port\":443,\"users\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"encryption\":\"none\"}]}]}}]}"}}]}`,
 		} {
 			if _, _, _, lerr := ParseVPNWithVars(badLeakJSON, MaxInputBytes, vars); lerr == nil {
@@ -838,6 +840,49 @@ func TestRouterParseClashErrors(t *testing.T) {
 			} else {
 				rtMustCode(t, lerr, CodeVPNMissingClientConfig)
 			}
+		}
+
+		// 6. Фолбэк на сырой zlib без 4-байтового заголовка qCompress, round-trip узлов
+		// в «Моих узлах» (включая массив address и явный Version=2.0), защита от INI/CRLF
+		// инъекций в JSON-полях контейнера и разбор больших текстовых base64-подписок > 1 МиБ.
+		var rawZlibBuf bytes.Buffer
+		zwRaw := zlib.NewWriter(&rawZlibBuf)
+		_, _ = zwRaw.Write([]byte(`{"containers":[{"container":"amnezia-awg","awg":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"node13.example","port":51820,"address":["10.0.0.2/32"],"version":"2.0","Jc":4,"S1":20,"H1":"111"}}}]}`))
+		_ = zwRaw.Close()
+		rawZlibVPN := "vpn://" + base64.RawURLEncoding.EncodeToString(rawZlibBuf.Bytes())
+		rawZlibRes, _, _, err := ParseVPN(rawZlibVPN, MaxInputBytes)
+		if err != nil || len(rawZlibRes.Nodes) != 1 || rawZlibRes.Nodes[0].WG == nil || rawZlibRes.Nodes[0].WG.AWGVersion != "2.0" {
+			t.Fatalf("ParseVPN raw zlib + JSON address[] + version=2.0: узлов %d, err=%v", len(rawZlibRes.Nodes), err)
+		}
+		recRound := RecognizeNode(rawZlibRes.Nodes[0].Text)
+		if len(recRound.Nodes) != 1 || len(recRound.Errors) != 0 || recRound.Nodes[0].WG == nil || recRound.Nodes[0].WG.AWGVersion != "2.0" {
+			t.Errorf("round-trip RecognizeNode(n.Text) потерял узел или AWGVersion=2.0: nodes=%+v errs=%+v", recRound.Nodes, recRound.Errors)
+		}
+
+		// Отсутствие Address в WG-контейнере сразу отклоняется wg_missing_key, а CRLF-инъекции — unrecognized.
+		noAddrJSON := `{"containers":[{"container":"amnezia-wireguard","wireguard":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"node10.example","port":51820}}}]}`
+		if _, _, _, nerr := ParseVPN(noAddrJSON, MaxInputBytes); nerr == nil {
+			t.Errorf("ожидался отказ %s при отсутствии Address", CodeWGMissingKey)
+		} else {
+			rtMustCode(t, nerr, CodeWGMissingKey)
+		}
+		for _, crlfJSON := range []string{
+			`{"containers":[{"container":"amnezia-awg","awg":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"node13.example","port":51820,"client_ip":"10.0.0.2/32\nPostUp = /bin/sh"}}}]}`,
+			`{"containers":[{"container":"amnezia-awg","awg":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"node13.example","port":51820,"client_ip":"10.0.0.2/32","ip_stack":"gvisor\n[Peer]\nEndpoint = node10.example:1"}}}]}`,
+			`{"containers":[{"container":"amnezia-ssxray","shadowsocks":{"last_config":{"cipher":"aes-128-gcm","password":"pw","port":8388,"server":"node4.example\nvless://x"}}}]}`,
+		} {
+			if _, _, _, cerr := ParseVPN(crlfJSON, MaxInputBytes); cerr == nil {
+				t.Errorf("CRLF-инъекция в JSON контейнера не отклонена")
+			}
+		}
+
+		// Обычная текстовая base64-подписка размером > 1 МиБ не отклоняется ложным vpn too_large.
+		oneLine := "vless://11111111-1111-4111-8111-111111111111@node1.example:443?security=tls&sni=cdn.example#Node\n"
+		padComment := "# " + strings.Repeat("x", 200) + "\n"
+		bigSubPlain := oneLine + strings.Repeat(padComment, (MaxInputBytes/len(padComment))+100)
+		bigSubB64 := base64.StdEncoding.EncodeToString([]byte(bigSubPlain))
+		if bigRes, berr := ParseBody([]byte(bigSubB64)); berr != nil || bigRes.Format != "base64" || len(bigRes.Nodes) != 1 {
+			t.Errorf("ParseBody текстовой base64-подписки >1 МиБ: format=%q nodes=%d err=%v", bigRes.Format, len(bigRes.Nodes), berr)
 		}
 
 		// Отсечение слишком длинного base64 до декодирования и мульти-payload бюджет vpn:// в ParseBody.

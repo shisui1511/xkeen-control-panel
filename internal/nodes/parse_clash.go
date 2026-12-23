@@ -26,9 +26,13 @@ var yamlStringKeys = map[string]bool{
 	"h1": true, "h2": true, "h3": true, "h4": true,
 	"i1": true, "i2": true, "i3": true, "i4": true, "i5": true,
 	"j1": true, "j2": true, "j3": true,
-	"header-protection-key": true, "content-padding-addition": true, "cpa": true,
-	"rekey-after-time": true, "rekey-timeout": true, "reject-after-time": true,
-	"keepalive-timeout": true, "max-handshake-attempts": true,
+	"header-protection-key": true, "header_protection_key": true,
+	"content-padding-addition": true, "content_padding_addition": true, "cpa": true,
+	"rekey-after-time": true, "rekey_after_time": true, "rekey": true,
+	"rekey-timeout": true, "rekey_timeout": true,
+	"reject-after-time": true, "reject_after_time": true,
+	"keepalive-timeout": true, "keepalive_timeout": true,
+	"max-handshake-attempts": true, "max_handshake_attempts": true,
 	"congestion-controller": true, "query-server-name": true,
 }
 
@@ -536,13 +540,21 @@ func clashWireGuardIR(raw map[string]any) (*WireGuard, *SourceError) {
 
 // awgVersionOf определяет версию AmneziaWG по ключам карты опций в соответствии
 // со схемой MetaCubeX/mihomo v1.19.35 (явная версия → v3-поля → 2.0 → 1.5 → 1.0).
+// Ключи сравниваются в нормализованном виде (без учёта регистра, '-' и '_').
 func awgVersionOf(opt map[string]any) string {
-	if v := strings.TrimSpace(strOf(opt["version"])); v != "" {
+	norm := make(map[string]any, len(opt))
+	for k, v := range opt {
+		nk := normAWGKey(k)
+		if _, exists := norm[nk]; !exists || v != nil {
+			norm[nk] = v
+		}
+	}
+	if v := strings.TrimSpace(strOf(norm["version"])); v != "" {
 		return v
 	}
 	hasNonEmpty := func(keys ...string) bool {
 		for _, k := range keys {
-			v, ok := opt[k]
+			v, ok := norm[k]
 			if !ok || v == nil {
 				continue
 			}
@@ -557,21 +569,21 @@ func awgVersionOf(opt map[string]any) string {
 	}
 	hasHRange := func() bool {
 		for _, k := range []string{"h1", "h2", "h3", "h4"} {
-			if isAWGHRange(strOf(opt[k])) {
+			if isAWGHRange(strOf(norm[k])) {
 				return true
 			}
 		}
 		return false
 	}
 	switch {
-	case hasNonEmpty("header-protection-key", "content-padding-addition", "cpa",
-		"random-trailers", "disable-cookies", "rekey-after-time", "rekey", "rekey-timeout",
-		"reject-after-time", "keepalive-timeout", "max-handshake-attempts"):
+	case hasNonEmpty("headerprotectionkey", "contentpaddingaddition", "cpa",
+		"randomtrailers", "disablecookies", "rekeyaftertime", "rekey", "rekeytimeout",
+		"rejectaftertime", "keepalivetimeout", "maxhandshakeattempts"):
 		return "3.1"
 	case hasNonEmpty("s3", "s4") || hasHRange():
 		return "2.0"
 	case hasNonEmpty("i1", "i2", "i3", "i4", "i5", "j1", "j2", "j3") ||
-		(opt["itime"] != nil && intOf(opt["itime"]) != 0):
+		(norm["itime"] != nil && intOf(norm["itime"]) != 0):
 		return "1.5"
 	case hasNonEmpty("jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4", "itime"):
 		return "1.0"

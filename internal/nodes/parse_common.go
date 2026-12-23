@@ -244,13 +244,16 @@ var credentialKeys = map[string]bool{
 	"id": true, "uuid": true, "clientuuid": true,
 	"pass": true, "passwd": true, "password": true, "pwd": true,
 	"auth": true, "authstr": true, "authpayload": true, "authdata": true,
-	"token": true, "secret": true, "apikey": true, "vpnkey": true,
+	"authentication": true,
+	"token":          true, "accesstoken": true, "secret": true, "secretkey": true,
+	"apikey": true, "vpnkey": true,
 	"psk": true, "pskkey": true, "presharedkey": true,
 	"privatekey": true, "clientprivkey": true, "clientprivatekey": true,
 	"serverprivkey": true, "serverprivatekey": true,
 	"headerprotectionkey": true,
-	"obfspassword":        true, "shortid": true, "key": true,
+	"obfspassword":        true, "shortid": true, "shortids": true, "key": true,
 	"echserverkeys": true, "echkey": true,
+	"decryption": true, "mldsa65seed": true, "seed": true,
 }
 
 // credentialKeyNorm приводит имя ключа к виду credentialKeys: нижний регистр, без

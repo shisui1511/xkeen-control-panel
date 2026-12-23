@@ -2,8 +2,23 @@ package nodes
 
 import "strings"
 
+var awgCanonicalClashKeys = map[string]string{
+	"header_protection_key":    "header-protection-key",
+	"content_padding_addition": "content-padding-addition",
+	"cpa":                      "content-padding-addition",
+	"random_trailers":          "random-trailers",
+	"disable_cookies":          "disable-cookies",
+	"rekey_after_time":         "rekey-after-time",
+	"rekey":                    "rekey-after-time",
+	"rekey_timeout":            "rekey-timeout",
+	"reject_after_time":        "reject-after-time",
+	"keepalive_timeout":        "keepalive-timeout",
+	"max_handshake_attempts":   "max-handshake-attempts",
+}
+
 // clashAWGOptions готовит карту amnezia-wg-option для Mihomo v1.19.35.
-// Проверяет конфликт параметров v3 и v1.5 (CodeAWGV3Conflict), нормализует
+// Проверяет конфликт параметров v3 и v1.5 (CodeAWGV3Conflict), канонизирует
+// имена ключей с подчёркиваниями и алиасы (cpa, rekey), нормализует
 // header-protection-key в канонический base64.StdEncoding и пишет целочисленный
 // version: 3 строго для диалекта 3.x; для 1.0/1.5/2.0 ключ version удаляется.
 func clashAWGOptions(opt map[string]any, awgVersion string) (map[string]any, error) {
@@ -11,20 +26,16 @@ func clashAWGOptions(opt map[string]any, awgVersion string) (map[string]any, err
 		return nil, err
 	}
 	out := deepCopyMap(opt)
-	if hpkUnder, hasUnder := out["header_protection_key"]; hasUnder {
-		if _, hasDash := out["header-protection-key"]; !hasDash {
-			out["header-protection-key"] = hpkUnder
+	for alias, canonical := range awgCanonicalClashKeys {
+		if val, hasAlias := out[alias]; hasAlias {
+			if _, hasCanonical := out[canonical]; !hasCanonical {
+				out[canonical] = val
+			}
+			delete(out, alias)
 		}
-		delete(out, "header_protection_key")
 	}
 	if hpk := strOf(out["header-protection-key"]); hpk != "" {
 		out["header-protection-key"] = normWGKeyStdBase64(hpk)
-	}
-	if cpa, hasCPA := out["cpa"]; hasCPA {
-		if _, hasFull := out["content-padding-addition"]; !hasFull {
-			out["content-padding-addition"] = cpa
-		}
-		delete(out, "cpa")
 	}
 	ver := strings.ToLower(strings.TrimSpace(awgVersion))
 	if ver == "" {

@@ -15,6 +15,9 @@ import (
 // выражает, возвращается как *SourceError с кодом причины.
 func EmitClash(n Node) (map[string]any, error) {
 	proto := normProtocol(n.Protocol)
+	if n.TLS != nil && n.TLS.SubTLS != "" {
+		return nil, NewError(CodeUnsupportedType, "type", n.TLS.SubTLS)
+	}
 	if n.Transport.Finalmask {
 		switch proto {
 		case "vless", "vmess", "trojan", "shadowsocks", "socks", "http", "hysteria2", "tuic", "anytls":
@@ -572,6 +575,15 @@ func ClashProxy(n Node, name string) (map[string]any, error) {
 			for _, kk := range []string{"private-key", "public-key", "pre-shared-key"} {
 				if v := strOf(m[kk]); v != "" {
 					m[kk] = normWGKeyStdBase64(v)
+				}
+			}
+			for _, item := range listOf(m["peers"]) {
+				if pm := mapOf(item); pm != nil {
+					for _, kk := range []string{"public-key", "pre-shared-key"} {
+						if v := strOf(pm[kk]); v != "" {
+							pm[kk] = normWGKeyStdBase64(v)
+						}
+					}
 				}
 			}
 			if opt := mapOf(m["amnezia-wg-option"]); len(opt) > 0 {

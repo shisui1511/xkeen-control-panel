@@ -213,49 +213,50 @@ func decodeBase64Body(body []byte) (string, bool) {
 }
 
 // expandDiagVPNBody раскрывает контейнер vpn:// (как самостоятельный, так и
-// вложенный в поле "config" JSON-ответа облачного шлюза) в форматированный JSON
-// в пределах maxDiagBody и собирает встреченные чувствительные поля для
-// последующего MaskText. При сбое распаковки нераспакованный vpn:// заменяется
-// на "vpn://[REDACTED]", чтобы сырой токен не попадал на диск.
+// вложенный в поле "config" JSON-ответа облачного шлюза, с префиксом vpn:// или
+// в виде чистого base64 qCompress) в форматированный JSON в пределах maxDiagBody
+// и собирает встреченные чувствительные поля для последующего MaskText. При сбое
+// распаковки или превышении лимита нераспакованный контейнер заменяется на
+// "vpn://[REDACTED]", чтобы сырой токен или сжатый base64 не попадал на диск.
 func expandDiagVPNBody(raw []byte, format string) (string, []string, bool) {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" {
 		return "", nil, false
 	}
-	if strings.HasPrefix(trimmed, "{") {
+	if strings.HasPrefix(trimmed, "{") && len(trimmed) <= maxDiagBody {
 		var doc map[string]any
 		if err := json.Unmarshal([]byte(trimmed), &doc); err == nil && doc != nil {
-			if cfgStr, ok := doc["config"].(string); ok && hasVPNPrefix(strings.TrimSpace(cfgStr)) {
-				unpacked, serr := nodes.UnpackVPNPayload(cfgStr, maxDiagBody)
-				if serr != nil {
-					doc["config"] = "vpn://[REDACTED]"
+			if cfgStr, ok := doc["config"].(string); ok {
+				cs := strings.TrimSpace(cfgStr)
+				if cs != "" && (hasVPNPrefix(cs) || !strings.HasPrefix(cs, "{")) {
+					unpacked, serr := nodes.UnpackVPNPayload(cs, maxDiagBody)
+					if serr != nil {
+						doc["config"] = "vpn://[REDACTED]"
+						extra := collectDiagJSONSecrets(doc)
+						if pretty, err := json.MarshalIndent(doc, "", "  "); err == nil {
+							return string(pretty), extra, true
+						}
+						return `{"config":"vpn://[REDACTED]"}`, extra, true
+					}
+					var inner any
+					if err := json.Unmarshal(unpacked, &inner); err == nil {
+						doc["config"] = inner
+					} else {
+						doc["config"] = string(unpacked)
+					}
 					extra := collectDiagJSONSecrets(doc)
 					if pretty, err := json.MarshalIndent(doc, "", "  "); err == nil {
 						return string(pretty), extra, true
 					}
-					return `{"config":"vpn://[REDACTED]"}`, extra, true
+					return string(unpacked), extra, true
 				}
-				var inner any
-				if err := json.Unmarshal(unpacked, &inner); err == nil {
-					doc["config"] = inner
-				} else {
-					doc["config"] = string(unpacked)
-				}
-				extra := collectDiagJSONSecrets(doc)
-				if pretty, err := json.MarshalIndent(doc, "", "  "); err == nil {
-					return string(pretty), extra, true
-				}
-				return string(unpacked), extra, true
 			}
 		}
 	}
 	if format == "vpn" || hasVPNPrefix(trimmed) {
 		unpacked, serr := nodes.UnpackVPNPayload(trimmed, maxDiagBody)
 		if serr != nil {
-			if hasVPNPrefix(trimmed) {
-				return "vpn://[REDACTED]", nil, true
-			}
-			return "", nil, false
+			return "vpn://[REDACTED]", nil, true
 		}
 		var inner any
 		if err := json.Unmarshal(unpacked, &inner); err == nil {
@@ -275,9 +276,8 @@ func hasVPNPrefix(s string) bool {
 }
 
 // collectDiagJSONSecrets собирает значения чувствительных полей внутри
-// раскрытого JSON-контейнера диагностики (приватные ключи, PSK, пароли,
-// auth_data, api_key, header-protection-key, токены, а также секреты внутри
-// строкового last_config/config).
+// раскрытого JSON-контейнера диагностики (все ключи из nodes.IsCredentialKey,
+// а также секреты внутри строкового last_config/config).
 func collectDiagJSONSecrets(v any) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -318,15 +318,7 @@ func collectDiagJSONSecrets(v any) []string {
 			}
 			sort.Strings(keys)
 			for _, k := range keys {
-				lk := strings.ToLower(k)
-				sensitive := forceAll ||
-					lk == "auth_data" || lk == "api_key" || lk == "apikey" ||
-					lk == "password" || lk == "pass" || lk == "uuid" || lk == "client_uuid" || lk == "clientuuid" ||
-					lk == "private_key" || lk == "privatekey" || lk == "client_priv_key" || lk == "client_private_key" ||
-					lk == "psk_key" || lk == "preshared_key" || lk == "pre_shared_key" || lk == "presharedkey" ||
-					lk == "header_protection_key" || lk == "header-protection-key" || lk == "headerprotectionkey" ||
-					lk == "echserverkeys" || lk == "ech_server_keys" || lk == "ech-key" ||
-					lk == "token" || lk == "secret"
+				sensitive := forceAll || nodes.IsCredentialKey(k)
 				walk(x[k], sensitive, depth+1)
 			}
 		case []any:
@@ -356,10 +348,7 @@ func collectDiagTextSecrets(text string) []string {
 		if !ok {
 			continue
 		}
-		nk := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(k), "_", ""), "-", ""))
-		switch nk {
-		case "privatekey", "secretkey", "presharedkey", "psk", "pskkey",
-			"headerprotectionkey", "password", "pass", "token", "secret", "apikey", "authdata":
+		if nodes.IsCredentialKey(strings.TrimSpace(k)) {
 			val := strings.Trim(strings.TrimSpace(v), `"'`)
 			if val != "" && !strings.HasPrefix(val, "$") {
 				out = append(out, val)

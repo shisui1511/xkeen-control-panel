@@ -276,11 +276,18 @@ func applyQueryECH(t *TLS, raw string) {
 	if s == "" {
 		return
 	}
+	switch strings.ToLower(s) {
+	case "0", "false", "no", "off", "none":
+		return
+	}
 	t.ECHEnabled = true
 	if truthy(s) {
 		return
 	}
 	if strings.Contains(s, "://") {
+		if before, after, ok := strings.Cut(s, " "); ok && isECHDomainName(strings.TrimSpace(before)) && strings.Contains(after, "://") {
+			s = strings.TrimSpace(before) + "+" + strings.TrimSpace(after)
+		}
 		t.ECHConfig = s
 		return
 	}

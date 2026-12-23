@@ -504,6 +504,42 @@ func TestRouterCapabilityAWG(t *testing.T) {
 			t.Errorf("расширенные поля WG: keepalive=%v rdns=%v refresh=%v",
 				px["persistent-keepalive"], px["remote-dns-resolve"], px["refresh-server-ip-interval"])
 		}
+
+		// Clash YAML с underscore-ключами AWG v3 (header_protection_key, rekey) и peers[]:
+		// корректные ворота MihomoAWG3, отсутствие ложного awg_v3_conflict и канонизация ключей.
+		clashUnderYAML := "proxies:\n" +
+			"  - name: awg-under\n" +
+			"    type: wireguard\n" +
+			"    private-key: " + privKey + "\n" +
+			"    ip: 10.0.0.2/32\n" +
+			"    peers:\n" +
+			"      - server: node13.example\n" +
+			"        port: 51820\n" +
+			"        public-key: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\n" +
+			"    amnezia-wg-option:\n" +
+			"      jc: 4\n" +
+			"      header_protection_key: " + hpk + "\n" +
+			"      rekey: 100-140\n"
+		prUnder, err := ParseClash([]byte(clashUnderYAML))
+		if err != nil || len(prUnder.Nodes) != 1 {
+			t.Fatalf("ParseClash underscore AWG: err=%v nodes=%d", err, len(prUnder.Nodes))
+		}
+		rtCapExpect(t, "clash-under/mihomo-latest", Support(prUnder.Nodes[0], "mihomo", latest), true, "", nil)
+		noV3 := latest
+		noV3.MihomoAWG3 = Gate{OK: false, Min: "1.19.30"}
+		rtCapExpect(t, "clash-under/mihomo-old", Support(prUnder.Nodes[0], "mihomo", noV3), false, CodeNeedsMihomo, map[string]string{"kernel_min": "1.19.30"})
+		pxUnder, err := ClashProxy(prUnder.Nodes[0], "awg-under")
+		if err != nil {
+			t.Fatalf("ClashProxy underscore AWG: %v", err)
+		}
+		optUnder := mapOf(pxUnder["amnezia-wg-option"])
+		if optUnder["version"] != 3 || optUnder["header-protection-key"] != hpk || optUnder["rekey-after-time"] != "100-140" {
+			t.Errorf("канонизация amnezia-wg-option: %#v", optUnder)
+		}
+		peersUnder := listOf(pxUnder["peers"])
+		if len(peersUnder) != 1 || strOf(mapOf(peersUnder[0])["public-key"]) != pubKey {
+			t.Errorf("нормализация peers[0].public-key: %#v", peersUnder)
+		}
 	})
 
 	// AWG2-04: Hysteria2 Xray >= 26.11.9, round-trip, AnyTLS, VLESS PQ, TLS ECH,
@@ -619,6 +655,28 @@ func TestRouterCapabilityAWG(t *testing.T) {
 		}
 		if v := Support(pqNode, "mihomo", latest); !v.OK || !rtCapHasNote(v, CodeNoteFingerprintDropped) {
 			t.Errorf("hellochrome_155 в Mihomo должен давать note_fingerprint_dropped: %+v", v)
+		}
+
+		// ECH DoH-строка domain+https://... (сохранность '+'), ech=false (выключено) и detour в sing-box.
+		echDoH, err := ParseLink("vless://11111111-1111-4111-8111-111111111111@node1.example:443?security=tls&sni=cdn.example&ech=ech.example+https://192.0.2.1/dns-query#DoH")
+		if err != nil || echDoH.TLS == nil || echDoH.TLS.ECHConfig != "ech.example+https://192.0.2.1/dns-query" {
+			t.Fatalf("ParseLink ECH DoH: err=%v tls=%+v", err, echDoH.TLS)
+		}
+		if pxDoH, err := ClashProxy(echDoH, "DoH"); err != nil || mapOf(pxDoH["ech-opts"])["query-server-name"] != "ech.example" {
+			t.Errorf("ClashProxy ECH DoH query-server-name: err=%v ech=%#v", err, pxDoH["ech-opts"])
+		}
+		echOff, err := ParseLink("vless://11111111-1111-4111-8111-111111111111@node1.example:443?security=tls&sni=cdn.example&ech=false#NoECH")
+		if err != nil || echOff.TLS == nil || echOff.TLS.ECHEnabled || echOff.TLS.ECHConfig != "" {
+			t.Errorf("ech=false не должен включать ECH: err=%v tls=%+v", err, echOff.TLS)
+		}
+		sbDetour, err := ParseSingbox([]byte(`{"outbounds":[{"type":"shadowsocks","tag":"d","server":"node4.example","server_port":8388,"method":"aes-128-gcm","password":"p","detour":"shadowtls-out"}]}`))
+		if err != nil || len(sbDetour.Nodes) != 1 {
+			t.Fatalf("ParseSingbox detour: %v", err)
+		}
+		rtCapExpect(t, "detour/xray", Support(sbDetour.Nodes[0], "xray", latest), false, CodeUnsupportedType, nil)
+		rtCapExpect(t, "detour/mihomo", Support(sbDetour.Nodes[0], "mihomo", latest), false, CodeUnsupportedType, nil)
+		if got := normXrayBandwidth("-10 mbps"); got != "" {
+			t.Errorf("normXrayBandwidth(-10 mbps) = %q, ожидалась пустая строка", got)
 		}
 
 		// Native-транспорты: xdrive (Xray), masque и shadow-tls-opts/restls-opts (Clash).

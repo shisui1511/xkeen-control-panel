@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"sort"
 	"strconv"
@@ -98,37 +99,53 @@ func looksLikeZlibPayload(raw []byte) bool {
 	return looksLikeZlibHeader(raw)
 }
 
-// unpackVPNBinary распаковывает бинарный блок после Base64. При strictVPN == false
-// (автодетект сырого base64 без префикса vpn://) проверяет zlib-заголовок до
-// проверки 4-байтового размера, чтобы случайный мусор не давал ложный too_large.
+// unpackVPNBinary распаковывает бинарный блок после Base64. Поддерживает:
+//   - открытый JSON (начинающийся с '{');
+//   - Qt qCompress (4-байтовый big-endian размер или сигнатура API v2 0x000000ff + zlib);
+//   - сырой RFC 1950 zlib-поток без 4-байтового префикса.
 func unpackVPNBinary(raw []byte, limit int64, strictVPN bool) ([]byte, *SourceError) {
 	if limit <= 0 {
 		limit = MaxInputBytes
 	}
-	if int64(len(raw)) > limit {
-		return nil, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
-	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) > 0 && trimmed[0] == '{' {
+		if int64(len(raw)) > limit {
+			return nil, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
+		}
 		return trimmed, nil
 	}
-	if len(raw) > 4 {
-		if strictVPN || looksLikeZlibHeader(raw[4:]) {
-			declared := binary.BigEndian.Uint32(raw[:4])
-			if int64(declared) > limit {
-				return nil, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
-			}
-			if zr, zerr := zlib.NewReader(bytes.NewReader(raw[4:])); zerr == nil {
-				unpacked, rerr := readAllLimited(zr, limit)
-				_ = zr.Close()
-				if rerr != nil {
-					return nil, rerr
+	if int64(len(raw)) > limit+64 {
+		return nil, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
+	}
+	if len(raw) > 4 && looksLikeZlibHeader(raw[4:]) {
+		declared := binary.BigEndian.Uint32(raw[:4])
+		if int64(declared) > limit {
+			// В редком случае (≈1/500) у сырого zlib без 4B-заголовка байты raw[4:6]
+			// случайно похожи на заголовок zlib, а raw[0] >= 0x08 даёт declared >= 128 МиБ.
+			if looksLikeZlibHeader(raw) {
+				if zr, zerr := zlib.NewReader(bytes.NewReader(raw)); zerr == nil {
+					unpacked, rerr := readAllLimited(zr, limit)
+					_ = zr.Close()
+					if rerr == nil {
+						return unpacked, nil
+					}
+					if rerr.Code == CodeTooLarge {
+						return nil, rerr
+					}
 				}
-				return unpacked, nil
 			}
+			return nil, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
+		}
+		if zr, zerr := zlib.NewReader(bytes.NewReader(raw[4:])); zerr == nil {
+			unpacked, rerr := readAllLimited(zr, limit)
+			_ = zr.Close()
+			if rerr != nil {
+				return nil, rerr
+			}
+			return unpacked, nil
 		}
 	}
-	if strictVPN || looksLikeZlibHeader(raw) {
+	if looksLikeZlibHeader(raw) {
 		if zr, zerr := zlib.NewReader(bytes.NewReader(raw)); zerr == nil {
 			unpacked, rerr := readAllLimited(zr, limit)
 			_ = zr.Close()
@@ -138,6 +155,7 @@ func unpackVPNBinary(raw []byte, limit int64, strictVPN bool) ([]byte, *SourceEr
 			return unpacked, nil
 		}
 	}
+	_ = strictVPN
 	return nil, NewError(CodeUnrecognized)
 }
 
@@ -633,16 +651,24 @@ func substituteExactVar(val, placeholder, secret string) string {
 }
 
 // substituteWGQuickPrivateKey подставляет $WIREGUARD_CLIENT_PRIVATE_KEY строго
-// в значениях ключей PrivateKey / SecretKey wg-quick INI, никогда не раскрывая
-// приватный ключ в комментариях, имени узла или иных полях интерфейса/пира.
+// в значениях ключей PrivateKey / SecretKey секции [Interface] wg-quick INI,
+// никогда не раскрывая приватный ключ в комментариях, секции [Peer] или иных полях.
 func substituteWGQuickPrivateKey(iniText, privKey string) string {
 	if iniText == "" || privKey == "" || !strings.Contains(iniText, "$WIREGUARD_CLIENT_PRIVATE_KEY") {
 		return iniText
 	}
 	lines := strings.Split(iniText, "\n")
+	section := ""
 	for i, rawLine := range lines {
 		trimmed := strings.TrimSpace(rawLine)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "[") {
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			section = strings.ToLower(strings.TrimSpace(trimmed[1 : len(trimmed)-1]))
+			continue
+		}
+		if section != "interface" {
 			continue
 		}
 		eq := strings.IndexByte(rawLine, '=')
@@ -659,6 +685,97 @@ func substituteWGQuickPrivateKey(iniText, privKey string) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// extractWgQuickExplicitVersion возвращает явно заданное значение ключа Version
+// из текста wg-quick INI (пустую строку, если ключ Version не был указан явно).
+func extractWgQuickExplicitVersion(iniText string) string {
+	ver := ""
+	for _, rawLine := range strings.Split(iniText, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "[") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if normAWGKey(k) == "version" {
+			if clean := strings.TrimSpace(stripWgInlineComment(strings.TrimSpace(v))); clean != "" {
+				ver = clean
+			}
+		}
+	}
+	return ver
+}
+
+func cleanVPNHost(raw string) (string, bool) {
+	h := strings.TrimSpace(raw)
+	if h == "" {
+		return "", false
+	}
+	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		inner := h[1 : len(h)-1]
+		if ip := net.ParseIP(inner); ip != nil && ip.To4() == nil {
+			return inner, true
+		}
+		return "", false
+	}
+	for _, r := range h {
+		if r <= 0x20 || r == 0x7f || strings.ContainsRune(`/?#@[]='"=\`, r) {
+			return "", false
+		}
+	}
+	return h, true
+}
+
+func parseVPNWGPrefix(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", false
+	}
+	if strings.Contains(s, "/") {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return "", false
+		}
+		return p.String(), true
+	}
+	addr, err := netip.ParseAddr(s)
+	if err != nil {
+		return "", false
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return addr.String() + "/32", true
+	}
+	return addr.String() + "/128", true
+}
+
+func parseVPNWGPrefixList(raw any) ([]string, bool) {
+	items := strListOf(raw)
+	if len(items) == 0 {
+		return nil, true
+	}
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		norm, ok := parseVPNWGPrefix(it)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, norm)
+	}
+	return out, true
+}
+
+func sanitizeINILine(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+	return strings.TrimSpace(s)
 }
 
 // extractWgQuickSecrets собирает секреты из строкового wg-quick INI до разбора,
@@ -828,6 +945,7 @@ func extractVPNAWGContainer(
 	}
 
 	if iniText != "" {
+		explicitVer := extractWgQuickExplicitVersion(iniText)
 		parsed, err := ParseWgQuickConf(iniText)
 		if err != nil {
 			var se *SourceError
@@ -837,8 +955,16 @@ func extractVPNAWGContainer(
 			return nil, secrets, false, NewError(CodeUnrecognized)
 		}
 		for i := range parsed {
-			if serr := enrichWGNodeFromMaps(&parsed[i], lcMap, sub, dns1, dns2, obfsDisabled); serr != nil {
+			cleanHost, okHost := cleanVPNHost(parsed[i].Host)
+			if !okHost {
+				return nil, secrets, false, NewError(CodeUnrecognized)
+			}
+			parsed[i].Host = cleanHost
+			if serr := enrichWGNodeFromMaps(&parsed[i], lcMap, sub, dns1, dns2, obfsDisabled, explicitVer); serr != nil {
 				return nil, secrets, false, serr
+			}
+			if len(parsed[i].WG.Address) == 0 {
+				return nil, secrets, false, wgMissing("Address", "Interface")
 			}
 		}
 		return parsed, secrets, false, nil
@@ -855,30 +981,44 @@ func extractVPNAWGContainer(
 	)
 	pub := strings.TrimSpace(pickStr(lcMap, "server_pub_key", "server_public_key", "public_key", "publicKey"))
 	psk := strings.TrimSpace(pickStr(lcMap, "psk_key", "preshared_key", "pre_shared_key", "preSharedKey"))
-	host := strings.TrimSpace(orDefault(pickStr(lcMap, "hostName", "host_name", "host", "server"), rootHost))
+	rawHost := strings.TrimSpace(orDefault(pickStr(lcMap, "hostName", "host_name", "host", "server"), rootHost))
 	if hasUnresolvedVPNPlaceholder(priv) || hasUnresolvedVPNPlaceholder(pub) ||
-		hasUnresolvedVPNPlaceholder(psk) || hasUnresolvedVPNPlaceholder(host) ||
+		hasUnresolvedVPNPlaceholder(psk) || hasUnresolvedVPNPlaceholder(rawHost) ||
 		priv == "" || pub == "" {
 		return nil, secrets, true, nil
 	}
 	if !validWgQuickKey(priv) || !validWgQuickKey(pub) || (psk != "" && !validWgQuickKey(psk)) {
 		return nil, secrets, false, NewError(CodeUnrecognized)
 	}
+	host, okHost := cleanVPNHost(rawHost)
 	port := intOf(lcMap["port"])
 	if port == 0 {
 		port = intOf(sub["port"])
 	}
-	if host == "" || port < 1 || port > 65535 {
+	if !okHost || port < 1 || port > 65535 {
 		return nil, secrets, false, NewError(CodeUnrecognized)
 	}
 
-	var addrs []string
-	for _, rawAddr := range splitList(pickStr(lcMap, "client_ip", "client_address", "address")) {
-		if norm := normalizeWgQuickAddress(rawAddr); norm != "" {
-			addrs = append(addrs, norm)
-		}
+	rawAddrVal := pickAny(lcMap, "client_ip", "client_address", "address", "addresses")
+	if rawAddrVal == nil {
+		rawAddrVal = pickAny(sub, "client_ip", "client_address", "address", "addresses")
 	}
-	allowedIPs := strListOf(lcMap["allowed_ips"])
+	addrs, okAddrs := parseVPNWGPrefixList(rawAddrVal)
+	if !okAddrs {
+		return nil, secrets, false, NewError(CodeUnrecognized)
+	}
+	if len(addrs) == 0 {
+		return nil, secrets, false, wgMissing("Address", "Interface")
+	}
+
+	rawAllowedVal := pickAny(lcMap, "allowed_ips", "allowedIPs")
+	if rawAllowedVal == nil {
+		rawAllowedVal = pickAny(sub, "allowed_ips", "allowedIPs")
+	}
+	allowedIPs, okAllowed := parseVPNWGPrefixList(rawAllowedVal)
+	if !okAllowed {
+		return nil, secrets, false, NewError(CodeUnrecognized)
+	}
 	if len(allowedIPs) == 0 {
 		allowedIPs = []string{"0.0.0.0/0", "::/0"}
 	}
@@ -917,15 +1057,15 @@ func extractVPNAWGContainer(
 		Origin: OriginWGConf,
 		Format: "wg",
 	}
-	if serr := enrichWGNodeFromMaps(&n, lcMap, sub, dns1, dns2, obfsDisabled); serr != nil {
+	if serr := enrichWGNodeFromMaps(&n, lcMap, sub, dns1, dns2, obfsDisabled, ""); serr != nil {
 		return nil, secrets, false, serr
 	}
 	return []Node{n}, secrets, false, nil
 }
 
-// enrichWGNodeFromMaps дополняет WireGuard-узел параметрами MTU, keepalive,
+// enrichWGNodeFromMaps дополняет WireGuard-узел параметрами Address, MTU, keepalive,
 // стека и AmneziaWG из JSON-полей last_config и объекта контейнера.
-func enrichWGNodeFromMaps(n *Node, lcMap, sub map[string]any, dns1, dns2 string, obfsDisabled bool) *SourceError {
+func enrichWGNodeFromMaps(n *Node, lcMap, sub map[string]any, dns1, dns2 string, obfsDisabled bool, explicitVer string) *SourceError {
 	if n.WG == nil {
 		return nil
 	}
@@ -933,6 +1073,17 @@ func enrichWGNodeFromMaps(n *Node, lcMap, sub map[string]any, dns1, dns2 string,
 	for _, m := range sources {
 		if m == nil {
 			continue
+		}
+		if len(n.WG.Address) == 0 {
+			if rawAddr := pickAny(m, "client_ip", "client_address", "address", "addresses"); rawAddr != nil {
+				addrs, ok := parseVPNWGPrefixList(rawAddr)
+				if !ok {
+					return NewError(CodeUnrecognized)
+				}
+				if len(addrs) > 0 {
+					n.WG.Address = addrs
+				}
+			}
 		}
 		if n.WG.MTU == 0 {
 			if mtu := intOf(m["mtu"]); mtu > 0 {
@@ -948,10 +1099,20 @@ func enrichWGNodeFromMaps(n *Node, lcMap, sub map[string]any, dns1, dns2 string,
 			}
 		}
 		if n.WG.IPStack == "" {
-			n.WG.IPStack = strings.TrimSpace(pickStr(m, "ip_stack", "ip-stack"))
+			if v := strings.TrimSpace(pickStr(m, "ip_stack", "ip-stack")); v != "" {
+				if strings.ContainsAny(v, "\r\n") {
+					return NewError(CodeUnrecognized)
+				}
+				n.WG.IPStack = sanitizeINILine(v)
+			}
 		}
 		if n.WG.CongestionController == "" {
-			n.WG.CongestionController = strings.TrimSpace(pickStr(m, "congestion_controller", "congestion-controller"))
+			if v := strings.TrimSpace(pickStr(m, "congestion_controller", "congestion-controller")); v != "" {
+				if strings.ContainsAny(v, "\r\n") {
+					return NewError(CodeUnrecognized)
+				}
+				n.WG.CongestionController = sanitizeINILine(v)
+			}
 		}
 		if !n.WG.RemoteDNSResolve {
 			for _, k := range []string{"remote_dns_resolve", "remote-dns-resolve"} {
@@ -983,6 +1144,9 @@ func enrichWGNodeFromMaps(n *Node, lcMap, sub map[string]any, dns1, dns2 string,
 
 	// Переносим существующие AWG-поля узла в AWGOptions и дополняем из JSON.
 	awg := &AWGOptions{RawOptions: map[string]any{}}
+	if explicitVer != "" {
+		awg.Version = explicitVer
+	}
 	for k, v := range n.WG.AWG {
 		s := strings.TrimSpace(strOf(v))
 		if s == "" {
@@ -992,8 +1156,9 @@ func enrichWGNodeFromMaps(n *Node, lcMap, sub map[string]any, dns1, dns2 string,
 			awg.RawOptions[k] = v
 		}
 	}
-	// Не фиксируем выведенную версию поверх новых JSON-полей, чтобы DetectWireGuardDialect
-	// пересчитал диалект, если JSON добавил v2/v3 поля.
+	// Не фиксируем выведенную версию поверх новых JSON-полей, когда явная версия
+	// в INI отсутствовала, чтобы DetectWireGuardDialect пересчитал диалект при
+	// добавлении v2/v3 полей из JSON.
 
 	awgJSONKeys := []string{
 		"Jc", "jc", "Jmin", "jmin", "Jmax", "jmax",
@@ -1012,7 +1177,10 @@ func enrichWGNodeFromMaps(n *Node, lcMap, sub map[string]any, dns1, dns2 string,
 		"keepalive_timeout", "keepalive-timeout", "KeepaliveTimeout",
 		"max_handshake_attempts", "max-handshake-attempts", "MaxHandshakeAttempts",
 	}
-	existing := make(map[string]bool, len(n.WG.AWG))
+	existing := make(map[string]bool, len(n.WG.AWG)+1)
+	if explicitVer != "" {
+		existing["version"] = true
+	}
 	for k := range n.WG.AWG {
 		existing[normAWGKey(k)] = true
 	}
@@ -1033,7 +1201,10 @@ func enrichWGNodeFromMaps(n *Node, lcMap, sub map[string]any, dns1, dns2 string,
 			if s == "" {
 				continue
 			}
-			if awg.Set(k, s) {
+			if strings.ContainsAny(s, "\r\n") {
+				return NewError(CodeUnrecognized)
+			}
+			if awg.Set(k, sanitizeINILine(s)) {
 				existing[nk] = true
 			}
 		}
@@ -1173,12 +1344,13 @@ func extractVPNSSContainer(
 	if method == "" || pass == "" {
 		return nil, secrets, true, nil
 	}
-	host := strings.TrimSpace(orDefault(pickStr(lcMap, "hostName", "host_name", "host", "server"), rootHost))
+	rawHost := strings.TrimSpace(orDefault(pickStr(lcMap, "hostName", "host_name", "host", "server"), rootHost))
+	host, okHost := cleanVPNHost(rawHost)
 	port := intOf(lcMap["port"])
 	if port == 0 {
 		port = intOf(sub["port"])
 	}
-	if host == "" || port < 1 || port > 65535 {
+	if !okHost || port < 1 || port > 65535 {
 		return nil, secrets, false, NewError(CodeUnrecognized)
 	}
 	n := Node{
@@ -1255,26 +1427,36 @@ func collectVPNSecrets(doc map[string]any, extracted []Node, extra ...string) []
 // renderWgQuickConf строит самодостаточный канонический wg-quick INI для узла
 // WireGuard/AmneziaWG, чтобы сохранённый в «Моих узлах» текст содержал все
 // дополненные параметры контейнера и редактировался через NodeRaw/PreviewNode.
+// Все ключи и значения очищаются от управляющих символов и переводов строк.
 func renderWgQuickConf(n Node) string {
 	if n.WG == nil {
 		return n.Text
 	}
 	wg := n.WG
+	cleanSlice := func(in []string) []string {
+		out := make([]string, 0, len(in))
+		for _, v := range in {
+			if c := sanitizeINILine(v); c != "" {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
 	var b strings.Builder
 	b.WriteString("[Interface]\n")
-	if wg.PrivateKey != "" {
+	if pk := sanitizeINILine(wg.PrivateKey); pk != "" {
 		b.WriteString("PrivateKey = ")
-		b.WriteString(wg.PrivateKey)
+		b.WriteString(pk)
 		b.WriteByte('\n')
 	}
-	if len(wg.Address) > 0 {
+	if addrs := cleanSlice(wg.Address); len(addrs) > 0 {
 		b.WriteString("Address = ")
-		b.WriteString(strings.Join(wg.Address, ", "))
+		b.WriteString(strings.Join(addrs, ", "))
 		b.WriteByte('\n')
 	}
-	if len(wg.DNS) > 0 {
+	if dns := cleanSlice(wg.DNS); len(dns) > 0 {
 		b.WriteString("DNS = ")
-		b.WriteString(strings.Join(wg.DNS, ", "))
+		b.WriteString(strings.Join(dns, ", "))
 		b.WriteByte('\n')
 	}
 	if wg.MTU > 0 {
@@ -1282,14 +1464,14 @@ func renderWgQuickConf(n Node) string {
 		b.WriteString(strconv.Itoa(wg.MTU))
 		b.WriteByte('\n')
 	}
-	if wg.IPStack != "" {
+	if stack := sanitizeINILine(wg.IPStack); stack != "" {
 		b.WriteString("ip-stack = ")
-		b.WriteString(wg.IPStack)
+		b.WriteString(stack)
 		b.WriteByte('\n')
 	}
-	if wg.CongestionController != "" {
+	if cc := sanitizeINILine(wg.CongestionController); cc != "" {
 		b.WriteString("congestion-controller = ")
-		b.WriteString(wg.CongestionController)
+		b.WriteString(cc)
 		b.WriteByte('\n')
 	}
 	if wg.RemoteDNSResolve {
@@ -1300,7 +1482,7 @@ func renderWgQuickConf(n Node) string {
 		b.WriteString(strconv.Itoa(wg.RefreshServerIPInterval))
 		b.WriteByte('\n')
 	}
-	if len(wg.AWG) > 0 {
+	if len(wg.AWG) > 0 || wg.AWGVersion != "" {
 		order := []string{
 			"version",
 			"jc", "jmin", "jmax",
@@ -1318,18 +1500,26 @@ func renderWgQuickConf(n Node) string {
 			"keepalive-timeout",
 			"max-handshake-attempts",
 		}
-		written := make(map[string]bool, len(wg.AWG))
+		written := make(map[string]bool, len(wg.AWG)+1)
 		writeKV := func(k string, v any) {
-			s := strings.TrimSpace(strOf(v))
-			if s == "" {
+			ck := sanitizeINILine(strings.ReplaceAll(k, "=", ""))
+			cs := sanitizeINILine(strOf(v))
+			if ck == "" || cs == "" || strings.HasPrefix(ck, "[") || strings.HasPrefix(ck, "#") || strings.HasPrefix(ck, ";") {
 				return
 			}
-			b.WriteString(k)
+			b.WriteString(ck)
 			b.WriteString(" = ")
-			b.WriteString(s)
+			b.WriteString(cs)
 			b.WriteByte('\n')
 		}
+		if _, hasVer := wg.AWG["version"]; !hasVer && sanitizeINILine(wg.AWGVersion) != "" {
+			writeKV("version", wg.AWGVersion)
+			written["version"] = true
+		}
 		for _, k := range order {
+			if written[k] {
+				continue
+			}
 			if v, ok := wg.AWG[k]; ok {
 				writeKV(k, v)
 				written[k] = true
@@ -1348,22 +1538,22 @@ func renderWgQuickConf(n Node) string {
 	}
 
 	b.WriteString("\n[Peer]\n")
-	if n.Name != "" {
+	if name := sanitizeINILine(n.Name); name != "" {
 		b.WriteString("# ")
-		b.WriteString(strings.ReplaceAll(strings.ReplaceAll(n.Name, "\r", " "), "\n", " "))
+		b.WriteString(name)
 		b.WriteByte('\n')
 	}
-	if wg.PeerPublicKey != "" {
+	if pub := sanitizeINILine(wg.PeerPublicKey); pub != "" {
 		b.WriteString("PublicKey = ")
-		b.WriteString(wg.PeerPublicKey)
+		b.WriteString(pub)
 		b.WriteByte('\n')
 	}
-	if wg.PreSharedKey != "" {
+	if psk := sanitizeINILine(wg.PreSharedKey); psk != "" {
 		b.WriteString("PresharedKey = ")
-		b.WriteString(wg.PreSharedKey)
+		b.WriteString(psk)
 		b.WriteByte('\n')
 	}
-	allowed := wg.AllowedIPs
+	allowed := cleanSlice(wg.AllowedIPs)
 	if len(allowed) == 0 {
 		allowed = []string{"0.0.0.0/0", "::/0"}
 	}
@@ -1371,7 +1561,7 @@ func renderWgQuickConf(n Node) string {
 	b.WriteString(strings.Join(allowed, ", "))
 	b.WriteByte('\n')
 	b.WriteString("Endpoint = ")
-	b.WriteString(net.JoinHostPort(n.Host, strconv.Itoa(n.Port)))
+	b.WriteString(net.JoinHostPort(sanitizeINILine(n.Host), strconv.Itoa(n.Port)))
 	b.WriteByte('\n')
 	if wg.KeepAlive > 0 {
 		b.WriteString("PersistentKeepalive = ")

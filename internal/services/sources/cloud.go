@@ -209,7 +209,9 @@ func ensureCloudKeys(r io.Reader, cfg *CloudSubscriptionConfig) (pubKey string, 
 }
 
 func decodeX25519Key(s string) ([]byte, error) {
-	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding} {
+	for _, enc := range []*base64.Encoding{
+		base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding,
+	} {
 		b, err := enc.DecodeString(s)
 		if err == nil && len(b) == 32 {
 			return b, nil
@@ -437,13 +439,16 @@ func evaluateCloudResponse(
 		return parsed{}, Meta{}, nodes.NewError(nodes.CodeEmptyResponse)
 	}
 
-	res, _, _, err := nodes.ParseVPNWithVars(rawConfig, maxFetchBody, vars)
+	res, nestedCloud, _, err := nodes.ParseVPNWithVars(rawConfig, maxDiagBody, vars)
 	if err != nil {
 		var se *nodes.SourceError
 		if errors.As(err, &se) && se != nil {
 			return parsed{Format: "vpn", Result: res}, Meta{}, se
 		}
 		return parsed{Format: "vpn", Result: res}, Meta{}, nodes.NewError(nodes.CodeUnrecognized)
+	}
+	if nestedCloud != nil && len(res.Nodes) == 0 {
+		return parsed{Format: "vpn", Result: res}, Meta{}, nodes.NewError(nodes.CodeVPNCloudActivationRequired)
 	}
 
 	working, stubs := nodes.SplitStubs(res.Nodes)

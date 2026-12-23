@@ -29,9 +29,54 @@ var textURLRe = regexp.MustCompile(`https?://[^\s"'<>]+`)
 // формате. Буквальной замены секретов они избегают, поэтому маскируются по форме.
 var encodedLinkRe = regexp.MustCompile(`(?i)\b(vpn|ssd|vmess|ssr|ss)://([^\s"'<>]+)`)
 
+func isBase64TokenByte(c byte) bool {
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+		c == '+' || c == '/' || c == '=' || c == '_' || c == '-'
+}
+
+// consumeWrappedVPNTail расширяет конец ссылки vpn:// на непосредственно
+// следующие строки, целиком состоящие из символов base64 (перенесённый по ширине токен).
+func consumeWrappedVPNTail(s string, end, limit int) int {
+	cur := end
+	for cur < limit {
+		nl := cur
+		if s[nl] == '\r' {
+			nl++
+		}
+		if nl >= limit || s[nl] != '\n' {
+			break
+		}
+		lineStart := nl + 1
+		if lineStart >= limit {
+			break
+		}
+		lineEnd := lineStart
+		for lineEnd < limit && s[lineEnd] != '\r' && s[lineEnd] != '\n' {
+			lineEnd++
+		}
+		trimmed := strings.TrimSpace(s[lineStart:lineEnd])
+		if len(trimmed) == 0 {
+			break
+		}
+		allB64 := true
+		for i := 0; i < len(trimmed); i++ {
+			if !isBase64TokenByte(trimmed[i]) {
+				allB64 = false
+				break
+			}
+		}
+		if !allB64 {
+			break
+		}
+		cur = lineEnd
+	}
+	return cur
+}
+
 // maskEncodedLinks заменяет закодированную часть ссылок vpn, ssd, vmess, ssr и ss.
 // Для vpn:// и ssd:// скрывается всё тело токена целиком ([REDACTED]) без
-// раскрытия даже первых символов; для vmess/ssr/ss используется MaskSecret.
+// раскрытия даже первых символов (включая перенесённые по строкам токены vpn://);
+// для vmess/ssr/ss используется MaskSecret.
 // У ss в открытом виде «метод:пароль@…» маскировать по форме нечего: пароль
 // заменяется буквально как секрет узла.
 func maskEncodedLinks(text string) string {
@@ -42,10 +87,20 @@ func maskEncodedLinks(text string) string {
 	var b strings.Builder
 	b.Grow(len(text))
 	last := 0
-	for _, m := range idx {
+	for i, m := range idx {
+		if m[0] < last {
+			continue
+		}
 		scheme := strings.ToLower(text[m[2]:m[3]])
 		start, end := m[4], m[5]
 		if scheme == "vpn" || scheme == "ssd" {
+			nextLimit := len(text)
+			if i+1 < len(idx) {
+				nextLimit = idx[i+1][0]
+			}
+			if scheme == "vpn" {
+				end = consumeWrappedVPNTail(text, end, nextLimit)
+			}
 			b.WriteString(text[last:start])
 			b.WriteString("[REDACTED]")
 			last = end
@@ -53,13 +108,7 @@ func maskEncodedLinks(text string) string {
 		}
 		// Для vmess/ssr/ss обрезаем по первому не-base64 символу (например '@', '#', '?').
 		tokEnd := start
-		for tokEnd < end {
-			c := text[tokEnd]
-			isB64 := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-				c == '+' || c == '/' || c == '=' || c == '_' || c == '-'
-			if !isB64 {
-				break
-			}
+		for tokEnd < end && isBase64TokenByte(text[tokEnd]) {
 			tokEnd++
 		}
 		if tokEnd == start {

@@ -637,12 +637,23 @@ func dedupeNodes(list []Node) (out []Node, collapsed int) {
 	return out, collapsed
 }
 
+// schemeRequiresCredentials сообщает, что схема по стандарту несёт секрет или
+// base64-токен сразу после «://» и без «@» часть после «://» никогда не является
+// открытым хостом.
+func schemeRequiresCredentials(scheme string) bool {
+	switch scheme {
+	case "vmess", "ss", "ssr", "awg", "wireguard", "wg", "vless", "trojan", "tuic":
+		return true
+	}
+	return false
+}
+
 // fragmentOfLine — фрагмент строки для ошибки. Для строк со схемой — схема и хост
 // без userinfo, пути и запроса; для непрозрачных токенов (vpn, ssd) скрывается
-// всё тело (остаётся только схема://); для base64-блоков и ключей без '@' (vmess,
-// ss, ssr, awg, wireguard, wg и любые не-хостовые строки) тело заменяется на «…».
-// Важно: поиск '@' выполняется ДО разрезания по '/', чтобы '/' внутри base64
-// PrivateKey (awg:///wireguard://) или пароля никогда не попадал во фрагмент.
+// всё тело (остаётся только схема://); для base64-блоков и схем с обязательным
+// секретом без '@' тело заменяется на «…». Если до первого '?'/'#' нет '@', но
+// '@' встречается дальше (неэкранированный '?' или '#' внутри пароля), хост
+// берётся после последнего '@'.
 func fragmentOfLine(line string) string {
 	if scheme, rest, ok := strings.Cut(line, "://"); ok {
 		scheme = strings.ToLower(scheme)
@@ -650,17 +661,26 @@ func fragmentOfLine(line string) string {
 			if scheme == "vpn" || scheme == "ssd" {
 				return scheme + "://"
 			}
-			auth := rest
-			if i := strings.IndexAny(auth, "?#"); i >= 0 {
-				auth = auth[:i]
+			if scheme == "vmess" || scheme == "ssr" {
+				return scheme + "://" + maskEllipsis
 			}
-			if i := strings.LastIndexByte(auth, '@'); i >= 0 {
-				auth = auth[i+1:]
+			head := rest
+			if i := strings.IndexAny(head, "?#"); i >= 0 {
+				head = head[:i]
+			}
+			auth := head
+			if i := strings.LastIndexByte(head, '@'); i >= 0 {
+				auth = head[i+1:]
 				if j := strings.IndexByte(auth, '/'); j >= 0 {
 					auth = auth[:j]
 				}
-			} else if scheme == "vmess" || scheme == "ss" || scheme == "ssr" ||
-				scheme == "awg" || scheme == "wireguard" || scheme == "wg" {
+			} else if scheme != "http" && scheme != "https" && strings.Contains(rest, "@") {
+				// Неэкранированный '?' или '#' внутри пароля перед '@host'.
+				auth = rest[strings.LastIndexByte(rest, '@')+1:]
+				if i := strings.IndexAny(auth, "/?#"); i >= 0 {
+					auth = auth[:i]
+				}
+			} else if schemeRequiresCredentials(scheme) {
 				auth = maskEllipsis
 			} else {
 				if j := strings.IndexByte(auth, '/'); j >= 0 {

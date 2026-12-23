@@ -212,7 +212,7 @@ func pinsDropped(n Node, kernel string) bool {
 // без суффикса как биты/с и падает при < 65536 Bps), единицы приводятся к нижнему регистру.
 func normXrayBandwidth(raw string) string {
 	s := strings.TrimSpace(raw)
-	if s == "" {
+	if s == "" || strings.HasPrefix(s, "-") {
 		return ""
 	}
 	if v, err := strconv.ParseFloat(s, 64); err == nil {
@@ -226,10 +226,11 @@ func normXrayBandwidth(raw string) string {
 	for numEnd < len(low) && ((low[numEnd] >= '0' && low[numEnd] <= '9') || low[numEnd] == '.') {
 		numEnd++
 	}
-	if numEnd > 0 {
-		if v, err := strconv.ParseFloat(low[:numEnd], 64); err == nil && v <= 0 {
-			return ""
-		}
+	if numEnd == 0 {
+		return ""
+	}
+	if v, err := strconv.ParseFloat(low[:numEnd], 64); err != nil || v <= 0 {
+		return ""
 	}
 	return low
 }

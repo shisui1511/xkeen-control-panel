@@ -126,16 +126,18 @@ func parseBody(data []byte, depth int) (ParseResult, error) {
 		if derr != nil {
 			return ParseResult{}, NewError(CodeBadBase64)
 		}
-		if unpacked, uerr := unpackVPNBinary(raw, MaxInputBytes, false); uerr != nil && uerr.Code == CodeTooLarge {
-			return ParseResult{Format: "vpn"}, uerr
-		} else if uerr == nil {
-			if v, jerr := decodeJSON(unpacked); jerr == nil && looksVPNJSON(v) {
-				var cloudCfg *CloudAPIConfig
-				res, cloudCfg, _, err = parseVPNValue(v, nil)
-				if err == nil && cloudCfg != nil {
-					err = NewError(CodeVPNCloudActivationRequired)
+		if !isPrintableText(raw) && looksLikeZlibPayload(raw) {
+			if unpacked, uerr := unpackVPNBinary(raw, MaxInputBytes, false); uerr != nil && uerr.Code == CodeTooLarge {
+				return ParseResult{Format: "vpn"}, uerr
+			} else if uerr == nil {
+				if v, jerr := decodeJSON(unpacked); jerr == nil && looksVPNJSON(v) {
+					var cloudCfg *CloudAPIConfig
+					res, cloudCfg, _, err = parseVPNValue(v, nil)
+					if err == nil && cloudCfg != nil {
+						err = NewError(CodeVPNCloudActivationRequired)
+					}
+					break
 				}
-				break
 			}
 		}
 		res, err = parseBody(raw, depth+1)

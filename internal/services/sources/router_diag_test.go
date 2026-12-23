@@ -184,17 +184,28 @@ func TestRouterDiagMaskedAndCapped(t *testing.T) {
 
 	nestedDoc := `{"containers":[` +
 		`{"container":"amnezia-awg2","awg":{"last_config":"[Interface]\nPrivateKey = ` + iniPrivLeak + `\n[Peer]\nEndpoint = bad\n"}},` +
-		`{"container":"amnezia-ssxray","shadowsocks":{"last_config":"{\"cipher\":\"rc4-md5\",\"password\":\"` + escPassLeak + `\"}"}}` +
+		`{"container":"amnezia-ssxray","shadowsocks":{"last_config":"{\"cipher\":\"rc4-md5\",\"password\":\"` + escPassLeak + `\",\"secretKey\":\"EscapedDiagSecretKey99887766=\"}"}}` +
 		`]}`
 	e.svc.writeDiag("d4e5f6a1", kernelMihomo, fetchResult{
 		Body:   []byte(nestedDoc),
 		Status: 200,
 	}, nodes.ParseResult{Format: "vpn"})
 	_, _, nestedDiag := rtReadDiag(t, filepath.Join(rtDiagDir(e), "d4e5f6a1."+kernelMihomo+".json"))
-	for _, leak := range []string{iniPrivLeak, escPassLeak} {
+	for _, leak := range []string{iniPrivLeak, escPassLeak, "EscapedDiagSecretKey99887766="} {
 		if strings.Contains(string(nestedDiag), leak) {
 			t.Errorf("в диагностике строкового last_config остался секрет %q…", leak[:6])
 		}
+	}
+
+	// Сырой base64 в поле "config" без префикса vpn:// тоже раскрывается или скрывается в vpn://[REDACTED].
+	rawB64CloudBody := `{"config":"` + brokenVPNTok + `","status":"ok"}`
+	e.svc.writeDiag("e5f6a1b2", kernelMihomo, fetchResult{
+		Body:   []byte(rawB64CloudBody),
+		Status: 200,
+	}, nodes.ParseResult{Format: "vpn"})
+	_, _, rawB64Diag := rtReadDiag(t, filepath.Join(rtDiagDir(e), "e5f6a1b2."+kernelMihomo+".json"))
+	if strings.Contains(string(rawB64Diag), brokenVPNTok[:10]) || !strings.Contains(string(rawB64Diag), "vpn://[REDACTED]") {
+		t.Errorf("битый base64 config без vpn:// не скрыт в диагностике")
 	}
 }
 

@@ -135,6 +135,29 @@ func (t *traceState) snapshot(host string) (connected, dnsOK bool) {
 	return t.gotConn, t.dnsDone && t.dnsErr == nil
 }
 
+// subscriptionHTTPClient возвращает поверхностную копию клиента, запрещающую
+// downgrade-редиректы https:// -> http:// (чтобы заголовки x-hwid / устройства
+// не пересылались открытым текстом) и ограничивающую цепочку 10 переходами.
+func subscriptionHTTPClient(base *http.Client) *http.Client {
+	if base == nil {
+		base = &http.Client{}
+	}
+	if base.CheckRedirect != nil {
+		return base
+	}
+	c := *base
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if len(via) > 0 && strings.EqualFold(via[len(via)-1].URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+	return &c
+}
+
 // fetchKernel запрашивает подписку под ядро: GET с UA ядра, HWID и заголовками
 // устройства, тело — не больше 10 МиБ распакованного. Сетевые отказы и статусы
 // HTTP превращаются в коды D-32; текст *url.Error с полным URL нигде не
@@ -150,7 +173,7 @@ func (s *Service) fetchKernel(ctx context.Context, rawURL, kernel, hwid string, 
 		return fetchResult{Err: serr}
 	}
 	secrets := urlSecrets(req.URL)
-	client := s.d.Client(timeout)
+	client := subscriptionHTTPClient(s.d.Client(timeout))
 	defer client.CloseIdleConnections()
 
 	resp, err := client.Do(req)
