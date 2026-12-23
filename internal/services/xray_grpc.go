@@ -113,28 +113,9 @@ func validateLoopbackGRPCAddr(raw string) (string, bool) {
 // Acquire gets or creates an on-demand gRPC connection and returns an xrayapi.Client
 // along with a release function. The caller MUST call release() when finished.
 func (s *XrayGRPCService) Acquire(ctx context.Context) (*xrayapi.Client, func(), error) {
-	s.mu.Lock()
-	if s.stopped {
-		s.mu.Unlock()
-		return nil, nil, ErrServiceStopped
-	}
-	kernelFn := s.activeKernelFn
-	resolver := s.addrResolver
-	fallbackAddr := s.addr
-	s.mu.Unlock()
-
-	if kernelFn != nil {
-		kernel := kernelFn()
-		if kernel != "xray" {
-			return nil, nil, fmt.Errorf("%w (active: %s)", ErrKernelNotXray, kernel)
-		}
-	}
-
-	targetAddr := fallbackAddr
-	if resolver != nil {
-		if resolved, ok := validateLoopbackGRPCAddr(resolver()); ok {
-			targetAddr = resolved
-		}
+	targetAddr, err := s.resolveTargetAddr()
+	if err != nil {
+		return nil, nil, err
 	}
 
 	s.mu.Lock()
@@ -143,15 +124,43 @@ func (s *XrayGRPCService) Acquire(ctx context.Context) (*xrayapi.Client, func(),
 	if s.stopped {
 		return nil, nil, ErrServiceStopped
 	}
+	slot, err := s.acquireSlotLocked(targetAddr)
+	if err != nil {
+		return nil, nil, err
+	}
+	return xrayapi.NewClient(slot.conn), s.makeSlotRelease(slot), nil
+}
 
+func (s *XrayGRPCService) resolveTargetAddr() (string, error) {
+	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return "", ErrServiceStopped
+	}
+	kernelFn := s.activeKernelFn
+	resolver := s.addrResolver
+	targetAddr := s.addr
+	s.mu.Unlock()
+
+	if kernelFn != nil {
+		if kernel := kernelFn(); kernel != "xray" {
+			return "", fmt.Errorf("%w (active: %s)", ErrKernelNotXray, kernel)
+		}
+	}
+	if resolver != nil {
+		if resolved, ok := validateLoopbackGRPCAddr(resolver()); ok {
+			targetAddr = resolved
+		}
+	}
+	return targetAddr, nil
+}
+
+func (s *XrayGRPCService) acquireSlotLocked(targetAddr string) (*grpcConnSlot, error) {
 	// Если адрес API изменился относительно текущего соединения, закрываем
 	// старое немедленно (когда refs == 0) или переводим в retired до завершения
 	// активных RPC.
 	if s.slot != nil && s.slot.addr != targetAddr {
-		if s.idleTimer != nil {
-			s.idleTimer.Stop()
-			s.idleTimer = nil
-		}
+		s.stopIdleTimerLocked()
 		if s.slot.refs == 0 {
 			_ = s.slot.conn.Close()
 		} else {
@@ -159,58 +168,58 @@ func (s *XrayGRPCService) Acquire(ctx context.Context) (*xrayapi.Client, func(),
 		}
 		s.slot = nil
 	}
-
 	if s.slot == nil {
 		conn, err := grpc.NewClient(
 			targetAddr,
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
 		)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to connect to Xray gRPC: %w", err)
+			return nil, fmt.Errorf("failed to connect to Xray gRPC: %w", err)
 		}
-		s.slot = &grpcConnSlot{
-			conn: conn,
-			addr: targetAddr,
-		}
+		s.slot = &grpcConnSlot{conn: conn, addr: targetAddr}
 	}
+	s.stopIdleTimerLocked()
+	s.slot.refs++
+	return s.slot, nil
+}
 
+func (s *XrayGRPCService) stopIdleTimerLocked() {
 	if s.idleTimer != nil {
 		s.idleTimer.Stop()
 		s.idleTimer = nil
 	}
+}
 
-	slot := s.slot
-	slot.refs++
-
+func (s *XrayGRPCService) makeSlotRelease(slot *grpcConnSlot) func() {
 	var once sync.Once
-	release := func() {
+	return func() {
 		once.Do(func() {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			slot.refs--
-			if slot.refs > 0 {
-				return
-			}
-			slot.refs = 0
-			if slot.retired || s.stopped || s.slot != slot {
-				_ = slot.conn.Close()
-				return
-			}
-			if s.idleTimer != nil {
-				s.idleTimer.Stop()
-			}
-			s.idleTimer = time.AfterFunc(s.idleDuration, func() {
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				if s.slot == slot && slot.refs == 0 && !s.stopped {
-					_ = slot.conn.Close()
-					s.slot = nil
-				}
-			})
+			s.releaseSlot(slot)
 		})
 	}
+}
 
-	return xrayapi.NewClient(slot.conn), release, nil
+func (s *XrayGRPCService) releaseSlot(slot *grpcConnSlot) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot.refs--
+	if slot.refs > 0 {
+		return
+	}
+	slot.refs = 0
+	if slot.retired || s.stopped || s.slot != slot {
+		_ = slot.conn.Close()
+		return
+	}
+	s.stopIdleTimerLocked()
+	s.idleTimer = time.AfterFunc(s.idleDuration, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.slot == slot && slot.refs == 0 && !s.stopped {
+			_ = slot.conn.Close()
+			s.slot = nil
+		}
+	})
 }
 
 // BalancerTarget читает текущую цель для опроса «Сейчас» страницы «Прокси».

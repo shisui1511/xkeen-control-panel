@@ -237,6 +237,40 @@
     root.closest('.setup-step')?.querySelector<HTMLButtonElement>('.setup-step-toggle')?.focus();
   }
 
+  async function handleStartError(
+    kernel: KernelName,
+    e: unknown,
+    beforeLogId: number | null
+  ): Promise<boolean> {
+    const err = e as { code?: unknown; status?: unknown } | null;
+    if (err?.status === 401) {
+      clearFailure();
+      phase = 'idle';
+      return true;
+    }
+    if (err?.code === 'kernel_conflict') {
+      // Конфликт возник между ответом и нажатием: это не сбой запуска — шаг покажет
+      // причину конфликта после перечитывания
+      clearFailure();
+      phase = 'idle';
+      return false;
+    }
+    if (isOpInProgress(err)) {
+      // Уже выполняется другая операция над ядром (409 kernel_op_in_progress):
+      // это ожидание завершения идущей операции, а не ошибка запуска (WR-05).
+      showToast(
+        'info',
+        e instanceof Error && e.message !== '' ? e.message : $t('kernel.op_in_progress')
+      );
+      clearFailure();
+      phase = 'idle';
+      return false;
+    }
+    // При HTTP 500 сервер уже дописал к тексту ошибки строки проверки конфигурации
+    await fail(kernel, '', e instanceof Error ? e.message : String(e), beforeLogId);
+    return false;
+  }
+
   // Запрос уходит только по нажатию: автозапуска нет (FND-05)
   async function start() {
     const kernel = chosen;
@@ -259,29 +293,7 @@
         if (result.outcome === 'switched') onstarted(kernel);
       }
     } catch (e: unknown) {
-      const err = e as { code?: unknown; status?: unknown } | null;
-      if (err?.status === 401) {
-        unauthorized = true;
-        clearFailure();
-        phase = 'idle';
-      } else if (err?.code === 'kernel_conflict') {
-        // Конфликт возник между ответом и нажатием: это не сбой запуска — шаг покажет
-        // причину конфликта после перечитывания
-        clearFailure();
-        phase = 'idle';
-      } else if (isOpInProgress(err)) {
-        // Уже выполняется другая операция над ядром (409 kernel_op_in_progress):
-        // это ожидание завершения идущей операции, а не ошибка запуска (WR-05).
-        showToast(
-          'info',
-          e instanceof Error && e.message !== '' ? e.message : $t('kernel.op_in_progress')
-        );
-        clearFailure();
-        phase = 'idle';
-      } else {
-        // При HTTP 500 сервер уже дописал к тексту ошибки строки проверки конфигурации
-        await fail(kernel, '', e instanceof Error ? e.message : String(e), beforeLogId);
-      }
+      unauthorized = await handleStartError(kernel, e, beforeLogId);
     } finally {
       retrying = false;
       if (!unauthorized) {

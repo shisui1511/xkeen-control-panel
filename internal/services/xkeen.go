@@ -444,29 +444,8 @@ func (s *XKeenService) InRestart() bool {
 	if procStates == nil || xkeenLifecycleRunning() {
 		return true
 	}
-
-	states := procStates()
-	var running []KernelProcessState
-	for _, st := range states {
-		if st.Status == "running" && st.PID > 0 {
-			running = append(running, st)
-		}
-	}
-	// Конфликт или процесс ещё не запущен — окно остаётся активным.
-	if len(running) != 1 {
+	if !restartTargetReady(procStates(), ctrlReady, target, prevPID) {
 		return true
-	}
-	cur := running[0]
-	if target != "" && cur.Name != target {
-		return true
-	}
-	if prevPID > 0 && cur.PID == prevPID {
-		return true
-	}
-	if cur.Name == "mihomo" {
-		if ctrlReady == nil || !ctrlReady() {
-			return true
-		}
 	}
 
 	// Новый PID целевого ядра подтверждён и контроллер готов: снимаем окно досрочно,
@@ -479,6 +458,27 @@ func (s *XKeenService) InRestart() bool {
 	}
 	s.stateMu.Unlock()
 	return false
+}
+
+func restartTargetReady(states []KernelProcessState, ctrlReady func() bool, target string, prevPID int) bool {
+	var running []KernelProcessState
+	for _, st := range states {
+		if st.Status == "running" && st.PID > 0 {
+			running = append(running, st)
+		}
+	}
+	// Конфликт или процесс ещё не запущен — окно остаётся активным.
+	if len(running) != 1 {
+		return false
+	}
+	cur := running[0]
+	if target != "" && cur.Name != target {
+		return false
+	}
+	if prevPID > 0 && cur.PID == prevPID {
+		return false
+	}
+	return cur.Name != "mihomo" || (ctrlReady != nil && ctrlReady())
 }
 
 // ClearIntentionalStop resets the intentional stop flag (D-03, D-07).

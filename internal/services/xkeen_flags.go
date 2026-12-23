@@ -161,6 +161,38 @@ func ValidateXKeenFlagRequest(flag, action string, enabled *bool) error {
 	return nil
 }
 
+func desiredXKeenFlagState(action string, enabled *bool) *bool {
+	switch action {
+	case "on":
+		v := true
+		return &v
+	case "off":
+		v := false
+		return &v
+	case "":
+		return enabled
+	default:
+		return nil
+	}
+}
+
+func xkeenFlagAlreadyMatches(want, currentEnabled *bool) bool {
+	return want != nil && currentEnabled != nil && *currentEnabled == *want
+}
+
+func resolveBinaryXKeenFlagArgs(want, currentEnabled *bool, onArgs, offArgs []string, affectsKernel bool) ([]string, bool, bool, error) {
+	if want == nil {
+		return nil, false, false, ErrInvalidXKeenFlag
+	}
+	if xkeenFlagAlreadyMatches(want, currentEnabled) {
+		return nil, false, true, nil
+	}
+	if *want {
+		return onArgs, affectsKernel, false, nil
+	}
+	return offArgs, affectsKernel, false, nil
+}
+
 // resolveXKeenFlagArgs строит строго константный набор аргументов для
 // exec.CommandContext без использования shell. Ни одна строка из запроса
 // напрямую в аргументы не попадает.
@@ -168,67 +200,32 @@ func resolveXKeenFlagArgs(flag, action string, enabled *bool, currentEnabled *bo
 	if err = ValidateXKeenFlagRequest(flag, action, enabled); err != nil {
 		return nil, false, false, err
 	}
-
-	var want *bool
-	switch action {
-	case "on":
-		v := true
-		want = &v
-	case "off":
-		v := false
-		want = &v
-	case "":
-		want = enabled
-	}
+	want := desiredXKeenFlagState(action, enabled)
 
 	switch flag {
 	case XKeenFlagGeoCron:
-		if want == nil {
-			return nil, false, false, ErrInvalidXKeenFlag
-		}
-		if currentEnabled != nil && *currentEnabled == *want {
-			return nil, false, true, nil
-		}
-		if *want {
-			return []string{"-ugc"}, false, false, nil
-		}
-		return []string{"-dgc"}, false, false, nil
-
+		return resolveBinaryXKeenFlagArgs(want, currentEnabled, []string{"-ugc"}, []string{"-dgc"}, false)
 	case XKeenFlagPBR:
-		if want != nil && currentEnabled != nil && *currentEnabled == *want {
-			return nil, false, true, nil
-		}
-		return []string{"-pbr"}, true, false, nil
-
+		return resolveToggleXKeenFlagArgs(want, currentEnabled, []string{"-pbr"})
 	case XKeenFlagKillswitch:
-		if want != nil && currentEnabled != nil && *currentEnabled == *want {
-			return nil, false, true, nil
-		}
-		return []string{"-killswitch"}, true, false, nil
-
+		return resolveToggleXKeenFlagArgs(want, currentEnabled, []string{"-killswitch"})
 	case XKeenFlagDSCP:
-		if want != nil && currentEnabled != nil && *currentEnabled == *want {
-			return nil, false, true, nil
-		}
-		return []string{"-dscp"}, true, false, nil
-
+		return resolveToggleXKeenFlagArgs(want, currentEnabled, []string{"-dscp"})
 	case XKeenFlagSpeedBalancer:
 		if action == "status" {
 			return []string{"-sb", "status"}, false, false, nil
 		}
-		if want == nil {
-			return nil, false, false, ErrInvalidXKeenFlag
-		}
-		if currentEnabled != nil && *currentEnabled == *want {
-			return nil, false, true, nil
-		}
-		if *want {
-			return []string{"-sb", "on"}, true, false, nil
-		}
-		return []string{"-sb", "off"}, true, false, nil
+		return resolveBinaryXKeenFlagArgs(want, currentEnabled, []string{"-sb", "on"}, []string{"-sb", "off"}, true)
 	}
 
 	return nil, false, false, ErrInvalidXKeenFlag
+}
+
+func resolveToggleXKeenFlagArgs(want, currentEnabled *bool, toggleArgs []string) ([]string, bool, bool, error) {
+	if xkeenFlagAlreadyMatches(want, currentEnabled) {
+		return nil, false, true, nil
+	}
+	return toggleArgs, true, false, nil
 }
 
 // Installed сообщает, найден ли бинарник xkeen в системе.
@@ -299,19 +296,37 @@ func (s *XKeenFlagsService) Toggle(ctx context.Context, flag, action string, ena
 		return XKeenFlagToggleResult{}, err
 	}
 	if noop {
-		return XKeenFlagToggleResult{
-			Flag:   flag,
-			NoOp:   true,
-			Status: s.Status(ctx),
-		}, nil
+		return XKeenFlagToggleResult{Flag: flag, NoOp: true, Status: s.Status(ctx)}, nil
 	}
 
+	out, executed, runErr := s.runFlagCommand(ctx, flag, action, affectsKernel, args)
+	if runErr != nil {
+		if executed {
+			s.maybeClearRestartWindowOnFlagErr(ctx, affectsKernel, runErr)
+		}
+		return XKeenFlagToggleResult{}, &XKeenFlagCommandError{Detail: formatXKeenFlagError(out, runErr), Err: runErr}
+	}
+
+	var sbOverride *XKeenFlagState
+	if flag == XKeenFlagSpeedBalancer && action == "status" {
+		st := parseSpeedBalancerStateOutput(out, nil)
+		sbOverride = &st
+	}
+
+	return XKeenFlagToggleResult{
+		Flag:   flag,
+		Output: out,
+		Status: s.statusWithSpeedBalancer(ctx, sbOverride),
+	}, nil
+}
+
+func (s *XKeenFlagsService) runFlagCommand(ctx context.Context, flag, action string, affectsKernel bool, args []string) (string, bool, error) {
 	var unlock func()
 	if affectsKernel {
 		var lockErr error
 		unlock, lockErr = lockKernelLifecycleExec(ctx)
 		if lockErr != nil {
-			return XKeenFlagToggleResult{}, &XKeenFlagCommandError{Detail: lockErr.Error(), Err: lockErr}
+			return "", false, lockErr
 		}
 		if s.xkeenSvc != nil {
 			s.xkeenSvc.MarkRestartWindow()
@@ -331,27 +346,17 @@ func (s *XKeenFlagsService) Toggle(ctx context.Context, flag, action string, ena
 		// иначе вложенное чтение статуса с RLock вызовет self-deadlock RWMutex.
 		unlock()
 	}
-	if runErr != nil {
-		if affectsKernel && s.xkeenSvc != nil && ctx.Err() == nil &&
-			!errors.Is(runErr, context.DeadlineExceeded) && !errors.Is(cmdErrCause(ctx, runErr), context.DeadlineExceeded) &&
-			!xkeenLifecycleRunning() {
-			s.xkeenSvc.ClearRestartWindow()
-		}
-		detail := formatXKeenFlagError(out, runErr)
-		return XKeenFlagToggleResult{}, &XKeenFlagCommandError{Detail: detail, Err: runErr}
-	}
+	return out, true, runErr
+}
 
-	var sbOverride *XKeenFlagState
-	if flag == XKeenFlagSpeedBalancer && action == "status" {
-		st := parseSpeedBalancerStateOutput(out, nil)
-		sbOverride = &st
+func (s *XKeenFlagsService) maybeClearRestartWindowOnFlagErr(ctx context.Context, affectsKernel bool, runErr error) {
+	if !affectsKernel || s.xkeenSvc == nil || ctx.Err() != nil {
+		return
 	}
-
-	return XKeenFlagToggleResult{
-		Flag:   flag,
-		Output: out,
-		Status: s.statusWithSpeedBalancer(ctx, sbOverride),
-	}, nil
+	if errors.Is(runErr, context.DeadlineExceeded) || errors.Is(cmdErrCause(ctx, runErr), context.DeadlineExceeded) || xkeenLifecycleRunning() {
+		return
+	}
+	s.xkeenSvc.ClearRestartWindow()
 }
 
 func (s *XKeenFlagsService) readSingleFlagState(ctx context.Context, flag string) XKeenFlagState {

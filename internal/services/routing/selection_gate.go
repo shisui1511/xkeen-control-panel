@@ -313,16 +313,13 @@ func (s *Service) settleXrayBatch(b *xrayBatch) {
 // конвейер выполняет полную проверку ValidateXray. Временный каталог (0700, файл
 // 0600) удаляется сразу; в журнал — только число тегов и код выхода (тела несут
 // учётные данные узлов).
-func (s *Service) xrayValidateChanged(ctx context.Context, bin, tmpBase string, files []configlayer.HotFile) bool {
+func buildChangedXrayOutbounds(files []configlayer.HotFile) ([]byte, int, bool) {
 	if len(files) != 1 || files[0].RelPath != xrayGroupsFile || files[0].Action != configlayer.ActionWrite || !files[0].OldExisted {
-		return false
-	}
-	if bin == "" || tmpBase == "" {
-		return false
+		return nil, 0, false
 	}
 	tags, next, _, err := hotTags(files[0].Old, files[0].New)
 	if err != nil || len(tags) == 0 {
-		return false
+		return nil, 0, false
 	}
 	bodies := make([]json.RawMessage, 0, len(tags))
 	for _, tag := range tags {
@@ -331,12 +328,23 @@ func (s *Service) xrayValidateChanged(ctx context.Context, bin, tmpBase string, 
 		}
 	}
 	if len(bodies) == 0 {
-		return false
+		return nil, 0, false
 	}
 	data, err := json.Marshal(struct {
 		Outbounds []json.RawMessage `json:"outbounds"`
 	}{bodies})
 	if err != nil {
+		return nil, 0, false
+	}
+	return data, len(tags), true
+}
+
+func (s *Service) xrayValidateChanged(ctx context.Context, bin, tmpBase string, files []configlayer.HotFile) bool {
+	if bin == "" || tmpBase == "" {
+		return false
+	}
+	data, tagCount, ok := buildChangedXrayOutbounds(files)
+	if !ok {
 		return false
 	}
 	// Каталог в <data_dir>/tmp с префиксом apply-, как у полной проверки: тела
@@ -353,24 +361,28 @@ func (s *Service) xrayValidateChanged(ctx context.Context, bin, tmpBase string, 
 	if err := os.WriteFile(filepath.Join(dir, "outbounds.json"), data, 0600); err != nil {
 		return false
 	}
+	code := runXrayOutboundsTest(ctx, bin, dir)
+	// Журнал на флешке: успешная проверка (одна на выбор) строки не пишет.
+	if code != 0 {
+		log.Printf("[routing] проверка Xray выбора по изменённым исходящим: тегов %d, код %d", tagCount, code)
+	}
+	return code == 0
+}
+
+func runXrayOutboundsTest(ctx context.Context, bin, dir string) int {
 	cctx, cancel := context.WithTimeout(ctx, configlayer.ValidateTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, bin, "run", "-test", "-confdir", dir)
 	cmd.Env = utils.XrayAssetEnv(os.Environ(), "")
 	cmd.WaitDelay = configlayer.ValidateWaitDelay
-	code := 0
 	if err := cmd.Run(); err != nil {
-		code = -1
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			code = exit.ExitCode()
+			return exit.ExitCode()
 		}
+		return -1
 	}
-	// Журнал на флешке: успешная проверка (одна на выбор) строки не пишет.
-	if code != 0 {
-		log.Printf("[routing] проверка Xray выбора по изменённым исходящим: тегов %d, код %d", len(tags), code)
-	}
-	return code == 0
+	return 0
 }
 
 // batchXrayRunning возвращает согласованный снимок запущенности Xray из

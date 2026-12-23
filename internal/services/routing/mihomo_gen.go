@@ -455,32 +455,43 @@ func (b *mihomoBuild) prepareSpeedGroup() {
 	b.speedNodeNames = make(map[string]string, len(b.catalog))
 	b.speedProxies = []string{mihomoReject}
 
-	groupOrReserved := make(map[string]bool, len(b.groups)*2+len(reservedNames)+2)
+	groupOrReserved := b.speedBlockedNames()
+	badSource := b.detectBadSpeedSources(groupOrReserved)
+	b.speedUse = uses(b.goodSpeedSources(badSource))
+	b.assignSpeedNodes(badSource, groupOrReserved)
+}
+
+func (b *mihomoBuild) speedBlockedNames() map[string]bool {
+	blocked := make(map[string]bool)
 	for _, g := range b.groups {
-		groupOrReserved[g.Name] = true
-		groupOrReserved[hiddenName(g.ID)] = true
+		blocked[g.Name] = true
+		blocked[hiddenName(g.ID)] = true
 	}
-	groupOrReserved[speedMihomoGroup] = true
-	groupOrReserved[speedMihomoListener] = true
-	isBlockedName := func(s string) bool {
-		if s == "" || groupOrReserved[s] || strings.HasPrefix(strings.ToLower(s), "xcp-spd-") {
+	blocked[speedMihomoGroup] = true
+	blocked[speedMihomoListener] = true
+	return blocked
+}
+
+func isSpeedBlockedName(s string, blocked map[string]bool) bool {
+	if s == "" || blocked[s] || strings.HasPrefix(strings.ToLower(s), "xcp-spd-") {
+		return true
+	}
+	for _, r := range reservedNames {
+		if strings.EqualFold(s, r) {
 			return true
 		}
-		for _, r := range reservedNames {
-			if strings.EqualFold(s, r) {
-				return true
-			}
-		}
-		return false
 	}
+	return false
+}
 
-	// Определяем источники, в которых есть дублирующиеся в каталоге имена или
-	// пересечения с именами групп / зарезервированными именами (помечаются оба
-	// источника конфликтной пары, чтобы top-level proxies не перекрыл use:).
+// detectBadSpeedSources определяет источники с дублирующимися в каталоге
+// именами или пересечениями с именами групп / зарезервированными именами
+// (помечаются оба источника конфликтной пары, чтобы top-level proxies не перекрыл use:).
+func (b *mihomoBuild) detectBadSpeedSources(blocked map[string]bool) map[string]bool {
 	nameOwner := make(map[string]speedNameSeen, len(b.catalog))
 	badSource := make(map[string]bool)
 	for _, n := range b.catalog {
-		if isBlockedName(n.MihomoName) {
+		if isSpeedBlockedName(n.MihomoName, blocked) {
 			badSource[n.Source] = true
 			continue
 		}
@@ -491,16 +502,21 @@ func (b *mihomoBuild) prepareSpeedGroup() {
 			nameOwner[n.MihomoName] = speedNameSeen{ref: n.Ref, source: n.Source}
 		}
 	}
+	return badSource
+}
 
+func (b *mihomoBuild) goodSpeedSources(badSource map[string]bool) []string {
 	var useSrc []string
 	for _, srcID := range sourcesOf(b.catalog) {
 		if !badSource[srcID] {
 			useSrc = append(useSrc, srcID)
 		}
 	}
-	b.speedUse = uses(useSrc)
+	return useSrc
+}
 
-	speedUsed := make(map[string]bool, len(b.catalog)+len(groupOrReserved))
+func (b *mihomoBuild) assignSpeedNodes(badSource, groupOrReserved map[string]bool) {
+	speedUsed := make(map[string]bool)
 	for k := range groupOrReserved {
 		speedUsed[k] = true
 	}

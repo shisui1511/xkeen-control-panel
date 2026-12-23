@@ -477,6 +477,62 @@ func speedMihomoCheckClash(groups []Group, listenerNames []string, groupsOK bool
 	return ""
 }
 
+func speedMihomoStateValid(st speedMihomoState, owner string) bool {
+	return st.Owner == owner &&
+		st.Listener == speedMihomoListener && st.GroupName == speedMihomoGroup &&
+		st.Port > 0 && st.User != "" && st.Pass != ""
+}
+
+func speedMihomoEmitFromState(st speedMihomoState) speedMihomoEmit {
+	return speedMihomoEmit{
+		Generation: st.Generation, Name: speedMihomoListener, GroupName: speedMihomoGroup,
+		Port: st.Port, User: st.User, Pass: st.Pass,
+	}
+}
+
+func (s *Service) speedMihomoRefusalLocked(groups []Group, listenerNames []string) string {
+	version := ""
+	if s.d.KernelVersion != nil {
+		version = s.d.KernelVersion(configlayer.KernelMihomo)
+	}
+	if !s.speedMihomoFixture.Load() && !speedMihomoVersionOK(version) {
+		return reasonMihomoVersion
+	}
+	return speedMihomoCheckClash(groups, listenerNames, s.mihomoGroupsAvailable())
+}
+
+func (s *Service) speedMihomoReadOnlyEmitLocked(prev speedMihomoState, prevErr error, owner string, requireReusable bool) speedMihomoEmit {
+	if prevErr == nil && speedMihomoStateValid(prev, owner) && (!requireReusable || speedMihomoPortReusable(prev.Port)) {
+		return speedMihomoEmitFromState(prev)
+	}
+	if port, user, pass, ok := s.readSpeedMihomoListenerLocked(); ok {
+		return speedMihomoEmit{
+			Generation: hashParts("slot-mihomo", strconv.Itoa(port), user),
+			Name:       speedMihomoListener, GroupName: speedMihomoGroup,
+			Port: port, User: user, Pass: pass,
+		}
+	}
+	return speedMihomoEmit{}
+}
+
+func (s *Service) resolveSpeedMihomoCredsLocked(prev speedMihomoState, prevErr error, owner string) (int, string, string, string) {
+	if prevErr == nil && speedMihomoStateValid(prev, owner) && speedMihomoPortReusable(prev.Port) {
+		return prev.Port, prev.User, prev.Pass, ""
+	}
+	if pend := s.pendingSpeedMihomo; pend != nil && !pend.drop && speedMihomoStateValid(pend.state, owner) && speedMihomoPortReusable(pend.state.Port) {
+		return pend.state.Port, pend.state.User, pend.state.Pass, ""
+	}
+	port, err := speedXrayAllocatePort()
+	if err != nil {
+		return 0, "", "", reasonMihomoCollision
+	}
+	user, pass, err := speedXrayCreds()
+	if err != nil {
+		return 0, "", "", reasonMihomoState
+	}
+	return port, user, pass, ""
+}
+
 // syncSpeedMihomo работает по двухфазной модели (как syncSpeedXray): во время
 // Generate никогда не пишет и не удаляет speed-mihomo.json на диске; при canMint
 // откладывает новое состояние в s.pendingSpeedMihomo до фиксации в commitSpeedLive.
@@ -488,91 +544,25 @@ func (s *Service) syncSpeedMihomo(
 	defer s.speedMu.Unlock()
 
 	canMint := speedMihomoCanMint(in, s.speedMihomoFixture.Load())
-	version := ""
-	if s.d.KernelVersion != nil {
-		version = s.d.KernelVersion(configlayer.KernelMihomo)
-	}
-	reason := ""
-	if !s.speedMihomoFixture.Load() && !speedMihomoVersionOK(version) {
-		reason = reasonMihomoVersion
-	} else {
-		reason = speedMihomoCheckClash(groups, listenerNames, s.mihomoGroupsAvailable())
-	}
-
+	reason := s.speedMihomoRefusalLocked(groups, listenerNames)
 	prev, prevErr := s.loadSpeedMihomoLocked()
 	owner := s.ownerLocked()
 
-	if in.Preview {
+	if in.Preview || !canMint {
 		if reason != "" {
 			return speedMihomoEmit{}
 		}
-		if prevErr == nil && prev.Owner == owner &&
-			prev.Port > 0 && prev.User != "" && prev.Pass != "" &&
-			prev.Listener == speedMihomoListener && prev.GroupName == speedMihomoGroup {
-			return speedMihomoEmit{
-				Generation: prev.Generation, Name: speedMihomoListener, GroupName: speedMihomoGroup,
-				Port: prev.Port, User: prev.User, Pass: prev.Pass,
-			}
-		}
-		if port, user, pass, ok := s.readSpeedMihomoListenerLocked(); ok {
-			return speedMihomoEmit{
-				Generation: hashParts("slot-mihomo", strconv.Itoa(port), user),
-				Name:       speedMihomoListener, GroupName: speedMihomoGroup,
-				Port: port, User: user, Pass: pass,
-			}
-		}
-		return speedMihomoEmit{}
+		return s.speedMihomoReadOnlyEmitLocked(prev, prevErr, owner, !in.Preview)
 	}
-
-	if !canMint {
-		if reason != "" {
-			return speedMihomoEmit{}
-		}
-		if prevErr == nil && prev.Owner == owner &&
-			prev.Listener == speedMihomoListener && prev.GroupName == speedMihomoGroup &&
-			prev.Port > 0 && prev.User != "" && prev.Pass != "" && speedMihomoPortReusable(prev.Port) {
-			return speedMihomoEmit{
-				Generation: prev.Generation, Name: speedMihomoListener, GroupName: speedMihomoGroup,
-				Port: prev.Port, User: prev.User, Pass: prev.Pass,
-			}
-		}
-		if port, user, pass, ok := s.readSpeedMihomoListenerLocked(); ok {
-			return speedMihomoEmit{
-				Generation: hashParts("slot-mihomo", strconv.Itoa(port), user),
-				Name:       speedMihomoListener, GroupName: speedMihomoGroup,
-				Port: port, User: user, Pass: pass,
-			}
-		}
-		return speedMihomoEmit{}
-	}
-
 	if reason != "" {
 		s.pendingSpeedMihomo = &pendingSpeedMihomo{drop: true, refusal: reason}
 		return speedMihomoEmit{}
 	}
 
-	reuse := prevErr == nil && prev.Owner == owner &&
-		prev.Listener == speedMihomoListener && prev.GroupName == speedMihomoGroup &&
-		prev.Port > 0 && prev.User != "" && prev.Pass != "" && speedMihomoPortReusable(prev.Port)
-	port, user, pass := prev.Port, prev.User, prev.Pass
-	if !reuse {
-		if pend := s.pendingSpeedMihomo; pend != nil && !pend.drop && pend.state.Owner == owner &&
-			pend.state.Port > 0 && pend.state.User != "" && pend.state.Pass != "" &&
-			speedMihomoPortReusable(pend.state.Port) {
-			port, user, pass = pend.state.Port, pend.state.User, pend.state.Pass
-		} else {
-			var err error
-			port, err = speedXrayAllocatePort()
-			if err != nil {
-				s.pendingSpeedMihomo = &pendingSpeedMihomo{drop: true, refusal: reasonMihomoCollision}
-				return speedMihomoEmit{}
-			}
-			user, pass, err = speedXrayCreds()
-			if err != nil {
-				s.pendingSpeedMihomo = &pendingSpeedMihomo{drop: true, refusal: reasonMihomoState}
-				return speedMihomoEmit{}
-			}
-		}
+	port, user, pass, failReason := s.resolveSpeedMihomoCredsLocked(prev, prevErr, owner)
+	if failReason != "" {
+		s.pendingSpeedMihomo = &pendingSpeedMihomo{drop: true, refusal: failReason}
+		return speedMihomoEmit{}
 	}
 	generation := hashParts("slot-mihomo", strconv.Itoa(port), user)
 	st := speedMihomoState{
@@ -581,10 +571,7 @@ func (s *Service) syncSpeedMihomo(
 		Port: port, User: user, Pass: pass,
 	}
 	s.pendingSpeedMihomo = &pendingSpeedMihomo{state: st}
-	return speedMihomoEmit{
-		Generation: generation, Name: st.Listener, GroupName: st.GroupName,
-		Port: port, User: user, Pass: pass,
-	}
+	return speedMihomoEmitFromState(st)
 }
 
 // readSpeedMihomoListenerLocked читает параметры уже записанного на диск
@@ -652,19 +639,46 @@ func (s *Service) speedMihomoNodeMap(groups []Group, catalog []sources.CatalogNo
 // один раз на пакет (SpeedCatalog) или на один вызов Inspect/Open.
 func (s *Service) assessSpeedMihomoBase(ctx context.Context, view configlayer.StateView) (speedMihomoBaseProof, error) {
 	ev := speedtest.RouteEvidence{Kernel: configlayer.KernelMihomo, Attribution: "unproven"}
+	if reason := s.assessSpeedMihomoKernel(&ev); reason != "" {
+		return speedMihomoBaseProof{Evidence: ev, Reason: reason}, nil
+	}
+	saved, reason := s.assessSpeedMihomoSlot(view)
+	if reason != "" {
+		return speedMihomoBaseProof{Evidence: ev, Reason: reason}, nil
+	}
+	ev.Route = saved.GroupName
+	pid, start, reason := verifySpeedMihomoProcess(saved.Port)
+	if reason != "" {
+		return speedMihomoBaseProof{Evidence: ev, Reason: reason, State: saved}, nil
+	}
+	ev.PID = pid
+	ev.StartTime = start
+	now, reason := s.assessSpeedMihomoController(ctx)
+	if reason != "" {
+		return speedMihomoBaseProof{Evidence: ev, Reason: reason, State: saved}, nil
+	}
+	ev.QuotaExcluded = true
+	ev.Attribution = "proven"
+	return speedMihomoBaseProof{
+		Evidence: ev, Proven: true, State: saved,
+		PID: pid, Start: start, Now: now,
+	}, nil
+}
+
+func (s *Service) assessSpeedMihomoKernel(ev *speedtest.RouteEvidence) string {
 	if !s.speedMihomoAllowed() {
 		if !speedMihomoLifetimeProven() {
-			return speedMihomoBaseProof{Evidence: ev, Reason: speedtest.ReasonAdapterUnverified}, nil
+			return speedtest.ReasonAdapterUnverified
 		}
-		return speedMihomoBaseProof{Evidence: ev, Reason: speedtest.ReasonMeasurementPathMissing}, nil
+		return speedtest.ReasonMeasurementPathMissing
 	}
 	if s.d.KernelState != nil {
 		active := s.d.KernelState()
 		if !kernelProcessUp(active, configlayer.KernelMihomo) {
-			return speedMihomoBaseProof{Evidence: ev, Reason: speedtest.ReasonKernelStopped}, nil
+			return speedtest.ReasonKernelStopped
 		}
 		if active.Conflict || active.Kernel != configlayer.KernelMihomo {
-			return speedMihomoBaseProof{Evidence: ev, Reason: speedtest.ReasonRouteUnverified}, nil
+			return speedtest.ReasonRouteUnverified
 		}
 	}
 	rawVersion := ""
@@ -677,49 +691,50 @@ func (s *Service) assessSpeedMihomoBase(ctx context.Context, view configlayer.St
 		ev.Version = rawVersion
 	}
 	if !s.speedMihomoFixture.Load() && !speedMihomoVersionOK(rawVersion) {
-		return speedMihomoBaseProof{Evidence: ev, Reason: reasonMihomoVersion}, nil
+		return reasonMihomoVersion
 	}
+	return ""
+}
+
+func (s *Service) assessSpeedMihomoSlot(view configlayer.StateView) (speedMihomoState, string) {
 	if !configlayer.DesiredRouting(view.Applied).ManagedFor(configlayer.KernelMihomo) || !view.Routing.MihomoTaken || !s.d.Installed().Mihomo {
-		return speedMihomoBaseProof{Evidence: ev, Reason: speedtest.ReasonRouteUnverified}, nil
+		return speedMihomoState{}, speedtest.ReasonRouteUnverified
 	}
 	saved, loadErr := s.readSpeedMihomoState()
-	owner := s.speedOwnerToken()
-	if loadErr != nil || saved.Owner != owner || saved.Port <= 0 ||
-		saved.Listener != speedMihomoListener || saved.GroupName != speedMihomoGroup ||
-		saved.User == "" || saved.Pass == "" {
+	if loadErr != nil || !speedMihomoStateValid(saved, s.speedOwnerToken()) {
 		reason := s.currentMihomoRefusal()
 		if reason == "" {
 			reason = speedtest.ReasonMeasurementPathMissing
 		}
-		return speedMihomoBaseProof{Evidence: ev, Reason: reason}, nil
+		return speedMihomoState{}, reason
 	}
-	ev.Route = saved.GroupName
-	bind := speedXrayBindOf(saved.Port)
+	return saved, ""
+}
+
+func verifySpeedMihomoProcess(port int) (int, string, string) {
+	bind := speedXrayBindOf(port)
 	if bind.Other > 0 {
-		return speedMihomoBaseProof{Evidence: ev, Reason: reasonMihomoExternal, State: saved}, nil
+		return 0, "", reasonMihomoExternal
 	}
 	if bind.Loopback == 0 {
-		return speedMihomoBaseProof{Evidence: ev, Reason: speedtest.ReasonKernelStopped, State: saved}, nil
+		return 0, "", speedtest.ReasonKernelStopped
 	}
 	pid, start := speedXrayPID(bind.Inodes)
 	if pid <= 0 || start == "" || !speedMihomoIsMihomo(pid) {
-		return speedMihomoBaseProof{Evidence: ev, Reason: reasonMihomoProcess, State: saved}, nil
+		return 0, "", reasonMihomoProcess
 	}
-	ev.PID = pid
-	ev.StartTime = start
+	return pid, start, ""
+}
+
+func (s *Service) assessSpeedMihomoController(ctx context.Context) (string, string) {
 	if s.d.Mihomo == nil || !s.d.Mihomo.HasController() {
-		return speedMihomoBaseProof{Evidence: ev, Reason: reasonMihomoAPI, State: saved}, nil
+		return "", reasonMihomoAPI
 	}
 	now, apiErr := s.d.Mihomo.ProxyNow(ctx, speedMihomoGroup)
 	if apiErr != nil || now == "" {
-		return speedMihomoBaseProof{Evidence: ev, Reason: reasonMihomoAPI, State: saved}, nil
+		return "", reasonMihomoAPI
 	}
-	ev.QuotaExcluded = true
-	ev.Attribution = "proven"
-	return speedMihomoBaseProof{
-		Evidence: ev, Proven: true, State: saved,
-		PID: pid, Start: start, Now: now,
-	}, nil
+	return now, ""
 }
 
 func assessSpeedMihomoNode(base speedMihomoBaseProof, ref string, byRef map[string]sources.CatalogNode, speedNames map[string]string) speedMihomoProof {

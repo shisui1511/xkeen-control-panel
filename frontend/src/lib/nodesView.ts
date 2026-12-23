@@ -154,21 +154,18 @@ function statusErrorParams(st: KernelStateView['status']): Record<string, string
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-/**
- * Вариант StatusBadge и ключ подписи статуса источника по ядру. Приоритет: ядро не
- * установлено или источник выключен → отказ ядра → отложено → отказ провайдера →
- * сеть → изменено в черновике → ядро остановлено → всё в порядке.
- */
-export function kernelStatusView(
-  k: KernelStateView | undefined,
-  s: SourceView,
-  installed: boolean,
-  now: Date
-): KernelStatusView {
-  if (!installed) return view('idle', 'not_installed');
-  if (!s.enabled) return view('idle', 'disabled');
-  if (!k) return view('idle', 'none');
+function networkStatusView(st: KernelStateView['status'], now: Date): KernelStatusView {
+  if (st.retry_off) return view('warning', 'network_no_retry');
+  if (st.retry_after_apply) return view('warning', 'network_after_apply');
+  let minutes = 0;
+  if (st.retry_at) {
+    const ms = new Date(st.retry_at).getTime() - now.getTime();
+    if (Number.isFinite(ms) && ms > 0) minutes = Math.ceil(ms / 60000);
+  }
+  return view('warning', 'network', { in: String(minutes) });
+}
 
+function kernelStatusErrorView(k: KernelStateView, now: Date): KernelStatusView | null {
   const st = k.status;
   const snapshot = formatDate(k.snapshot_at);
   switch (st.code) {
@@ -190,31 +187,46 @@ export function kernelStatusView(
         { date: snapshot, code: st.error_code ?? '' },
         statusErrorParams(st)
       );
-    case 'network': {
-      if (st.retry_off) return view('warning', 'network_no_retry');
-      if (st.retry_after_apply) return view('warning', 'network_after_apply');
-      let minutes = 0;
-      if (st.retry_at) {
-        const ms = new Date(st.retry_at).getTime() - now.getTime();
-        if (Number.isFinite(ms) && ms > 0) minutes = Math.ceil(ms / 60000);
-      }
-      return view('warning', 'network', { in: String(minutes) });
-    }
+    case 'network':
+      return networkStatusView(st, now);
+    default:
+      return null;
   }
+}
+
+function kernelStatusOkView(k: KernelStateView, now: Date): KernelStatusView {
+  const at = k.updated_at ?? k.snapshot_at;
+  if (!at) return view('running', 'ready');
+  const ago = agoParts(new Date(at), now);
+  const params: Record<string, string> = { ago_unit: ago.unit, ago_n: String(ago.n) };
+  if (k.delta && (k.delta.added !== 0 || k.delta.removed !== 0)) {
+    params.a = String(k.delta.added);
+    params.b = String(k.delta.removed);
+    return view('running', 'ok_delta', params);
+  }
+  return view('running', 'ok', params);
+}
+
+/**
+ * Вариант StatusBadge и ключ подписи статуса источника по ядру. Приоритет: ядро не
+ * установлено или источник выключен → отказ ядра → отложено → отказ провайдера →
+ * сеть → изменено в черновике → ядро остановлено → всё в порядке.
+ */
+export function kernelStatusView(
+  k: KernelStateView | undefined,
+  s: SourceView,
+  installed: boolean,
+  now: Date
+): KernelStatusView {
+  if (!installed) return view('idle', 'not_installed');
+  if (!s.enabled) return view('idle', 'disabled');
+  if (!k) return view('idle', 'none');
+
+  const errView = kernelStatusErrorView(k, now);
+  if (errView) return errView;
   if (k.pending && s.draft_state !== 'applied') return view('info', 'draft');
   if (k.stopped) return view('idle', 'stopped');
-  if (st.code === 'ok') {
-    const at = k.updated_at ?? k.snapshot_at;
-    if (!at) return view('running', 'ready');
-    const ago = agoParts(new Date(at), now);
-    const params: Record<string, string> = { ago_unit: ago.unit, ago_n: String(ago.n) };
-    if (k.delta && (k.delta.added !== 0 || k.delta.removed !== 0)) {
-      params.a = String(k.delta.added);
-      params.b = String(k.delta.removed);
-      return view('running', 'ok_delta', params);
-    }
-    return view('running', 'ok', params);
-  }
+  if (k.status.code === 'ok') return kernelStatusOkView(k, now);
   return view('idle', 'none');
 }
 

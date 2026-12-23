@@ -250,39 +250,24 @@ func (s *LimitsService) pollXray(ctx context.Context, timeout time.Duration) tim
 	}
 
 	pid := s.xrayPID()
-	if pid <= 0 {
-		p.lastSeenPID = 0
-	} else {
-		if pid != p.lastSeenPID {
-			p.noCountersStreak = 0
-		}
-		p.lastSeenPID = pid
-	}
-
-	recordNoCounters := func() time.Duration {
-		s.xrayData(p, LimitDataNoCounters)
-		if p.noCountersStreak < len(xrayNoCountersBackoff)-1 {
-			p.noCountersStreak++
-		}
-		return xrayBackoffDelay(p.noCountersStreak)
-	}
+	trackXraySeenPID(p, pid)
 
 	t, ok := s.readTargets()
 	if !ok {
 		// Цели неизвестны: прибавлять некуда. Базовая линия остаётся — накопленное
 		// посчитается следующим удачным опросом.
-		return recordNoCounters()
+		return s.recordXrayNoCounters(p)
 	}
 	if !t.XrayManaged {
 		// Маршрутизацией Xray не управляет панель: тегов групп нет.
 		p.base = nil
 		p.primed = false
 		p.lastPID = 0
-		return recordNoCounters()
+		return s.recordXrayNoCounters(p)
 	}
 	cur, err := s.readXrayCounters(ctx, timeout)
 	if err != nil || len(cur) == 0 {
-		return recordNoCounters()
+		return s.recordXrayNoCounters(p)
 	}
 	p.noCountersStreak = 0
 	delta := computeXrayDeltas(cur, pid, p)
@@ -291,6 +276,34 @@ func (s *LimitsService) pollXray(ctx context.Context, timeout time.Duration) tim
 		return xrayPollInterval
 	}
 
+	groupBytes, all := aggregateXrayUsage(t, delta)
+	s.xrayData(p, LimitDataOK)
+	if all > 0 || len(groupBytes) > 0 {
+		s.AddUsage(groupBytes, all)
+	}
+	return xrayPollInterval
+}
+
+func trackXraySeenPID(p *xrayPollState, pid int) {
+	if pid <= 0 {
+		p.lastSeenPID = 0
+		return
+	}
+	if pid != p.lastSeenPID {
+		p.noCountersStreak = 0
+	}
+	p.lastSeenPID = pid
+}
+
+func (s *LimitsService) recordXrayNoCounters(p *xrayPollState) time.Duration {
+	s.xrayData(p, LimitDataNoCounters)
+	if p.noCountersStreak < len(xrayNoCountersBackoff)-1 {
+		p.noCountersStreak++
+	}
+	return xrayBackoffDelay(p.noCountersStreak)
+}
+
+func aggregateXrayUsage(t TrafficTargets, delta map[string]int64) (map[string]int64, int64) {
 	groupBytes := map[string]int64{}
 	for gid, g := range t.Groups {
 		if g.Direct {
@@ -308,11 +321,7 @@ func (s *LimitsService) pollXray(ctx context.Context, timeout time.Duration) tim
 	for _, tag := range t.XrayGlobalTags {
 		all += delta[tag]
 	}
-	s.xrayData(p, LimitDataOK)
-	if all > 0 || len(groupBytes) > 0 {
-		s.AddUsage(groupBytes, all)
-	}
-	return xrayPollInterval
+	return groupBytes, all
 }
 
 // readXrayCounters читает счётчики исходящих: тег → uplink+downlink.

@@ -190,23 +190,31 @@ func (s *Service) AroundKernelStop(ctx context.Context, kernel string, stop func
 		}
 	}()
 	w, hasWindow := s.claimWindow(nil)
-	keepWindow := func() {
-		if hasWindow {
-			s.releaseClaim()
-			s.armWindowTimer(time.UnixMilli(w.DeadlineUnixMs))
-		}
-	}
 	if err := stop(); err != nil {
-		keepWindow()
+		s.restoreClaimedWindow(w, hasWindow)
 		return err
 	}
 	if !s.waitKernel(liveKernel, false, kernelStopSettle) {
 		log.Printf("dnstakeover: ядро %s после остановки ещё работает — перехват не меняется", liveKernel)
-		keepWindow()
+		s.restoreClaimedWindow(w, hasWindow)
 		return nil
 	}
 	s.clearOutcome()
 
+	relErr := s.releaseOverrideForStop(ctx, w, hasWindow)
+	s.recordKernelStoppedIntent(liveKernel, w, hasWindow)
+	handed = s.spawnKernelStopFinish(ctx, liveKernel, w, hasWindow, relErr)
+	return nil
+}
+
+func (s *Service) restoreClaimedWindow(w windowState, hasWindow bool) {
+	if hasWindow {
+		s.releaseClaim()
+		s.armWindowTimer(time.UnixMilli(w.DeadlineUnixMs))
+	}
+}
+
+func (s *Service) releaseOverrideForStop(ctx context.Context, w windowState, hasWindow bool) error {
 	s.mu.Lock()
 	overrideBefore := s.st.OverrideBefore
 	s.mu.Unlock()
@@ -221,31 +229,36 @@ func (s *Service) AroundKernelStop(ctx context.Context, kernel string, stop func
 		cancel()
 	}
 	s.stepResult(stepRelease, relErr == nil)
+	return relErr
+}
 
-	// Синхронно до возврата управления фиксируем намерение восстановления
-	// (кроме неподтверждённого окна enable/kernel_switch, которое откатывается в
-	// finishKernelStop), чтобы быстрый AfterKernelStart не потерял Desired.
-	if !hasWindow || (w.Kind != kindEnable && w.Kind != kindKernelSwitch) {
-		s.mu.Lock()
-		s.st.Desired = true
-		s.st.Kernel = liveKernel
-		s.st.KernelWasRunning = false
-		s.st.WaitingReason = waitingKernelStopped
-		s.mu.Unlock()
+// recordKernelStoppedIntent синхронно до возврата управления фиксирует намерение
+// восстановления (кроме неподтверждённого окна enable/kernel_switch, которое
+// откатывается в finishKernelStop), чтобы быстрый AfterKernelStart не потерял Desired.
+func (s *Service) recordKernelStoppedIntent(liveKernel string, w windowState, hasWindow bool) {
+	if hasWindow && (w.Kind == kindEnable || w.Kind == kindKernelSwitch) {
+		return
 	}
+	s.mu.Lock()
+	s.st.Desired = true
+	s.st.Kernel = liveKernel
+	s.st.KernelWasRunning = false
+	s.st.WaitingReason = waitingKernelStopped
+	s.mu.Unlock()
+}
 
-	handed = true
-	if !s.spawn(func() {
+func (s *Service) spawnKernelStopFinish(ctx context.Context, liveKernel string, w windowState, hasWindow bool, relErr error) bool {
+	if s.spawn(func() {
 		defer s.endOp()
 		s.finishKernelStop(context.WithoutCancel(ctx), liveKernel, w, hasWindow, relErr)
 	}) {
-		// Служба останавливается: окно остаётся в файле, старт панели откатит его.
-		handed = false
-		if hasWindow {
-			s.releaseClaim()
-		}
+		return true
 	}
-	return nil
+	// Служба останавливается: окно остаётся в файле, старт панели откатит его.
+	if hasWindow {
+		s.releaseClaim()
+	}
+	return false
 }
 
 // finishKernelStop — запись файлов после остановки ядра-перехватчика (горутина

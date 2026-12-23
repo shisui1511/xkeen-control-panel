@@ -466,61 +466,102 @@ func SanitizeXrayMirrorLogs(dir string) error {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		p := filepath.Join(dir, entry.Name())
-		data, readErr := os.ReadFile(p)
-		if readErr != nil {
-			if errors.Is(readErr, os.ErrNotExist) {
-				continue
-			}
-			return readErr
-		}
-		cleaned := StripXrayJSONComments(string(data))
-		var root map[string]json.RawMessage
-		dec := json.NewDecoder(strings.NewReader(cleaned))
-		if dec.Decode(&root) != nil || root == nil {
-			continue
-		}
-
-		fileChanged := false
-		for k, logRaw := range root {
-			if !strings.EqualFold(k, "log") {
-				continue
-			}
-			var logObj map[string]json.RawMessage
-			if json.Unmarshal(logRaw, &logObj) != nil || logObj == nil {
-				continue
-			}
-			changedObj, ok := sanitizeSingleXrayLogObject(logObj)
-			if !ok {
-				continue
-			}
-			safeLog, marshalErr := json.Marshal(changedObj)
-			if marshalErr != nil {
-				return marshalErr
-			}
-			root[k] = safeLog
-			fileChanged = true
-		}
-		if !fileChanged {
-			continue
-		}
-
-		out, marshalErr := json.MarshalIndent(root, "", "  ")
-		if marshalErr != nil {
-			return marshalErr
-		}
-		// Если запись в зеркале — симлинк, удаляем его до записи, чтобы никогда
-		// не перезаписать исходный конфиг.
-		if fi, lerr := os.Lstat(p); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
-			if rmErr := os.Remove(p); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				return rmErr
-			}
-		}
-		if writeErr := os.WriteFile(p, out, 0o600); writeErr != nil {
-			return writeErr
+		if err := sanitizeXrayMirrorFile(filepath.Join(dir, entry.Name())); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func sanitizeXrayMirrorFile(p string) error {
+	data, readErr := os.ReadFile(p)
+	if readErr != nil {
+		if errors.Is(readErr, os.ErrNotExist) {
+			return nil
+		}
+		return readErr
+	}
+	cleaned := StripXrayJSONComments(string(data))
+	var root map[string]json.RawMessage
+	dec := json.NewDecoder(strings.NewReader(cleaned))
+	if dec.Decode(&root) != nil || root == nil {
+		return nil
+	}
+	fileChanged, err := sanitizeXrayRootLogs(root)
+	if err != nil || !fileChanged {
+		return err
+	}
+	out, marshalErr := json.MarshalIndent(root, "", "  ")
+	if marshalErr != nil {
+		return marshalErr
+	}
+	return writeMirrorFileReplacingSymlink(p, out)
+}
+
+func sanitizeXrayRootLogs(root map[string]json.RawMessage) (bool, error) {
+	fileChanged := false
+	for k, logRaw := range root {
+		if !strings.EqualFold(k, "log") {
+			continue
+		}
+		var logObj map[string]json.RawMessage
+		if json.Unmarshal(logRaw, &logObj) != nil || logObj == nil {
+			continue
+		}
+		changedObj, ok := sanitizeSingleXrayLogObject(logObj)
+		if !ok {
+			continue
+		}
+		safeLog, marshalErr := json.Marshal(changedObj)
+		if marshalErr != nil {
+			return false, marshalErr
+		}
+		root[k] = safeLog
+		fileChanged = true
+	}
+	return fileChanged, nil
+}
+
+// writeMirrorFileReplacingSymlink удаляет симлинк до записи, чтобы никогда
+// не перезаписать исходный конфиг.
+func writeMirrorFileReplacingSymlink(p string, out []byte) error {
+	if fi, lerr := os.Lstat(p); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+		if rmErr := os.Remove(p); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return rmErr
+		}
+	}
+	return os.WriteFile(p, out, 0o600)
+}
+
+func advanceJSONStringState(c byte, escaped bool) (inString bool, nextEscaped bool) {
+	if escaped {
+		return true, false
+	}
+	if c == '\\' {
+		return true, true
+	}
+	return c != '"', false
+}
+
+func skipJSONLineComment(s string, i int, b *strings.Builder) int {
+	for i < len(s) && s[i] != '\n' {
+		i++
+	}
+	if i < len(s) {
+		b.WriteByte('\n')
+	}
+	return i
+}
+
+func skipJSONBlockComment(s string, i int, b *strings.Builder) int {
+	i += 2
+	for i < len(s) && !(s[i] == '*' && i+1 < len(s) && s[i+1] == '/') {
+		if s[i] == '\n' {
+			b.WriteByte('\n')
+		}
+		i++
+	}
+	return i + 1
 }
 
 // StripXrayJSONComments очищает расширения JSON-ридера Xray-core (infra/conf/json):
@@ -535,14 +576,7 @@ func StripXrayJSONComments(s string) string {
 		c := s[i]
 		if inString {
 			b.WriteByte(c)
-			switch {
-			case escaped:
-				escaped = false
-			case c == '\\':
-				escaped = true
-			case c == '"':
-				inString = false
-			}
+			inString, escaped = advanceJSONStringState(c, escaped)
 			continue
 		}
 		if c == '"' {
@@ -551,39 +585,30 @@ func StripXrayJSONComments(s string) string {
 			continue
 		}
 		if c == '#' {
-			for i < len(s) && s[i] != '\n' {
-				i++
-			}
-			if i < len(s) {
-				b.WriteByte('\n')
-			}
+			i = skipJSONLineComment(s, i, &b)
 			continue
 		}
-		if c == '/' && i+1 < len(s) {
-			switch s[i+1] {
-			case '/':
-				for i < len(s) && s[i] != '\n' {
-					i++
-				}
-				if i < len(s) {
-					b.WriteByte('\n')
-				}
-				continue
-			case '*':
-				i += 2
-				for i < len(s) && !(s[i] == '*' && i+1 < len(s) && s[i+1] == '/') {
-					if s[i] == '\n' {
-						b.WriteByte('\n')
-					}
-					i++
-				}
-				i++
-				continue
-			}
+		if next, skipped := trySkipSlashComment(s, i, &b); skipped {
+			i = next
+			continue
 		}
 		b.WriteByte(c)
 	}
 	return stripJSONTrailingCommas(b.String())
+}
+
+func trySkipSlashComment(s string, i int, b *strings.Builder) (int, bool) {
+	if s[i] != '/' || i+1 >= len(s) {
+		return i, false
+	}
+	switch s[i+1] {
+	case '/':
+		return skipJSONLineComment(s, i, b), true
+	case '*':
+		return skipJSONBlockComment(s, i, b), true
+	default:
+		return i, false
+	}
 }
 
 func stripJSONTrailingCommas(s string) string {
@@ -594,14 +619,7 @@ func stripJSONTrailingCommas(s string) string {
 		c := s[i]
 		if inString {
 			b.WriteByte(c)
-			switch {
-			case escaped:
-				escaped = false
-			case c == '\\':
-				escaped = true
-			case c == '"':
-				inString = false
-			}
+			inString, escaped = advanceJSONStringState(c, escaped)
 			continue
 		}
 		if c == '"' {
@@ -623,68 +641,151 @@ func stripJSONTrailingCommas(s string) string {
 	return b.String()
 }
 
+type xrayLogFieldScan struct {
+	keys         []string
+	hasNonString bool
+	canonNone    bool
+}
+
+func (f *xrayLogFieldScan) record(lk string, raw json.RawMessage, canon string) {
+	trimmed := bytes.TrimSpace(raw)
+	isNull := bytes.Equal(trimmed, []byte("null"))
+	var s string
+	if !isNull && json.Unmarshal(trimmed, &s) != nil {
+		f.hasNonString = true
+		return
+	}
+	f.keys = append(f.keys, lk)
+	if lk == canon && !isNull && s == "none" {
+		f.canonNone = true
+	}
+}
+
+func (f *xrayLogFieldScan) needsRewrite() bool {
+	return !f.hasNonString && (!f.canonNone || len(f.keys) != 1)
+}
+
+func (f *xrayLogFieldScan) apply(logObj map[string]json.RawMessage, canon string) {
+	for _, lk := range f.keys {
+		delete(logObj, lk)
+	}
+	logObj[canon] = json.RawMessage(`"none"`)
+}
+
 // sanitizeSingleXrayLogObject приводит строковые/null ключи access и error (в
 // любом регистре) к каноническим `"access": "none"` и `"error": "none"`, не
 // затирая нестроковые типы (чтобы xray -test не пропускал ошибки схемы).
 func sanitizeSingleXrayLogObject(logObj map[string]json.RawMessage) (map[string]json.RawMessage, bool) {
-	hasNonStringAccess := false
-	hasNonStringError := false
+	var accessScan, errorScan xrayLogFieldScan
 	hasLevel := false
-	var accessKeys, errorKeys []string
-	canonAccessNone := false
-	canonErrorNone := false
 
 	for lk, raw := range logObj {
 		switch {
 		case strings.EqualFold(lk, "access"):
-			trimmed := bytes.TrimSpace(raw)
-			var s string
-			if bytes.Equal(trimmed, []byte("null")) || json.Unmarshal(trimmed, &s) == nil {
-				accessKeys = append(accessKeys, lk)
-				if lk == "access" && s == "none" && !bytes.Equal(trimmed, []byte("null")) {
-					canonAccessNone = true
-				}
-			} else {
-				hasNonStringAccess = true
-			}
+			accessScan.record(lk, raw, "access")
 		case strings.EqualFold(lk, "error"):
-			trimmed := bytes.TrimSpace(raw)
-			var s string
-			if bytes.Equal(trimmed, []byte("null")) || json.Unmarshal(trimmed, &s) == nil {
-				errorKeys = append(errorKeys, lk)
-				if lk == "error" && s == "none" && !bytes.Equal(trimmed, []byte("null")) {
-					canonErrorNone = true
-				}
-			} else {
-				hasNonStringError = true
-			}
+			errorScan.record(lk, raw, "error")
 		case strings.EqualFold(lk, "loglevel"):
 			hasLevel = true
 		}
 	}
 
-	needAccess := !hasNonStringAccess && (!canonAccessNone || len(accessKeys) != 1)
-	needError := !hasNonStringError && (!canonErrorNone || len(errorKeys) != 1)
+	needAccess := accessScan.needsRewrite()
+	needError := errorScan.needsRewrite()
 	if !needAccess && !needError {
 		return nil, false
 	}
 
 	if needAccess {
-		for _, lk := range accessKeys {
-			delete(logObj, lk)
-		}
-		logObj["access"] = json.RawMessage(`"none"`)
+		accessScan.apply(logObj, "access")
 	}
 	if needError {
-		for _, lk := range errorKeys {
-			delete(logObj, lk)
-		}
-		logObj["error"] = json.RawMessage(`"none"`)
+		errorScan.apply(logObj, "error")
 	}
 	if !hasLevel {
 		logObj["loglevel"] = json.RawMessage(`"warning"`)
 	}
 	return logObj, true
+}
+
+func findXrayBinary() string {
+	candidates := []string{"xray", "/opt/sbin/xray", "/opt/bin/xray", "/usr/bin/xray", "/usr/local/bin/xray"}
+	for _, c := range candidates {
+		if p, err := exec.LookPath(c); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+func copyXrayDirToMirror(configPath, tmpDir string) string {
+	entries, readErr := os.ReadDir(configPath)
+	if readErr != nil {
+		return fmt.Sprintf("failed to read Xray config dir: %v", readErr)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		data, fileErr := os.ReadFile(filepath.Join(configPath, entry.Name()))
+		if fileErr != nil {
+			if errors.Is(fileErr, os.ErrNotExist) {
+				continue
+			}
+			return fmt.Sprintf("failed to copy Xray config %s: %v", entry.Name(), fileErr)
+		}
+		if writeErr := os.WriteFile(filepath.Join(tmpDir, entry.Name()), data, 0o600); writeErr != nil {
+			return fmt.Sprintf("failed to write temp Xray config %s: %v", entry.Name(), writeErr)
+		}
+	}
+	if sanErr := SanitizeXrayMirrorLogs(tmpDir); sanErr != nil {
+		return fmt.Sprintf("failed to sanitize Xray mirror logs: %v", sanErr)
+	}
+	return ""
+}
+
+func prepareXrayValidationMirror(configPath, tmpDir string, isDir bool) ([]string, string) {
+	if isDir {
+		if errMsg := copyXrayDirToMirror(configPath, tmpDir); errMsg != "" {
+			return nil, errMsg
+		}
+		return []string{"run", "-test", "-confdir", tmpDir}, ""
+	}
+	data, fileErr := os.ReadFile(configPath)
+	if fileErr != nil {
+		return nil, fmt.Sprintf("failed to read Xray config file: %v", fileErr)
+	}
+	baseName := filepath.Base(configPath)
+	if !strings.HasSuffix(baseName, ".json") {
+		baseName += ".json"
+	}
+	dstFile := filepath.Join(tmpDir, baseName)
+	if writeErr := os.WriteFile(dstFile, data, 0o600); writeErr != nil {
+		return nil, fmt.Sprintf("failed to write temp Xray config: %v", writeErr)
+	}
+	if sanErr := SanitizeXrayMirrorLogs(tmpDir); sanErr != nil {
+		return nil, fmt.Sprintf("failed to sanitize Xray mirror logs: %v", sanErr)
+	}
+	return []string{"run", "-test", "-config", dstFile}, ""
+}
+
+func buildXrayValidationEnv(configPath string, isDir bool) []string {
+	env := os.Environ()
+	for _, e := range env {
+		if strings.HasPrefix(e, "XRAY_LOCATION_ASSET=") {
+			return env
+		}
+	}
+	assetCandidates := []string{"/opt/etc/xray/dat", "/opt/share/xray", "/opt/etc/xray", filepath.Dir(configPath)}
+	if isDir {
+		assetCandidates = append(assetCandidates, configPath)
+	}
+	for _, dir := range assetCandidates {
+		if dSt, dErr := os.Stat(dir); dErr == nil && dSt.IsDir() {
+			return append(env, "XRAY_LOCATION_ASSET="+dir)
+		}
+	}
+	return env
 }
 
 // ValidateXrayConfigDir validates an Xray configuration directory or file using `xray -test`
@@ -696,100 +797,23 @@ func ValidateXrayConfigDir(configPath string) (bool, string) {
 	if configPath == "" {
 		return true, ""
 	}
-
-	xrayBin := ""
-	candidates := []string{"xray", "/opt/sbin/xray", "/opt/bin/xray", "/usr/bin/xray", "/usr/local/bin/xray"}
-	for _, c := range candidates {
-		if p, err := exec.LookPath(c); err == nil {
-			xrayBin = p
-			break
-		}
-	}
+	xrayBin := findXrayBinary()
 	if xrayBin == "" {
 		return true, ""
 	}
-
 	st, err := os.Stat(configPath)
 	if err != nil {
 		return false, fmt.Sprintf("failed to stat Xray config path: %v", err)
 	}
-
 	tmpDir, err := os.MkdirTemp("", "xcp-xray-val-*")
 	if err != nil {
 		return false, fmt.Sprintf("failed to create temp validation dir: %v", err)
 	}
 	defer os.RemoveAll(tmpDir)
 
-	var args []string
-	if st.IsDir() {
-		entries, readErr := os.ReadDir(configPath)
-		if readErr != nil {
-			return false, fmt.Sprintf("failed to read Xray config dir: %v", readErr)
-		}
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-				continue
-			}
-			data, fileErr := os.ReadFile(filepath.Join(configPath, entry.Name()))
-			if fileErr != nil {
-				if errors.Is(fileErr, os.ErrNotExist) {
-					continue
-				}
-				return false, fmt.Sprintf("failed to copy Xray config %s: %v", entry.Name(), fileErr)
-			}
-			if writeErr := os.WriteFile(filepath.Join(tmpDir, entry.Name()), data, 0o600); writeErr != nil {
-				return false, fmt.Sprintf("failed to write temp Xray config %s: %v", entry.Name(), writeErr)
-			}
-		}
-		if sanErr := SanitizeXrayMirrorLogs(tmpDir); sanErr != nil {
-			return false, fmt.Sprintf("failed to sanitize Xray mirror logs: %v", sanErr)
-		}
-		args = []string{"run", "-test", "-confdir", tmpDir}
-	} else {
-		data, fileErr := os.ReadFile(configPath)
-		if fileErr != nil {
-			return false, fmt.Sprintf("failed to read Xray config file: %v", fileErr)
-		}
-		baseName := filepath.Base(configPath)
-		if !strings.HasSuffix(baseName, ".json") {
-			baseName += ".json"
-		}
-		dstFile := filepath.Join(tmpDir, baseName)
-		if writeErr := os.WriteFile(dstFile, data, 0o600); writeErr != nil {
-			return false, fmt.Sprintf("failed to write temp Xray config: %v", writeErr)
-		}
-		if sanErr := SanitizeXrayMirrorLogs(tmpDir); sanErr != nil {
-			return false, fmt.Sprintf("failed to sanitize Xray mirror logs: %v", sanErr)
-		}
-		args = []string{"run", "-test", "-config", dstFile}
-	}
-
-	// Setup asset location env
-	env := os.Environ()
-	assetEnvFound := false
-	for _, e := range env {
-		if strings.HasPrefix(e, "XRAY_LOCATION_ASSET=") {
-			assetEnvFound = true
-			break
-		}
-	}
-	if !assetEnvFound {
-		assetCandidates := []string{
-			"/opt/etc/xray/dat",
-			"/opt/share/xray",
-			"/opt/etc/xray",
-		}
-		if st.IsDir() {
-			assetCandidates = append(assetCandidates, filepath.Dir(configPath), configPath)
-		} else {
-			assetCandidates = append(assetCandidates, filepath.Dir(configPath))
-		}
-		for _, dir := range assetCandidates {
-			if dSt, dErr := os.Stat(dir); dErr == nil && dSt.IsDir() {
-				env = append(env, "XRAY_LOCATION_ASSET="+dir)
-				break
-			}
-		}
+	args, errMsg := prepareXrayValidationMirror(configPath, tmpDir, st.IsDir())
+	if errMsg != "" {
+		return false, errMsg
 	}
 
 	// Проверка не идёт во время операции XKeen над ядром (kernel_exec_gate.go);
@@ -801,7 +825,7 @@ func ValidateXrayConfigDir(configPath string) (bool, string) {
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, xrayBin, args...)
-	cmd.Env = env
+	cmd.Env = buildXrayValidationEnv(configPath, st.IsDir())
 	cmd.WaitDelay = 2 * time.Second
 	out, runErr := cmd.CombinedOutput()
 	if runErr != nil {

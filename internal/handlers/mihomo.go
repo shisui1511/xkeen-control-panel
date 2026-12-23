@@ -87,36 +87,52 @@ func (a *API) MihomoProxy(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	r = r.WithContext(ctx)
 
-	if a.delayGuard != nil && (strings.Contains(r.URL.Path, "/delay") || strings.Contains(r.URL.Path, "/healthcheck")) {
-		release, err := a.delayGuard.Acquire(r.Context())
-		if err != nil {
-			if errors.Is(err, ErrQueueFull) || errors.Is(err, ErrWaitTimeout) {
-				w.Header().Set("Retry-After", "2")
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusTooManyRequests)
-				_ = json.NewEncoder(w).Encode(map[string]interface{}{
-					"error":       "Too many requests to Mihomo core",
-					"retry_after": 2,
-					"code":        "busy",
-				})
-				return
-			}
-			if errors.Is(err, context.Canceled) {
-				return
-			}
-			a.errorResponse(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+	release, ok := a.acquireMihomoDelayGuard(w, r)
+	if !ok {
+		return
+	}
+	if release != nil {
 		defer release()
 	}
 
-	target := &url.URL{Scheme: "http", Host: "localhost"}
 	secret := info.Secret
 	if secret == "" {
 		secret = a.cfg.MihomoSecret
 	}
 
-	proxy := &httputil.ReverseProxy{
+	stripMihomoProxyPrefix(r.URL)
+	a.newMihomoReverseProxy(secret).ServeHTTP(w, r)
+}
+
+func (a *API) acquireMihomoDelayGuard(w http.ResponseWriter, r *http.Request) (func(), bool) {
+	if a.delayGuard == nil || (!strings.Contains(r.URL.Path, "/delay") && !strings.Contains(r.URL.Path, "/healthcheck")) {
+		return nil, true
+	}
+	release, err := a.delayGuard.Acquire(r.Context())
+	if err == nil {
+		return release, true
+	}
+	if errors.Is(err, ErrQueueFull) || errors.Is(err, ErrWaitTimeout) {
+		w.Header().Set("Retry-After", "2")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"error":       "Too many requests to Mihomo core",
+			"retry_after": 2,
+			"code":        "busy",
+		})
+		return nil, false
+	}
+	if errors.Is(err, context.Canceled) {
+		return nil, false
+	}
+	a.errorResponse(w, err.Error(), http.StatusInternalServerError)
+	return nil, false
+}
+
+func (a *API) newMihomoReverseProxy(secret string) *httputil.ReverseProxy {
+	target := &url.URL{Scheme: "http", Host: "localhost"}
+	return &httputil.ReverseProxy{
 		Transport: a.mihomoSvc.GetHTTPTransport(),
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			// Ядро перезапускает сама панель: API недоступен штатно, это не сбой
@@ -144,23 +160,22 @@ func (a *API) MihomoProxy(w http.ResponseWriter, r *http.Request) {
 			}
 		},
 	}
+}
 
-	// Strip /api/mihomo/proxy prefix and forward the rest. RawPath обрезается
-	// вместе с Path: иначе он перестаёт соответствовать Path, EscapedPath()
-	// его отбрасывает, и %2F в имени прокси («HK/SG Auto») становится
-	// разделителем пути.
-	r.URL.Path = strings.TrimPrefix(r.URL.Path, mihomoProxyPrefix)
-	if r.URL.Path == "" {
-		r.URL.Path = "/"
+// stripMihomoProxyPrefix обрезает /api/mihomo/proxy у Path и RawPath: иначе
+// RawPath перестаёт соответствовать Path, EscapedPath() его отбрасывает, и %2F
+// в имени прокси («HK/SG Auto») становится разделителем пути.
+func stripMihomoProxyPrefix(u *url.URL) {
+	u.Path = strings.TrimPrefix(u.Path, mihomoProxyPrefix)
+	if u.Path == "" {
+		u.Path = "/"
 	}
-	if r.URL.RawPath != "" {
-		r.URL.RawPath = strings.TrimPrefix(r.URL.RawPath, mihomoProxyPrefix)
-		if r.URL.RawPath == "" {
-			r.URL.RawPath = "/"
+	if u.RawPath != "" {
+		u.RawPath = strings.TrimPrefix(u.RawPath, mihomoProxyPrefix)
+		if u.RawPath == "" {
+			u.RawPath = "/"
 		}
 	}
-
-	proxy.ServeHTTP(w, r)
 }
 
 // MihomoDNSQuery handles interactive DNS resolution via /api/mihomo/dns/query.

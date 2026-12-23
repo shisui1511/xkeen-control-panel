@@ -692,7 +692,7 @@ func (s *Service) commitSpeedLive(_ *configlayer.State, req configlayer.ApplyReq
 }
 
 func speedXrayCheckClash(groups []Group, catalog []sources.CatalogNode) string {
-	tags := make([]string, 0, len(catalog)+len(groups)*2+7)
+	var tags []string
 	for _, n := range catalog {
 		if n.XrayTag != "" {
 			tags = append(tags, n.XrayTag)
@@ -792,16 +792,37 @@ func speedXrayDropTags(tags []string) []string {
 // пакет (SpeedCatalog) или на один вызов Inspect/Open.
 func (s *Service) assessSpeedXrayBase(ctx context.Context, view configlayer.StateView) (speedXrayBaseProof, error) {
 	ev := speedtest.RouteEvidence{Kernel: configlayer.KernelXray}
+	if reason := s.assessSpeedXrayKernel(&ev); reason != "" {
+		return speedXrayBaseProof{Evidence: ev, Reason: reason}, nil
+	}
+	saved, reason := s.assessSpeedXraySlot(view)
+	if reason != "" {
+		return speedXrayBaseProof{Evidence: ev, Reason: reason}, nil
+	}
+	pid, start, reason := verifySpeedXrayProcess(saved.Port)
+	if reason != "" {
+		return speedXrayBaseProof{Evidence: ev, Reason: reason, State: saved}, nil
+	}
+	ev.PID = pid
+	ev.StartTime = start
+	if reason := s.assessSpeedXrayTelemetry(ctx, saved, &ev); reason != "" {
+		return speedXrayBaseProof{Evidence: ev, Reason: reason, State: saved}, nil
+	}
+	ev.QuotaExcluded = true
+	return speedXrayBaseProof{Evidence: ev, Proven: true, State: saved, PID: pid, Start: start}, nil
+}
+
+func (s *Service) assessSpeedXrayKernel(ev *speedtest.RouteEvidence) string {
 	if !s.speedXrayAllowed() {
-		return speedXrayBaseProof{Evidence: ev, Reason: speedtest.ReasonMeasurementPathMissing}, nil
+		return speedtest.ReasonMeasurementPathMissing
 	}
 	if s.d.KernelState != nil {
 		active := s.d.KernelState()
 		if !kernelProcessUp(active, configlayer.KernelXray) {
-			return speedXrayBaseProof{Evidence: ev, Reason: speedtest.ReasonKernelStopped}, nil
+			return speedtest.ReasonKernelStopped
 		}
 		if active.Conflict || active.Kernel != configlayer.KernelXray {
-			return speedXrayBaseProof{Evidence: ev, Reason: speedtest.ReasonRouteUnverified}, nil
+			return speedtest.ReasonRouteUnverified
 		}
 	}
 	rawVersion := ""
@@ -809,7 +830,7 @@ func (s *Service) assessSpeedXrayBase(ctx context.Context, view configlayer.Stat
 		rawVersion = strings.TrimSpace(s.d.KernelVersion(configlayer.KernelXray))
 	}
 	if rawVersion == "" {
-		return speedXrayBaseProof{Evidence: ev, Reason: reasonSpeedVersion}, nil
+		return reasonSpeedVersion
 	}
 	if tok := speedXrayVersionToken(rawVersion); tok != "" {
 		ev.Version = tok
@@ -817,60 +838,73 @@ func (s *Service) assessSpeedXrayBase(ctx context.Context, view configlayer.Stat
 		ev.Version = rawVersion
 	}
 	if !s.speedXrayFixture.Load() && !speedXrayPolicyCompatible(rawVersion) {
-		return speedXrayBaseProof{Evidence: ev, Reason: speedtest.ReasonAdapterUnverified}, nil
+		return speedtest.ReasonAdapterUnverified
 	}
+	return ""
+}
+
+func (s *Service) assessSpeedXraySlot(view configlayer.StateView) (speedXrayState, string) {
 	if !configlayer.DesiredRouting(view.Applied).ManagedFor(configlayer.KernelXray) || !view.Routing.XrayTaken || !s.d.Installed().Xray {
-		return speedXrayBaseProof{Evidence: ev, Reason: speedtest.ReasonRouteUnverified}, nil
+		return speedXrayState{}, speedtest.ReasonRouteUnverified
 	}
 	if view.Routing.XrayForeignAPI {
-		return speedXrayBaseProof{Evidence: ev, Reason: reasonSpeedAPI}, nil
+		return speedXrayState{}, reasonSpeedAPI
 	}
 	if _, _, err := s.speedXrayBinAndAddr(); err != nil {
-		return speedXrayBaseProof{Evidence: ev, Reason: reasonSpeedAPI}, nil
+		return speedXrayState{}, reasonSpeedAPI
 	}
 	saved, loadErr := s.readSpeedXrayState()
-	if loadErr != nil || saved.Owner != s.speedOwnerToken() || saved.Port <= 0 ||
-		saved.InboundTag != speedXrayInboundTag || saved.OutboundTag != speedXrayOutboundTag ||
-		saved.User == "" || saved.Pass == "" {
+	if loadErr != nil || !s.validSpeedXrayState(saved) {
 		reason := s.currentRefusal()
 		if reason == "" {
 			reason = speedtest.ReasonMeasurementPathMissing
 		}
-		return speedXrayBaseProof{Evidence: ev, Reason: reason}, nil
+		return speedXrayState{}, reason
 	}
-	bind := speedXrayBindOf(saved.Port)
+	return saved, ""
+}
+
+func (s *Service) validSpeedXrayState(saved speedXrayState) bool {
+	return saved.Owner == s.speedOwnerToken() && saved.Port > 0 &&
+		saved.InboundTag == speedXrayInboundTag && saved.OutboundTag == speedXrayOutboundTag &&
+		saved.User != "" && saved.Pass != ""
+}
+
+func verifySpeedXrayProcess(port int) (int, string, string) {
+	bind := speedXrayBindOf(port)
 	if bind.Other > 0 {
-		return speedXrayBaseProof{Evidence: ev, Reason: reasonSpeedExternal, State: saved}, nil
+		return 0, "", reasonSpeedExternal
 	}
 	if bind.Loopback == 0 {
-		return speedXrayBaseProof{Evidence: ev, Reason: speedtest.ReasonKernelStopped, State: saved}, nil
+		return 0, "", speedtest.ReasonKernelStopped
 	}
 	pid, start := speedXrayPID(bind.Inodes)
 	if pid <= 0 || start == "" || !speedXrayIsXray(pid) {
-		return speedXrayBaseProof{Evidence: ev, Reason: reasonSpeedProcess, State: saved}, nil
+		return 0, "", reasonSpeedProcess
 	}
-	ev.PID = pid
-	ev.StartTime = start
+	return pid, start, ""
+}
+
+func (s *Service) assessSpeedXrayTelemetry(ctx context.Context, saved speedXrayState, ev *speedtest.RouteEvidence) string {
 	targets, err := s.TrafficTargets()
 	if err != nil || speedXrayTargetsContain(targets, saved.OutboundTag) || speedXrayTargetsContain(targets, saved.InboundTag) {
-		return speedXrayBaseProof{Evidence: ev, Reason: speedtest.ReasonQuotaUnverified, State: saved}, nil
+		return speedtest.ReasonQuotaUnverified
 	}
 	route, apiErr := s.speedXrayTestRoute(ctx, saved.InboundTag)
 	ev.Route = route
 	if apiErr != nil {
 		ev.Attribution = "testroute_unavailable"
-		return speedXrayBaseProof{Evidence: ev, Reason: reasonSpeedAPI, State: saved}, nil
+		return reasonSpeedAPI
 	}
 	ev.Attribution = "testroute"
 	if route != saved.OutboundTag {
-		return speedXrayBaseProof{Evidence: ev, Reason: speedtest.ReasonRouteUnverified, State: saved}, nil
+		return speedtest.ReasonRouteUnverified
 	}
 	if err := s.speedXrayCounters(ctx); err != nil {
 		ev.Attribution = "counters_unavailable"
-		return speedXrayBaseProof{Evidence: ev, Reason: reasonSpeedAPI, State: saved}, nil
+		return reasonSpeedAPI
 	}
-	ev.QuotaExcluded = true
-	return speedXrayBaseProof{Evidence: ev, Proven: true, State: saved, PID: pid, Start: start}, nil
+	return ""
 }
 
 func assessSpeedXrayNode(base speedXrayBaseProof, ref string, byRef map[string]sources.CatalogNode, caps nodes.Caps) speedXrayProof {

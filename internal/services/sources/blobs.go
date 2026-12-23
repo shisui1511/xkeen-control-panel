@@ -217,48 +217,65 @@ func (b blobStore) gcWithGrace(keep func() (gcKeep, bool), grace time.Duration) 
 		return 0, 0
 	}
 	now := time.Now()
-	isFresh := func(e fs.DirEntry) bool {
-		if grace <= 0 {
-			return false
-		}
-		info, err := e.Info()
-		if err != nil {
-			return true
-		}
-		return now.Sub(info.ModTime()) < grace
-	}
-	if entries, err := os.ReadDir(b.dir); err == nil {
-		for _, e := range entries {
-			hash, isJSON := strings.CutSuffix(e.Name(), ".json")
-			if e.IsDir() || !isJSON || !hashRE.MatchString(hash) {
-				continue
-			}
-			if k.Snapshots[hash] || b.reg.inflight[hash] > 0 || isFresh(e) {
-				continue
-			}
-			if os.Remove(filepath.Join(b.dir, e.Name())) == nil {
-				snapshots++
-			}
-		}
-	}
+	snapshots = b.gcSnapshotsLocked(k.Snapshots, now, grace)
 	if b.diagDir == "" {
 		return snapshots, 0
 	}
-	if entries, err := os.ReadDir(b.diagDir); err == nil {
-		for _, e := range entries {
-			m := diagFileRE.FindStringSubmatch(e.Name())
-			if e.IsDir() || m == nil {
-				continue
-			}
-			if k.Diag[m[1]] || b.reg.inflight[diagKey(m[1])] > 0 || isFresh(e) {
-				continue
-			}
-			if os.Remove(filepath.Join(b.diagDir, e.Name())) == nil {
-				diags++
-			}
+	diags = b.gcDiagsLocked(k.Diag, now, grace)
+	return snapshots, diags
+}
+
+func isFreshDirEntry(e fs.DirEntry, now time.Time, grace time.Duration) bool {
+	if grace <= 0 {
+		return false
+	}
+	info, err := e.Info()
+	if err != nil {
+		return true
+	}
+	return now.Sub(info.ModTime()) < grace
+}
+
+func (b blobStore) gcSnapshotsLocked(keep map[string]bool, now time.Time, grace time.Duration) int {
+	entries, err := os.ReadDir(b.dir)
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, e := range entries {
+		hash, isJSON := strings.CutSuffix(e.Name(), ".json")
+		if e.IsDir() || !isJSON || !hashRE.MatchString(hash) {
+			continue
+		}
+		if keep[hash] || b.reg.inflight[hash] > 0 || isFreshDirEntry(e, now, grace) {
+			continue
+		}
+		if os.Remove(filepath.Join(b.dir, e.Name())) == nil {
+			removed++
 		}
 	}
-	return snapshots, diags
+	return removed
+}
+
+func (b blobStore) gcDiagsLocked(keep map[string]bool, now time.Time, grace time.Duration) int {
+	entries, err := os.ReadDir(b.diagDir)
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, e := range entries {
+		m := diagFileRE.FindStringSubmatch(e.Name())
+		if e.IsDir() || m == nil {
+			continue
+		}
+		if keep[m[1]] || b.reg.inflight[diagKey(m[1])] > 0 || isFreshDirEntry(e, now, grace) {
+			continue
+		}
+		if os.Remove(filepath.Join(b.diagDir, e.Name())) == nil {
+			removed++
+		}
+	}
+	return removed
 }
 
 // collectGarbage убирает снимки и диагностику, которые больше никому не нужны.

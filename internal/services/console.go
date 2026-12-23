@@ -260,6 +260,18 @@ func (s *ConsoleService) ExecuteContext(ctx context.Context, command string) (*C
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	cmd := s.buildConsoleCommand(cmdCtx, command)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	err := cmd.Run()
+	result := formatConsoleCommandResult(cmdCtx, command, timeout, stdout.String(), stderr.String(), err)
+	appendBusyboxTarHint(command, result)
+	return result, nil
+}
+
+func (s *ConsoleService) buildConsoleCommand(cmdCtx context.Context, command string) *exec.Cmd {
 	var cmd *exec.Cmd
 	if dc, ok := diagnosticCommands[command]; ok {
 		cmd = exec.CommandContext(cmdCtx, dc.binary, dc.args...)
@@ -279,53 +291,53 @@ func (s *ConsoleService) ExecuteContext(ctx context.Context, command string) (*C
 		}
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
+	return cmd
+}
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	err := cmd.Run()
+func formatConsoleCommandResult(cmdCtx context.Context, command string, timeout time.Duration, stdout, stderr string, err error) *CommandResult {
 	result := &CommandResult{
-		Output: utils.StripANSI(stdout.String()),
+		Output: utils.StripANSI(stdout),
 	}
-
-	if err != nil {
-		result.Success = false
-		switch {
-		case errors.Is(cmdCtx.Err(), context.DeadlineExceeded):
-			errMsg := fmt.Sprintf("command %q timed out after %s", command, timeout)
-			if stderr.Len() > 0 {
-				errMsg += "\n" + stderr.String()
-			}
-			result.Error = utils.StripANSI(errMsg)
-		case errors.Is(cmdCtx.Err(), context.Canceled):
-			errMsg := fmt.Sprintf("command %q canceled", command)
-			if stderr.Len() > 0 {
-				errMsg += "\n" + stderr.String()
-			}
-			result.Error = utils.StripANSI(errMsg)
-		default:
-			result.Error = utils.StripANSI(fmt.Sprintf("%s\n%s", err.Error(), stderr.String()))
-		}
-	} else {
+	if err == nil {
 		result.Success = true
-		if stderr.Len() > 0 {
-			result.Output += "\n" + utils.StripANSI(stderr.String())
+		if stderr != "" {
+			result.Output += "\n" + utils.StripANSI(stderr)
 		}
+		return result
 	}
+	result.Success = false
+	result.Error = utils.StripANSI(formatConsoleExecError(cmdCtx.Err(), command, timeout, stderr, err))
+	return result
+}
 
-	if command == "-uk" && hasBusyboxTarArchiveError(result.Output+"\n"+result.Error) {
-		if result.Error != "" {
-			result.Error = strings.TrimRight(result.Error, "\n") + "\n" + busyboxTarHint
-		}
-		if result.Output != "" {
-			result.Output = strings.TrimRight(result.Output, "\n") + "\n" + busyboxTarHint
-		} else if result.Error == "" {
-			result.Output = busyboxTarHint
-		}
+func formatConsoleExecError(ctxErr error, command string, timeout time.Duration, stderr string, err error) string {
+	var msg string
+	switch {
+	case errors.Is(ctxErr, context.DeadlineExceeded):
+		msg = fmt.Sprintf("command %q timed out after %s", command, timeout)
+	case errors.Is(ctxErr, context.Canceled):
+		msg = fmt.Sprintf("command %q canceled", command)
+	default:
+		return fmt.Sprintf("%s\n%s", err.Error(), stderr)
 	}
+	if stderr != "" {
+		msg += "\n" + stderr
+	}
+	return msg
+}
 
-	return result, nil
+func appendBusyboxTarHint(command string, result *CommandResult) {
+	if command != "-uk" || !hasBusyboxTarArchiveError(result.Output+"\n"+result.Error) {
+		return
+	}
+	if result.Error != "" {
+		result.Error = strings.TrimRight(result.Error, "\n") + "\n" + busyboxTarHint
+	}
+	if result.Output != "" {
+		result.Output = strings.TrimRight(result.Output, "\n") + "\n" + busyboxTarHint
+	} else if result.Error == "" {
+		result.Output = busyboxTarHint
+	}
 }
 
 // isAllowedCommand checks if a command is in the whitelist

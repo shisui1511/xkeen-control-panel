@@ -1729,7 +1729,7 @@ func (s *KernelService) runInstall(name string) error {
 	if newVersion == "error" {
 		if hadBinary {
 			if rbErr := restoreKernelFromLatestBackup(name, safeBinaryPath); rbErr != nil {
-				log.Printf("Kernel: auto-rollback after failed post-probe for %s failed: %v", name, rbErr)
+				log.Printf("Kernel: auto-rollback after failed post-probe for %s failed: %v", utils.SanitizeLogInput(name), rbErr)
 			}
 		} else {
 			_ = os.Remove(safeBinaryPath)
@@ -2424,7 +2424,7 @@ func (s *KernelService) UploadBinary(requestedName string, src io.Reader, filena
 	if newVersion == "error" {
 		if hadBinary {
 			if rbErr := restoreKernelFromLatestBackup(name, safeBinaryPath); rbErr != nil {
-				log.Printf("Kernel: auto-rollback after failed upload post-probe for %s failed: %v", name, rbErr)
+				log.Printf("Kernel: auto-rollback after failed upload post-probe for %s failed: %v", utils.SanitizeLogInput(name), rbErr)
 			}
 		} else {
 			_ = os.Remove(safeBinaryPath)

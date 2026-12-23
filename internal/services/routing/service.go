@@ -351,7 +351,7 @@ func draftSourceIDs(draft configlayer.Sections) map[string]bool {
 // умолчанию не получают: до 1.0.0 без миграций (U-07). «Мои узлы» без записей
 // источником не считаются (sources.SourcePresent).
 func (s *Service) draftExtras(st configlayer.StateView, added []string) (map[string]json.RawMessage, error) {
-	if len(added) == 0 {
+	if len(added) == 0 || draftHasAnySource(st.Draft) {
 		return nil, nil
 	}
 	cfg, err := parseGroups(st.Draft[GroupsSection])
@@ -359,35 +359,53 @@ func (s *Service) draftExtras(st configlayer.StateView, added []string) (map[str
 		// Испорченную секцию сообщает проверка; добавлению источника она не мешает.
 		return nil, nil
 	}
-	for name, raw := range st.Draft {
-		if sources.SourcePresent(name, raw) {
-			return nil, nil
-		}
-	}
 	rules, err := parseRules(st.Draft[RulesSection])
 	if err != nil {
 		rules = RulesConfig{}
 	}
-	var existingAutoID string
-	hasAuto, hasProxy := false, false
-	for _, g := range cfg.Items {
+	if err := s.appendDefaultGroups(&cfg, takenIDs(cfg.Items, rules.Items)); err != nil {
+		return nil, err
+	}
+	cfg.DefaultsDone = true
+	raw, err := encodeGroups(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]json.RawMessage{GroupsSection: raw}, nil
+}
+
+func draftHasAnySource(draft map[string]json.RawMessage) bool {
+	for name, raw := range draft {
+		if sources.SourcePresent(name, raw) {
+			return true
+		}
+	}
+	return false
+}
+
+func findDefaultGroups(items []Group) (autoID string, hasAuto, hasProxy bool) {
+	for _, g := range items {
 		name := strings.TrimSpace(g.Name)
 		if strings.EqualFold(name, defaultAutoGroupName) {
 			hasAuto = true
-			if existingAutoID == "" {
-				existingAutoID = g.ID
+			if autoID == "" {
+				autoID = g.ID
 			}
 		} else if strings.EqualFold(name, defaultProxyGroupName) {
 			hasProxy = true
 		}
 	}
-	taken := takenIDs(cfg.Items, rules.Items)
-	autoID := existingAutoID
+	return autoID, hasAuto, hasProxy
+}
+
+func (s *Service) appendDefaultGroups(cfg *GroupsConfig, taken map[string]bool) error {
+	autoID, hasAuto, hasProxy := findDefaultGroups(cfg.Items)
 	if !hasAuto {
-		autoID, err = s.newUniqueID(taken)
+		id, err := s.newUniqueID(taken)
 		if err != nil {
-			return nil, err
+			return err
 		}
+		autoID = id
 		taken[autoID] = true
 		cfg.Items = append(cfg.Items,
 			Group{ID: autoID, Name: defaultAutoGroupName, Mode: ModeAuto, Sources: GroupSources{All: true}},
@@ -396,7 +414,7 @@ func (s *Service) draftExtras(st configlayer.StateView, added []string) (map[str
 	if !hasProxy {
 		proxyID, err := s.newUniqueID(taken)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		var members []Member
 		if autoID != "" {
@@ -407,12 +425,7 @@ func (s *Service) draftExtras(st configlayer.StateView, added []string) (map[str
 				Members: members},
 		)
 	}
-	cfg.DefaultsDone = true
-	raw, err := encodeGroups(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]json.RawMessage{GroupsSection: raw}, nil
+	return nil
 }
 
 // edit читает состояние, проверяет ревизию и записывает секции, которые вернул

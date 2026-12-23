@@ -449,46 +449,62 @@ func xrayFinalmaskIR(n *Node, ss map[string]any) {
 	udpList := listOf(fm["udp"])
 	hasUDP := len(udpList) > 0
 	hasQuic := len(mapOf(fm["quicParams"])) > 0
-	hasOther := false
-	for k, v := range fm {
-		if k != "tcp" && k != "udp" && k != "quicParams" && v != nil {
-			hasOther = true
-			break
-		}
-	}
 	if t.Network == "kcp" && hasUDP {
-		for _, e := range udpList {
-			item := mapOf(e)
-			if item == nil {
-				continue
-			}
-			typ := strings.ToLower(strings.TrimSpace(strOf(item["type"])))
-			settings := mapOf(item["settings"])
-			switch {
-			case typ == "mkcp-legacy":
-				if h := normKCPHeaderType(strOf(settings["header"])); h != "" && t.HeaderType == "" {
-					t.HeaderType = h
-				}
-				if v := strOf(settings["value"]); v != "" && t.Path == "" {
-					t.Path = v
-				}
-			case strings.HasPrefix(typ, "header-"):
-				if h := normKCPHeaderType(strings.TrimPrefix(typ, "header-")); h != "" && t.HeaderType == "" {
-					t.HeaderType = h
-				}
-			case typ == "mkcp-aes128gcm":
-				if pw := strOf(settings["password"]); pw != "" && t.Path == "" {
-					t.Path = pw
-				}
-			}
-		}
+		applyXrayKCPFinalmask(t, udpList)
 	}
 	// У hysteria2 в Xray JSON finalmask.quicParams задаёт параметры самого QUIC
 	// (congestion/debug), а не внешнюю обфускацию: без tcp/udp-масок узел остаётся
 	// совместимым с Mihomo. Любые tcp/udp-маски или quicParams на прочих протоколах
 	// Mihomo не выражает.
-	if hasTCP || hasUDP || hasOther || (hasQuic && normProtocol(n.Protocol) != "hysteria2") {
+	if hasTCP || hasUDP || hasOtherFinalmaskKeys(fm) || (hasQuic && normProtocol(n.Protocol) != "hysteria2") {
 		t.Finalmask = true
+	}
+}
+
+func hasOtherFinalmaskKeys(fm map[string]any) bool {
+	for k, v := range fm {
+		if k != "tcp" && k != "udp" && k != "quicParams" && v != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func applyXrayKCPFinalmask(t *Transport, udpList []any) {
+	for _, e := range udpList {
+		item := mapOf(e)
+		if item == nil {
+			continue
+		}
+		applyXrayKCPFinalmaskEntry(t, item)
+	}
+}
+
+func applyXrayKCPFinalmaskEntry(t *Transport, item map[string]any) {
+	typ := strings.ToLower(strings.TrimSpace(strOf(item["type"])))
+	settings := mapOf(item["settings"])
+	switch {
+	case typ == "mkcp-legacy":
+		setKCPHeaderIfEmpty(t, strOf(settings["header"]))
+		setKCPPathIfEmpty(t, strOf(settings["value"]))
+	case strings.HasPrefix(typ, "header-"):
+		setKCPHeaderIfEmpty(t, strings.TrimPrefix(typ, "header-"))
+	case typ == "mkcp-aes128gcm":
+		setKCPPathIfEmpty(t, strOf(settings["password"]))
+	}
+}
+
+func setKCPHeaderIfEmpty(t *Transport, raw string) {
+	if t.HeaderType == "" {
+		if h := normKCPHeaderType(raw); h != "" {
+			t.HeaderType = h
+		}
+	}
+}
+
+func setKCPPathIfEmpty(t *Transport, v string) {
+	if t.Path == "" && v != "" {
+		t.Path = v
 	}
 }
 
