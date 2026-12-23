@@ -2,6 +2,7 @@ package services
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -823,6 +824,36 @@ func fileFallbackSource(path string) string {
 	}
 }
 
+// readBoundedLine читает строку до '\n', ограничивая объём в памяти порогом
+// limit на базе bufio.Reader.ReadSlice. Возвращает complete=true, если встретился
+// перевод строки '\n'; при достижении limit без '\n' возвращает накопленный чанк
+// с complete=false и err=nil.
+func readBoundedLine(r *bufio.Reader, limit int) (string, bool, error) {
+	if limit <= 0 {
+		limit = maxPartialLineBytes
+	}
+	frag, err := r.ReadSlice('\n')
+	if err == nil {
+		return string(frag), true, nil
+	}
+	if err != bufio.ErrBufferFull {
+		return string(frag), false, err
+	}
+	var b strings.Builder
+	b.Write(frag)
+	for err == bufio.ErrBufferFull && b.Len() < limit {
+		frag, err = r.ReadSlice('\n')
+		b.Write(frag)
+	}
+	if err == nil {
+		return b.String(), true, nil
+	}
+	if err == bufio.ErrBufferFull {
+		return b.String(), false, nil
+	}
+	return b.String(), false, err
+}
+
 // tailFileFrom follows path starting at offset start; a negative start
 // shows the recent tail first.
 func (d *LogDispatcher) tailFileFrom(path string, start int64) {
@@ -857,13 +888,13 @@ func (d *LogDispatcher) tailFileFrom(path string, start int64) {
 			_, _ = file.Seek(start, io.SeekStart)
 		} else if !reopened && start < 0 && statErr == nil && stat.Size() > fileTailBytes {
 			_, _ = file.Seek(-fileTailBytes, io.SeekEnd)
-			// The seek lands mid-line; drop the partial fragment.
-			_, _ = reader.ReadString('\n')
+			// The seek lands mid-line; drop the partial fragment without unbounded allocations.
+			_, _, _ = readBoundedLine(reader, maxPartialLineBytes)
 		}
 		reopened = true
 
 		// Строка, которую ядро дописало не до конца (два write()), копится
-		// до перевода строки, а не уходит в журнал обрывками
+		// до перевода строки (не больше maxPartialLineBytes), а не уходит в журнал обрывками.
 		var partial string
 		flushPartial := func() {
 			if partial != "" {
@@ -880,16 +911,21 @@ func (d *LogDispatcher) tailFileFrom(path string, start int64) {
 			default:
 			}
 
-			line, readErr := reader.ReadString('\n')
+			limit := maxPartialLineBytes - len(partial)
+			if limit <= 0 {
+				flushPartial()
+				limit = maxPartialLineBytes
+			}
+			line, complete, readErr := readBoundedLine(reader, limit)
 			if len(line) > 0 {
-				if readErr == io.EOF && !strings.HasSuffix(line, "\n") {
-					partial += line
-					if len(partial) > maxPartialLineBytes {
-						flushPartial()
-					}
-				} else {
+				if complete {
 					d.IngestLine(partial+line, fallbackSource)
 					partial = ""
+				} else {
+					partial += line
+					if len(partial) >= maxPartialLineBytes || readErr == nil {
+						flushPartial()
+					}
 				}
 			}
 
@@ -956,10 +992,23 @@ type rciLogEntry struct {
 	} `json:"message"`
 }
 
+type rciLogRequest struct {
+	Show struct {
+		Log struct {
+			MaxLines int `json:"max-lines"`
+		} `json:"log"`
+	} `json:"show"`
+}
+
 // fetchRCILog asks the Keenetic/Netcraze firmware RCI for the last lines of the system log.
 func fetchRCILog(ctx context.Context, rciURL string, lines int) ([]rciLogEntry, error) {
-	body := fmt.Sprintf(`{"show":{"log":{"max-lines":%d}}}`, lines)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rciURL, strings.NewReader(body))
+	var payload rciLogRequest
+	payload.Show.Log.MaxLines = lines
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rciURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
