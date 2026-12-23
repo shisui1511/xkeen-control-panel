@@ -103,7 +103,13 @@ func (s *Service) writeDiag(id, kernel string, fr fetchResult, pr nodes.ParseRes
 		Report:     diagReport{Parsed: len(pr.Nodes), Stubs: stubs, Skipped: maskSkipped(pr.Skipped, secrets)},
 	}
 	body := string(fr.Body)
-	if pr.Format == "base64" {
+	if expanded, extraSecrets, ok := expandDiagVPNBody(fr.Body, pr.Format); ok {
+		// Контейнеры vpn:// (включая поле "config": "vpn://..." в ответе облачного
+		// шлюза) раскрываются в читаемый JSON до маскирования, чтобы на диск
+		// попадала диагностируемая структура без сырых токенов и ключей.
+		body = expanded
+		secrets = append(secrets, extraSecrets...)
+	} else if pr.Format == "base64" {
 		// Тело в base64 прячет учётные данные узлов от маскирования: хранится
 		// расшифрованный текст, уже замаскированный.
 		if dec, ok := decodeBase64Body(fr.Body); ok {
@@ -204,6 +210,107 @@ func decodeBase64Body(body []byte) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// expandDiagVPNBody раскрывает контейнер vpn:// (как самостоятельный, так и
+// вложенный в поле "config" JSON-ответа облачного шлюза) в форматированный JSON
+// и собирает встреченные чувствительные поля для последующего MaskText.
+func expandDiagVPNBody(raw []byte, format string) (string, []string, bool) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return "", nil, false
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(trimmed), &doc); err == nil && doc != nil {
+			if cfgStr, ok := doc["config"].(string); ok && hasVPNPrefix(strings.TrimSpace(cfgStr)) {
+				if unpacked, serr := nodes.UnpackVPNPayload(cfgStr, maxFetchBody); serr == nil {
+					var extra []string
+					var inner any
+					if err := json.Unmarshal(unpacked, &inner); err == nil {
+						doc["config"] = inner
+						extra = collectDiagJSONSecrets(doc)
+					} else {
+						doc["config"] = string(unpacked)
+						extra = collectDiagJSONSecrets(doc)
+					}
+					if pretty, err := json.MarshalIndent(doc, "", "  "); err == nil {
+						return string(pretty), extra, true
+					}
+					return string(unpacked), extra, true
+				}
+			}
+		}
+	}
+	if format == "vpn" || hasVPNPrefix(trimmed) {
+		if unpacked, serr := nodes.UnpackVPNPayload(trimmed, maxFetchBody); serr == nil {
+			var inner any
+			if err := json.Unmarshal(unpacked, &inner); err == nil {
+				extra := collectDiagJSONSecrets(inner)
+				if pretty, err := json.MarshalIndent(inner, "", "  "); err == nil {
+					return string(pretty), extra, true
+				}
+				return string(unpacked), extra, true
+			}
+			return string(unpacked), nil, true
+		}
+	}
+	return "", nil, false
+}
+
+func hasVPNPrefix(s string) bool {
+	return len(s) >= 6 && strings.EqualFold(s[:6], "vpn://")
+}
+
+// collectDiagJSONSecrets собирает значения чувствительных полей внутри
+// раскрытого JSON-контейнера диагностики (приватные ключи, PSK, пароли,
+// auth_data, api_key, header-protection-key, токены).
+func collectDiagJSONSecrets(v any) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			return
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	var walk func(any, bool, int)
+	walk = func(cur any, forceAll bool, depth int) {
+		if depth > 10 || cur == nil {
+			return
+		}
+		switch x := cur.(type) {
+		case string:
+			if forceAll {
+				add(x)
+			}
+		case map[string]any:
+			keys := make([]string, 0, len(x))
+			for k := range x {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				lk := strings.ToLower(k)
+				sensitive := forceAll ||
+					lk == "auth_data" || lk == "api_key" || lk == "apikey" ||
+					lk == "password" || lk == "pass" || lk == "uuid" ||
+					lk == "private_key" || lk == "privatekey" || lk == "client_priv_key" || lk == "client_private_key" ||
+					lk == "psk_key" || lk == "preshared_key" || lk == "pre_shared_key" || lk == "presharedkey" ||
+					lk == "header_protection_key" || lk == "header-protection-key" || lk == "headerprotectionkey" ||
+					lk == "token" || lk == "secret"
+				walk(x[k], sensitive, depth+1)
+			}
+		case []any:
+			for _, item := range x {
+				walk(item, forceAll, depth+1)
+			}
+		}
+	}
+	walk(v, false, 0)
+	return out
 }
 
 // DiagView — диагностика ответа подписки по ядру для интерфейса (D-07): файл,

@@ -160,7 +160,7 @@ func sameSubscription(st configlayer.StateView, id string, cfg SubscriptionConfi
 	if err != nil {
 		return err
 	}
-	if curInApplied != inApplied || cur.URL != cfg.URL || cur.HWID != cfg.HWID {
+	if curInApplied != inApplied || cur.URL != cfg.URL || cur.HWID != cfg.HWID || !sameCloudConfig(cur.Cloud, cfg.Cloud) {
 		return ErrSourceChanged
 	}
 	return nil
@@ -244,7 +244,12 @@ func (s *Service) refreshWork(ctx context.Context, id string, only []string) (Re
 
 	meta := metaFor(cfg, prev)
 	hwid, locked := s.sourceHWID(cfg, meta)
-	res, err := s.fetchAll(ctx, cfg.URL, hwid, locked, kernels)
+	var res map[string]*kernelOutcome
+	if cfg.Cloud != nil {
+		res, err = s.fetchCloudAll(ctx, cfg.URL, cloneCloudConfig(cfg.Cloud), kernels)
+	} else {
+		res, err = s.fetchAll(ctx, cfg.URL, hwid, locked, kernels)
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			// Сбой записи снимка (переполненный флеш или USB): без отметки проверки
@@ -656,6 +661,9 @@ func (s *Service) maskReason(message, code string, cfg SubscriptionConfig, cands
 	var secrets []string
 	if u, err := url.Parse(cfg.URL); err == nil {
 		secrets = append(secrets, urlSecrets(u)...)
+	}
+	if cfg.Cloud != nil {
+		secrets = append(secrets, cloudConfigSecrets(*cfg.Cloud)...)
 	}
 	for _, ref := range cands {
 		list, err := s.blobs.get(ref.Hash)

@@ -141,10 +141,14 @@ func writeLive(live configlayer.Sections, ls LiveSources) error {
 type Candidates map[string]map[string]Ref
 
 // candidatePrint — отпечаток конфигурации подписки, от которой зависит ответ
-// провайдера: адрес и HWID. Фильтр исключений в него не входит: он действует при
-// сборке из секции и к ответу не относится.
+// провайдера: адрес, HWID и (для облачного профиля API v2) канонический хэш
+// Cloud. Фильтр исключений в него не входит: он действует при сборке из секции
+// и к ответу не относится.
 func candidatePrint(cfg SubscriptionConfig) string {
-	return hash(cfg.URL, cfg.HWID)
+	if cfg.Cloud == nil {
+		return hash(cfg.URL, cfg.HWID)
+	}
+	return hash(cfg.URL, cfg.HWID, cloudConfigPrint(cfg.Cloud))
 }
 
 // readCandidates разбирает Live["candidates"] (оверлей запуска конвейера) и

@@ -302,6 +302,10 @@ func urlSecrets(u *url.URL) []string {
 }
 
 // statusGroup — группа состояния источника по коду ошибки D-32.
+// CodeCaptchaRequired и CodeExpired намеренно остаются в StatusProviderError:
+// быстрые 5-минутные ретраи (retryAt) запускаются только для StatusNetwork,
+// fillOutcome отдаёт OutcomeRejected, а карточка источника показывает точный
+// локализованный текст sourceErrorText вместо плашки отклонения устройства.
 func statusGroup(code string) string {
 	switch code {
 	case nodes.CodeAllStubs, nodes.CodeHTTPAuth:

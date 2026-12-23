@@ -159,7 +159,7 @@ func (s *Service) Preview(ctx context.Context, in nodes.Input) (PreviewView, err
 		// Адрес уже есть среди источников: «Добавить» создаст второй источник с теми
 		// же узлами и вторым набором запросов к провайдеру — только предупреждение,
 		// как пометка dup_exists у узлов.
-		if name, ok := known[subscriptionKey(c.url)]; ok {
+		if name, ok := known[subscriptionCloudKey(c.url, c.cloud)]; ok {
 			c.view.Warnings = append(c.view.Warnings, nodes.NewError(nodes.CodeDupSubscription, "name", name))
 		}
 		view.Subscriptions = append(view.Subscriptions, c.view)
@@ -196,7 +196,7 @@ func subscriptionURLs(st configlayer.StateView) map[string]string {
 		if err != nil || cfg.URL == "" {
 			continue
 		}
-		key := subscriptionKey(cfg.URL)
+		key := subscriptionCloudKey(cfg.URL, cfg.Cloud)
 		if _, seen := out[key]; seen {
 			continue
 		}
@@ -524,6 +524,7 @@ func (s *Service) addEntry(rev int64, entry *previewEntry) (AddResult, error) {
 		section, err := json.Marshal(SubscriptionConfig{
 			Kind: KindSubscription, ID: id, Name: c.name, URL: c.url, Enabled: true,
 			Exclude: []string{}, Interval: Interval{Mode: IntervalProvider}, AddedAt: now,
+			Cloud: c.cloud,
 		})
 		if err != nil {
 			return AddResult{}, err

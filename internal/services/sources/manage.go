@@ -282,6 +282,11 @@ func (s *Service) Update(rev int64, id string, p Patch) (configlayer.DraftEvent,
 			}
 			urlChanged = u != cfg.URL
 			cfg.URL = u
+			if urlChanged {
+				// При ручной смене адреса сбрасываем учётные данные облачного профиля,
+				// чтобы AuthData/APIKey не ушли POST-запросом на новый сторонний домен.
+				cfg.Cloud = nil
+			}
 		}
 		if cfg.Exclude == nil {
 			cfg.Exclude = []string{}
