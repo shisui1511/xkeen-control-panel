@@ -406,11 +406,11 @@ func testLegacyXrayCleanup(t *testing.T, workDir string) {
 		for range 2 {
 			if err := <-results; err == nil {
 				ok++
-			} else if !errors.Is(err, configlayer.ErrApplyBusy) {
+			} else if !errors.Is(err, configlayer.ErrApplyBusy) && !errors.Is(err, configlayer.ErrLegacyCleanEmpty) {
 				t.Fatal("параллельная очистка завершилась вне контракта")
 			}
 		}
-		if ok == 0 || layer.CleanLegacy() != nil {
+		if ok == 0 || !errors.Is(layer.CleanLegacy(), configlayer.ErrLegacyCleanEmpty) {
 			t.Fatal("не получен устойчивый результат очистки")
 		}
 		requireMissing(t, zz)
@@ -425,7 +425,7 @@ func testLegacyXrayCleanup(t *testing.T, workDir string) {
 		zz := writeArchiveTestFile(t, c.Roots.Xray, XraySelected, []byte(rtLegacySelected))
 		broken := []byte(`{"outbounds":[{"tag":"broken","protocol":"unknown-legacy-probe"}]}`)
 		foreign := writeArchiveTestFile(t, c.Roots.Xray, "06_foreign.json", broken)
-		if err := c.Clean(ctx, nil); !errors.Is(err, errValidation) {
+		if err := c.Clean(ctx, nil); !errors.Is(err, configlayer.ErrLegacyCleanValidation) {
 			t.Fatal("ядро не отклонило изменённый набор")
 		}
 		requireFileBytes(t, zz, []byte(rtLegacySelected))
@@ -496,7 +496,7 @@ func testLegacyMihomoCleanup(t *testing.T, workDir string) {
 		{link: configlayer.PanelMihomoProfile, path: panelProfile},
 		{link: panelProfile, path: panelProfile},
 	} {
-		if err := os.Symlink(tc.link, config); err != nil || c.Clean(t.Context(), nil) != nil {
+		if err := os.Symlink(tc.link, config); err != nil || !errors.Is(c.Clean(t.Context(), nil), configlayer.ErrLegacyCleanEmpty) {
 			t.Fatalf("не удалось проверить профиль %s", tc.link)
 		}
 		if findings := c.Scan(); len(findings) != 0 {
@@ -540,7 +540,7 @@ func testLegacyKernelPaths(t *testing.T, workDir string) {
 	if len(findings) != 2 || findings[0].Reason == "" || findings[1].Reason == "" {
 		t.Fatal("сканер не сообщил об обоих отказах")
 	}
-	if err := c.Clean(t.Context(), nil); err != nil {
+	if err := c.Clean(t.Context(), nil); !errors.Is(err, configlayer.ErrLegacyCleanEmpty) {
 		t.Fatal("очистка не оставила спорные файлы на месте")
 	}
 	requireMissing(t, filepath.Join(c.DataDir, Directory, archiveName))

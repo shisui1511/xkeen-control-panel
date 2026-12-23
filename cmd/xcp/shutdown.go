@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -53,17 +54,73 @@ const (
 	shutdownSaveReserve = shutdownLogDrain + time.Second
 )
 
-// shutdownSteps отслеживает отложенные шаги остановки main(): медленный шаг
-// попадает в журнал, а при истечении срока процесс завершается с именем шага,
-// на котором застрял.
+// namedStop — шаг остановки в едином LIFO-стеке shutdownSteps.
+type namedStop struct {
+	name   string
+	fn     func()
+	isSave bool
+}
+
+// shutdownSteps отслеживает шаги остановки main() и единый LIFO-стек stopAll():
+// медленный шаг попадает в журнал, а при истечении срока процесс завершается с
+// именем шага, на котором застрял.
 type shutdownSteps struct {
 	current atomic.Pointer[string]
 	armed   atomic.Bool
 	// deadline — момент срока (UnixNano); 0 — срок не взведён.
 	deadline atomic.Int64
 	// pending — финальные записи, не уложившиеся в бюджет save; их дожидается
-	// drainSaves. Меняется только главной горутиной (отложенные шаги main).
+	// drainSaves. Меняется только исполнителем stopAll/defer.
 	pending []pendingSave
+
+	// mu защищает список шагов steps при регистрации; stopOnce гарантирует
+	// однократный запуск stopAll() (при штатном выходе или перед self-update).
+	mu       sync.Mutex
+	steps    []namedStop
+	stopOnce sync.Once
+}
+
+// addRun регистрирует обычный шаг остановки в LIFO-стеке.
+func (s *shutdownSteps) addRun(name string, fn func()) {
+	if fn == nil {
+		return
+	}
+	s.mu.Lock()
+	s.steps = append(s.steps, namedStop{name: name, fn: fn})
+	s.mu.Unlock()
+}
+
+// addSave регистрирует шаг финальной записи состояния в LIFO-стеке: при stopAll
+// запускается через save() с бюджетом shutdownSaveBudget.
+func (s *shutdownSteps) addSave(name string, fn func()) {
+	if fn == nil {
+		return
+	}
+	s.mu.Lock()
+	s.steps = append(s.steps, namedStop{name: name, fn: fn, isSave: true})
+	s.mu.Unlock()
+}
+
+// stopAll идемпотентно (sync.Once) выполняет все зарегистрированные шаги строго
+// в обратном порядке регистрации (LIFO): шаги с isSave запускаются через save,
+// остальные — через run, а в конце вызывается drainSaves().
+func (s *shutdownSteps) stopAll() {
+	s.stopOnce.Do(func() {
+		s.mu.Lock()
+		list := make([]namedStop, len(s.steps))
+		copy(list, s.steps)
+		s.mu.Unlock()
+
+		for i := len(list) - 1; i >= 0; i-- {
+			step := list[i]
+			if step.isSave {
+				s.save(step.name, step.fn)
+			} else {
+				s.run(step.name, step.fn)
+			}
+		}
+		s.drainSaves()
+	})
 }
 
 // pendingSave — финальная запись, которая продолжается после своего шага.

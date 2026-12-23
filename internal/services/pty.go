@@ -175,7 +175,11 @@ func (s *PTYService) StartCommand(cols, rows int, argv []string) (*PTYSession, e
 	// Background reaper goroutine to prevent zombie processes
 	go func() {
 		_ = cmd.Wait()
-		sess.exitCode = cmd.ProcessState.ExitCode()
+		if cmd.ProcessState != nil {
+			sess.exitCode = cmd.ProcessState.ExitCode()
+		} else {
+			sess.exitCode = -1
+		}
 		close(sess.exited)
 		// Дать читателю забрать остаток вывода: закрытый раньше времени ptmx
 		// теряет последние строки и сообщение о завершении
@@ -254,14 +258,20 @@ func (s *PTYSession) Close() error {
 		}
 
 		if s.cmd != nil && s.cmd.Process != nil {
-			// Try process group kill, then fallback to direct process kill
-			pgid, err := syscall.Getpgid(s.cmd.Process.Pid)
-			if err == nil {
-				_ = syscall.Kill(-pgid, syscall.SIGTERM)
-			} else {
-				_ = s.cmd.Process.Signal(syscall.SIGTERM)
+			pid := s.cmd.Process.Pid
+			pgid, err := syscall.Getpgid(pid)
+			if err != nil || pgid <= 0 {
+				pgid = pid
 			}
-			_ = s.cmd.Process.Kill()
+			// Мягко завершаем всю группу процессов (-pgid): Setsid создаёт
+			// новую сессию и группу процессов с pgid == pid.
+			_ = syscall.Kill(-pgid, syscall.SIGTERM)
+			select {
+			case <-s.exited:
+			case <-time.After(200 * time.Millisecond):
+				_ = syscall.Kill(-pgid, syscall.SIGKILL)
+				_ = s.cmd.Process.Kill()
+			}
 		}
 	})
 	return nil

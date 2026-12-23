@@ -108,6 +108,11 @@ type API struct {
 	geodata *geodata.Service
 	// geodataIndex — индекс dat-файлов каталога XKeen для инспектора тегов и поиска.
 	geodataIndex *lists.Index
+	// stopAllFn — единая LIFO-остановка всех фоновых сервисов (передаётся из main.go)
+	// для вызова в restartProcess строго до запуска нового процесса.
+	stopAllFn func()
+	// logFlushFn — синхронная дозапись буфера AsyncWriter перед os.Exit (WR-06).
+	logFlushFn func()
 }
 
 func NewAPI(cfg *config.Config, srv *server.Server) *API {
@@ -359,6 +364,30 @@ func (a *API) KernelApplier() *services.KernelApplier {
 
 func (a *API) SetNetworkToolsService(svc *services.NetworkToolsService) {
 	a.networkSvc = svc
+}
+
+// SetStopAllFunc подключает единый LIFO-стек остановки сервисов из main.go.
+func (a *API) SetStopAllFunc(fn func()) {
+	a.stopAllFn = fn
+}
+
+// SetLogFlushFunc подключает функцию сброса буфера журнала перед os.Exit.
+func (a *API) SetLogFlushFunc(fn func()) {
+	a.logFlushFn = fn
+}
+
+// stopAll останавливает все фоновые сервисы панели, если стек подключён.
+func (a *API) stopAll() {
+	if a.stopAllFn != nil {
+		a.stopAllFn()
+	}
+}
+
+// flushLogs сбрасывает буфер журнала на диск, если флашер подключён.
+func (a *API) flushLogs() {
+	if a.logFlushFn != nil {
+		a.logFlushFn()
+	}
 }
 
 func (a *API) ClearCapabilitiesCache() {

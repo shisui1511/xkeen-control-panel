@@ -2,12 +2,46 @@ package services
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
+
+const (
+	// defaultConsoleTimeout — таймаут обычных команд Консоли (60 с).
+	defaultConsoleTimeout = 60 * time.Second
+	// longConsoleTimeout — расширенный таймаут для команд обновления и бэкапа/восстановления XKeen (180 с).
+	longConsoleTimeout = 180 * time.Second
+)
+
+// longConsoleCommands — команды обновления/бэкапа/восстановления XKeen, которым
+// требуется расширенный таймаут (180 с) на загрузку архивов и запись на флеш.
+var longConsoleCommands = map[string]bool{
+	"-uk":      true,
+	"-ug":      true,
+	"-ux":      true,
+	"-um":      true,
+	"-channel": true,
+	"-kb":      true,
+	"-kbr":     true,
+	"-xb":      true,
+	"-xbr":     true,
+	"-mb":      true,
+	"-mbr":     true,
+}
+
+func consoleCommandTimeout(command string) time.Duration {
+	if longConsoleCommands[command] {
+		return longConsoleTimeout
+	}
+	return defaultConsoleTimeout
+}
 
 // CommandCategory represents a group of related commands
 type CommandCategory struct {
@@ -151,23 +185,54 @@ func (s *ConsoleService) GetCommands() []CommandCategory {
 	}
 }
 
-// Execute runs an XKeen or diagnostic command and returns its output.
+// Execute runs an XKeen or diagnostic command with the default timeout and returns its output.
 func (s *ConsoleService) Execute(command string) (*CommandResult, error) {
+	return s.ExecuteContext(context.Background(), command)
+}
+
+// ExecuteContext запускает разрешённую команду XKeen или диагностики в
+// собственной группе процессов (Setpgid: true) с таймаутом (60 с для обычных
+// команд, 180 с для команд обновления/бэкапа). При таймауте или отмене ctx
+// принудительно завершает всю группу процессов (-pgid, SIGKILL) и не держит
+// мьютекс консоли навечно.
+func (s *ConsoleService) ExecuteContext(ctx context.Context, command string) (*CommandResult, error) {
 	if !s.isAllowedCommand(command) {
 		return &CommandResult{
 			Success: false,
 			Error:   fmt.Sprintf("command %q is not allowed", command),
 		}, nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if err := ctx.Err(); err != nil {
+		return &CommandResult{
+			Success: false,
+			Error:   err.Error(),
+		}, nil
+	}
+
+	timeout := consoleCommandTimeout(command)
+	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
 	var cmd *exec.Cmd
 	if dc, ok := diagnosticCommands[command]; ok {
-		cmd = exec.Command(dc.binary, dc.args...)
+		cmd = exec.CommandContext(cmdCtx, dc.binary, dc.args...)
 	} else {
-		cmd = exec.Command(s.xkeenPath, command)
+		cmd = exec.CommandContext(cmdCtx, s.xkeenPath, command)
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 
 	var stdout, stderr bytes.Buffer
@@ -181,7 +246,22 @@ func (s *ConsoleService) Execute(command string) (*CommandResult, error) {
 
 	if err != nil {
 		result.Success = false
-		result.Error = utils.StripANSI(fmt.Sprintf("%s\n%s", err.Error(), stderr.String()))
+		switch {
+		case errors.Is(cmdCtx.Err(), context.DeadlineExceeded):
+			errMsg := fmt.Sprintf("command %q timed out after %s", command, timeout)
+			if stderr.Len() > 0 {
+				errMsg += "\n" + stderr.String()
+			}
+			result.Error = utils.StripANSI(errMsg)
+		case errors.Is(cmdCtx.Err(), context.Canceled):
+			errMsg := fmt.Sprintf("command %q canceled", command)
+			if stderr.Len() > 0 {
+				errMsg += "\n" + stderr.String()
+			}
+			result.Error = utils.StripANSI(errMsg)
+		default:
+			result.Error = utils.StripANSI(fmt.Sprintf("%s\n%s", err.Error(), stderr.String()))
+		}
 	} else {
 		result.Success = true
 		if stderr.Len() > 0 {

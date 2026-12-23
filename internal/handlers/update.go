@@ -239,6 +239,26 @@ func (a *API) startUpdate(channel, want string) bool {
 	return true
 }
 
+// restoreBinaryAtomic атомарно восстанавливает бинарник binPath из резервной
+// копии srcPath через временный файл binPath+".rollback" с правами 0755.
+// При ошибке временный файл удаляется, а резервная копия srcPath сохраняется.
+func restoreBinaryAtomic(srcPath, binPath string) error {
+	tempBinPath := binPath + ".rollback"
+	if err := copyFile(srcPath, tempBinPath); err != nil {
+		_ = os.Remove(tempBinPath)
+		return err
+	}
+	if err := os.Chmod(tempBinPath, 0755); err != nil {
+		_ = os.Remove(tempBinPath)
+		return err
+	}
+	if err := os.Rename(tempBinPath, binPath); err != nil {
+		_ = os.Remove(tempBinPath)
+		return err
+	}
+	return nil
+}
+
 func (a *API) UpdateRollback(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		a.errorResponse(w, a.t(r, "error.method_not_allowed"), http.StatusMethodNotAllowed)
@@ -246,11 +266,6 @@ func (a *API) UpdateRollback(w http.ResponseWriter, r *http.Request) {
 	}
 	backupDir := filepath.Join(a.cfg.DataDir, "backup")
 	binPath := binaryPathFn()
-
-	if st := getUpdateState(); st.Status != "idle" && st.Status != "failed" && st.Status != "done" {
-		JSONErrorCode(w, http.StatusConflict, "update_in_progress", a.t(r, "update.in_progress"))
-		return
-	}
 
 	// Тело необязательно: {"backup": "xcp.bak.<unix>[.<версия>]"}, без него — самая новая копия
 	var req struct {
@@ -262,8 +277,26 @@ func (a *API) UpdateRollback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+
+	// Атомарная проверка и захват состояния под одной блокировкой (без TOCTOU).
+	updateStateMu.Lock()
+	if updateState.Status != "idle" && updateState.Status != "failed" && updateState.Status != "done" {
+		updateStateMu.Unlock()
+		JSONErrorCode(w, http.StatusConflict, "update_in_progress", a.t(r, "update.in_progress"))
+		return
+	}
+	prevState := updateState
+	updateState = UpdateStatus{
+		Status:      "restoring",
+		MessageCode: "rollback_restoring",
+		Progress:    10,
+		Timestamp:   time.Now().Unix(),
+	}
+	updateStateMu.Unlock()
+
 	latestBackup, err := resolveBackup(backupDir, req.Backup)
 	if err != nil {
+		setUpdateState(prevState)
 		JSONErrorCode(w, http.StatusNotFound, "update_no_backup", a.t(r, "update.no_backup"))
 		return
 	}
@@ -274,23 +307,9 @@ func (a *API) UpdateRollback(w http.ResponseWriter, r *http.Request) {
 		versionParams["version"] = m[2]
 	}
 
-	// Stop current binary
 	setUpdateStep("restoring", 10, "rollback_restoring", versionParams, "")
 
-	// Replace with backup via temporary file to preserve backup on disk and set executable permissions
-	tempBinPath := binPath + ".rollback"
-	if err := copyFile(latestBackup, tempBinPath); err != nil {
-		msg := "Rollback failed: " + err.Error()
-		setUpdateStep("failed", 0, "rollback_failed", map[string]string{"detail": err.Error()}, msg)
-		JSONErrorCodeDetail(w, http.StatusInternalServerError, "update_rollback_failed", a.t(r, "update.rollback_failed"), err.Error())
-		return
-	}
-	if err := os.Chmod(tempBinPath, 0755); err != nil {
-		log.Printf("Rollback: failed to chmod binary: %v", err)
-	}
-
-	if err := os.Rename(tempBinPath, binPath); err != nil {
-		_ = os.Remove(tempBinPath)
+	if err := restoreBinaryAtomic(latestBackup, binPath); err != nil {
 		msg := "Rollback failed: " + err.Error()
 		setUpdateStep("failed", 0, "rollback_failed", map[string]string{"detail": err.Error()}, msg)
 		JSONErrorCodeDetail(w, http.StatusInternalServerError, "update_rollback_failed", a.t(r, "update.rollback_failed"), err.Error())
@@ -317,7 +336,6 @@ func (a *API) UpdateEventsSSE(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -471,6 +489,7 @@ func (a *API) performUpdate(channel, want string) {
 	// Download to the same directory as the binary to avoid cross-device rename
 	tempFile := filepath.Join(filepath.Dir(binPath), "xcp.new")
 	if err := downloadBinaryFn(downloadURL, tempFile, reportDownloadProgress); err != nil {
+		_ = os.Remove(tempFile)
 		setUpdateStep("failed", 0, "download_failed", map[string]string{"detail": err.Error()}, "Download failed: "+err.Error())
 		return
 	}
@@ -485,6 +504,7 @@ func (a *API) performUpdate(channel, want string) {
 	}
 
 	if err := os.Chmod(tempFile, 0755); err != nil {
+		_ = os.Remove(tempFile)
 		setUpdateStep("failed", 0, "chmod_failed", map[string]string{"detail": err.Error()}, "Failed to set permissions: "+err.Error())
 		return
 	}
@@ -496,6 +516,7 @@ func (a *API) performUpdate(channel, want string) {
 
 	backupPath := filepath.Join(backupDir, backupFileName(time.Now(), currentVersion))
 	if err := copyFile(binPath, backupPath); err != nil {
+		_ = os.Remove(tempFile)
 		setUpdateStep("failed", 0, "backup_failed", map[string]string{"detail": err.Error()}, "Backup failed: "+err.Error())
 		return
 	}
@@ -504,8 +525,9 @@ func (a *API) performUpdate(channel, want string) {
 	setUpdateStep("installing", 75, "installing", map[string]string{"version": info.LatestVersion}, "Installing update...")
 
 	if err := os.Rename(tempFile, binPath); err != nil {
-		// Try to restore backup
-		os.Rename(backupPath, binPath)
+		_ = os.Remove(tempFile)
+		// Восстанавливаем резервную копию атомарно (без удаления самого backupPath)
+		_ = restoreBinaryAtomic(backupPath, binPath)
 		setUpdateStep("failed", 0, "install_failed", map[string]string{"detail": err.Error()}, "Install failed: "+err.Error())
 		return
 	}
@@ -532,16 +554,25 @@ func (a *API) restartProcess(binPath string, backupPath string, dataDir string, 
 		log.Printf("Update: shutdown error: %v", err)
 	}
 
-	// Сбросить сессии на диск до запуска нового процесса (SESS-01): иначе
-	// последний Flush случится только в defer authSvc.Stop() основного
-	// main(), который выполнится уже ПОСЛЕ os.Exit ниже и не успеет отработать.
-	a.srv.GetAuthService().Stop()
+	// Обновляем устаревший init-скрипт S99xcp (если ещё без xcp_stop(), WR-05).
+	if updated, err := EnsureUpdatedInitScript(defaultInitScriptPath); err != nil {
+		log.Printf("Update: failed to update %s: %v", defaultInitScriptPath, err)
+	} else if updated {
+		log.Printf("Update: updated %s with xcp_stop() exit wait", defaultInitScriptPath)
+	}
 
-	// То же для черновика слоя «Конфигурация»: правка может лежать только в памяти
-	// (фоновая запись идёт или упала), а Stop слоя после os.Exit не выполнится.
-	// Дописанный файл нужен до запуска нового процесса, который его прочитает.
-	if a.configLayer != nil {
-		a.configLayer.FlushState()
+	// Останавливаем ВСЕ фоновые сервисы (включая auth, configlayer, sources,
+	// traffic, limits) строго ДО запуска нового процесса: исключает split-brain
+	// и перезапись файлов состояния старым процессом поверх нового.
+	if a.stopAllFn != nil {
+		a.stopAll()
+	} else {
+		if authSvc := a.srv.GetAuthService(); authSvc != nil {
+			authSvc.Stop()
+		}
+		if a.configLayer != nil {
+			a.configLayer.Stop()
+		}
 	}
 
 	// Fork new process с тем же конфигом, с которым запущен текущий: data_dir
@@ -556,24 +587,8 @@ func (a *API) restartProcess(binPath string, backupPath string, dataDir string, 
 	}
 
 	if err := cmd.Start(); err != nil {
-		// If starting the new binary fails, rollback immediately
-		msg := "Restart failed: " + err.Error()
-		code := "restart_failed"
-		params := map[string]string{"detail": err.Error()}
-		if backupPath != "" {
-			if err := copyFile(backupPath, binPath); err == nil {
-				// Start the backup binary to restore the server
-				rollbackCmd := exec.Command(binPath, "-config", configPath)
-				rollbackCmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-				_ = rollbackCmd.Start()
-				msg = "Restart failed, automatic rollback to the backup performed"
-				code = "auto_rollback_done"
-				params = nil
-			}
-		}
-		setUpdateStep("failed", 0, code, params, msg)
-		time.Sleep(1 * time.Second)
-		os.Exit(1)
+		a.rollbackAfterStartFailure(binPath, backupPath, configPath, err)
+		return
 	}
 
 	// Health check
@@ -613,6 +628,7 @@ func (a *API) restartProcess(binPath string, backupPath string, dataDir string, 
 				}
 				setUpdateStep("done", 100, "complete", doneParams, "Update complete")
 				time.Sleep(1 * time.Second)
+				a.flushLogs()
 				os.Exit(0)
 			}
 		} else if resp != nil {
@@ -621,36 +637,84 @@ func (a *API) restartProcess(binPath string, backupPath string, dataDir string, 
 		time.Sleep(1 * time.Second)
 	}
 
-	// Health check failed - rollback
-	if cmd.Process != nil {
+	a.rollbackAfterHealthFailure(cmd, binPath, backupPath, configPath)
+}
+
+// rollbackAfterStartFailure атомарно откатывает бинарник при сбое cmd.Start(),
+// перезапускает прежнюю версию, сбрасывает буфер журнала (WR-06) и завершает процесс.
+func (a *API) rollbackAfterStartFailure(binPath, backupPath, configPath string, startErr error) {
+	msg := "Restart failed: " + startErr.Error()
+	code := "restart_failed"
+	params := map[string]string{"detail": startErr.Error()}
+	log.Printf("Update: %s", msg)
+	if backupPath != "" {
+		if err := restoreBinaryAtomic(backupPath, binPath); err != nil {
+			log.Printf("Update: atomic rollback after start failure failed: %v", err)
+		} else {
+			rollbackCmd := exec.Command(binPath, "-config", configPath)
+			rollbackCmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			if err := rollbackCmd.Start(); err == nil {
+				msg = "Restart failed, automatic rollback to the backup performed"
+				code = "auto_rollback_done"
+				params = nil
+				log.Printf("Update: %s", msg)
+			} else {
+				log.Printf("Update: rollback process start failed: %v", err)
+			}
+		}
+	}
+	setUpdateStep("failed", 0, code, params, msg)
+	time.Sleep(1 * time.Second)
+	a.flushLogs()
+	os.Exit(1)
+}
+
+// rollbackAfterHealthFailure завершает не прошедший health-check дочерний процесс,
+// ждёт его выхода до 3 с, атомарно откатывает бинарник, запускает прежнюю версию,
+// сбрасывает буфер журнала (WR-06) и выходит с кодом 1.
+func (a *API) rollbackAfterHealthFailure(cmd *exec.Cmd, binPath, backupPath, configPath string) {
+	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()
+		waitDone := make(chan error, 1)
+		go func() {
+			waitDone <- cmd.Wait()
+		}()
+		select {
+		case <-waitDone:
+		case <-time.After(3 * time.Second):
+			log.Printf("Update: killed child process did not exit within 3s")
+		}
 	}
 
 	msg := "Health check failed"
 	code := "health_check_failed"
 	var params map[string]string
+	log.Printf("Update: %s", msg)
 	if backupPath != "" {
-		if err := copyFile(backupPath, binPath); err != nil {
+		if err := restoreBinaryAtomic(backupPath, binPath); err != nil {
 			msg = "Health check failed, rollback failed: " + err.Error()
 			code = "auto_rollback_failed"
 			params = map[string]string{"detail": err.Error()}
+			log.Printf("Update: %s", msg)
 		} else {
-			// Start the backup binary to restore the server
 			rollbackCmd := exec.Command(binPath, "-config", configPath)
 			rollbackCmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 			if err := rollbackCmd.Start(); err == nil {
 				msg = "Health check failed, automatic rollback to the backup performed"
 				code = "auto_rollback_done"
+				log.Printf("Update: %s", msg)
 			} else {
 				msg = "Health check failed, automatic rollback could not start: " + err.Error()
 				code = "auto_rollback_start_failed"
 				params = map[string]string{"detail": err.Error()}
+				log.Printf("Update: %s", msg)
 			}
 		}
 	}
 
 	setUpdateStep("failed", 0, code, params, msg)
 	time.Sleep(1 * time.Second)
+	a.flushLogs()
 	os.Exit(1)
 }
 

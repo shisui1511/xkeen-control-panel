@@ -51,7 +51,7 @@ func (a *API) ConsoleExecute(w http.ResponseWriter, r *http.Request) {
 		defer a.ClearCapabilitiesCache()
 	}
 
-	result, err := a.consoleSvc.Execute(req.Command)
+	result, err := a.consoleSvc.ExecuteContext(r.Context(), req.Command)
 	// Команды XKeen (-xbr, -mbr, -uk и т. п.) делают манифест слоя недостоверным,
 	// в том числе при ненулевом коде выхода (частичное восстановление).
 	if !strings.HasPrefix(req.Command, "__diag:") {

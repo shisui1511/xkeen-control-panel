@@ -763,11 +763,16 @@ func (a *AuthService) ValidateSession(token string) (*Session, error) {
 	return session, nil
 }
 
+// DeleteSession немедленно удаляет сессию из памяти (токен сразу перестаёт
+// приниматься) и запрашивает фоновую запись sessions.json через requestPersist,
+// чтобы POST /api/auth/logout не зависал на fsync при застое USB-носителя.
+// Монотонный номер снимка seq и финальный Flush в Stop() гарантируют, что
+// устаревшая фоновая запись не вернёт удалённую сессию на диск.
 func (a *AuthService) DeleteSession(token string) {
 	a.mu.Lock()
 	delete(a.sessions, hashToken(token))
 	a.mu.Unlock()
-	a.persistSessions()
+	a.requestPersist()
 }
 
 // ValidateCSRF сравнивает хеш CSRF-токена из заголовка с сохранённым при
@@ -1410,6 +1415,7 @@ func (a *AuthService) HandleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	a.SetPasswordHash(hash)
 	a.clearSetupCode()
+	a.rateLimiter.ResetAttempts(ip)
 	auditf("setup completed", ip, "")
 
 	w.WriteHeader(http.StatusOK)

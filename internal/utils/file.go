@@ -77,6 +77,18 @@ func AtomicWriteFileNoSync(path string, data []byte, perm os.FileMode) error {
 }
 
 func atomicWrite(path string, data []byte, perm os.FileMode, sync bool) error {
+	return AtomicWriteFileWithCommit(path, data, perm, sync, os.Rename)
+}
+
+// AtomicWriteFileWithCommit записывает data во временный файл atomic-* в каталоге
+// целевого пути (разыменовывая симлинк), при syncFile выполняет fsync, закрывает
+// файл, выставляет права perm и вызывает commit(tmpPath, targetPath) без удержания
+// внешних блокировок на время записи/fsync. Если commit вернул ошибку или не
+// переименовал tmpPath, временный файл гарантированно удаляется в defer.
+func AtomicWriteFileWithCommit(path string, data []byte, perm os.FileMode, syncFile bool, commit func(tmpPath, targetPath string) error) error {
+	if commit == nil {
+		commit = os.Rename
+	}
 	// Sanitize path to prevent directory traversal (CWE-22).
 	path = filepath.Clean(path)
 	targetPath := resolveSymlinkTarget(path)
@@ -101,7 +113,7 @@ func atomicWrite(path string, data []byte, perm os.FileMode, sync bool) error {
 	}
 
 	// Sync to disk
-	if sync {
+	if syncFile {
 		syncStart := time.Now()
 		err := tmpFile.Sync()
 		syncNanos.Add(int64(time.Since(syncStart)))
@@ -121,8 +133,8 @@ func atomicWrite(path string, data []byte, perm os.FileMode, sync bool) error {
 		return err
 	}
 
-	// Atomic rename to resolved target path (preserving symlink if path was a symlink)
-	return os.Rename(tmpPath, targetPath)
+	// Commit (usually atomic rename to resolved target path)
+	return commit(tmpPath, targetPath)
 }
 
 // AtomicReplaceFile atomically replaces the content of an existing file.

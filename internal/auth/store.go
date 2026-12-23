@@ -72,14 +72,37 @@ type persistedAttempt struct {
 // паттерн, что уже применяют kernel.go/snapshots.go для собственных путей
 // панели внутри DataDir.
 type fileStore struct {
-	dir    string
-	mu     sync.Mutex
-	closed bool
-	// sessionsSeq — номер последнего записанного снимка сессий (под mu).
-	sessionsSeq uint64
-	writes      atomic.Int64
+	dir string
+	// mu сериализует обычные фоновые записи с fsync. При финальной записи
+	// остановки (noSync) берётся через TryLock, чтобы застрявший в fsync
+	// persistLoop не блокировал сохранение актуального снимка (WR-02).
+	mu sync.Mutex
+	// renameMu сериализует только финальную проверку актуальности (closed,
+	// noSync, монотонный seq) и os.Rename: никогда не удерживается на fsync.
+	renameMu sync.Mutex
+	closed   atomic.Bool
+	// sessionsSeq — номер последнего записанного снимка сессий.
+	sessionsSeq atomic.Uint64
+	// rateLimitSeq — номер последнего записанного снимка rate-limiter;
+	// rateLimitGen выдаёт монотонный номер каждой попытке записи.
+	rateLimitSeq atomic.Uint64
+	rateLimitGen atomic.Uint64
+	writes       atomic.Int64
 	// noSync — записи без fsync (finalWrites, остановка панели).
 	noSync atomic.Bool
+}
+
+// advanceSeq монотонно сдвигает счётчик вперёд до seq через CAS-цикл.
+func advanceSeq(dst *atomic.Uint64, seq uint64) {
+	for {
+		cur := dst.Load()
+		if seq <= cur {
+			return
+		}
+		if dst.CompareAndSwap(cur, seq) {
+			return
+		}
+	}
 }
 
 // newFileStore возвращает nil при пустом dir — это режим «только память»,
@@ -102,15 +125,6 @@ func (s *fileStore) finalWrites() {
 		return
 	}
 	s.noSync.Store(true)
-}
-
-// writeFile атомарно пишет файл хранилища с правами 0600: с fsync, пока не
-// вызван finalWrites.
-func (s *fileStore) writeFile(path string, data []byte) error {
-	if s.noSync.Load() {
-		return utils.AtomicWriteFileNoSync(path, data, 0600)
-	}
-	return utils.AtomicWriteFile(path, data, 0600)
 }
 
 func (s *fileStore) path() string {
@@ -155,18 +169,25 @@ func (s *fileStore) loadRateLimit() map[string]LoginAttempts {
 // saveRateLimit пишет снимок счётчиков попыток входа атомарно с правами
 // 0600. No-op после close() — не пишет на диск после Stop(). nil/пустой
 // attempts даёт пустой файл (используется ResetPersistedAuthState и
-// ReloadPasswordHash).
+// ReloadPasswordHash). При finalWrites (noSync) использует TryLock, чтобы
+// не ждать фоновый fsync (WR-02), а renameMu отсекает устаревший rename.
 func (s *fileStore) saveRateLimit(attempts map[string]LoginAttempts) error {
-	if s == nil {
+	if s == nil || s.closed.Load() {
 		return nil
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
+	syncWrite := !s.noSync.Load()
+	if syncWrite {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+	} else if s.mu.TryLock() {
+		defer s.mu.Unlock()
+	}
+	if s.closed.Load() {
 		return nil
 	}
 
+	seq := s.rateLimitGen.Add(1)
 	rf := rateLimitFile{
 		SchemaVersion: storeSchemaVersion,
 		Attempts:      make([]persistedAttempt, 0, len(attempts)),
@@ -184,11 +205,25 @@ func (s *fileStore) saveRateLimit(attempts map[string]LoginAttempts) error {
 	if err != nil {
 		return err
 	}
-	if err := s.writeFile(s.rateLimitPath(), data); err != nil {
-		return err
-	}
-	s.writes.Add(1)
-	return nil
+	return utils.AtomicWriteFileWithCommit(s.rateLimitPath(), data, 0600, syncWrite, func(tmpPath, targetPath string) error {
+		s.renameMu.Lock()
+		defer s.renameMu.Unlock()
+		if s.closed.Load() {
+			return nil
+		}
+		if syncWrite && s.noSync.Load() {
+			return nil
+		}
+		if seq <= s.rateLimitSeq.Load() {
+			return nil
+		}
+		if err := os.Rename(tmpPath, targetPath); err != nil {
+			return err
+		}
+		advanceSeq(&s.rateLimitSeq, seq)
+		s.writes.Add(1)
+		return nil
+	})
 }
 
 // loadSessions читает sessions.json и возвращает восстановленные сессии.
@@ -239,20 +274,29 @@ func (s *fileStore) loadSessions(fingerprint string) []*Session {
 // No-op после close() — не пишет на диск после Stop().
 //
 // seq — номер снимка (AuthService.snapshotSessionsLocked). Фоновая запись при
-// входе может дойти до s.mu позже синхронной записи удаления: снимок с номером не
-// больше уже записанного (sessionsSeq) пропускается, чтобы не вернуть на диск
-// завершённую сессию. seq == 0 — запись без условия.
+// входе может дойти до renameMu позже финальной noSync-записи или удаления:
+// снимок с номером не больше уже записанного (sessionsSeq), либо фоновый
+// fsync после finalWrites, пропускается без переименования (WR-02), а его
+// временный файл удаляется в defer AtomicWriteFileWithCommit.
 func (s *fileStore) saveSessions(fingerprint string, sessions []*Session, seq uint64) error {
-	if s == nil {
+	if s == nil || s.closed.Load() {
+		return nil
+	}
+	if seq != 0 && seq <= s.sessionsSeq.Load() {
 		return nil
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
+	syncWrite := !s.noSync.Load()
+	if syncWrite {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+	} else if s.mu.TryLock() {
+		defer s.mu.Unlock()
+	}
+	if s.closed.Load() {
 		return nil
 	}
-	if seq != 0 && seq <= s.sessionsSeq {
+	if seq != 0 && seq <= s.sessionsSeq.Load() {
 		return nil
 	}
 
@@ -278,24 +322,39 @@ func (s *fileStore) saveSessions(fingerprint string, sessions []*Session, seq ui
 	if err != nil {
 		return err
 	}
-	if err := s.writeFile(s.path(), data); err != nil {
-		return err
-	}
-	if seq != 0 {
-		s.sessionsSeq = seq
-	}
-	s.writes.Add(1)
-	return nil
+	return utils.AtomicWriteFileWithCommit(s.path(), data, 0600, syncWrite, func(tmpPath, targetPath string) error {
+		s.renameMu.Lock()
+		defer s.renameMu.Unlock()
+		if s.closed.Load() {
+			return nil
+		}
+		if syncWrite && s.noSync.Load() {
+			return nil
+		}
+		if seq != 0 && seq <= s.sessionsSeq.Load() {
+			return nil
+		}
+		if err := os.Rename(tmpPath, targetPath); err != nil {
+			return err
+		}
+		if seq != 0 {
+			advanceSeq(&s.sessionsSeq, seq)
+		}
+		s.writes.Add(1)
+		return nil
+	})
 }
 
-// close помечает store закрытым: последующие saveSessions становятся no-op.
+// close помечает store закрытым: последующие saveSessions/saveRateLimit
+// становятся no-op. Берёт renameMu, а не mu, чтобы не блокироваться на
+// застрявшем в fsync фоновом persistLoop.
 func (s *fileStore) close() {
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	s.closed = true
-	s.mu.Unlock()
+	s.renameMu.Lock()
+	s.closed.Store(true)
+	s.renameMu.Unlock()
 }
 
 // hashToken — hex(sha256(s)); используется и для session-токена, и для
