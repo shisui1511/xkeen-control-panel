@@ -490,14 +490,15 @@ func (g *rtmhGate) assertListenerShape(t *testing.T) {
 	// с генератором профиля, а имена пользовательских копий (copyName и proxies ручной
 	// группы) идентичны между сборкой со speed != nil и сборкой selection/runtime (speed == nil).
 	if cat := g.e.catalog(t).Mihomo; len(cat) > 0 {
-		n1, n2, n3 := cat[0], cat[0], cat[0]
+		n1, n2, n3, n4 := cat[0], cat[0], cat[0], cat[0]
 		n1.Ref, n1.Source, n1.MihomoName = "src1:00000001", "src1", "NL-1"
 		n2.Ref, n2.Source, n2.MihomoName = "src2:00000002", "src2", "NL-1"
 		n3.Ref, n3.Source, n3.MihomoName = "src3:00000003", "src3", "DE-1"
-		dupCat := []sources.CatalogNode{n1, n2, n3}
+		n4.Ref, n4.Source, n4.MihomoName = "src4:00000004", "src4", "XCP-SPD-test"
+		dupCat := []sources.CatalogNode{n1, n2, n3, n4}
 		dupGroups := []Group{{
 			ID: "aabbccdd", Name: "Ручная", Mode: ModeManual,
-			Picks: []string{n2.Ref, n3.Ref},
+			Picks: []string{n2.Ref, n3.Ref, n4.Ref},
 		}}
 		pickMap := map[string]string{"aabbccdd": memberNode + n2.Ref}
 		liveBuild := newMihomoBuild(mihomoBuild{

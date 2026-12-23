@@ -336,6 +336,9 @@ func (b *mihomoBuild) exactFilter(list []sources.CatalogNode) (filter string, ok
 // freeName подбирает имя, которого нет среди занятых (группы, скрытые группы,
 // зарезервированные слова и другие копии): дубли получают суффикс « 2», « 3».
 func (b *mihomoBuild) freeName(base string) string {
+	if strings.HasPrefix(strings.ToLower(base), "xcp-spd-") {
+		base = "node-" + base
+	}
 	taken := func(s string) bool {
 		if b.used[s] || strings.HasPrefix(strings.ToLower(s), "xcp-spd-") {
 			return true
