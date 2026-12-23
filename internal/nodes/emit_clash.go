@@ -2,6 +2,7 @@ package nodes
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net"
 	"sort"
@@ -14,9 +15,15 @@ import (
 // выражает, возвращается как *SourceError с кодом причины.
 func EmitClash(n Node) (map[string]any, error) {
 	proto := normProtocol(n.Protocol)
+	if (n.TLS != nil && n.TLS.LegacyXTLS) || (proto == "vless" && isLegacyXTLSFlow(n.Flow)) {
+		return nil, NewError(CodeXrayRemovedXTLS)
+	}
+	if n.TLS != nil && n.TLS.SubTLS != "" {
+		return nil, NewError(CodeUnsupportedType, "type", n.TLS.SubTLS)
+	}
 	if n.Transport.Finalmask {
 		switch proto {
-		case "vless", "vmess", "trojan", "shadowsocks", "socks", "http", "hysteria2", "tuic":
+		case "vless", "vmess", "trojan", "shadowsocks", "socks", "http", "hysteria2", "tuic", "anytls":
 			return nil, NewError(CodeFinalmaskMihomo)
 		}
 	}
@@ -52,6 +59,9 @@ func EmitClash(n Node) (map[string]any, error) {
 		m["udp"] = udpValue(n)
 		return clashStream(n, m, "sni")
 	case "shadowsocks":
+		if isRemovedStreamSSCipher(n.Method) {
+			return nil, NewError(CodeSSCipherRemoved, "type", n.Method)
+		}
 		m["type"] = "ss"
 		m["cipher"] = n.Method
 		m["password"] = n.Password
@@ -94,6 +104,7 @@ func EmitClash(n Node) (map[string]any, error) {
 			if pins := normPins(n.TLS.PinSHA256); len(pins) > 0 {
 				m["fingerprint"] = pins[0]
 			}
+			applyClashECHEmit(n.TLS, m)
 		}
 	case "hysteria2":
 		m["type"] = "hysteria2"
@@ -136,11 +147,34 @@ func EmitClash(n Node) (map[string]any, error) {
 		if err := clashPlainTLS(n, m); err != nil {
 			return nil, err
 		}
+	case "anytls":
+		m["type"] = "anytls"
+		m["password"] = n.Password
+		m["udp"] = udpValue(n)
+		if err := clashPlainTLS(n, m); err != nil {
+			return nil, err
+		}
+		if n.TLS != nil && n.TLS.Fingerprint != "" {
+			m["client-fingerprint"], _ = MihomoFingerprint(n.TLS.Fingerprint, false)
+		}
+		if a := n.AnyTLS; a != nil {
+			if a.IdleSessionCheckInterval > 0 {
+				m["idle-session-check-interval"] = a.IdleSessionCheckInterval
+			}
+			if a.IdleSessionTimeout > 0 {
+				m["idle-session-timeout"] = a.IdleSessionTimeout
+			}
+			if a.MinIdleSession > 0 {
+				m["min-idle-session"] = a.MinIdleSession
+			}
+		}
 	case "wireguard":
 		if n.WG == nil {
 			return nil, NewError(CodeUnsupportedType, "type", n.Protocol)
 		}
-		clashWireGuard(n, m)
+		if err := clashWireGuard(n, m); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, NewError(CodeUnsupportedType, "type", n.Protocol)
 	}
@@ -148,7 +182,7 @@ func EmitClash(n Node) (map[string]any, error) {
 }
 
 // clashPlainTLS пишет TLS-поля протоколов, у которых TLS всегда включён
-// (hysteria2, tuic): sni, alpn, skip-cert-verify, закрепление сертификата.
+// (hysteria2, tuic, anytls): sni, alpn, skip-cert-verify, закрепление сертификата, ech-opts.
 // Отключённая проверка при закреплении, которое ядро не выражает, — отказ.
 func clashPlainTLS(n Node, m map[string]any) error {
 	t := n.TLS
@@ -170,51 +204,152 @@ func clashPlainTLS(n Node, m map[string]any) error {
 	if pins := normPins(t.PinSHA256); len(pins) > 0 {
 		m["fingerprint"] = pins[0]
 	}
+	applyClashECHEmit(t, m)
 	return nil
 }
 
-func clashWireGuard(n Node, m map[string]any) {
-	wg := n.WG
-	m["type"] = "wireguard"
-	m["private-key"] = wg.PrivateKey
-	m["public-key"] = wg.PeerPublicKey
-	if wg.PreSharedKey != "" {
-		m["pre-shared-key"] = wg.PreSharedKey
+// normECHConfigStdBase64 приводит ECHConfigList к каноническому base64.StdEncoding,
+// который ожидает Mihomo (adapter/outbound/ech.go). Возвращает ("", qsn) для
+// Xray-строки вида "domain+https://...", чтобы не передавать невалидный base64 в Mihomo.
+func normECHConfigStdBase64(raw string) (cfg, fallbackQSN string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", ""
 	}
-	var v4, v6 string
-	for _, a := range wg.Address {
+	if strings.Contains(s, "-----BEGIN") {
+		var b strings.Builder
+		for _, line := range strings.Split(s, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "-----") {
+				continue
+			}
+			b.WriteString(line)
+		}
+		s = b.String()
+	}
+	if strings.Contains(s, "://") {
+		if before, _, ok := strings.Cut(s, "+"); ok && isECHDomainName(strings.TrimSpace(before)) {
+			return "", strings.TrimSpace(before)
+		}
+		return "", ""
+	}
+	if decoded, err := decodeBase64Any(s); err == nil && len(decoded) > 0 {
+		return base64.StdEncoding.EncodeToString(decoded), ""
+	}
+	return "", ""
+}
+
+// applyClashECHEmit записывает ech-opts для Mihomo при включённом TLS ECH.
+func applyClashECHEmit(t *TLS, m map[string]any) {
+	if t == nil || (!t.ECHEnabled && t.ECHConfig == "" && t.ECHQueryServerName == "") {
+		return
+	}
+	opts := map[string]any{"enable": true}
+	qsn := strings.TrimSpace(t.ECHQueryServerName)
+	if cfg, fbQSN := normECHConfigStdBase64(t.ECHConfig); cfg != "" {
+		opts["config"] = cfg
+	} else if qsn == "" && fbQSN != "" {
+		qsn = fbQSN
+	}
+	if qsn != "" {
+		opts["query-server-name"] = qsn
+	}
+	m["ech-opts"] = opts
+}
+
+// normMihomoIPStackMode нормализует режим стека IP для Mihomo v1.19.35:
+// допустимы "auto", "mips", "gvisor"; входной "system" приводится к "mips".
+func normMihomoIPStackMode(mode string) string {
+	m := strings.ToLower(strings.TrimSpace(mode))
+	if m == "system" {
+		return "mips"
+	}
+	return m
+}
+
+// buildClashIPStack собирает вложенный словарь ip-stack для Mihomo.
+func buildClashIPStack(mode, cc string) map[string]any {
+	m := normMihomoIPStackMode(mode)
+	c := strings.ToLower(strings.TrimSpace(cc))
+	if m == "" && c == "" {
+		return nil
+	}
+	stack := map[string]any{}
+	if m != "" {
+		stack["mode"] = m
+	}
+	if c != "" {
+		stack["congestion-controller"] = c
+	}
+	return stack
+}
+
+// normalizeRawClashIPStack приводит ip-stack родного Clash прокси к вложенному
+// словарю Mihomo v1.19.35 (устраняет скалярную строку и режим "system").
+func normalizeRawClashIPStack(m map[string]any) {
+	rawStack, hasStack := m["ip-stack"]
+	rawCC := strOf(m["congestion-controller"])
+	if !hasStack && rawCC == "" {
+		return
+	}
+	var mode, cc string
+	if sm := mapOf(rawStack); sm != nil {
+		mode = strOf(sm["mode"])
+		cc = strOf(sm["congestion-controller"])
+	} else if hasStack {
+		mode = strOf(rawStack)
+	}
+	if cc == "" {
+		cc = rawCC
+	}
+	if stack := buildClashIPStack(mode, cc); len(stack) > 0 {
+		m["ip-stack"] = stack
+	} else {
+		delete(m, "ip-stack")
+	}
+	delete(m, "congestion-controller")
+}
+
+func splitClashWGAddresses(addrs []string) (v4, v6 string) {
+	for _, a := range addrs {
 		a = strings.TrimSpace(a)
 		ip := a
 		if i := strings.Index(ip, "/"); i >= 0 {
 			ip = ip[:i]
 		}
 		parsed := net.ParseIP(ip)
-		switch {
-		case parsed == nil:
+		if parsed == nil || parsed.To4() != nil {
 			if v4 == "" {
 				v4 = a
 			}
-		case parsed.To4() != nil:
-			if v4 == "" {
-				v4 = a
-			}
-		default:
-			if v6 == "" {
-				v6 = a
-			}
+		} else if v6 == "" {
+			v6 = a
 		}
 	}
-	if v4 != "" {
-		m["ip"] = v4
-	}
-	if v6 != "" {
-		m["ipv6"] = v6
-	}
+	return v4, v6
+}
+
+func applyClashWGExtras(m map[string]any, wg *WireGuard) {
 	if len(wg.AllowedIPs) > 0 {
 		m["allowed-ips"] = stringsToAny(wg.AllowedIPs)
 	}
 	if wg.MTU > 0 {
 		m["mtu"] = wg.MTU
+	}
+	if wg.KeepAlive > 0 {
+		m["persistent-keepalive"] = wg.KeepAlive
+	}
+	if wg.RemoteDNSResolve {
+		m["remote-dns-resolve"] = true
+		if len(wg.DNS) > 0 {
+			m["dns"] = stringsToAny(wg.DNS)
+		}
+	}
+	if wg.RefreshServerIPInterval > 0 {
+		m["refresh-server-ip-interval"] = wg.RefreshServerIPInterval
+	}
+	if stack := buildClashIPStack(wg.IPStack, wg.CongestionController); len(stack) > 0 {
+		m["ip-stack"] = stack
 	}
 	if len(wg.Reserved) > 0 {
 		r := make([]any, len(wg.Reserved))
@@ -223,10 +358,33 @@ func clashWireGuard(n Node, m map[string]any) {
 		}
 		m["reserved"] = r
 	}
+}
+
+func clashWireGuard(n Node, m map[string]any) error {
+	wg := n.WG
+	m["type"] = "wireguard"
+	m["private-key"] = normWGKeyStdBase64(wg.PrivateKey)
+	m["public-key"] = normWGKeyStdBase64(wg.PeerPublicKey)
+	if wg.PreSharedKey != "" {
+		m["pre-shared-key"] = normWGKeyStdBase64(wg.PreSharedKey)
+	}
+	v4, v6 := splitClashWGAddresses(wg.Address)
+	if v4 != "" {
+		m["ip"] = v4
+	}
+	if v6 != "" {
+		m["ipv6"] = v6
+	}
+	applyClashWGExtras(m, wg)
 	if len(wg.AWG) > 0 {
-		m["amnezia-wg-option"] = clashAWGOptions(wg.AWG)
+		awgOpt, err := clashAWGOptions(wg.AWG, wg.AWGVersion)
+		if err != nil {
+			return err
+		}
+		m["amnezia-wg-option"] = awgOpt
 	}
 	m["udp"] = udpValue(n)
+	return nil
 }
 
 // clashPlugin переводит плагин SIP003 из ссылки в имя и параметры Mihomo.
@@ -377,6 +535,7 @@ func clashStream(n Node, m map[string]any, sniKey string) (map[string]any, error
 			if pins := normPins(n.TLS.PinSHA256); len(pins) > 0 {
 				m["fingerprint"] = pins[0]
 			}
+			applyClashECHEmit(n.TLS, m)
 			fp = n.TLS.Fingerprint
 		}
 		m["client-fingerprint"], _ = MihomoFingerprint(fp, reality)
@@ -403,20 +562,73 @@ func udpValue(n Node) bool {
 	return *n.UDP
 }
 
+func normMapWGKeys(m map[string]any, keys ...string) {
+	for _, kk := range keys {
+		if v := strOf(m[kk]); v != "" {
+			m[kk] = normWGKeyStdBase64(v)
+		}
+	}
+}
+
+func normalizeRawClashWG(n Node, m map[string]any) error {
+	normMapWGKeys(m, "private-key", "public-key", "pre-shared-key")
+	for _, item := range listOf(m["peers"]) {
+		if pm := mapOf(item); pm != nil {
+			normMapWGKeys(pm, "public-key", "pre-shared-key")
+		}
+	}
+	if opt := mapOf(m["amnezia-wg-option"]); len(opt) > 0 {
+		ver := ""
+		if n.WG != nil {
+			ver = n.WG.AWGVersion
+		}
+		fixed, err := clashAWGOptions(opt, ver)
+		if err != nil {
+			return err
+		}
+		m["amnezia-wg-option"] = fixed
+	}
+	normalizeRawClashIPStack(m)
+	return nil
+}
+
+func normalizeRawClashProxy(n Node) (map[string]any, error) {
+	m := deepCopyMap(n.Raw)
+	proto := normProtocol(n.Protocol)
+	if (n.TLS != nil && n.TLS.LegacyXTLS) || (proto == "vless" && isLegacyXTLSFlow(strOf(m["flow"]))) {
+		return nil, NewError(CodeXrayRemovedXTLS)
+	}
+	if proto == "shadowsocks" {
+		if cipher := strOf(m["cipher"]); isRemovedStreamSSCipher(cipher) {
+			return nil, NewError(CodeSSCipherRemoved, "type", cipher)
+		}
+	}
+	if proto == "wireguard" {
+		if err := normalizeRawClashWG(n, m); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
+}
+
 // ClashProxy — прокси с именем. Родной узел Clash (Origin clash с Raw)
-// отдаётся копией оригинала.
+// отдаётся копией оригинала, с проверкой конфликтов AWG и нормализацией
+// amnezia-wg-option / ip-stack под схему Mihomo v1.19.35.
 func ClashProxy(n Node, name string) (map[string]any, error) {
 	if n.Reality != nil && strings.TrimSpace(n.Reality.PublicKey) == "" {
 		return nil, NewError(CodeRealityNoPublicKey)
 	}
-	var m map[string]any
+	var (
+		m   map[string]any
+		err error
+	)
 	if n.Origin == OriginClash && n.Raw != nil {
-		m = deepCopyMap(n.Raw)
+		m, err = normalizeRawClashProxy(n)
 	} else {
-		var err error
-		if m, err = EmitClash(n); err != nil {
-			return nil, err
-		}
+		m, err = EmitClash(n)
+	}
+	if err != nil {
+		return nil, err
 	}
 	m["name"] = name
 	return m, nil

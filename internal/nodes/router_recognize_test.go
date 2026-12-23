@@ -5,6 +5,8 @@
 package nodes
 
 import (
+	"bytes"
+	"compress/zlib"
 	"encoding/base64"
 	"os"
 	"path/filepath"
@@ -251,6 +253,47 @@ func TestRouterRecognizeStructured(t *testing.T) {
 		t.Errorf("битый base64: %+v", rec.Errors)
 	}
 	rtCheckFragments(t, rec, "AAAAAAAAAAAAAAAAA")
+
+	// AWG2-02 / AWG2-03: распознавание vpn:// (в тексте и файле .vpn), облачный API v2 и awg://.
+	cloudJSON := `{"config_version":2,"api_endpoint":"https://gw.example/api/","api_config":{"service_type":"vpn","service_protocol":"awg","server_country_code":"DE","auth_data":{"token":"CloudSecretTok99"},"api_key":"CloudApiKeySecret88"}}`
+	cloudTok := rtPackVPN(t, 0x000000ff, []byte(cloudJSON))
+	recCloud := Recognize(Input{Files: []File{{Name: "profile.vpn", Content: cloudTok}}})
+	if len(recCloud.URLs) != 1 || len(recCloud.Errors) != 0 || recCloud.URLs[0].Cloud == nil ||
+		recCloud.URLs[0].Cloud.APIEndpoint != "https://gw.example/api/" || recCloud.URLs[0].Cloud.ServerCountryCode != "DE" {
+		t.Errorf("распознавание облачного .vpn: urls=%+v errors=%+v", recCloud.URLs, recCloud.Errors)
+	}
+	// Отказной vpn:// (API v1) не должен светить payload или auth_data во фрагменте.
+	v1Tok := rtPackVPN(t, 64, []byte(`{"config_version":1,"api_endpoint":"https://gw.example/v1","auth_data":"LegacySecretValue77"}`))
+	recV1 := Recognize(Input{Text: v1Tok})
+	if e := rtErrorAt(recV1, "", 1, CodeVPNLegacyAPIV1EOL); e == nil {
+		t.Errorf("ожидался %s для API v1: %+v", CodeVPNLegacyAPIV1EOL, recV1.Errors)
+	}
+	payloadSample := strings.TrimPrefix(v1Tok, "vpn://")
+	rtCheckFragments(t, recV1, "LegacySecretValue77", payloadSample[:min(12, len(payloadSample))])
+
+	// Threat Surface: awg:///wireguard:// с '/' в base64 PrivateKey (с '@' и без '@')
+	// не раскрывают префикс ключа в LineError.Fragment; превышение числа vpn:// даёт too_large.
+	const slashPriv = "AbCdEf/GhIjKl+MnOpQrStUvWxYz0123456789abcdE="
+	recSlash := Recognize(Input{
+		Text: "awg://" + slashPriv + "@node13.example:51820?publickey=not-base64\n" +
+			"awg://" + slashPriv + "?publickey=not-base64\n" +
+			"wireguard://" + slashPriv + "/node10.example:51820\n",
+	})
+	if len(recSlash.Errors) != 3 {
+		t.Fatalf("ожидалось 3 ошибки разбора битых awg/wireguard со слешем: %+v", recSlash.Errors)
+	}
+	if recSlash.Errors[0].Fragment != "awg://node13.example:51820" {
+		t.Errorf("fragment awg со слешем и @: got %q, want %q", recSlash.Errors[0].Fragment, "awg://node13.example:51820")
+	}
+	if recSlash.Errors[1].Fragment != "awg://…" || recSlash.Errors[2].Fragment != "wireguard://…" {
+		t.Errorf("fragment awg/wireguard без @: %q / %q", recSlash.Errors[1].Fragment, recSlash.Errors[2].Fragment)
+	}
+	rtCheckFragments(t, recSlash, "AbCdEf", "GhIjKl", slashPriv)
+
+	recManyVPN := Recognize(Input{Text: strings.Repeat(cloudTok+"\n", maxVPNPayloads+2)})
+	if e := rtErrorAt(recManyVPN, "", maxVPNPayloads+1, CodeTooLarge); e == nil {
+		t.Errorf("ожидался %s на строке %d при мульти-payload vpn://: %+v", CodeTooLarge, maxVPNPayloads+1, recManyVPN.Errors)
+	}
 }
 
 func TestRouterRecognizeMixedWithWG(t *testing.T) {
@@ -381,6 +424,24 @@ func TestRouterRecognizeLimits(t *testing.T) {
 	if len(rec.Errors) != MaxInputLines {
 		t.Errorf("5000 строк: ошибок %d, ожидалось %d нераспознанных", len(rec.Errors), MaxInputLines)
 	}
+	// Кумулятивный бюджет распаковки списывается и для усечённых zlib-потоков в голых base64-строках.
+	var zbuf bytes.Buffer
+	zw := zlib.NewWriter(&zbuf)
+	_, _ = zw.Write(bytes.Repeat([]byte("A"), 700*1024))
+	_ = zw.Close()
+	truncZlib := zbuf.Bytes()[:len(zbuf.Bytes())-6] // обрываем поток без финальной контрольной суммы
+	b64Line := base64.StdEncoding.EncodeToString(truncZlib)
+	rec = Recognize(Input{Text: strings.Join([]string{b64Line, b64Line, b64Line, b64Line, b64Line}, "\n")})
+	hasTooLarge := false
+	for _, e := range rec.Errors {
+		if e.Err != nil && e.Err.Code == CodeTooLarge {
+			hasTooLarge = true
+			break
+		}
+	}
+	if !hasTooLarge {
+		t.Errorf("усечённые zlib-строки в base64 должны исчерпать бюджет maxRecognizeVPNBytes и дать too_large: %+v", rec.Errors)
+	}
 }
 
 func TestRouterRecognizeFragments(t *testing.T) {
@@ -395,15 +456,17 @@ func TestRouterRecognizeFragments(t *testing.T) {
 	// Ссылка с секретами в userinfo и запросе: во фрагменте нет ни того, ни другого.
 	text := "ftp://user:topsecretpass@h.example:2121/path?token=abcdef123456\n" +
 		"vmess://eyJhZGQiOiJub2RlMS5leGFtcGxlIiwicG9ydCI6IjQ0MyJ9\n" +
-		"password=hunter2hunter2 token=abcdef123456\n"
+		"password=hunter2hunter2 token=abcdef123456\n" +
+		"anytls://AnyNoAt.Secret11\n" +
+		"hy2://Hy2NoAt.Secret22\n"
 	rec = Recognize(Input{Text: text})
-	if len(rec.Errors) != 3 {
+	if len(rec.Errors) != 5 {
 		t.Fatalf("ошибок %d: %+v", len(rec.Errors), rec.Errors)
 	}
 	if e := rtErrorAt(rec, "", 1, CodeUnknownScheme); e == nil || e.Fragment != "ftp://h.example:2121" {
 		t.Errorf("ftp: %+v", e)
 	}
-	rtCheckFragments(t, rec, "topsecretpass", "abcdef123456", "hunter2hunter2", "eyJhZGQi")
+	rtCheckFragments(t, rec, "topsecretpass", "abcdef123456", "hunter2hunter2", "eyJhZGQi", "AnyNoAt", "Secret11", "Hy2NoAt", "Secret22")
 }
 
 // Исходный текст узла (D-13): повторное распознавание Text даёт один узел с той

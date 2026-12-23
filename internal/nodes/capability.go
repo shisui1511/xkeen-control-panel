@@ -29,12 +29,14 @@ type Caps struct {
 	XrayFinalmask    Gate
 	XrayMKCPLegacy   Gate
 	XraySessionID    Gate
+	XrayHysteria2    Gate
 	MihomoXHTTP      Gate
 	MihomoXHTTPReuse Gate
 	MihomoAWG        Gate
 	MihomoAWG15      Gate
 	MihomoAWG20      Gate
 	MihomoAWG3       Gate
+	MihomoAnyTLS     Gate
 }
 
 // CapsLatest — «последняя известная версия» обоих ядер: все функции доступны,
@@ -46,12 +48,14 @@ func CapsLatest() Caps {
 		XrayFinalmask:    Gate{OK: true, Min: "26.2.6"},
 		XrayMKCPLegacy:   Gate{OK: true, Min: "26.6.22"},
 		XraySessionID:    Gate{OK: true, Min: "26.6.22"},
+		XrayHysteria2:    Gate{OK: true, Min: "26.11.9"},
 		MihomoXHTTP:      Gate{OK: true, Min: "1.19.22"},
 		MihomoXHTTPReuse: Gate{OK: true, Min: "1.19.23"},
 		MihomoAWG:        Gate{OK: true, Min: "1.18.9"},
 		MihomoAWG15:      Gate{OK: true, Min: "1.19.13"},
 		MihomoAWG20:      Gate{OK: true, Min: "1.19.14"},
 		MihomoAWG3:       Gate{OK: true, Min: "1.19.30"},
+		MihomoAnyTLS:     Gate{OK: true, Min: "1.19.15"},
 	}
 }
 
@@ -79,21 +83,35 @@ func Support(n Node, kernel string, c Caps) Verdict {
 	return Verdict{Code: CodeUnsupportedType, Params: map[string]string{"kernel": kernel}}
 }
 
+func checkXrayNonNativeStream(n Node, proto string) (Verdict, bool) {
+	if (n.TLS != nil && n.TLS.LegacyXTLS) || (proto == "vless" && isLegacyXTLSFlow(n.Flow)) {
+		return fromError(NewError(CodeXrayRemovedXTLS)), true
+	}
+	if network := normNetwork(n.Transport.Network); isRemovedTransport(network) {
+		return fromError(NewError(CodeXrayNoHTTPTransport, "network", network)), true
+	}
+	if pinLostInsecure(n) {
+		return fromError(NewError(CodePinNotExpressible)), true
+	}
+	if xrayInsecureForbidden(n) {
+		return fromError(NewError(CodeXrayNoInsecure)), true
+	}
+	return Verdict{}, false
+}
+
 func supportXray(n Node, c Caps) Verdict {
+	proto := normProtocol(n.Protocol)
+	if proto == "hysteria2" && !c.XrayHysteria2.OK {
+		return needs(CodeNeedsXray, c.XrayHysteria2)
+	}
 	// Запреты Xray 26.x не зависят от происхождения узла: у неродного узла их
 	// отсекает проверка по IR, у родного (оригинал уходит ядру как есть) — пробная
-	// эмиссия через checkXrayRaw: allowInsecure даже с закреплением, h2/http/quic,
-	// httpSettings, Host в заголовках xhttp, отпечаток вне таблиц Xray. Вердикт OK
-	// для оригинала невозможен без успешной проверки оригинала.
+	// эмиссия через checkXrayRaw: allowInsecure даже с закреплением, h2/h3/http/quic/ds,
+	// httpSettings/quicSettings/dsSettings, xtls, Host в заголовках xhttp, отпечаток
+	// вне таблиц Xray. Вердикт OK для оригинала невозможен без успешной проверки оригинала.
 	if !nativeXray(n) && reachesXrayStream(n) {
-		if network := normNetwork(n.Transport.Network); isRemovedTransport(network) {
-			return fromError(NewError(CodeXrayNoHTTPTransport, "network", network))
-		}
-		if pinLostInsecure(n) {
-			return fromError(NewError(CodePinNotExpressible))
-		}
-		if xrayInsecureForbidden(n) {
-			return fromError(NewError(CodeXrayNoInsecure))
+		if v, blocked := checkXrayNonNativeStream(n, proto); blocked {
+			return v
 		}
 	}
 	if normNetwork(n.Transport.Network) == "xhttp" {
@@ -107,10 +125,13 @@ func supportXray(n Node, c Caps) Verdict {
 	if _, err := XrayOutboundWithCaps(n, "xcp-probe", c); err != nil {
 		return fromError(err)
 	}
-	return Verdict{OK: true, Notes: levelBNotes(n, kernelXray)}
+	return Verdict{OK: true, Notes: mergeNotes(levelBNotes(n, kernelXray), deprecationNotes(n, kernelXray))}
 }
 
 func supportMihomo(n Node, c Caps) Verdict {
+	if normProtocol(n.Protocol) == "anytls" && !c.MihomoAnyTLS.OK {
+		return needs(CodeNeedsMihomo, c.MihomoAnyTLS)
+	}
 	if normNetwork(n.Transport.Network) == "xhttp" {
 		if !c.MihomoXHTTP.OK {
 			return needs(CodeNeedsMihomo, c.MihomoXHTTP)
@@ -142,10 +163,10 @@ func nativeXray(n Node) bool { return n.Origin == OriginXrayJSON && n.Raw != nil
 // и TLS применимы только к нему, иначе они подменили бы код отказа эмиттера.
 func reachesXrayStream(n Node) bool {
 	switch normProtocol(n.Protocol) {
-	case "vless", "vmess", "trojan", "socks", "http":
+	case "vless", "vmess", "trojan", "socks", "http", "hysteria2":
 		return true
 	case "shadowsocks":
-		return n.Plugin == ""
+		return n.Plugin == "" && isXrayAllowedSSCipher(n.Method)
 	}
 	return false
 }
@@ -153,13 +174,13 @@ func reachesXrayStream(n Node) bool {
 // awgGate выбирает ворота Mihomo по версии диалекта AmneziaWG: 1.0 (классика и
 // версия не указана), 1.5, 2.0, 3.x.
 func awgGate(version string, c Caps) Gate {
-	v := strings.TrimSpace(version)
+	v := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(version)), "v")
 	switch {
 	case strings.HasPrefix(v, "3"):
 		return c.MihomoAWG3
 	case strings.HasPrefix(v, "2"):
 		return c.MihomoAWG20
-	case v == "1.5":
+	case strings.HasPrefix(v, "1.5"):
 		return c.MihomoAWG15
 	}
 	return c.MihomoAWG
@@ -203,8 +224,52 @@ func levelBNotes(n Node, kernel string) []string {
 	return notes
 }
 
+// deprecationNotes возвращает неблокирующие заметки уровня B для устаревших,
+// но пока поддерживаемых механизмов Xray 26.x (включая родные узлы Xray JSON).
+// Вердикт OK при этом никогда не меняется на false.
+func deprecationNotes(n Node, kernel string) []string {
+	if kernel != kernelXray {
+		return nil
+	}
+	var notes []string
+	switch normNetwork(n.Transport.Network) {
+	case "ws", "grpc", "httpupgrade":
+		notes = append(notes, CodeNoteXrayDeprecatedTransport)
+	}
+	if normProtocol(n.Protocol) == "vmess" && n.AlterID > 0 {
+		notes = append(notes, CodeNoteVMessAlterID)
+	}
+	return notes
+}
+
+// mergeNotes объединяет два списка примечаний без дубликатов, сохраняя порядок.
+func mergeNotes(a, b []string) []string {
+	if len(b) == 0 {
+		return a
+	}
+	if len(a) == 0 {
+		return b
+	}
+	out := make([]string, 0, len(a)+len(b))
+	seen := make(map[string]bool, len(a)+len(b))
+	for _, s := range a {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	for _, s := range b {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // fingerprintEmitted — эмиттер ядра пишет отпечаток uTLS этого узла: TLS или
-// Reality у протоколов с транспортом (у hysteria2, tuic и wireguard отпечатка нет).
+// Reality у протоколов с транспортом (у tuic и wireguard отпечатка нет; у
+// hysteria2 отпечаток эмитится только в Xray).
 func fingerprintEmitted(n Node, kernel string) bool {
 	if !n.TLS.Enabled && n.Reality == nil {
 		return false
@@ -212,8 +277,10 @@ func fingerprintEmitted(n Node, kernel string) bool {
 	switch normProtocol(n.Protocol) {
 	case "vless", "vmess", "trojan":
 		return true
-	case "shadowsocks", "socks", "http":
+	case "shadowsocks", "socks", "http", "hysteria2":
 		return kernel == kernelXray
+	case "anytls":
+		return kernel == kernelMihomo && n.TLS.Fingerprint != ""
 	}
 	return false
 }

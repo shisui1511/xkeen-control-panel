@@ -93,19 +93,22 @@ const xrayOutboundSnippets: Completion[] = [
   snippetCompletion(
     `{
   "tag": "\${1:hy2-out}",
-  "protocol": "hysteria2",
+  "protocol": "hysteria",
   "settings": {
-    "servers": [{
-      "address": "\${2:example.com}",
-      "port": \${3:443},
-      "password": "\${4:your-password}"
-    }]
+    "version": 2,
+    "address": "\${2:example.com}",
+    "port": \${3:443}
   },
   "streamSettings": {
-    "network": "hysteria2",
+    "network": "hysteria",
+    "hysteriaSettings": {
+      "version": 2,
+      "auth": "\${4:your-password}"
+    },
     "security": "tls",
     "tlsSettings": {
-      "serverName": "\${5:example.com}"
+      "serverName": "\${5:example.com}",
+      "alpn": ["h3"]
     }
   }
 }`,
@@ -255,6 +258,16 @@ const mihomoProxySnippets: Completion[] = [
   congestion-controller: bbr
   sni: \${6:example.com}`,
     { label: 'tuic', detail: 'Mihomo TUIC proxy', type: 'keyword', boost: 9 }
+  ),
+
+  snippetCompletion(
+    `name: "\${1:anytls-proxy}"
+  type: anytls
+  server: \${2:example.com}
+  port: \${3:443}
+  password: \${4:your-password}
+  sni: \${5:example.com}`,
+    { label: 'anytls', detail: 'Mihomo AnyTLS proxy', type: 'keyword', boost: 9 }
   ),
 
   snippetCompletion(

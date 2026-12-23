@@ -41,8 +41,6 @@ const (
 
 // rtNotExpressibleXray — схемы, которые Xray выразить не может, и код причины.
 var rtNotExpressibleXray = map[string]string{
-	"hy2_alias":   CodeHysteria2Xray,
-	"hysteria2":   CodeHysteria2Xray,
 	"hysteria_v1": CodeUnsupportedType,
 	"ss_plugin":   CodeSSPluginXray,
 	"trojan_ws":   CodeXrayNoInsecure,
@@ -91,6 +89,7 @@ func rtXrayCaps(t *testing.T) Caps {
 	}
 	caps.XrayFinalmask.OK = ge(26, 2, 6)
 	caps.XrayMKCPLegacy.OK = ge(26, 6, 22)
+	caps.XrayHysteria2.OK = ge(26, 11, 9)
 	return caps
 }
 
@@ -252,6 +251,11 @@ func rtCheckXray(t *testing.T, scheme string, n Node, src, work string, caps Cap
 	t.Helper()
 	tag := XrayTag(src, n.Key(src))
 	ob, err := XrayOutboundWithCaps(n, tag, caps)
+	if (scheme == "hy2_alias" || scheme == "hysteria2") && !caps.XrayHysteria2.OK {
+		rtExpectCode(t, "xray", err, CodeNeedsXray)
+		t.Logf("XRAY-SKIP scheme=%s: версия Xray ниже 26.11.9, код %s", scheme, CodeNeedsXray)
+		return
+	}
 	if want, skip := rtNotExpressibleXray[scheme]; skip {
 		rtExpectCode(t, "xray", err, want)
 		t.Logf("XRAY-SKIP scheme=%s: невыразимо в Xray, код %s", scheme, want)

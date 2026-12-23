@@ -163,16 +163,199 @@ func fragmentOf(s string) string {
 	return string([]rune(s)[:80])
 }
 
-// marshalIndent — JSON с отступом в два пробела без экранирования HTML.
-func marshalIndent(v any) string {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
+// maxJSONDepth — предел глубины вложенности JSON-объектов и массивов (защита
+// от квадратичного раздувания памяти в MarshalIndent и глубокой рекурсии на роутере).
+const maxJSONDepth = 64
+
+// maxMarshalIndentBytes — верхний предел размера результата marshalIndent.
+const maxMarshalIndentBytes = 2 * MaxInputBytes
+
+type limitedIndentBuf struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+var errIndentLimitExceeded = errors.New("marshal indent limit exceeded")
+
+func (l *limitedIndentBuf) Write(p []byte) (int, error) {
+	if l.buf.Len()+len(p) > l.limit {
+		return 0, errIndentLimitExceeded
+	}
+	return l.buf.Write(p)
+}
+
+// FormatJSONLimited сериализует v в JSON без экранирования HTML с отступом
+// в два пробела, никогда не выделяя буфер отступов больше limit байт (в отличие
+// от json.Encoder.SetIndent, который форматирует весь документ в памяти до записи).
+// Если форматированный JSON превышает limit, но компактный помещается в limit,
+// возвращает компактный JSON.
+func FormatJSONLimited(v any, limit int) (string, bool) {
+	if limit <= 0 {
+		return "", false
+	}
+	lb := &limitedIndentBuf{limit: limit + 2}
+	enc := json.NewEncoder(lb)
 	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
 	if err := enc.Encode(v); err != nil {
+		return "", false
+	}
+	compact := bytes.TrimSpace(lb.buf.Bytes())
+	if len(compact) > limit {
+		return "", false
+	}
+	if pretty, ok := indentJSONBytesLimited(compact, limit); ok {
+		return pretty, true
+	}
+	return string(compact), true
+}
+
+type limitedJSONIndenter struct {
+	b     bytes.Buffer
+	limit int
+	depth int
+	inStr bool
+}
+
+func (w *limitedJSONIndenter) writeByte(c byte) bool {
+	if w.b.Len()+1 > w.limit {
+		return false
+	}
+	w.b.WriteByte(c)
+	return true
+}
+
+func (w *limitedJSONIndenter) writeIndent(d int) bool {
+	if w.b.Len()+1+d*2 > w.limit {
+		return false
+	}
+	w.b.WriteByte('\n')
+	for k := 0; k < d; k++ {
+		w.b.WriteString("  ")
+	}
+	return true
+}
+
+func (w *limitedJSONIndenter) stepString(src []byte, i *int) bool {
+	c := src[*i]
+	if !w.writeByte(c) {
+		return false
+	}
+	if c == '\\' && *i+1 < len(src) {
+		*i++
+		return w.writeByte(src[*i])
+	}
+	if c == '"' {
+		w.inStr = false
+	}
+	return true
+}
+
+func (w *limitedJSONIndenter) stepOpen(src []byte, i *int) bool {
+	c := src[*i]
+	if !w.writeByte(c) {
+		return false
+	}
+	if *i+1 < len(src) && ((c == '{' && src[*i+1] == '}') || (c == '[' && src[*i+1] == ']')) {
+		*i++
+		return w.writeByte(src[*i])
+	}
+	w.depth++
+	return w.writeIndent(w.depth)
+}
+
+func (w *limitedJSONIndenter) stepToken(src []byte, i *int) bool {
+	c := src[*i]
+	switch c {
+	case '"':
+		w.inStr = true
+		return w.writeByte(c)
+	case '{', '[':
+		return w.stepOpen(src, i)
+	case '}', ']':
+		if w.depth > 0 {
+			w.depth--
+		}
+		return w.writeIndent(w.depth) && w.writeByte(c)
+	case ',':
+		return w.writeByte(',') && w.writeIndent(w.depth)
+	case ':':
+		return w.writeByte(':') && w.writeByte(' ')
+	case ' ', '\t', '\r', '\n':
+		return true
+	default:
+		return w.writeByte(c)
+	}
+}
+
+func indentJSONBytesLimited(src []byte, limit int) (string, bool) {
+	w := limitedJSONIndenter{limit: limit}
+	grow := len(src) * 2
+	if grow > limit {
+		grow = limit
+	}
+	w.b.Grow(grow)
+	for i := 0; i < len(src); i++ {
+		if w.inStr {
+			if !w.stepString(src, &i) {
+				return "", false
+			}
+			continue
+		}
+		if !w.stepToken(src, &i) {
+			return "", false
+		}
+	}
+	return w.b.String(), true
+}
+
+// marshalIndent — JSON с отступом в два пробела без экранирования HTML,
+// ограниченный maxMarshalIndentBytes без пикового перерасхода ОЗУ.
+func marshalIndent(v any) string {
+	s, ok := FormatJSONLimited(v, maxMarshalIndentBytes)
+	if !ok {
 		return ""
 	}
-	return strings.TrimRight(buf.String(), "\n")
+	return s
+}
+
+// WithinJSONDepth сообщает, не превышает ли глубина вложенности '{'/'[' вне
+// строковых литералов порог maxDepth.
+func WithinJSONDepth(data []byte, maxDepth int) bool {
+	return checkJSONDepth(data, maxDepth) < 0
+}
+
+// checkJSONDepth проверяет за O(N) без аллокаций, что глубина вложенности '{'/'['
+// вне строковых литералов не превышает maxDepth; возвращает смещение нарушения или -1.
+func checkJSONDepth(data []byte, maxDepth int) int64 {
+	depth := 0
+	inStr := false
+	for i := 0; i < len(data); i++ {
+		c := data[i]
+		if inStr {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == '"' {
+				inStr = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inStr = true
+		case '{', '[':
+			depth++
+			if depth > maxDepth {
+				return int64(i)
+			}
+		case '}', ']':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return -1
 }
 
 // lineAt — номер строки (с 1) по смещению в тексте.
@@ -195,8 +378,12 @@ func jsonError(data []byte, offset int64) *SourceError {
 }
 
 // decodeJSON разбирает один JSON-документ; числа остаются json.Number.
-// Пустой ввод — empty_response, ошибка синтаксиса — json_error с номером строки.
+// Пустой ввод — empty_response, ошибка синтаксиса или чрезмерная вложенность —
+// json_error с номером строки.
 func decodeJSON(data []byte) (any, *SourceError) {
+	if off := checkJSONDepth(data, maxJSONDepth); off >= 0 {
+		return nil, jsonError(data, off)
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var v any
@@ -241,10 +428,19 @@ func hasKeyDeep(v any, key string, depth int) bool {
 // credentialKeys — ключи структурных записей (Xray-JSON, Clash, sing-box), значения
 // которых — учётные данные; имена приведены к нижнему регистру без «-» и «_».
 var credentialKeys = map[string]bool{
-	"id": true, "uuid": true, "pass": true, "passwd": true, "password": true, "pwd": true,
-	"auth": true, "authstr": true, "authpayload": true, "token": true, "secret": true,
-	"psk": true, "presharedkey": true, "privatekey": true, "obfspassword": true,
-	"shortid": true, "key": true,
+	"id": true, "uuid": true, "clientuuid": true,
+	"pass": true, "passwd": true, "password": true, "pwd": true,
+	"auth": true, "authstr": true, "authpayload": true, "authdata": true,
+	"authentication": true,
+	"token":          true, "accesstoken": true, "secret": true, "secretkey": true,
+	"apikey": true, "vpnkey": true,
+	"psk": true, "pskkey": true, "presharedkey": true,
+	"privatekey": true, "clientprivkey": true, "clientprivatekey": true,
+	"serverprivkey": true, "serverprivatekey": true,
+	"headerprotectionkey": true,
+	"obfspassword":        true, "shortid": true, "shortids": true, "key": true,
+	"echserverkeys": true, "echkey": true,
+	"decryption": true, "mldsa65seed": true, "seed": true,
 }
 
 // credentialKeyNorm приводит имя ключа к виду credentialKeys: нижний регистр, без
@@ -265,7 +461,7 @@ func credentialValues(v any) []string {
 	var out []string
 	var walk func(v any, depth int)
 	walk = func(v any, depth int) {
-		if depth > 8 {
+		if depth > maxJSONDepth {
 			return
 		}
 		switch x := v.(type) {

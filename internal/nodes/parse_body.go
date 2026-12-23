@@ -86,6 +86,19 @@ func parseBody(data []byte, depth int) (ParseResult, error) {
 		err error
 	)
 	switch {
+	case hasPrefixFold(text, "vpn://") && !strings.ContainsAny(text, "\r\n"):
+		var cloudCfg *CloudAPIConfig
+		res, cloudCfg, _, err = ParseVPN(text, MaxInputBytes)
+		if err == nil && cloudCfg != nil {
+			err = NewError(CodeVPNCloudActivationRequired)
+		}
+	case func() bool { _, ok := isWrappedVPNToken(text); return ok }():
+		joined, _ := isWrappedVPNToken(text)
+		var cloudCfg *CloudAPIConfig
+		res, cloudCfg, _, err = ParseVPN(joined, MaxInputBytes)
+		if err == nil && cloudCfg != nil {
+			err = NewError(CodeVPNCloudActivationRequired)
+		}
 	case LooksLikeWgQuickConf(text):
 		res, err = ParseWG(text)
 	case trimmed[0] == '{' || trimmed[0] == '[':
@@ -94,9 +107,16 @@ func parseBody(data []byte, depth int) (ParseResult, error) {
 		if v, serr = decodeJSON(trimmed); serr != nil {
 			return ParseResult{}, serr
 		}
-		if looksSingbox(v) {
+		switch {
+		case looksVPNJSON(v):
+			var cloudCfg *CloudAPIConfig
+			res, cloudCfg, _, err = parseVPNValue(v, nil)
+			if err == nil && cloudCfg != nil {
+				err = NewError(CodeVPNCloudActivationRequired)
+			}
+		case looksSingbox(v):
 			res, err = parseSingboxValue(v)
-		} else {
+		default:
 			res, err = parseXrayValue(v)
 		}
 	case proxiesKeyRE.MatchString(text):
@@ -105,6 +125,20 @@ func parseBody(data []byte, depth int) (ParseResult, error) {
 		raw, derr := decodeBase64Any(strings.Join(strings.Fields(text), ""))
 		if derr != nil {
 			return ParseResult{}, NewError(CodeBadBase64)
+		}
+		if !isPrintableText(raw) && looksLikeZlibPayload(raw) {
+			if unpacked, uerr := unpackVPNBinary(raw, MaxInputBytes, false); uerr != nil && uerr.Code == CodeTooLarge {
+				return ParseResult{Format: "vpn"}, uerr
+			} else if uerr == nil {
+				if v, jerr := decodeJSON(unpacked); jerr == nil && looksVPNJSON(v) {
+					var cloudCfg *CloudAPIConfig
+					res, cloudCfg, _, err = parseVPNValue(v, nil)
+					if err == nil && cloudCfg != nil {
+						err = NewError(CodeVPNCloudActivationRequired)
+					}
+					break
+				}
+			}
 		}
 		res, err = parseBody(raw, depth+1)
 		res.Format = "base64"
@@ -172,6 +206,8 @@ func skippedLinkName(line string) string {
 	before, after, found := strings.Cut(line, "#")
 	scheme, _, _ := strings.Cut(before, "://")
 	switch strings.ToLower(scheme) {
+	case "vpn", "ssd":
+		return ""
 	case "vmess", "ssr":
 		found = false
 	}
@@ -182,31 +218,82 @@ func skippedLinkName(line string) string {
 	return name
 }
 
+func parseVPNLinkLine(line string, lineNo int, res *ParseResult, vpnCount *int, vpnBytes *int64) error {
+	*vpnCount++
+	rem := maxParseBodyVPNBytes - *vpnBytes
+	if *vpnCount > maxVPNPayloads || rem <= 0 {
+		return NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(maxParseBodyVPNBytes)))
+	}
+	perLimit := min(int64(MaxInputBytes), rem)
+	vpnRes, cloudCfg, secrets, spent, err := parseVPNCounted(line, perLimit, nil)
+	*vpnBytes += spent
+	res.SkippedSecrets = append(res.SkippedSecrets, secrets...)
+	if err != nil {
+		var se *SourceError
+		if errors.As(err, &se) && se.Code == CodeTooLarge && perLimit < int64(MaxInputBytes) {
+			return NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(maxParseBodyVPNBytes)))
+		}
+		res.Skipped = append(res.Skipped, skippedFrom(asSourceError(err), lineNo, "", "vpn://"))
+		return nil
+	}
+	if cloudCfg != nil {
+		res.Skipped = append(res.Skipped, skippedFrom(NewError(CodeVPNCloudActivationRequired), lineNo, "", "vpn://"))
+		return nil
+	}
+	res.Nodes = append(res.Nodes, vpnRes.Nodes...)
+	for _, sk := range vpnRes.Skipped {
+		if sk.Line == 0 {
+			sk.Line = lineNo
+		}
+		res.Skipped = append(res.Skipped, sk)
+	}
+	if len(res.Nodes) > maxNodes {
+		return NewError(CodeTooLarge)
+	}
+	return nil
+}
+
+func appendRegularLinkLine(line string, lineNo int, res *ParseResult) error {
+	n, err := ParseLink(line)
+	if err != nil {
+		var se *SourceError
+		if !errors.As(err, &se) {
+			se = NewError(CodeUnrecognized)
+		}
+		fragment := ""
+		if scheme, _, ok := strings.Cut(line, "://"); ok && validScheme(strings.ToLower(scheme)) {
+			fragment = strings.ToLower(scheme) + "://"
+		}
+		res.Skipped = append(res.Skipped, skippedFrom(se, lineNo, skippedLinkName(line), fragment))
+		return nil
+	}
+	res.Nodes = append(res.Nodes, n)
+	if len(res.Nodes) > maxNodes {
+		return NewError(CodeTooLarge)
+	}
+	return nil
+}
+
 // parseLinks разбирает список ссылок построчно: пустые строки и комментарии # пропускаются.
 func parseLinks(text string) (ParseResult, error) {
 	res := ParseResult{Format: "links"}
+	var (
+		vpnCount int
+		vpnBytes int64
+	)
 	for i, raw := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		n, err := ParseLink(line)
-		if err != nil {
-			var se *SourceError
-			if !errors.As(err, &se) {
-				se = NewError(CodeUnrecognized)
+		if scheme, _, ok := strings.Cut(line, "://"); ok && strings.EqualFold(scheme, "vpn") {
+			if err := parseVPNLinkLine(line, i+1, &res, &vpnCount, &vpnBytes); err != nil {
+				return res, err
 			}
-			name := skippedLinkName(line)
-			fragment := ""
-			if scheme, _, ok := strings.Cut(line, "://"); ok && validScheme(strings.ToLower(scheme)) {
-				fragment = strings.ToLower(scheme) + "://"
-			}
-			res.Skipped = append(res.Skipped, skippedFrom(se, i+1, name, fragment))
 			continue
 		}
-		res.Nodes = append(res.Nodes, n)
-		if len(res.Nodes) > maxNodes {
-			return res, NewError(CodeTooLarge)
+		if err := appendRegularLinkLine(line, i+1, &res); err != nil {
+			return res, err
 		}
 	}
 	return res, nil

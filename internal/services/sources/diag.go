@@ -103,7 +103,13 @@ func (s *Service) writeDiag(id, kernel string, fr fetchResult, pr nodes.ParseRes
 		Report:     diagReport{Parsed: len(pr.Nodes), Stubs: stubs, Skipped: maskSkipped(pr.Skipped, secrets)},
 	}
 	body := string(fr.Body)
-	if pr.Format == "base64" {
+	if expanded, extraSecrets, ok := expandDiagVPNBody(fr.Body, pr.Format); ok {
+		// Контейнеры vpn:// (включая поле "config": "vpn://..." в ответе облачного
+		// шлюза) раскрываются в читаемый JSON до маскирования, чтобы на диск
+		// попадала диагностируемая структура без сырых токенов и ключей.
+		body = expanded
+		secrets = append(secrets, extraSecrets...)
+	} else if pr.Format == "base64" {
 		// Тело в base64 прячет учётные данные узлов от маскирования: хранится
 		// расшифрованный текст, уже замаскированный.
 		if dec, ok := decodeBase64Body(fr.Body); ok {
@@ -204,6 +210,210 @@ func decodeBase64Body(body []byte) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// maxDiagJSONDepth — предел вложенности JSON в диагностике (защита от OOM на
+// патологических глубоко вложенных массивах/объектах).
+const maxDiagJSONDepth = 64
+
+func formatDiagRedactedDoc(doc map[string]any, extra []string) (string, []string, bool) {
+	if pretty, ok := nodes.FormatJSONLimited(doc, maxDiagBody); ok {
+		return pretty, extra, true
+	}
+	return `{"config":"vpn://[REDACTED]"}`, extra, true
+}
+
+func expandDiagVPNJSONEnvelope(trimmed, format string) (string, []string, bool) {
+	if len(trimmed) > maxDiagBody || !nodes.WithinJSONDepth([]byte(trimmed), maxDiagJSONDepth) {
+		if format == "vpn" || looksLikeCloudConfigEnvelope(trimmed) {
+			return `{"config":"vpn://[REDACTED]"}`, nil, true
+		}
+		return "", nil, false
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &doc); err != nil || doc == nil {
+		return "", nil, false
+	}
+	cfgStr, ok := doc["config"].(string)
+	if !ok {
+		return "", nil, false
+	}
+	cs := strings.TrimSpace(cfgStr)
+	if cs == "" || (!hasVPNPrefix(cs) && strings.HasPrefix(cs, "{")) {
+		return "", nil, false
+	}
+	unpacked, serr := nodes.UnpackVPNPayload(cs, maxDiagBody)
+	if serr != nil || !nodes.WithinJSONDepth(unpacked, maxDiagJSONDepth) {
+		doc["config"] = "vpn://[REDACTED]"
+		return formatDiagRedactedDoc(doc, collectDiagJSONSecrets(doc))
+	}
+	var inner any
+	if err := json.Unmarshal(unpacked, &inner); err != nil {
+		// Распакованное поле не является валидным JSON: не оставляем сырую
+		// строку внутри doc["config"] (чтобы избежать двойного экранирования
+		// секретов), а закрываем контейнер fail-closed.
+		doc["config"] = "vpn://[REDACTED]"
+		extra := append(collectDiagJSONSecrets(doc), collectDiagTextSecrets(string(unpacked))...)
+		return formatDiagRedactedDoc(doc, extra)
+	}
+	// Собираем секреты внешнего doc и вложенного inner раздельно с depth=0,
+	// чтобы суммарная глубина > maxDiagJSONDepth после объединения не скрывала
+	// вложенные учётные данные.
+	doc["config"] = nil
+	extra := append(collectDiagJSONSecrets(doc), collectDiagJSONSecrets(inner)...)
+	doc["config"] = inner
+	if pretty, ok := nodes.FormatJSONLimited(doc, maxDiagBody); ok {
+		return pretty, extra, true
+	}
+	return string(unpacked), extra, true
+}
+
+func expandDiagVPNStandalone(trimmed string) (string, []string, bool) {
+	unpacked, serr := nodes.UnpackVPNPayload(trimmed, maxDiagBody)
+	if serr != nil || !nodes.WithinJSONDepth(unpacked, maxDiagJSONDepth) {
+		return "vpn://[REDACTED]", nil, true
+	}
+	var inner any
+	if err := json.Unmarshal(unpacked, &inner); err == nil {
+		extra := collectDiagJSONSecrets(inner)
+		if pretty, ok := nodes.FormatJSONLimited(inner, maxDiagBody); ok {
+			return pretty, extra, true
+		}
+		return string(unpacked), extra, true
+	}
+	return string(unpacked), collectDiagTextSecrets(string(unpacked)), true
+}
+
+// expandDiagVPNBody раскрывает контейнер vpn:// (как самостоятельный, так и
+// вложенный в поле "config" JSON-ответа облачного шлюза, с префиксом vpn:// или
+// в виде чистого base64 qCompress) в форматированный JSON в пределах maxDiagBody
+// и собирает встреченные чувствительные поля для последующего MaskText. При сбое
+// распаковки или превышении лимита нераспакованный контейнер заменяется на
+// "vpn://[REDACTED]", чтобы сырой токен или сжатый base64 не попадал на диск.
+func expandDiagVPNBody(raw []byte, format string) (string, []string, bool) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return "", nil, false
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		if body, extra, ok := expandDiagVPNJSONEnvelope(trimmed, format); ok {
+			return body, extra, true
+		}
+	}
+	if format == "vpn" || hasVPNPrefix(trimmed) {
+		return expandDiagVPNStandalone(trimmed)
+	}
+	return "", nil, false
+}
+
+// looksLikeCloudConfigEnvelope проверяет, содержит ли крупный/глубокий JSON-объект
+// строковое поле "config" со сжатым/закодированным контейнером (fail-closed защита
+// от записи сырого base64 qCompress в диагностику без префикса vpn://).
+func looksLikeCloudConfigEnvelope(trimmed string) bool {
+	const needle = `"config"`
+	for off := 0; off < len(trimmed); {
+		rel := strings.Index(trimmed[off:], needle)
+		if rel < 0 {
+			return false
+		}
+		pos := off + rel + len(needle)
+		rest := strings.TrimSpace(trimmed[pos:])
+		if strings.HasPrefix(rest, ":") {
+			rest = strings.TrimSpace(rest[1:])
+			if strings.HasPrefix(rest, `"`) {
+				return true
+			}
+		}
+		off = pos
+	}
+	return false
+}
+
+func hasVPNPrefix(s string) bool {
+	return len(s) >= 6 && strings.EqualFold(s[:6], "vpn://")
+}
+
+// collectDiagJSONSecrets собирает значения чувствительных полей внутри
+// раскрытого JSON-контейнера диагностики (все ключи из nodes.IsCredentialKey,
+// а также секреты внутри строкового last_config/config любой допустимой глубины).
+func collectDiagJSONSecrets(v any) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			return
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	var walk func(any, bool, int)
+	walk = func(cur any, forceAll bool, depth int) {
+		if depth > maxDiagJSONDepth || cur == nil {
+			return
+		}
+		switch x := cur.(type) {
+		case string:
+			if forceAll {
+				add(x)
+				return
+			}
+			st := strings.TrimSpace(x)
+			if len(st) > 2 && (st[0] == '{' || st[0] == '[') && nodes.WithinJSONDepth([]byte(st), maxDiagJSONDepth) {
+				var nested any
+				if err := json.Unmarshal([]byte(st), &nested); err == nil {
+					walk(nested, false, depth+1)
+					return
+				}
+			}
+			for _, sec := range collectDiagTextSecrets(st) {
+				add(sec)
+			}
+		case map[string]any:
+			keys := make([]string, 0, len(x))
+			for k := range x {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				sensitive := forceAll || nodes.IsCredentialKey(k)
+				walk(x[k], sensitive, depth+1)
+			}
+		case []any:
+			for _, item := range x {
+				walk(item, forceAll, depth+1)
+			}
+		}
+	}
+	walk(v, false, 0)
+	return out
+}
+
+// collectDiagTextSecrets извлекает секретные значения из строковых INI-полей
+// (wg-quick last_config/config), чтобы MaskText буквально заменял их даже внутри
+// экранированных JSON-строк диагностики.
+func collectDiagTextSecrets(text string) []string {
+	if !strings.Contains(text, "=") {
+		return nil
+	}
+	var out []string
+	for _, rawLine := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "[") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if nodes.IsCredentialKey(strings.TrimSpace(k)) {
+			val := strings.Trim(strings.TrimSpace(v), `"'`)
+			if val != "" && !strings.HasPrefix(val, "$") {
+				out = append(out, val)
+			}
+		}
+	}
+	return out
 }
 
 // DiagView — диагностика ответа подписки по ядру для интерфейса (D-07): файл,

@@ -17,6 +17,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 const argv = process.argv.slice(2);
 const rootIdx = argv.indexOf('--root');
@@ -100,6 +101,25 @@ function check(rel) {
   }
 }
 
+function findGitIgnored(rels) {
+  if (rels.length === 0 || !fs.existsSync(path.join(root, '.git'))) return new Set();
+  try {
+    // Без --no-index git check-ignore возвращает только неотслеживаемые пути из .gitignore;
+    // принудительно добавленные в индекс файлы продолжают проверяться.
+    const out = execFileSync('git', ['check-ignore', '-z', '--stdin'], {
+      cwd: root,
+      input: rels.join('\0') + '\0',
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    return new Set(out.split('\0').filter(Boolean));
+  } catch (e) {
+    if (e && e.status === 1) return new Set();
+    return new Set();
+  }
+}
+
+const candidates = [];
 for (const dir of DIRS) {
   let names = [];
   try {
@@ -109,8 +129,13 @@ for (const dir of DIRS) {
     continue;
   }
   for (const n of names) {
-    if (fs.statSync(path.join(root, dir, n)).isFile()) check(`${dir}/${n}`);
+    if (fs.statSync(path.join(root, dir, n)).isFile()) candidates.push(`${dir}/${n}`);
   }
+}
+
+const ignored = findGitIgnored(candidates);
+for (const rel of candidates) {
+  if (!ignored.has(rel)) check(rel);
 }
 
 if (problems.length > 0) {

@@ -460,7 +460,7 @@ for (const lit of [
   'data-testid="nodes-add"',
   "AbortController",
   "onpaste",
-  'accept=".conf,.yaml,.yml,.json,.txt"',
+  'accept=".conf,.vpn,.yaml,.yml,.json,.txt"',
   "multiple",
   "previewInput(",
   "addPreview(",
@@ -518,6 +518,8 @@ const NEEDS = {
   wg_missing_key: ["key", "section"],
   needs_mihomo: ["kernel_min"],
   needs_xray: ["kernel_min"],
+  vpn_unsupported_container: ["type"],
+  ss_cipher_removed: ["type"],
 };
 
 for (const lang of ["ru", "en"]) {

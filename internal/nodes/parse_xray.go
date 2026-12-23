@@ -208,6 +208,12 @@ func xrayOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceError)
 			xrayStreamIR(&n, ss)
 		}
 	}
+	if n.Protocol == "vless" && isLegacyXTLSFlow(n.Flow) {
+		if n.TLS == nil {
+			n.TLS = &TLS{}
+		}
+		n.TLS.LegacyXTLS = true
+	}
 	n.Text = marshalIndent(ob)
 	// Панель не создаёт интерфейсов на роутере: родной wireguard-outbound без
 	// noKernelTun поднял бы настоящий TUN в обход XKeen, а на mipsle проверка
@@ -329,6 +335,9 @@ func xrayStreamIR(n *Node, ss map[string]any) {
 	if _, ok := ss["quicSettings"]; ok && network == "tcp" {
 		network = "quic"
 	}
+	if _, ok := ss["dsSettings"]; ok && network == "tcp" {
+		network = "domainsocket"
+	}
 	t.Network = network
 	switch network {
 	case "tcp":
@@ -385,7 +394,15 @@ func xrayStreamIR(n *Node, ss map[string]any) {
 	xrayFinalmaskIR(n, ss)
 
 	security := strings.ToLower(strings.TrimSpace(strOf(ss["security"])))
+	hasXTLSSettings := ss["xtlsSettings"] != nil
 	switch {
+	case security == "xtls" || hasXTLSSettings:
+		ts := mapOf(ss["tlsSettings"])
+		if len(ts) == 0 {
+			ts = mapOf(ss["xtlsSettings"])
+		}
+		n.TLS = xrayTLSFromMap(ts)
+		n.TLS.LegacyXTLS = true
 	case security == "reality":
 		rs := mapOf(ss["realitySettings"])
 		n.TLS = &TLS{
@@ -400,27 +417,27 @@ func xrayStreamIR(n *Node, ss map[string]any) {
 		}
 	case security == "none":
 		// Явно выключенный TLS: даже пустой или остаточный tlsSettings не включает TLS.
-	case security == "tls" || security == "xtls":
-		ts := mapOf(ss["tlsSettings"])
-		n.TLS = &TLS{
-			Enabled:     true,
-			SNI:         strOf(ts["serverName"]),
-			ALPN:        strListOf(ts["alpn"]),
-			Fingerprint: strOf(ts["fingerprint"]),
-			Insecure:    rawTruthy(ts["allowInsecure"]),
-			PinSHA256:   strListOf(ts["pinnedPeerCertSha256"]),
-		}
+	case security == "tls":
+		n.TLS = xrayTLSFromMap(mapOf(ss["tlsSettings"]))
 	case security == "" && hasXrayTLSFields(mapOf(ss["tlsSettings"])):
-		ts := mapOf(ss["tlsSettings"])
-		n.TLS = &TLS{
-			Enabled:     true,
-			SNI:         strOf(ts["serverName"]),
-			ALPN:        strListOf(ts["alpn"]),
-			Fingerprint: strOf(ts["fingerprint"]),
-			Insecure:    rawTruthy(ts["allowInsecure"]),
-			PinSHA256:   strListOf(ts["pinnedPeerCertSha256"]),
-		}
+		n.TLS = xrayTLSFromMap(mapOf(ss["tlsSettings"]))
 	}
+}
+
+func xrayTLSFromMap(ts map[string]any) *TLS {
+	t := &TLS{
+		Enabled:     true,
+		SNI:         strOf(ts["serverName"]),
+		ALPN:        strListOf(ts["alpn"]),
+		Fingerprint: strOf(ts["fingerprint"]),
+		Insecure:    rawTruthy(ts["allowInsecure"]),
+		PinSHA256:   strListOf(ts["pinnedPeerCertSha256"]),
+	}
+	if ech := strings.TrimSpace(strOf(ts["echConfigList"])); ech != "" {
+		t.ECHEnabled = true
+		t.ECHConfig = ech
+	}
+	return t
 }
 
 // hasXrayTLSFields сообщает, что в tlsSettings заданы реальные параметры TLS,
@@ -433,12 +450,14 @@ func hasXrayTLSFields(ts map[string]any) bool {
 		len(strListOf(ts["alpn"])) > 0 ||
 		strOf(ts["fingerprint"]) != "" ||
 		rawTruthy(ts["allowInsecure"]) ||
-		len(strListOf(ts["pinnedPeerCertSha256"])) > 0
+		len(strListOf(ts["pinnedPeerCertSha256"])) > 0 ||
+		strOf(ts["echConfigList"]) != ""
 }
 
 // xrayFinalmaskIR переносит streamSettings.finalmask в IR: для mKCP извлекает
-// заголовок и seed из mkcp-legacy / header-* / mkcp-aes128gcm и отмечает наличие
-// finalmask для матрицы возможностей (Mihomo маскировку finalmask не выражает).
+// заголовок и seed из mkcp-legacy / header-* / mkcp-aes128gcm, для hysteria2 —
+// salamander / udphop / quicParams (brutal), и отмечает наличие неподдерживаемых
+// Mihomo масок в Transport.Finalmask.
 func xrayFinalmaskIR(n *Node, ss map[string]any) {
 	fm := mapOf(ss["finalmask"])
 	if len(fm) == 0 {
@@ -448,17 +467,72 @@ func xrayFinalmaskIR(n *Node, ss map[string]any) {
 	hasTCP := len(listOf(fm["tcp"])) > 0
 	udpList := listOf(fm["udp"])
 	hasUDP := len(udpList) > 0
-	hasQuic := len(mapOf(fm["quicParams"])) > 0
+	qp := mapOf(fm["quicParams"])
+	hasQuic := len(qp) > 0
 	if t.Network == "kcp" && hasUDP {
 		applyXrayKCPFinalmask(t, udpList)
 	}
-	// У hysteria2 в Xray JSON finalmask.quicParams задаёт параметры самого QUIC
-	// (congestion/debug), а не внешнюю обфускацию: без tcp/udp-масок узел остаётся
-	// совместимым с Mihomo. Любые tcp/udp-маски или quicParams на прочих протоколах
-	// Mihomo не выражает.
-	if hasTCP || hasUDP || hasOtherFinalmaskKeys(fm) || (hasQuic && normProtocol(n.Protocol) != "hysteria2") {
+	if normProtocol(n.Protocol) == "hysteria2" {
+		hasUnknownUDP := applyXrayHysteria2Finalmask(n, udpList, qp)
+		// Стандартные маски Hysteria2 (salamander, udphop, quicParams bbr/brutal)
+		// выражаются в Mihomo напрямую: Finalmask ставится только при tcp-масках,
+		// нестандартных udp-масках (xdns/xicmp/noise/sudoku/xmc) или прочих ключах.
+		if hasTCP || hasUnknownUDP || hasOtherFinalmaskKeys(fm) {
+			t.Finalmask = true
+		}
+		return
+	}
+	if hasTCP || hasUDP || hasOtherFinalmaskKeys(fm) || hasQuic {
 		t.Finalmask = true
 	}
+}
+
+// applyXrayHysteria2Finalmask извлекает salamander, udphop и brutal из finalmask
+// узла Hysteria2; возвращает true, если встретились сторонние UDP-маски Xray.
+func applyXrayHysteria2Finalmask(n *Node, udpList []any, qp map[string]any) bool {
+	hasUnknownUDP := false
+	ensureHy2 := func() *Hysteria2 {
+		if n.Hy2 == nil {
+			n.Hy2 = &Hysteria2{}
+		}
+		return n.Hy2
+	}
+	for _, e := range udpList {
+		item := mapOf(e)
+		if item == nil {
+			hasUnknownUDP = true
+			continue
+		}
+		typ := strings.ToLower(strings.TrimSpace(strOf(item["type"])))
+		settings := mapOf(item["settings"])
+		switch typ {
+		case "salamander":
+			h := ensureHy2()
+			h.Obfs = "salamander"
+			h.ObfsPassword = strOf(settings["password"])
+		case "udphop":
+			h := ensureHy2()
+			if rp := strings.TrimSpace(strOf(settings["remotePorts"])); rp != "" {
+				h.Ports = rp
+			}
+		default:
+			hasUnknownUDP = true
+		}
+	}
+	if len(qp) > 0 {
+		up := strings.TrimSpace(strOf(qp["brutalUp"]))
+		down := strings.TrimSpace(strOf(qp["brutalDown"]))
+		if up != "" || down != "" {
+			h := ensureHy2()
+			if up != "" {
+				h.Up = up
+			}
+			if down != "" {
+				h.Down = down
+			}
+		}
+	}
+	return hasUnknownUDP
 }
 
 func hasOtherFinalmaskKeys(fm map[string]any) bool {

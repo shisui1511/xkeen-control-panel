@@ -23,6 +23,17 @@ var yamlStringKeys = map[string]bool{
 	"obfs": true, "obfs-password": true, "plugin": true, "up": true, "down": true,
 	"ports": true, "ip": true, "ipv6": true, "auth": true, "auth-str": true, "token": true,
 	"mode": true, "method": true, "service-name": true,
+	"h1": true, "h2": true, "h3": true, "h4": true,
+	"i1": true, "i2": true, "i3": true, "i4": true, "i5": true,
+	"j1": true, "j2": true, "j3": true,
+	"header-protection-key": true, "header_protection_key": true,
+	"content-padding-addition": true, "content_padding_addition": true, "cpa": true,
+	"rekey-after-time": true, "rekey_after_time": true, "rekey": true,
+	"rekey-timeout": true, "rekey_timeout": true,
+	"reject-after-time": true, "reject_after_time": true,
+	"keepalive-timeout": true, "keepalive_timeout": true,
+	"max-handshake-attempts": true, "max_handshake_attempts": true,
+	"congestion-controller": true, "query-server-name": true,
 }
 
 // maxYAMLDepth — предел вложенности при разворачивании дерева YAML.
@@ -297,6 +308,12 @@ func clashProxyNode(raw map[string]any) (n Node, ignore bool, err *SourceError) 
 		n.PacketEncoding = strOf(raw["packet-encoding"])
 		udp()
 		clashStreamIR(&n, raw, false)
+		if isLegacyXTLSFlow(n.Flow) {
+			if n.TLS == nil {
+				n.TLS = &TLS{}
+			}
+			n.TLS.LegacyXTLS = true
+		}
 	case "vmess":
 		n.Protocol = "vmess"
 		n.UUID = strOf(raw["uuid"])
@@ -335,6 +352,10 @@ func clashProxyNode(raw map[string]any) (n Node, ignore bool, err *SourceError) 
 				SNI:      pickStr(raw, "sni", "servername"),
 				Insecure: truthyOf(raw["skip-cert-verify"]),
 			}
+			if fp := strOf(raw["fingerprint"]); fp != "" {
+				n.TLS.PinSHA256 = []string{fp}
+			}
+			applyClashECH(n.TLS, raw)
 		}
 	case "hysteria2":
 		n.Protocol = "hysteria2"
@@ -357,14 +378,40 @@ func clashProxyNode(raw map[string]any) (n Node, ignore bool, err *SourceError) 
 			ReduceRTT:         truthyOf(raw["reduce-rtt"]),
 		}
 		n.TLS = clashPlainTLS2IR(raw)
+	case "anytls":
+		n.Protocol = "anytls"
+		n.Password = strOf(raw["password"])
+		udp()
+		n.TLS = clashPlainTLS2IR(raw)
+		n.TLS.Fingerprint = strOf(raw["client-fingerprint"])
+		check := intOf(raw["idle-session-check-interval"])
+		timeout := intOf(raw["idle-session-timeout"])
+		minIdle := intOf(raw["min-idle-session"])
+		if check > 0 || timeout > 0 || minIdle > 0 {
+			n.AnyTLS = &AnyTLSOpts{
+				IdleSessionCheckInterval: check,
+				IdleSessionTimeout:       timeout,
+				MinIdleSession:           minIdle,
+			}
+		}
 	case "wireguard":
 		n.Protocol = "wireguard"
-		n.WG = clashWireGuardIR(raw)
+		var wgErr *SourceError
+		n.WG, wgErr = clashWireGuardIR(raw)
+		if wgErr != nil {
+			return Node{}, false, wgErr
+		}
 		udp()
 	default:
-		// Тип, которого модель не знает (anytls, ssh, mieru, snell, hysteria…),
+		// Тип, которого модель не знает (ssh, mieru, snell, hysteria, masque, shadowtls…),
 		// проходит насквозь: протокол — сам type, адрес и порт из Raw.
 		n.Protocol = typ
+	}
+	if sub := clashSubTLS(raw); sub != "" {
+		if n.TLS == nil {
+			n.TLS = &TLS{}
+		}
+		n.TLS.SubTLS = sub
 	}
 	n.Text = clashProxyText(raw)
 	// Ссылка на чужой прокси (dialer-proxy) висит в файле провайдера без цели: узел
@@ -392,7 +439,7 @@ func truthyOf(v any) bool {
 	return b
 }
 
-// clashPlainTLS2IR — TLS протоколов, у которых он всегда включён (hysteria2, tuic).
+// clashPlainTLS2IR — TLS протоколов, у которых он всегда включён (hysteria2, tuic, anytls).
 func clashPlainTLS2IR(raw map[string]any) *TLS {
 	t := &TLS{
 		Enabled:  true,
@@ -403,10 +450,44 @@ func clashPlainTLS2IR(raw map[string]any) *TLS {
 	if fp := strOf(raw["fingerprint"]); fp != "" {
 		t.PinSHA256 = []string{fp}
 	}
+	applyClashECH(t, raw)
 	return t
 }
 
-func clashWireGuardIR(raw map[string]any) *WireGuard {
+// applyClashECH переносит блок ech-opts прокси Clash в поля TLS.ECH*.
+func applyClashECH(t *TLS, raw map[string]any) {
+	if t == nil {
+		return
+	}
+	ech := mapOf(raw["ech-opts"])
+	if len(ech) == 0 {
+		return
+	}
+	cfg := strings.TrimSpace(strOf(ech["config"]))
+	qsn := strings.TrimSpace(strOf(ech["query-server-name"]))
+	if truthyOf(ech["enable"]) || cfg != "" || qsn != "" {
+		t.ECHEnabled = true
+		t.ECHConfig = cfg
+		t.ECHQueryServerName = qsn
+	}
+}
+
+// clashSubTLS определяет вложенную TLS-обёртку Mihomo, которую Xray не выражает.
+func clashSubTLS(raw map[string]any) string {
+	switch {
+	case len(mapOf(raw["shadow-tls-opts"])) > 0:
+		return "shadowtls"
+	case len(mapOf(raw["restls-opts"])) > 0:
+		return "restls"
+	case len(mapOf(raw["jls-opts"])) > 0:
+		return "jls"
+	case len(mapOf(raw["tlsmirror-opts"])) > 0:
+		return "tlsmirror"
+	}
+	return ""
+}
+
+func clashWireGuardIR(raw map[string]any) (*WireGuard, *SourceError) {
 	src := raw
 	if peers := listOf(raw["peers"]); len(peers) > 0 {
 		if p := mapOf(peers[0]); p != nil {
@@ -414,14 +495,30 @@ func clashWireGuardIR(raw map[string]any) *WireGuard {
 		}
 	}
 	wg := &WireGuard{
-		PrivateKey:    strOf(raw["private-key"]),
-		PeerPublicKey: pickStr(src, "public-key"),
-		PreSharedKey:  pickStr(src, "pre-shared-key"),
-		MTU:           intOf(raw["mtu"]),
-		AllowedIPs:    strListOf(src["allowed-ips"]),
+		PrivateKey:              normWGKeyStdBase64(strOf(raw["private-key"])),
+		PeerPublicKey:           normWGKeyStdBase64(pickStr(src, "public-key")),
+		PreSharedKey:            normWGKeyStdBase64(pickStr(src, "pre-shared-key")),
+		DNS:                     strListOf(raw["dns"]),
+		MTU:                     intOf(raw["mtu"]),
+		AllowedIPs:              strListOf(src["allowed-ips"]),
+		KeepAlive:               intOf(pickAny(src, "persistent-keepalive", "keepalive")),
+		RemoteDNSResolve:        truthyOf(raw["remote-dns-resolve"]),
+		RefreshServerIPInterval: intOf(raw["refresh-server-ip-interval"]),
+	}
+	if wg.KeepAlive == 0 {
+		wg.KeepAlive = intOf(pickAny(raw, "persistent-keepalive", "keepalive"))
 	}
 	if wg.PeerPublicKey == "" {
-		wg.PeerPublicKey = strOf(raw["public-key"])
+		wg.PeerPublicKey = normWGKeyStdBase64(strOf(raw["public-key"]))
+	}
+	if stack := mapOf(raw["ip-stack"]); stack != nil {
+		wg.IPStack = strOf(stack["mode"])
+		wg.CongestionController = strOf(stack["congestion-controller"])
+	} else if s := strOf(raw["ip-stack"]); s != "" {
+		wg.IPStack = s
+	}
+	if wg.CongestionController == "" {
+		wg.CongestionController = strOf(raw["congestion-controller"])
 	}
 	for _, k := range []string{"ip", "ipv6"} {
 		if a := strOf(raw[k]); a != "" {
@@ -432,36 +529,63 @@ func clashWireGuardIR(raw map[string]any) *WireGuard {
 		wg.Reserved = append(wg.Reserved, intOf(v))
 	}
 	if opt := mapOf(raw["amnezia-wg-option"]); len(opt) > 0 {
+		if conflict := ValidateAWGConflict(opt, ""); conflict != nil {
+			return nil, conflict
+		}
 		wg.AWG = deepCopyMap(opt)
 		wg.AWGVersion = awgVersionOf(wg.AWG)
 	}
-	return wg
+	return wg, nil
 }
 
-// awgVersionOf определяет версию AmneziaWG по ключам карты опций (та же
-// логика, что и у диалектов старого слоя: явная версия, затем признаки).
+// awgVersionOf определяет версию AmneziaWG по ключам карты опций в соответствии
+// со схемой MetaCubeX/mihomo v1.19.35 (явная версия → v3-поля → 2.0 → 1.5 → 1.0).
+// Ключи сравниваются в нормализованном виде (без учёта регистра, '-' и '_').
 func awgVersionOf(opt map[string]any) string {
-	if v := strOf(opt["version"]); v != "" {
+	norm := make(map[string]any, len(opt))
+	for k, v := range opt {
+		nk := normAWGKey(k)
+		if _, exists := norm[nk]; !exists || v != nil {
+			norm[nk] = v
+		}
+	}
+	if v := strings.TrimSpace(strOf(norm["version"])); v != "" {
 		return v
 	}
-	has := func(keys ...string) bool {
+	hasNonEmpty := func(keys ...string) bool {
 		for _, k := range keys {
-			if _, ok := opt[k]; ok {
+			v, ok := norm[k]
+			if !ok || v == nil {
+				continue
+			}
+			if _, isBool := v.(bool); isBool {
+				return true
+			}
+			if strings.TrimSpace(strOf(v)) != "" {
+				return true
+			}
+		}
+		return false
+	}
+	hasHRange := func() bool {
+		for _, k := range []string{"h1", "h2", "h3", "h4"} {
+			if isAWGHRange(strOf(norm[k])) {
 				return true
 			}
 		}
 		return false
 	}
 	switch {
-	case has("header-protection-key", "i1", "i2", "i3", "i4", "i5", "content-padding-addition",
-		"random-trailers", "disable-cookies", "rekey-after-time", "rekey-timeout",
-		"reject-after-time", "keepalive-timeout", "max-handshake-attempts"):
+	case hasNonEmpty("headerprotectionkey", "contentpaddingaddition", "cpa",
+		"randomtrailers", "disablecookies", "rekeyaftertime", "rekey", "rekeytimeout",
+		"rejectaftertime", "keepalivetimeout", "maxhandshakeattempts"):
 		return "3.1"
-	case has("s3", "s4"):
+	case hasNonEmpty("s3", "s4") || hasHRange():
 		return "2.0"
-	case has("j1", "j2", "j3", "itime"):
+	case hasNonEmpty("i1", "i2", "i3", "i4", "i5", "j1", "j2", "j3") ||
+		(norm["itime"] != nil && intOf(norm["itime"]) != 0):
 		return "1.5"
-	case has("jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4"):
+	case hasNonEmpty("jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4", "itime"):
 		return "1.0"
 	}
 	return ""
@@ -535,6 +659,7 @@ func clashStreamIR(n *Node, raw map[string]any, trojan bool) {
 	if fp := strOf(raw["fingerprint"]); fp != "" {
 		tls.PinSHA256 = []string{fp}
 	}
+	applyClashECH(tls, raw)
 	n.TLS = tls
 	if reality != nil {
 		n.Reality = &Reality{

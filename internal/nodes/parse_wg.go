@@ -1,6 +1,9 @@
 package nodes
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
 
 // wgBlock — один блок [Interface] с идущими за ним [Peer].
 type wgBlock struct {
@@ -149,6 +152,10 @@ func wgBlockNodes(b wgBlock) ([]Node, *SourceError) {
 	}
 	out, err := ParseWgQuickConf(b.text)
 	if err != nil {
+		var se *SourceError
+		if errors.As(err, &se) && se != nil {
+			return nil, se
+		}
 		// Обязательные поля на месте, но значение одного из них не разбирается.
 		return nil, NewError(CodeUnrecognized)
 	}

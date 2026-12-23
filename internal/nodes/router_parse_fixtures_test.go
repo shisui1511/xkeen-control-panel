@@ -19,6 +19,18 @@ import (
 func TestRouterParseFixtures(t *testing.T) {
 	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
+	caps := rtXrayCaps(t)
+	var hy2OldXray map[string]string
+	linksXrayNo := map[string]string{
+		"*/" + CodeUnsupportedType: "x", "*/" + CodeSSPluginXray: "x",
+		"*/" + CodeXrayNoInsecure: "x", "*/" + CodeTUICXray: "x",
+		"*/" + CodeXrayNoHTTPTransport: "x", "*/" + CodePinNotExpressible: "x",
+	}
+	if !caps.XrayHysteria2.OK {
+		hy2OldXray = map[string]string{"hysteria2/" + CodeNeedsXray: "x"}
+		linksXrayNo["hysteria2/"+CodeNeedsXray] = "x"
+	}
+
 	cases := []struct {
 		file     string
 		format   string
@@ -28,15 +40,11 @@ func TestRouterParseFixtures(t *testing.T) {
 		xrayNo   map[string]string
 		mihomoNo map[string]string
 	}{
-		{file: "real_xray.json", format: "xray_json", nodes: 21, full: true, kernel: true},
-		{file: "real_clash.yaml", format: "clash", nodes: 10, kernel: true,
-			xrayNo: map[string]string{"*/" + CodeHysteria2Xray: "x"}},
+		{file: "real_xray.json", format: "xray_json", nodes: 21, full: true, kernel: true, xrayNo: hy2OldXray},
+		{file: "real_clash.yaml", format: "clash", nodes: 10, kernel: true, xrayNo: hy2OldXray},
 		// Схемы ссылок по одной проверены ядрами в TestRouterNodeLinks.
 		{file: "real_links.b64", format: "base64", nodes: 24,
-			xrayNo: map[string]string{
-				"*/" + CodeHysteria2Xray: "x", "*/" + CodeUnsupportedType: "x", "*/" + CodeSSPluginXray: "x",
-				"*/" + CodeXrayNoInsecure: "x", "*/" + CodeTUICXray: "x", "*/" + CodeXrayNoHTTPTransport: "x",
-			},
+			xrayNo: linksXrayNo,
 			// hysteria2 с insecure и закреплением «AA:BB:CC» (не sha256): ядро его не
 			// выражает, а проверка отключена — узел отвергается, а не уходит с
 			// skip-cert-verify без закрепления
@@ -65,4 +73,51 @@ func TestRouterParseFixtures(t *testing.T) {
 			rtMihomoKernel(t, c.file, work, redact, px...)
 		})
 	}
+
+	// clash_passthrough.yaml: anytls возвращает CodeAnyTLSXray в Xray (а ssh — CodeUnsupportedType).
+	t.Run("clash_passthrough.yaml", func(t *testing.T) {
+		res, err := ParseBody(rtInput(t, "clash_passthrough.yaml"))
+		if err != nil || len(res.Nodes) != 2 {
+			t.Fatalf("clash_passthrough.yaml: узлов %d, ошибка %v", len(res.Nodes), err)
+		}
+		for _, n := range res.Nodes {
+			want := CodeUnsupportedType
+			if n.Protocol == "anytls" {
+				want = CodeAnyTLSXray
+			}
+			_, xerr := XrayOutbound(n, rtNodeTag(0))
+			rtMustCode(t, xerr, want)
+		}
+	})
+
+	// AWG фикстуры: wg_awg31.conf эмитит целочисленный version: 3, а wg_awg15.conf
+	// и wg_awg20.conf не содержат ключа version в amnezia-wg-option.
+	t.Run("awg_version_field", func(t *testing.T) {
+		for file, wantV3 := range map[string]bool{
+			"wg_awg15.conf": false,
+			"wg_awg20.conf": false,
+			"wg_awg31.conf": true,
+		} {
+			res, err := ParseBody(rtInput(t, file))
+			if err != nil || len(res.Nodes) != 1 {
+				t.Fatalf("%s: узлов %d, ошибка %v", file, len(res.Nodes), err)
+			}
+			px, err := ClashProxy(res.Nodes[0], "AWG")
+			if err != nil {
+				t.Fatalf("%s: ClashProxy: %v", file, err)
+			}
+			opt, _ := px["amnezia-wg-option"].(map[string]any)
+			if len(opt) == 0 {
+				t.Fatalf("%s: пустой amnezia-wg-option", file)
+			}
+			ver, hasVer := opt["version"]
+			if wantV3 {
+				if vInt, ok := ver.(int); !hasVer || !ok || vInt != 3 {
+					t.Errorf("%s: ожидался int(3) в amnezia-wg-option.version, получено %T(%v)", file, ver, ver)
+				}
+			} else if hasVer {
+				t.Errorf("%s: лишний ключ version=%v в amnezia-wg-option", file, ver)
+			}
+		}
+	})
 }

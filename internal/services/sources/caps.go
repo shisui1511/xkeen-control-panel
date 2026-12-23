@@ -74,12 +74,14 @@ func (s *Service) capsWithJSON(installed configlayer.InstalledKernels) (nodes.Ca
 		XrayFinalmask:    gateFor(kernelXray, xVer, configlayer.FeatureXrayFinalmask, x, latest.XrayFinalmask),
 		XrayMKCPLegacy:   gateFor(kernelXray, xVer, configlayer.FeatureXrayMKCPLegacy, x, latest.XrayMKCPLegacy),
 		XraySessionID:    gateFor(kernelXray, xVer, configlayer.FeatureXraySessionIDFields, x, latest.XraySessionID),
+		XrayHysteria2:    gateFor(kernelXray, xVer, configlayer.FeatureXrayHysteria2, x, latest.XrayHysteria2),
 		MihomoXHTTP:      gateFor(kernelMihomo, mVer, configlayer.FeatureMihomoXHTTP, m, latest.MihomoXHTTP),
 		MihomoXHTTPReuse: gateFor(kernelMihomo, mVer, configlayer.FeatureMihomoXHTTPReuse, m, latest.MihomoXHTTPReuse),
 		MihomoAWG:        gateFor(kernelMihomo, mVer, configlayer.FeatureMihomoAWG, m, latest.MihomoAWG),
 		MihomoAWG15:      gateFor(kernelMihomo, mVer, configlayer.FeatureMihomoAWG15, m, latest.MihomoAWG15),
 		MihomoAWG20:      gateFor(kernelMihomo, mVer, configlayer.FeatureMihomoAWG20, m, latest.MihomoAWG20),
 		MihomoAWG3:       gateFor(kernelMihomo, mVer, configlayer.FeatureMihomoAWG3, m, latest.MihomoAWG3),
+		MihomoAnyTLS:     gateFor(kernelMihomo, mVer, configlayer.FeatureMihomoAnyTLS, m, latest.MihomoAnyTLS),
 	}
 	rawBytes, _ := json.Marshal(c)
 	raw := string(rawBytes)

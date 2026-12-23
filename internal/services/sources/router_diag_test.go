@@ -58,7 +58,7 @@ func TestRouterDiagMaskedAndCapped(t *testing.T) {
 	// Строки, которые не стали узлом (неизвестная схема, недопустимый порт), своих
 	// секретов в список не дают: userinfo маскируется по форме ссылки.
 	const unknownSecret, brokenUUID = "Sup3rSecretPass", "11111111-2222-3333-4444-555555555555"
-	unknown := "anytls://" + unknownSecret + "@node9.invalid:443?sni=a#n1"
+	unknown := "mieru://" + unknownSecret + "@node9.invalid:443?sni=a#n1"
 	broken := "vless://" + brokenUUID + "@node9.invalid:99999?type=tcp#bad"
 	// Неэкранированные «#» и «?» в пароле: адрес разбирается с частью пароля в роли
 	// хоста, ссылка не становится узлом. Хвост пароля не должен остаться ни в теле,
@@ -138,6 +138,115 @@ func TestRouterDiagMaskedAndCapped(t *testing.T) {
 	}
 	if !strings.Contains(text, "Subscription-Userinfo") {
 		t.Error("безопасный заголовок потерян")
+	}
+
+	// Маскирование секретов vpn:// и anytls:// в writeDiag (права 0600).
+	const (
+		vpnPayload = "eJzT0yMAAGTvBe8DiagSecretVPNToken123456"
+		anyPass    = "AnyTLSDiagSecretPass7788"
+		apiKeySec  = "CloudDiagApiKeySecret4455"
+		authSec    = "CloudDiagAuthSecret6677"
+	)
+	vpnAnyBody := "anytls://" + anyPass + "@node9.invalid:443?sni=cdn.example#Any\nvpn://" + vpnPayload + "\n{\"auth_data\":\"" + authSec + "\",\"api_key\":\"" + apiKeySec + "\"}\n"
+	prVA, _ := nodes.ParseBody([]byte(vpnAnyBody))
+	e.svc.writeDiag("b2c3d4e5", kernelMihomo, fetchResult{
+		Body:    []byte(vpnAnyBody),
+		Status:  200,
+		Secrets: []string{authSec, apiKeySec},
+	}, prVA)
+	vaPath := filepath.Join(rtDiagDir(e), "b2c3d4e5."+kernelMihomo+".json")
+	if st, err := os.Stat(vaPath); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("права файла диагностики vpn/anytls: %v %v", st, err)
+	}
+	_, _, vaData := rtReadDiag(t, vaPath)
+	for _, leak := range []string{vpnPayload, vpnPayload[:10], anyPass, apiKeySec, authSec} {
+		if strings.Contains(string(vaData), leak) {
+			t.Errorf("в диагностике vpn/anytls остался секрет %q…", leak[:4])
+		}
+	}
+
+	// Нераспакованный/битый vpn:// внутри JSON "config" заменяется на vpn://[REDACTED],
+	// а секреты внутри строкового last_config (INI и экранированный JSON) маскируются.
+	const (
+		brokenVPNTok = "eJzBrokenZlibStreamSecretPayload99887766"
+		iniPrivLeak  = "IniStringPrivateKeySecretValue1234567890abc="
+		escPassLeak  = "EscapedNestedJsonPasswordSecret5566"
+	)
+	brokenCloudBody := `{"config":"vpn://` + brokenVPNTok + `","status":"ok"}`
+	e.svc.writeDiag("c3d4e5f6", kernelMihomo, fetchResult{
+		Body:   []byte(brokenCloudBody),
+		Status: 200,
+	}, nodes.ParseResult{Format: "vpn"})
+	_, _, brokenDiag := rtReadDiag(t, filepath.Join(rtDiagDir(e), "c3d4e5f6."+kernelMihomo+".json"))
+	if strings.Contains(string(brokenDiag), brokenVPNTok[:10]) || !strings.Contains(string(brokenDiag), "vpn://[REDACTED]") {
+		t.Errorf("битый config vpn:// не заменён на vpn://[REDACTED] в диагностике")
+	}
+
+	nestedDoc := `{"containers":[` +
+		`{"container":"amnezia-awg2","awg":{"last_config":"[Interface]\nPrivateKey = ` + iniPrivLeak + `\n[Peer]\nEndpoint = bad\n"}},` +
+		`{"container":"amnezia-ssxray","shadowsocks":{"last_config":"{\"cipher\":\"rc4-md5\",\"password\":\"` + escPassLeak + `\",\"secretKey\":\"EscapedDiagSecretKey99887766=\"}"}}` +
+		`]}`
+	e.svc.writeDiag("d4e5f6a1", kernelMihomo, fetchResult{
+		Body:   []byte(nestedDoc),
+		Status: 200,
+	}, nodes.ParseResult{Format: "vpn"})
+	_, _, nestedDiag := rtReadDiag(t, filepath.Join(rtDiagDir(e), "d4e5f6a1."+kernelMihomo+".json"))
+	for _, leak := range []string{iniPrivLeak, escPassLeak, "EscapedDiagSecretKey99887766="} {
+		if strings.Contains(string(nestedDiag), leak) {
+			t.Errorf("в диагностике строкового last_config остался секрет %q…", leak[:6])
+		}
+	}
+
+	// Сырой base64 в поле "config" без префикса vpn:// тоже раскрывается или скрывается в vpn://[REDACTED].
+	rawB64CloudBody := `{"config":"` + brokenVPNTok + `","status":"ok"}`
+	e.svc.writeDiag("e5f6a1b2", kernelMihomo, fetchResult{
+		Body:   []byte(rawB64CloudBody),
+		Status: 200,
+	}, nodes.ParseResult{Format: "vpn"})
+	_, _, rawB64Diag := rtReadDiag(t, filepath.Join(rtDiagDir(e), "e5f6a1b2."+kernelMihomo+".json"))
+	if strings.Contains(string(rawB64Diag), brokenVPNTok[:10]) || !strings.Contains(string(rawB64Diag), "vpn://[REDACTED]") {
+		t.Errorf("битый base64 config без vpn:// не скрыт в диагностике")
+	}
+
+	// Глубоко вложенный JSON в контейнере vpn:// отсекается до MarshalIndent и заменяется на vpn://[REDACTED].
+	deepDiagJSON := `{"containers":` + strings.Repeat("[", maxDiagJSONDepth+16) + "1" + strings.Repeat("]", maxDiagJSONDepth+16) + `}`
+	e.svc.writeDiag("f6a1b2c3", kernelMihomo, fetchResult{
+		Body:   []byte("vpn://" + base64.RawURLEncoding.EncodeToString([]byte(deepDiagJSON))),
+		Status: 200,
+	}, nodes.ParseResult{Format: "vpn"})
+	_, _, deepDiag := rtReadDiag(t, filepath.Join(rtDiagDir(e), "f6a1b2c3."+kernelMihomo+".json"))
+	if !strings.Contains(string(deepDiag), "vpn://[REDACTED]") {
+		t.Errorf("глубоко вложенный vpn:// не заменён на vpn://[REDACTED]")
+	}
+
+	// Глубокий Xray last_config (14 уровней внутри doc.config) собирает все ключи IsCredentialKey.
+	const deepXrayKey = "DeepXrayAuthPayloadSecret14Levels9988"
+	deepXrayInner := `{"containers":[{"container":"amnezia-xray","xray":{"last_config":"{\"outbounds\":[{\"protocol\":\"vless\",\"settings\":{\"vnext\":[{\"address\":\"node1.example\",\"port\":443,\"users\":[{\"authPayload\":\"` + deepXrayKey + `\"}]}]}}]}"}}]}`
+	deepCloudResp := `{"http_status":500,"config":"vpn://` + base64.RawURLEncoding.EncodeToString([]byte(deepXrayInner)) + `"}`
+	e.svc.writeDiag("a9b8c7d6", kernelMihomo, fetchResult{
+		Body:   []byte(deepCloudResp),
+		Status: 500,
+	}, nodes.ParseResult{Format: "vpn"})
+	_, _, deepXrayDiag := rtReadDiag(t, filepath.Join(rtDiagDir(e), "a9b8c7d6."+kernelMihomo+".json"))
+	if strings.Contains(string(deepXrayDiag), deepXrayKey) {
+		t.Errorf("collectDiagJSONSecrets пропустил секрет на глубине >10 внутри last_config")
+	}
+
+	// Невалидный/усечённый распакованный JSON внутри doc["config"] закрывается fail-closed (vpn://[REDACTED]),
+	// а слишком глубокий внешний конверт с полем "config" не пропускает сырой base64.
+	const badInnerSec = "BadInnerConfigSecretLeak7788"
+	badInnerCloud := `{"config":"` + base64.RawURLEncoding.EncodeToString([]byte(`{"password":"`+badInnerSec)) + `","status":"ok"}`
+	e.svc.writeDiag("b8c7d6e5", kernelMihomo, fetchResult{Body: []byte(badInnerCloud), Status: 200}, nodes.ParseResult{Format: "vpn"})
+	_, _, badInnerDiag := rtReadDiag(t, filepath.Join(rtDiagDir(e), "b8c7d6e5."+kernelMihomo+".json"))
+	if strings.Contains(string(badInnerDiag), badInnerSec) || !strings.Contains(string(badInnerDiag), "vpn://[REDACTED]") {
+		t.Errorf("невалидный распакованный config должен закрываться в vpn://[REDACTED]")
+	}
+	const deepRawB64 = "eJzDeepEnvelopeRawBase64Secret990011223344"
+	deepEnv := `{"config":"` + deepRawB64 + `","pad":` + strings.Repeat("[", maxDiagJSONDepth+8) + "1" + strings.Repeat("]", maxDiagJSONDepth+8) + `}`
+	e.svc.writeDiag("c7d6e5f4", kernelMihomo, fetchResult{Body: []byte(deepEnv), Status: 500}, nodes.ParseResult{})
+	_, _, deepEnvDiag := rtReadDiag(t, filepath.Join(rtDiagDir(e), "c7d6e5f4."+kernelMihomo+".json"))
+	if strings.Contains(string(deepEnvDiag), deepRawB64[:12]) || !strings.Contains(string(deepEnvDiag), "vpn://[REDACTED]") {
+		t.Errorf("глубокий JSON-конверт с config должен закрываться fail-closed")
 	}
 }
 

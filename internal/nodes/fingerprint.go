@@ -23,7 +23,7 @@ var xrayFingerprints = setOf(
 	"chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq",
 	"random", "randomized", "randomizednoalpn", "unsafe",
 	// ModernFingerprints
-	"hellochrome_120", "hellochrome_131", "hellochrome_133",
+	"hellochrome_120", "hellochrome_131", "hellochrome_133", "hellochrome_155",
 	"hellofirefox_120", "hellofirefox_148",
 	"helloios_13", "helloios_14", "helloedge_106", "hellosafari_26_3",
 	"hello360_11_0", "helloqq_11_1",

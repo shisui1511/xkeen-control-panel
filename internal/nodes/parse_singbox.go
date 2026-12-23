@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ParseSingbox разбирает JSON sing-box: объект с outbounds или массив outbound.
@@ -66,19 +67,46 @@ func singboxServiceType(t string) bool {
 	return false
 }
 
-func singboxOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceError) {
-	typ := strings.ToLower(strings.TrimSpace(strOf(ob["type"])))
-	if singboxServiceType(typ) {
-		return Node{}, true, nil
+func singboxHysteria2IR(ob map[string]any, n *Node) {
+	n.Protocol = "hysteria2"
+	n.Password = strOf(ob["password"])
+	h := &Hysteria2{}
+	if o := mapOf(ob["obfs"]); o != nil {
+		h.Obfs = strOf(o["type"])
+		h.ObfsPassword = strOf(o["password"])
 	}
-	host, port := strOf(ob["server"]), intOf(ob["server_port"])
-	n = Node{Name: strOf(ob["tag"]), Origin: OriginSingbox, Format: "json"}
-	alwaysTLS := false
+	h.Up = singboxMbps(ob["up_mbps"])
+	h.Down = singboxMbps(ob["down_mbps"])
+	var ports []string
+	for _, p := range strListOf(ob["server_ports"]) {
+		ports = append(ports, strings.ReplaceAll(p, ":", "-"))
+	}
+	h.Ports = strings.Join(ports, ",")
+	n.Hy2 = h
+}
+
+func singboxAnyTLSIR(ob map[string]any, n *Node) {
+	n.Protocol = "anytls"
+	n.Password = strOf(ob["password"])
+	check := parseDurationSeconds(ob["idle_session_check_interval"])
+	timeout := parseDurationSeconds(ob["idle_session_timeout"])
+	minIdle := intOf(ob["min_idle_session"])
+	if check > 0 || timeout > 0 || minIdle > 0 {
+		n.AnyTLS = &AnyTLSOpts{
+			IdleSessionCheckInterval: check,
+			IdleSessionTimeout:       timeout,
+			MinIdleSession:           minIdle,
+		}
+	}
+}
+
+func populateSingboxOutboundProto(typ string, ob map[string]any, n *Node) (alwaysTLS bool, wgHost string, wgPort int, err *SourceError) {
 	switch typ {
 	case "vless":
 		n.Protocol = "vless"
 		n.UUID = strOf(ob["uuid"])
 		n.Flow = strOf(ob["flow"])
+		n.Encryption = strOf(ob["encryption"])
 		n.PacketEncoding = strOf(ob["packet_encoding"])
 	case "vmess":
 		n.Protocol = "vmess"
@@ -102,21 +130,7 @@ func singboxOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceErr
 		n.UUID = strOf(ob["username"])
 		n.Password = strOf(ob["password"])
 	case "hysteria2":
-		n.Protocol = "hysteria2"
-		n.Password = strOf(ob["password"])
-		h := &Hysteria2{}
-		if o := mapOf(ob["obfs"]); o != nil {
-			h.Obfs = strOf(o["type"])
-			h.ObfsPassword = strOf(o["password"])
-		}
-		h.Up = singboxMbps(ob["up_mbps"])
-		h.Down = singboxMbps(ob["down_mbps"])
-		var ports []string
-		for _, p := range strListOf(ob["server_ports"]) {
-			ports = append(ports, strings.ReplaceAll(p, ":", "-"))
-		}
-		h.Ports = strings.Join(ports, ",")
-		n.Hy2 = h
+		singboxHysteria2IR(ob, n)
 		alwaysTLS = true
 	case "tuic":
 		n.Protocol = "tuic"
@@ -128,16 +142,51 @@ func singboxOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceErr
 			ReduceRTT:         truthyOf(ob["zero_rtt_handshake"]),
 		}
 		alwaysTLS = true
+	case "anytls":
+		singboxAnyTLSIR(ob, n)
+		alwaysTLS = true
 	case "wireguard":
 		n.Protocol = "wireguard"
-		var h string
-		var p int
-		n.WG, h, p = singboxWireGuardIR(ob)
-		if host == "" {
-			host, port = h, p
-		}
+		n.WG, wgHost, wgPort, err = singboxWireGuardIR(ob)
 	default:
-		return Node{}, false, NewError(CodeUnsupportedType, "type", fragmentOf(typ))
+		err = NewError(CodeUnsupportedType, "type", fragmentOf(typ))
+	}
+	return alwaysTLS, wgHost, wgPort, err
+}
+
+func finalizeSingboxOutboundMeta(typ string, ob map[string]any, alwaysTLS bool, n *Node) {
+	if typ != "wireguard" {
+		singboxTLSIR(n, ob, alwaysTLS)
+		singboxTransportIR(n, mapOf(ob["transport"]))
+	}
+	if n.Protocol == "vless" && isLegacyXTLSFlow(n.Flow) {
+		if n.TLS == nil {
+			n.TLS = &TLS{}
+		}
+		n.TLS.LegacyXTLS = true
+	}
+	if strings.TrimSpace(strOf(ob["detour"])) != "" {
+		if n.TLS == nil {
+			n.TLS = &TLS{}
+		}
+		n.TLS.SubTLS = "detour"
+	}
+	n.Text = marshalIndent(ob)
+}
+
+func singboxOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceError) {
+	typ := strings.ToLower(strings.TrimSpace(strOf(ob["type"])))
+	if singboxServiceType(typ) {
+		return Node{}, true, nil
+	}
+	host, port := strOf(ob["server"]), intOf(ob["server_port"])
+	n = Node{Name: strOf(ob["tag"]), Origin: OriginSingbox, Format: "json"}
+	alwaysTLS, wgHost, wgPort, perr := populateSingboxOutboundProto(typ, ob, &n)
+	if perr != nil {
+		return Node{}, false, perr
+	}
+	if typ == "wireguard" && host == "" {
+		host, port = wgHost, wgPort
 	}
 	if host == "" || port < 1 || port > 65535 {
 		return Node{}, false, NewError(CodeUnrecognized, "type", fragmentOf(typ))
@@ -146,12 +195,23 @@ func singboxOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceErr
 	if n.Name == "" {
 		n.Name = defaultName(host, port)
 	}
-	if typ != "wireguard" {
-		singboxTLSIR(&n, ob, alwaysTLS)
-		singboxTransportIR(&n, mapOf(ob["transport"]))
-	}
-	n.Text = marshalIndent(ob)
+	finalizeSingboxOutboundMeta(typ, ob, alwaysTLS, &n)
 	return n, false, nil
+}
+
+// parseDurationSeconds разбирает интервал sing-box в целых секундах (число или "30s"/"1m").
+func parseDurationSeconds(v any) int {
+	if n := intOf(v); n > 0 {
+		return n
+	}
+	s := strings.TrimSpace(strOf(v))
+	if s == "" {
+		return 0
+	}
+	if d, err := time.ParseDuration(s); err == nil && d > 0 {
+		return int(d.Seconds())
+	}
+	return 0
 }
 
 // singboxMbps — скорость sing-box (число Мбит/с) в виде строки Mihomo.
@@ -200,10 +260,49 @@ func singboxTLSIR(n *Node, ob map[string]any, alwaysTLS bool) {
 	if u := mapOf(tls["utls"]); u != nil && (u["enabled"] == nil || truthyOf(u["enabled"])) {
 		t.Fingerprint = strOf(u["fingerprint"])
 	}
+	if ech := mapOf(tls["ech"]); len(ech) > 0 && truthyOf(ech["enabled"]) {
+		t.ECHEnabled = true
+		t.ECHConfig = singboxECHConfig(ech["config"])
+		t.ECHQueryServerName = strOf(ech["query_server_name"])
+	}
 	n.TLS = t
 	if realityOn {
 		n.Reality = &Reality{PublicKey: strOf(reality["public_key"]), ShortID: strOf(reality["short_id"])}
 	}
+}
+
+// singboxECHConfig извлекает base64 ECHConfigList из поля tls.ech.config
+// (массив строк PEM или одиночная строка PEM/base64).
+func singboxECHConfig(v any) string {
+	var lines []string
+	switch x := v.(type) {
+	case []any:
+		for _, e := range x {
+			if s := strings.TrimSpace(strOf(e)); s != "" {
+				lines = append(lines, s)
+			}
+		}
+	case []string:
+		for _, s := range x {
+			if s = strings.TrimSpace(s); s != "" {
+				lines = append(lines, s)
+			}
+		}
+	case string:
+		for _, s := range strings.Split(x, "\n") {
+			if s = strings.TrimSpace(s); s != "" {
+				lines = append(lines, s)
+			}
+		}
+	}
+	var b strings.Builder
+	for _, line := range lines {
+		if strings.HasPrefix(line, "-----") {
+			continue
+		}
+		b.WriteString(line)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // singboxCertPins переводит certificate_sha256 sing-box (SHA-256 всего
@@ -298,13 +397,14 @@ var awgKeys = map[string]string{
 	"i1": "i1", "i2": "i2", "i3": "i3", "i4": "i4", "i5": "i5",
 	"j1": "j1", "j2": "j2", "j3": "j3", "itime": "itime", "version": "version",
 	"header_protection_key": "header-protection-key", "content_padding_addition": "content-padding-addition",
+	"cpa":             "content-padding-addition",
 	"random_trailers": "random-trailers", "disable_cookies": "disable-cookies",
-	"rekey_after_time": "rekey-after-time", "rekey_timeout": "rekey-timeout",
+	"rekey_after_time": "rekey-after-time", "rekey": "rekey-after-time", "rekey_timeout": "rekey-timeout",
 	"reject_after_time": "reject-after-time", "keepalive_timeout": "keepalive-timeout",
 	"max_handshake_attempts": "max-handshake-attempts",
 }
 
-func singboxWireGuardIR(ob map[string]any) (wg *WireGuard, host string, port int) {
+func singboxWireGuardIR(ob map[string]any) (wg *WireGuard, host string, port int, err *SourceError) {
 	src := ob
 	if peers := listOf(ob["peers"]); len(peers) > 0 {
 		if p := mapOf(peers[0]); p != nil {
@@ -316,12 +416,28 @@ func singboxWireGuardIR(ob map[string]any) (wg *WireGuard, host string, port int
 		}
 	}
 	wg = &WireGuard{
-		PrivateKey:    strOf(ob["private_key"]),
-		PeerPublicKey: pickStr(src, "peer_public_key", "public_key"),
-		PreSharedKey:  pickStr(src, "pre_shared_key"),
-		MTU:           intOf(ob["mtu"]),
-		Address:       strListOf(pickAny(ob, "local_address", "address")),
-		AllowedIPs:    strListOf(src["allowed_ips"]),
+		PrivateKey:              normWGKeyStdBase64(strOf(ob["private_key"])),
+		PeerPublicKey:           normWGKeyStdBase64(pickStr(src, "peer_public_key", "public_key")),
+		PreSharedKey:            normWGKeyStdBase64(pickStr(src, "pre_shared_key")),
+		MTU:                     intOf(ob["mtu"]),
+		Address:                 strListOf(pickAny(ob, "local_address", "address")),
+		AllowedIPs:              strListOf(src["allowed_ips"]),
+		KeepAlive:               intOf(pickAny(src, "persistent_keepalive_interval", "persistent_keepalive", "keepalive")),
+		RemoteDNSResolve:        truthyOf(pickAny(ob, "remote_dns_resolve", "remote-dns-resolve")),
+		RefreshServerIPInterval: intOf(pickAny(ob, "refresh_server_ip_interval", "refresh-server-ip-interval")),
+	}
+	if wg.KeepAlive == 0 {
+		wg.KeepAlive = intOf(pickAny(ob, "persistent_keepalive_interval", "persistent_keepalive", "keepalive"))
+	}
+	rawStack := pickAny(ob, "ip_stack", "ip-stack")
+	if sm := mapOf(rawStack); sm != nil {
+		wg.IPStack = strOf(sm["mode"])
+		wg.CongestionController = pickStr(sm, "congestion_controller", "congestion-controller")
+	} else if s := strOf(rawStack); s != "" {
+		wg.IPStack = s
+	}
+	if wg.CongestionController == "" {
+		wg.CongestionController = pickStr(ob, "congestion_controller", "congestion-controller")
 	}
 	switch r := src["reserved"].(type) {
 	case []any:
@@ -338,7 +454,7 @@ func singboxWireGuardIR(ob map[string]any) (wg *WireGuard, host string, port int
 	awg := map[string]any{}
 	collect := func(m map[string]any) {
 		for k, v := range m {
-			if name, ok := awgKeys[strings.ToLower(k)]; ok {
+			if name, ok := awgKeys[strings.ToLower(strings.ReplaceAll(k, "-", "_"))]; ok {
 				awg[name] = v
 			}
 		}
@@ -346,11 +462,15 @@ func singboxWireGuardIR(ob map[string]any) (wg *WireGuard, host string, port int
 	collect(ob)
 	collect(mapOf(ob["amnezia_wg"]))
 	collect(mapOf(ob["awg"]))
+	collect(mapOf(ob["amnezia-wg-option"]))
 	if len(awg) > 0 {
+		if conflict := ValidateAWGConflict(awg, ""); conflict != nil {
+			return nil, "", 0, conflict
+		}
 		wg.AWG = awg
 		wg.AWGVersion = awgVersionOf(awg)
 	}
-	return wg, host, port
+	return wg, host, port, nil
 }
 
 // pickAny — первое непустое значение из перечисленных ключей карты.

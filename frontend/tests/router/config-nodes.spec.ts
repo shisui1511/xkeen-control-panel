@@ -5,6 +5,7 @@ import { randomInt } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { deflateSync } from 'node:zlib';
 import {
   test,
   expect,
@@ -817,6 +818,7 @@ test(
     const err = page.getByTestId('nodes-preview-error');
     await expect(err).toBeVisible({ timeout: T.action });
     await expect(err.locator('strong')).toHaveText(/\S/);
+    await expect(page.locator('#nodes-add-input')).toHaveAttribute('aria-invalid', 'true');
     await expect(page.getByTestId('nodes-add-submit')).toBeDisabled();
     // пустой рамки нет: ни строк подписок, ни «Моих узлов»
     await expect(page.getByTestId('nodes-preview-sub')).toHaveCount(0);
@@ -828,6 +830,7 @@ test(
     // «Очистить» убирает ввод и предпросмотр, фокус возвращается в поле
     await page.getByTestId('nodes-add-clear').click();
     await expect(page.locator('#nodes-add-input')).toHaveValue('');
+    await expect(page.locator('#nodes-add-input')).not.toHaveAttribute('aria-invalid', 'true');
     await expect(page.locator('#nodes-add-input')).toBeFocused();
     await expect(page.getByTestId('nodes-preview')).toHaveCount(0);
 
@@ -863,10 +866,37 @@ test(
     await expect(page.getByTestId('nodes-preview-my')).toBeVisible({ timeout: T.action });
     await expect(page.getByTestId('nodes-add-submit')).toBeEnabled();
 
-    // файл снимается чипом — ввод и предпросмотр исчезают
+    // файл снимается чипом — ввод и предпросмотр исчезают, фокус возвращается в поле ввода
     await page.getByTestId('nodes-add-files').getByRole('button').click();
     await expect(page.getByTestId('nodes-add-files')).toHaveCount(0);
     await expect(page.getByTestId('nodes-preview')).toHaveCount(0);
+    await expect(page.locator('#nodes-add-input')).toBeFocused();
+
+    // контейнер .vpn (qCompress 4B + zlib JSON amnezia-awg2) принимается фильтром accept и разбирается сервером
+    await expect(page.getByTestId('nodes-add-file')).toHaveAttribute('accept', /\.vpn/);
+    const wgConf =
+      '[Interface]\nPrivateKey = aGVsbG93b3JsZHRoaXNpc2EzdHdvYnl0ZWtleTAwMDE=\nAddress = 10.66.66.2/32\nVersion = 3.1\nJc = 4\nJmin = 10\nJmax = 50\nS1 = 20\nS2 = 30\nH1 = 101\nH2 = 201\nH3 = 301\nH4 = 401\nHeaderProtectionKey = aGVhZGVycHJvdGVjdGlvbmtleTMyYnl0ZXM5ODc2NTQ=\n\n[Peer]\nPublicKey = cGVlcnB1YmxpY2tleXRoaXNpc2EzdHdvYnl0ZWtleTA=\nEndpoint = node11.example:51820\nAllowedIPs = 0.0.0.0/0\n';
+    const rawVpnJson = Buffer.from(
+      JSON.stringify({
+        config_version: 2,
+        description: 'RT AWG31 VPN',
+        containers: [{ container: 'amnezia-awg2', awg: { last_config: wgConf } }]
+      }),
+      'utf8'
+    );
+    const hdr = Buffer.alloc(4);
+    hdr.writeUInt32BE(rawVpnJson.length, 0);
+    const vpnPayload =
+      'vpn://' + Buffer.concat([hdr, deflateSync(rawVpnJson)]).toString('base64url');
+    await page.getByTestId('nodes-add-file').setInputFiles({
+      name: 'profile.vpn',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from(vpnPayload, 'utf8')
+    });
+    await expect(page.getByTestId('nodes-preview-my')).toBeVisible({ timeout: T.action });
+    await expect(page.getByTestId('nodes-add-submit')).toBeEnabled();
+    await page.getByTestId('nodes-add-files').getByRole('button').click();
+    await expect(page.getByTestId('nodes-add-files')).toHaveCount(0);
 
     await guard.assertClean();
   }

@@ -25,10 +25,11 @@ var previewKernels = []string{kernelXray, kernelMihomo}
 // subCandidate — подписка из предпросмотра: ответы провайдера по установленным
 // ядрам и представление для клиента. Хранится под токеном.
 type subCandidate struct {
-	line int
-	url  string
-	name string
-	meta Meta
+	line  int
+	url   string
+	name  string
+	meta  Meta
+	cloud *CloudSubscriptionConfig
 	// kernels — только установленные ядра; неустановленное не запрашивалось.
 	kernels map[string]*kernelOutcome
 	view    PreviewSubscription
@@ -119,8 +120,24 @@ func (s *Service) previewSubscriptions(ctx context.Context, urls []nodes.URLItem
 // previewOne запрашивает одну подписку и строит кандидата.
 func (s *Service) previewOne(ctx context.Context, item nodes.URLItem, kernels []string, hwid string) (*subCandidate, error) {
 	c := &subCandidate{line: item.Line, url: item.URL, kernels: map[string]*kernelOutcome{}}
+	if item.Cloud != nil {
+		c.cloud = cloudConfigFromAPI(item.Cloud)
+		// Ключ X25519 (и ClientUUID для VLESS) генерируется до проверки наличия
+		// ядер, чтобы при Add персистентная пара всегда сохранялась в секции.
+		if _, _, err := s.ensureCloudKeys(c.cloud); err != nil {
+			return nil, err
+		}
+	}
 	if len(kernels) > 0 {
-		res, err := s.fetchAll(ctx, item.URL, hwid, false, kernels)
+		var (
+			res map[string]*kernelOutcome
+			err error
+		)
+		if c.cloud != nil {
+			res, err = s.fetchCloudAll(ctx, item.URL, c.cloud, kernels)
+		} else {
+			res, err = s.fetchAll(ctx, item.URL, hwid, false, kernels)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -141,6 +158,9 @@ func (s *Service) previewOne(ctx context.Context, item nodes.URLItem, kernels []
 	}
 	c.meta = previewMeta(s.d.Now(), c.kernels)
 	c.name = c.meta.Title
+	if c.name == "" && c.cloud != nil {
+		c.name = cloudFallbackName(c.cloud)
+	}
 	if c.name == "" {
 		c.name = hostOf(item.URL)
 	}
@@ -264,8 +284,9 @@ func mergeMeta(now time.Time, metas ...Meta) Meta {
 // состояние не попадают.
 func (c *subCandidate) liveSource(now time.Time) *LiveSource {
 	src := &LiveSource{Meta: c.meta, Kernels: map[string]*KernelLive{}}
-	// Подписка добавляется со своим адресом и общим HWID панели (HWID источника пуст).
-	src.Meta.Print = candidatePrint(SubscriptionConfig{URL: c.url})
+	// Подписка добавляется со своим адресом, облачными параметрами и общим HWID
+	// панели (HWID источника пуст).
+	src.Meta.Print = candidatePrint(SubscriptionConfig{URL: c.url, Cloud: c.cloud})
 	for _, k := range previewKernels {
 		oc := c.kernels[k]
 		if oc == nil {

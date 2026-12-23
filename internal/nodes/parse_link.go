@@ -19,16 +19,41 @@ const maxLinkBytes = 8192
 // ссылки в ошибку не попадает: он содержит секреты.
 func ParseLink(line string) (Node, error) {
 	line = strings.TrimSpace(line)
-	if len(line) > maxLinkBytes {
-		return Node{}, NewError(CodeTooLarge)
-	}
 	scheme, _, ok := strings.Cut(line, "://")
 	if !ok || scheme == "" {
+		if len(line) > maxLinkBytes {
+			return Node{}, NewError(CodeTooLarge)
+		}
 		return Node{}, NewError(CodeUnrecognized)
 	}
 	scheme = strings.ToLower(scheme)
 	if !validScheme(scheme) {
+		if len(line) > maxLinkBytes {
+			return Node{}, NewError(CodeTooLarge)
+		}
 		return Node{}, NewError(CodeUnrecognized)
+	}
+	if scheme == "vpn" {
+		if len(line) > MaxInputBytes {
+			return Node{}, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(MaxInputBytes))
+		}
+		res, cloudCfg, _, err := ParseVPN(line, MaxInputBytes)
+		if err != nil {
+			return Node{}, err
+		}
+		if cloudCfg != nil {
+			return Node{}, NewError(CodeVPNCloudActivationRequired)
+		}
+		if len(res.Nodes) == 0 {
+			return Node{}, NewError(CodeVPNMissingClientConfig)
+		}
+		if len(res.Nodes) > 1 {
+			return Node{}, NewError(CodeEditSingleNode)
+		}
+		return res.Nodes[0], nil
+	}
+	if len(line) > maxLinkBytes {
+		return Node{}, NewError(CodeTooLarge)
 	}
 
 	var (
@@ -50,11 +75,15 @@ func ParseLink(line string) (Node, error) {
 		n, err = parseHysteria(line, "hysteria")
 	case "tuic":
 		n, err = parseTUIC(line)
+	case "anytls":
+		n, err = parseAnyTLS(line)
+	case "ssr", "ssd":
+		return Node{}, NewError(CodeSSRRemoved, "scheme", scheme)
 	case "socks", "socks5":
 		n, err = parseSocksHTTP(line, "socks")
 	case "http", "http-proxy":
 		n, err = parseSocksHTTP(line, "http")
-	case "wireguard", "wg":
+	case "wireguard", "wg", "awg":
 		n, err = parseWireGuard(line)
 	default:
 		return Node{}, NewError(CodeUnknownScheme, "scheme", scheme)
@@ -223,14 +252,70 @@ func applyStream(n *Node, q map[string]string, defaultSecurity string) error {
 		Insecure:    queryInsecure(q),
 		PinSHA256:   splitList(pick(q, "pcs", "pinsha256", "pin_sha256")),
 	}
+	applyQueryECH(tls, q["ech"])
 	switch security {
-	case "tls", "xtls":
+	case "tls":
+		n.TLS = tls
+	case "xtls":
+		tls.LegacyXTLS = true
 		n.TLS = tls
 	case "reality":
 		n.TLS = tls
 		n.Reality = &Reality{PublicKey: strings.TrimSpace(q["pbk"]), ShortID: q["sid"], SpiderX: q["spx"]}
 	}
 	return nil
+}
+
+// applyQueryECH разбирает параметр ech из share-ссылки: доменное имя попадает в
+// ECHQueryServerName, base64/Xray-строка (в том числе domain+https://...) — в ECHConfig.
+func applyQueryECH(t *TLS, raw string) {
+	if t == nil {
+		return
+	}
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return
+	}
+	switch strings.ToLower(s) {
+	case "0", "false", "no", "off", "none":
+		return
+	}
+	t.ECHEnabled = true
+	if truthy(s) {
+		return
+	}
+	if strings.Contains(s, "://") {
+		if before, after, ok := strings.Cut(s, " "); ok && isECHDomainName(strings.TrimSpace(before)) && strings.Contains(after, "://") {
+			s = strings.TrimSpace(before) + "+" + strings.TrimSpace(after)
+		}
+		t.ECHConfig = s
+		return
+	}
+	if isECHDomainName(s) {
+		t.ECHQueryServerName = s
+		return
+	}
+	// В net/url.ParseQuery неэкранированный '+' в base64 превращается в пробел.
+	if strings.Contains(s, " ") {
+		if fixed := strings.ReplaceAll(s, " ", "+"); func() bool { _, err := decodeBase64Any(fixed); return err == nil }() {
+			t.ECHConfig = fixed
+			return
+		}
+	}
+	t.ECHConfig = s
+}
+
+func isECHDomainName(s string) bool {
+	if !strings.Contains(s, ".") || strings.HasPrefix(s, ".") || strings.HasSuffix(s, ".") {
+		return false
+	}
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func defaultName(host string, port int) string {
@@ -265,6 +350,12 @@ func parseVless(line string) (Node, error) {
 	}
 	if err := applyStream(&n, q, ""); err != nil {
 		return Node{}, err
+	}
+	if isLegacyXTLSFlow(n.Flow) {
+		if n.TLS == nil {
+			n.TLS = &TLS{}
+		}
+		n.TLS.LegacyXTLS = true
 	}
 	return n, nil
 }
@@ -388,6 +479,7 @@ func parseVmess(line string) (Node, error) {
 			Fingerprint: jsonString(m["fp"]),
 			Insecure:    queryInsecure(vmQ),
 		}
+		applyQueryECH(n.TLS, jsonString(m["ech"]))
 	}
 	return n, nil
 }
@@ -461,6 +553,9 @@ func parseShadowsocks(line string) (Node, error) {
 	if !ok || method == "" {
 		return Node{}, NewError(CodeUnrecognized)
 	}
+	if isRemovedStreamSSCipher(method) {
+		return Node{}, NewError(CodeSSCipherRemoved, "type", method)
+	}
 	host, portStr, err := net.SplitHostPort(hostport)
 	port, perr := strconv.Atoi(portStr)
 	if err != nil || perr != nil || host == "" || port < 1 || port > 65535 {
@@ -532,6 +627,7 @@ func parseHysteria(line, protocol string) (Node, error) {
 			PinSHA256: splitList(pick(q, "pinsha256", "pin_sha256")),
 		},
 	}
+	applyQueryECH(n.TLS, q["ech"])
 	if n.Name == "" {
 		n.Name = defaultName(host, port)
 	}
@@ -580,6 +676,65 @@ func parseTUIC(line string) (Node, error) {
 			PinSHA256: splitList(pick(q, "pinsha256", "pin_sha256")),
 		},
 	}
+	applyQueryECH(n.TLS, q["ech"])
+	if n.Name == "" {
+		n.Name = defaultName(host, port)
+	}
+	return n, nil
+}
+
+// parseAnyTLS разбирает URI anytls://[password@]host[:port]/?sni=...&insecure=1&fp=...&alpn=...&ech=...#Name.
+// При опущенном порте используется 443; литеральный IP в sni игнорируется (RFC 6066 / anytls-go).
+func parseAnyTLS(line string) (Node, error) {
+	body, name := splitFragment(line)
+	u, err := url.Parse(body)
+	if err != nil {
+		return Node{}, NewError(CodeUnrecognized)
+	}
+	host := u.Hostname()
+	if host == "" {
+		return Node{}, NewError(CodeUnrecognized)
+	}
+	port := 443
+	if ps := u.Port(); ps != "" {
+		p, perr := strconv.Atoi(ps)
+		if perr != nil || p < 1 || p > 65535 {
+			return Node{}, NewError(CodeUnrecognized)
+		}
+		port = p
+	}
+	q := lowerQuery(u.Query())
+	sni := pick(q, "sni", "peer", "servername")
+	if net.ParseIP(strings.Trim(sni, "[]")) != nil {
+		sni = ""
+	}
+	tls := &TLS{
+		Enabled:     true,
+		SNI:         sni,
+		ALPN:        splitList(q["alpn"]),
+		Fingerprint: q["fp"],
+		Insecure:    queryInsecure(q),
+		PinSHA256:   splitList(pick(q, "pcs", "pinsha256", "pin_sha256")),
+	}
+	applyQueryECH(tls, q["ech"])
+	n := Node{
+		Name:     name,
+		Protocol: "anytls",
+		Host:     host,
+		Port:     port,
+		Password: userPassword(u),
+		TLS:      tls,
+	}
+	check := intOf(pick(q, "idle_session_check_interval", "idle-session-check-interval"))
+	timeout := intOf(pick(q, "idle_session_timeout", "idle-session-timeout"))
+	minIdle := intOf(pick(q, "min_idle_session", "min-idle-session"))
+	if check > 0 || timeout > 0 || minIdle > 0 {
+		n.AnyTLS = &AnyTLSOpts{
+			IdleSessionCheckInterval: check,
+			IdleSessionTimeout:       timeout,
+			MinIdleSession:           minIdle,
+		}
+	}
 	if n.Name == "" {
 		n.Name = defaultName(host, port)
 	}
@@ -612,10 +767,37 @@ func parseSocksHTTP(line, protocol string) (Node, error) {
 	return n, nil
 }
 
-// validWGKey проверяет ключ WireGuard: base64 от 32 байт.
-func validWGKey(s string) bool {
-	data, err := base64.StdEncoding.DecodeString(s)
-	return err == nil && len(data) == 32
+// parseWGKey проверяет 32-байтовый ключ WireGuard/AmneziaWG в любом варианте
+// base64 (Std/URL, с '=' и без) и нормализует его к 44-символьному StdEncoding.
+func parseWGKey(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", false
+	}
+	b, err := decodeBase64Any(s)
+	if err != nil && strings.Contains(s, " ") {
+		// В net/url.ParseQuery неэкранированный '+' превращается в пробел.
+		b, err = decodeBase64Any(strings.ReplaceAll(s, " ", "+"))
+	}
+	if err != nil || len(b) != 32 {
+		return "", false
+	}
+	return base64.StdEncoding.EncodeToString(b), true
+}
+
+// awgQueryKeys — полный список нормализованных имён query-параметров AWG 1.0–3.1.
+var awgQueryKeys = []string{
+	"jc", "jmin", "jmax",
+	"s1", "s2", "s3", "s4",
+	"h1", "h2", "h3", "h4",
+	"i1", "i2", "i3", "i4", "i5",
+	"j1", "j2", "j3", "itime",
+	"version",
+	"contentpaddingaddition", "cpa",
+	"randomtrailers", "disablecookies",
+	"rekeyaftertime", "rekey",
+	"rekeytimeout", "rejectaftertime",
+	"keepalivetimeout", "maxhandshakeattempts",
 }
 
 func parseWireGuard(line string) (Node, error) {
@@ -648,20 +830,36 @@ func parseWireGuard(line string) (Node, error) {
 	if u.User != nil {
 		priv = u.User.Username()
 	}
-	pub := q["publickey"]
+	if priv == "" {
+		priv = pick(q, "privatekey", "secretkey")
+	}
+	pub := pick(q, "publickey", "peerpublickey")
 	if priv == "" || pub == "" {
 		return Node{}, NewError(CodeWGMissingKey)
 	}
-	psk := pick(q, "presharedkey", "psk")
-	if !validWGKey(priv) || !validWGKey(pub) || (psk != "" && !validWGKey(psk)) {
+	privNorm, okPriv := parseWGKey(priv)
+	pubNorm, okPub := parseWGKey(pub)
+	if !okPriv || !okPub {
 		return Node{}, NewError(CodeUnrecognized)
 	}
+	psk := pick(q, "presharedkey", "psk")
+	pskNorm := ""
+	if psk != "" {
+		var okPSK bool
+		pskNorm, okPSK = parseWGKey(psk)
+		if !okPSK {
+			return Node{}, NewError(CodeUnrecognized)
+		}
+	}
 	wg := &WireGuard{
-		PrivateKey:    priv,
-		PeerPublicKey: pub,
-		PreSharedKey:  psk,
-		Address:       splitList(q["address"]),
-		AllowedIPs:    splitList(q["allowedips"]),
+		PrivateKey:           privNorm,
+		PeerPublicKey:        pubNorm,
+		PreSharedKey:         pskNorm,
+		Address:              splitList(pick(q, "address", "ip")),
+		DNS:                  splitList(q["dns"]),
+		AllowedIPs:           splitList(q["allowedips"]),
+		IPStack:              q["ipstack"],
+		CongestionController: q["congestioncontroller"],
 	}
 	if mtu := q["mtu"]; mtu != "" {
 		v, err := strconv.Atoi(mtu)
@@ -670,6 +868,27 @@ func parseWireGuard(line string) (Node, error) {
 		}
 		wg.MTU = v
 	}
+	if ka := pick(q, "persistentkeepalive", "keepalive"); ka != "" {
+		v, err := strconv.Atoi(ka)
+		if err != nil || v < 0 {
+			return Node{}, NewError(CodeUnrecognized)
+		}
+		wg.KeepAlive = v
+	}
+	if v := q["remotednsresolve"]; v != "" {
+		b, err := parseBoolValue(v)
+		if err != nil {
+			return Node{}, NewError(CodeUnrecognized)
+		}
+		wg.RemoteDNSResolve = b
+	}
+	if v := q["refreshserveripinterval"]; v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return Node{}, NewError(CodeUnrecognized)
+		}
+		wg.RefreshServerIPInterval = n
+	}
 	for _, r := range splitList(q["reserved"]) {
 		v, err := strconv.Atoi(r)
 		if err != nil || v < 0 || v > 255 {
@@ -677,6 +896,33 @@ func parseWireGuard(line string) (Node, error) {
 		}
 		wg.Reserved = append(wg.Reserved, v)
 	}
+
+	awg := &AWGOptions{RawOptions: map[string]any{}}
+	if hpk := q["headerprotectionkey"]; hpk != "" {
+		hpkNorm, ok := parseWGKey(hpk)
+		if !ok {
+			return Node{}, NewError(CodeUnrecognized)
+		}
+		awg.HeaderProtectionKey = hpkNorm
+	}
+	for _, k := range awgQueryKeys {
+		val := q[k]
+		if val == "" {
+			continue
+		}
+		if !awg.Set(k, val) {
+			return Node{}, NewError(CodeUnrecognized)
+		}
+	}
+	if !awg.IsEmpty() {
+		wg.AWGVersion = InferAWGVersion(awg)
+		opt := awgOptionsMap(awg, wg.AWGVersion)
+		if conflict := ValidateAWGConflict(opt, awg.Version); conflict != nil {
+			return Node{}, conflict
+		}
+		wg.AWG = opt
+	}
+
 	n := Node{Name: name, Protocol: "wireguard", Host: host, Port: port, WG: wg}
 	if n.Name == "" {
 		n.Name = defaultName(host, port)

@@ -2033,6 +2033,27 @@ export const mihomoSchema = {
               en: 'Enable TUIC 0-RTT handshake for faster reconnects.'
             }
           },
+          'idle-session-check-interval': {
+            type: 'integer',
+            description: {
+              ru: `Интервал проверки неактивных сессий пула AnyTLS в секундах.`,
+              en: 'AnyTLS idle session check interval in seconds.'
+            }
+          },
+          'idle-session-timeout': {
+            type: 'integer',
+            description: {
+              ru: `Таймаут закрытия неактивных сессий пула AnyTLS в секундах.`,
+              en: 'AnyTLS idle session timeout in seconds.'
+            }
+          },
+          'min-idle-session': {
+            type: 'integer',
+            description: {
+              ru: `Минимальное число предварительно открытых резервных сессий AnyTLS в пуле.`,
+              en: 'Minimum number of pre-warmed idle AnyTLS sessions kept in the pool.'
+            }
+          },
           'dialer-proxy': {
             type: 'string',
             description: {
@@ -2315,10 +2336,11 @@ export const mihomoSchema = {
             },
             properties: {
               version: {
-                type: 'string',
+                type: 'integer',
+                enum: [3],
                 description: {
-                  ru: `Селектор реализации AmneziaWG. Только "3" включает поведение AWG 3.x — AWG 3.1 тоже выбирается значением "3", а не "3.1".`,
-                  en: 'AmneziaWG implementation selector. Only "3" enables AWG 3.x behaviour — AWG 3.1 is still selected with "3", not "3.1".'
+                  ru: `Селектор реализации AmneziaWG (строго целое число 3, не строка "3" и не "3.1"). Указывается только для AWG 3.0/3.1; для AWG 1.0/1.5/2.0 поле version опускается.`,
+                  en: 'AmneziaWG implementation selector (strictly integer 3, not string "3" or "3.1"). Set only for AWG 3.0/3.1; omit version for AWG 1.0/1.5/2.0.'
                 }
               },
               jc: {
@@ -2546,7 +2568,7 @@ export const mihomoSchema = {
           },
           {
             if: {
-              properties: { type: { enum: ['ss', 'ssr', 'trojan', 'snell', 'hysteria2'] } },
+              properties: { type: { enum: ['ss', 'trojan', 'snell', 'hysteria2', 'anytls'] } },
               required: ['type']
             },
             then: { required: ['password'] }

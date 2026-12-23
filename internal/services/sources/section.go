@@ -62,15 +62,16 @@ type Interval struct {
 
 // SubscriptionConfig — секция src_<id> подписки (наполняется 145-08).
 type SubscriptionConfig struct {
-	Kind     string    `json:"kind"`
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	URL      string    `json:"url"`
-	Enabled  bool      `json:"enabled"`
-	Exclude  []string  `json:"exclude"`
-	Interval Interval  `json:"interval"`
-	HWID     string    `json:"hwid,omitempty"`
-	AddedAt  time.Time `json:"added_at"`
+	Kind     string                   `json:"kind"`
+	ID       string                   `json:"id"`
+	Name     string                   `json:"name"`
+	URL      string                   `json:"url"`
+	Enabled  bool                     `json:"enabled"`
+	Exclude  []string                 `json:"exclude"`
+	Interval Interval                 `json:"interval"`
+	HWID     string                   `json:"hwid,omitempty"`
+	AddedAt  time.Time                `json:"added_at"`
+	Cloud    *CloudSubscriptionConfig `json:"cloud,omitempty"`
 }
 
 // sectionName — имя секции источника.
