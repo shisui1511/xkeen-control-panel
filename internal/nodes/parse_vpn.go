@@ -606,7 +606,7 @@ func substituteVPNDNS(s, dns1, dns2 string) string {
 }
 
 func substituteVPNDNSInValue(v any, dns1, dns2 string, depth int) any {
-	if depth > 16 || v == nil {
+	if depth > maxJSONDepth || v == nil {
 		return v
 	}
 	switch x := v.(type) {
@@ -806,7 +806,7 @@ func extractWgQuickSecrets(iniText string) []string {
 // substituteXrayClientUUID подставляет $XRAY_CLIENT_UUID строго в поле "id"
 // элементов массивов "users" и "clients" внутри JSON-дерева Xray.
 func substituteXrayClientUUID(v any, clientUUID string, depth int) {
-	if depth > 16 || v == nil || clientUUID == "" {
+	if depth > maxJSONDepth || v == nil || clientUUID == "" {
 		return
 	}
 	switch x := v.(type) {
@@ -836,7 +836,7 @@ func hasUnresolvedVPNPlaceholder(s string) bool {
 }
 
 func hasUnresolvedVPNPlaceholderInValue(v any, depth int) bool {
-	if depth > 16 || v == nil {
+	if depth > maxJSONDepth || v == nil {
 		return false
 	}
 	switch x := v.(type) {
@@ -1374,7 +1374,7 @@ func collectAuthSecrets(v any) []string {
 	var out []string
 	var walk func(any, int)
 	walk = func(cur any, depth int) {
-		if depth > 8 || cur == nil {
+		if depth > maxJSONDepth || cur == nil {
 			return
 		}
 		switch x := cur.(type) {

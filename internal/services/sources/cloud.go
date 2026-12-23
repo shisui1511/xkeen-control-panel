@@ -873,7 +873,7 @@ func cloudConfigSecrets(cfg CloudSubscriptionConfig) []string {
 }
 
 func collectAnyStrings(v any, depth int, add func(string)) {
-	if depth > 8 || v == nil {
+	if depth > 64 || v == nil {
 		return
 	}
 	switch x := v.(type) {

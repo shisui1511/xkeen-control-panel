@@ -338,4 +338,25 @@ func TestRouterMask(t *testing.T) {
 	if !strings.Contains(redactedEdge, `\"host\":\"node1.example\"`) {
 		t.Errorf("RedactSensitiveText повредил соседнее поле после '\\\\\"': %s", redactedEdge)
 	}
+
+	// Несколько неэкранированных пар на одной строке после ?token=, flow-map и усечённые незакрытые кавычки.
+	multiAndTrunc := strings.Join([]string{
+		"GET https://sub.example/api?token=UrlTokSecret33&v=1 password=AfterUrlPassword44",
+		"password: *REDACTED*PrefixedUnquotedSecret55",
+		"{auth: *REDACTED*, private_key: FlowMapPrivSecret66}",
+		`{"last_config":"{\"password\":\"TruncatedEscapedSecret77"}`,
+		`"password":"TruncatedEofSecret88`,
+	}, "\n")
+	redactedMulti := utils.RedactSensitiveText(multiAndTrunc)
+	for _, leak := range []string{
+		"UrlTokSecret33", "AfterUrlPassword44", "PrefixedUnquotedSecret55",
+		"FlowMapPrivSecret66", "TruncatedEscapedSecret77", "TruncatedEofSecret88",
+	} {
+		if strings.Contains(redactedMulti, leak) {
+			t.Errorf("RedactSensitiveText оставил секрет %q…: %s", leak[:8], redactedMulti)
+		}
+	}
+	if !strings.Contains(redactedMulti, "&v=1") {
+		t.Errorf("RedactSensitiveText затёр безопасный хвост URL '&v=1': %s", redactedMulti)
+	}
 }

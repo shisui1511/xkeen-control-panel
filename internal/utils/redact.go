@@ -40,10 +40,8 @@ var (
 	// sensitiveKVQuotedPrefixRegex matches the key/separator and opening quote (including JSON-escaped \") of quoted sensitive values.
 	sensitiveKVQuotedPrefixRegex = regexp.MustCompile(`(?i)((?:\\*["'])?\b` + sensitiveKeyAlt + `\b(?:\\*["'])?\s*[:=]\s*)(\\"|["'])`)
 
-	// sensitiveKVRegex matches unquoted sensitive values in logs/configs. The
-	// value must not start with whitespace, quote, backslash-quote, or '[' so quoted values,
-	// arrays, and [*REDACTED*] markers are preserved intact.
-	sensitiveKVRegex = regexp.MustCompile(`(?i)((?:\\*["'])?\b` + sensitiveKeyAlt + `\b(?:\\*["'])?\s*[:=]\s*)([^\s"'\\\[\r\n}][^"'\r\n}]*)`)
+	// sensitiveKVUnquotedPrefixRegex matches the key and separator of unquoted sensitive key-value pairs.
+	sensitiveKVUnquotedPrefixRegex = regexp.MustCompile(`(?i)((?:\\*["'])?\b` + sensitiveKeyAlt + `\b(?:\\*["'])?\s*[:=]\s*)`)
 
 	// lanIPRegex matches private IPv4 addresses (RFC 1918).
 	lan192Regex = regexp.MustCompile(`\b192\.168\.(\d{1,3})\.(\d{1,3})\b`)
@@ -423,59 +421,57 @@ func redactSensitiveJSONObjects(s string) string {
 	return b.String()
 }
 
-// findMatchingQuoteEnd returns the start and end indices of the closing quote
-// matching qOpen (which starts at valStart - len(qOpen)) on the same line, or -1, -1.
-func findMatchingQuoteEnd(s string, valStart int, qOpen string) (closeStart, closeEnd int) {
+// findMatchingQuoteEnd returns the start/end indices of the closing quote matching
+// qOpen on the same line and closed=true; if the value is truncated by EOL, EOF,
+// or an outer unescaped '"' (for `\"`), returns the truncation offset and closed=false
+// so callers redact fail-closed instead of leaking truncated secrets.
+func findMatchingQuoteEnd(s string, valStart int, qOpen string) (closeStart, closeEnd int, closed bool) {
 	switch qOpen {
 	case `\"`:
 		for i := valStart; i < len(s); i++ {
-			if s[i] == '\r' || s[i] == '\n' {
-				return -1, -1
+			if s[i] == '\r' || s[i] == '\n' || s[i] == '"' {
+				return i, i, false
 			}
 			if strings.HasPrefix(s[i:], `\\\\`) || strings.HasPrefix(s[i:], `\\\"`) {
 				i += 3
 				continue
 			}
 			if strings.HasPrefix(s[i:], `\"`) {
-				return i, i + 2
+				return i, i + 2, true
 			}
 			if strings.HasPrefix(s[i:], `\\`) {
 				i++
 				continue
 			}
-			if s[i] == '"' {
-				// Outer JSON string ended without \"
-				return -1, -1
-			}
 		}
 	case `"`:
 		for i := valStart; i < len(s); i++ {
 			if s[i] == '\r' || s[i] == '\n' {
-				return -1, -1
+				return i, i, false
 			}
 			if s[i] == '\\' {
 				i++
 				continue
 			}
 			if s[i] == '"' {
-				return i, i + 1
+				return i, i + 1, true
 			}
 		}
 	case `'`:
 		for i := valStart; i < len(s); i++ {
 			if s[i] == '\r' || s[i] == '\n' {
-				return -1, -1
+				return i, i, false
 			}
 			if s[i] == '\'' {
 				if i+1 < len(s) && s[i+1] == '\'' {
 					i++
 					continue
 				}
-				return i, i + 1
+				return i, i + 1, true
 			}
 		}
 	}
-	return -1, -1
+	return len(s), len(s), false
 }
 
 func redactSensitiveKVQuoted(s string) string {
@@ -492,20 +488,18 @@ func redactSensitiveKVQuoted(s string) string {
 		qOpen := s[searchFrom+loc[4] : searchFrom+loc[5]]
 		valStart := searchFrom + loc[1]
 
-		closeStart, closeEnd := findMatchingQuoteEnd(s, valStart, qOpen)
-		if closeStart < 0 {
-			searchFrom = valStart
-			continue
-		}
+		closeStart, closeEnd, closed := findMatchingQuoteEnd(s, valStart, qOpen)
 		val := s[valStart:closeStart]
 		b.WriteString(s[last:matchStart])
-		if isAlreadyMasked(val) {
+		if closed && isAlreadyMasked(val) {
 			b.WriteString(s[matchStart:closeEnd])
 		} else {
 			b.WriteString(prefix)
 			b.WriteString(qOpen)
 			b.WriteString("*REDACTED*")
-			b.WriteString(qOpen)
+			if closed {
+				b.WriteString(qOpen)
+			}
 		}
 		last = closeEnd
 		searchFrom = closeEnd
@@ -543,25 +537,94 @@ func redactSensitiveKVArrays(s string) string {
 	return b.String()
 }
 
-func redactSensitiveUnquotedKV(s string) string {
-	idx := sensitiveKVRegex.FindAllStringSubmatchIndex(s, -1)
-	if len(idx) == 0 {
-		return s
+func isUnquotedValueDelim(c byte) bool {
+	switch c {
+	case ' ', '\t', '&', ',', ';', ')', ']', '}', '\r', '\n':
+		return true
 	}
-	var b strings.Builder
-	b.Grow(len(s))
-	last := 0
-	for _, m := range idx {
-		b.WriteString(s[last:m[0]])
-		prefix := s[m[2]:m[3]]
-		val := s[m[4]:m[5]]
-		if strings.HasPrefix(val, "*REDACTED*") || strings.HasPrefix(val, "[REDACTED]") {
-			b.WriteString(s[m[0]:m[1]])
-		} else {
-			b.WriteString(prefix)
-			b.WriteString("*REDACTED*")
+	return false
+}
+
+func leadingMaskedTokenLen(s string) int {
+	for _, tok := range []string{"[*REDACTED*]", "*REDACTED*", "[REDACTED]"} {
+		if strings.HasPrefix(s, tok) {
+			if len(s) == len(tok) || isUnquotedValueDelim(s[len(tok)]) {
+				return len(tok)
+			}
 		}
-		last = m[1]
+	}
+	return 0
+}
+
+func redactSensitiveUnquotedKV(s string) string {
+	var b strings.Builder
+	last := 0
+	searchFrom := 0
+	for searchFrom < len(s) {
+		loc := sensitiveKVUnquotedPrefixRegex.FindStringSubmatchIndex(s[searchFrom:])
+		if loc == nil {
+			break
+		}
+		matchStart := searchFrom + loc[0]
+		prefix := s[searchFrom+loc[2] : searchFrom+loc[3]]
+		valStart := searchFrom + loc[1]
+		if valStart >= len(s) {
+			break
+		}
+		c := s[valStart]
+		if c == '\r' || c == '\n' || c == '"' || c == '\'' || c == '\\' || c == '[' || c == '{' || c == '}' {
+			searchFrom = valStart
+			continue
+		}
+
+		lineEnd := valStart
+		for lineEnd < len(s) && s[lineEnd] != '\r' && s[lineEnd] != '\n' {
+			lineEnd++
+		}
+		restLine := s[valStart:lineEnd]
+		if mlen := leadingMaskedTokenLen(restLine); mlen > 0 {
+			searchFrom = valStart + mlen
+			continue
+		}
+
+		valEnd := lineEnd
+		if br := strings.IndexByte(restLine, '}'); br >= 0 {
+			valEnd = valStart + br
+		}
+		if strings.HasSuffix(prefix, "=") {
+			// Compact key=value pairs in URLs and log lines end at token delimiters.
+			for i := valStart; i < valEnd; i++ {
+				if isUnquotedValueDelim(s[i]) || s[i] == '"' || s[i] == '\'' {
+					valEnd = i
+					break
+				}
+			}
+		} else if nextLoc := sensitiveKVUnquotedPrefixRegex.FindStringSubmatchIndex(s[valStart:valEnd]); nextLoc != nil && nextLoc[0] > 0 {
+			cut := valStart + nextLoc[0]
+			for cut > valStart && (s[cut-1] == ' ' || s[cut-1] == '\t' || s[cut-1] == ',' || s[cut-1] == ';') {
+				cut--
+			}
+			if cut > valStart {
+				valEnd = cut
+			}
+		}
+		if valEnd <= valStart {
+			searchFrom = valStart + 1
+			continue
+		}
+		val := s[valStart:valEnd]
+		if isAlreadyMasked(val) {
+			searchFrom = valEnd
+			continue
+		}
+		b.WriteString(s[last:matchStart])
+		b.WriteString(prefix)
+		b.WriteString("*REDACTED*")
+		last = valEnd
+		searchFrom = valEnd
+	}
+	if last == 0 {
+		return s
 	}
 	b.WriteString(s[last:])
 	return b.String()

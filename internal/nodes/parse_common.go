@@ -184,26 +184,137 @@ func (l *limitedIndentBuf) Write(p []byte) (int, error) {
 	return l.buf.Write(p)
 }
 
-// marshalIndent — JSON с отступом в два пробела без экранирования HTML,
-// ограниченный maxMarshalIndentBytes. При превышении предела откатывается
-// на компактный JSON.
-func marshalIndent(v any) string {
-	lb := &limitedIndentBuf{limit: maxMarshalIndentBytes}
+// FormatJSONLimited сериализует v в JSON без экранирования HTML с отступом
+// в два пробела, никогда не выделяя буфер отступов больше limit байт (в отличие
+// от json.Encoder.SetIndent, который форматирует весь документ в памяти до записи).
+// Если форматированный JSON превышает limit, но компактный помещается в limit,
+// возвращает компактный JSON.
+func FormatJSONLimited(v any, limit int) (string, bool) {
+	if limit <= 0 {
+		return "", false
+	}
+	lb := &limitedIndentBuf{limit: limit + 2}
 	enc := json.NewEncoder(lb)
 	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
 	if err := enc.Encode(v); err != nil {
-		if errors.Is(err, errIndentLimitExceeded) {
-			cb := &limitedIndentBuf{limit: maxMarshalIndentBytes}
-			cenc := json.NewEncoder(cb)
-			cenc.SetEscapeHTML(false)
-			if cerr := cenc.Encode(v); cerr == nil {
-				return strings.TrimRight(cb.buf.String(), "\n")
+		return "", false
+	}
+	compact := bytes.TrimSpace(lb.buf.Bytes())
+	if len(compact) > limit {
+		return "", false
+	}
+	if pretty, ok := indentJSONBytesLimited(compact, limit); ok {
+		return pretty, true
+	}
+	return string(compact), true
+}
+
+func indentJSONBytesLimited(src []byte, limit int) (string, bool) {
+	var b bytes.Buffer
+	grow := len(src) * 2
+	if grow > limit {
+		grow = limit
+	}
+	b.Grow(grow)
+	depth := 0
+	inStr := false
+	writeByte := func(c byte) bool {
+		if b.Len()+1 > limit {
+			return false
+		}
+		b.WriteByte(c)
+		return true
+	}
+	writeIndent := func(d int) bool {
+		need := 1 + d*2
+		if b.Len()+need > limit {
+			return false
+		}
+		b.WriteByte('\n')
+		for k := 0; k < d; k++ {
+			b.WriteString("  ")
+		}
+		return true
+	}
+	for i := 0; i < len(src); i++ {
+		c := src[i]
+		if inStr {
+			if !writeByte(c) {
+				return "", false
+			}
+			if c == '\\' && i+1 < len(src) {
+				i++
+				if !writeByte(src[i]) {
+					return "", false
+				}
+				continue
+			}
+			if c == '"' {
+				inStr = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inStr = true
+			if !writeByte(c) {
+				return "", false
+			}
+		case '{', '[':
+			if !writeByte(c) {
+				return "", false
+			}
+			if i+1 < len(src) && ((c == '{' && src[i+1] == '}') || (c == '[' && src[i+1] == ']')) {
+				i++
+				if !writeByte(src[i]) {
+					return "", false
+				}
+				continue
+			}
+			depth++
+			if !writeIndent(depth) {
+				return "", false
+			}
+		case '}', ']':
+			if depth > 0 {
+				depth--
+			}
+			if !writeIndent(depth) || !writeByte(c) {
+				return "", false
+			}
+		case ',':
+			if !writeByte(',') || !writeIndent(depth) {
+				return "", false
+			}
+		case ':':
+			if !writeByte(':') || !writeByte(' ') {
+				return "", false
+			}
+		case ' ', '\t', '\r', '\n':
+			continue
+		default:
+			if !writeByte(c) {
+				return "", false
 			}
 		}
+	}
+	return b.String(), true
+}
+
+// marshalIndent — JSON с отступом в два пробела без экранирования HTML,
+// ограниченный maxMarshalIndentBytes без пикового перерасхода ОЗУ.
+func marshalIndent(v any) string {
+	s, ok := FormatJSONLimited(v, maxMarshalIndentBytes)
+	if !ok {
 		return ""
 	}
-	return strings.TrimRight(lb.buf.String(), "\n")
+	return s
+}
+
+// WithinJSONDepth сообщает, не превышает ли глубина вложенности '{'/'[' вне
+// строковых литералов порог maxDepth.
+func WithinJSONDepth(data []byte, maxDepth int) bool {
+	return checkJSONDepth(data, maxDepth) < 0
 }
 
 // checkJSONDepth проверяет за O(N) без аллокаций, что глубина вложенности '{'/'['
@@ -343,7 +454,7 @@ func credentialValues(v any) []string {
 	var out []string
 	var walk func(v any, depth int)
 	walk = func(v any, depth int) {
-		if depth > 8 {
+		if depth > maxJSONDepth {
 			return
 		}
 		switch x := v.(type) {

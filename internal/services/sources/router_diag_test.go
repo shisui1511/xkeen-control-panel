@@ -218,6 +218,19 @@ func TestRouterDiagMaskedAndCapped(t *testing.T) {
 	if !strings.Contains(string(deepDiag), "vpn://[REDACTED]") {
 		t.Errorf("глубоко вложенный vpn:// не заменён на vpn://[REDACTED]")
 	}
+
+	// Глубокий Xray last_config (14 уровней внутри doc.config) собирает все ключи IsCredentialKey.
+	const deepXrayKey = "DeepXrayAuthPayloadSecret14Levels9988"
+	deepXrayInner := `{"containers":[{"container":"amnezia-xray","xray":{"last_config":"{\"outbounds\":[{\"protocol\":\"vless\",\"settings\":{\"vnext\":[{\"address\":\"node1.example\",\"port\":443,\"users\":[{\"authPayload\":\"` + deepXrayKey + `\"}]}]}}]}"}}]}`
+	deepCloudResp := `{"http_status":500,"config":"vpn://` + base64.RawURLEncoding.EncodeToString([]byte(deepXrayInner)) + `"}`
+	e.svc.writeDiag("a9b8c7d6", kernelMihomo, fetchResult{
+		Body:   []byte(deepCloudResp),
+		Status: 500,
+	}, nodes.ParseResult{Format: "vpn"})
+	_, _, deepXrayDiag := rtReadDiag(t, filepath.Join(rtDiagDir(e), "a9b8c7d6."+kernelMihomo+".json"))
+	if strings.Contains(string(deepXrayDiag), deepXrayKey) {
+		t.Errorf("collectDiagJSONSecrets пропустил секрет на глубине >10 внутри last_config")
+	}
 }
 
 // Тело подписки в base64 хранится расшифрованным и замаскированным: учётные данные
