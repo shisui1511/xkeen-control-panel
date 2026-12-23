@@ -133,7 +133,6 @@
     "components/config/lists/SourceGroup.svelte": 1,
     "components/config/lists/StandardSetsGroup.svelte": 1,
     "components/config/lists/UpdateCard.svelte": 1,
-    "components/config/nodes/AddSourceField.svelte": 1,
     "components/config/nodes/SourceCard.svelte": 1,
     "components/config/rules/ListPickerModal.svelte": 3,
     "components/config/rules/PresetModal.svelte": 5,
