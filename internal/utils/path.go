@@ -248,7 +248,8 @@ func resolveExistingDepth(absPath string, hops int) (string, error) {
 		return "", ErrSymlinkLoop
 	}
 	tail := ""
-	cur := filepath.Clean(absPath)
+	// Путь абсолютен: очистка с корневым префиксом сворачивает «..» и не меняет уже очищенный путь.
+	cur := filepath.Clean("/" + absPath)
 	for {
 		if rp, err := filepath.EvalSymlinks(cur); err == nil {
 			if tail == "" {
@@ -274,7 +275,7 @@ func resolveExistingDepth(absPath string, hops int) (string, error) {
 				}
 				target = filepath.Join(parentDir, target)
 			}
-			nextPath := filepath.Clean(target)
+			nextPath := filepath.Clean("/" + target)
 			if tail != "" {
 				nextPath = filepath.Join(nextPath, tail)
 			}
@@ -294,6 +295,58 @@ func resolveExistingDepth(absPath string, hops int) (string, error) {
 	}
 }
 
+type resolvedDirPair struct {
+	abs      string
+	resolved string
+}
+
+func (p resolvedDirPair) contains(candidate string) bool {
+	return withinDirectory(p.abs, candidate) || withinDirectory(p.resolved, candidate)
+}
+
+func (p resolvedDirPair) matchesRoot(other resolvedDirPair) bool {
+	return other.abs == p.abs || other.resolved == p.resolved || other.abs == p.resolved || other.resolved == p.abs
+}
+
+func makeResolvedDirPair(dir string) (resolvedDirPair, error) {
+	abs, err := filepath.Abs(filepath.Clean(dir))
+	if err != nil {
+		return resolvedDirPair{}, err
+	}
+	resolved := abs
+	if rd, err := resolveExisting(abs); err == nil {
+		resolved = rd
+	}
+	return resolvedDirPair{abs: abs, resolved: resolved}, nil
+}
+
+func collectAllowedDataExceptions(dataPair resolvedDirPair, allowedDirs []string) []resolvedDirPair {
+	var exceptions []resolvedDirPair
+	for _, ad := range allowedDirs {
+		if ad == "" {
+			continue
+		}
+		adPair, err := makeResolvedDirPair(ad)
+		if err != nil || dataPair.matchesRoot(adPair) {
+			continue
+		}
+		if !dataPair.contains(adPair.abs) && !dataPair.contains(adPair.resolved) {
+			continue
+		}
+		exceptions = append(exceptions, adPair)
+	}
+	return exceptions
+}
+
+func withinAnyDirPair(pairs []resolvedDirPair, candidate string) bool {
+	for _, pair := range pairs {
+		if pair.contains(candidate) {
+			return true
+		}
+	}
+	return false
+}
+
 // IsProtectedPanelDataPath реализует default-deny изоляцию каталога данных
 // панели dataDir: блокирует сам корень dataDir и любые пути внутри него (как по
 // очищенному пути, так и после разворачивания симлинков, включая битые).
@@ -305,79 +358,30 @@ func IsProtectedPanelDataPath(dataDir, candidate string, allowedDirs ...string) 
 	if dataDir == "" || candidate == "" {
 		return false
 	}
-	absData, err := filepath.Abs(filepath.Clean(dataDir))
+	dataPair, err := makeResolvedDirPair(dataDir)
 	if err != nil {
 		return false
 	}
-	resolvedData := absData
-	if rd, err := resolveExisting(absData); err == nil {
-		resolvedData = rd
-	}
-
 	absCand, err := filepath.Abs(filepath.Clean(candidate))
 	if err != nil {
 		return true
 	}
 	resolvedCand, resolveErr := resolveExisting(absCand)
 
-	inData := func(p string) bool {
-		return withinDirectory(absData, p) || withinDirectory(resolvedData, p)
-	}
-
-	absInData := inData(absCand)
-	resInData := resolveErr == nil && inData(resolvedCand)
+	absInData := dataPair.contains(absCand)
+	resInData := resolveErr == nil && dataPair.contains(resolvedCand)
 	if !absInData && !resInData {
-		if resolveErr != nil && inData(resolveArchiveAlias(absCand)) {
-			return true
-		}
-		return false
+		return resolveErr != nil && dataPair.contains(resolveArchiveAlias(absCand))
 	}
 
-	type dirPair struct {
-		abs      string
-		resolved string
-	}
-	var exceptions []dirPair
-	for _, ad := range allowedDirs {
-		if ad == "" {
-			continue
-		}
-		absAD, err := filepath.Abs(filepath.Clean(ad))
-		if err != nil {
-			continue
-		}
-		resolvedAD := absAD
-		if rd, err := resolveExisting(absAD); err == nil {
-			resolvedAD = rd
-		}
-		if absAD == absData || resolvedAD == resolvedData || absAD == resolvedData || resolvedAD == absData {
-			continue
-		}
-		if !inData(absAD) && !inData(resolvedAD) {
-			continue
-		}
-		exceptions = append(exceptions, dirPair{abs: absAD, resolved: resolvedAD})
-	}
-
-	inException := func(p string) bool {
-		for _, ex := range exceptions {
-			if withinDirectory(ex.abs, p) || withinDirectory(ex.resolved, p) {
-				return true
-			}
-		}
-		return false
-	}
-
-	if absInData && !inException(absCand) {
+	exceptions := collectAllowedDataExceptions(dataPair, allowedDirs)
+	if absInData && !withinAnyDirPair(exceptions, absCand) {
 		return true
 	}
 	if resolveErr != nil {
 		return true
 	}
-	if resInData && !inException(resolvedCand) {
-		return true
-	}
-	return false
+	return resInData && !withinAnyDirPair(exceptions, resolvedCand)
 }
 
 // LegacyArchiveDirectory is the private archive directory in DataDir.

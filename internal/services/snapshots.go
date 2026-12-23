@@ -385,8 +385,12 @@ func validateTarEntryPath(name string) (string, error) {
 func checkNoSymlinkSegments(root, targetPath string, checkLeaf bool) error {
 	cleanRoot := filepath.Clean(root)
 	cleanTarget := filepath.Clean(targetPath)
+	prefix := cleanRoot + string(os.PathSeparator)
+	if cleanTarget != cleanRoot && !strings.HasPrefix(cleanTarget, prefix) {
+		return fmt.Errorf("restore path escapes target root")
+	}
 	rel, err := filepath.Rel(cleanRoot, cleanTarget)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil || !filepath.IsLocal(rel) {
 		return fmt.Errorf("restore path escapes target root")
 	}
 	if rel == "." {
@@ -400,6 +404,9 @@ func checkNoSymlinkSegments(root, targetPath string, checkLeaf bool) error {
 	cur := cleanRoot
 	for _, seg := range parts[:limit] {
 		cur = filepath.Join(cur, seg)
+		if !strings.HasPrefix(cur, prefix) {
+			return fmt.Errorf("restore path escapes target root")
+		}
 		fi, err := os.Lstat(cur)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -663,6 +670,19 @@ func (s *SnapshotService) writeSnapshotSymlink(tw *tar.Writer, dir, path, arcNam
 	return tw.WriteHeader(hdr)
 }
 
+func (s *SnapshotService) classifyExtractEntry(cleanRel string, dirMap map[string]string) (base string, isDataDir bool, skip bool) {
+	base, rest, _ := strings.Cut(cleanRel, string(filepath.Separator))
+	targetDir, knownBase := dirMap[base]
+	isDataDir = knownBase && filepath.Clean(targetDir) == filepath.Clean(s.dataDir)
+	if knownBase && rest != "" && utils.IsLegacyArchivePath(s.dataDir, filepath.Join(targetDir, rest)) {
+		return base, isDataDir, true
+	}
+	if isDataDir && rest != "" && isProtectedDataRel(rest) {
+		return base, isDataDir, true
+	}
+	return base, isDataDir, false
+}
+
 func (s *SnapshotService) extractSnapshotEntry(tr *tar.Reader, hdr *tar.Header, cleanTmp string, dirMap map[string]string, tmpVal *utils.PathValidator, totalExtracted *int64) error {
 	switch hdr.Typeflag {
 	case tar.TypeReg, tar.TypeDir, tar.TypeSymlink:
@@ -674,6 +694,9 @@ func (s *SnapshotService) extractSnapshotEntry(tr *tar.Reader, hdr *tar.Header, 
 		return err
 	}
 	destPath := filepath.Join(cleanTmp, cleanRel)
+	if !strings.HasPrefix(destPath, cleanTmp+string(os.PathSeparator)) {
+		return fmt.Errorf("invalid path in archive (Zip Slip prevention)")
+	}
 	if _, err := tmpVal.ValidateUnderPath(destPath, cleanTmp); err != nil {
 		return fmt.Errorf("invalid path in archive (Zip Slip prevention)")
 	}
@@ -681,13 +704,8 @@ func (s *SnapshotService) extractSnapshotEntry(tr *tar.Reader, hdr *tar.Header, 
 		return fmt.Errorf("invalid path in archive: %w", err)
 	}
 
-	base, rest, _ := strings.Cut(cleanRel, string(filepath.Separator))
-	targetDir, knownBase := dirMap[base]
-	isDataDir := knownBase && filepath.Clean(targetDir) == filepath.Clean(s.dataDir)
-	if knownBase && rest != "" && utils.IsLegacyArchivePath(s.dataDir, filepath.Join(targetDir, rest)) {
-		return nil
-	}
-	if isDataDir && rest != "" && isProtectedDataRel(rest) {
+	base, isDataDir, skip := s.classifyExtractEntry(cleanRel, dirMap)
+	if skip {
 		return nil
 	}
 

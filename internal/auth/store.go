@@ -278,28 +278,11 @@ func (s *fileStore) loadSessions(fingerprint string) []*Session {
 // снимок с номером не больше уже записанного (sessionsSeq), либо фоновый
 // fsync после finalWrites, пропускается без переименования (WR-02), а его
 // временный файл удаляется в defer AtomicWriteFileWithCommit.
-func (s *fileStore) saveSessions(fingerprint string, sessions []*Session, seq uint64) error {
-	if s == nil || s.closed.Load() {
-		return nil
-	}
-	if seq != 0 && seq <= s.sessionsSeq.Load() {
-		return nil
-	}
+func (s *fileStore) isStaleSessionSeq(seq uint64) bool {
+	return seq != 0 && seq <= s.sessionsSeq.Load()
+}
 
-	syncWrite := !s.noSync.Load()
-	if syncWrite {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-	} else if s.mu.TryLock() {
-		defer s.mu.Unlock()
-	}
-	if s.closed.Load() {
-		return nil
-	}
-	if seq != 0 && seq <= s.sessionsSeq.Load() {
-		return nil
-	}
-
+func buildSessionFile(fingerprint string, sessions []*Session) sessionFile {
 	sf := sessionFile{
 		SchemaVersion:       storeSchemaVersion,
 		PasswordFingerprint: fingerprint,
@@ -317,31 +300,47 @@ func (s *fileStore) saveSessions(fingerprint string, sessions []*Session, seq ui
 			IP:         sess.IP,
 		})
 	}
+	return sf
+}
 
-	data, err := json.MarshalIndent(sf, "", "  ")
+func (s *fileStore) commitSessionsFile(tmpPath, targetPath string, syncWrite bool, seq uint64) error {
+	s.renameMu.Lock()
+	defer s.renameMu.Unlock()
+	if s.closed.Load() || (syncWrite && s.noSync.Load()) || s.isStaleSessionSeq(seq) {
+		return nil
+	}
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		return err
+	}
+	if seq != 0 {
+		advanceSeq(&s.sessionsSeq, seq)
+	}
+	s.writes.Add(1)
+	return nil
+}
+
+func (s *fileStore) saveSessions(fingerprint string, sessions []*Session, seq uint64) error {
+	if s == nil || s.closed.Load() || s.isStaleSessionSeq(seq) {
+		return nil
+	}
+
+	syncWrite := !s.noSync.Load()
+	if syncWrite {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+	} else if s.mu.TryLock() {
+		defer s.mu.Unlock()
+	}
+	if s.closed.Load() || s.isStaleSessionSeq(seq) {
+		return nil
+	}
+
+	data, err := json.MarshalIndent(buildSessionFile(fingerprint, sessions), "", "  ")
 	if err != nil {
 		return err
 	}
 	return utils.AtomicWriteFileWithCommit(s.path(), data, 0600, syncWrite, func(tmpPath, targetPath string) error {
-		s.renameMu.Lock()
-		defer s.renameMu.Unlock()
-		if s.closed.Load() {
-			return nil
-		}
-		if syncWrite && s.noSync.Load() {
-			return nil
-		}
-		if seq != 0 && seq <= s.sessionsSeq.Load() {
-			return nil
-		}
-		if err := os.Rename(tmpPath, targetPath); err != nil {
-			return err
-		}
-		if seq != 0 {
-			advanceSeq(&s.sessionsSeq, seq)
-		}
-		s.writes.Add(1)
-		return nil
+		return s.commitSessionsFile(tmpPath, targetPath, syncWrite, seq)
 	})
 }
 

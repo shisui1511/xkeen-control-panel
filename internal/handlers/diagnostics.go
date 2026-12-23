@@ -394,18 +394,7 @@ func (a *API) collectDiagnosticLogs(tw *tar.Writer) {
 	}
 }
 
-func (a *API) walkDiagnosticConfigDir(tw *tar.Writer, dir, prefix string) {
-	if dir == "" || utils.IsLegacyArchivePath(a.cfg.DataDir, dir) {
-		return
-	}
-	cleanDir, err := a.pathVal.Validate(dir)
-	if err != nil || utils.IsLegacyArchivePath(a.cfg.DataDir, cleanDir) {
-		return
-	}
-
-	subDir := filepath.Join(a.cfg.DataDir, "subscriptions")
-	cleanSubDir, _ := a.pathVal.Validate(subDir)
-
+func (a *API) diagnosticPathProtector(cleanDir string) func(string) bool {
 	// Если каталог конфигов ядра совпадает с DataDir (нестандартная/тестовая
 	// конфигурация), защищаем известные приватные файлы/подкаталоги панели; во
 	// всех остальных случаях действует строгий default-deny IsProtectedPanelDataPath.
@@ -420,7 +409,7 @@ func (a *API) walkDiagnosticConfigDir(tw *tar.Writer, dir, prefix string) {
 		dirIsDataDir = cleanDir == cleanData || cleanDir == resolvedData
 	}
 
-	isProtected := func(p string) bool {
+	return func(p string) bool {
 		if utils.IsLegacyArchivePath(a.cfg.DataDir, p) {
 			return true
 		}
@@ -429,6 +418,45 @@ func (a *API) walkDiagnosticConfigDir(tw *tar.Writer, dir, prefix string) {
 		}
 		return utils.IsProtectedPanelDataPath(a.cfg.DataDir, p, a.cfg.XRayConfigDir, a.cfg.MihomoConfigDir)
 	}
+}
+
+func (a *API) addDiagnosticConfigFile(tw *tar.Writer, cleanDir, cleanSubDir, prefix, path string, isProtected func(string) bool) {
+	cleanPath, valErr := a.pathVal.Validate(path)
+	if valErr != nil || isProtected(cleanPath) {
+		return
+	}
+	if cleanSubDir != "" && (cleanPath == cleanSubDir || strings.HasPrefix(cleanPath, cleanSubDir+string(filepath.Separator))) {
+		return
+	}
+	if shouldExcludeFromDiagnostics(cleanPath) {
+		return
+	}
+
+	data, readErr := os.ReadFile(cleanPath)
+	if readErr != nil {
+		return
+	}
+
+	sanitized := sanitizeDiagnosticFile(cleanPath, data)
+	rel, relErr := filepath.Rel(cleanDir, cleanPath)
+	if relErr != nil {
+		rel = filepath.Base(cleanPath)
+	}
+	_ = addFileToTar(tw, "configs/"+prefix+"/"+rel, sanitized)
+}
+
+func (a *API) walkDiagnosticConfigDir(tw *tar.Writer, dir, prefix string) {
+	if dir == "" || utils.IsLegacyArchivePath(a.cfg.DataDir, dir) {
+		return
+	}
+	cleanDir, err := a.pathVal.Validate(dir)
+	if err != nil || utils.IsLegacyArchivePath(a.cfg.DataDir, cleanDir) {
+		return
+	}
+
+	subDir := filepath.Join(a.cfg.DataDir, "subscriptions")
+	cleanSubDir, _ := a.pathVal.Validate(subDir)
+	isProtected := a.diagnosticPathProtector(cleanDir)
 
 	_ = filepath.WalkDir(cleanDir, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -443,29 +471,7 @@ func (a *API) walkDiagnosticConfigDir(tw *tar.Writer, dir, prefix string) {
 		if d.IsDir() {
 			return nil
 		}
-
-		cleanPath, valErr := a.pathVal.Validate(path)
-		if valErr != nil || isProtected(cleanPath) {
-			return nil
-		}
-		if cleanSubDir != "" && (cleanPath == cleanSubDir || strings.HasPrefix(cleanPath, cleanSubDir+string(filepath.Separator))) {
-			return nil
-		}
-		if shouldExcludeFromDiagnostics(cleanPath) {
-			return nil
-		}
-
-		data, readErr := os.ReadFile(cleanPath)
-		if readErr != nil {
-			return nil
-		}
-
-		sanitized := sanitizeDiagnosticFile(cleanPath, data)
-		rel, relErr := filepath.Rel(cleanDir, cleanPath)
-		if relErr != nil {
-			rel = filepath.Base(cleanPath)
-		}
-		_ = addFileToTar(tw, "configs/"+prefix+"/"+rel, sanitized)
+		a.addDiagnosticConfigFile(tw, cleanDir, cleanSubDir, prefix, path, isProtected)
 		return nil
 	})
 }

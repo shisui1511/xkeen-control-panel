@@ -17,6 +17,62 @@ const (
 	DefaultMaxRestoreAge = time.Hour
 )
 
+func cleanupAtomicFilesInDir(dir string, now time.Time, maxAge time.Duration) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, "atomic-") {
+			continue
+		}
+		// Не трогаем каталоги и симлинки: только обычные файлы atomic-*.
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() || now.Sub(info.ModTime()) <= maxAge {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
+func cleanupRestoreDirs(tmpDir string, now time.Time, maxAge time.Duration) int {
+	if tmpDir == "" {
+		return 0
+	}
+	cleanTmp := filepath.Clean(tmpDir)
+	entries, err := os.ReadDir(cleanTmp)
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, "restore-") {
+			continue
+		}
+		// Только реальные каталоги (не симлинки и не файлы).
+		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || now.Sub(info.ModTime()) <= maxAge {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(cleanTmp, name)); err == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
 // CleanupStaleTempFiles удаляет при старте панели осиротевшие временные артефакты:
 //   - обычные файлы с префиксом "atomic-" старше maxAtomicAge в переданных рабочих
 //     каталогах dirs (остаются, если процесс погиб по дедлайну остановки на fsync);
@@ -46,58 +102,10 @@ func CleanupStaleTempFiles(dirs []string, tmpDir string, maxAtomicAge, maxRestor
 			continue
 		}
 		seen[dir] = true
-
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			name := entry.Name()
-			if !strings.HasPrefix(name, "atomic-") {
-				continue
-			}
-			// Не трогаем каталоги и симлинки: только обычные файлы atomic-*.
-			if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
-				continue
-			}
-			info, err := entry.Info()
-			if err != nil || !info.Mode().IsRegular() {
-				continue
-			}
-			if now.Sub(info.ModTime()) <= maxAtomicAge {
-				continue
-			}
-			if err := os.Remove(filepath.Join(dir, name)); err == nil {
-				removed++
-			}
-		}
+		removed += cleanupAtomicFilesInDir(dir, now, maxAtomicAge)
 	}
 
-	if tmpDir != "" {
-		cleanTmp := filepath.Clean(tmpDir)
-		if entries, err := os.ReadDir(cleanTmp); err == nil {
-			for _, entry := range entries {
-				name := entry.Name()
-				if !strings.HasPrefix(name, "restore-") {
-					continue
-				}
-				// Только реальные каталоги (не симлинки и не файлы).
-				if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
-					continue
-				}
-				info, err := entry.Info()
-				if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-					continue
-				}
-				if now.Sub(info.ModTime()) <= maxRestoreAge {
-					continue
-				}
-				if err := os.RemoveAll(filepath.Join(cleanTmp, name)); err == nil {
-					removed++
-				}
-			}
-		}
-	}
+	removed += cleanupRestoreDirs(tmpDir, now, maxRestoreAge)
 
 	if removed > 0 {
 		log.Printf("[cleanup] removed %d stale temp artifact(s)", removed)

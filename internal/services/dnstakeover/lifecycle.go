@@ -467,92 +467,96 @@ func takeoverTarget(st configlayer.StateView, kernel string) (id, name string, e
 	return id, name, nil
 }
 
+func (s *Service) finishRestoreFailure(ctx context.Context, pl enablePlan, fail *Failure, rb rollbackPlan) *Failure {
+	if s.ctx.Err() != nil {
+		// Служба останавливается: снимок InFlight остаётся на диске и будет
+		// откатан при старте панели без задержки остановки на рестарт/откат.
+		return &Failure{Code: CodeGeneric, Detail: "остановка службы посреди возврата"}
+	}
+	s.failRunning()
+	s.setFailure(fail)
+	s.rollbackEnable(ctx, pl, fail, rb)
+	if err := s.update(func(p *persisted) {
+		if fail.Code == CodeProbeExternal || fail.Code == CodeProbeLocal || p.WaitingReason == "" {
+			p.WaitingReason = waitingProbe
+		}
+	}); err != nil {
+		log.Printf("dnstakeover: %v", err)
+	}
+	s.setFailure(fail)
+	s.recordHistory(opRestore, pl.kernel, fail)
+	return fail
+}
+
+func (s *Service) execRestoreTakeover(ctx context.Context, pl enablePlan, baseRun takeoverRun) (view configlayer.ApplyView, err error, snapErr error, undoErrs []string, stopped bool) {
+	var undoMu sync.Mutex
+	baseRun.BeforeOverride = func(context.Context) error {
+		snapErr = s.takeSnapshot(pl)
+		return snapErr
+	}
+	baseRun.OnUndoError = func(e error) {
+		undoMu.Lock()
+		undoErrs = append(undoErrs, e.Error())
+		undoMu.Unlock()
+	}
+	for attempt := 1; ; attempt++ {
+		if err = s.awaitLifecycle(); err != nil {
+			return view, err, snapErr, undoErrs, false
+		}
+		if s.ctx.Err() != nil {
+			return view, nil, snapErr, undoErrs, true
+		}
+		view, err = s.runTakeover(ctx, baseRun)
+		if s.ctx.Err() != nil {
+			return view, nil, snapErr, undoErrs, true
+		}
+		if !lockBusy(err) || attempt >= lifecycleAttempts {
+			return view, err, snapErr, undoErrs, false
+		}
+	}
+}
+
 // runRestore — проход возврата перехвата внутри операции службы: снимок (как у
 // включения — Applied, Live, override, proxy_dns), runTakeover и проба. Возвращает
 // сбой (nil — перехват вернулся).
 func (s *Service) runRestore(ctx context.Context, pl enablePlan) *Failure {
-	finish := func(fail *Failure, rb rollbackPlan) *Failure {
-		if s.ctx.Err() != nil {
-			// Служба останавливается: снимок InFlight остаётся на диске и будет
-			// откатан при старте панели без задержки остановки на рестарт/откат.
-			return &Failure{Code: CodeGeneric, Detail: "остановка службы посреди возврата"}
-		}
-		s.failRunning()
-		s.setFailure(fail)
-		s.rollbackEnable(ctx, pl, fail, rb)
-		if err := s.update(func(p *persisted) {
-			if fail.Code == CodeProbeExternal || fail.Code == CodeProbeLocal || p.WaitingReason == "" {
-				p.WaitingReason = waitingProbe
-			}
-		}); err != nil {
-			log.Printf("dnstakeover: %v", err)
-		}
-		s.setFailure(fail)
-		s.recordHistory(opRestore, pl.kernel, fail)
-		return fail
-	}
 	if s.ctx.Err() != nil {
 		return &Failure{Code: CodeGeneric, Detail: "остановка службы посреди возврата"}
 	}
 	st, err := s.d.Layer.ReadState()
 	if err != nil {
-		return finish(&Failure{Code: CodeGeneric, RolledBack: true, Detail: truncateDetail(err.Error())}, rollbackPlan{})
+		return s.finishRestoreFailure(ctx, pl, &Failure{Code: CodeGeneric, RolledBack: true, Detail: truncateDetail(err.Error())}, rollbackPlan{})
 	}
 	sections, merge, err := s.enableSections(st, pl)
 	if err != nil {
-		return finish(&Failure{Code: CodeGeneric, RolledBack: true, Detail: truncateDetail(err.Error())}, rollbackPlan{})
+		return s.finishRestoreFailure(ctx, pl, &Failure{Code: CodeGeneric, RolledBack: true, Detail: truncateDetail(err.Error())}, rollbackPlan{})
 	}
-	var (
-		view     configlayer.ApplyView
-		snapErr  error
-		undoMu   sync.Mutex
-		undoErrs []string
-	)
-	for attempt := 1; ; attempt++ {
-		if err = s.awaitLifecycle(); err != nil {
-			return finish(&Failure{Code: CodeGeneric, RolledBack: true, Detail: truncateDetail(err.Error())}, rollbackPlan{})
-		}
-		if s.ctx.Err() != nil {
-			return &Failure{Code: CodeGeneric, Detail: "остановка службы посреди возврата"}
-		}
-		view, err = s.runTakeover(ctx, takeoverRun{
-			Kernel:         pl.kernel,
-			Sections:       sections,
-			MergeDraft:     merge,
-			OverrideBefore: pl.overrideBefore,
-			ProxyDNSBefore: pl.proxyDNSBefore,
-			BeforeOverride: func(context.Context) error {
-				snapErr = s.takeSnapshot(pl)
-				return snapErr
-			},
-			OnUndoError: func(err error) {
-				undoMu.Lock()
-				undoErrs = append(undoErrs, err.Error())
-				undoMu.Unlock()
-			},
-		})
-		if s.ctx.Err() != nil {
-			return &Failure{Code: CodeGeneric, Detail: "остановка службы посреди возврата"}
-		}
-		if !lockBusy(err) || attempt >= lifecycleAttempts {
-			break
-		}
+
+	view, err, snapErr, undoErrs, stopped := s.execRestoreTakeover(ctx, pl, takeoverRun{
+		Kernel:         pl.kernel,
+		Sections:       sections,
+		MergeDraft:     merge,
+		OverrideBefore: pl.overrideBefore,
+		ProxyDNSBefore: pl.proxyDNSBefore,
+	})
+	if stopped {
+		return &Failure{Code: CodeGeneric, Detail: "остановка службы посреди возврата"}
 	}
 	if fail := takeoverFailure(view, err, snapErr); fail != nil {
 		if len(undoErrs) > 0 {
 			fail.Detail = truncateDetail(strings.TrimSpace(fail.Detail + "\n" + strings.Join(undoErrs, "\n")))
 		}
-		return finish(fail, rollbackPlan{restarted: pipelineRestarted(view)})
+		return s.finishRestoreFailure(ctx, pl, fail, rollbackPlan{restarted: pipelineRestarted(view)})
 	}
 
 	s.setStep(stepProbe, statusRunning)
-	res, fail, stopped := s.probeUntilStop(ctx)
-	if stopped {
+	res, fail, probeStopped := s.probeUntilStop(ctx)
+	if probeStopped {
 		return &Failure{Code: CodeGeneric, Detail: "остановка службы посреди пробы"}
 	}
 	s.storeCheck(res)
 	if fail != nil {
-		return finish(fail, rollbackPlan{restarted: true, restore: true})
+		return s.finishRestoreFailure(ctx, pl, fail, rollbackPlan{restarted: true, restore: true})
 	}
 	s.setStep(stepProbe, statusDone)
 	if err := s.update(func(p *persisted) {

@@ -210,31 +210,22 @@ func (a *API) RoutingDiagnose(w http.ResponseWriter, r *http.Request) {
 	JSONSuccess(w, resp)
 }
 
-// parseDiagnoseTarget валидирует и нормализует цель диагностики (домен, IP или
-// URL вида host[:port]). Отклоняет управляющие символы, userinfo, переполнение
-// длины (>255) и порты вне 1..65535.
-func parseDiagnoseTarget(raw string, reqPort int) (host string, port int, isIP bool, err error) {
-	if reqPort < 0 || reqPort > 65535 {
-		return "", 0, false, fmt.Errorf("port must be between 1 and 65535")
-	}
-
+func sanitizeDiagnoseTargetRaw(raw string) (string, error) {
 	clean := strings.TrimSpace(raw)
 	if clean == "" {
-		return "", 0, false, fmt.Errorf("target cannot be empty")
+		return "", fmt.Errorf("target cannot be empty")
 	}
 	if len(clean) > 255 {
-		return "", 0, false, fmt.Errorf("target exceeds maximum length of 255 characters")
+		return "", fmt.Errorf("target exceeds maximum length of 255 characters")
 	}
 	for _, r := range clean {
 		if unicode.IsControl(r) || unicode.IsSpace(r) {
-			return "", 0, false, fmt.Errorf("target contains invalid or control characters")
+			return "", fmt.Errorf("target contains invalid or control characters")
 		}
 	}
-
 	if idx := strings.Index(clean, "://"); idx != -1 {
-		scheme := clean[:idx]
-		if !safeDiagnoseSchemeRe.MatchString(scheme) {
-			return "", 0, false, fmt.Errorf("target has invalid URL scheme")
+		if !safeDiagnoseSchemeRe.MatchString(clean[:idx]) {
+			return "", fmt.Errorf("target has invalid URL scheme")
 		}
 		clean = clean[idx+3:]
 	}
@@ -243,47 +234,68 @@ func parseDiagnoseTarget(raw string, reqPort int) (host string, port int, isIP b
 	}
 	clean = strings.TrimSpace(clean)
 	if clean == "" {
-		return "", 0, false, fmt.Errorf("target host cannot be empty")
+		return "", fmt.Errorf("target host cannot be empty")
 	}
 	if strings.Contains(clean, "@") {
-		return "", 0, false, fmt.Errorf("target must not contain userinfo")
+		return "", fmt.Errorf("target must not contain userinfo")
 	}
 	if !safeDiagnoseTargetRe.MatchString(clean) {
-		return "", 0, false, fmt.Errorf("target contains invalid characters")
+		return "", fmt.Errorf("target contains invalid characters")
 	}
+	return clean, nil
+}
 
-	parsedPort := 0
+func splitDiagnoseHostPort(clean string) (string, int, error) {
 	if h, pStr, splitErr := net.SplitHostPort(clean); splitErr == nil {
 		p, pErr := strconv.Atoi(pStr)
 		if pErr != nil || p < 1 || p > 65535 {
-			return "", 0, false, fmt.Errorf("port must be between 1 and 65535")
+			return "", 0, fmt.Errorf("port must be between 1 and 65535")
 		}
-		host = h
-		parsedPort = p
-	} else {
-		trimmed := strings.TrimSuffix(strings.TrimPrefix(clean, "["), "]")
-		if net.ParseIP(trimmed) != nil {
-			host = trimmed
-		} else if strings.Contains(clean, ":") {
-			return "", 0, false, fmt.Errorf("invalid host:port format")
-		} else {
-			host = clean
-		}
+		return h, p, nil
 	}
+	trimmed := strings.TrimSuffix(strings.TrimPrefix(clean, "["), "]")
+	if net.ParseIP(trimmed) != nil {
+		return trimmed, 0, nil
+	}
+	if strings.Contains(clean, ":") {
+		return "", 0, fmt.Errorf("invalid host:port format")
+	}
+	return clean, 0, nil
+}
 
-	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+func normalizeDiagnoseHost(rawHost string) (host string, isIP bool, err error) {
+	host = strings.TrimSuffix(strings.TrimPrefix(rawHost, "["), "]")
 	if host == "" || len(host) > 255 {
-		return "", 0, false, fmt.Errorf("invalid target host")
+		return "", false, fmt.Errorf("invalid target host")
 	}
-
 	if ip := net.ParseIP(host); ip != nil {
-		isIP = true
-		host = ip.String()
-	} else {
-		host = strings.ToLower(strings.TrimSuffix(host, "."))
-		if !isValidDiagnoseDomain(host) {
-			return "", 0, false, fmt.Errorf("invalid domain name")
-		}
+		return ip.String(), true, nil
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if !isValidDiagnoseDomain(host) {
+		return "", false, fmt.Errorf("invalid domain name")
+	}
+	return host, false, nil
+}
+
+// parseDiagnoseTarget валидирует и нормализует цель диагностики (домен, IP или
+// URL вида host[:port]). Отклоняет управляющие символы, userinfo, переполнение
+// длины (>255) и порты вне 1..65535.
+func parseDiagnoseTarget(raw string, reqPort int) (host string, port int, isIP bool, err error) {
+	if reqPort < 0 || reqPort > 65535 {
+		return "", 0, false, fmt.Errorf("port must be between 1 and 65535")
+	}
+	clean, err := sanitizeDiagnoseTargetRaw(raw)
+	if err != nil {
+		return "", 0, false, err
+	}
+	rawHost, parsedPort, err := splitDiagnoseHostPort(clean)
+	if err != nil {
+		return "", 0, false, err
+	}
+	host, isIP, err = normalizeDiagnoseHost(rawHost)
+	if err != nil {
+		return "", 0, false, err
 	}
 
 	port = parsedPort
@@ -294,7 +306,6 @@ func parseDiagnoseTarget(raw string, reqPort int) (host string, port int, isIP b
 			port = 443
 		}
 	}
-
 	return host, port, isIP, nil
 }
 
@@ -466,6 +477,116 @@ func (a *API) queryMihomoDNS(ctx context.Context, host string) (addrs []string, 
 	return addrs, fakeIP, rcode, nil
 }
 
+func (a *API) diagnoseStepRuleMihomo(ruleCtx context.Context, host string, port int, start time.Time, step DiagnoseRuleStep) DiagnoseRuleStep {
+	if a.routeTracerSvc == nil {
+		step.Status = "error"
+		step.ReasonCode = "route_tracer_unavailable"
+		step.Error = "route tracer service is not available"
+		step.DurationMs = time.Since(start).Milliseconds()
+		return step
+	}
+	res, err := a.routeTracerSvc.TraceRoute(ruleCtx, host, port)
+	step.DurationMs = time.Since(start).Milliseconds()
+	if err != nil {
+		step.Status = "error"
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ruleCtx.Err(), context.DeadlineExceeded) {
+			step.ReasonCode = "rule_timeout"
+		} else {
+			step.ReasonCode = "rule_trace_failed"
+		}
+		step.Error = err.Error()
+		return step
+	}
+	step.Matched = res.Matched
+	step.RuleType = res.RuleType
+	step.RulePayload = res.RulePayload
+	step.RuleIndex = res.RuleIndex
+	step.Source = res.Source
+	step.TargetAction = normalizeDiagnoseAction(res.TargetAction, res.TargetGroup)
+	step.TargetGroup = res.TargetGroup
+	step.SelectedProxy = res.SelectedProxy
+	step.ProxyType = res.ProxyType
+	step.Undetermined = res.Undetermined
+	step.UndeterminedRule = res.UndeterminedRule
+	step.UndeterminedGroup = res.UndeterminedGroup
+	step.UndeterminedReason = res.UndeterminedReason
+	if !res.Matched {
+		step.Status = "error"
+		step.ReasonCode = "rule_not_matched"
+		return step
+	}
+	step.Status = "ok"
+	return step
+}
+
+func (a *API) diagnoseStepRuleXray(ruleCtx context.Context, host string, port int, isIP bool, kernelRunning bool, start time.Time, step DiagnoseRuleStep) DiagnoseRuleStep {
+	if a.xrayGRPCSvc == nil {
+		step.Status = "error"
+		step.ReasonCode = "xray_grpc_unavailable"
+		step.Error = "xray gRPC service is not configured"
+		step.DurationMs = time.Since(start).Milliseconds()
+		return step
+	}
+	if !kernelRunning {
+		step.Status = "error"
+		step.ReasonCode = "kernel_stopped"
+		step.Error = "xray core is not running"
+		step.DurationMs = time.Since(start).Milliseconds()
+		return step
+	}
+	client, release, err := a.xrayGRPCSvc.Acquire(ruleCtx)
+	if err != nil {
+		step.Status = "error"
+		step.ReasonCode = "xray_core_unavailable"
+		step.Error = err.Error()
+		step.DurationMs = time.Since(start).Milliseconds()
+		return step
+	}
+	defer release()
+
+	input := xrayapi.RouteTestInput{
+		Port:    uint32(port),
+		Network: "tcp",
+	}
+	if isIP {
+		input.IP = host
+	} else {
+		input.Domain = host
+	}
+	res, err := client.TestRoute(ruleCtx, input)
+	step.DurationMs = time.Since(start).Milliseconds()
+	if err != nil {
+		step.Status = "error"
+		if errors.Is(err, xrayapi.ErrCoreUnavailable) {
+			step.ReasonCode = "xray_core_unavailable"
+		} else if errors.Is(err, context.DeadlineExceeded) || errors.Is(ruleCtx.Err(), context.DeadlineExceeded) {
+			step.ReasonCode = "rule_timeout"
+		} else {
+			step.ReasonCode = "xray_route_failed"
+		}
+		step.Error = err.Error()
+		return step
+	}
+	step.Matched = res.Matched
+	step.Source = "xray_grpc"
+	step.OutboundTag = res.OutboundTag
+	step.OutboundGroupTags = append([]string(nil), res.OutboundGroupTags...)
+	step.TargetAction = normalizeDiagnoseAction("", res.OutboundTag)
+	if len(res.OutboundGroupTags) > 0 {
+		step.TargetGroup = res.OutboundGroupTags[0]
+	} else {
+		step.TargetGroup = res.OutboundTag
+	}
+	step.SelectedProxy = res.OutboundTag
+	if !res.Matched {
+		step.Status = "error"
+		step.ReasonCode = "rule_not_matched"
+		return step
+	}
+	step.Status = "ok"
+	return step
+}
+
 func (a *API) diagnoseStepRule(ctx context.Context, host string, port int, isIP bool, st services.ActiveKernelState, kernel string, kernelRunning bool) DiagnoseRuleStep {
 	start := time.Now()
 	step := DiagnoseRuleStep{Kernel: kernel}
@@ -483,113 +604,9 @@ func (a *API) diagnoseStepRule(ctx context.Context, host string, port int, isIP 
 
 	switch kernel {
 	case "mihomo":
-		if a.routeTracerSvc == nil {
-			step.Status = "error"
-			step.ReasonCode = "route_tracer_unavailable"
-			step.Error = "route tracer service is not available"
-			step.DurationMs = time.Since(start).Milliseconds()
-			return step
-		}
-		res, err := a.routeTracerSvc.TraceRoute(ruleCtx, host, port)
-		step.DurationMs = time.Since(start).Milliseconds()
-		if err != nil {
-			step.Status = "error"
-			if errors.Is(err, context.DeadlineExceeded) || errors.Is(ruleCtx.Err(), context.DeadlineExceeded) {
-				step.ReasonCode = "rule_timeout"
-			} else {
-				step.ReasonCode = "rule_trace_failed"
-			}
-			step.Error = err.Error()
-			return step
-		}
-		step.Matched = res.Matched
-		step.RuleType = res.RuleType
-		step.RulePayload = res.RulePayload
-		step.RuleIndex = res.RuleIndex
-		step.Source = res.Source
-		step.TargetAction = normalizeDiagnoseAction(res.TargetAction, res.TargetGroup)
-		step.TargetGroup = res.TargetGroup
-		step.SelectedProxy = res.SelectedProxy
-		step.ProxyType = res.ProxyType
-		step.Undetermined = res.Undetermined
-		step.UndeterminedRule = res.UndeterminedRule
-		step.UndeterminedGroup = res.UndeterminedGroup
-		step.UndeterminedReason = res.UndeterminedReason
-		if !res.Matched {
-			step.Status = "error"
-			step.ReasonCode = "rule_not_matched"
-			return step
-		}
-		step.Status = "ok"
-		return step
-
+		return a.diagnoseStepRuleMihomo(ruleCtx, host, port, start, step)
 	case "xray":
-		if a.xrayGRPCSvc == nil {
-			step.Status = "error"
-			step.ReasonCode = "xray_grpc_unavailable"
-			step.Error = "xray gRPC service is not configured"
-			step.DurationMs = time.Since(start).Milliseconds()
-			return step
-		}
-		if !kernelRunning {
-			step.Status = "error"
-			step.ReasonCode = "kernel_stopped"
-			step.Error = "xray core is not running"
-			step.DurationMs = time.Since(start).Milliseconds()
-			return step
-		}
-		client, release, err := a.xrayGRPCSvc.Acquire(ruleCtx)
-		if err != nil {
-			step.Status = "error"
-			step.ReasonCode = "xray_core_unavailable"
-			step.Error = err.Error()
-			step.DurationMs = time.Since(start).Milliseconds()
-			return step
-		}
-		defer release()
-
-		input := xrayapi.RouteTestInput{
-			Port:    uint32(port),
-			Network: "tcp",
-		}
-		if isIP {
-			input.IP = host
-		} else {
-			input.Domain = host
-		}
-		res, err := client.TestRoute(ruleCtx, input)
-		step.DurationMs = time.Since(start).Milliseconds()
-		if err != nil {
-			step.Status = "error"
-			if errors.Is(err, xrayapi.ErrCoreUnavailable) {
-				step.ReasonCode = "xray_core_unavailable"
-			} else if errors.Is(err, context.DeadlineExceeded) || errors.Is(ruleCtx.Err(), context.DeadlineExceeded) {
-				step.ReasonCode = "rule_timeout"
-			} else {
-				step.ReasonCode = "xray_route_failed"
-			}
-			step.Error = err.Error()
-			return step
-		}
-		step.Matched = res.Matched
-		step.Source = "xray_grpc"
-		step.OutboundTag = res.OutboundTag
-		step.OutboundGroupTags = append([]string(nil), res.OutboundGroupTags...)
-		step.TargetAction = normalizeDiagnoseAction("", res.OutboundTag)
-		if len(res.OutboundGroupTags) > 0 {
-			step.TargetGroup = res.OutboundGroupTags[0]
-		} else {
-			step.TargetGroup = res.OutboundTag
-		}
-		step.SelectedProxy = res.OutboundTag
-		if !res.Matched {
-			step.Status = "error"
-			step.ReasonCode = "rule_not_matched"
-			return step
-		}
-		step.Status = "ok"
-		return step
-
+		return a.diagnoseStepRuleXray(ruleCtx, host, port, isIP, kernelRunning, start, step)
 	default:
 		step.Status = "error"
 		step.ReasonCode = "kernel_inactive"
@@ -632,6 +649,94 @@ func normalizeDiagnoseAction(action, target string) string {
 	return ""
 }
 
+func resolveEffectiveProxyAction(effectiveAction string, selectedNode string, ruleStep DiagnoseRuleStep) string {
+	if effectiveAction != "proxy" {
+		return effectiveAction
+	}
+	if term := classifyDiagnoseTerminalProxy(selectedNode, ruleStep.SelectedProxy, ruleStep.ProxyType); term != "" {
+		return term
+	}
+	return effectiveAction
+}
+
+func resolveManualArbiterTarget(group routing.RuntimeGroup, effectiveAction string) (nodeRef, selectedNode, newAction string) {
+	newAction = effectiveAction
+	if strings.EqualFold(group.Current, "direct") || strings.EqualFold(group.Current, "reject") {
+		return "", "", strings.ToLower(group.Current)
+	}
+	for i := len(group.Chain) - 1; i >= 0; i-- {
+		link := group.Chain[i]
+		if link.Kind == "node" && link.Ref != "" {
+			return link.Ref, firstNonEmpty(link.Name, link.Ref), newAction
+		}
+		if link.Kind == "direct" || link.Kind == "reject" {
+			return "", link.Name, link.Kind
+		}
+	}
+	if strings.HasPrefix(group.Current, "node:") {
+		nodeRef = strings.TrimPrefix(group.Current, "node:")
+		return nodeRef, firstNonEmpty(group.CurrentLabel, nodeRef), newAction
+	}
+	return "", "", newAction
+}
+
+func (a *API) resolveAutoArbiterTarget(ctx context.Context, group routing.RuntimeGroup, kernelRunning bool, ruleStep DiagnoseRuleStep) (nodeRef, selectedNode, selectedProto string) {
+	if kernelRunning {
+		nowCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		rn, rnErr := a.routing.RuntimeNow(nowCtx)
+		cancel()
+		if rnErr == nil {
+			if gn, ok := rn.Groups[group.ID]; ok && gn.Known && gn.Ref != "" {
+				nodeRef = gn.Ref
+				for _, m := range group.Members {
+					if m.Kind == "node" && m.Ref == nodeRef {
+						selectedNode = firstNonEmpty(m.Name, nodeRef)
+						selectedProto = m.Proto
+						break
+					}
+				}
+			}
+		}
+	}
+	if selectedNode == "" {
+		selectedNode = firstNonEmpty(ruleStep.SelectedProxy, group.CurrentLabel)
+	}
+	return nodeRef, selectedNode, selectedProto
+}
+
+func populateArbiterGroupMeta(step *DiagnoseArbiterStep, group routing.RuntimeGroup) {
+	step.Managed = true
+	step.GroupID = group.ID
+	step.GroupName = group.Name
+	step.GroupMode = group.Mode
+	step.Current = group.Current
+	step.CurrentLabel = group.CurrentLabel
+	step.Unconfirmed = group.Unconfirmed
+	if len(group.Chain) > 0 {
+		step.Chain = append([]routing.RuntimeLink(nil), group.Chain...)
+	}
+	if group.Hold != nil {
+		h := *group.Hold
+		step.Hold = &h
+		step.HoldKind = h.Kind
+	}
+}
+
+func applyArbiterHoldError(step *DiagnoseArbiterStep, hold *routing.RuntimeHold) bool {
+	if hold == nil || (hold.Kind != "node_missing" && !hold.Stalled) {
+		return false
+	}
+	step.Status = "error"
+	if hold.Kind == "node_missing" {
+		step.ReasonCode = "arbiter_node_missing"
+		step.Error = "scheduled or held target node is missing from group"
+	} else {
+		step.ReasonCode = "arbiter_stalled"
+		step.Error = "arbiter hold could not be applied to kernel"
+	}
+	return true
+}
+
 func (a *API) diagnoseStepArbiter(ctx context.Context, kernel string, kernelRunning bool, ruleStep DiagnoseRuleStep) (step DiagnoseArbiterStep, nodeRef string, effectiveAction string, probeURL string) {
 	start := time.Now()
 	effectiveAction = ruleStep.TargetAction
@@ -643,23 +748,17 @@ func (a *API) diagnoseStepArbiter(ctx context.Context, kernel string, kernelRunn
 		step.DurationMs = time.Since(start).Milliseconds()
 		return step, "", effectiveAction, probeURL
 	}
-
 	if ruleStep.TargetAction == "direct" || ruleStep.TargetAction == "reject" {
 		step.Status = "skipped"
 		step.ReasonCode = "action_" + ruleStep.TargetAction
 		step.DurationMs = time.Since(start).Milliseconds()
 		return step, "", effectiveAction, probeURL
 	}
-
 	if a.routing == nil {
 		step.Status = "skipped"
 		step.ReasonCode = "routing_unavailable"
 		step.SelectedNode = firstNonEmpty(ruleStep.SelectedProxy, ruleStep.TargetGroup, ruleStep.OutboundTag)
-		if effectiveAction == "proxy" {
-			if term := classifyDiagnoseTerminalProxy(step.SelectedNode, ruleStep.SelectedProxy, ruleStep.ProxyType); term != "" {
-				effectiveAction = term
-			}
-		}
+		effectiveAction = resolveEffectiveProxyAction(effectiveAction, step.SelectedNode, ruleStep)
 		step.DurationMs = time.Since(start).Milliseconds()
 		return step, "", effectiveAction, probeURL
 	}
@@ -682,76 +781,19 @@ func (a *API) diagnoseStepArbiter(ctx context.Context, kernel string, kernelRunn
 		step.Managed = false
 		step.ReasonCode = "unmanaged_group"
 		step.SelectedNode = firstNonEmpty(ruleStep.SelectedProxy, ruleStep.TargetGroup, ruleStep.OutboundTag)
-		if effectiveAction == "proxy" {
-			if term := classifyDiagnoseTerminalProxy(step.SelectedNode, ruleStep.SelectedProxy, ruleStep.ProxyType); term != "" {
-				effectiveAction = term
-			}
-		}
+		effectiveAction = resolveEffectiveProxyAction(effectiveAction, step.SelectedNode, ruleStep)
 		step.DurationMs = time.Since(start).Milliseconds()
 		return step, "", effectiveAction, probeURL
 	}
 
-	step.Managed = true
-	step.GroupID = group.ID
-	step.GroupName = group.Name
-	step.GroupMode = group.Mode
-	step.Current = group.Current
-	step.CurrentLabel = group.CurrentLabel
-	step.Unconfirmed = group.Unconfirmed
-	if len(group.Chain) > 0 {
-		step.Chain = append([]routing.RuntimeLink(nil), group.Chain...)
-	}
-	if group.Hold != nil {
-		h := *group.Hold
-		step.Hold = &h
-		step.HoldKind = h.Kind
-	}
+	populateArbiterGroupMeta(&step, group)
 
 	// Определяем конечный узел и протокол из цепочки ручной группы или из RuntimeNow для auto/fallback.
 	switch group.Mode {
 	case "manual":
-		if strings.EqualFold(group.Current, "direct") || strings.EqualFold(group.Current, "reject") {
-			effectiveAction = strings.ToLower(group.Current)
-		} else {
-			for i := len(group.Chain) - 1; i >= 0; i-- {
-				link := group.Chain[i]
-				if link.Kind == "node" && link.Ref != "" {
-					nodeRef = link.Ref
-					step.SelectedNode = firstNonEmpty(link.Name, link.Ref)
-					break
-				}
-				if link.Kind == "direct" || link.Kind == "reject" {
-					effectiveAction = link.Kind
-					step.SelectedNode = link.Name
-					break
-				}
-			}
-			if nodeRef == "" && strings.HasPrefix(group.Current, "node:") {
-				nodeRef = strings.TrimPrefix(group.Current, "node:")
-				step.SelectedNode = firstNonEmpty(group.CurrentLabel, nodeRef)
-			}
-		}
+		nodeRef, step.SelectedNode, effectiveAction = resolveManualArbiterTarget(group, effectiveAction)
 	case "auto", "fallback":
-		if kernelRunning {
-			nowCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-			rn, rnErr := a.routing.RuntimeNow(nowCtx)
-			cancel()
-			if rnErr == nil {
-				if gn, ok := rn.Groups[group.ID]; ok && gn.Known && gn.Ref != "" {
-					nodeRef = gn.Ref
-					for _, m := range group.Members {
-						if m.Kind == "node" && m.Ref == nodeRef {
-							step.SelectedNode = firstNonEmpty(m.Name, nodeRef)
-							step.SelectedProto = m.Proto
-							break
-						}
-					}
-				}
-			}
-		}
-		if step.SelectedNode == "" {
-			step.SelectedNode = firstNonEmpty(ruleStep.SelectedProxy, group.CurrentLabel)
-		}
+		nodeRef, step.SelectedNode, step.SelectedProto = a.resolveAutoArbiterTarget(ctx, group, kernelRunning, ruleStep)
 	default:
 		step.SelectedNode = firstNonEmpty(ruleStep.SelectedProxy, group.CurrentLabel)
 	}
@@ -759,21 +801,9 @@ func (a *API) diagnoseStepArbiter(ctx context.Context, kernel string, kernelRunn
 	if nodeRef != "" && step.SelectedProto == "" {
 		step.SelectedProto = lookupMemberProto(rv.Groups, nodeRef)
 	}
-	if effectiveAction == "proxy" {
-		if term := classifyDiagnoseTerminalProxy(step.SelectedNode, ruleStep.SelectedProxy, ruleStep.ProxyType); term != "" {
-			effectiveAction = term
-		}
-	}
+	effectiveAction = resolveEffectiveProxyAction(effectiveAction, step.SelectedNode, ruleStep)
 
-	if group.Hold != nil && (group.Hold.Kind == "node_missing" || group.Hold.Stalled) {
-		step.Status = "error"
-		if group.Hold.Kind == "node_missing" {
-			step.ReasonCode = "arbiter_node_missing"
-			step.Error = "scheduled or held target node is missing from group"
-		} else {
-			step.ReasonCode = "arbiter_stalled"
-			step.Error = "arbiter hold could not be applied to kernel"
-		}
+	if applyArbiterHoldError(&step, group.Hold) {
 		step.DurationMs = time.Since(start).Milliseconds()
 		return step, nodeRef, effectiveAction, probeURL
 	}
