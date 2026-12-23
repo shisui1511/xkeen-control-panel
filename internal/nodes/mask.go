@@ -25,13 +25,15 @@ const maskedPrefix = 4
 var textURLRe = regexp.MustCompile(`https?://[^\s"'<>]+`)
 
 // encodedLinkRe — ссылки, у которых учётные данные лежат в base64: весь блок
-// vmess (JSON) и ssr, userinfo ss в SIP002 или ss целиком в старом формате.
-// Буквальной замены секретов они избегают, поэтому маскируются по форме.
-var encodedLinkRe = regexp.MustCompile(`(?i)\b(vmess|ssr|ss)://([A-Za-z0-9+/=_-]+)`)
+// vmess (JSON), ssr, vpn и ssd, userinfo ss в SIP002 или ss целиком в старом
+// формате. Буквальной замены секретов они избегают, поэтому маскируются по форме.
+var encodedLinkRe = regexp.MustCompile(`(?i)\b(vpn|ssd|vmess|ssr|ss)://([^\s"'<>]+)`)
 
-// maskEncodedLinks заменяет закодированную часть ссылок vmess, ssr и ss на
-// MaskSecret. У ss в открытом виде «метод:пароль@…» маскировать по форме нечего:
-// пароль заменяется буквально как секрет узла.
+// maskEncodedLinks заменяет закодированную часть ссылок vpn, ssd, vmess, ssr и ss.
+// Для vpn:// и ssd:// скрывается всё тело токена целиком ([REDACTED]) без
+// раскрытия даже первых символов; для vmess/ssr/ss используется MaskSecret.
+// У ss в открытом виде «метод:пароль@…» маскировать по форме нечего: пароль
+// заменяется буквально как секрет узла.
 func maskEncodedLinks(text string) string {
 	idx := encodedLinkRe.FindAllStringSubmatchIndex(text, -1)
 	if len(idx) == 0 {
@@ -41,13 +43,34 @@ func maskEncodedLinks(text string) string {
 	b.Grow(len(text))
 	last := 0
 	for _, m := range idx {
+		scheme := strings.ToLower(text[m[2]:m[3]])
 		start, end := m[4], m[5]
-		if strings.EqualFold(text[m[2]:m[3]], "ss") && end < len(text) && text[end] == ':' {
+		if scheme == "vpn" || scheme == "ssd" {
+			b.WriteString(text[last:start])
+			b.WriteString("[REDACTED]")
+			last = end
+			continue
+		}
+		// Для vmess/ssr/ss обрезаем по первому не-base64 символу (например '@', '#', '?').
+		tokEnd := start
+		for tokEnd < end {
+			c := text[tokEnd]
+			isB64 := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+				c == '+' || c == '/' || c == '=' || c == '_' || c == '-'
+			if !isB64 {
+				break
+			}
+			tokEnd++
+		}
+		if tokEnd == start {
+			continue
+		}
+		if scheme == "ss" && tokEnd < len(text) && text[tokEnd] == ':' {
 			continue
 		}
 		b.WriteString(text[last:start])
-		b.WriteString(MaskSecret(text[start:end]))
-		last = end
+		b.WriteString(MaskSecret(text[start:tokEnd]))
+		last = tokEnd
 	}
 	b.WriteString(text[last:])
 	return b.String()
@@ -146,6 +169,10 @@ func Secrets(n Node) []string {
 	if n.WG != nil {
 		add(n.WG.PrivateKey)
 		add(n.WG.PreSharedKey)
+		if len(n.WG.AWG) > 0 {
+			add(strOf(n.WG.AWG["header-protection-key"]))
+			add(strOf(n.WG.AWG["header_protection_key"]))
+		}
 	}
 	if n.Hy2 != nil {
 		add(n.Hy2.ObfsPassword)

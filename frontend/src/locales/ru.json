@@ -2067,7 +2067,7 @@
   "cfg.nodes.unrecognized_head": "Не распознано",
   "cfg.nodes.err.unknown.title": "Не удалось обработать ввод (код {code})",
   "cfg.nodes.err.unknown.hint": "Повторите попытку; если ошибка остаётся, откройте «Подробности» и сообщите код",
-  "cfg.nodes.add_formats": ".conf, .yaml, .json, .txt",
+  "cfg.nodes.add_formats": ".conf, .vpn, .yaml, .json, .txt",
   "cfg.nodes.btn_choose_file": "Выбрать файл",
   "cfg.nodes.drop_hint": "Отпустите файл, чтобы добавить",
   "cfg.nodes.file_remove": "Убрать файл «{name}»",

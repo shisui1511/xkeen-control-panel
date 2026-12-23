@@ -242,9 +242,11 @@ func hasKeyDeep(v any, key string, depth int) bool {
 // которых — учётные данные; имена приведены к нижнему регистру без «-» и «_».
 var credentialKeys = map[string]bool{
 	"id": true, "uuid": true, "pass": true, "passwd": true, "password": true, "pwd": true,
-	"auth": true, "authstr": true, "authpayload": true, "token": true, "secret": true,
-	"psk": true, "presharedkey": true, "privatekey": true, "obfspassword": true,
-	"shortid": true, "key": true,
+	"auth": true, "authstr": true, "authpayload": true, "authdata": true,
+	"token": true, "secret": true, "apikey": true, "vpnkey": true,
+	"psk": true, "presharedkey": true, "privatekey": true, "headerprotectionkey": true,
+	"obfspassword": true, "shortid": true, "key": true,
+	"echserverkeys": true, "echkey": true,
 }
 
 // credentialKeyNorm приводит имя ключа к виду credentialKeys: нижний регистр, без

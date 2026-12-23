@@ -44,9 +44,10 @@ type Input struct {
 
 // URLItem — адрес подписки из ввода. Line — номер строки (с 1) в тексте или файле.
 type URLItem struct {
-	Line int    `json:"line"`
-	File string `json:"file,omitempty"`
-	URL  string `json:"url"`
+	Line  int             `json:"line"`
+	File  string          `json:"file,omitempty"`
+	URL   string          `json:"url"`
+	Cloud *CloudAPIConfig `json:"cloud,omitempty"`
 }
 
 // LineError — ошибка строки или документа: Line == 0, если номер неизвестен.
@@ -163,6 +164,12 @@ func (r *recognizer) document(file, content string, depth int) {
 	case yamlKind(trimmed) != yamlKindNone:
 		r.yamlDoc(file, text, trimmed)
 	default:
+		if depth == 0 {
+			if joined, ok := isWrappedVPNToken(trimmed); ok {
+				r.vpnText(file, joined, 1)
+				return
+			}
+		}
 		if r.wrappedBase64(file, trimmed, depth) {
 			return
 		}
@@ -170,11 +177,15 @@ func (r *recognizer) document(file, content string, depth int) {
 	}
 }
 
-// jsonDoc разбирает документ Xray-JSON или sing-box.
+// jsonDoc разбирает документ .vpn, Xray-JSON или sing-box.
 func (r *recognizer) jsonDoc(file, text string) {
 	v, serr := decodeJSON([]byte(text))
 	if serr != nil {
 		r.addSourceError(file, serr.Line, "", serr)
+		return
+	}
+	if looksVPNJSON(v) {
+		r.vpnValue(file, v, 1)
 		return
 	}
 	var (
@@ -192,6 +203,37 @@ func (r *recognizer) jsonDoc(file, text string) {
 		res, err = parseXrayValue(v)
 	}
 	r.take(file, res, err, 0, 1)
+}
+
+func (r *recognizer) vpnText(file, line string, lineNo int) {
+	res, cloudCfg, _, err := ParseVPN(line, MaxInputBytes)
+	r.takeVPN(file, res, cloudCfg, err, lineNo, "vpn://")
+}
+
+func (r *recognizer) vpnValue(file string, v any, lineNo int) {
+	res, cloudCfg, _, err := parseVPNValue(v, nil)
+	r.takeVPN(file, res, cloudCfg, err, lineNo, "")
+}
+
+func (r *recognizer) takeVPN(file string, res ParseResult, cloudCfg *CloudAPIConfig, err error, lineNo int, fragment string) {
+	if err != nil {
+		r.addSourceError(file, lineNo, fragment, asSourceError(err))
+		return
+	}
+	if cloudCfg != nil {
+		if len(r.res.URLs) >= MaxURLs {
+			r.addSourceError(file, lineNo, fragment, NewError(CodeTooManyURLs, "limit", itoa(MaxURLs)))
+			return
+		}
+		r.res.URLs = append(r.res.URLs, URLItem{
+			Line:  lineNo,
+			File:  file,
+			URL:   cloudCfg.APIEndpoint,
+			Cloud: cloudCfg,
+		})
+		return
+	}
+	r.take(file, res, nil, 0, lineNo)
 }
 
 const (
@@ -361,6 +403,10 @@ func (r *recognizer) lineItem(file, line string, lineNo, depth int) {
 			r.addSourceError(file, lineNo, fragmentOfLine(line), NewError(CodeUnrecognized))
 			return
 		}
+		if scheme == "vpn" {
+			r.vpnText(file, line, lineNo)
+			return
+		}
 		n, err := ParseLink(line)
 		if err != nil {
 			r.addSourceError(file, lineNo, fragmentOfLine(line), asSourceError(err))
@@ -449,8 +495,21 @@ func (r *recognizer) base64Block(file, block string, lineNo, depth int) {
 		r.addSourceError(file, lineNo, MaskSecret(block), NewError(CodeBadBase64))
 		return
 	}
+	if !isPrintableText(raw) {
+		if unpacked, uerr := unpackVPNBinary(raw, MaxInputBytes, false); uerr != nil && uerr.Code == CodeTooLarge {
+			r.addSourceError(file, lineNo, MaskSecret(block), uerr)
+			return
+		} else if uerr == nil {
+			if v, jerr := decodeJSON(unpacked); jerr == nil && looksVPNJSON(v) {
+				r.vpnValue(file, v, lineNo)
+				return
+			}
+		}
+		r.addSourceError(file, lineNo, MaskSecret(block), NewError(CodeUnrecognized))
+		return
+	}
 	decoded := string(raw)
-	if !isPrintableText(raw) || !looksRecognizableBase64Payload(decoded) {
+	if !looksRecognizableBase64Payload(decoded) {
 		r.addSourceError(file, lineNo, MaskSecret(block), NewError(CodeUnrecognized))
 		return
 	}
@@ -483,7 +542,22 @@ func (r *recognizer) wrappedBase64(file, trimmed string, depth int) bool {
 		return false
 	}
 	raw, err := decodeBase64Any(joined)
-	if err != nil || !isPrintableText(raw) || !looksRecognizableBase64Payload(string(raw)) {
+	if err != nil {
+		return false
+	}
+	if !isPrintableText(raw) {
+		if unpacked, uerr := unpackVPNBinary(raw, MaxInputBytes, false); uerr != nil && uerr.Code == CodeTooLarge {
+			r.addSourceError(file, 1, MaskSecret(joined), uerr)
+			return true
+		} else if uerr == nil {
+			if v, jerr := decodeJSON(unpacked); jerr == nil && looksVPNJSON(v) {
+				r.vpnValue(file, v, 1)
+				return true
+			}
+		}
+		return false
+	}
+	if !looksRecognizableBase64Payload(string(raw)) {
 		return false
 	}
 	r.base64Block(file, joined, 1, depth)
@@ -522,12 +596,16 @@ func dedupeNodes(list []Node) (out []Node, collapsed int) {
 }
 
 // fragmentOfLine — фрагмент строки для ошибки. Для строк со схемой — схема и хост
-// без userinfo, пути и запроса; для base64-блоков внутри адреса (vmess, ss) хост
-// не показывается. Остальное проходит MaskText.
+// без userinfo, пути и запроса; для непрозрачных токенов (vpn, ssd) скрывается
+// всё тело (остаётся только схема://); для base64-блоков внутри адреса (vmess,
+// ss, ssr) хост не показывается. Остальное проходит MaskText.
 func fragmentOfLine(line string) string {
 	if scheme, rest, ok := strings.Cut(line, "://"); ok {
 		scheme = strings.ToLower(scheme)
 		if schemeRE.MatchString(scheme) {
+			if scheme == "vpn" || scheme == "ssd" {
+				return scheme + "://"
+			}
 			auth := rest
 			if i := strings.IndexAny(auth, "/?#"); i >= 0 {
 				auth = auth[:i]

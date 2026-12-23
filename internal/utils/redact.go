@@ -10,7 +10,7 @@ var (
 	urlUserinfoRegex = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)([^\s"'<>/@]+)@`)
 
 	// proxyShareLinkRegex matches proxy share links across supported protocols.
-	proxyShareLinkRegex = regexp.MustCompile(`(?i)\b(vless|vmess|trojan|ss|ssr|hy2|hysteria2|hysteria|tuic|wireguard|wg|awg)://([^\s"'<>]+)`)
+	proxyShareLinkRegex = regexp.MustCompile(`(?i)\b(vpn|vless|vmess|trojan|ss|ssr|ssd|hy2|hysteria2|hysteria|tuic|anytls|wireguard|wg|awg)://([^\s"'<>]+)`)
 
 	// subURLPathTokenRegex masks subscription/auth token tails in http(s) URL paths.
 	subURLPathTokenRegex = regexp.MustCompile(`(?i)(https?://[^\s"'<>?#]+/(?:sub|subscribe|subscription|subscriptions|link|token|key|auth)/)([^\s"'<>?#…]+)`)
@@ -19,7 +19,7 @@ var (
 	subURLShortPathTokenRegex = regexp.MustCompile(`(?i)(https?://[^\s"'<>?#]+/s/)([A-Za-z0-9_\-]{8,}[^\s"'<>?#…]*)`)
 
 	// urlTokenRegex matches sensitive URL query parameters.
-	urlTokenRegex = regexp.MustCompile(`(?i)(\b(?:access_token|api_key|apikey|token|secret|key|password|passwd|pwd|auth[-_]?str|obfs[-_]?password|auth|pbk|public[-_]?key|private[-_]?key|pre[-_]?shared[-_]?key|psk|sid|short[-_]?id|uuid|sub|subscription)=)([^&\s"'<>#]+)`)
+	urlTokenRegex = regexp.MustCompile(`(?i)(\b(?:header[-_]?protection[-_]?key|auth[-_]?data|vpn[-_]?key|access_token|api_key|apikey|token|secret|key|password|passwd|pwd|auth[-_]?str|obfs[-_]?password|auth|pbk|public[-_]?key|private[-_]?key|pre[-_]?shared[-_]?key|psk|sid|short[-_]?id|uuid|sub|subscription)=)([^&\s"'<>#]+)`)
 
 	// bearerRegex matches Authorization Bearer tokens.
 	bearerRegex = regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9_\-\.+=/]+`)
@@ -27,8 +27,11 @@ var (
 	// idUUIDRegex matches UUID values assigned to "id" fields (e.g. Xray VLESS/VMess client id).
 	idUUIDRegex = regexp.MustCompile(`(?i)(["']?\bid\b["']?\s*[:=]\s*["']?)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(["']?)`)
 
+	// authDataObjectRegex matches JSON/config object values assigned to auth_data.
+	authDataObjectRegex = regexp.MustCompile(`(?i)(["']?\b(?:auth_data|auth-data|authData)\b["']?\s*:\s*)\{`)
+
 	// sensitiveKeyAlt is the shared alternation of sensitive key names.
-	sensitiveKeyAlt = `(?:mihomo_secret|mihomo-secret|mihomoSecret|obfs-password|obfs_password|obfsPassword|auth-str|auth_str|authStr|secret-key|secret_key|secretKey|shortIds|short_ids|short-ids|shortId|short_id|short-id|password_hash|password-hash|passwordHash|access_token|access-token|accessToken|api_key|api-key|apiKey|privateKey|private_key|private-key|publicKey|public_key|public-key|pre-shared-key|pre_shared_key|preSharedKey|header-protection-key|header_protection_key|headerProtectionKey|psk|password|secret|uuid|token|auth)`
+	sensitiveKeyAlt = `(?:mihomo_secret|mihomo-secret|mihomoSecret|obfs-password|obfs_password|obfsPassword|auth-str|auth_str|authStr|auth_data|auth-data|authData|vpn_key|vpn-key|vpnKey|echServerKeys|ech_server_keys|ech-key|secret-key|secret_key|secretKey|shortIds|short_ids|short-ids|shortId|short_id|short-id|password_hash|password-hash|passwordHash|access_token|access-token|accessToken|api_key|api-key|apiKey|privateKey|private_key|private-key|publicKey|public_key|public-key|pre-shared-key|pre_shared_key|preSharedKey|header-protection-key|header_protection_key|headerProtectionKey|psk|password|secret|uuid|token|auth)`
 
 	// sensitiveKVArrayRegex masks inline JSON/YAML array values for shortIds without breaking brackets.
 	sensitiveKVArrayRegex = regexp.MustCompile(`(?i)(["']?\b(?:shortIds|short_ids|short-ids)\b["']?\s*[:=]\s*\[)([^\]\r\n]*)(\])`)
@@ -92,6 +95,19 @@ func redactProxyShareLinks(s string) string {
 		scheme := s[m[2]:m[3]]
 		rest := s[m[4]:m[5]]
 		lowerScheme := strings.ToLower(scheme)
+
+		if lowerScheme == "vpn" || lowerScheme == "ssd" {
+			if isAlreadyMasked(rest) {
+				b.WriteString(scheme)
+				b.WriteString("://")
+				b.WriteString(rest)
+			} else {
+				b.WriteString(scheme)
+				b.WriteString("://[REDACTED]")
+			}
+			last = m[1]
+			continue
+		}
 
 		if at := strings.IndexByte(rest, '@'); at >= 0 {
 			userinfo := rest[:at]
@@ -191,11 +207,97 @@ func redactURLTokens(s string) string {
 		b.WriteString(s[last:m[0]])
 		prefix := s[m[2]:m[3]]
 		val := s[m[4]:m[5]]
-		if isAlreadyMasked(val) {
+		if strings.Contains(val, "REDACTED") {
 			b.WriteString(s[m[0]:m[1]])
 		} else {
 			b.WriteString(prefix)
 			b.WriteString("*REDACTED*")
+		}
+		last = m[1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// redactSensitiveJSONObjects replaces nested JSON objects assigned to auth_data
+// (both compact and pretty-printed) with "[*REDACTED*]".
+func redactSensitiveJSONObjects(s string) string {
+	var b strings.Builder
+	last := 0
+	for {
+		loc := authDataObjectRegex.FindStringSubmatchIndex(s[last:])
+		if loc == nil {
+			break
+		}
+		matchStart := last + loc[0]
+		bracePos := last + loc[1] - 1
+		b.WriteString(s[last:bracePos])
+
+		depth := 0
+		inStr := false
+		escaped := false
+		end := len(s)
+		for i := bracePos; i < len(s); i++ {
+			c := s[i]
+			if inStr {
+				if escaped {
+					escaped = false
+				} else if c == '\\' {
+					escaped = true
+				} else if c == '"' {
+					inStr = false
+				}
+				continue
+			}
+			switch c {
+			case '"':
+				inStr = true
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					end = i + 1
+					goto done
+				}
+			}
+		}
+	done:
+		_ = matchStart
+		b.WriteString(`"[*REDACTED*]"`)
+		last = end
+		if last >= len(s) {
+			break
+		}
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+func redactSensitiveKVQuoted(s string) string {
+	idx := sensitiveKVQuotedRegex.FindAllStringSubmatchIndex(s, -1)
+	if len(idx) == 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	last := 0
+	for _, m := range idx {
+		b.WriteString(s[last:m[0]])
+		prefix := s[m[2]:m[3]]
+		qOpen := s[m[4]:m[5]]
+		val := s[m[6]:m[7]]
+		qClose := s[m[8]:m[9]]
+		if strings.Contains(val, "REDACTED") {
+			b.WriteString(s[m[0]:m[1]])
+		} else {
+			b.WriteString(prefix)
+			b.WriteString(qOpen)
+			b.WriteString("*REDACTED*")
+			b.WriteString(qClose)
 		}
 		last = m[1]
 	}
@@ -272,9 +374,10 @@ func redactSensitiveText(s string, maskLAN bool) string {
 	// 4. Redact UUID values in "id" fields
 	cleaned = idUUIDRegex.ReplaceAllString(cleaned, "${1}*REDACTED*${2}")
 
-	// 5. Redact Key-Value pairs (arrays and quoted values first, then unquoted)
+	// 5. Redact Key-Value pairs (nested auth_data objects, arrays, quoted values, then unquoted)
+	cleaned = redactSensitiveJSONObjects(cleaned)
 	cleaned = redactSensitiveKVArrays(cleaned)
-	cleaned = sensitiveKVQuotedRegex.ReplaceAllString(cleaned, "${1}${2}*REDACTED*${4}")
+	cleaned = redactSensitiveKVQuoted(cleaned)
 	cleaned = redactSensitiveUnquotedKV(cleaned)
 
 	// 6. Mask LAN IPs (RFC 1918) unless private networks should remain readable

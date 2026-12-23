@@ -460,7 +460,7 @@ for (const lit of [
   'data-testid="nodes-add"',
   "AbortController",
   "onpaste",
-  'accept=".conf,.yaml,.yml,.json,.txt"',
+  'accept=".conf,.vpn,.yaml,.yml,.json,.txt"',
   "multiple",
   "previewInput(",
   "addPreview(",

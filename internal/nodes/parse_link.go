@@ -19,16 +19,41 @@ const maxLinkBytes = 8192
 // ссылки в ошибку не попадает: он содержит секреты.
 func ParseLink(line string) (Node, error) {
 	line = strings.TrimSpace(line)
-	if len(line) > maxLinkBytes {
-		return Node{}, NewError(CodeTooLarge)
-	}
 	scheme, _, ok := strings.Cut(line, "://")
 	if !ok || scheme == "" {
+		if len(line) > maxLinkBytes {
+			return Node{}, NewError(CodeTooLarge)
+		}
 		return Node{}, NewError(CodeUnrecognized)
 	}
 	scheme = strings.ToLower(scheme)
 	if !validScheme(scheme) {
+		if len(line) > maxLinkBytes {
+			return Node{}, NewError(CodeTooLarge)
+		}
 		return Node{}, NewError(CodeUnrecognized)
+	}
+	if scheme == "vpn" {
+		if len(line) > MaxInputBytes {
+			return Node{}, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(MaxInputBytes))
+		}
+		res, cloudCfg, _, err := ParseVPN(line, MaxInputBytes)
+		if err != nil {
+			return Node{}, err
+		}
+		if cloudCfg != nil {
+			return Node{}, NewError(CodeVPNCloudActivationRequired)
+		}
+		if len(res.Nodes) == 0 {
+			return Node{}, NewError(CodeVPNMissingClientConfig)
+		}
+		if len(res.Nodes) > 1 {
+			return Node{}, NewError(CodeEditSingleNode)
+		}
+		return res.Nodes[0], nil
+	}
+	if len(line) > maxLinkBytes {
+		return Node{}, NewError(CodeTooLarge)
 	}
 
 	var (
@@ -58,7 +83,7 @@ func ParseLink(line string) (Node, error) {
 		n, err = parseSocksHTTP(line, "socks")
 	case "http", "http-proxy":
 		n, err = parseSocksHTTP(line, "http")
-	case "wireguard", "wg":
+	case "wireguard", "wg", "awg":
 		n, err = parseWireGuard(line)
 	default:
 		return Node{}, NewError(CodeUnknownScheme, "scheme", scheme)
@@ -735,10 +760,37 @@ func parseSocksHTTP(line, protocol string) (Node, error) {
 	return n, nil
 }
 
-// validWGKey проверяет ключ WireGuard: base64 от 32 байт.
-func validWGKey(s string) bool {
-	data, err := base64.StdEncoding.DecodeString(s)
-	return err == nil && len(data) == 32
+// parseWGKey проверяет 32-байтовый ключ WireGuard/AmneziaWG в любом варианте
+// base64 (Std/URL, с '=' и без) и нормализует его к 44-символьному StdEncoding.
+func parseWGKey(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", false
+	}
+	b, err := decodeBase64Any(s)
+	if err != nil && strings.Contains(s, " ") {
+		// В net/url.ParseQuery неэкранированный '+' превращается в пробел.
+		b, err = decodeBase64Any(strings.ReplaceAll(s, " ", "+"))
+	}
+	if err != nil || len(b) != 32 {
+		return "", false
+	}
+	return base64.StdEncoding.EncodeToString(b), true
+}
+
+// awgQueryKeys — полный список нормализованных имён query-параметров AWG 1.0–3.1.
+var awgQueryKeys = []string{
+	"jc", "jmin", "jmax",
+	"s1", "s2", "s3", "s4",
+	"h1", "h2", "h3", "h4",
+	"i1", "i2", "i3", "i4", "i5",
+	"j1", "j2", "j3", "itime",
+	"version",
+	"contentpaddingaddition", "cpa",
+	"randomtrailers", "disablecookies",
+	"rekeyaftertime", "rekey",
+	"rekeytimeout", "rejectaftertime",
+	"keepalivetimeout", "maxhandshakeattempts",
 }
 
 func parseWireGuard(line string) (Node, error) {
@@ -771,20 +823,36 @@ func parseWireGuard(line string) (Node, error) {
 	if u.User != nil {
 		priv = u.User.Username()
 	}
-	pub := q["publickey"]
+	if priv == "" {
+		priv = pick(q, "privatekey", "secretkey")
+	}
+	pub := pick(q, "publickey", "peerpublickey")
 	if priv == "" || pub == "" {
 		return Node{}, NewError(CodeWGMissingKey)
 	}
-	psk := pick(q, "presharedkey", "psk")
-	if !validWGKey(priv) || !validWGKey(pub) || (psk != "" && !validWGKey(psk)) {
+	privNorm, okPriv := parseWGKey(priv)
+	pubNorm, okPub := parseWGKey(pub)
+	if !okPriv || !okPub {
 		return Node{}, NewError(CodeUnrecognized)
 	}
+	psk := pick(q, "presharedkey", "psk")
+	pskNorm := ""
+	if psk != "" {
+		var okPSK bool
+		pskNorm, okPSK = parseWGKey(psk)
+		if !okPSK {
+			return Node{}, NewError(CodeUnrecognized)
+		}
+	}
 	wg := &WireGuard{
-		PrivateKey:    priv,
-		PeerPublicKey: pub,
-		PreSharedKey:  psk,
-		Address:       splitList(q["address"]),
-		AllowedIPs:    splitList(q["allowedips"]),
+		PrivateKey:           privNorm,
+		PeerPublicKey:        pubNorm,
+		PreSharedKey:         pskNorm,
+		Address:              splitList(pick(q, "address", "ip")),
+		DNS:                  splitList(q["dns"]),
+		AllowedIPs:           splitList(q["allowedips"]),
+		IPStack:              q["ipstack"],
+		CongestionController: q["congestioncontroller"],
 	}
 	if mtu := q["mtu"]; mtu != "" {
 		v, err := strconv.Atoi(mtu)
@@ -793,6 +861,27 @@ func parseWireGuard(line string) (Node, error) {
 		}
 		wg.MTU = v
 	}
+	if ka := pick(q, "persistentkeepalive", "keepalive"); ka != "" {
+		v, err := strconv.Atoi(ka)
+		if err != nil || v < 0 {
+			return Node{}, NewError(CodeUnrecognized)
+		}
+		wg.KeepAlive = v
+	}
+	if v := q["remotednsresolve"]; v != "" {
+		b, err := parseBoolValue(v)
+		if err != nil {
+			return Node{}, NewError(CodeUnrecognized)
+		}
+		wg.RemoteDNSResolve = b
+	}
+	if v := q["refreshserveripinterval"]; v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return Node{}, NewError(CodeUnrecognized)
+		}
+		wg.RefreshServerIPInterval = n
+	}
 	for _, r := range splitList(q["reserved"]) {
 		v, err := strconv.Atoi(r)
 		if err != nil || v < 0 || v > 255 {
@@ -800,6 +889,33 @@ func parseWireGuard(line string) (Node, error) {
 		}
 		wg.Reserved = append(wg.Reserved, v)
 	}
+
+	awg := &AWGOptions{RawOptions: map[string]any{}}
+	if hpk := q["headerprotectionkey"]; hpk != "" {
+		hpkNorm, ok := parseWGKey(hpk)
+		if !ok {
+			return Node{}, NewError(CodeUnrecognized)
+		}
+		awg.HeaderProtectionKey = hpkNorm
+	}
+	for _, k := range awgQueryKeys {
+		val := q[k]
+		if val == "" {
+			continue
+		}
+		if !awg.Set(k, val) {
+			return Node{}, NewError(CodeUnrecognized)
+		}
+	}
+	if !awg.IsEmpty() {
+		wg.AWGVersion = InferAWGVersion(awg)
+		opt := awgOptionsMap(awg, wg.AWGVersion)
+		if conflict := ValidateAWGConflict(opt, awg.Version); conflict != nil {
+			return Node{}, conflict
+		}
+		wg.AWG = opt
+	}
+
 	n := Node{Name: name, Protocol: "wireguard", Host: host, Port: port, WG: wg}
 	if n.Name == "" {
 		n.Name = defaultName(host, port)

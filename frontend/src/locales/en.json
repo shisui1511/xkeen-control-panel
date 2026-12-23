@@ -2067,7 +2067,7 @@
   "cfg.nodes.unrecognized_head": "Not recognized",
   "cfg.nodes.err.unknown.title": "Could not process the input (code {code})",
   "cfg.nodes.err.unknown.hint": "Try again; if it persists, open “Details” and report the code",
-  "cfg.nodes.add_formats": ".conf, .yaml, .json, .txt",
+  "cfg.nodes.add_formats": ".conf, .vpn, .yaml, .json, .txt",
   "cfg.nodes.btn_choose_file": "Choose file",
   "cfg.nodes.drop_hint": "Drop the file to add it",
   "cfg.nodes.file_remove": "Remove file “{name}”",

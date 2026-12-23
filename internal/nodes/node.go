@@ -98,6 +98,7 @@ type CloudMeta struct {
 // CloudAPIConfig — параметры облачного API-профиля (config_version: 2) для
 // динамического получения и обновления конфигурации через sources.
 type CloudAPIConfig struct {
+	APIEndpoint         string         `json:"api_endpoint,omitempty"`
 	ServiceType         string         `json:"service_type,omitempty"`
 	ServiceProtocol     string         `json:"service_protocol,omitempty"`
 	UserCountryCode     string         `json:"user_country_code,omitempty"`

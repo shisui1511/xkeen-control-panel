@@ -308,7 +308,7 @@
       {@attach registerFile}
       type="file"
       class="add-file-input"
-      accept=".conf,.yaml,.yml,.json,.txt"
+      accept=".conf,.vpn,.yaml,.yml,.json,.txt"
       multiple
       tabindex="-1"
       aria-hidden="true"
