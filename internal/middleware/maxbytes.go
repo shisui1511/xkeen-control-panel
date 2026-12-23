@@ -9,22 +9,24 @@ import (
 	"net/http"
 )
 
+const (
+	defaultMaxBodyBytes    = 2 << 20   // 2 MB
+	maxSnapshotUploadBytes = 10 << 20  // 10 MB
+	maxKernelUploadBytes   = 100 << 20 // 100 MB
+)
+
 type maxBytesResponseWriter struct {
 	http.ResponseWriter
 	wroteHeader bool
-	statusCode  int
+	reported    bool
 }
 
-func (w *maxBytesResponseWriter) WriteHeader(code int) {
-	if w.wroteHeader {
+func (mw *maxBytesResponseWriter) WriteHeader(code int) {
+	if mw.wroteHeader || mw.reported {
 		return
 	}
-	w.statusCode = code
-	w.wroteHeader = true
-	if w.Header().Get("Content-Type") == "" {
-		w.Header().Set("Content-Type", "application/json")
-	}
-	w.ResponseWriter.WriteHeader(code)
+	mw.wroteHeader = true
+	mw.ResponseWriter.WriteHeader(code)
 }
 
 // Write forwards to the underlying ResponseWriter for every handler in the
@@ -38,24 +40,41 @@ func (w *maxBytesResponseWriter) WriteHeader(code int) {
 // html.EscapeString on the message. auth.SecurityHeaders further sets
 // X-Content-Type-Options: nosniff and a strict CSP on every response, so a
 // browser will never interpret this body as HTML/JS regardless of content.
-func (w *maxBytesResponseWriter) Write(b []byte) (int, error) {
-	if !w.wroteHeader {
-		w.WriteHeader(http.StatusOK)
-	}
-	if w.statusCode == http.StatusRequestEntityTooLarge {
+func (mw *maxBytesResponseWriter) Write(b []byte) (int, error) {
+	if mw.reported {
 		return len(b), nil
 	}
-	return w.ResponseWriter.Write(b)
+	if !mw.wroteHeader {
+		mw.WriteHeader(http.StatusOK)
+	}
+	return mw.ResponseWriter.Write(b)
 }
 
-func (w *maxBytesResponseWriter) Flush() {
-	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+func (mw *maxBytesResponseWriter) reportTooLarge() {
+	if mw.reported || mw.wroteHeader {
+		return
+	}
+	mw.reported = true
+	mw.wroteHeader = true
+	mw.ResponseWriter.Header().Set("Content-Type", "application/json")
+	mw.ResponseWriter.WriteHeader(http.StatusRequestEntityTooLarge)
+	_ = json.NewEncoder(mw.ResponseWriter).Encode(map[string]string{
+		"error": "request body too large",
+	})
+}
+
+func (mw *maxBytesResponseWriter) Unwrap() http.ResponseWriter {
+	return mw.ResponseWriter
+}
+
+func (mw *maxBytesResponseWriter) Flush() {
+	if flusher, ok := mw.ResponseWriter.(http.Flusher); ok {
 		flusher.Flush()
 	}
 }
 
-func (w *maxBytesResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	hijacker, ok := w.ResponseWriter.(http.Hijacker)
+func (mw *maxBytesResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hijacker, ok := mw.ResponseWriter.(http.Hijacker)
 	if !ok {
 		return nil, nil, errors.New("underlying ResponseWriter does not implement http.Hijacker")
 	}
@@ -72,11 +91,7 @@ func (m *maxBytesReader) Read(p []byte) (n int, err error) {
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {
-			m.w.Header().Set("Content-Type", "application/json")
-			m.w.WriteHeader(http.StatusRequestEntityTooLarge)
-			_ = json.NewEncoder(m.w.ResponseWriter).Encode(map[string]string{
-				"error": "request body too large",
-			})
+			m.w.reportTooLarge()
 		}
 	}
 	return n, err
@@ -86,25 +101,33 @@ func (m *maxBytesReader) Close() error {
 	return m.rc.Close()
 }
 
+func bodyLimitForRequest(r *http.Request) int64 {
+	if r.Method == http.MethodPost {
+		switch r.URL.Path {
+		case "/api/snapshots/upload":
+			return maxSnapshotUploadBytes
+		case "/api/kernels/xray/upload", "/api/kernels/mihomo/upload":
+			return maxKernelUploadBytes
+		}
+	}
+	return defaultMaxBodyBytes
+}
+
 // MaxBytes returns a middleware that limits the request body size.
 // The default limit is 2 MB.
-// For a specific endpoint, the limit is increased to 10 MB:
-// - POST /api/snapshots/upload
+// Endpoint-specific limits:
+// - POST /api/snapshots/upload: 10 MB
+// - POST /api/kernels/xray/upload, POST /api/kernels/mihomo/upload: 100 MB
 func MaxBytes(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		limit := int64(2 * 1024 * 1024) // 2 MB by default
+		limit := bodyLimitForRequest(r)
 
-		// Exception with 10 MB limit for the backup restore upload
-		if r.Method == http.MethodPost && r.URL.Path == "/api/snapshots/upload" {
-			limit = 10 * 1024 * 1024 // 10 MB
-		}
-
-		wrappedWriter := &maxBytesResponseWriter{ResponseWriter: w}
+		mw := &maxBytesResponseWriter{ResponseWriter: w}
 		r.Body = &maxBytesReader{
-			rc: http.MaxBytesReader(nil, r.Body, limit),
-			w:  wrappedWriter,
+			rc: http.MaxBytesReader(mw, r.Body, limit),
+			w:  mw,
 		}
 
-		next.ServeHTTP(wrappedWriter, r)
+		next.ServeHTTP(mw, r)
 	})
 }
