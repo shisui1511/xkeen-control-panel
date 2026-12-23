@@ -1242,26 +1242,11 @@ func wizardXrayTakeable(layer *configlayer.Layer, svc *cores.Service) (int, bool
 	if layer == nil || svc == nil {
 		return 0, false
 	}
-	view, err := svc.View(configlayer.KernelXray)
-	if err != nil {
-		return 0, false
-	}
 	st, err := layer.ReadState()
 	if err != nil {
 		return 0, false
 	}
-	desired := configlayer.DesiredCores(st.Draft)
-	n := 0
-	for _, sec := range view.Sections {
-		if sec.Blocked != "" {
-			continue
-		}
-		if desired[configlayer.CoreSectionName(configlayer.KernelXray, sec.ID)].Managed {
-			continue
-		}
-		n++
-	}
-	return n, true
+	return svc.TakeableXrayCount(st)
 }
 
 // makeLogFlusher возвращает замыкание, синхронно дописывающее очередь

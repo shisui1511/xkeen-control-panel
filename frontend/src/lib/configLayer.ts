@@ -743,7 +743,13 @@ function applyEvent(name: string, data: unknown): void {
     syncStartedHere();
     syncGeodataHolder();
   }
-  if (name === 'apply_done') applyStartedHere.set(false);
+  if (name === 'apply_done') {
+    applyStartedHere.set(false);
+    // После «Применить» снимки источников становятся применёнными: перечитываем
+    // список источников через общий дебаунсированный обработчик, чтобы статусы
+    // карточек не оставались на «Изменено в черновике».
+    notifySourcesChanged();
+  }
 }
 
 /** Держатель замка из снимка кладётся в geodataHolder при каждом снимке. */

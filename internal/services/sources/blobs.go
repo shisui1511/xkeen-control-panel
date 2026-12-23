@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
@@ -194,6 +195,11 @@ type gcKeep struct {
 	Diag      map[string]bool
 }
 
+// gcGraceWindow — защитное окно для фоновой уборки снимков и диагностики:
+// файлы, записанные менее этого времени назад, фоновый collectGarbageBackground
+// не трогает, исключая гонку между put и последующей привязкой ссылки в Live.
+const gcGraceWindow = 30 * time.Second
+
 // gc удаляет снимки и файлы диагностики вне keep и вне реестра «в полёте».
 // keep вызывается под мьютексом реестра: всё, что попало в Live, в токены
 // предпросмотра или в реестр до этого момента, видно уборке, а запись нового
@@ -201,11 +207,29 @@ type gcKeep struct {
 // набор собрать нельзя (слой выключен, живые данные не читаются): ничего не
 // удаляется. Возвращает число удалённых снимков и файлов диагностики.
 func (b blobStore) gc(keep func() (gcKeep, bool)) (snapshots, diags int) {
+	return b.gcWithGrace(keep, 0)
+}
+
+// gcWithGrace — как gc, но при grace > 0 сохраняет файлы, чей ModTime моложе
+// grace относительно текущего системного времени (защита свежих снимков от
+// фоновой уборки до их фиксации в Live).
+func (b blobStore) gcWithGrace(keep func() (gcKeep, bool), grace time.Duration) (snapshots, diags int) {
 	b.reg.mu.Lock()
 	defer b.reg.mu.Unlock()
 	k, ok := keep()
 	if !ok {
 		return 0, 0
+	}
+	now := time.Now()
+	isFresh := func(e fs.DirEntry) bool {
+		if grace <= 0 {
+			return false
+		}
+		info, err := e.Info()
+		if err != nil {
+			return true
+		}
+		return now.Sub(info.ModTime()) < grace
 	}
 	if entries, err := os.ReadDir(b.dir); err == nil {
 		for _, e := range entries {
@@ -213,7 +237,7 @@ func (b blobStore) gc(keep func() (gcKeep, bool)) (snapshots, diags int) {
 			if e.IsDir() || !isJSON || !hashRE.MatchString(hash) {
 				continue
 			}
-			if k.Snapshots[hash] || b.reg.inflight[hash] > 0 {
+			if k.Snapshots[hash] || b.reg.inflight[hash] > 0 || isFresh(e) {
 				continue
 			}
 			if os.Remove(filepath.Join(b.dir, e.Name())) == nil {
@@ -230,7 +254,7 @@ func (b blobStore) gc(keep func() (gcKeep, bool)) (snapshots, diags int) {
 			if e.IsDir() || m == nil {
 				continue
 			}
-			if k.Diag[m[1]] || b.reg.inflight[diagKey(m[1])] > 0 {
+			if k.Diag[m[1]] || b.reg.inflight[diagKey(m[1])] > 0 || isFresh(e) {
 				continue
 			}
 			if os.Remove(filepath.Join(b.diagDir, e.Name())) == nil {
@@ -246,10 +270,20 @@ func (b blobStore) gc(keep func() (gcKeep, bool)) (snapshots, diags int) {
 // и всё, что удержано в реестре «в полёте» (кандидаты обновления между записью и
 // фиксацией). Диагностика сохраняется для источников из черновика, применённого
 // состояния, Live и живых токенов. Слой выключен или Live не читается — уборка
-// пропускается. Вызывается в конце Add, Preview, при старте сервиса, после
-// каждого обновления источника и после фиксации живых данных («Применить»).
+// пропускается. Вызывается в конце Add и Preview (синхронно, после release).
 func (s *Service) collectGarbage() {
-	s.blobs.gc(func() (gcKeep, bool) {
+	s.collectGarbageWithGrace(0)
+}
+
+// collectGarbageBackground — фоновая уборка снимков и диагностики с защитным
+// окном gcGraceWindow для свежих файлов. Вызывается при старте сервиса, после
+// фонового обновления источника и после фиксации живых данных («Применить»).
+func (s *Service) collectGarbageBackground() {
+	s.collectGarbageWithGrace(gcGraceWindow)
+}
+
+func (s *Service) collectGarbageWithGrace(grace time.Duration) {
+	s.blobs.gcWithGrace(func() (gcKeep, bool) {
 		st, err := s.d.Layer.ReadState()
 		if err != nil {
 			return gcKeep{}, false
@@ -279,7 +313,7 @@ func (s *Service) collectGarbage() {
 		}
 		s.previewKeep(&k)
 		return k, true
-	})
+	}, grace)
 }
 
 // get читает набор узлов, сверяя sha256 содержимого с именем снимка.

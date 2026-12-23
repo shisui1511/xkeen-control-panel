@@ -58,7 +58,8 @@
             "go:TestRouterSwitchKernelDuringDetachedRestart",
             "go:TestRouterTproxyRules",
             "tests/router/service-control.spec.ts",
-            "tests/router/core-switch.spec.ts"
+            "tests/router/core-switch.spec.ts",
+            "tests/router/config-setup.spec.ts"
           ]
         },
         "kernel-watchdog": {
@@ -119,6 +120,7 @@
       "paths": [
         "internal/services/configlayer/**",
         "internal/handlers/configlayer.go",
+        "internal/handlers/router_draft_dirty_disk_test.go",
         "internal/handlers/config.go",
         "internal/handlers/snapshots.go",
         "internal/services/config.go",
@@ -127,6 +129,8 @@
         "internal/services/mihomo.go",
         "internal/services/setupwizard/**",
         "internal/handlers/setup_wizard.go",
+        "frontend/src/components/config/setup/**",
+        "frontend/src/lib/configWizard.ts",
         "internal/services/legacyarchive/**",
         "internal/handlers/legacy.go"
       ],
@@ -298,7 +302,8 @@
             "internal/services/configlayer/ordered.go",
             "internal/services/configlayer/describe.go",
             "internal/services/configlayer/versions.go",
-            "internal/handlers/configlayer.go"
+            "internal/handlers/configlayer.go",
+            "internal/handlers/router_draft_dirty_disk_test.go"
           ],
           "tests": [
             "go:TestRouterLiveStore",
@@ -321,7 +326,9 @@
             "internal/services/configlayer/types.go",
             "internal/services/configlayer/events.go",
             "internal/services/setupwizard/**",
-            "internal/handlers/setup_wizard.go"
+            "internal/handlers/setup_wizard.go",
+            "frontend/src/components/config/setup/**",
+            "frontend/src/lib/configWizard.ts"
           ],
           "tests": [
             "go:TestRouterWizardState",

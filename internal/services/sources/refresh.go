@@ -265,7 +265,7 @@ func (s *Service) refreshWork(ctx context.Context, id string, only []string) (Re
 		// Прежний применённый снимок, отвергнутые и неиспользованные кандидаты после
 		// отпускания больше не нужны: каждое обновление с изменившимся составом пишет
 		// новый снимок, и без уборки они копились бы на носителе до перезапуска.
-		s.spawn(s.collectGarbage)
+		s.spawn(s.collectGarbageBackground)
 	}()
 	now := s.d.Now()
 

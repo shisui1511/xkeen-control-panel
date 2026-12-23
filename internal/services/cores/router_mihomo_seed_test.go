@@ -522,4 +522,62 @@ func TestRouterCoresMihomoSeedRoundTrip(t *testing.T) {
 		}
 		rtMihomoSeedKernelCheck(t, prof)
 	})
+	t.Run("sniffer: очистка ссылок rule-set без rule-providers", func(t *testing.T) {
+		const zkeenLike = "mode: rule\n" +
+			"sniffer:\n" +
+			"  enable: true\n" +
+			"  sniff:\n" +
+			"    TLS:\n" +
+			"      ports: [443]\n" +
+			"  skip-dst-address:\n" +
+			"    - rule-set:telegram@ipcidr\n" +
+			"    - 192.168.0.0/16\n" +
+			"  skip-src-address:\n" +
+			"    - RULE-SET:local@ipcidr\n" +
+			"  force-domain:\n" +
+			"    - rule-set:custom_force\n" +
+			"    - \"+.example.test\"\n" +
+			"  skip-domain:\n" +
+			"    - \"  Rule-Set:custom_skip \"\n" +
+			"rule-providers:\n" +
+			"  telegram@ipcidr:\n" +
+			"    type: file\n" +
+			"    behavior: ipcidr\n" +
+			"    path: ./telegram.yaml\n" +
+			"proxies: []\n" +
+			"rules:\n" +
+			"  - MATCH,DIRECT\n"
+		seeded, err := SeedMihomo([]byte(zkeenLike), configlayer.MihomoPorts{})
+		if err != nil {
+			t.Fatalf("SeedMihomo zkeen-like: %v", err)
+		}
+		sn := rtMihomoSeedObject(t, seeded["sniffer"])
+		dstRaw, ok := sn.Get("skip-dst-address")
+		if !ok {
+			t.Fatalf("skip-dst-address пропал целиком, хотя остался 192.168.0.0/16: %s", seeded["sniffer"])
+		}
+		var dst []string
+		if err := json.Unmarshal(dstRaw, &dst); err != nil || len(dst) != 1 || dst[0] != "192.168.0.0/16" {
+			t.Fatalf("skip-dst-address: %s, ожидался [\"192.168.0.0/16\"]", dstRaw)
+		}
+		if _, ok := sn.Get("skip-src-address"); ok {
+			t.Fatalf("опустевший skip-src-address остался в sniffer: %s", seeded["sniffer"])
+		}
+		forceRaw, ok := sn.Get("force-domain")
+		if !ok {
+			t.Fatalf("force-domain пропал целиком, хотя остался +.example.test: %s", seeded["sniffer"])
+		}
+		var force []string
+		if err := json.Unmarshal(forceRaw, &force); err != nil || len(force) != 1 || force[0] != "+.example.test" {
+			t.Fatalf("force-domain: %s, ожидался [\"+.example.test\"]", forceRaw)
+		}
+		if _, ok := sn.Get("skip-domain"); ok {
+			t.Fatalf("опустевший skip-domain остался в sniffer: %s", seeded["sniffer"])
+		}
+		prof := rtMihomoSeedProfile(t, rtMihomoSeedSections(t, seeded, rtMihomoSeedAll...), configlayer.MihomoPorts{})
+		if strings.Contains(strings.ToLower(prof), "rule-set:") {
+			t.Fatalf("в собранном профиле осталась ссылка rule-set:\n%s", prof)
+		}
+		rtMihomoSeedKernelCheck(t, prof)
+	})
 }

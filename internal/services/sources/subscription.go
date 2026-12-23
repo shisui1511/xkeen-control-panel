@@ -139,19 +139,41 @@ func (s *Service) previewOne(ctx context.Context, item nodes.URLItem, kernels []
 			}
 		}
 	}
-	var metas []Meta
-	for _, k := range previewKernels {
-		if oc := c.kernels[k]; oc != nil {
-			metas = append(metas, oc.Meta)
-		}
-	}
-	c.meta = mergeMeta(s.d.Now(), metas...)
+	c.meta = previewMeta(s.d.Now(), c.kernels)
 	c.name = c.meta.Title
 	if c.name == "" {
 		c.name = hostOf(item.URL)
 	}
 	c.view = s.subscriptionView(c)
 	return c, nil
+}
+
+// previewMeta собирает метаданные предпросмотра из ответов по ядрам строго по
+// тому же правилу доверия, что freshMeta (refresh.go): удавшиеся ответы дают
+// полные метаданные; при отказе всех ядер — только отображаемые поля (без
+// HWIDLocked и IntervalH) из доверенных отказов провайдера (all_stubs,
+// HTTP 401/403). Ответы 404/429/5xx и сетевые ошибки метаданных не дают.
+func previewMeta(now time.Time, kernels map[string]*kernelOutcome) Meta {
+	var metas, rejected []Meta
+	for _, k := range previewKernels {
+		oc := kernels[k]
+		if oc == nil {
+			continue
+		}
+		switch {
+		case oc.Err == nil:
+			metas = append(metas, oc.Meta)
+		case trustedRejection(oc.Err):
+			rejected = append(rejected, displayOnly(oc.Meta))
+		}
+	}
+	if len(metas) == 0 {
+		metas = rejected
+	}
+	if len(metas) == 0 {
+		return Meta{}
+	}
+	return mergeMeta(now, metas...)
 }
 
 // hostOf — домен адреса; неразбираемый адрес даёт «…».

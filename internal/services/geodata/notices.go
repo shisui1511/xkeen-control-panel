@@ -90,12 +90,53 @@ func buildNotices(st State, now time.Time) []configlayer.NoticeView {
 	return out
 }
 
+// scheduleRebuildNotices запускает неблокирующую коалесцированную пересборку
+// уведомлений в фоновой горутине сервиса (учитывается s.wg и остановкой Stop).
+// Повторные вызовы, пока пересборка идёт (например, ждёт Layer.mu во время Apply),
+// сливаются в один дополнительный проход без накопления горутин.
+func (s *Service) scheduleRebuildNotices() {
+	s.noticesMu.Lock()
+	s.noticesDirty = true
+	if s.noticesRunning {
+		s.noticesMu.Unlock()
+		return
+	}
+	s.noticesRunning = true
+	s.noticesMu.Unlock()
+
+	if !s.spawn(s.runRebuildNotices) {
+		s.noticesMu.Lock()
+		s.noticesRunning = false
+		s.noticesDirty = false
+		s.noticesMu.Unlock()
+	}
+}
+
+func (s *Service) runRebuildNotices() {
+	for {
+		s.noticesMu.Lock()
+		if !s.noticesDirty || s.ctx.Err() != nil {
+			s.noticesRunning = false
+			s.noticesDirty = false
+			s.noticesMu.Unlock()
+			return
+		}
+		s.noticesDirty = false
+		s.noticesMu.Unlock()
+
+		s.rebuildNotices()
+	}
+}
+
 // rebuildNotices пересобирает весь набор уведомлений раздела и передаёт его слою:
 // набор с префиксом geodata_ целиком принадлежит этому сервису.
 func (s *Service) rebuildNotices() {
 	// Сборки идут по очереди: последняя всегда видит самое свежее состояние.
 	s.nmu.Lock()
 	defer s.nmu.Unlock()
+	if s.ctx.Err() != nil {
+		return
+	}
 	s.mu.Lock()
 	st := s.st.clone()
 	s.mu.Unlock()

@@ -349,24 +349,34 @@ func TestRouterManageUpdate(t *testing.T) {
 		t.Errorf("карточка показывает метаданные прежнего адреса: %+v", sub.Meta)
 	}
 
-	// Проверка значений.
+	// Проверка значений: каждая ошибка оборачивает ErrInvalidInput и несёт
+	// машинные поля Field/Reason для детализированного ответа API.
 	long := strings.Repeat("я", 129)
 	many := make([]string, 101)
 	for i := range many {
 		many[i] = "x" + strings.Repeat("a", i%5) + string(rune('A'+i%26)) + string(rune('a'+i/26))
 	}
-	bad := []Patch{
-		{Name: &long},
-		{Name: str("имя\x00с нулём")},
-		{Exclude: &many},
-		{HWID: str("ab cd")},
-		{HWID: str(strings.Repeat("a", 129))},
-		{URL: str("ftp://x.example/s")},
-		{URL: str("не ссылка")},
+	bad := []struct {
+		patch Patch
+		field string
+	}{
+		{Patch{Name: &long}, "name"},
+		{Patch{Name: str("имя\x00с нулём")}, "name"},
+		{Patch{Exclude: &many}, "exclude"},
+		{Patch{HWID: str("ab cd")}, "hwid"},
+		{Patch{HWID: str(strings.Repeat("a", 129))}, "hwid"},
+		{Patch{URL: str("ftp://x.example/s")}, "url"},
+		{Patch{URL: str("не ссылка")}, "url"},
 	}
-	for i, p := range bad {
-		if _, err := e.svc.Update(e.rev(t), id, p); !errors.Is(err, ErrInvalidInput) {
+	for i, tc := range bad {
+		_, err := e.svc.Update(e.rev(t), id, tc.patch)
+		if !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("недопустимая правка %d: err %v, ожидался ErrInvalidInput", i, err)
+			continue
+		}
+		var ierr *InvalidInputError
+		if !errors.As(err, &ierr) || ierr.Field != tc.field || ierr.Reason == "" || ierr.Message == "" {
+			t.Errorf("недопустимая правка %d: ожидался InvalidInputError(field=%s), получили %+v", i, tc.field, err)
 		}
 	}
 	if _, err := e.svc.Update(e.rev(t)-1, id, Patch{Name: str("x")}); !errors.Is(err, configlayer.ErrDraftConflict) {
@@ -643,5 +653,23 @@ func TestRouterViewSkippedNotSummedAcrossKernels(t *testing.T) {
 		map[string]*Ref{kernelXray: xr, kernelMihomo: mh})
 	if got := rtFindSource(t, rtView(t, e), id).Skipped; got != 3 {
 		t.Errorf("пропущено в карточке %d, ожидалось 3 (по 3 в ответе каждого ядра)", got)
+	}
+
+	// Проверка производительности View(): статус процессов ядер опрашивается
+	// ровно один раз на установленное ядро независимо от числа подписок.
+	runningCalls := 0
+	e.svc.d.Running = func(k string) bool {
+		runningCalls++
+		return k == kernelXray
+	}
+	for _, extraID := range []string{"00000001", "00000002", "00000003"} {
+		rtAddSub(t, e, rtSubAt(t, extraID, "Sub "+extraID, rtViewSubURL+extraID, e.clock.Now()), extraID, false,
+			map[string]*Ref{kernelXray: xr, kernelMihomo: mh})
+	}
+	e.addLinks(t, rtLink(t, "vless_reality"))
+	runningCalls = 0
+	_ = rtView(t, e)
+	if runningCalls != 2 {
+		t.Errorf("View() с 4 подписками и «Моими узлами» вызвал Running %d раз, ожидалось 2 (по разу на ядро)", runningCalls)
 	}
 }

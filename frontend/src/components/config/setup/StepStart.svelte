@@ -12,12 +12,13 @@
   import Icon from '../../../lib/components/Icon.svelte';
   import ImmediateMark from '../ImmediateMark.svelte';
   import { apiFetchJSON } from '../../../lib/api';
-  import { activeKernelName } from '../../../stores';
+  import { activeKernelName, showToast } from '../../../stores';
   // SWITCH_BANNER — строка скрипта XKeen о смене ядра, причиной и строкой хвоста не бывает;
   // ERROR_MARK — признак строки ошибки
   import {
     ERROR_MARK,
     SWITCH_BANNER,
+    isOpInProgress,
     notifySwitchOutcome,
     switchKernel
   } from '../../../lib/serviceControl';
@@ -121,18 +122,44 @@
   }
 
   interface LogHistory {
-    entries?: Array<{ message?: unknown }>;
+    entries?: Array<{ id?: unknown; message?: unknown }>;
   }
 
-  // Хвост лога ядра из истории панели: последние 8 записей, поле message каждой
-  async function loadLog(kernel: KernelName): Promise<string[]> {
+  function logSourceOf(kernel: KernelName): string {
+    // у Xray в буферах панели есть только xray-error и xray-access: хвост сбоя — в первом
+    return kernel === 'xray' ? 'xray-error' : kernel;
+  }
+
+  // Снимок последнего id буфера ядра до старта текущей попытки, чтобы не подмешать
+  // старые записи прошлых запусков при сбое (WR-05).
+  async function snapshotLastLogId(kernel: KernelName): Promise<number | null> {
     try {
-      // у Xray в буферах панели есть только xray-error и xray-access: хвост сбоя — в первом
-      const source = kernel === 'xray' ? 'xray-error' : kernel;
-      const data = await apiFetchJSON<LogHistory>('/api/logs/history?source=' + source);
+      const data = await apiFetchJSON<LogHistory>(
+        '/api/logs/history?source=' + logSourceOf(kernel)
+      );
+      const entries = Array.isArray(data?.entries) ? data.entries : [];
+      let maxId = 0;
+      for (const e of entries) {
+        if (typeof e?.id === 'number' && Number.isFinite(e.id) && e.id > maxId) maxId = e.id;
+      }
+      return maxId;
+    } catch {
+      return null;
+    }
+  }
+
+  // Хвост лога ядра из истории панели: только записи после afterId (текущая попытка,
+  // до 8 последних), поле message каждой (WR-05).
+  async function loadLog(kernel: KernelName, afterId: number | null): Promise<string[]> {
+    if (afterId === null) return [];
+    try {
+      const data = await apiFetchJSON<LogHistory>(
+        '/api/logs/history?source=' + logSourceOf(kernel)
+      );
       const entries = Array.isArray(data?.entries) ? data.entries : [];
       return entries
-        .slice(-8)
+        .filter((e) => typeof e?.id === 'number' && Number.isFinite(e.id) && e.id > afterId)
+        .slice(-TAIL_LINES)
         .map((e) => (typeof e?.message === 'string' ? e.message : ''))
         .filter((m) => m !== '');
     } catch {
@@ -141,13 +168,18 @@
   }
 
   // Сбой запуска: check — вывод проверки конфигурации сервером, output — вывод
-  // переключения (или текст ошибки запроса), затем буфер ядра. Хвост — строки в этом
-  // порядке без повторов, причина — из первого источника, где есть строка ошибки
-  async function fail(kernel: KernelName, check: string, output: string) {
+  // переключения (или текст ошибки запроса), затем буфер ядра текущей попытки. Хвост —
+  // строки в этом порядке без повторов, причина — из первого источника, где есть строка ошибки
+  async function fail(
+    kernel: KernelName,
+    check: string,
+    output: string,
+    afterLogId: number | null
+  ) {
     const sources: Array<['check' | 'output' | 'buffer', string[]]> = [
       ['check', textLines(check)],
       ['output', textLines(output)],
-      ['buffer', cleanLines(await loadLog(kernel))]
+      ['buffer', cleanLines(await loadLog(kernel, afterLogId))]
     ];
     const tail: string[] = [];
     for (const [, lines] of sources) {
@@ -207,11 +239,12 @@
     retrying = phase === 'error';
     phase = 'running';
     if (!retrying) clearFailure();
+    const beforeLogId = await snapshotLastLogId(kernel);
     try {
       const result = await switchKernel(kernel);
       notifySwitchOutcome(result);
       if (result.outcome === 'new_not_started') {
-        await fail(kernel, result.check, result.output);
+        await fail(kernel, result.check, result.output, beforeLogId);
       } else {
         clearFailure();
         phase = 'idle';
@@ -224,9 +257,18 @@
         // причину конфликта после перечитывания
         clearFailure();
         phase = 'idle';
+      } else if (isOpInProgress(err)) {
+        // Уже выполняется другая операция над ядром (409 kernel_op_in_progress):
+        // это ожидание завершения идущей операции, а не ошибка запуска (WR-05).
+        showToast(
+          'info',
+          e instanceof Error && e.message !== '' ? e.message : $t('kernel.op_in_progress')
+        );
+        clearFailure();
+        phase = 'idle';
       } else {
         // При HTTP 500 сервер уже дописал к тексту ошибки строки проверки конфигурации
-        await fail(kernel, '', e instanceof Error ? e.message : String(e));
+        await fail(kernel, '', e instanceof Error ? e.message : String(e), beforeLogId);
       }
     } finally {
       retrying = false;

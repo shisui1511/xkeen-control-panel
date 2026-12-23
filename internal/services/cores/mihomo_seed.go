@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -47,6 +48,61 @@ func mihomoHasTransparentListener(listeners json.RawMessage) bool {
 		}
 	}
 	return false
+}
+
+// mihomoSnifferRuleSetKeys — ключи секции sniffer, элементы которых могут
+// ссылаться на rule-providers через «rule-set:<имя>». Поскольку SeedMihomo не
+// переносит rule-providers в профиль панели, такие ссылки приводят к отказу
+// mihomo -t («not found rule-set»).
+var mihomoSnifferRuleSetKeys = []string{
+	"skip-dst-address",
+	"skip-src-address",
+	"force-domain",
+	"skip-domain",
+}
+
+// sanitizeSeedSniffer удаляет из списков секции sniffer элементы с префиксом
+// «rule-set:» (регистронезависимо), сохраняя остальные IP/CIDR/домены и порядок
+// ключей. Опустевший после очистки ключ удаляется из объекта.
+func sanitizeSeedSniffer(raw json.RawMessage) json.RawMessage {
+	obj, err := configlayer.ParseOrderedObject(raw)
+	if err != nil {
+		return raw
+	}
+	changed := false
+	for _, key := range mihomoSnifferRuleSetKeys {
+		val, ok := obj.Get(key)
+		if !ok {
+			continue
+		}
+		var items []json.RawMessage
+		if json.Unmarshal(val, &items) != nil {
+			continue
+		}
+		kept := make([]json.RawMessage, 0, len(items))
+		removed := false
+		for _, item := range items {
+			var s string
+			if json.Unmarshal(item, &s) == nil && strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "rule-set:") {
+				removed = true
+				continue
+			}
+			kept = append(kept, item)
+		}
+		if !removed {
+			continue
+		}
+		changed = true
+		if len(kept) == 0 {
+			obj.Delete(key)
+		} else if encoded, err := json.Marshal(kept); err == nil {
+			obj.Set(key, encoded)
+		}
+	}
+	if !changed {
+		return raw
+	}
+	return mihomoObjectRaw(obj)
 }
 
 // withoutNonSeedKeys возвращает копию корня профиля без ключей, которые не
@@ -130,7 +186,7 @@ func SeedMihomo(profile []byte, ports configlayer.MihomoPorts) (map[string]json.
 			}
 		case mihomoSniffer:
 			if mihomoIsObject(val) {
-				snifferVal = val
+				snifferVal = sanitizeSeedSniffer(val)
 			}
 		case mihomoInbounds:
 			if !mihomoIsNull(val) {

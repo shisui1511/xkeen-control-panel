@@ -51,8 +51,11 @@ export interface SwitchResult {
 /**
  * Служебная строка скрипта XKeen о смене ядра («Выполнена смена ядра на Xray»): это
  * сообщение об успехе смены, причиной сбоя запуска и строкой его хвоста не бывает.
+ * Строки ошибок (error/ошибк/fail/сбой/не удалось/невозможно) со словами «смена ядра»
+ * не вычёркиваются (WR-06).
  */
-export const SWITCH_BANNER = /смен[аы]\s+ядра/iu;
+export const SWITCH_BANNER =
+  /^(?!.*(?:\b(?:errors?|fail|failed|failure)\b|ошибк|сбо[йяею]|не удалось|невозможно)).*смен[аы]\s+ядра/iu;
 
 /**
  * Признак строки ошибки в выводе переключения, проверки конфигурации и журнале ядра:
@@ -82,7 +85,7 @@ const SWITCH_GRACE_MS = 45000;
 const API_WARMUP_GRACE_MS = 6000;
 
 /** 409 kernel_op_in_progress: окно принадлежит чужой идущей операции, его не трогаем. */
-function isOpInProgress(e: unknown): boolean {
+export function isOpInProgress(e: unknown): boolean {
   return (e as { code?: unknown } | null)?.code === 'kernel_op_in_progress';
 }
 

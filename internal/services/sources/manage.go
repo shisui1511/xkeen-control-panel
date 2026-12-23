@@ -44,8 +44,42 @@ func (p Patch) empty() bool {
 	return p.Name == nil && p.Enabled == nil && p.Exclude == nil && p.Interval == nil && p.HWID == nil && p.URL == nil
 }
 
-func invalid(format string, args ...any) error {
-	return fmt.Errorf("%w: %s", ErrInvalidInput, fmt.Sprintf(format, args...))
+// InvalidInputError — детализированная ошибка валидации настроек источника.
+// Обёртывает ErrInvalidInput (errors.Is(err, ErrInvalidInput) == true), несёт
+// машинные поля (Field, Reason, Params) и безопасный человекочитаемый текст без
+// секретов и фрагментов ввода, чтобы обработчик передавал причину в ответе API.
+type InvalidInputError struct {
+	Field   string
+	Reason  string
+	Params  map[string]string
+	Message string
+}
+
+func (e *InvalidInputError) Error() string {
+	return fmt.Sprintf("%s: %s", ErrInvalidInput.Error(), e.Message)
+}
+
+func (e *InvalidInputError) Unwrap() error { return ErrInvalidInput }
+
+func invalidField(field, reason, msg string, kv ...string) error {
+	params := map[string]string{}
+	if field != "" {
+		params["field"] = field
+	}
+	if reason != "" {
+		params["reason"] = reason
+	}
+	for i := 0; i+1 < len(kv); i += 2 {
+		if kv[i] != "" && kv[i+1] != "" {
+			params[kv[i]] = kv[i+1]
+		}
+	}
+	return &InvalidInputError{
+		Field:   field,
+		Reason:  reason,
+		Params:  params,
+		Message: msg,
+	}
 }
 
 // cleanName проверяет имя источника: до 128 рун, без управляющих символов. Пустое
@@ -53,11 +87,11 @@ func invalid(format string, args ...any) error {
 func cleanName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if utf8.RuneCountInString(name) > maxNameRunes {
-		return "", invalid("имя длиннее %d символов", maxNameRunes)
+		return "", invalidField("name", "too_long", fmt.Sprintf("имя длиннее %d символов", maxNameRunes), "limit", strconv.Itoa(maxNameRunes))
 	}
 	for _, r := range name {
 		if unicode.IsControl(r) || r == utf8.RuneError {
-			return "", invalid("имя содержит недопустимые символы")
+			return "", invalidField("name", "invalid_chars", "имя содержит недопустимые символы")
 		}
 	}
 	return name, nil
@@ -94,7 +128,7 @@ func entryName(n nodes.Node) string {
 // cleanExclude обрезает шаблоны исключения, отбрасывает пустые и проверяет пределы.
 func cleanExclude(list []string) ([]string, error) {
 	if len(list) > maxExcludeIntake {
-		return nil, invalid("слишком много шаблонов исключения")
+		return nil, invalidField("exclude", "too_many", "слишком много шаблонов исключения", "limit", strconv.Itoa(maxExcludeCount))
 	}
 	out := make([]string, 0, len(list))
 	for _, p := range list {
@@ -103,17 +137,17 @@ func cleanExclude(list []string) ([]string, error) {
 			continue
 		}
 		if utf8.RuneCountInString(p) > maxExcludeRunes {
-			return nil, invalid("шаблон исключения длиннее %d символов", maxExcludeRunes)
+			return nil, invalidField("exclude", "pattern_too_long", fmt.Sprintf("шаблон исключения длиннее %d символов", maxExcludeRunes), "limit", strconv.Itoa(maxExcludeRunes))
 		}
 		for _, r := range p {
 			if unicode.IsControl(r) || r == utf8.RuneError {
-				return nil, invalid("шаблон исключения содержит недопустимые символы")
+				return nil, invalidField("exclude", "invalid_chars", "шаблон исключения содержит недопустимые символы")
 			}
 		}
 		out = append(out, p)
 	}
 	if len(out) > maxExcludeCount {
-		return nil, invalid("больше %d шаблонов исключения", maxExcludeCount)
+		return nil, invalidField("exclude", "too_many", fmt.Sprintf("больше %d шаблонов исключения", maxExcludeCount), "limit", strconv.Itoa(maxExcludeCount))
 	}
 	return out, nil
 }
@@ -125,11 +159,11 @@ func cleanInterval(iv Interval) (Interval, error) {
 		return Interval{Mode: iv.Mode}, nil
 	case IntervalHours:
 		if !allowedIntervalHours[iv.Hours] {
-			return Interval{}, invalid("интервал в часах: допустимо 1, 3, 6, 12, 24")
+			return Interval{}, invalidField("interval", "invalid_hours", "интервал в часах: допустимо 1, 3, 6, 12, 24")
 		}
 		return Interval{Mode: IntervalHours, Hours: iv.Hours}, nil
 	}
-	return Interval{}, invalid("режим интервала")
+	return Interval{}, invalidField("interval", "invalid_mode", "недопустимый режим интервала")
 }
 
 // cleanHWID проверяет свой HWID источника: печатные ASCII без пробелов, до 128
@@ -137,11 +171,11 @@ func cleanInterval(iv Interval) (Interval, error) {
 func cleanHWID(h string) (string, error) {
 	h = strings.TrimSpace(h)
 	if len(h) > maxHWIDLen {
-		return "", invalid("HWID длиннее %d символов", maxHWIDLen)
+		return "", invalidField("hwid", "too_long", fmt.Sprintf("HWID длиннее %d символов", maxHWIDLen), "limit", strconv.Itoa(maxHWIDLen))
 	}
 	for i := 0; i < len(h); i++ {
 		if h[i] <= 0x20 || h[i] >= 0x7f {
-			return "", invalid("HWID содержит недопустимые символы")
+			return "", invalidField("hwid", "invalid_chars", "HWID содержит недопустимые символы")
 		}
 	}
 	return h, nil
@@ -151,16 +185,16 @@ func cleanHWID(h string) (string, error) {
 func cleanURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > maxSourceURLLen {
-		return "", invalid("ссылка подписки")
+		return "", invalidField("url", "empty_or_too_long", fmt.Sprintf("ссылка подписки пуста или длиннее %d символов", maxSourceURLLen), "limit", strconv.Itoa(maxSourceURLLen))
 	}
 	for _, r := range raw {
 		if unicode.IsControl(r) || unicode.IsSpace(r) {
-			return "", invalid("ссылка подписки содержит недопустимые символы")
+			return "", invalidField("url", "invalid_chars", "ссылка подписки содержит недопустимые символы")
 		}
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return "", invalid("ссылка подписки: нужен адрес http или https")
+		return "", invalidField("url", "invalid_scheme", "ссылка подписки: нужен адрес http или https")
 	}
 	return raw, nil
 }
@@ -176,7 +210,7 @@ func cleanURL(raw string) (string, error) {
 // не трогает, планировщик работает по применённой конфигурации.
 func (s *Service) Update(rev int64, id string, p Patch) (configlayer.DraftEvent, error) {
 	if p.empty() {
-		return configlayer.DraftEvent{}, invalid("нечего менять")
+		return configlayer.DraftEvent{}, invalidField("patch", "empty", "нечего менять")
 	}
 	if !idRE.MatchString(id) {
 		return configlayer.DraftEvent{}, ErrSourceNotFound
@@ -203,7 +237,7 @@ func (s *Service) Update(rev int64, id string, p Patch) (configlayer.DraftEvent,
 			return configlayer.DraftEvent{}, err
 		}
 		if p.Enabled == nil || p.Name != nil || p.Exclude != nil || p.Interval != nil || p.HWID != nil || p.URL != nil {
-			return configlayer.DraftEvent{}, invalid("у источника «Мои узлы» меняется только включение")
+			return configlayer.DraftEvent{}, invalidField("patch", "my_only_enabled", "у источника «Мои узлы» меняется только включение")
 		}
 		cfg.Enabled = *p.Enabled
 		if section, err = encodeMy(cfg); err != nil {
@@ -287,7 +321,7 @@ func mergeExtra(base, extra map[string]json.RawMessage) (map[string]json.RawMess
 	out := make(map[string]json.RawMessage)
 	for name, v := range extra {
 		if strings.HasPrefix(name, SectionPrefix) {
-			return nil, invalid("секции источников нельзя менять дополнительными секциями")
+			return nil, invalidField("extra", "source_section_forbidden", "секции источников нельзя менять дополнительными секциями")
 		}
 		out[name] = v
 	}
@@ -315,7 +349,7 @@ func (s *Service) DeleteWith(rev int64, id string, extra map[string]json.RawMess
 		return configlayer.DraftEvent{}, err
 	}
 	if id == MySourceID {
-		return configlayer.DraftEvent{}, invalid("источник «Мои узлы» не удаляется")
+		return configlayer.DraftEvent{}, invalidField("id", "my_undeletable", "источник «Мои узлы» не удаляется")
 	}
 	if !idRE.MatchString(id) {
 		return configlayer.DraftEvent{}, ErrSourceNotFound
@@ -350,7 +384,7 @@ func (s *Service) DeleteWith(rev int64, id string, extra map[string]json.RawMess
 // адрес не пишется.
 func (s *Service) Reveal(id string) (string, error) {
 	if id == MySourceID {
-		return "", invalid("у источника «Мои узлы» нет ссылки")
+		return "", invalidField("id", "my_no_url", "у источника «Мои узлы» нет ссылки")
 	}
 	if !idRE.MatchString(id) {
 		return "", ErrSourceNotFound
