@@ -230,21 +230,21 @@
   function handleRailPointerOver(e: PointerEvent) {
     showRailTooltipFor(e.target);
   }
-  function handleRailPointerOut() {
-    if (railTooltip !== null) {
-      queueMicrotask(() => {
-        railTooltip = null;
-      });
+  function handleRailPointerOut(e: PointerEvent) {
+    if (railTooltip === null) return;
+    const nextItem = (e.relatedTarget as HTMLElement | null)?.closest?.('.nav-item[data-label]');
+    if (!nextItem) {
+      railTooltip = null;
     }
   }
   function handleRailFocusIn(e: FocusEvent) {
     showRailTooltipFor(e.target);
   }
-  function handleRailFocusOut() {
-    if (railTooltip !== null) {
-      queueMicrotask(() => {
-        railTooltip = null;
-      });
+  function handleRailFocusOut(e: FocusEvent) {
+    if (railTooltip === null) return;
+    const nextItem = (e.relatedTarget as HTMLElement | null)?.closest?.('.nav-item[data-label]');
+    if (!nextItem) {
+      railTooltip = null;
     }
   }
 </script>
@@ -266,7 +266,13 @@
   </span>
 </div>
 
-<nav class="sidebar-nav" {@attach revealActiveItem}>
+<nav
+  class="sidebar-nav"
+  {@attach revealActiveItem}
+  onscroll={() => {
+    if (railTooltip !== null) railTooltip = null;
+  }}
+>
   <!-- Верхний плоский блок прямых разделов -->
   <a
     href="#/dashboard"
@@ -303,13 +309,8 @@
     <Icon name="config" size={16} />
     <span class="lbl">{$t('nav.config')}</span>
     {#if $navBadgeCount}
-      <span
-        class="nav-badge-config"
-        role="img"
-        aria-label={$t('nav.config_badge_aria', { n: $badgeTotal })}
-      >
-        {$navBadgeCount}
-      </span>
+      <span class="nav-badge-config" aria-hidden="true">{$navBadgeCount}</span>
+      <span class="sr-only"> ({$t('nav.config_badge_aria', { n: $badgeTotal })})</span>
     {/if}
   </a>
 
@@ -352,13 +353,8 @@
         <Icon name="connections" size={16} />
         <span class="lbl">{$t('nav.connections')}</span>
         {#if showMihomoApiBadge}
-          <span
-            class="nav-badge-warn"
-            role="img"
-            aria-label={$t('dash.quickstart.sidebar_badge_aria')}
-          >
-            !
-          </span>
+          <span class="nav-badge-warn" aria-hidden="true">!</span>
+          <span class="sr-only"> ({$t('dash.quickstart.sidebar_badge_aria')})</span>
         {/if}
       </a>
     {/if}
@@ -447,13 +443,12 @@
       <Icon name="settings" size={16} />
       <span class="lbl">{$t('nav.settings')}</span>
       {#if $updateState?.has_update}
-        <span
-          class="nav-badge-update"
-          role="img"
-          aria-label={$t('nav.update_available_aria', {
+        <span class="nav-badge-update" aria-hidden="true"></span>
+        <span class="sr-only">
+          ({$t('nav.update_available_aria', {
             version: $updateState.latest_version ?? ''
-          })}
-        ></span>
+          })})
+        </span>
       {/if}
     </a>
   </details>
@@ -688,6 +683,7 @@
     color: var(--btn-primary-text);
     font-size: var(--font-size-xs);
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     line-height: 1;
     margin-left: auto;
     flex-shrink: 0;

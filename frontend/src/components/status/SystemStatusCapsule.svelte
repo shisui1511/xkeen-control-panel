@@ -181,7 +181,11 @@
     >
       <span class={['led-dot', ledClass]} aria-hidden="true"></span>
       <span class="rail-code" aria-hidden="true">
-        {$isConflict ? 'X+M' : activeKernel ? activeKernel.slice(0, 3).toUpperCase() : 'OFF'}
+        {$isConflict
+          ? 'X+M'
+          : activeKernel && activeKernel !== 'none'
+            ? activeKernel.slice(0, 3).toUpperCase()
+            : 'OFF'}
       </span>
     </button>
 
@@ -357,6 +361,7 @@
     padding: var(--spacing-1) var(--spacing-2);
     color: var(--fg-secondary);
     font-size: var(--font-size-xs);
+    line-height: var(--leading-tight);
     text-align: left;
     cursor: pointer;
     touch-action: manipulation;
@@ -606,6 +611,7 @@
     color: var(--on-deep);
     font-size: var(--font-size-xs);
     font-weight: 600;
+    line-height: var(--leading-tight);
     height: 28px;
   }
 

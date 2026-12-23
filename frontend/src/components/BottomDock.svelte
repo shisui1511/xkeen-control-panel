@@ -45,10 +45,13 @@
       <span class="dock-icon">
         <Icon name={item.icon} size={20} />
         {#if item.badgeAria}
-          <span class="dock-badge" role="img" aria-label={item.badgeAria}></span>
+          <span class="dock-badge" aria-hidden="true"></span>
         {/if}
       </span>
       <span class="dock-label">{item.label}</span>
+      {#if item.badgeAria}
+        <span class="sr-only"> ({item.badgeAria})</span>
+      {/if}
     </a>
   {/each}
   <button
@@ -62,16 +65,17 @@
     <span class="dock-icon">
       <Icon name="more" size={20} />
       {#if $updateState?.has_update}
-        <span
-          class="dock-badge"
-          role="img"
-          aria-label={$t('nav.update_available_aria', {
-            version: $updateState.latest_version ?? ''
-          })}
-        ></span>
+        <span class="dock-badge" aria-hidden="true"></span>
       {/if}
     </span>
     <span class="dock-label">{$t('nav.more')}</span>
+    {#if $updateState?.has_update}
+      <span class="sr-only">
+        ({$t('nav.update_available_aria', {
+          version: $updateState.latest_version ?? ''
+        })})
+      </span>
+    {/if}
   </button>
 </nav>
 

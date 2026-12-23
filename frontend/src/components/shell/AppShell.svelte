@@ -404,6 +404,24 @@
   });
 </script>
 
+{#snippet chunkLoading()}
+  <div class="container" aria-busy="true">
+    <Skeleton type="card" height="60vh" />
+  </div>
+{/snippet}
+
+{#snippet chunkError(err: unknown)}
+  <div class="container" {@attach reportChunkErrorAttachment(err)}>
+    <EmptyState
+      data-testid="chunk-error-state"
+      title={$t('app.chunk_load_failed')}
+      description={$t('app.chunk_load_failed_desc')}
+      ctaText={$t('app.retry')}
+      oncta={retryChunkLoad}
+    />
+  </div>
+{/snippet}
+
 <div class="dashboard-layout">
   <a class="skip-link" href="#main-content" onclick={skipToMainContent}>
     {$t('nav.skip_to_content')}
@@ -496,166 +514,94 @@
         <DashboardPage onSwitchTab={switchTab} onOpenAbout={() => (showAboutModal = true)} />
       {:else if currentTab === 'logs'}
         {#await loadChunk(() => import('../../Logs.svelte'))}
-          <Skeleton type="card" height="60vh" />
+          {@render chunkLoading()}
         {:then { default: Logs }}
           <div in:pageIn>
             <Logs />
           </div>
         {:catch err}
-          <div {@attach reportChunkErrorAttachment(err)}>
-            <EmptyState
-              data-testid="chunk-error-state"
-              title={$t('app.chunk_load_failed')}
-              description={$t('app.chunk_load_failed_desc')}
-              ctaText={$t('app.retry')}
-              oncta={retryChunkLoad}
-            />
-          </div>
+          {@render chunkError(err)}
         {/await}
       {:else if currentTab === 'proxies'}
         <!-- Страница групп панели для обоих ядер (фаза 150) -->
         {#await loadChunk(() => import('../../ProxiesRuntime.svelte'))}
-          <Skeleton type="card" height="60vh" />
+          {@render chunkLoading()}
         {:then { default: ProxiesRuntime }}
           <div in:pageIn>
             <ProxiesRuntime />
           </div>
         {:catch err}
-          <div {@attach reportChunkErrorAttachment(err)}>
-            <EmptyState
-              data-testid="chunk-error-state"
-              title={$t('app.chunk_load_failed')}
-              description={$t('app.chunk_load_failed_desc')}
-              ctaText={$t('app.retry')}
-              oncta={retryChunkLoad}
-            />
-          </div>
+          {@render chunkError(err)}
         {/await}
       {:else if currentTab === 'connections'}
         {#await loadChunk(() => import('../../Connections.svelte'))}
-          <Skeleton type="card" height="60vh" />
+          {@render chunkLoading()}
         {:then { default: Connections }}
           <div in:pageIn>
             <Connections />
           </div>
         {:catch err}
-          <div {@attach reportChunkErrorAttachment(err)}>
-            <EmptyState
-              data-testid="chunk-error-state"
-              title={$t('app.chunk_load_failed')}
-              description={$t('app.chunk_load_failed_desc')}
-              ctaText={$t('app.retry')}
-              oncta={retryChunkLoad}
-            />
-          </div>
+          {@render chunkError(err)}
         {/await}
       {:else if currentTab === 'rules'}
         {#await loadChunk(() => import('../../Rules.svelte'))}
-          <Skeleton type="card" height="60vh" />
+          {@render chunkLoading()}
         {:then { default: Rules }}
           <div in:pageIn>
             <Rules />
           </div>
         {:catch err}
-          <div {@attach reportChunkErrorAttachment(err)}>
-            <EmptyState
-              data-testid="chunk-error-state"
-              title={$t('app.chunk_load_failed')}
-              description={$t('app.chunk_load_failed_desc')}
-              ctaText={$t('app.retry')}
-              oncta={retryChunkLoad}
-            />
-          </div>
+          {@render chunkError(err)}
         {/await}
       {:else if currentTab === 'traffic'}
         {#await loadChunk(() => import('../../Traffic.svelte'))}
-          <Skeleton type="card" height="60vh" />
+          {@render chunkLoading()}
         {:then { default: Traffic }}
           <div in:pageIn>
             <Traffic />
           </div>
         {:catch err}
-          <div {@attach reportChunkErrorAttachment(err)}>
-            <EmptyState
-              data-testid="chunk-error-state"
-              title={$t('app.chunk_load_failed')}
-              description={$t('app.chunk_load_failed_desc')}
-              ctaText={$t('app.retry')}
-              oncta={retryChunkLoad}
-            />
-          </div>
+          {@render chunkError(err)}
         {/await}
       {:else if currentTab === 'services'}
         {#await loadChunk(() => import('../../Services.svelte'))}
-          <Skeleton type="card" height="60vh" />
+          {@render chunkLoading()}
         {:then { default: Services }}
           <div in:pageIn>
             <Services onSwitchTab={switchTab} />
           </div>
         {:catch err}
-          <div {@attach reportChunkErrorAttachment(err)}>
-            <EmptyState
-              data-testid="chunk-error-state"
-              title={$t('app.chunk_load_failed')}
-              description={$t('app.chunk_load_failed_desc')}
-              ctaText={$t('app.retry')}
-              oncta={retryChunkLoad}
-            />
-          </div>
+          {@render chunkError(err)}
         {/await}
       {:else if currentTab === 'console'}
         {#await loadChunk(() => import('../../Console.svelte'))}
-          <Skeleton type="card" height="60vh" />
+          {@render chunkLoading()}
         {:then { default: Console }}
           <div in:pageIn>
             <Console />
           </div>
         {:catch err}
-          <div {@attach reportChunkErrorAttachment(err)}>
-            <EmptyState
-              data-testid="chunk-error-state"
-              title={$t('app.chunk_load_failed')}
-              description={$t('app.chunk_load_failed_desc')}
-              ctaText={$t('app.retry')}
-              oncta={retryChunkLoad}
-            />
-          </div>
+          {@render chunkError(err)}
         {/await}
       {:else if currentTab === 'config'}
         {#await loadChunk(() => import('../../Config.svelte'))}
-          <Skeleton type="card" height="60vh" />
+          {@render chunkLoading()}
         {:then { default: Config }}
           <div in:pageIn>
             <Config />
           </div>
         {:catch err}
-          <div {@attach reportChunkErrorAttachment(err)}>
-            <EmptyState
-              data-testid="chunk-error-state"
-              title={$t('app.chunk_load_failed')}
-              description={$t('app.chunk_load_failed_desc')}
-              ctaText={$t('app.retry')}
-              oncta={retryChunkLoad}
-            />
-          </div>
+          {@render chunkError(err)}
         {/await}
       {:else if currentTab === 'settings'}
         {#await loadChunk(() => import('../../Settings.svelte'))}
-          <Skeleton type="card" height="60vh" />
+          {@render chunkLoading()}
         {:then { default: Settings }}
           <div in:pageIn>
             <Settings />
           </div>
         {:catch err}
-          <div {@attach reportChunkErrorAttachment(err)}>
-            <EmptyState
-              data-testid="chunk-error-state"
-              title={$t('app.chunk_load_failed')}
-              description={$t('app.chunk_load_failed_desc')}
-              ctaText={$t('app.retry')}
-              oncta={retryChunkLoad}
-            />
-          </div>
+          {@render chunkError(err)}
         {/await}
       {/if}
     {/key}

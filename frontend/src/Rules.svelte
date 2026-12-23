@@ -337,6 +337,7 @@
   .tabs-note {
     margin: var(--spacing-2) 0 0;
     font-size: var(--font-size-xs);
+    line-height: var(--leading-normal);
     color: var(--fg-secondary);
     overflow-wrap: anywhere;
   }

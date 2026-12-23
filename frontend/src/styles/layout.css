@@ -311,6 +311,15 @@ body.drawer-locked {
   padding-left: var(--spacing-5);
 }
 
+/* Внутри .sidebar (.sidebar-nav overflow-y: auto) внешний outline-offset: 2px обрезался бы
+   по бокам контейнера — рисуем кольцо фокуса внутри границ пункта, как у .dock-item */
+.nav-item:focus-visible,
+.nav-group summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
 @media (hover: hover) {
   .nav-group summary:hover {
     color: var(--fg-primary);

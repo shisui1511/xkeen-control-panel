@@ -69,12 +69,14 @@
 {:else if authError}
   <div class="center-container">
     <Card class="auth-error-card">
-      <h1 class="text-center">{$t('app.conn_error')}</h1>
-      <p class="text-center text-secondary mb-3" role="alert">{authError}</p>
-      <p class="text-center text-secondary">{$t('app.conn_error_desc')}</p>
-      <Button variant="primary" class="reload-btn" onclick={() => location.reload()}>
-        {$t('app.reload')}
-      </Button>
+      <div class="auth-error">
+        <h1>{$t('app.conn_error')}</h1>
+        <p class="auth-error__reason" role="alert">{authError}</p>
+        <p class="auth-error__desc">{$t('app.conn_error_desc')}</p>
+        <Button variant="primary" class="reload-btn" onclick={() => location.reload()}>
+          {$t('app.reload')}
+        </Button>
+      </div>
     </Card>
   </div>
 {:else if $authStatus === 'setup'}
@@ -94,6 +96,35 @@
     gap: var(--spacing-2-5);
   }
 
+  .auth-error {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: var(--spacing-3);
+  }
+
+  .auth-error h1 {
+    margin: 0;
+  }
+
+  .auth-error__reason,
+  .auth-error__desc {
+    margin: 0;
+    line-height: var(--leading-normal);
+    overflow-wrap: anywhere;
+  }
+
+  .auth-error__reason {
+    font-size: var(--font-size-sm);
+    font-weight: 500;
+    color: var(--danger);
+  }
+
+  .auth-error__desc {
+    color: var(--fg-secondary);
+  }
+
   :global(.auth-error-card) {
     width: 100%;
     max-width: var(--modal-max-w);
@@ -101,6 +132,6 @@
 
   :global(.auth-error-card .reload-btn) {
     width: 100%;
-    margin-top: var(--spacing-4);
+    margin-top: var(--spacing-1);
   }
 </style>
