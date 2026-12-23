@@ -3,6 +3,7 @@ package utils
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 var (
@@ -77,12 +78,41 @@ func RedactSensitiveTextPreservePrivate(s string) string {
 	return redactSensitiveText(s, false)
 }
 
+func isRedactedMarker(val string) bool {
+	v := strings.Trim(strings.TrimSpace(val), `"'`)
+	return v == "[REDACTED]" || v == "*REDACTED*" || v == "[*REDACTED*]"
+}
+
+func isValidCipherName(s string) bool {
+	if s == "" || len(s) > 40 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func isAlreadyMasked(val string) bool {
 	v := strings.Trim(strings.TrimSpace(val), `"'`)
-	return strings.HasSuffix(v, "[REDACTED]") ||
-		strings.HasSuffix(v, "*REDACTED*") ||
-		strings.HasSuffix(v, "[*REDACTED*]") ||
-		strings.HasSuffix(v, "…")
+	if isRedactedMarker(v) {
+		return true
+	}
+	if !strings.HasSuffix(v, "…") {
+		return false
+	}
+	prefix := strings.TrimSuffix(v, "…")
+	if utf8.RuneCountInString(prefix) <= 4 {
+		return true
+	}
+	if method, rest, ok := strings.Cut(prefix, ":"); ok && isValidCipherName(method) && utf8.RuneCountInString(rest) <= 4 {
+		return true
+	}
+	return false
 }
 
 func isRedactedB64Byte(c byte) bool {
@@ -94,7 +124,10 @@ func consumeWrappedVPNLines(s string, end, limit int) int {
 	cur := end
 	for cur < limit {
 		nl := cur
-		if s[nl] == '\r' {
+		for nl < limit && (s[nl] == ' ' || s[nl] == '\t') {
+			nl++
+		}
+		if nl < limit && s[nl] == '\r' {
 			nl++
 		}
 		if nl >= limit || s[nl] != '\n' {
@@ -283,7 +316,7 @@ func redactURLTokens(s string) string {
 		b.WriteString(s[last:m[0]])
 		prefix := s[m[2]:m[3]]
 		val := s[m[4]:m[5]]
-		if strings.Contains(val, "REDACTED") {
+		if isAlreadyMasked(val) {
 			b.WriteString(s[m[0]:m[1]])
 		} else {
 			b.WriteString(prefix)
@@ -316,12 +349,16 @@ func redactSensitiveJSONObjects(s string) string {
 		for i := bracePos; i < len(s); i++ {
 			if escapedJSON {
 				if inStr {
-					if strings.HasPrefix(s[i:], `\\\"`) {
+					if strings.HasPrefix(s[i:], `\\\\`) || strings.HasPrefix(s[i:], `\\\"`) {
 						i += 3
 						continue
 					}
 					if strings.HasPrefix(s[i:], `\"`) {
 						inStr = false
+						i++
+						continue
+					}
+					if strings.HasPrefix(s[i:], `\\`) {
 						i++
 						continue
 					}
@@ -395,12 +432,16 @@ func findMatchingQuoteEnd(s string, valStart int, qOpen string) (closeStart, clo
 			if s[i] == '\r' || s[i] == '\n' {
 				return -1, -1
 			}
-			if strings.HasPrefix(s[i:], `\\\"`) {
+			if strings.HasPrefix(s[i:], `\\\\`) || strings.HasPrefix(s[i:], `\\\"`) {
 				i += 3
 				continue
 			}
 			if strings.HasPrefix(s[i:], `\"`) {
 				return i, i + 2
+			}
+			if strings.HasPrefix(s[i:], `\\`) {
+				i++
+				continue
 			}
 			if s[i] == '"' {
 				// Outer JSON string ended without \"
@@ -458,7 +499,7 @@ func redactSensitiveKVQuoted(s string) string {
 		}
 		val := s[valStart:closeStart]
 		b.WriteString(s[last:matchStart])
-		if strings.Contains(val, "REDACTED") {
+		if isAlreadyMasked(val) {
 			b.WriteString(s[matchStart:closeEnd])
 		} else {
 			b.WriteString(prefix)

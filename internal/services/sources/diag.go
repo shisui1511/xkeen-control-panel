@@ -1,6 +1,7 @@
 package sources
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -212,6 +213,73 @@ func decodeBase64Body(body []byte) (string, bool) {
 	return "", false
 }
 
+// maxDiagJSONDepth — предел вложенности JSON в диагностике (защита от OOM в
+// MarshalIndent на патологических глубоко вложенных массивах/объектах).
+const maxDiagJSONDepth = 64
+
+type limitedDiagBuf struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+var errDiagLimitExceeded = errors.New("diag pretty limit exceeded")
+
+func (l *limitedDiagBuf) Write(p []byte) (int, error) {
+	if l.buf.Len()+len(p) > l.limit {
+		return 0, errDiagLimitExceeded
+	}
+	return l.buf.Write(p)
+}
+
+func withinDiagJSONDepth(data []byte, maxDepth int) bool {
+	depth := 0
+	inStr := false
+	for i := 0; i < len(data); i++ {
+		c := data[i]
+		if inStr {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == '"' {
+				inStr = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inStr = true
+		case '{', '[':
+			depth++
+			if depth > maxDepth {
+				return false
+			}
+		case '}', ']':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return true
+}
+
+func marshalDiagPretty(v any, limit int) (string, bool) {
+	lb := &limitedDiagBuf{limit: limit + 1}
+	enc := json.NewEncoder(lb)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err == nil {
+		return strings.TrimRight(lb.buf.String(), "\n"), true
+	}
+	cb := &limitedDiagBuf{limit: limit + 1}
+	cenc := json.NewEncoder(cb)
+	cenc.SetEscapeHTML(false)
+	if err := cenc.Encode(v); err == nil {
+		return strings.TrimRight(cb.buf.String(), "\n"), true
+	}
+	return "", false
+}
+
 // expandDiagVPNBody раскрывает контейнер vpn:// (как самостоятельный, так и
 // вложенный в поле "config" JSON-ответа облачного шлюза, с префиксом vpn:// или
 // в виде чистого base64 qCompress) в форматированный JSON в пределах maxDiagBody
@@ -223,18 +291,18 @@ func expandDiagVPNBody(raw []byte, format string) (string, []string, bool) {
 	if trimmed == "" {
 		return "", nil, false
 	}
-	if strings.HasPrefix(trimmed, "{") && len(trimmed) <= maxDiagBody {
+	if strings.HasPrefix(trimmed, "{") && len(trimmed) <= maxDiagBody && withinDiagJSONDepth([]byte(trimmed), maxDiagJSONDepth) {
 		var doc map[string]any
 		if err := json.Unmarshal([]byte(trimmed), &doc); err == nil && doc != nil {
 			if cfgStr, ok := doc["config"].(string); ok {
 				cs := strings.TrimSpace(cfgStr)
 				if cs != "" && (hasVPNPrefix(cs) || !strings.HasPrefix(cs, "{")) {
 					unpacked, serr := nodes.UnpackVPNPayload(cs, maxDiagBody)
-					if serr != nil {
+					if serr != nil || !withinDiagJSONDepth(unpacked, maxDiagJSONDepth) {
 						doc["config"] = "vpn://[REDACTED]"
 						extra := collectDiagJSONSecrets(doc)
-						if pretty, err := json.MarshalIndent(doc, "", "  "); err == nil {
-							return string(pretty), extra, true
+						if pretty, ok := marshalDiagPretty(doc, maxDiagBody); ok {
+							return pretty, extra, true
 						}
 						return `{"config":"vpn://[REDACTED]"}`, extra, true
 					}
@@ -245,8 +313,8 @@ func expandDiagVPNBody(raw []byte, format string) (string, []string, bool) {
 						doc["config"] = string(unpacked)
 					}
 					extra := collectDiagJSONSecrets(doc)
-					if pretty, err := json.MarshalIndent(doc, "", "  "); err == nil {
-						return string(pretty), extra, true
+					if pretty, ok := marshalDiagPretty(doc, maxDiagBody); ok {
+						return pretty, extra, true
 					}
 					return string(unpacked), extra, true
 				}
@@ -255,14 +323,14 @@ func expandDiagVPNBody(raw []byte, format string) (string, []string, bool) {
 	}
 	if format == "vpn" || hasVPNPrefix(trimmed) {
 		unpacked, serr := nodes.UnpackVPNPayload(trimmed, maxDiagBody)
-		if serr != nil {
+		if serr != nil || !withinDiagJSONDepth(unpacked, maxDiagJSONDepth) {
 			return "vpn://[REDACTED]", nil, true
 		}
 		var inner any
 		if err := json.Unmarshal(unpacked, &inner); err == nil {
 			extra := collectDiagJSONSecrets(inner)
-			if pretty, err := json.MarshalIndent(inner, "", "  "); err == nil {
-				return string(pretty), extra, true
+			if pretty, ok := marshalDiagPretty(inner, maxDiagBody); ok {
+				return pretty, extra, true
 			}
 			return string(unpacked), extra, true
 		}

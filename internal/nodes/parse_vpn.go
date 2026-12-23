@@ -641,18 +641,19 @@ func lookupVPNVar(vars map[string]string, name string) string {
 }
 
 func substituteExactVar(val, placeholder, secret string) string {
-	if val == "" || secret == "" || !strings.Contains(val, placeholder) {
+	if val == "" || secret == "" {
 		return val
 	}
 	if strings.TrimSpace(val) == placeholder {
 		return secret
 	}
-	return strings.ReplaceAll(val, placeholder, secret)
+	return val
 }
 
 // substituteWGQuickPrivateKey подставляет $WIREGUARD_CLIENT_PRIVATE_KEY строго
-// в значениях ключей PrivateKey / SecretKey секции [Interface] wg-quick INI,
-// никогда не раскрывая приватный ключ в комментариях, секции [Peer] или иных полях.
+// при точном совпадении значения ключа PrivateKey / SecretKey в секции [Interface]
+// wg-quick INI, никогда не раскрывая приватный ключ в префиксах/суффиксах,
+// комментариях, секции [Peer] или иных полях.
 func substituteWGQuickPrivateKey(iniText, privKey string) string {
 	if iniText == "" || privKey == "" || !strings.Contains(iniText, "$WIREGUARD_CLIENT_PRIVATE_KEY") {
 		return iniText
@@ -679,9 +680,9 @@ func substituteWGQuickPrivateKey(iniText, privKey string) string {
 		if key != "privatekey" && key != "secretkey" {
 			continue
 		}
-		rhs := rawLine[eq+1:]
-		if strings.Contains(rhs, "$WIREGUARD_CLIENT_PRIVATE_KEY") {
-			lines[i] = rawLine[:eq+1] + strings.ReplaceAll(rhs, "$WIREGUARD_CLIENT_PRIVATE_KEY", privKey)
+		rhs := strings.TrimSpace(stripWgInlineComment(strings.TrimSpace(rawLine[eq+1:])))
+		if rhs == "$WIREGUARD_CLIENT_PRIVATE_KEY" {
+			lines[i] = rawLine[:eq+1] + " " + privKey
 		}
 	}
 	return strings.Join(lines, "\n")

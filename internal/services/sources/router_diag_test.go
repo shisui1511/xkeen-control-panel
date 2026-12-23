@@ -207,6 +207,17 @@ func TestRouterDiagMaskedAndCapped(t *testing.T) {
 	if strings.Contains(string(rawB64Diag), brokenVPNTok[:10]) || !strings.Contains(string(rawB64Diag), "vpn://[REDACTED]") {
 		t.Errorf("битый base64 config без vpn:// не скрыт в диагностике")
 	}
+
+	// Глубоко вложенный JSON в контейнере vpn:// отсекается до MarshalIndent и заменяется на vpn://[REDACTED].
+	deepDiagJSON := `{"containers":` + strings.Repeat("[", maxDiagJSONDepth+16) + "1" + strings.Repeat("]", maxDiagJSONDepth+16) + `}`
+	e.svc.writeDiag("f6a1b2c3", kernelMihomo, fetchResult{
+		Body:   []byte("vpn://" + base64.RawURLEncoding.EncodeToString([]byte(deepDiagJSON))),
+		Status: 200,
+	}, nodes.ParseResult{Format: "vpn"})
+	_, _, deepDiag := rtReadDiag(t, filepath.Join(rtDiagDir(e), "f6a1b2c3."+kernelMihomo+".json"))
+	if !strings.Contains(string(deepDiag), "vpn://[REDACTED]") {
+		t.Errorf("глубоко вложенный vpn:// не заменён на vpn://[REDACTED]")
+	}
 }
 
 // Тело подписки в base64 хранится расшифрованным и замаскированным: учётные данные

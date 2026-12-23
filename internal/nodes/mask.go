@@ -40,7 +40,10 @@ func consumeWrappedVPNTail(s string, end, limit int) int {
 	cur := end
 	for cur < limit {
 		nl := cur
-		if s[nl] == '\r' {
+		for nl < limit && (s[nl] == ' ' || s[nl] == '\t') {
+			nl++
+		}
+		if nl < limit && s[nl] == '\r' {
 			nl++
 		}
 		if nl >= limit || s[nl] != '\n' {

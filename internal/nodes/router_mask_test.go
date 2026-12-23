@@ -305,8 +305,9 @@ func TestRouterMask(t *testing.T) {
 		"trojan://" + dotHashPass + "@node2.example:443",
 		"anytls://" + qMarkPass + "@node4.example:443",
 		"trojan://" + noAtPass,
-		"vpn://" + vpnBody + "\n" + wrapLine2,
-		`{"last_config":"{\"id\":\"` + escIDUUID + `\",\"secretKey\":\"` + escWGSec + `\",\"pass\":\"` + escSocksPw + `\",\"auth_data\":{\"token\":\"` + escAuthTok + `\"}}"}`,
+		"vpn://" + vpnBody + "   \t\n" + wrapLine2,
+		`{"last_config":"{\"id\":\"` + escIDUUID + `\",\"secretKey\":\"` + escWGSec + `\",\"pass\":\"` + escSocksPw + `\\\\\",\"auth_data\":{\"token\":\"` + escAuthTok + `\\\\\"},\"host\":\"node1.example\"}"}`,
+		`{"password":"RealLongSecretValue11[REDACTED]","token":"RealLongSecretValue22…"}`,
 	}, "\n")
 	recEdge := Recognize(Input{Text: strings.Join([]string{
 		"trojan://" + dotHashPass + "@node2.example:443",
@@ -325,6 +326,7 @@ func TestRouterMask(t *testing.T) {
 	for _, leak := range []string{
 		"Secret.Pass1", "TailOne", "SecretPass2", "TailTwo", "BareTrojan", "SecretPass3",
 		wrapLine2[:10], escWGSec, escAuthTok, escSocksPw, escIDUUID,
+		"RealLongSecretValue11", "RealLongSecretValue22",
 	} {
 		if strings.Contains(maskedEdge, leak) {
 			t.Errorf("MaskText оставил краевой секрет %q…", leak[:min(6, len(leak))])
@@ -332,5 +334,8 @@ func TestRouterMask(t *testing.T) {
 		if strings.Contains(redactedEdge, leak) {
 			t.Errorf("RedactSensitiveText оставил краевой секрет %q…", leak[:min(6, len(leak))])
 		}
+	}
+	if !strings.Contains(redactedEdge, `\"host\":\"node1.example\"`) {
+		t.Errorf("RedactSensitiveText повредил соседнее поле после '\\\\\"': %s", redactedEdge)
 	}
 }

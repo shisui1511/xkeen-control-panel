@@ -834,12 +834,21 @@ func TestRouterParseClashErrors(t *testing.T) {
 			`{"containers":[{"container":"amnezia-awg2","awg":{"last_config":"[Interface]\nPrivateKey = ` + privKey + `\nAddress = 10.0.0.2/32\n\n[Peer]\n# $WIREGUARD_CLIENT_PRIVATE_KEY\nPublicKey = ` + pubKey + `\nEndpoint = node13.example:51820\nAllowedIPs = 0.0.0.0/0\n"}}]}`,
 			`{"containers":[{"container":"amnezia-awg2","awg":{"last_config":"[Interface]\nPrivateKey = ` + privKey + `\nAddress = 10.0.0.2/32\n\n[Peer]\nPrivateKey = $WIREGUARD_CLIENT_PRIVATE_KEY\nPublicKey = ` + pubKey + `\nEndpoint = node13.example:51820\nAllowedIPs = 0.0.0.0/0\n"}}]}`,
 			`{"containers":[{"container":"amnezia-xray","xray":{"last_config":"{\"outbounds\":[{\"protocol\":\"vless\",\"tag\":\"$XRAY_CLIENT_UUID\",\"settings\":{\"vnext\":[{\"address\":\"node1.example\",\"port\":443,\"users\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"encryption\":\"none\"}]}]}}]}"}}]}`,
+			`{"containers":[{"container":"amnezia-xray","xray":{"last_config":"{\"outbounds\":[{\"protocol\":\"vless\",\"tag\":\"p\",\"settings\":{\"vnext\":[{\"address\":\"node1.example\",\"port\":443,\"users\":[{\"id\":\"prefix-$XRAY_CLIENT_UUID\",\"encryption\":\"none\"}]}]}}]}"}}]}`,
 		} {
 			if _, _, _, lerr := ParseVPNWithVars(badLeakJSON, MaxInputBytes, vars); lerr == nil {
 				t.Errorf("ожидался отказ %s при секретном плейсхолдере в нецелевом поле", CodeVPNMissingClientConfig)
 			} else {
 				rtMustCode(t, lerr, CodeVPNMissingClientConfig)
 			}
+		}
+
+		// Глубоко вложенный JSON (> maxJSONDepth) отсекается json_error без аллокаций MarshalIndent.
+		deepJSON := `{"x":` + strings.Repeat("[", maxJSONDepth+8) + "1" + strings.Repeat("]", maxJSONDepth+8) + `}`
+		if _, derr := ParseXray([]byte(deepJSON)); derr == nil {
+			t.Errorf("ожидался отказ %s на глубоко вложенном JSON", CodeJSONError)
+		} else {
+			rtMustCode(t, derr, CodeJSONError)
 		}
 
 		// 6. Фолбэк на сырой zlib без 4-байтового заголовка qCompress, round-trip узлов

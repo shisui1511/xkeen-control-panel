@@ -163,16 +163,81 @@ func fragmentOf(s string) string {
 	return string([]rune(s)[:80])
 }
 
-// marshalIndent — JSON с отступом в два пробела без экранирования HTML.
+// maxJSONDepth — предел глубины вложенности JSON-объектов и массивов (защита
+// от квадратичного раздувания памяти в MarshalIndent и глубокой рекурсии на роутере).
+const maxJSONDepth = 64
+
+// maxMarshalIndentBytes — верхний предел размера результата marshalIndent.
+const maxMarshalIndentBytes = 2 * MaxInputBytes
+
+type limitedIndentBuf struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+var errIndentLimitExceeded = errors.New("marshal indent limit exceeded")
+
+func (l *limitedIndentBuf) Write(p []byte) (int, error) {
+	if l.buf.Len()+len(p) > l.limit {
+		return 0, errIndentLimitExceeded
+	}
+	return l.buf.Write(p)
+}
+
+// marshalIndent — JSON с отступом в два пробела без экранирования HTML,
+// ограниченный maxMarshalIndentBytes. При превышении предела откатывается
+// на компактный JSON.
 func marshalIndent(v any) string {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
+	lb := &limitedIndentBuf{limit: maxMarshalIndentBytes}
+	enc := json.NewEncoder(lb)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(v); err != nil {
+		if errors.Is(err, errIndentLimitExceeded) {
+			cb := &limitedIndentBuf{limit: maxMarshalIndentBytes}
+			cenc := json.NewEncoder(cb)
+			cenc.SetEscapeHTML(false)
+			if cerr := cenc.Encode(v); cerr == nil {
+				return strings.TrimRight(cb.buf.String(), "\n")
+			}
+		}
 		return ""
 	}
-	return strings.TrimRight(buf.String(), "\n")
+	return strings.TrimRight(lb.buf.String(), "\n")
+}
+
+// checkJSONDepth проверяет за O(N) без аллокаций, что глубина вложенности '{'/'['
+// вне строковых литералов не превышает maxDepth; возвращает смещение нарушения или -1.
+func checkJSONDepth(data []byte, maxDepth int) int64 {
+	depth := 0
+	inStr := false
+	for i := 0; i < len(data); i++ {
+		c := data[i]
+		if inStr {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == '"' {
+				inStr = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inStr = true
+		case '{', '[':
+			depth++
+			if depth > maxDepth {
+				return int64(i)
+			}
+		case '}', ']':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return -1
 }
 
 // lineAt — номер строки (с 1) по смещению в тексте.
@@ -195,8 +260,12 @@ func jsonError(data []byte, offset int64) *SourceError {
 }
 
 // decodeJSON разбирает один JSON-документ; числа остаются json.Number.
-// Пустой ввод — empty_response, ошибка синтаксиса — json_error с номером строки.
+// Пустой ввод — empty_response, ошибка синтаксиса или чрезмерная вложенность —
+// json_error с номером строки.
 func decodeJSON(data []byte) (any, *SourceError) {
+	if off := checkJSONDepth(data, maxJSONDepth); off >= 0 {
+		return nil, jsonError(data, off)
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var v any
