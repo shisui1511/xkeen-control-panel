@@ -184,26 +184,6 @@ func (a *API) UpdateCheck(w http.ResponseWriter, r *http.Request) {
 	JSONSuccess(w, info)
 }
 
-func (a *API) UpdateChangelog(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		a.errorResponse(w, a.t(r, "error.method_not_allowed"), http.StatusMethodNotAllowed)
-		return
-	}
-	version := r.URL.Query().Get("version")
-	if version == "" {
-		JSONErrorCode(w, http.StatusBadRequest, "update_version_required", a.t(r, "update.version_required"))
-		return
-	}
-
-	changelog, err := fetchChangelog(version)
-	if err != nil {
-		JSONErrorCodeDetail(w, http.StatusInternalServerError, "update_changelog_failed", a.t(r, "update.changelog_failed"), err.Error())
-		return
-	}
-
-	JSONSuccess(w, map[string]string{"changelog": changelog})
-}
-
 func (a *API) UpdateInstall(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		a.errorResponse(w, a.t(r, "error.method_not_allowed"), http.StatusMethodNotAllowed)
@@ -1039,24 +1019,6 @@ func normalizeChannel(ch string) string {
 		log.Printf("Update: unknown update channel %q in config, using stable", ch)
 	}
 	return "stable"
-}
-
-func fetchChangelog(version string) (string, error) {
-	client := utils.SafeHTTPClient(15 * time.Second)
-	resp, err := client.Get(githubAPIReleases + "/tags/v" + version)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	var release struct {
-		Body string `json:"body"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
-		return "", err
-	}
-
-	return release.Body, nil
 }
 
 // maxBinarySize ограничивает распакованный бинарник: повреждённый или подменённый

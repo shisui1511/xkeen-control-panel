@@ -1,16 +1,43 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/config"
 )
 
 type SettingsResponse struct {
-	Port    int                `json:"port"`
-	HTTPS   config.HTTPSConfig `json:"https"`
-	DevMode bool               `json:"dev_mode"`
+	Port            int                     `json:"port"`
+	HTTPS           config.HTTPSConfig      `json:"https"`
+	DevMode         bool                    `json:"dev_mode"`
+	DashboardLayout *config.DashboardLayout `json:"dashboard_layout,omitempty"`
+}
+
+func (a *API) settingsSnapshot() SettingsResponse {
+	a.cfg.RLock()
+	resp := SettingsResponse{
+		Port:            a.cfg.Port,
+		HTTPS:           a.cfg.HTTPS,
+		DevMode:         a.cfg.DevMode,
+		DashboardLayout: config.CloneDashboardLayout(a.cfg.DashboardLayout),
+	}
+	a.cfg.RUnlock()
+	return resp
+}
+
+// SettingsHandler handles GET and POST /api/settings.
+func (a *API) SettingsHandler(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		a.SettingsGet(w, r)
+	case http.MethodPost:
+		a.settingsUpdate(w, r)
+	default:
+		a.errorResponse(w, a.t(r, "error.method_not_allowed"), http.StatusMethodNotAllowed)
+	}
 }
 
 func (a *API) SettingsGet(w http.ResponseWriter, r *http.Request) {
@@ -18,14 +45,60 @@ func (a *API) SettingsGet(w http.ResponseWriter, r *http.Request) {
 		a.errorResponse(w, a.t(r, "error.method_not_allowed"), http.StatusMethodNotAllowed)
 		return
 	}
-	a.cfg.RLock()
-	resp := SettingsResponse{
-		Port:    a.cfg.Port,
-		HTTPS:   a.cfg.HTTPS,
-		DevMode: a.cfg.DevMode,
+	JSONSuccess(w, a.settingsSnapshot())
+}
+
+func (a *API) settingsUpdate(w http.ResponseWriter, r *http.Request) {
+	var raw map[string]json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+		JSONError(w, http.StatusBadRequest, err.Error())
+		return
 	}
-	a.cfg.RUnlock()
-	JSONSuccess(w, resp)
+	if raw == nil {
+		JSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	layoutRaw, hasLayout := raw["dashboard_layout"]
+	var nextLayout *config.DashboardLayout
+	if hasLayout {
+		trimmed := bytes.TrimSpace(layoutRaw)
+		if !bytes.Equal(trimmed, []byte("null")) {
+			var parsed config.DashboardLayout
+			if err := json.Unmarshal(trimmed, &parsed); err != nil {
+				JSONErrorCode(w, http.StatusBadRequest, "invalid_dashboard_layout", "invalid dashboard_layout: "+err.Error())
+				return
+			}
+			if err := config.ValidateDashboardLayout(&parsed); err != nil {
+				if errors.Is(err, config.ErrDashboardCriticalWidget) {
+					JSONErrorCode(w, http.StatusBadRequest, "dashboard_critical_widget", err.Error())
+					return
+				}
+				JSONErrorCode(w, http.StatusBadRequest, "invalid_dashboard_layout", err.Error())
+				return
+			}
+			nextLayout = config.CloneDashboardLayout(&parsed)
+		}
+	}
+
+	var configPath string
+	if hasLayout {
+		// Lock/Unlock оборачивают только запись полей; config.Save ниже
+		// берёт свой RLock, поэтому должен выполняться строго после Unlock.
+		a.cfg.Lock()
+		a.cfg.DashboardLayout = nextLayout
+		configPath = a.cfg.ConfigPath
+		a.cfg.Unlock()
+
+		if configPath != "" {
+			if err := config.Save(configPath, a.cfg); err != nil {
+				JSONError(w, http.StatusInternalServerError, "failed to save config: "+err.Error())
+				return
+			}
+		}
+	}
+
+	JSONSuccess(w, a.settingsSnapshot())
 }
 
 func (a *API) SettingsDevMode(w http.ResponseWriter, r *http.Request) {

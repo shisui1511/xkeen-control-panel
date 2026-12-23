@@ -766,28 +766,6 @@ func (s *TrafficQuotaService) rotateIfNeeded() {
 
 // --- Stats ---
 
-func (s *TrafficQuotaService) GetStats() map[string]interface{} {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	proxyList := make([]ProxyTraffic, 0, len(s.proxyStats))
-	var totalUpload, totalDownload int64
-	for _, stat := range s.proxyStats {
-		proxyList = append(proxyList, *stat)
-		totalUpload += stat.UploadBytes
-		totalDownload += stat.DownloadBytes
-	}
-
-	return map[string]interface{}{
-		"proxies":        proxyList,
-		"total_upload":   totalUpload,
-		"total_download": totalDownload,
-		"total":          totalUpload + totalDownload,
-		"peaks":          s.peaks,
-		"reset_time":     s.resetTime,
-	}
-}
-
 func (s *TrafficQuotaService) ResetStats() error {
 	s.mu.Lock()
 

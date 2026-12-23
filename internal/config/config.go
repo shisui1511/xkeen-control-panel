@@ -2,10 +2,12 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -68,11 +70,12 @@ type Config struct {
 	MihomoSecret    string      `json:"mihomo_secret"`
 	UpdateChannel   string      `json:"update_channel"` // stable, beta
 	// Фоновая проверка обновлений (уведомления) и автоустановка в окно времени
-	UpdateAutoCheck     bool   `json:"update_auto_check"`
-	UpdateAutoInstall   bool   `json:"update_auto_install"`
-	UpdateInstallWindow string `json:"update_install_window"` // "HH:MM-HH:MM", местное время роутера
-	DevMode             bool   `json:"dev_mode"`
-	ConfigPath          string `json:"-"`
+	UpdateAutoCheck     bool             `json:"update_auto_check"`
+	UpdateAutoInstall   bool             `json:"update_auto_install"`
+	UpdateInstallWindow string           `json:"update_install_window"` // "HH:MM-HH:MM", местное время роутера
+	DevMode             bool             `json:"dev_mode"`
+	DashboardLayout     *DashboardLayout `json:"dashboard_layout,omitempty"`
+	ConfigPath          string           `json:"-"`
 
 	// NeedsSave и Migrations — служебные поля, не сериализуются. Load()
 	// выставляет их, когда конфиг на диске содержит устаревшие ключи
@@ -102,6 +105,83 @@ type HTTPSConfig struct {
 	Enabled  bool   `json:"enabled"`
 	CertPath string `json:"cert_path"`
 	KeyPath  string `json:"key_path"`
+}
+
+// DashboardLayout хранит пользовательский порядок и скрытые карточки дашборда.
+type DashboardLayout struct {
+	Order  []string `json:"order,omitempty"`
+	Hidden []string `json:"hidden,omitempty"`
+}
+
+// Белый список идентификаторов карточек дашборда и критичные карточки,
+// которые нельзя скрывать.
+var (
+	DashboardWidgetIDs = []string{
+		"problems",
+		"services",
+		"resources",
+		"traffic",
+		"quick_actions",
+		"system_info",
+	}
+	DashboardCriticalWidgets = []string{
+		"problems",
+		"services",
+	}
+
+	ErrInvalidDashboardLayout  = errors.New("invalid dashboard_layout")
+	ErrDashboardCriticalWidget = errors.New("critical dashboard widget cannot be hidden")
+)
+
+// ValidateDashboardLayout проверяет раскладку карточек дашборда: допустимы
+// только известные ID из DashboardWidgetIDs без дубликатов, а критичные
+// карточки (DashboardCriticalWidgets) не могут быть скрыты.
+func ValidateDashboardLayout(layout *DashboardLayout) error {
+	if layout == nil {
+		return nil
+	}
+
+	seenOrder := make(map[string]struct{}, len(layout.Order))
+	for _, id := range layout.Order {
+		if !slices.Contains(DashboardWidgetIDs, id) {
+			return fmt.Errorf("%w: unknown widget %q in order", ErrInvalidDashboardLayout, id)
+		}
+		if _, dup := seenOrder[id]; dup {
+			return fmt.Errorf("%w: duplicate widget %q in order", ErrInvalidDashboardLayout, id)
+		}
+		seenOrder[id] = struct{}{}
+	}
+
+	seenHidden := make(map[string]struct{}, len(layout.Hidden))
+	for _, id := range layout.Hidden {
+		if !slices.Contains(DashboardWidgetIDs, id) {
+			return fmt.Errorf("%w: unknown widget %q in hidden", ErrInvalidDashboardLayout, id)
+		}
+		if _, dup := seenHidden[id]; dup {
+			return fmt.Errorf("%w: duplicate widget %q in hidden", ErrInvalidDashboardLayout, id)
+		}
+		if slices.Contains(DashboardCriticalWidgets, id) {
+			return fmt.Errorf("%w: widget %q cannot be hidden", ErrDashboardCriticalWidget, id)
+		}
+		seenHidden[id] = struct{}{}
+	}
+
+	return nil
+}
+
+// CloneDashboardLayout возвращает глубокую копию DashboardLayout (или nil).
+func CloneDashboardLayout(layout *DashboardLayout) *DashboardLayout {
+	if layout == nil {
+		return nil
+	}
+	clone := &DashboardLayout{}
+	if layout.Order != nil {
+		clone.Order = append([]string(nil), layout.Order...)
+	}
+	if layout.Hidden != nil {
+		clone.Hidden = append([]string(nil), layout.Hidden...)
+	}
+	return clone
 }
 
 func findXKeen() string {
@@ -213,6 +293,14 @@ func Load(path string) (*Config, error) {
 	migrateSessionTTL(cfg, data)
 	migrateHTTPSEnabled(cfg, data)
 	migrateUpdateChannelFromFile(cfg, data, path)
+	if cfg.DashboardLayout != nil {
+		if err := ValidateDashboardLayout(cfg.DashboardLayout); err != nil {
+			cfg.Migrations = append(cfg.Migrations, fmt.Sprintf(
+				"dashboard_layout invalid (%v), reset to default", err))
+			cfg.DashboardLayout = nil
+			cfg.NeedsSave = true
+		}
+	}
 
 	return cfg, nil
 }
