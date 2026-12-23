@@ -59,6 +59,35 @@ const (
 	// CodeNotePinDropped — примечание уровня B: закрепление не перенесено в ядро,
 	// оно проверяет сертификат цепочкой доверия.
 	CodeNotePinDropped = "note_pin_dropped"
+	// CodeAWGV3Conflict — несовместимая комбинация параметров AmneziaWG 3 и 1.5
+	// (version: 3 или v3-поля вместе с j1..j3/itime, либо version: 1.x/2.x с v3-полями).
+	CodeAWGV3Conflict = "awg_v3_conflict"
+	// CodeVPNUnsupportedContainer — контейнер vpn:// / .vpn содержит только
+	// неподдерживаемые службами роутера протоколы.
+	CodeVPNUnsupportedContainer = "vpn_unsupported_container"
+	// CodeVPNMissingClientConfig — в контейнере vpn:// / .vpn отсутствует
+	// клиентская конфигурация с ключами (админ- или серверный шаблон).
+	CodeVPNMissingClientConfig = "vpn_missing_client_config"
+	// CodeVPNLegacyAPIV1EOL — устаревший формат облачного профиля API v1.
+	CodeVPNLegacyAPIV1EOL = "vpn_legacy_api_v1_eol"
+	// CodeVPNCloudActivationRequired — облачный токен без активированной конфигурации
+	// и без открытой конечной точки API.
+	CodeVPNCloudActivationRequired = "vpn_cloud_activation_required"
+	// CodeCaptchaRequired — конечная точка выдачи конфигурации потребовала CAPTCHA.
+	CodeCaptchaRequired = "captcha_required"
+	// CodeAnyTLSXray — протокол AnyTLS поддерживается только в ядре Mihomo.
+	CodeAnyTLSXray = "anytls_xray"
+	// CodeXrayRemovedXTLS — удалённый в Xray 26.x режим security: "xtls" / xtlsSettings.
+	CodeXrayRemovedXTLS = "xray_removed_xtls"
+	// CodeSSRRemoved — устаревшие схемы ShadowsocksR (ssr:// / ssd://).
+	CodeSSRRemoved = "ssr_removed"
+	// CodeSSCipherRemoved — удалённый или неподдерживаемый шифр Shadowsocks.
+	CodeSSCipherRemoved = "ss_cipher_removed"
+	// CodeNoteXrayDeprecatedTransport — примечание уровня B: транспорт объявлен
+	// устаревшим в Xray 26.x в пользу XHTTP.
+	CodeNoteXrayDeprecatedTransport = "note_xray_deprecated_transport"
+	// CodeNoteVMessAlterID — примечание уровня B: VMess alterId > 0 устарел.
+	CodeNoteVMessAlterID = "note_vmess_alterid"
 )
 
 // SourceError — ошибка ввода или ответа провайдера; уходит клиенту как есть.
@@ -127,6 +156,10 @@ func AllCodes() []string {
 		CodeFinalmaskMihomo, CodeRealityNoPublicKey,
 		CodeStub, CodeNoteUDPDropped, CodeNoteSpiderXDropped, CodeNotePacketEncDropped,
 		CodeNoteChainRemoved, CodeNoteFingerprintDropped, CodePinNotExpressible, CodeNotePinDropped,
+		CodeAWGV3Conflict, CodeVPNUnsupportedContainer, CodeVPNMissingClientConfig,
+		CodeVPNLegacyAPIV1EOL, CodeVPNCloudActivationRequired, CodeCaptchaRequired,
+		CodeAnyTLSXray, CodeXrayRemovedXTLS, CodeSSRRemoved, CodeSSCipherRemoved,
+		CodeNoteXrayDeprecatedTransport, CodeNoteVMessAlterID,
 	}
 	sort.Strings(out)
 	return out

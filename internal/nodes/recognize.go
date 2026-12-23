@@ -73,8 +73,8 @@ var (
 	base64LineRE = regexp.MustCompile(`^[A-Za-z0-9+/_=-]{16,}$`)
 	// wgHeaderRE — заголовок секции INI.
 	wgHeaderRE = regexp.MustCompile(`^\[[^\]\[]+\]$`)
-	// iniKeyRE — строка «ключ = значение» INI.
-	iniKeyRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*\s*=\s*[^=\s]`)
+	// iniKeyRE — строка «ключ = значение» INI (включая ключи с дефисами вроде ip-stack, header-protection-key).
+	iniKeyRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*\s*=\s*[^=\s]`)
 	// yamlListRE — первая строка YAML-списка прокси.
 	yamlListRE = regexp.MustCompile(`^-\s+["']?(?:name|type|server)["']?\s*:`)
 	// yamlProxyKeyRE — первая строка YAML с одним прокси-картой.

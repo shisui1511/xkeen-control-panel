@@ -65,12 +65,16 @@ const (
 	// FeatureXraySessionIDFields — поля sessionID транспорта xhttp. Порог взят по
 	// истории коммитов Xray и не бисектован (A9): проверка на роутере в 145-16.
 	FeatureXraySessionIDFields Feature = "xray_xhttp_session_id"
-	FeatureMihomoXHTTP         Feature = "mihomo_xhttp"
-	FeatureMihomoXHTTPReuse    Feature = "mihomo_xhttp_reuse"
-	FeatureMihomoAWG           Feature = "mihomo_awg"
-	FeatureMihomoAWG15         Feature = "mihomo_awg_15"
-	FeatureMihomoAWG20         Feature = "mihomo_awg_20"
-	FeatureMihomoAWG3          Feature = "mihomo_awg_3"
+	// FeatureXrayHysteria2 — нативная поддержка исходящего Hysteria2 в Xray-core >= 26.11.9.
+	FeatureXrayHysteria2    Feature = "xray_hysteria2"
+	FeatureMihomoXHTTP      Feature = "mihomo_xhttp"
+	FeatureMihomoXHTTPReuse Feature = "mihomo_xhttp_reuse"
+	FeatureMihomoAWG        Feature = "mihomo_awg"
+	FeatureMihomoAWG15      Feature = "mihomo_awg_15"
+	FeatureMihomoAWG20      Feature = "mihomo_awg_20"
+	FeatureMihomoAWG3       Feature = "mihomo_awg_3"
+	// FeatureMihomoAnyTLS — поддержка исходящего AnyTLS в Mihomo >= 1.19.15.
+	FeatureMihomoAnyTLS Feature = "mihomo_anytls"
 )
 
 // featureThreshold — ядро, к которому относится функция, и первая версия,
@@ -103,12 +107,14 @@ var featureThresholds = map[Feature]featureThreshold{
 	FeatureXrayFinalmask:       {kernelXray, "26.2.6"},
 	FeatureXrayMKCPLegacy:      {kernelXray, "26.6.22"},
 	FeatureXraySessionIDFields: {kernelXray, "26.6.22"},
+	FeatureXrayHysteria2:       {kernelXray, "26.11.9"},
 	FeatureMihomoXHTTP:         {kernelMihomo, "1.19.22"},
 	FeatureMihomoXHTTPReuse:    {kernelMihomo, "1.19.23"},
 	FeatureMihomoAWG:           {kernelMihomo, "1.18.9"},
 	FeatureMihomoAWG15:         {kernelMihomo, "1.19.13"},
 	FeatureMihomoAWG20:         {kernelMihomo, "1.19.14"},
 	FeatureMihomoAWG3:          {kernelMihomo, "1.19.30"},
+	FeatureMihomoAnyTLS:        {kernelMihomo, "1.19.15"},
 }
 
 // FeatureMinVersion — минимальная версия ядра, на которой работает функция;

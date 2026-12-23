@@ -140,7 +140,9 @@ func EmitClash(n Node) (map[string]any, error) {
 		if n.WG == nil {
 			return nil, NewError(CodeUnsupportedType, "type", n.Protocol)
 		}
-		clashWireGuard(n, m)
+		if err := clashWireGuard(n, m); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, NewError(CodeUnsupportedType, "type", n.Protocol)
 	}
@@ -173,13 +175,64 @@ func clashPlainTLS(n Node, m map[string]any) error {
 	return nil
 }
 
-func clashWireGuard(n Node, m map[string]any) {
+// normMihomoIPStackMode нормализует режим стека IP для Mihomo v1.19.35:
+// допустимы "auto", "mips", "gvisor"; входной "system" приводится к "mips".
+func normMihomoIPStackMode(mode string) string {
+	m := strings.ToLower(strings.TrimSpace(mode))
+	if m == "system" {
+		return "mips"
+	}
+	return m
+}
+
+// buildClashIPStack собирает вложенный словарь ip-stack для Mihomo.
+func buildClashIPStack(mode, cc string) map[string]any {
+	m := normMihomoIPStackMode(mode)
+	c := strings.ToLower(strings.TrimSpace(cc))
+	if m == "" && c == "" {
+		return nil
+	}
+	stack := map[string]any{}
+	if m != "" {
+		stack["mode"] = m
+	}
+	if c != "" {
+		stack["congestion-controller"] = c
+	}
+	return stack
+}
+
+// normalizeRawClashIPStack приводит ip-stack родного Clash прокси к вложенному
+// словарю Mihomo v1.19.35 (устраняет скалярную строку и режим "system").
+func normalizeRawClashIPStack(m map[string]any) {
+	rawStack, hasStack := m["ip-stack"]
+	rawCC := strOf(m["congestion-controller"])
+	if !hasStack && rawCC == "" {
+		return
+	}
+	var mode, cc string
+	if sm := mapOf(rawStack); sm != nil {
+		mode = strOf(sm["mode"])
+		cc = strOf(sm["congestion-controller"])
+	} else if hasStack {
+		mode = strOf(rawStack)
+	}
+	if cc == "" {
+		cc = rawCC
+	}
+	if stack := buildClashIPStack(mode, cc); len(stack) > 0 {
+		m["ip-stack"] = stack
+		delete(m, "congestion-controller")
+	}
+}
+
+func clashWireGuard(n Node, m map[string]any) error {
 	wg := n.WG
 	m["type"] = "wireguard"
-	m["private-key"] = wg.PrivateKey
-	m["public-key"] = wg.PeerPublicKey
+	m["private-key"] = normWGKeyStdBase64(wg.PrivateKey)
+	m["public-key"] = normWGKeyStdBase64(wg.PeerPublicKey)
 	if wg.PreSharedKey != "" {
-		m["pre-shared-key"] = wg.PreSharedKey
+		m["pre-shared-key"] = normWGKeyStdBase64(wg.PreSharedKey)
 	}
 	var v4, v6 string
 	for _, a := range wg.Address {
@@ -216,6 +269,21 @@ func clashWireGuard(n Node, m map[string]any) {
 	if wg.MTU > 0 {
 		m["mtu"] = wg.MTU
 	}
+	if wg.KeepAlive > 0 {
+		m["persistent-keepalive"] = wg.KeepAlive
+	}
+	if wg.RemoteDNSResolve {
+		m["remote-dns-resolve"] = true
+		if len(wg.DNS) > 0 {
+			m["dns"] = stringsToAny(wg.DNS)
+		}
+	}
+	if wg.RefreshServerIPInterval > 0 {
+		m["refresh-server-ip-interval"] = wg.RefreshServerIPInterval
+	}
+	if stack := buildClashIPStack(wg.IPStack, wg.CongestionController); len(stack) > 0 {
+		m["ip-stack"] = stack
+	}
 	if len(wg.Reserved) > 0 {
 		r := make([]any, len(wg.Reserved))
 		for i, v := range wg.Reserved {
@@ -224,9 +292,14 @@ func clashWireGuard(n Node, m map[string]any) {
 		m["reserved"] = r
 	}
 	if len(wg.AWG) > 0 {
-		m["amnezia-wg-option"] = clashAWGOptions(wg.AWG)
+		awgOpt, err := clashAWGOptions(wg.AWG, wg.AWGVersion)
+		if err != nil {
+			return err
+		}
+		m["amnezia-wg-option"] = awgOpt
 	}
 	m["udp"] = udpValue(n)
+	return nil
 }
 
 // clashPlugin переводит плагин SIP003 из ссылки в имя и параметры Mihomo.
@@ -404,7 +477,8 @@ func udpValue(n Node) bool {
 }
 
 // ClashProxy — прокси с именем. Родной узел Clash (Origin clash с Raw)
-// отдаётся копией оригинала.
+// отдаётся копией оригинала, с проверкой конфликтов AWG и нормализацией
+// amnezia-wg-option / ip-stack под схему Mihomo v1.19.35.
 func ClashProxy(n Node, name string) (map[string]any, error) {
 	if n.Reality != nil && strings.TrimSpace(n.Reality.PublicKey) == "" {
 		return nil, NewError(CodeRealityNoPublicKey)
@@ -412,6 +486,25 @@ func ClashProxy(n Node, name string) (map[string]any, error) {
 	var m map[string]any
 	if n.Origin == OriginClash && n.Raw != nil {
 		m = deepCopyMap(n.Raw)
+		if normProtocol(n.Protocol) == "wireguard" {
+			for _, kk := range []string{"private-key", "public-key", "pre-shared-key"} {
+				if v := strOf(m[kk]); v != "" {
+					m[kk] = normWGKeyStdBase64(v)
+				}
+			}
+			if opt := mapOf(m["amnezia-wg-option"]); len(opt) > 0 {
+				ver := ""
+				if n.WG != nil {
+					ver = n.WG.AWGVersion
+				}
+				fixed, err := clashAWGOptions(opt, ver)
+				if err != nil {
+					return nil, err
+				}
+				m["amnezia-wg-option"] = fixed
+			}
+			normalizeRawClashIPStack(m)
+		}
 	} else {
 		var err error
 		if m, err = EmitClash(n); err != nil {

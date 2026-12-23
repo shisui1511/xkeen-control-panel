@@ -23,6 +23,13 @@ var yamlStringKeys = map[string]bool{
 	"obfs": true, "obfs-password": true, "plugin": true, "up": true, "down": true,
 	"ports": true, "ip": true, "ipv6": true, "auth": true, "auth-str": true, "token": true,
 	"mode": true, "method": true, "service-name": true,
+	"h1": true, "h2": true, "h3": true, "h4": true,
+	"i1": true, "i2": true, "i3": true, "i4": true, "i5": true,
+	"j1": true, "j2": true, "j3": true,
+	"header-protection-key": true, "content-padding-addition": true, "cpa": true,
+	"rekey-after-time": true, "rekey-timeout": true, "reject-after-time": true,
+	"keepalive-timeout": true, "max-handshake-attempts": true,
+	"congestion-controller": true,
 }
 
 // maxYAMLDepth — предел вложенности при разворачивании дерева YAML.
@@ -359,7 +366,11 @@ func clashProxyNode(raw map[string]any) (n Node, ignore bool, err *SourceError) 
 		n.TLS = clashPlainTLS2IR(raw)
 	case "wireguard":
 		n.Protocol = "wireguard"
-		n.WG = clashWireGuardIR(raw)
+		var wgErr *SourceError
+		n.WG, wgErr = clashWireGuardIR(raw)
+		if wgErr != nil {
+			return Node{}, false, wgErr
+		}
 		udp()
 	default:
 		// Тип, которого модель не знает (anytls, ssh, mieru, snell, hysteria…),
@@ -406,7 +417,7 @@ func clashPlainTLS2IR(raw map[string]any) *TLS {
 	return t
 }
 
-func clashWireGuardIR(raw map[string]any) *WireGuard {
+func clashWireGuardIR(raw map[string]any) (*WireGuard, *SourceError) {
 	src := raw
 	if peers := listOf(raw["peers"]); len(peers) > 0 {
 		if p := mapOf(peers[0]); p != nil {
@@ -414,14 +425,30 @@ func clashWireGuardIR(raw map[string]any) *WireGuard {
 		}
 	}
 	wg := &WireGuard{
-		PrivateKey:    strOf(raw["private-key"]),
-		PeerPublicKey: pickStr(src, "public-key"),
-		PreSharedKey:  pickStr(src, "pre-shared-key"),
-		MTU:           intOf(raw["mtu"]),
-		AllowedIPs:    strListOf(src["allowed-ips"]),
+		PrivateKey:              normWGKeyStdBase64(strOf(raw["private-key"])),
+		PeerPublicKey:           normWGKeyStdBase64(pickStr(src, "public-key")),
+		PreSharedKey:            normWGKeyStdBase64(pickStr(src, "pre-shared-key")),
+		DNS:                     strListOf(raw["dns"]),
+		MTU:                     intOf(raw["mtu"]),
+		AllowedIPs:              strListOf(src["allowed-ips"]),
+		KeepAlive:               intOf(pickAny(src, "persistent-keepalive", "keepalive")),
+		RemoteDNSResolve:        truthyOf(raw["remote-dns-resolve"]),
+		RefreshServerIPInterval: intOf(raw["refresh-server-ip-interval"]),
+	}
+	if wg.KeepAlive == 0 {
+		wg.KeepAlive = intOf(pickAny(raw, "persistent-keepalive", "keepalive"))
 	}
 	if wg.PeerPublicKey == "" {
-		wg.PeerPublicKey = strOf(raw["public-key"])
+		wg.PeerPublicKey = normWGKeyStdBase64(strOf(raw["public-key"]))
+	}
+	if stack := mapOf(raw["ip-stack"]); stack != nil {
+		wg.IPStack = strOf(stack["mode"])
+		wg.CongestionController = strOf(stack["congestion-controller"])
+	} else if s := strOf(raw["ip-stack"]); s != "" {
+		wg.IPStack = s
+	}
+	if wg.CongestionController == "" {
+		wg.CongestionController = strOf(raw["congestion-controller"])
 	}
 	for _, k := range []string{"ip", "ipv6"} {
 		if a := strOf(raw[k]); a != "" {
@@ -432,36 +459,55 @@ func clashWireGuardIR(raw map[string]any) *WireGuard {
 		wg.Reserved = append(wg.Reserved, intOf(v))
 	}
 	if opt := mapOf(raw["amnezia-wg-option"]); len(opt) > 0 {
+		if conflict := ValidateAWGConflict(opt, ""); conflict != nil {
+			return nil, conflict
+		}
 		wg.AWG = deepCopyMap(opt)
 		wg.AWGVersion = awgVersionOf(wg.AWG)
 	}
-	return wg
+	return wg, nil
 }
 
-// awgVersionOf определяет версию AmneziaWG по ключам карты опций (та же
-// логика, что и у диалектов старого слоя: явная версия, затем признаки).
+// awgVersionOf определяет версию AmneziaWG по ключам карты опций в соответствии
+// со схемой MetaCubeX/mihomo v1.19.35 (явная версия → v3-поля → 2.0 → 1.5 → 1.0).
 func awgVersionOf(opt map[string]any) string {
-	if v := strOf(opt["version"]); v != "" {
+	if v := strings.TrimSpace(strOf(opt["version"])); v != "" {
 		return v
 	}
-	has := func(keys ...string) bool {
+	hasNonEmpty := func(keys ...string) bool {
 		for _, k := range keys {
-			if _, ok := opt[k]; ok {
+			v, ok := opt[k]
+			if !ok || v == nil {
+				continue
+			}
+			if _, isBool := v.(bool); isBool {
+				return true
+			}
+			if strings.TrimSpace(strOf(v)) != "" {
+				return true
+			}
+		}
+		return false
+	}
+	hasHRange := func() bool {
+		for _, k := range []string{"h1", "h2", "h3", "h4"} {
+			if isAWGHRange(strOf(opt[k])) {
 				return true
 			}
 		}
 		return false
 	}
 	switch {
-	case has("header-protection-key", "i1", "i2", "i3", "i4", "i5", "content-padding-addition",
-		"random-trailers", "disable-cookies", "rekey-after-time", "rekey-timeout",
+	case hasNonEmpty("header-protection-key", "content-padding-addition", "cpa",
+		"random-trailers", "disable-cookies", "rekey-after-time", "rekey", "rekey-timeout",
 		"reject-after-time", "keepalive-timeout", "max-handshake-attempts"):
 		return "3.1"
-	case has("s3", "s4"):
+	case hasNonEmpty("s3", "s4") || hasHRange():
 		return "2.0"
-	case has("j1", "j2", "j3", "itime"):
+	case hasNonEmpty("i1", "i2", "i3", "i4", "i5", "j1", "j2", "j3") ||
+		(opt["itime"] != nil && intOf(opt["itime"]) != 0):
 		return "1.5"
-	case has("jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4"):
+	case hasNonEmpty("jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4", "itime"):
 		return "1.0"
 	}
 	return ""

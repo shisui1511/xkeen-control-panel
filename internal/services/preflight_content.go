@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
 	"gopkg.in/yaml.v3"
 )
 
@@ -687,13 +688,16 @@ var flatAwgKeys = []string{
 }
 
 var awg31Keys = []string{
-	"version",
 	"header-protection-key",
 	"content-padding-addition",
+	"cpa",
 	"random-trailers",
 	"disable-cookies",
 	"rekey-after-time",
-	"i1", "i2", "i3", "i4", "i5",
+	"rekey-timeout",
+	"reject-after-time",
+	"keepalive-timeout",
+	"max-handshake-attempts",
 }
 
 func hasFlatAwgFields(pMap map[string]interface{}) bool {
@@ -844,13 +848,27 @@ func validateAwgTokensAndV31(pName string, awgMap map[string]interface{}, instal
 		}
 	}
 
-	// 6.5. AWG 3.1 kernel version compatibility check
+	// 6.5. AWG 3.1 kernel version compatibility & v3/v1.5 conflict check
 	hasAwg31Knobs := false
-	for _, k := range awg31Keys {
-		if hasNonEmptyAwgValue(awgMap, k) {
+	if v, ok := awgMap["version"]; ok && v != nil {
+		verLower := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", v)))
+		if strings.HasPrefix(verLower, "3") || strings.HasPrefix(verLower, "v3") {
 			hasAwg31Knobs = true
-			break
 		}
+	}
+	if !hasAwg31Knobs {
+		for _, k := range awg31Keys {
+			if hasNonEmptyAwgValue(awgMap, k) {
+				hasAwg31Knobs = true
+				break
+			}
+		}
+	}
+	if nodes.ValidateAWGConflict(awgMap, "") != nil {
+		res.Warnings = append(res.Warnings, PreflightIssue{
+			Code:    "preflight.awg_v3_conflict",
+			Message: fmt.Sprintf("Proxy %q: AmneziaWG 3 options cannot be combined with v1.5 parameters (j1-j3, itime)", pName),
+		})
 	}
 	if hasAwg31Knobs && installedVersion != "" && !isMihomoAwg31Supported(installedVersion) {
 		res.Warnings = append(res.Warnings, PreflightIssue{

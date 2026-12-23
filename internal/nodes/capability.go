@@ -29,12 +29,14 @@ type Caps struct {
 	XrayFinalmask    Gate
 	XrayMKCPLegacy   Gate
 	XraySessionID    Gate
+	XrayHysteria2    Gate
 	MihomoXHTTP      Gate
 	MihomoXHTTPReuse Gate
 	MihomoAWG        Gate
 	MihomoAWG15      Gate
 	MihomoAWG20      Gate
 	MihomoAWG3       Gate
+	MihomoAnyTLS     Gate
 }
 
 // CapsLatest — «последняя известная версия» обоих ядер: все функции доступны,
@@ -46,12 +48,14 @@ func CapsLatest() Caps {
 		XrayFinalmask:    Gate{OK: true, Min: "26.2.6"},
 		XrayMKCPLegacy:   Gate{OK: true, Min: "26.6.22"},
 		XraySessionID:    Gate{OK: true, Min: "26.6.22"},
+		XrayHysteria2:    Gate{OK: true, Min: "26.11.9"},
 		MihomoXHTTP:      Gate{OK: true, Min: "1.19.22"},
 		MihomoXHTTPReuse: Gate{OK: true, Min: "1.19.23"},
 		MihomoAWG:        Gate{OK: true, Min: "1.18.9"},
 		MihomoAWG15:      Gate{OK: true, Min: "1.19.13"},
 		MihomoAWG20:      Gate{OK: true, Min: "1.19.14"},
 		MihomoAWG3:       Gate{OK: true, Min: "1.19.30"},
+		MihomoAnyTLS:     Gate{OK: true, Min: "1.19.15"},
 	}
 }
 
@@ -153,13 +157,13 @@ func reachesXrayStream(n Node) bool {
 // awgGate выбирает ворота Mihomo по версии диалекта AmneziaWG: 1.0 (классика и
 // версия не указана), 1.5, 2.0, 3.x.
 func awgGate(version string, c Caps) Gate {
-	v := strings.TrimSpace(version)
+	v := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(version)), "v")
 	switch {
 	case strings.HasPrefix(v, "3"):
 		return c.MihomoAWG3
 	case strings.HasPrefix(v, "2"):
 		return c.MihomoAWG20
-	case v == "1.5":
+	case strings.HasPrefix(v, "1.5"):
 		return c.MihomoAWG15
 	}
 	return c.MihomoAWG

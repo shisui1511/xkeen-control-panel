@@ -132,7 +132,11 @@ func singboxOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceErr
 		n.Protocol = "wireguard"
 		var h string
 		var p int
-		n.WG, h, p = singboxWireGuardIR(ob)
+		var wgErr *SourceError
+		n.WG, h, p, wgErr = singboxWireGuardIR(ob)
+		if wgErr != nil {
+			return Node{}, false, wgErr
+		}
 		if host == "" {
 			host, port = h, p
 		}
@@ -298,13 +302,14 @@ var awgKeys = map[string]string{
 	"i1": "i1", "i2": "i2", "i3": "i3", "i4": "i4", "i5": "i5",
 	"j1": "j1", "j2": "j2", "j3": "j3", "itime": "itime", "version": "version",
 	"header_protection_key": "header-protection-key", "content_padding_addition": "content-padding-addition",
+	"cpa":             "content-padding-addition",
 	"random_trailers": "random-trailers", "disable_cookies": "disable-cookies",
-	"rekey_after_time": "rekey-after-time", "rekey_timeout": "rekey-timeout",
+	"rekey_after_time": "rekey-after-time", "rekey": "rekey-after-time", "rekey_timeout": "rekey-timeout",
 	"reject_after_time": "reject-after-time", "keepalive_timeout": "keepalive-timeout",
 	"max_handshake_attempts": "max-handshake-attempts",
 }
 
-func singboxWireGuardIR(ob map[string]any) (wg *WireGuard, host string, port int) {
+func singboxWireGuardIR(ob map[string]any) (wg *WireGuard, host string, port int, err *SourceError) {
 	src := ob
 	if peers := listOf(ob["peers"]); len(peers) > 0 {
 		if p := mapOf(peers[0]); p != nil {
@@ -316,12 +321,28 @@ func singboxWireGuardIR(ob map[string]any) (wg *WireGuard, host string, port int
 		}
 	}
 	wg = &WireGuard{
-		PrivateKey:    strOf(ob["private_key"]),
-		PeerPublicKey: pickStr(src, "peer_public_key", "public_key"),
-		PreSharedKey:  pickStr(src, "pre_shared_key"),
-		MTU:           intOf(ob["mtu"]),
-		Address:       strListOf(pickAny(ob, "local_address", "address")),
-		AllowedIPs:    strListOf(src["allowed_ips"]),
+		PrivateKey:              normWGKeyStdBase64(strOf(ob["private_key"])),
+		PeerPublicKey:           normWGKeyStdBase64(pickStr(src, "peer_public_key", "public_key")),
+		PreSharedKey:            normWGKeyStdBase64(pickStr(src, "pre_shared_key")),
+		MTU:                     intOf(ob["mtu"]),
+		Address:                 strListOf(pickAny(ob, "local_address", "address")),
+		AllowedIPs:              strListOf(src["allowed_ips"]),
+		KeepAlive:               intOf(pickAny(src, "persistent_keepalive_interval", "persistent_keepalive", "keepalive")),
+		RemoteDNSResolve:        truthyOf(pickAny(ob, "remote_dns_resolve", "remote-dns-resolve")),
+		RefreshServerIPInterval: intOf(pickAny(ob, "refresh_server_ip_interval", "refresh-server-ip-interval")),
+	}
+	if wg.KeepAlive == 0 {
+		wg.KeepAlive = intOf(pickAny(ob, "persistent_keepalive_interval", "persistent_keepalive", "keepalive"))
+	}
+	rawStack := pickAny(ob, "ip_stack", "ip-stack")
+	if sm := mapOf(rawStack); sm != nil {
+		wg.IPStack = strOf(sm["mode"])
+		wg.CongestionController = pickStr(sm, "congestion_controller", "congestion-controller")
+	} else if s := strOf(rawStack); s != "" {
+		wg.IPStack = s
+	}
+	if wg.CongestionController == "" {
+		wg.CongestionController = pickStr(ob, "congestion_controller", "congestion-controller")
 	}
 	switch r := src["reserved"].(type) {
 	case []any:
@@ -338,7 +359,7 @@ func singboxWireGuardIR(ob map[string]any) (wg *WireGuard, host string, port int
 	awg := map[string]any{}
 	collect := func(m map[string]any) {
 		for k, v := range m {
-			if name, ok := awgKeys[strings.ToLower(k)]; ok {
+			if name, ok := awgKeys[strings.ToLower(strings.ReplaceAll(k, "-", "_"))]; ok {
 				awg[name] = v
 			}
 		}
@@ -346,11 +367,15 @@ func singboxWireGuardIR(ob map[string]any) (wg *WireGuard, host string, port int
 	collect(ob)
 	collect(mapOf(ob["amnezia_wg"]))
 	collect(mapOf(ob["awg"]))
+	collect(mapOf(ob["amnezia-wg-option"]))
 	if len(awg) > 0 {
+		if conflict := ValidateAWGConflict(awg, ""); conflict != nil {
+			return nil, "", 0, conflict
+		}
 		wg.AWG = awg
 		wg.AWGVersion = awgVersionOf(awg)
 	}
-	return wg, host, port
+	return wg, host, port, nil
 }
 
 // pickAny — первое непустое значение из перечисленных ключей карты.
