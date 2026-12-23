@@ -36,9 +36,15 @@ const (
 	FeatureXrayHotSwapAPI    Feature = "xray_hot_swap_api"
 	// FeatureXrayListOutbounds — сверка исходящих после горячей замены через
 	// xray api lso (143 «Минимальные версии»).
-	FeatureXrayListOutbounds    Feature = "xray_list_outbounds"
+	FeatureXrayListOutbounds Feature = "xray_list_outbounds"
+	// FeatureXraySpeedtest — продуктовый active-core speedtest через постоянный
+	// loopback-слот xcp-spd-in -> xcp-spd-out и горячую подмену rmo/ado.
+	FeatureXraySpeedtest        Feature = "xray_speedtest"
 	FeatureMihomoUnixSocket     Feature = "mihomo_unix_socket"
 	FeatureMihomoInlineProvider Feature = "mihomo_inline_provider"
+	// FeatureMihomoSpeedtest — продуктовый active-core speedtest Mihomo через
+	// loopback-слушатель xcp-spd-in -> скрытую группу xcp-spd-grp.
+	FeatureMihomoSpeedtest      Feature = "mihomo_speedtest"
 	FeatureXKeenManagedInbounds Feature = "xkeen_managed_inbounds"
 	// FeatureXKeenUserGeodata — пользовательские geodata (`xkeen -ug` с файлами
 	// пользователя): порог XKeen 2.0.1.
@@ -85,8 +91,10 @@ var featureThresholds = map[Feature]featureThreshold{
 	FeatureXrayFallbackGroup:    {kernelXray, "1.8.10"},
 	FeatureXrayHotSwapAPI:       {kernelXray, "1.8.13"},
 	FeatureXrayListOutbounds:    {kernelXray, "25.6.7"},
+	FeatureXraySpeedtest:        {kernelXray, "26.11.9"},
 	FeatureMihomoUnixSocket:     {kernelMihomo, "1.18.4"},
 	FeatureMihomoInlineProvider: {kernelMihomo, "1.19.1"},
+	FeatureMihomoSpeedtest:      {kernelMihomo, "1.19.31"},
 	FeatureXKeenManagedInbounds: {kernelXKeen, "2.0"},
 	FeatureXKeenUserGeodata:     {kernelXKeen, "2.0.1"},
 	FeatureMihomoGroups:         {kernelMihomo, "1.19.27"},

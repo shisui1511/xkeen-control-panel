@@ -775,12 +775,12 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 	for _, n := range cat.Xray {
 		parts = append(parts, n.Ref, n.XrayTag, n.Node.Name, n.Node.Text)
 	}
-	// Подготовка замера не входит в обычный ключ. Пока версия не подтверждена,
-	// флаг выключен и файлы совпадают с прежним генератором. Отказ подготовки
-	// не валит «Применить»: путь просто не пишется.
+	// Подготовка постоянного loopback-слота замера (xcp-spd-in -> xcp-spd-out blackhole).
+	// Отказ подготовки (версия ниже порога, коллизия тегов) не валит «Применить»:
+	// путь просто не пишется.
 	var speedEmit speedXrayEmit
 	if s.speedXrayAllowed() {
-		speedEmit = s.syncSpeedXray(groups.Items, cat.Xray, liveSelection(in.Live), in)
+		speedEmit = s.syncSpeedXray(groups.Items, cat.Xray, in)
 		parts = append(parts, "speed-xray", speedEmit.Generation)
 	}
 	key := hashParts(parts...)

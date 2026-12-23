@@ -95,6 +95,9 @@ func (s *LimitsService) ObserveMihomo(deltas []ConnDelta) {
 	var all int64
 	groupBytes := map[string]int64{}
 	for _, d := range deltas {
+		if d.Inbound == speedtestInboundName {
+			continue
+		}
 		if len(d.Chains) == 0 || d.Bytes <= 0 {
 			continue
 		}

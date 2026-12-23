@@ -767,6 +767,7 @@ func main() {
 					Checker:       routingSvc.Checker(),
 					LiveCommitter: routingSvc.CommitLive,
 					AfterApply:    routingSvc.AfterApply,
+					OnApplyFailed: routingSvc.ResetPendingSpeed,
 					Describer:     routingSvc.Describer(),
 				})
 			}
@@ -779,11 +780,10 @@ func main() {
 					KernelHelper: services.TryAcquireKernelHelper, Publish: configLayer.PublishProxies,
 					DataDir: cfg.DataDir, Catalog: routingSvc.SpeedCatalog,
 					Adapters: map[string]speedtest.Adapter{
-						// Xray 26.11.9 (arm64, manual_node) прошёл физический gate 153-21;
-						// проверка версии, формы и живого маршрута выполняется в адаптере.
-						configlayer.KernelXray: routingSvc.XraySpeedAdapter(),
-						// Mihomo 1.19.34 (arm64) завершил gate 153-22 с verdict=unavailable
-						// (adapter_unverified) и регистрируется в закрытом режиме.
+						// Продуктовые active-core адаптеры (temp_process: no):
+						// Xray >= 26.11.9 через постоянный слот xcp-spd-out (rmo/ado),
+						// Mihomo >= 1.19.31 через xcp-spd-in -> скрытую группу xcp-spd-grp.
+						configlayer.KernelXray:   routingSvc.XraySpeedAdapter(),
 						configlayer.KernelMihomo: routingSvc.MihomoSpeedAdapter(),
 					},
 				})

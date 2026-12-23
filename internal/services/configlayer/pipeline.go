@@ -381,6 +381,9 @@ type PipelineDeps struct {
 	// ограниченный одним ядром (req.Kernel), собрал файлы только этого ядра.
 	// Пусто — хуков нет.
 	CommitLive []LiveCommitFunc
+	// OnRunFailed — хуки сброса отложенного состояния генераторов при неуспешном
+	// завершении или откате Pipeline.Run (!res.OK).
+	OnRunFailed []func()
 }
 
 // LiveCommitFunc — хук фиксации живых данных: вызывается внутри записи состояния.
@@ -406,6 +409,8 @@ type Pipeline struct {
 	// commitLive — хуки фиксации живых данных (PipelineDeps.CommitLive) в порядке
 	// регистрации, под mu: слой добавляет их после создания конвейера.
 	commitLive []LiveCommitFunc
+	// onRunFailed — хуки сброса отложенного состояния при ошибке/откате Run, под mu.
+	onRunFailed []func()
 	// beforeRollback — хук ApplyRequest.BeforeRollback текущего запуска, под mu:
 	// взводится в begin, снимается первым вызовом fireBeforeRollback и в finish.
 	beforeRollback func()
@@ -463,7 +468,12 @@ func NewPipeline(d PipelineDeps) *Pipeline {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Pipeline{d: d, writeFileCustom: writeFileCustom, commitLive: append([]LiveCommitFunc(nil), d.CommitLive...)}
+	return &Pipeline{
+		d:               d,
+		writeFileCustom: writeFileCustom,
+		commitLive:      append([]LiveCommitFunc(nil), d.CommitLive...),
+		onRunFailed:     append(([]func())(nil), d.OnRunFailed...),
+	}
 }
 
 // updateStore обновляет состояние хранилища: на горячем пути TriggerSelect —
@@ -480,6 +490,33 @@ func (p *Pipeline) addCommitLive(fn LiveCommitFunc) {
 	p.mu.Lock()
 	p.commitLive = append(p.commitLive, fn)
 	p.mu.Unlock()
+}
+
+// addOnRunFailed добавляет хук сброса отложенного состояния при ошибке/откате Run.
+func (p *Pipeline) addOnRunFailed(fn func()) {
+	p.mu.Lock()
+	p.onRunFailed = append(p.onRunFailed, fn)
+	p.mu.Unlock()
+}
+
+// fireRunFailed вызывает все хуки сброса при неуспешном завершении Run.
+func (p *Pipeline) fireRunFailed() {
+	p.mu.Lock()
+	hooks := append(([]func())(nil), p.onRunFailed...)
+	p.mu.Unlock()
+	for _, fn := range hooks {
+		if fn == nil {
+			continue
+		}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("configlayer: хук сброса при отказе запуска: паника: %v", r)
+				}
+			}()
+			fn()
+		}()
+	}
 }
 
 // liveCommitter возвращает один хук, который вызывает все зарегистрированные по
@@ -589,6 +626,9 @@ func (p *Pipeline) finish(res ResultView) ApplyView {
 	out := p.view.clone()
 	p.xrayHot = nil
 	p.mu.Unlock()
+	if !res.OK {
+		p.fireRunFailed()
+	}
 	p.tail.Store(true)
 	p.d.Broker.Publish(Event{Type: EventApplyDone, Data: out})
 	return out

@@ -326,7 +326,12 @@ func (s *Service) xrayValidateChanged(ctx context.Context, bin, tmpBase string, 
 	}
 	bodies := make([]json.RawMessage, 0, len(tags))
 	for _, tag := range tags {
-		bodies = append(bodies, next[tag])
+		if body, ok := next[tag]; ok {
+			bodies = append(bodies, body)
+		}
+	}
+	if len(bodies) == 0 {
+		return false
 	}
 	data, err := json.Marshal(struct {
 		Outbounds []json.RawMessage `json:"outbounds"`

@@ -29,14 +29,15 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
-// Физический gate кандидата Xray. Процесс ядра изолированный: рабочее ядро
-// стенда не переключается. Подготовка пути включается только закрытым флагом
-// этого испытания. Обычная служба флаг не ставит, поэтому пользовательский
-// каталог остаётся недоступным. Неполученные обязательные наблюдения — провал,
-// а не пропуск. Безопасный отказ до передачи — verdict=unavailable и approval=false.
+// Физический gate продуктового адаптера Xray (temp_process: no).
+// Процесс ядра изолированный: рабочее ядро стенда не переключается.
+// Проверяются: постоянный слот xcp-spd-out (blackhole в покое), горячая
+// подстановка активного и неактивного узлов через Open/Close без смены выбора
+// клиентской группы, исключение из групповой и общей квот, стабильность hotswap
+// при переключении последней ручной группы на DIRECT, и отказы/восстановление.
 
 func TestRouterSpeedtestXrayGate(t *testing.T) {
-	routertest.Tier(t, routertest.Full, "внесение сбоя: потеря API, внешний выбор узла, перезапуск процесса и обрыв потока")
+	routertest.Tier(t, routertest.Full, "внесение сбоя: потеря API, внешний выбор узла, переключение последней группы на DIRECT, перезапуск состояния и обрыв потока")
 	routertest.OneCore(t, "запускает изолированный процесс Xray, не зависит от активного ядра стенда", "TestRouterSpeedtestMihomoGate")
 	rtNeedBins(t, rtXrayBin)
 
@@ -86,7 +87,7 @@ func TestRouterSpeedtestXrayGate(t *testing.T) {
 	}
 	if !rtlmUntil(15*time.Second, func() bool {
 		st, err := e.svc.readSpeedXrayState()
-		return err == nil && st.Ref == nodeA.Ref && st.Port > 0
+		return err == nil && st.Port > 0 && st.OutboundTag == speedXrayOutboundTag && st.InboundTag == speedXrayInboundTag
 	}) {
 		gate.refused = true
 		gate.reason = e.svc.currentRefusal()
@@ -142,7 +143,7 @@ func TestRouterSpeedtestXrayGate(t *testing.T) {
 	if t.Failed() {
 		verdict, approval = "fail", "false"
 	}
-	t.Logf("FACT adapter=xray core=xray version=%s shape=manual_node PID_stable=%s route_identity=%s group_quota_excluded=%s global_quota_excluded=%s client_control=%s cleanup=%s verdict=%s approval=%s reason=%s",
+	t.Logf("FACT adapter=xray core=xray version=%s shape=slot_blackhole PID_stable=%s route_identity=%s group_quota_excluded=%s global_quota_excluded=%s client_control=%s cleanup=%s verdict=%s approval=%s reason=%s",
 		rtxspToken(version), rtxYesNo(gate.pidStable), rtxYesNo(gate.routeIdentity), rtxYesNo(gate.groupExcluded),
 		rtxYesNo(gate.globalExcluded), rtxYesNo(gate.clientOK), rtxYesNo(gate.cleanupOK), verdict, approval, gate.reason)
 }
@@ -189,24 +190,29 @@ func (g *rtxspGate) routeQuota(t *testing.T) {
 		return
 	}
 	ctx := context.Background()
-	ev, av, err := g.adapter.Inspect(ctx, g.ref)
+	wantAvail := g.e.svc.speedXrayFixture.Load() || speedXrayPolicyCompatible(g.version)
+	evA, avA, err := g.adapter.Inspect(ctx, g.ref)
 	if err != nil {
-		t.Fatalf("Inspect: %v", err)
+		t.Fatalf("Inspect active: %v", err)
 	}
-	wantAvail := speedXrayPolicyCompatible(g.version, g.e.svc.d.GOARCH)
-	if av.Available != wantAvail {
-		t.Fatalf("каталоговая доступность=%v не совпала с политикой допуска=%v", av.Available, wantAvail)
+	evB, avB, err := g.adapter.Inspect(ctx, g.other)
+	if err != nil {
+		t.Fatalf("Inspect inactive: %v", err)
 	}
-	if !ev.QuotaExcluded || ev.PID != g.pid || ev.StartTime == "" || ev.Ref != g.ref || ev.Route != speedXrayOutboundTag {
-		g.failClosed(t, "inspect_incomplete")
+	if avA.Available != wantAvail || avB.Available != wantAvail {
+		t.Fatalf("каталоговая доступность active=%v inactive=%v не совпала с политикой=%v", avA.Available, avB.Available, wantAvail)
+	}
+	if !evA.QuotaExcluded || evA.PID != g.pid || evA.StartTime == "" || evA.Ref != g.ref || evA.Route != speedXrayOutboundTag || evA.Generation == "" {
+		g.failClosed(t, "inspect_active_incomplete")
 		return
 	}
-	if ev.Generation != g.generation {
-		t.Fatalf("поколение Inspect не совпало с подготовленным")
+	if !evB.QuotaExcluded || evB.PID != g.pid || evB.StartTime == "" || evB.Ref != g.other || evB.Route != speedXrayOutboundTag || evB.Generation == "" || evB.Generation == evA.Generation {
+		g.failClosed(t, "inspect_inactive_incomplete")
+		return
 	}
-	g.routeIdentity = g.sameOutbound(t)
+	g.routeIdentity = g.idleBlackhole(t)
 	if !g.routeIdentity {
-		t.Fatalf("клон не эквивалентен исходящему выбранного узла")
+		t.Fatalf("в состоянии покоя слот xcp-spd-out не является blackhole")
 	}
 	targets, err := g.e.svc.TrafficTargets()
 	if err != nil {
@@ -221,20 +227,38 @@ func (g *rtxspGate) routeQuota(t *testing.T) {
 	if !g.waitUsed(t, 0, 0) {
 		t.Fatalf("базовая линия группы не снята по кумулятивным счётчикам")
 	}
+
 	before := rtxsCounters(t, g.grpc)
 	usedG, usedAll := rtlmUsed(g.limits, g.groupLimit.ID), rtlmUsed(g.limits, g.allLimit.ID)
-	g.transfer(t, true, true)
-	g.observe(t, "оба потока", before, usedG, usedAll, true, true)
+	g.transfer(t, true, g.ref)
+	g.observe(t, "оба потока (активный узел)", before, usedG, usedAll, true, true)
 
 	before = rtxsCounters(t, g.grpc)
 	usedG, usedAll = rtlmUsed(g.limits, g.groupLimit.ID), rtlmUsed(g.limits, g.allLimit.ID)
-	g.transfer(t, false, true)
-	g.observe(t, "только замер", before, usedG, usedAll, false, true)
+	a0 := g.hitsA.Load()
+	g.transfer(t, false, g.ref)
+	if g.hitsA.Load() <= a0 {
+		t.Fatalf("замер активного узла не прошёл через nodeA")
+	}
+	g.observe(t, "только замер активного узла", before, usedG, usedAll, false, true)
+
+	// Замер НЕАКТИВНОГО узла nodeB через xcp-spd-out без смены выбора группы.
+	before = rtxsCounters(t, g.grpc)
+	usedG, usedAll = rtlmUsed(g.limits, g.groupLimit.ID), rtlmUsed(g.limits, g.allLimit.ID)
+	b0 := g.hitsB.Load()
+	g.transfer(t, false, g.other)
+	if g.hitsB.Load() <= b0 {
+		t.Fatalf("замер неактивного узла не прошёл через nodeB")
+	}
+	g.observe(t, "только замер неактивного узла", before, usedG, usedAll, false, true)
+	if rtlmSel(t, g.e, g.group) != g.selection {
+		t.Fatalf("замер неактивного узла сменил выбор группы: got=%s want=%s", rtlmSel(t, g.e, g.group), g.selection)
+	}
 
 	before = rtxsCounters(t, g.grpc)
 	usedG, usedAll = rtlmUsed(g.limits, g.groupLimit.ID), rtlmUsed(g.limits, g.allLimit.ID)
-	g.transfer(t, true, false)
-	g.observe(t, "только клиент", before, usedG, usedAll, true, false)
+	g.transfer(t, true, "")
+	g.observe(t, "только клиент после Close", before, usedG, usedAll, true, false)
 	g.pidStable = g.sameProc()
 	g.clientOK = g.clientWorks(t)
 	if !g.pidStable || rtlmSel(t, g.e, g.group) != g.selection {
@@ -272,10 +296,10 @@ func (g *rtxspGate) failures(t *testing.T) {
 		t.Fatalf("обрыв замера остановил ядро или клиента")
 	}
 
-	a0, d0 := g.hitsA.Load(), g.targetHits.Load()
+	a0, b0, d0 := g.hitsA.Load(), g.hitsB.Load(), g.targetHits.Load()
 	g.reject(t, "", "")
 	g.reject(t, "nope", "nope")
-	if g.hitsA.Load() != a0 || g.targetHits.Load() != d0 {
+	if g.hitsA.Load() != a0 || g.hitsB.Load() != b0 || g.targetHits.Load() != d0 {
 		t.Fatalf("неавторизованный доступ передал трафик")
 	}
 	if bind := speedXrayBindOf(g.speedPort); bind.Other > 0 || bind.Loopback == 0 {
@@ -292,8 +316,29 @@ func (g *rtxspGate) failures(t *testing.T) {
 		t.Fatalf("потеря API замера задела клиента или процесс")
 	}
 	g.setAPI(apiWas)
-	if _, err := g.adapter.Open(context.Background(), g.ref); err != nil {
+	reopenedLease, err := g.adapter.Open(context.Background(), g.ref)
+	if err != nil {
 		t.Fatalf("после восстановления API путь не открылся: %v", err)
+	}
+	_ = reopenedLease.Close()
+
+	// Переключение последней ручной группы на DIRECT не удаляет xcp-spd-out и не срывает hotswap.
+	oldGroups, err := os.ReadFile(filepath.Join(g.e.xrayDir(), xrayGroupsFile))
+	if err != nil {
+		t.Fatalf("чтение групп до DIRECT: %v", err)
+	}
+	if _, err := g.e.svc.Select(context.Background(), g.group, memberDirect); err != nil {
+		t.Fatalf("выбор DIRECT в последней группе: %v", err)
+	}
+	nextGroups, err := os.ReadFile(filepath.Join(g.e.xrayDir(), xrayGroupsFile))
+	if err != nil {
+		t.Fatalf("чтение групп после DIRECT: %v", err)
+	}
+	if _, _, _, err := hotTags(oldGroups, nextGroups); err != nil {
+		t.Fatalf("переключение последней ручной группы на DIRECT сломало hotTags: %v", err)
+	}
+	if !g.idleBlackhole(t) {
+		t.Fatalf("после переключения последней группы на DIRECT пропал blackhole-слот xcp-spd-out")
 	}
 
 	if _, err := g.e.svc.Select(context.Background(), g.group, g.memberB); err != nil {
@@ -302,11 +347,17 @@ func (g *rtxspGate) failures(t *testing.T) {
 	if rtlmSel(t, g.e, g.group) != g.memberB {
 		t.Fatalf("внешний выбор не сохранился")
 	}
-	if _, err := g.adapter.Open(context.Background(), g.ref); err == nil {
-		t.Fatalf("после смены узла прежний путь ещё открывается")
-	}
 	if !g.sameProc() {
 		t.Fatalf("внешний выбор перезапустил ядро из-за замера")
+	}
+	// После внешнего выбора на memberB оба узла остаются измеряемыми без изменения memberB.
+	inactiveLease, err := g.adapter.Open(context.Background(), g.ref)
+	if err != nil {
+		t.Fatalf("после внешнего выбора неактивный узел не открылся: %v", err)
+	}
+	_ = inactiveLease.Close()
+	if rtlmSel(t, g.e, g.group) != g.memberB {
+		t.Fatalf("замер изменил внешний выбор: %s", rtlmSel(t, g.e, g.group))
 	}
 	if !g.clientWorks(t) {
 		t.Fatalf("клиент не продолжился после внешнего выбора")
@@ -365,14 +416,14 @@ func (g *rtxspGate) failClosed(t *testing.T, reason string) {
 	g.safeRefusal(t, reason)
 }
 
-func (g *rtxspGate) transfer(t *testing.T, client, measure bool) {
+func (g *rtxspGate) transfer(t *testing.T, client bool, measureRef string) {
 	t.Helper()
 	var lease speedtest.RouteLease
-	if measure {
+	if measureRef != "" {
 		var err error
-		lease, err = g.adapter.Open(context.Background(), g.ref)
+		lease, err = g.adapter.Open(context.Background(), measureRef)
 		if err != nil {
-			t.Fatalf("Open замера: %v", err)
+			t.Fatalf("Open замера %s: %v", measureRef, err)
 		}
 		defer lease.Close()
 	}
@@ -384,7 +435,7 @@ func (g *rtxspGate) transfer(t *testing.T, client, measure bool) {
 			_, _ = rtlmFetch(g.clientPort, g.blobURL, 8*time.Second)
 		}()
 	}
-	if measure {
+	if measureRef != "" {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -398,7 +449,7 @@ func (g *rtxspGate) observe(t *testing.T, step string, before map[string]int64, 
 	t.Helper()
 	groupTag := GroupTag(g.group)
 	// Два цикла опроса по 10 с. Доказательство — дельты кумулятивных счётчиков,
-	// а не равенство пауз: клиентский тег и квоты отдельно от тега клона.
+	// а не равенство пауз: клиентский тег и квоты отдельно от тега замера.
 	time.Sleep(20 * time.Second)
 	last := rtxsCounters(t, g.grpc)
 	clientDelta := last[groupTag] - before[groupTag]
@@ -458,18 +509,16 @@ func (g *rtxspGate) sameProc() bool {
 	return g.proc.alive() && g.proc.cmd.Process.Pid == g.pid
 }
 
-func (g *rtxspGate) sameOutbound(t *testing.T) bool {
+func (g *rtxspGate) idleBlackhole(t *testing.T) bool {
 	t.Helper()
 	doc := g.e.xrayDoc(t, xrayGroupsFile)
 	obs := rtxOutbounds(t, doc)
-	clone := obs[speedXrayOutboundTag]
-	active := obs[GroupTag(g.group)]
-	if clone == nil || active == nil {
+	slot := obs[speedXrayOutboundTag]
+	if slot == nil {
 		return false
 	}
-	left, err1 := speedXrayCanonical(clone)
-	right, err2 := speedXrayCanonical(active)
-	return err1 == nil && err2 == nil && left == right
+	proto, _ := slot["protocol"].(string)
+	return proto == "blackhole"
 }
 
 func (g *rtxspGate) reject(t *testing.T, user, pass string) {

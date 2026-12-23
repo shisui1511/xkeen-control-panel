@@ -163,20 +163,22 @@ type Service struct {
 	// пропал, ядро не приняло выбор).
 	schedNotes groupNotes
 
-	// speedXrayFixture — закрытая подготовка измерительного пути Xray для
-	// физического gate. Обычная служба его не включает: публичного переключателя
-	// нет, версия ядра ещё не подтверждена. speedMu защищает файл состояния и
-	// причину отказа; speedOwner — владелец этого процесса панели.
-	speedXrayFixture atomic.Bool
-	// speedMihomoFixture — такая же закрытая подготовка слушателя Mihomo.
-	// Обычный выпуск выключен, пока отдельная проверка не докажет контракт.
+	// speedXrayFixture / speedMihomoFixture — закрытые флаги стендовых gate-тестов
+	// для обхода версионного фильтра при проверке на изолированном ядре.
+	// speedMu защищает файлы состояния speed-*.json, pending-состояние и причины отказа;
+	// speedOwner — токен владельца текущего процесса панели;
+	// speedXraySlot / speedMihomoSlot сериализуют владение измерительным слотом ядра.
+	speedXrayFixture   atomic.Bool
 	speedMihomoFixture atomic.Bool
 	speedMu            sync.Mutex
 	speedOwner         string
 	speedRefusal       string
 	pendingSpeedXray   *pendingSpeedXray
 	speedMihomoRefusal string
+	pendingSpeedMihomo *pendingSpeedMihomo
 	speedMihomoClear   func(string)
+	speedXraySlot      chan struct{}
+	speedMihomoSlot    chan struct{}
 }
 
 // New создаёт сервис. Слой, сервис источников и источник «установленных ядер»
@@ -212,7 +214,8 @@ func New(d Deps) (*Service, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{d: d, ctx: ctx, cancel: cancel, gens: map[string][]configlayer.GeneratedFile{}, provs: map[string][]byte{},
 		repick: groupNotes{prefix: noticeRepickPrefix}, selNotes: groupNotes{prefix: noticeSelectPrefix},
-		schedNotes: groupNotes{prefix: noticeSchedulePrefix}}
+		schedNotes:    groupNotes{prefix: noticeSchedulePrefix},
+		speedXraySlot: make(chan struct{}, 1), speedMihomoSlot: make(chan struct{}, 1)}
 	return s, nil
 }
 
@@ -267,6 +270,15 @@ func (s *Service) CleanupSpeedState() {
 	// запущенного ядра здесь не снимаются: их убирает следующий штатный Apply.
 	s.deleteSpeedXrayState()
 	s.deleteSpeedMihomoState()
+}
+
+// ResetPendingSpeed сбрасывает некоммитнутое отложенное состояние путей замера
+// Xray и Mihomo после ошибки или отката Pipeline.Run.
+func (s *Service) ResetPendingSpeed() {
+	s.speedMu.Lock()
+	s.pendingSpeedXray = nil
+	s.pendingSpeedMihomo = nil
+	s.speedMu.Unlock()
 }
 
 // Context — контекст жизни сервиса: отменяется Stop.

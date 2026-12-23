@@ -28,16 +28,12 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/xrayapi"
 )
 
-// speedXrayProduction — выпуск подготовленного пути разрешён по итогам
-// физического gate 153-21 (arm64, Xray 26.11.9, форма manual_node).
-// При обычном Apply выпуск идёт только при совпадении узкой политики версии
-// и архитектуры; для неподтверждённой версии или mipsle путь не создаётся.
-// Публичного переключателя или чтения локальных отчётов нет.
-const (
-	speedXrayProduction      = true
-	speedXrayVerifiedVersion = "26.11.9"
-	speedXrayVerifiedArch    = "arm64"
-)
+// speedXrayProduction — продуктовый выпуск постоянного loopback-слота замера
+// Xray (temp_process: no, без запуска второго экземпляра ядра) разрешён для
+// Xray >= 26.11.9 на любой целевой архитектуре. В состоянии покоя слот
+// xcp-spd-out замкнут на blackhole; во время замера Open подменяет его через
+// HandlerService (rmo + ado), а Close возвращает обратно в blackhole.
+const speedXrayProduction = true
 
 const (
 	speedXrayTagPrefix   = "xcp-spd-"
@@ -88,24 +84,19 @@ func (e speedXrayEmit) inbound() map[string]any {
 	}
 }
 
-// speedXrayState — приватное состояние одного подготовленного пути.
+// speedXrayState — приватное состояние постоянного loopback-слота замера Xray.
 // Пароль нужен ядру и набору соединения; в журнал он не пишется.
 type speedXrayState struct {
 	Owner       string `json:"owner"`
 	Generation  string `json:"generation"`
-	GroupID     string `json:"group_id"`
-	Ref         string `json:"ref"`
-	Fingerprint string `json:"fingerprint"`
-	Selection   string `json:"selection"`
 	InboundTag  string `json:"inbound_tag"`
 	OutboundTag string `json:"outbound_tag"`
 	Port        int    `json:"port"`
 	User        string `json:"user"`
 	Pass        string `json:"pass"`
-	Canonical   string `json:"canonical"`
 }
 
-type speedXrayProof struct {
+type speedXrayBaseProof struct {
 	Evidence speedtest.RouteEvidence
 	Reason   string
 	Proven   bool
@@ -114,11 +105,26 @@ type speedXrayProof struct {
 	Start    string
 }
 
-// speedXrayPolicyCompatible фиксирует узкую политику допуска по gate 153-21:
-// подтверждена только версия Xray 26.11.9 на arm64. Другие версии, pre-release
-// и другие архитектуры (включая mipsle) остаются adapter_unverified.
-func speedXrayPolicyCompatible(version, goarch string) bool {
-	return goarch == speedXrayVerifiedArch && speedXrayVersionToken(version) == speedXrayVerifiedVersion
+type speedXrayProof struct {
+	Evidence  speedtest.RouteEvidence
+	Reason    string
+	Proven    bool
+	State     speedXrayState
+	PID       int
+	Start     string
+	Outbound  map[string]any
+	Canonical string
+}
+
+// speedXrayPolicyCompatible допускает продуктовый active-core speedtest Xray
+// на любой целевой архитектуре при определённой версии (VersionOK) не ниже
+// FeatureXraySpeedtest (26.11.9).
+func speedXrayPolicyCompatible(version string) bool {
+	tok := speedXrayVersionToken(version)
+	if tok == "" {
+		return false
+	}
+	return configlayer.FeatureAvailable(configlayer.KernelXray, tok, configlayer.FeatureXraySpeedtest) == configlayer.Available
 }
 
 func speedXrayVersionToken(raw string) string {
@@ -168,11 +174,53 @@ func (s *Service) speedXrayAllowed() bool {
 	return speedXrayProduction || s.speedXrayFixture.Load()
 }
 
-// enableSpeedXrayFixture включает подготовку только для физического gate.
+// enableSpeedXrayFixture включает подготовку и обходит версионный порог только
+// для изолированного стендового gate.
 func (s *Service) enableSpeedXrayFixture() { s.speedXrayFixture.Store(true) }
 
-// XraySpeedAdapter возвращает адаптер Xray для сборки процесса. Доступность
-// открывается только для подтверждённых версии, архитектуры и живого маршрута.
+// xrayNodeCaps возвращает версионные ворота эмиссии узлов для установленного Xray.
+func (s *Service) xrayNodeCaps() nodes.Caps {
+	ver := ""
+	if s.d.KernelVersion != nil {
+		ver = s.d.KernelVersion(configlayer.KernelXray)
+	}
+	gate := func(f configlayer.Feature) nodes.Gate {
+		return nodes.Gate{
+			OK:  configlayer.FeatureAvailable(configlayer.KernelXray, ver, f) != configlayer.Unavailable,
+			Min: configlayer.FeatureMinVersion(f),
+		}
+	}
+	return nodes.Caps{
+		XrayXHTTP:      gate(configlayer.FeatureXrayXHTTP),
+		XrayFinalmask:  gate(configlayer.FeatureXrayFinalmask),
+		XrayMKCPLegacy: gate(configlayer.FeatureXrayMKCPLegacy),
+		XraySessionID:  gate(configlayer.FeatureXraySessionIDFields),
+	}
+}
+
+func (s *Service) acquireXraySlot(ctx context.Context) error {
+	if s.speedXraySlot == nil {
+		return nil
+	}
+	select {
+	case s.speedXraySlot <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *Service) releaseXraySlot() {
+	if s.speedXraySlot == nil {
+		return
+	}
+	select {
+	case <-s.speedXraySlot:
+	default:
+	}
+}
+
+// XraySpeedAdapter возвращает продуктовый адаптер active-core speedtest Xray.
 func (s *Service) XraySpeedAdapter() speedtest.Adapter { return xraySpeedAdapter{s: s} }
 
 func (s *Service) xraySpeedAdapter() speedtest.Adapter { return s.XraySpeedAdapter() }
@@ -184,7 +232,7 @@ func (a xraySpeedAdapter) Status() speedtest.AdapterStatus {
 	if a.s.d.KernelVersion != nil {
 		version = strings.TrimSpace(a.s.d.KernelVersion(configlayer.KernelXray))
 	}
-	if speedXrayProduction && speedXrayPolicyCompatible(version, a.s.d.GOARCH) {
+	if speedXrayProduction && (a.s.speedXrayFixture.Load() || speedXrayPolicyCompatible(version)) {
 		return speedtest.AdapterStatus{State: speedtest.Approved}
 	}
 	return speedtest.AdapterStatus{State: speedtest.Unverified, Reason: speedtest.ReasonAdapterUnverified}
@@ -195,7 +243,7 @@ func (a xraySpeedAdapter) Inspect(ctx context.Context, ref string) (speedtest.Ro
 	if err != nil {
 		return speedtest.RouteEvidence{}, speedtest.Availability{}, err
 	}
-	compatible := speedXrayPolicyCompatible(proof.Evidence.Version, a.s.d.GOARCH)
+	compatible := a.s.speedXrayFixture.Load() || speedXrayPolicyCompatible(proof.Evidence.Version)
 	available := proof.Proven && proof.Evidence.QuotaExcluded && compatible
 	reason := ""
 	if !available {
@@ -214,23 +262,98 @@ func (a xraySpeedAdapter) Inspect(ctx context.Context, ref string) (speedtest.Ro
 }
 
 func (a xraySpeedAdapter) Open(ctx context.Context, ref string) (speedtest.RouteLease, error) {
+	if err := a.s.acquireXraySlot(ctx); err != nil {
+		return nil, err
+	}
+	releaseOnErr := true
+	defer func() {
+		if releaseOnErr {
+			a.s.releaseXraySlot()
+		}
+	}()
+
 	proof, err := a.s.assessSpeedXray(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
-	compatible := speedXrayPolicyCompatible(proof.Evidence.Version, a.s.d.GOARCH)
-	if !proof.Proven || !proof.Evidence.QuotaExcluded || (!a.s.speedXrayFixture.Load() && !compatible) {
+	compatible := a.s.speedXrayFixture.Load() || speedXrayPolicyCompatible(proof.Evidence.Version)
+	if !proof.Proven || !proof.Evidence.QuotaExcluded || !compatible {
 		reason := publicSpeedReason(proof.Reason)
 		if proof.Proven && !compatible {
 			reason = speedtest.ReasonAdapterUnverified
 		}
 		return nil, &speedtest.UnavailableError{Reason: reason}
 	}
+	if err := a.s.speedXrayInstallOutbound(ctx, proof.Outbound); err != nil {
+		a.s.speedXrayResetBlackhole(proof.State.Port)
+		return nil, &speedtest.UnavailableError{Reason: reasonSpeedAPI}
+	}
+	route, routeErr := a.s.speedXrayTestRoute(ctx, proof.State.InboundTag)
+	if routeErr != nil || route != proof.State.OutboundTag {
+		a.s.speedXrayResetBlackhole(proof.State.Port)
+		reason := speedtest.ReasonRouteUnverified
+		if routeErr != nil {
+			reason = reasonSpeedAPI
+		}
+		return nil, &speedtest.UnavailableError{Reason: publicSpeedReason(reason)}
+	}
+	if err := a.s.speedXrayCounters(ctx); err != nil {
+		a.s.speedXrayResetBlackhole(proof.State.Port)
+		return nil, &speedtest.UnavailableError{Reason: publicSpeedReason(reasonSpeedAPI)}
+	}
+
+	releaseOnErr = false
 	return &xraySpeedLease{
 		s: a.s, state: proof.State, pid: proof.PID, start: proof.Start,
-		version: proof.Evidence.Version, ref: proof.State.Ref,
-		fingerprint: proof.State.Fingerprint, generation: proof.State.Generation,
+		version: proof.Evidence.Version, ref: proof.Evidence.Ref,
+		fingerprint: proof.Evidence.Fingerprint, generation: proof.Evidence.Generation,
 	}, nil
+}
+
+func (s *Service) speedXrayBinAndAddr() (string, string, error) {
+	if s.d.XrayBin == nil {
+		return "", "", errors.New("xray binary unavailable")
+	}
+	bin := s.d.XrayBin()
+	if bin == "" {
+		return "", "", errors.New("xray binary empty")
+	}
+	if info, err := os.Stat(bin); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		return "", "", errors.New("xray binary not executable")
+	}
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(s.xrayAPIPort()))
+	return bin, addr, nil
+}
+
+func (s *Service) speedXrayInstallOutbound(ctx context.Context, ob map[string]any) error {
+	bin, addr, err := s.speedXrayBinAndAddr()
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(ob)
+	if err != nil {
+		return err
+	}
+	_, _ = hotCommand(ctx, bin, addr, "rmo", speedXrayOutboundTag)
+	return hotAdd(ctx, bin, addr, body)
+}
+
+func (s *Service) speedXrayResetBlackhole(port int) {
+	bin, addr, err := s.speedXrayBinAndAddr()
+	if err != nil {
+		return
+	}
+	if port > 0 && speedXrayBindOf(port).Loopback == 0 {
+		return
+	}
+	bh, err := json.Marshal(blackholeOutbound(speedXrayOutboundTag))
+	if err != nil {
+		return
+	}
+	rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = hotCommand(rctx, bin, addr, "rmo", speedXrayOutboundTag)
+	_ = hotAdd(rctx, bin, addr, bh)
 }
 
 type xraySpeedLease struct {
@@ -310,13 +433,17 @@ func (l *xraySpeedLease) Close() error {
 	l.closed = true
 	conns := l.conns
 	l.conns = nil
+	port := l.state.Port
 	l.mu.Unlock()
+
+	defer l.s.releaseXraySlot()
 	var err error
 	for _, c := range conns {
 		if e := c.Close(); e != nil && err == nil {
 			err = e
 		}
 	}
+	l.s.speedXrayResetBlackhole(port)
 	return err
 }
 
@@ -339,14 +466,16 @@ func (l *xraySpeedLease) check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	compatible := l.s.speedXrayFixture.Load() || speedXrayPolicyCompatible(proof.Evidence.Version, l.s.d.GOARCH)
+	compatible := l.s.speedXrayFixture.Load() || speedXrayPolicyCompatible(proof.Evidence.Version)
 	if !proof.Proven || !proof.Evidence.QuotaExcluded || !compatible ||
 		proof.PID != l.pid || proof.Start != l.start ||
 		proof.Evidence.Version != l.version ||
-		proof.State.Generation != l.generation ||
-		proof.State.Ref != l.ref ||
-		proof.State.Fingerprint != l.fingerprint ||
-		proof.State.Selection != l.state.Selection {
+		proof.Evidence.Generation != l.generation ||
+		proof.Evidence.Ref != l.ref ||
+		proof.Evidence.Fingerprint != l.fingerprint ||
+		proof.State.Port != l.state.Port ||
+		proof.State.User != l.state.User ||
+		proof.State.Pass != l.state.Pass {
 		reason := publicSpeedReason(proof.Reason)
 		if proof.Proven {
 			reason = speedtest.ReasonRouteUnverified
@@ -401,33 +530,29 @@ type pendingSpeedXray struct {
 	refusal string
 }
 
-// syncSpeedXray готовит или переиспользует путь под текущий вход генератора.
-// Несовместимый маршрут не меняет остальные файлы: возвращается пустой набор.
-// Вне разрешённых триггеров применения Xray (предпросмотр, сверка дрейфа, diff,
-// стартовая сверка, Select, DNS-перехват, фоновые проходы Mihomo) и до фиксации
-// в commitSpeedLive speed-xray.json и s.speedRefusal не меняются: при !readOnly
-// планируемое состояние откладывается в памяти до успешного применения ядра.
-// При !canMint присутствие 03_inbounds.xcp-speed.json, правила xcp-spd-in и тега
-// xcp-spd-out строго повторяет наличие слушателя на диске, чтобы Select не
-// добавлял и не удалял файлы/теги и не срывал горячую замену Xray.
-func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, live map[string]string, in configlayer.Input) speedXrayEmit {
+// syncSpeedXray готовит или переиспользует постоянный loopback-слот замера
+// Xray (03_inbounds.xcp-speed.json + правило xcp-spd-in -> xcp-spd-out +
+// заглушка blackhole в 04_outbounds.xcp-groups.tail.json).
+// Вне разрешённых триггеров применения Xray и до фиксации в commitSpeedLive
+// speed-xray.json на диске не меняется; при !canMint присутствие слота строго
+// повторяет наличие слушателя на диске, чтобы Select, Preview и стартовая
+// сверка не меняли набор тегов и не срывали горячую замену Xray.
+func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, in configlayer.Input) speedXrayEmit {
 	s.speedMu.Lock()
 	defer s.speedMu.Unlock()
 	canMint := speedXrayCanMint(in, s.speedXrayFixture.Load())
-	selectOnly := !in.Preview && in.Trigger == configlayer.TriggerSelect && (in.Kernel == "" || in.Kernel == configlayer.KernelXray)
 	diskPort, diskUser, diskPass, onDisk := s.readSpeedXrayInboundLocked()
 
 	version := ""
 	if s.d.KernelVersion != nil {
 		version = strings.TrimSpace(s.d.KernelVersion(configlayer.KernelXray))
 	}
-	var cand speedXrayCandidate
 	reason := speedtest.ReasonAdapterUnverified
-	if s.speedXrayFixture.Load() || speedXrayPolicyCompatible(version, s.d.GOARCH) {
-		cand, reason = resolveSpeedXray(groups, catalog, live)
+	if s.speedXrayFixture.Load() || speedXrayPolicyCompatible(version) {
+		reason = speedXrayCheckClash(groups, catalog)
 	}
 	if !canMint {
-		return s.syncSpeedXrayPreserved(selectOnly, onDisk, diskPort, diskUser, diskPass, cand, reason)
+		return s.syncSpeedXrayPreserved(onDisk, diskPort, diskUser, diskPass)
 	}
 	if reason != "" {
 		s.pendingSpeedXray = &pendingSpeedXray{drop: true, refusal: reason}
@@ -458,218 +583,129 @@ func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, l
 			}
 		}
 	}
-	generation := hashParts(cand.GroupID, cand.Ref, cand.Fingerprint, cand.Selection, strconv.Itoa(port), user)
+	generation := hashParts("slot-xray", strconv.Itoa(port), user)
 	st := speedXrayState{
-		Owner: owner, Generation: generation, GroupID: cand.GroupID, Ref: cand.Ref,
-		Fingerprint: cand.Fingerprint, Selection: cand.Selection,
+		Owner: owner, Generation: generation,
 		InboundTag: speedXrayInboundTag, OutboundTag: speedXrayOutboundTag,
-		Port: port, User: user, Pass: pass, Canonical: cand.Canonical,
+		Port: port, User: user, Pass: pass,
 	}
 	s.pendingSpeedXray = &pendingSpeedXray{state: st}
 	return speedXrayEmit{
 		Generation: generation, InboundTag: st.InboundTag, OutboundTag: st.OutboundTag,
-		Port: port, User: user, Pass: pass, Outbound: cand.Outbound,
+		Port: port, User: user, Pass: pass, Outbound: blackholeOutbound(speedXrayOutboundTag),
 	}
 }
 
-func (s *Service) syncSpeedXrayPreserved(
-	selectOnly, onDisk bool, diskPort int, diskUser, diskPass string, cand speedXrayCandidate, reason string,
-) speedXrayEmit {
+func (s *Service) syncSpeedXrayPreserved(onDisk bool, diskPort int, diskUser, diskPass string) speedXrayEmit {
 	if !onDisk {
-		if selectOnly {
-			refusal := reason
-			if refusal == "" {
-				refusal = speedtest.ReasonMeasurementPathMissing
-			}
-			s.pendingSpeedXray = &pendingSpeedXray{drop: true, refusal: refusal}
-		}
 		return speedXrayEmit{}
 	}
-	if reason != "" {
-		if selectOnly {
-			s.pendingSpeedXray = &pendingSpeedXray{drop: true, refusal: reason}
-		}
-		return speedXrayEmit{
-			Generation:  hashParts("idle", strconv.Itoa(diskPort), diskUser),
-			InboundTag:  speedXrayInboundTag,
-			OutboundTag: speedXrayOutboundTag,
-			Port:        diskPort,
-			User:        diskUser,
-			Pass:        diskPass,
-			Outbound:    map[string]any{"tag": speedXrayOutboundTag, "protocol": "blackhole"},
-		}
-	}
-	prev, prevErr := s.loadSpeedStateLocked()
-	owner := s.ownerLocked()
-	sameListener := prevErr == nil && prev.Owner == owner &&
-		prev.Port == diskPort && prev.User == diskUser && prev.Pass == diskPass &&
-		speedXrayPortReusable(diskPort)
-	preservedGen := hashParts("preserved", cand.GroupID, cand.Ref, cand.Fingerprint, cand.Selection, strconv.Itoa(diskPort), diskUser)
-	if !selectOnly {
-		gen := preservedGen
-		if sameListener && prev.GroupID == cand.GroupID && prev.Ref == cand.Ref &&
-			prev.Fingerprint == cand.Fingerprint && prev.Selection == cand.Selection {
-			gen = prev.Generation
-		}
-		return speedXrayEmit{
-			Generation: gen, InboundTag: speedXrayInboundTag, OutboundTag: speedXrayOutboundTag,
-			Port: diskPort, User: diskUser, Pass: diskPass, Outbound: cand.Outbound,
-		}
-	}
-	if !sameListener {
-		// Select после перезапуска панели (до штатного Apply) не выпускает новый
-		// speed-xray.json и не меняет прежний 03_inbounds.xcp-speed.json на диске.
-		s.pendingSpeedXray = nil
-		return speedXrayEmit{
-			Generation: preservedGen, InboundTag: speedXrayInboundTag, OutboundTag: speedXrayOutboundTag,
-			Port: diskPort, User: diskUser, Pass: diskPass, Outbound: cand.Outbound,
-		}
-	}
-	generation := hashParts(cand.GroupID, cand.Ref, cand.Fingerprint, cand.Selection, strconv.Itoa(diskPort), diskUser)
-	st := speedXrayState{
-		Owner: owner, Generation: generation, GroupID: cand.GroupID, Ref: cand.Ref,
-		Fingerprint: cand.Fingerprint, Selection: cand.Selection,
-		InboundTag: speedXrayInboundTag, OutboundTag: speedXrayOutboundTag,
-		Port: diskPort, User: diskUser, Pass: diskPass, Canonical: cand.Canonical,
-	}
-	s.pendingSpeedXray = &pendingSpeedXray{state: st}
 	return speedXrayEmit{
-		Generation: generation, InboundTag: st.InboundTag, OutboundTag: st.OutboundTag,
-		Port: diskPort, User: diskUser, Pass: diskPass, Outbound: cand.Outbound,
+		Generation:  hashParts("slot-xray", strconv.Itoa(diskPort), diskUser),
+		InboundTag:  speedXrayInboundTag,
+		OutboundTag: speedXrayOutboundTag,
+		Port:        diskPort,
+		User:        diskUser,
+		Pass:        diskPass,
+		Outbound:    blackholeOutbound(speedXrayOutboundTag),
 	}
 }
 
-// commitSpeedLive фиксирует отложенное в syncSpeedXray состояние speed-xray.json
-// и причину отказа после успешной записи конфигов и применения ядра.
+// commitSpeedLive фиксирует отложенные состояния speed-xray.json и
+// speed-mihomo.json после успешной записи конфигов и применения ядра, а при
+// отпускании маршрутизации ядра удаляет его файл состояния с диска.
 func (s *Service) commitSpeedLive(_ *configlayer.State, req configlayer.ApplyRequest, used configlayer.Input) error {
 	if used.Preview {
 		return nil
 	}
-	if req.Kernel != "" && req.Kernel != configlayer.KernelXray {
-		return nil
-	}
-	if len(req.BuildOnly) > 0 && !slices.Contains(req.BuildOnly, xrayGenID) {
-		return nil
-	}
-	canMint := speedXrayCanMint(used, s.speedXrayFixture.Load())
-	selectOnly := !used.Preview && used.Trigger == configlayer.TriggerSelect && (used.Kernel == "" || used.Kernel == configlayer.KernelXray)
-	if !canMint && !selectOnly {
-		return nil
-	}
-	if len(req.Only) > 0 &&
-		!slices.Contains(req.Only, configlayer.ManifestKey(configlayer.KernelXray, speedXrayInboundFile)) &&
-		!slices.Contains(req.Only, configlayer.ManifestKey(configlayer.KernelXray, xrayGroupsFile)) {
-		return nil
-	}
+	installed := s.d.Installed()
+	desired := configlayer.DesiredRouting(used.Sections)
+	clearMihomoJob := false
+
 	s.speedMu.Lock()
-	defer s.speedMu.Unlock()
-	pend := s.pendingSpeedXray
-	s.pendingSpeedXray = nil
-	if pend == nil {
-		return nil
+
+	// Ветка Xray.
+	if (req.Kernel == "" || req.Kernel == configlayer.KernelXray) &&
+		(len(req.BuildOnly) == 0 || slices.Contains(req.BuildOnly, xrayGenID)) {
+		if !installed.Xray || !desired.ManagedFor(configlayer.KernelXray) {
+			if len(req.Only) == 0 {
+				s.dropSpeedStateLocked()
+				s.pendingSpeedXray = nil
+				s.speedRefusal = speedtest.ReasonMeasurementPathMissing
+			}
+		} else if speedXrayCanMint(used, s.speedXrayFixture.Load()) &&
+			(len(req.Only) == 0 ||
+				slices.Contains(req.Only, configlayer.ManifestKey(configlayer.KernelXray, speedXrayInboundFile)) ||
+				slices.Contains(req.Only, configlayer.ManifestKey(configlayer.KernelXray, xrayGroupsFile))) {
+			pend := s.pendingSpeedXray
+			s.pendingSpeedXray = nil
+			if pend != nil {
+				if pend.drop {
+					s.dropSpeedStateLocked()
+					s.speedRefusal = pend.refusal
+				} else if err := s.storeSpeedStateLocked(pend.state); err != nil {
+					s.dropSpeedStateLocked()
+					s.speedRefusal = reasonSpeedState
+				} else {
+					s.speedRefusal = ""
+				}
+			}
+		}
 	}
-	if !s.d.Installed().Xray || !configlayer.DesiredRouting(used.Sections).ManagedFor(configlayer.KernelXray) {
-		return nil
+
+	// Ветка Mihomo.
+	if (req.Kernel == "" || req.Kernel == configlayer.KernelMihomo) &&
+		(len(req.BuildOnly) == 0 || slices.Contains(req.BuildOnly, mihomoGenID)) {
+		if !installed.Mihomo || !desired.ManagedFor(configlayer.KernelMihomo) {
+			if len(req.Only) == 0 {
+				s.dropSpeedMihomoLocked()
+				s.pendingSpeedMihomo = nil
+				s.speedMihomoRefusal = speedtest.ReasonMeasurementPathMissing
+				clearMihomoJob = true
+			}
+		} else if speedMihomoCanMint(used, s.speedMihomoFixture.Load()) &&
+			(len(req.Only) == 0 ||
+				slices.Contains(req.Only, configlayer.ManifestKey(configlayer.KernelMihomo, configlayer.PanelMihomoProfile))) {
+			pend := s.pendingSpeedMihomo
+			s.pendingSpeedMihomo = nil
+			if pend != nil {
+				if pend.drop {
+					s.dropSpeedMihomoLocked()
+					s.speedMihomoRefusal = pend.refusal
+					clearMihomoJob = true
+				} else if err := s.storeSpeedMihomoLocked(pend.state); err != nil {
+					s.dropSpeedMihomoLocked()
+					s.speedMihomoRefusal = reasonMihomoState
+					clearMihomoJob = true
+				} else {
+					s.speedMihomoRefusal = ""
+				}
+			}
+		}
 	}
-	if pend.drop {
-		s.dropSpeedStateLocked()
-		s.speedRefusal = pend.refusal
-		return nil
+
+	s.speedMu.Unlock()
+	if clearMihomoJob {
+		s.clearSpeedMihomoJob()
 	}
-	if err := s.storeSpeedStateLocked(pend.state); err != nil {
-		s.dropSpeedStateLocked()
-		s.speedRefusal = reasonSpeedState
-		return nil
-	}
-	s.speedRefusal = ""
 	return nil
 }
 
-type speedXrayCandidate struct {
-	GroupID     string
-	Ref         string
-	Fingerprint string
-	Selection   string
-	Canonical   string
-	Outbound    map[string]any
-}
-
-func resolveSpeedXray(groups []Group, catalog []sources.CatalogNode, live map[string]string) (speedXrayCandidate, string) {
-	byRef := make(map[string]sources.CatalogNode, len(catalog))
-	var tags []string
+func speedXrayCheckClash(groups []Group, catalog []sources.CatalogNode) string {
+	tags := make([]string, 0, len(catalog)+len(groups)*2+7)
 	for _, n := range catalog {
-		byRef[n.Ref] = n
 		if n.XrayTag != "" {
 			tags = append(tags, n.XrayTag)
 		}
 	}
-	index := make(map[string]Group, len(groups))
 	for _, g := range groups {
-		index[g.ID] = g
 		tags = append(tags, GroupTag(g.ID), loopbackTagPrefix+g.ID)
 	}
 	tags = append(tags, TagDirect, TagBlock, TagDNSIn, TagDNSIn6, TagDNSOut, TagDNSQuery, TagDNSDirect)
 	if speedXrayPrefixClash(tags) {
-		return speedXrayCandidate{}, reasonSpeedClash
+		return reasonSpeedClash
 	}
-	avail := func(member string) bool {
-		switch {
-		case member == memberDirect || member == memberReject:
-			return true
-		case strings.HasPrefix(member, memberNode):
-			_, ok := byRef[strings.TrimPrefix(member, memberNode)]
-			return ok
-		case strings.HasPrefix(member, memberGroup):
-			_, ok := index[strings.TrimPrefix(member, memberGroup)]
-			return ok
-		default:
-			return false
-		}
-	}
-	var found []speedXrayCandidate
-	for _, g := range groups {
-		if g.Mode != ModeManual {
-			continue
-		}
-		sel := effectiveSelection(g, live[g.ID], avail, nodeRefs(Resolve(g, catalog, groups).Nodes)...)
-		if !strings.HasPrefix(sel, memberNode) {
-			continue
-		}
-		ref := strings.TrimPrefix(sel, memberNode)
-		n, ok := byRef[ref]
-		if !ok {
-			continue
-		}
-		clone, err := nodes.XrayOutbound(n.Node, speedXrayOutboundTag)
-		if err != nil || speedXrayForbidden(clone) {
-			return speedXrayCandidate{}, reasonSpeedClash
-		}
-		active, err := nodes.XrayOutbound(n.Node, GroupTag(g.ID))
-		if err != nil {
-			return speedXrayCandidate{}, reasonSpeedClone
-		}
-		canonical, err := speedXrayCanonical(clone)
-		if err != nil {
-			return speedXrayCandidate{}, reasonSpeedClone
-		}
-		activeCanonical, err := speedXrayCanonical(active)
-		if err != nil || canonical != activeCanonical {
-			return speedXrayCandidate{}, reasonSpeedClone
-		}
-		found = append(found, speedXrayCandidate{
-			GroupID: g.ID, Ref: ref, Fingerprint: proxyping.Fingerprint(n.Node),
-			Selection: sel, Canonical: canonical, Outbound: clone,
-		})
-	}
-	if len(found) == 0 {
-		return speedXrayCandidate{}, speedtest.ReasonMeasurementPathMissing
-	}
-	for _, other := range found[1:] {
-		if other.Ref != found[0].Ref || other.Canonical != found[0].Canonical {
-			return speedXrayCandidate{}, reasonSpeedAmbiguous
-		}
-	}
-	return found[0], ""
+	return ""
 }
 
 func speedXrayPrefixClash(tags []string) bool {
@@ -752,18 +788,20 @@ func speedXrayDropTags(tags []string) []string {
 	return tags
 }
 
-func (s *Service) assessSpeedXray(ctx context.Context, ref string) (speedXrayProof, error) {
+// assessSpeedXrayBase проверяет готовность постоянного слота Xray один раз на
+// пакет (SpeedCatalog) или на один вызов Inspect/Open.
+func (s *Service) assessSpeedXrayBase(ctx context.Context, view configlayer.StateView) (speedXrayBaseProof, error) {
 	ev := speedtest.RouteEvidence{Kernel: configlayer.KernelXray}
 	if !s.speedXrayAllowed() {
-		return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonMeasurementPathMissing}, nil
+		return speedXrayBaseProof{Evidence: ev, Reason: speedtest.ReasonMeasurementPathMissing}, nil
 	}
 	if s.d.KernelState != nil {
 		active := s.d.KernelState()
 		if !kernelProcessUp(active, configlayer.KernelXray) {
-			return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonKernelStopped}, nil
+			return speedXrayBaseProof{Evidence: ev, Reason: speedtest.ReasonKernelStopped}, nil
 		}
 		if active.Conflict || active.Kernel != configlayer.KernelXray {
-			return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonRouteUnverified}, nil
+			return speedXrayBaseProof{Evidence: ev, Reason: speedtest.ReasonRouteUnverified}, nil
 		}
 	}
 	rawVersion := ""
@@ -771,22 +809,105 @@ func (s *Service) assessSpeedXray(ctx context.Context, ref string) (speedXrayPro
 		rawVersion = strings.TrimSpace(s.d.KernelVersion(configlayer.KernelXray))
 	}
 	if rawVersion == "" {
-		return speedXrayProof{Evidence: ev, Reason: reasonSpeedVersion}, nil
+		return speedXrayBaseProof{Evidence: ev, Reason: reasonSpeedVersion}, nil
 	}
 	if tok := speedXrayVersionToken(rawVersion); tok != "" {
 		ev.Version = tok
 	} else {
 		ev.Version = rawVersion
 	}
-	if !s.speedXrayFixture.Load() && !speedXrayPolicyCompatible(rawVersion, s.d.GOARCH) {
-		return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonAdapterUnverified}, nil
+	if !s.speedXrayFixture.Load() && !speedXrayPolicyCompatible(rawVersion) {
+		return speedXrayBaseProof{Evidence: ev, Reason: speedtest.ReasonAdapterUnverified}, nil
 	}
+	if !configlayer.DesiredRouting(view.Applied).ManagedFor(configlayer.KernelXray) || !view.Routing.XrayTaken || !s.d.Installed().Xray {
+		return speedXrayBaseProof{Evidence: ev, Reason: speedtest.ReasonRouteUnverified}, nil
+	}
+	if view.Routing.XrayForeignAPI {
+		return speedXrayBaseProof{Evidence: ev, Reason: reasonSpeedAPI}, nil
+	}
+	if _, _, err := s.speedXrayBinAndAddr(); err != nil {
+		return speedXrayBaseProof{Evidence: ev, Reason: reasonSpeedAPI}, nil
+	}
+	saved, loadErr := s.readSpeedXrayState()
+	if loadErr != nil || saved.Owner != s.speedOwnerToken() || saved.Port <= 0 ||
+		saved.InboundTag != speedXrayInboundTag || saved.OutboundTag != speedXrayOutboundTag ||
+		saved.User == "" || saved.Pass == "" {
+		reason := s.currentRefusal()
+		if reason == "" {
+			reason = speedtest.ReasonMeasurementPathMissing
+		}
+		return speedXrayBaseProof{Evidence: ev, Reason: reason}, nil
+	}
+	bind := speedXrayBindOf(saved.Port)
+	if bind.Other > 0 {
+		return speedXrayBaseProof{Evidence: ev, Reason: reasonSpeedExternal, State: saved}, nil
+	}
+	if bind.Loopback == 0 {
+		return speedXrayBaseProof{Evidence: ev, Reason: speedtest.ReasonKernelStopped, State: saved}, nil
+	}
+	pid, start := speedXrayPID(bind.Inodes)
+	if pid <= 0 || start == "" || !speedXrayIsXray(pid) {
+		return speedXrayBaseProof{Evidence: ev, Reason: reasonSpeedProcess, State: saved}, nil
+	}
+	ev.PID = pid
+	ev.StartTime = start
+	targets, err := s.TrafficTargets()
+	if err != nil || speedXrayTargetsContain(targets, saved.OutboundTag) || speedXrayTargetsContain(targets, saved.InboundTag) {
+		return speedXrayBaseProof{Evidence: ev, Reason: speedtest.ReasonQuotaUnverified, State: saved}, nil
+	}
+	route, apiErr := s.speedXrayTestRoute(ctx, saved.InboundTag)
+	ev.Route = route
+	if apiErr != nil {
+		ev.Attribution = "testroute_unavailable"
+		return speedXrayBaseProof{Evidence: ev, Reason: reasonSpeedAPI, State: saved}, nil
+	}
+	ev.Attribution = "testroute"
+	if route != saved.OutboundTag {
+		return speedXrayBaseProof{Evidence: ev, Reason: speedtest.ReasonRouteUnverified, State: saved}, nil
+	}
+	if err := s.speedXrayCounters(ctx); err != nil {
+		ev.Attribution = "counters_unavailable"
+		return speedXrayBaseProof{Evidence: ev, Reason: reasonSpeedAPI, State: saved}, nil
+	}
+	ev.QuotaExcluded = true
+	return speedXrayBaseProof{Evidence: ev, Proven: true, State: saved, PID: pid, Start: start}, nil
+}
+
+func assessSpeedXrayNode(base speedXrayBaseProof, ref string, byRef map[string]sources.CatalogNode, caps nodes.Caps) speedXrayProof {
+	if !base.Proven {
+		return speedXrayProof{Evidence: base.Evidence, Reason: base.Reason, State: base.State}
+	}
+	n, ok := byRef[ref]
+	if !ok {
+		return speedXrayProof{Evidence: base.Evidence, Reason: speedtest.ReasonUnsupported, State: base.State}
+	}
+	ob, err := nodes.XrayOutboundWithCaps(n.Node, speedXrayOutboundTag, caps)
+	if err != nil || speedXrayForbidden(ob) {
+		return speedXrayProof{Evidence: base.Evidence, Reason: reasonSpeedClash, State: base.State}
+	}
+	canonical, err := speedXrayCanonical(ob)
+	if err != nil {
+		return speedXrayProof{Evidence: base.Evidence, Reason: reasonSpeedClone, State: base.State}
+	}
+	fp := proxyping.Fingerprint(n.Node)
+	ev := base.Evidence
+	ev.Ref = ref
+	ev.Fingerprint = fp
+	ev.Generation = hashParts(base.State.Generation, ref, fp, canonical)
+	return speedXrayProof{
+		Evidence: ev, Proven: true, State: base.State,
+		PID: base.PID, Start: base.Start, Outbound: ob, Canonical: canonical,
+	}
+}
+
+func (s *Service) assessSpeedXray(ctx context.Context, ref string) (speedXrayProof, error) {
 	view, err := s.d.Layer.ReadState()
 	if err != nil {
 		return speedXrayProof{}, err
 	}
-	if !configlayer.DesiredRouting(view.Applied).ManagedFor(configlayer.KernelXray) || !view.Routing.XrayTaken || !s.d.Installed().Xray {
-		return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonRouteUnverified}, nil
+	base, err := s.assessSpeedXrayBase(ctx, view)
+	if err != nil || !base.Proven {
+		return speedXrayProof{Evidence: base.Evidence, Reason: base.Reason, State: base.State}, err
 	}
 	groups, err := parseGroups(view.Applied[GroupsSection])
 	if err != nil {
@@ -796,60 +917,14 @@ func (s *Service) assessSpeedXray(ctx context.Context, ref string) (speedXrayPro
 	if err != nil {
 		return speedXrayProof{}, err
 	}
-	cand, candReason := resolveSpeedXray(groups.Items, cat.Xray, liveSelection(view.Live))
-	if candReason != "" {
-		return speedXrayProof{Evidence: ev, Reason: candReason}, nil
+	if clash := speedXrayCheckClash(groups.Items, cat.Xray); clash != "" {
+		return speedXrayProof{Evidence: base.Evidence, Reason: clash, State: base.State}, nil
 	}
-	if ref != cand.Ref {
-		return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonNotActiveRoute}, nil
+	byRef := make(map[string]sources.CatalogNode, len(cat.Xray))
+	for _, n := range cat.Xray {
+		byRef[n.Ref] = n
 	}
-	saved, loadErr := s.readSpeedXrayState()
-	if loadErr != nil || saved.Owner != s.speedOwnerToken() || saved.Port <= 0 || saved.OutboundTag == "" {
-		reason := s.currentRefusal()
-		if reason == "" {
-			reason = speedtest.ReasonMeasurementPathMissing
-		}
-		return speedXrayProof{Evidence: ev, Reason: reason}, nil
-	}
-	ev.Generation = saved.Generation
-	ev.Ref = saved.Ref
-	ev.Fingerprint = saved.Fingerprint
-	if saved.Ref != cand.Ref || saved.Fingerprint != cand.Fingerprint || saved.Selection != cand.Selection || saved.GroupID != cand.GroupID || saved.Canonical != cand.Canonical {
-		return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonMeasurementPathMissing, State: saved}, nil
-	}
-	bind := speedXrayBindOf(saved.Port)
-	if bind.Other > 0 {
-		return speedXrayProof{Evidence: ev, Reason: reasonSpeedExternal, State: saved}, nil
-	}
-	if bind.Loopback == 0 {
-		return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonKernelStopped, State: saved}, nil
-	}
-	pid, start := speedXrayPID(bind.Inodes)
-	if pid <= 0 || start == "" || !speedXrayIsXray(pid) {
-		return speedXrayProof{Evidence: ev, Reason: reasonSpeedProcess, State: saved}, nil
-	}
-	ev.PID = pid
-	ev.StartTime = start
-	targets, err := s.TrafficTargets()
-	if err != nil || speedXrayTargetsContain(targets, saved.OutboundTag) || speedXrayTargetsContain(targets, saved.InboundTag) {
-		return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonQuotaUnverified, State: saved}, nil
-	}
-	route, apiErr := s.speedXrayTestRoute(ctx, saved.InboundTag)
-	ev.Route = route
-	if apiErr != nil {
-		ev.Attribution = "testroute_unavailable"
-		return speedXrayProof{Evidence: ev, Reason: reasonSpeedAPI, State: saved}, nil
-	}
-	ev.Attribution = "testroute"
-	if route != saved.OutboundTag {
-		return speedXrayProof{Evidence: ev, Reason: speedtest.ReasonRouteUnverified, State: saved}, nil
-	}
-	if err := s.speedXrayCounters(ctx); err != nil {
-		ev.Attribution = "counters_unavailable"
-		return speedXrayProof{Evidence: ev, Reason: reasonSpeedAPI, State: saved}, nil
-	}
-	ev.QuotaExcluded = true
-	return speedXrayProof{Evidence: ev, Proven: true, State: saved, PID: pid, Start: start}, nil
+	return assessSpeedXrayNode(base, ref, byRef, s.xrayNodeCaps()), nil
 }
 
 func speedXrayTargetsContain(t services.TrafficTargets, tag string) bool {
@@ -924,6 +999,7 @@ func (s *Service) deleteSpeedXrayState() {
 	s.speedMu.Lock()
 	defer s.speedMu.Unlock()
 	s.dropSpeedStateLocked()
+	s.pendingSpeedXray = nil
 	s.speedRefusal = speedtest.ReasonMeasurementPathMissing
 }
 
@@ -994,7 +1070,7 @@ func (s *Service) dropSpeedStateLocked() {
 
 // readSpeedXrayInboundLocked читает параметры уже лежащего на диске слушателя
 // 03_inbounds.xcp-speed.json (без создания speed-xray.json), чтобы стартовая
-// сборка и предпросмотр не вносили diff и не перезапускали ядро Xray.
+// сборка, Select и предпросмотр не вносили diff и не перезапускали ядро Xray.
 func (s *Service) readSpeedXrayInboundLocked() (int, string, string, bool) {
 	if s.d.Layer == nil {
 		return 0, "", "", false

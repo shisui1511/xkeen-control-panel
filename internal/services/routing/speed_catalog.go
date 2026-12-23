@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
 	"github.com/shisui1511/xkeen-control-panel/internal/services"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/proxyping"
@@ -14,8 +15,28 @@ import (
 	"github.com/shisui1511/xkeen-control-panel/internal/services/speedtest"
 )
 
+// speedCatalogInspectCache кэширует базовые проверки слота активного ядра на
+// один вызов SpeedCatalog(), чтобы каталог со множеством узлов выполнял не более
+// одной проверки /proc и gRPC/Clash API вместо O(N) сетевых вызовов.
+type speedCatalogInspectCache struct {
+	xrayChecked bool
+	xrayBase    speedXrayBaseProof
+	xrayErr     error
+	xrayClash   string
+	xrayByRef   map[string]sources.CatalogNode
+	xrayCaps    nodes.Caps
+
+	mihomoChecked bool
+	mihomoBase    speedMihomoBaseProof
+	mihomoErr     error
+	mihomoByRef   map[string]sources.CatalogNode
+	mihomoNames   map[string]string
+}
+
 // SpeedCatalog собирает полный безопасный каталог замера по применённому состоянию.
-// Выбор в модели и установленный бинарник не делают строку доступной.
+// Выбор в модели и установленный бинарник сами по себе не делают строку доступной;
+// любой совместимый с активным ядром узел каталога (в том числе неактивный)
+// проходит проверку адаптера активного ядра.
 func (s *Service) SpeedCatalog() (speedtest.Catalog, error) {
 	st, err := s.d.Layer.ReadState()
 	if err != nil {
@@ -45,6 +66,7 @@ func (s *Service) SpeedCatalog() (speedtest.Catalog, error) {
 	membership := groupMembership(groups.Items, union)
 	generation := speedGeneration(st, active)
 
+	cache := &speedCatalogInspectCache{}
 	out := speedtest.EmptyCatalog()
 	out.Sources = make([]speedtest.CatalogSource, 0, len(view.Sources))
 	for _, src := range view.Sources {
@@ -63,7 +85,7 @@ func (s *Service) SpeedCatalog() (speedtest.Catalog, error) {
 		out.Nodes = append(out.Nodes, speedtest.CatalogNode{
 			Ref: n.Ref, SourceID: n.SourceID, SourceName: n.SourceName, Display: n.Display,
 			Protocol: n.Protocol, Fingerprint: proxyping.Fingerprint(n.Node), Groups: groupsOf,
-			Availability: s.speedAvailability(n, selected[n.Ref], generation, installed, active, st),
+			Availability: s.speedAvailability(n, selected[n.Ref], generation, installed, active, st, groups.Items, cache),
 		})
 	}
 	return out, nil
@@ -152,7 +174,104 @@ func speedGeneration(st configlayer.StateView, active services.ActiveKernelState
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (s *Service) speedAvailability(n sources.SpeedNode, selected bool, generation string, installed configlayer.InstalledKernels, active services.ActiveKernelState, st configlayer.StateView) speedtest.Availability {
+func (s *Service) inspectXrayCached(st configlayer.StateView, installed configlayer.InstalledKernels, groups []Group, ref string, cache *speedCatalogInspectCache) (speedtest.Availability, error) {
+	if !cache.xrayChecked {
+		cache.xrayChecked = true
+		ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+		base, err := s.assessSpeedXrayBase(ctx, st)
+		cancel()
+		cache.xrayBase = base
+		cache.xrayErr = err
+		if err == nil && base.Proven {
+			cat, catErr := s.d.Sources.Catalog(appliedInput(st), installed)
+			if catErr != nil {
+				cache.xrayErr = catErr
+			} else {
+				cache.xrayClash = speedXrayCheckClash(groups, cat.Xray)
+				cache.xrayByRef = make(map[string]sources.CatalogNode, len(cat.Xray))
+				for _, n := range cat.Xray {
+					cache.xrayByRef[n.Ref] = n
+				}
+				cache.xrayCaps = s.xrayNodeCaps()
+			}
+		}
+	}
+	if cache.xrayErr != nil {
+		return speedtest.Availability{}, cache.xrayErr
+	}
+	if cache.xrayClash != "" {
+		return speedtest.Availability{
+			Available: false,
+			Reason:    publicSpeedReason(cache.xrayClash),
+			Kernel:    configlayer.KernelXray,
+		}, nil
+	}
+	proof := assessSpeedXrayNode(cache.xrayBase, ref, cache.xrayByRef, cache.xrayCaps)
+	compatible := s.speedXrayFixture.Load() || speedXrayPolicyCompatible(proof.Evidence.Version)
+	available := proof.Proven && proof.Evidence.QuotaExcluded && compatible
+	reason := ""
+	if !available {
+		if proof.Proven && !compatible {
+			reason = speedtest.ReasonAdapterUnverified
+		} else {
+			reason = publicSpeedReason(proof.Reason)
+		}
+	}
+	return speedtest.Availability{
+		Available:       available,
+		Reason:          reason,
+		Kernel:          configlayer.KernelXray,
+		RouteGeneration: proof.Evidence.Generation,
+	}, nil
+}
+
+func (s *Service) inspectMihomoCached(st configlayer.StateView, installed configlayer.InstalledKernels, groups []Group, ref string, cache *speedCatalogInspectCache) (speedtest.Availability, error) {
+	if !cache.mihomoChecked {
+		cache.mihomoChecked = true
+		ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+		base, err := s.assessSpeedMihomoBase(ctx, st)
+		cancel()
+		cache.mihomoBase = base
+		cache.mihomoErr = err
+		if err == nil && base.Proven {
+			cat, catErr := s.d.Sources.Catalog(appliedInput(st), installed)
+			if catErr != nil {
+				cache.mihomoErr = catErr
+			} else {
+				cache.mihomoByRef = make(map[string]sources.CatalogNode, len(cat.Mihomo))
+				for _, n := range cat.Mihomo {
+					cache.mihomoByRef[n.Ref] = n
+				}
+				cache.mihomoNames = s.speedMihomoNodeMap(groups, cat.Mihomo)
+			}
+		}
+	}
+	if cache.mihomoErr != nil {
+		return speedtest.Availability{}, cache.mihomoErr
+	}
+	proof := assessSpeedMihomoNode(cache.mihomoBase, ref, cache.mihomoByRef, cache.mihomoNames)
+	compatible := s.speedMihomoFixture.Load() || speedMihomoVersionOK(proof.Evidence.Version)
+	available := proof.Proven && proof.Evidence.QuotaExcluded && speedMihomoLifetimeProven() && compatible
+	reason := ""
+	if !available {
+		if proof.Proven && !compatible {
+			reason = speedtest.ReasonAdapterUnverified
+		} else {
+			reason = publicSpeedReason(proof.Reason)
+		}
+	}
+	return speedtest.Availability{
+		Available:       available,
+		Reason:          reason,
+		Kernel:          configlayer.KernelMihomo,
+		RouteGeneration: proof.Evidence.Generation,
+	}, nil
+}
+
+func (s *Service) speedAvailability(
+	n sources.SpeedNode, selected bool, generation string, installed configlayer.InstalledKernels,
+	active services.ActiveKernelState, st configlayer.StateView, groups []Group, cache *speedCatalogInspectCache,
+) speedtest.Availability {
 	if !n.XrayOK && !n.MihomoOK {
 		return speedtest.Availability{Reason: speedtest.ReasonUnsupported}
 	}
@@ -195,13 +314,21 @@ func (s *Service) speedAvailability(n sources.SpeedNode, selected bool, generati
 		}
 		return base
 	}
-	if !selected {
-		base.Reason = speedtest.ReasonNotActiveRoute
-		return base
+
+	var (
+		avail speedtest.Availability
+		err   error
+	)
+	switch kernel {
+	case configlayer.KernelXray:
+		avail, err = s.inspectXrayCached(st, installed, groups, n.Ref, cache)
+	case configlayer.KernelMihomo:
+		avail, err = s.inspectMihomoCached(st, installed, groups, n.Ref, cache)
+	default:
+		ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
+		_, avail, err = adapter.Inspect(ctx, n.Ref)
+		cancel()
 	}
-	ctx, cancel := context.WithTimeout(s.ctx, 3*time.Second)
-	defer cancel()
-	_, avail, err := adapter.Inspect(ctx, n.Ref)
 	if err != nil {
 		base.Reason = speedtest.ReasonRouteUnverified
 		return base

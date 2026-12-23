@@ -88,6 +88,10 @@ const wsReadDeadline = 30 * time.Second
 // kernelAsleepPollInterval bounds sleep duration before rechecking kernel liveness (D-24).
 const kernelAsleepPollInterval = 15 * time.Second
 
+// speedtestInboundName — имя loopback SOCKS5-слушателя active-core speedtest Mihomo.
+// Соединения этого слушателя безусловно исключаются из статистики, clientMap и квот.
+const speedtestInboundName = "xcp-spd-in"
+
 // mihomoConnMetadata holds metadata about connection protocol and client.
 // InboundName заполняется только если в объекте есть ключ inboundName.
 // Учёт доверяет ему лишь после отдельной сверки версии ядра.
@@ -985,6 +989,14 @@ func (s *TrafficQuotaService) processConnSnapshot(connections []mihomoConn) {
 	}
 
 	for _, conn := range connections {
+		inbound := conn.Metadata.InboundName
+		// Соединения измерительного слушателя xcp-spd-in безусловно исключаются
+		// до накопления deltas, proxyStats и clientMap; запись в connectionTracker
+		// не сохраняется, а закрытые записи чистятся проходом ниже.
+		if inbound == speedtestInboundName {
+			continue
+		}
+
 		activeIDs[conn.ID] = true
 
 		var deltaUp, deltaDown int64
@@ -1008,14 +1020,7 @@ func (s *TrafficQuotaService) processConnSnapshot(connections []mihomoConn) {
 		}
 		s.connectionTracker.Store(conn.ID, connStats{Upload: conn.Upload, Download: conn.Download})
 
-		inbound := ""
-		if trusted && conn.Metadata.inboundSeen {
-			inbound = conn.Metadata.InboundName
-		}
-		// Только точное имя подготовленного слушателя. Префикс, адрес клиента и
-		// URL заданием не являются. Такой поток не входит ни в статистику прокси,
-		// ни в дельты квоты.
-		if bound != nil && inbound != "" && inbound == bound.Listener {
+		if bound != nil && trusted && conn.Metadata.inboundSeen && inbound != "" && inbound == bound.Listener {
 			continue
 		}
 
@@ -1056,9 +1061,12 @@ func (s *TrafficQuotaService) processConnSnapshot(connections []mihomoConn) {
 	})
 
 	var activeCount, tcpCount, udpCount int64
-	activeCount = int64(len(connections))
 	clientMap := make(map[string]*ClientTraffic)
 	for _, conn := range connections {
+		if conn.Metadata.InboundName == speedtestInboundName {
+			continue
+		}
+		activeCount++
 		net := strings.ToUpper(conn.Metadata.Network)
 		if net == "TCP" {
 			tcpCount++

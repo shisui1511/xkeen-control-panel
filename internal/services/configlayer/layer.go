@@ -1148,6 +1148,21 @@ func (l *Layer) AddLiveCommitter(fn func(st *State, req ApplyRequest, used Input
 	return nil
 }
 
+// AddOnApplyFailed добавляет хук сброса отложенного состояния генераторов при
+// неуспешном завершении или откате Pipeline.Run. Допустим только до Start.
+func (l *Layer) AddOnApplyFailed(fn func()) error {
+	if fn == nil {
+		return errors.New("configlayer: хук сброса при отказе применения не задан")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.started {
+		return ErrAlreadyStarted
+	}
+	l.pipeline.addOnRunFailed(fn)
+	return nil
+}
+
 // AfterApplyInfo — итог успешного применения для хуков AddAfterApply: что
 // запустило конвейер, из какого состояния собраны файлы, итог и перезапуски.
 type AfterApplyInfo struct {
@@ -1315,7 +1330,10 @@ type Hooks struct {
 	// ApplyEdit до запуска конвейера и получает копию состояния (черновик, который
 	// сейчас применится, прежнее Applied, Live). Хук должен быть коротким: он
 	// держит замок применения; паника хука применение не валит.
-	BeforeApply     func(st StateView)
+	BeforeApply func(st StateView)
+	// OnApplyFailed вызывается синхронно при неуспешном завершении или откате
+	// Pipeline.Run (!res.OK), чтобы сбросить некоммитнутое состояние генераторов.
+	OnApplyFailed   func()
 	OnDriftResolved func()
 	// Describer — описатель строк изменений секций сервиса (D-12): из его строк
 	// считаются draft_changes и окно изменений перед применением. Чистая функция
@@ -1369,6 +1387,9 @@ func (l *Layer) Register(h Hooks) error {
 	}
 	if h.BeforeApply != nil {
 		l.beforeApply = append(l.beforeApply, h.BeforeApply)
+	}
+	if h.OnApplyFailed != nil {
+		l.pipeline.addOnRunFailed(h.OnApplyFailed)
 	}
 	if h.OnDriftResolved != nil {
 		l.onDriftResolved = h.OnDriftResolved
