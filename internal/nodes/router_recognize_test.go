@@ -268,6 +268,30 @@ func TestRouterRecognizeStructured(t *testing.T) {
 	}
 	payloadSample := strings.TrimPrefix(v1Tok, "vpn://")
 	rtCheckFragments(t, recV1, "LegacySecretValue77", payloadSample[:min(12, len(payloadSample))])
+
+	// Threat Surface: awg:///wireguard:// с '/' в base64 PrivateKey (с '@' и без '@')
+	// не раскрывают префикс ключа в LineError.Fragment; превышение числа vpn:// даёт too_large.
+	const slashPriv = "AbCdEf/GhIjKl+MnOpQrStUvWxYz0123456789abcdE="
+	recSlash := Recognize(Input{
+		Text: "awg://" + slashPriv + "@node13.example:51820?publickey=not-base64\n" +
+			"awg://" + slashPriv + "?publickey=not-base64\n" +
+			"wireguard://" + slashPriv + "/node10.example:51820\n",
+	})
+	if len(recSlash.Errors) != 3 {
+		t.Fatalf("ожидалось 3 ошибки разбора битых awg/wireguard со слешем: %+v", recSlash.Errors)
+	}
+	if recSlash.Errors[0].Fragment != "awg://node13.example:51820" {
+		t.Errorf("fragment awg со слешем и @: got %q, want %q", recSlash.Errors[0].Fragment, "awg://node13.example:51820")
+	}
+	if recSlash.Errors[1].Fragment != "awg://…" || recSlash.Errors[2].Fragment != "wireguard://…" {
+		t.Errorf("fragment awg/wireguard без @: %q / %q", recSlash.Errors[1].Fragment, recSlash.Errors[2].Fragment)
+	}
+	rtCheckFragments(t, recSlash, "AbCdEf", "GhIjKl", slashPriv)
+
+	recManyVPN := Recognize(Input{Text: strings.Repeat(cloudTok+"\n", maxVPNPayloads+2)})
+	if e := rtErrorAt(recManyVPN, "", maxVPNPayloads+1, CodeTooLarge); e == nil {
+		t.Errorf("ожидался %s на строке %d при мульти-payload vpn://: %+v", CodeTooLarge, maxVPNPayloads+1, recManyVPN.Errors)
+	}
 }
 
 func TestRouterRecognizeMixedWithWG(t *testing.T) {

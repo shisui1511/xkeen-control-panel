@@ -164,6 +164,38 @@ func TestRouterDiagMaskedAndCapped(t *testing.T) {
 			t.Errorf("в диагностике vpn/anytls остался секрет %q…", leak[:4])
 		}
 	}
+
+	// Нераспакованный/битый vpn:// внутри JSON "config" заменяется на vpn://[REDACTED],
+	// а секреты внутри строкового last_config (INI и экранированный JSON) маскируются.
+	const (
+		brokenVPNTok = "eJzBrokenZlibStreamSecretPayload99887766"
+		iniPrivLeak  = "IniStringPrivateKeySecretValue1234567890abc="
+		escPassLeak  = "EscapedNestedJsonPasswordSecret5566"
+	)
+	brokenCloudBody := `{"config":"vpn://` + brokenVPNTok + `","status":"ok"}`
+	e.svc.writeDiag("c3d4e5f6", kernelMihomo, fetchResult{
+		Body:   []byte(brokenCloudBody),
+		Status: 200,
+	}, nodes.ParseResult{Format: "vpn"})
+	_, _, brokenDiag := rtReadDiag(t, filepath.Join(rtDiagDir(e), "c3d4e5f6."+kernelMihomo+".json"))
+	if strings.Contains(string(brokenDiag), brokenVPNTok[:10]) || !strings.Contains(string(brokenDiag), "vpn://[REDACTED]") {
+		t.Errorf("битый config vpn:// не заменён на vpn://[REDACTED] в диагностике")
+	}
+
+	nestedDoc := `{"containers":[` +
+		`{"container":"amnezia-awg2","awg":{"last_config":"[Interface]\nPrivateKey = ` + iniPrivLeak + `\n[Peer]\nEndpoint = bad\n"}},` +
+		`{"container":"amnezia-ssxray","shadowsocks":{"last_config":"{\"cipher\":\"rc4-md5\",\"password\":\"` + escPassLeak + `\"}"}}` +
+		`]}`
+	e.svc.writeDiag("d4e5f6a1", kernelMihomo, fetchResult{
+		Body:   []byte(nestedDoc),
+		Status: 200,
+	}, nodes.ParseResult{Format: "vpn"})
+	_, _, nestedDiag := rtReadDiag(t, filepath.Join(rtDiagDir(e), "d4e5f6a1."+kernelMihomo+".json"))
+	for _, leak := range []string{iniPrivLeak, escPassLeak} {
+		if strings.Contains(string(nestedDiag), leak) {
+			t.Errorf("в диагностике строкового last_config остался секрет %q…", leak[:6])
+		}
+	}
 }
 
 // Тело подписки в base64 хранится расшифрованным и замаскированным: учётные данные

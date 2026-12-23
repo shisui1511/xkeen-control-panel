@@ -288,9 +288,25 @@ func newCloudRequest(ctx context.Context, target string, cfg CloudSubscriptionCo
 	return req, u, nil
 }
 
+// cloudHTTPClient возвращает поверхностную копию клиента с запретом следования
+// за HTTP-редиректами (http.ErrUseLastResponse), чтобы при ответах 301/302/307/308
+// POST-тело с auth_data/api_key/public_key никогда не ретранслировалось на
+// открытый http:// или сторонний домен.
+func cloudHTTPClient(base *http.Client) *http.Client {
+	if base == nil {
+		base = &http.Client{}
+	}
+	c := *base
+	c.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &c
+}
+
 // fetchCloudRaw выполняет один HTTP POST-запрос к шлюзу API v2 через SafeHTTPClient
-// с защитой от SSRF и ограничением тела maxFetchBody. Тело читается для любых
-// статусов ответа (включая 402 и 422), чтобы классифицировать CAPTCHA и истечение.
+// с защитой от SSRF, запретом редиректов и ограничением тела maxFetchBody. Тело
+// читается для любых статусов ответа (включая 402 и 422), чтобы классифицировать
+// CAPTCHA и истечение.
 func (s *Service) fetchCloudRaw(ctx context.Context, target string, cfg CloudSubscriptionConfig, pubKey string) fetchResult {
 	timeout := s.d.FetchTimeout
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -302,7 +318,7 @@ func (s *Service) fetchCloudRaw(ctx context.Context, target string, cfg CloudSub
 		return fetchResult{Err: serr, Secrets: cloudConfigSecrets(cfg)}
 	}
 	secrets := append(urlSecrets(u), cloudConfigSecrets(cfg)...)
-	client := s.d.Client(timeout)
+	client := cloudHTTPClient(s.d.Client(timeout))
 	defer client.CloseIdleConnections()
 
 	resp, err := client.Do(req)
@@ -444,7 +460,7 @@ func evaluateCloudResponse(
 		case stubs > 0:
 			return out, Meta{}, nodes.NewError(nodes.CodeAllStubs)
 		case len(res.Skipped) > 0:
-			return out, Meta{}, nodes.NewError(res.Skipped[0].Code)
+			return out, Meta{}, skippedSourceError(res.Skipped[0])
 		}
 		return out, Meta{}, nodes.NewError(nodes.CodeEmptyResponse)
 	}

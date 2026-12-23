@@ -461,6 +461,7 @@ func TestRouterCapabilityAWG(t *testing.T) {
 			ver  string
 		}{
 			{"v3_plus_j1", map[string]any{"version": 3, "j1": "100"}, "3.1"},
+			{"awgver31_without_map_ver_plus_j1", map[string]any{"jc": 4, "j1": "100"}, "3.1"},
 			{"hpk_plus_itime", map[string]any{"header-protection-key": hpk, "itime": 60}, "3.1"},
 			{"v15_plus_hpk", map[string]any{"version": "1.5", "header-protection-key": hpk}, "1.5"},
 		}
@@ -529,7 +530,7 @@ func TestRouterCapabilityAWG(t *testing.T) {
 					hasSalamander = true
 				}
 			case "udphop":
-				if strOf(rtDig(m, "settings", "mode")) == "intervalRemote" && strOf(rtDig(m, "settings", "port")) == "20000-30000" {
+				if strOf(rtDig(m, "settings", "mode")) == "intervalRemote" && strOf(rtDig(m, "settings", "remotePorts")) == "20000-30000" {
 					hasUDPHop = true
 				}
 			}

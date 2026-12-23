@@ -146,8 +146,10 @@ func RecognizeNode(text string) Recognition {
 
 // recognizer накапливает результат по документам ввода.
 type recognizer struct {
-	res   *Recognition
-	nodes []Node
+	res         *Recognition
+	nodes       []Node
+	vpnPayloads int
+	vpnBytes    int64
 }
 
 // document разбирает один документ: JSON, YAML, либо построчно (ссылки, URL,
@@ -205,8 +207,29 @@ func (r *recognizer) jsonDoc(file, text string) {
 	r.take(file, res, err, 0, 1)
 }
 
+func (r *recognizer) reserveVPNBudget() (int64, *SourceError) {
+	r.vpnPayloads++
+	rem := maxRecognizeVPNBytes - r.vpnBytes
+	if r.vpnPayloads > maxVPNPayloads || rem <= 0 {
+		return 0, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(maxRecognizeVPNBytes)))
+	}
+	return min(int64(MaxInputBytes), rem), nil
+}
+
 func (r *recognizer) vpnText(file, line string, lineNo int) {
-	res, cloudCfg, _, err := ParseVPN(line, MaxInputBytes)
+	perLimit, berr := r.reserveVPNBudget()
+	if berr != nil {
+		r.addSourceError(file, lineNo, "vpn://", berr)
+		return
+	}
+	res, cloudCfg, _, spent, err := parseVPNCounted(line, perLimit, nil)
+	r.vpnBytes += spent
+	if err != nil {
+		var se *SourceError
+		if errors.As(err, &se) && se.Code == CodeTooLarge && perLimit < int64(MaxInputBytes) {
+			err = NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(maxRecognizeVPNBytes)))
+		}
+	}
 	r.takeVPN(file, res, cloudCfg, err, lineNo, "vpn://")
 }
 
@@ -496,13 +519,22 @@ func (r *recognizer) base64Block(file, block string, lineNo, depth int) {
 		return
 	}
 	if !isPrintableText(raw) {
-		if unpacked, uerr := unpackVPNBinary(raw, MaxInputBytes, false); uerr != nil && uerr.Code == CodeTooLarge {
-			r.addSourceError(file, lineNo, MaskSecret(block), uerr)
-			return
-		} else if uerr == nil {
-			if v, jerr := decodeJSON(unpacked); jerr == nil && looksVPNJSON(v) {
-				r.vpnValue(file, v, lineNo)
+		if looksLikeZlibPayload(raw) {
+			perLimit, berr := r.reserveVPNBudget()
+			if berr != nil {
+				r.addSourceError(file, lineNo, MaskSecret(block), berr)
 				return
+			}
+			if unpacked, uerr := unpackVPNBinary(raw, perLimit, false); uerr != nil && uerr.Code == CodeTooLarge {
+				r.vpnBytes += perLimit
+				r.addSourceError(file, lineNo, MaskSecret(block), uerr)
+				return
+			} else if uerr == nil {
+				r.vpnBytes += int64(len(unpacked))
+				if v, jerr := decodeJSON(unpacked); jerr == nil && looksVPNJSON(v) {
+					r.vpnValue(file, v, lineNo)
+					return
+				}
 			}
 		}
 		r.addSourceError(file, lineNo, MaskSecret(block), NewError(CodeUnrecognized))
@@ -546,10 +578,20 @@ func (r *recognizer) wrappedBase64(file, trimmed string, depth int) bool {
 		return false
 	}
 	if !isPrintableText(raw) {
-		if unpacked, uerr := unpackVPNBinary(raw, MaxInputBytes, false); uerr != nil && uerr.Code == CodeTooLarge {
+		if !looksLikeZlibPayload(raw) {
+			return false
+		}
+		perLimit, berr := r.reserveVPNBudget()
+		if berr != nil {
+			r.addSourceError(file, 1, MaskSecret(joined), berr)
+			return true
+		}
+		if unpacked, uerr := unpackVPNBinary(raw, perLimit, false); uerr != nil && uerr.Code == CodeTooLarge {
+			r.vpnBytes += perLimit
 			r.addSourceError(file, 1, MaskSecret(joined), uerr)
 			return true
 		} else if uerr == nil {
+			r.vpnBytes += int64(len(unpacked))
 			if v, jerr := decodeJSON(unpacked); jerr == nil && looksVPNJSON(v) {
 				r.vpnValue(file, v, 1)
 				return true
@@ -597,8 +639,10 @@ func dedupeNodes(list []Node) (out []Node, collapsed int) {
 
 // fragmentOfLine — фрагмент строки для ошибки. Для строк со схемой — схема и хост
 // без userinfo, пути и запроса; для непрозрачных токенов (vpn, ssd) скрывается
-// всё тело (остаётся только схема://); для base64-блоков внутри адреса (vmess,
-// ss, ssr) хост не показывается. Остальное проходит MaskText.
+// всё тело (остаётся только схема://); для base64-блоков и ключей без '@' (vmess,
+// ss, ssr, awg, wireguard, wg и любые не-хостовые строки) тело заменяется на «…».
+// Важно: поиск '@' выполняется ДО разрезания по '/', чтобы '/' внутри base64
+// PrivateKey (awg:///wireguard://) или пароля никогда не попадал во фрагмент.
 func fragmentOfLine(line string) string {
 	if scheme, rest, ok := strings.Cut(line, "://"); ok {
 		scheme = strings.ToLower(scheme)
@@ -607,18 +651,39 @@ func fragmentOfLine(line string) string {
 				return scheme + "://"
 			}
 			auth := rest
-			if i := strings.IndexAny(auth, "/?#"); i >= 0 {
+			if i := strings.IndexAny(auth, "?#"); i >= 0 {
 				auth = auth[:i]
 			}
-			if i := strings.LastIndex(auth, "@"); i >= 0 {
+			if i := strings.LastIndexByte(auth, '@'); i >= 0 {
 				auth = auth[i+1:]
-			} else if scheme == "vmess" || scheme == "ss" || scheme == "ssr" {
+				if j := strings.IndexByte(auth, '/'); j >= 0 {
+					auth = auth[:j]
+				}
+			} else if scheme == "vmess" || scheme == "ss" || scheme == "ssr" ||
+				scheme == "awg" || scheme == "wireguard" || scheme == "wg" {
 				auth = maskEllipsis
+			} else {
+				if j := strings.IndexByte(auth, '/'); j >= 0 {
+					auth = auth[:j]
+				}
+				if scheme != "http" && scheme != "https" && auth != "" && !looksHostAuthority(auth) {
+					auth = maskEllipsis
+				} else if auth != "" {
+					auth = MaskText(auth, nil)
+				}
 			}
 			return truncFragment(scheme + "://" + auth)
 		}
 	}
 	return truncFragment(MaskText(line, nil))
+}
+
+func looksHostAuthority(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.ContainsAny(s, " \t\r\n") {
+		return false
+	}
+	return strings.Contains(s, ".") || strings.Contains(s, ":") || strings.EqualFold(s, "localhost")
 }
 
 // truncFragment ограничивает фрагмент MaxFragment символами по границе руны.

@@ -264,13 +264,27 @@ func TestRouterMask(t *testing.T) {
 	if strings.Contains(redactedUtils, authObj) {
 		t.Errorf("RedactSensitiveText оставил auth_data.token")
 	}
-	// Fragment в Recognize для битой/отвергнутой ssd:// и vpn:// не раскрывает payload.
-	recMask := Recognize(Input{Text: "ssd://" + ssdBody + "\nvpn://" + vpnBody + "\n"})
+	// Fragment в Recognize для битой/отвергнутой ssd://, vpn:// и awg:// со '/' в ключе не раскрывает секреты.
+	const slashAwgKey = "ZxCvBn/AsDfGh+JkLqWeRtYuIoP1234567890zxcvbN="
+	const multiAtPass = "Tr0j@n/Sl4shSecretPass"
+	recMask := Recognize(Input{Text: strings.Join([]string{
+		"ssd://" + ssdBody,
+		"vpn://" + vpnBody,
+		"awg://" + slashAwgKey + "@node13.example:51820?publickey=bad",
+		"wireguard://" + slashAwgKey,
+		"trojan://" + multiAtPass + "@node2.example:443?security=bad",
+	}, "\n") + "\n"})
 	for _, e := range recMask.Errors {
-		for _, leak := range []string{ssdBody[:8], vpnBody[:8]} {
+		for _, leak := range []string{ssdBody[:8], vpnBody[:8], "ZxCvBn", "AsDfGh", "Tr0j", "Sl4shSecret"} {
 			if strings.Contains(e.Fragment, leak) {
-				t.Errorf("Fragment строки %d раскрыл payload: %q", e.Line, e.Fragment)
+				t.Errorf("Fragment строки %d раскрыл секрет: %q", e.Line, e.Fragment)
 			}
+		}
+	}
+	redactedSlash := utils.RedactSensitiveText("awg://" + slashAwgKey + "\ntrojan://" + multiAtPass + "@node2.example:443\n")
+	for _, leak := range []string{"ZxCvBn", "AsDfGh", "Tr0j", "Sl4shSecret"} {
+		if strings.Contains(redactedSlash, leak) {
+			t.Errorf("RedactSensitiveText оставил часть ключа/пароля со '/' или '@': %q", leak[:4])
 		}
 	}
 }

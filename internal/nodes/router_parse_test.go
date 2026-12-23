@@ -798,6 +798,60 @@ func TestRouterParseClashErrors(t *testing.T) {
 				rtMustCode(t, err, nc.code)
 			}
 		}
+
+		// 5. Threat Surface: валидация dns1/dns2 (защита от INI/JSON-инъекций),
+		// адресная подстановка $WIREGUARD_CLIENT_PRIVATE_KEY / $XRAY_CLIENT_UUID
+		// и лимит мульти-payload vpn:// в ParseBody.
+		const (
+			dynPriv = "AwgDynClientPrivKeySecretValue1234567890abM=" // валидный 44-char StdBase64 (32B)
+			dynUUID = "22222222-2222-4222-8222-222222222222"
+		)
+		vars := map[string]string{
+			"$WIREGUARD_CLIENT_PRIVATE_KEY": dynPriv,
+			"$XRAY_CLIENT_UUID":             dynUUID,
+		}
+		injJSON := `{"config_version":2,"dns1":"1.1.1.1\nPostUp = /bin/sh","dns2":"1.0.0.1\",\"tag\":\"inj",` +
+			`"containers":[` +
+			`{"container":"amnezia-awg2","awg":{"last_config":"[Interface]\nPrivateKey = $WIREGUARD_CLIENT_PRIVATE_KEY\nAddress = 10.0.0.2/32\nDNS = $PRIMARY_DNS, $SECONDARY_DNS\n\n[Peer]\nPublicKey = ` + pubKey + `\nEndpoint = node13.example:51820\nAllowedIPs = 0.0.0.0/0\n"}},` +
+			`{"container":"amnezia-xray","xray":{"last_config":"{\"outbounds\":[{\"protocol\":\"vless\",\"tag\":\"proxy\",\"settings\":{\"vnext\":[{\"address\":\"node1.example\",\"port\":443,\"users\":[{\"id\":\"$XRAY_CLIENT_UUID\",\"encryption\":\"none\"}]}]}}]}"}}` +
+			`]}`
+		injRes, _, _, err := ParseVPNWithVars(rtPackVPN(t, 0x000000ff, []byte(injJSON)), MaxInputBytes, vars)
+		if err != nil || len(injRes.Nodes) != 2 {
+			t.Fatalf("ParseVPNWithVars (clean DNS + exact vars): узлов %d, ошибка %v", len(injRes.Nodes), err)
+		}
+		if !reflect.DeepEqual(injRes.Nodes[0].WG.DNS, []string{"1.1.1.1", "1.0.0.1"}) ||
+			strings.Contains(injRes.Nodes[0].Text, "PostUp") ||
+			injRes.Nodes[0].WG.PrivateKey != dynPriv {
+			t.Errorf("фильтрация DNS / подстановка WG ключа: dns=%v priv=%q", injRes.Nodes[0].WG.DNS, injRes.Nodes[0].WG.PrivateKey)
+		}
+		if injRes.Nodes[1].UUID != dynUUID {
+			t.Errorf("адресная подстановка XRAY UUID: got %q, want %q", injRes.Nodes[1].UUID, dynUUID)
+		}
+
+		// Плейсхолдер секрета в нецелевом поле (комментарий/tag/PublicKey) не подставляется и даёт CodeVPNMissingClientConfig.
+		for _, badLeakJSON := range []string{
+			`{"containers":[{"container":"amnezia-awg2","awg":{"last_config":"[Interface]\nPrivateKey = ` + privKey + `\nAddress = 10.0.0.2/32\n\n[Peer]\n# $WIREGUARD_CLIENT_PRIVATE_KEY\nPublicKey = ` + pubKey + `\nEndpoint = node13.example:51820\nAllowedIPs = 0.0.0.0/0\n"}}]}`,
+			`{"containers":[{"container":"amnezia-xray","xray":{"last_config":"{\"outbounds\":[{\"protocol\":\"vless\",\"tag\":\"$XRAY_CLIENT_UUID\",\"settings\":{\"vnext\":[{\"address\":\"node1.example\",\"port\":443,\"users\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"encryption\":\"none\"}]}]}}]}"}}]}`,
+		} {
+			if _, _, _, lerr := ParseVPNWithVars(badLeakJSON, MaxInputBytes, vars); lerr == nil {
+				t.Errorf("ожидался отказ %s при секретном плейсхолдере в нецелевом поле", CodeVPNMissingClientConfig)
+			} else {
+				rtMustCode(t, lerr, CodeVPNMissingClientConfig)
+			}
+		}
+
+		// Отсечение слишком длинного base64 до декодирования и мульти-payload бюджет vpn:// в ParseBody.
+		oversizeB64 := "vpn://" + strings.Repeat("A", 4096)
+		if _, serr := UnpackVPNPayload(oversizeB64, 512); serr == nil || serr.Code != CodeTooLarge {
+			t.Errorf("UnpackVPNPayload oversize base64: получено %v, ожидался %s", serr, CodeTooLarge)
+		}
+		smallTok := rtPackVPN(t, 0x000000ff, []byte(`{"containers":[{"container":"amnezia-ssxray","shadowsocks":{"last_config":"{\"cipher\":\"aes-128-gcm\",\"password\":\"pw\",\"port\":8388,\"server\":\"node4.example\"}"}}]}`))
+		manyLines := strings.Repeat(smallTok+"\n", maxVPNPayloads+2)
+		if _, merr := ParseBody([]byte(manyLines)); merr == nil {
+			t.Errorf("ParseBody с >%d vpn:// должен вернуть %s", maxVPNPayloads, CodeTooLarge)
+		} else {
+			rtMustCode(t, merr, CodeTooLarge)
+		}
 	})
 }
 

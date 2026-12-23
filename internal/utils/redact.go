@@ -109,9 +109,15 @@ func redactProxyShareLinks(s string) string {
 			continue
 		}
 
-		if at := strings.IndexByte(rest, '@'); at >= 0 {
-			userinfo := rest[:at]
-			after := rest[at:]
+		authPart := rest
+		tail := ""
+		if cut := strings.IndexAny(rest, "?#"); cut >= 0 {
+			authPart = rest[:cut]
+			tail = rest[cut:]
+		}
+		if at := strings.LastIndexByte(authPart, '@'); at >= 0 {
+			userinfo := authPart[:at]
+			after := authPart[at:] + tail
 			if isAlreadyMasked(userinfo) {
 				b.WriteString(scheme)
 				b.WriteString("://")
@@ -122,14 +128,12 @@ func redactProxyShareLinks(s string) string {
 				b.WriteString(after)
 			}
 		} else {
-			// Base64-encoded links (vmess://, ssr://, legacy ss://) or opaque payloads without @.
-			body := rest
-			suffix := ""
-			if cut := strings.IndexAny(rest, "?#"); cut >= 0 {
-				body = rest[:cut]
-				suffix = rest[cut:]
-			}
+			// Base64-encoded links (vmess://, ssr://, legacy ss://, awg:///wireguard:// without @)
+			// or opaque payloads without @.
+			body := authPart
+			suffix := tail
 			isOpaque := lowerScheme == "vmess" || lowerScheme == "ssr" || lowerScheme == "ss" ||
+				lowerScheme == "awg" || lowerScheme == "wireguard" || lowerScheme == "wg" ||
 				(!strings.ContainsAny(body, ".:") && len(body) > 0)
 			if isOpaque && !isAlreadyMasked(body) {
 				b.WriteString(scheme)

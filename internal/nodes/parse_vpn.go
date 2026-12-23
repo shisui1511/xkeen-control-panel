@@ -14,6 +14,16 @@ import (
 	"strings"
 )
 
+const (
+	// maxVPNPayloads — предел числа сжатых контейнеров vpn:// в одном многострочном
+	// вводе или теле подписки (защита от мульти-payload zip-bomb на MIPSLE 128 МБ).
+	maxVPNPayloads = 16
+	// maxRecognizeVPNBytes — кумулятивный бюджет распакованных байт vpn:// на один вызов Recognize.
+	maxRecognizeVPNBytes int64 = 2 * MaxInputBytes
+	// maxParseBodyVPNBytes — кумулятивный бюджет распакованных байт vpn:// на один вызов ParseBody.
+	maxParseBodyVPNBytes int64 = 4 * MaxInputBytes
+)
+
 // UnpackVPNPayload безопасно декодирует контейнер vpn:// или содержимое .vpn:
 // принимает открытый JSON, ссылку vpn://<base64> либо чистый base64-блок Qt
 // qCompress (4-байтовый big-endian размер или сигнатура API v2 0x000000ff +
@@ -41,6 +51,10 @@ func UnpackVPNPayload(rawText string, limit int64) ([]byte, *SourceError) {
 	s = strings.Join(strings.Fields(s), "")
 	if s == "" {
 		return nil, NewError(CodeUnrecognized)
+	}
+	maxEnc := int64(base64.StdEncoding.EncodedLen(int(limit))) + 16
+	if int64(len(s)) > maxEnc {
+		return nil, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(limit)))
 	}
 	raw, err := decodeVPNBase64(s)
 	if err != nil {
@@ -75,6 +89,13 @@ func looksLikeZlibHeader(b []byte) bool {
 		return false
 	}
 	return (int(cmf)*256+int(flg))%31 == 0
+}
+
+func looksLikeZlibPayload(raw []byte) bool {
+	if len(raw) > 4 && looksLikeZlibHeader(raw[4:]) {
+		return true
+	}
+	return looksLikeZlibHeader(raw)
 }
 
 // unpackVPNBinary распаковывает бинарный блок после Base64. При strictVPN == false
@@ -165,21 +186,33 @@ func ParseVPN(rawText string, limit int64) (ParseResult, *CloudAPIConfig, []stri
 }
 
 // ParseVPNWithVars распаковывает и разбирает контейнер vpn:// или .vpn с
-// подстановкой $PRIMARY_DNS, $SECONDARY_DNS и переданных переменных vars
-// ($WIREGUARD_CLIENT_PRIVATE_KEY, $XRAY_CLIENT_UUID и т.д.).
+// подстановкой проверенных IP $PRIMARY_DNS/$SECONDARY_DNS и адресной подстановкой
+// переменных vars ($WIREGUARD_CLIENT_PRIVATE_KEY строго в поля приватного ключа,
+// $XRAY_CLIENT_UUID строго в users[].id / clients[].id).
 // Возвращает ParseResult, опциональный *CloudAPIConfig (для динамического
 // открытого HTTPS api_endpoint без локальных containers), список секретов
 // контейнера для маскирования и ошибку.
 func ParseVPNWithVars(rawText string, limit int64, vars map[string]string) (ParseResult, *CloudAPIConfig, []string, error) {
+	res, cloudCfg, secrets, _, err := parseVPNCounted(rawText, limit, vars)
+	return res, cloudCfg, secrets, err
+}
+
+func parseVPNCounted(rawText string, limit int64, vars map[string]string) (ParseResult, *CloudAPIConfig, []string, int64, error) {
 	unpacked, serr := UnpackVPNPayload(rawText, limit)
 	if serr != nil {
-		return ParseResult{Format: "vpn"}, nil, nil, serr
+		var spent int64
+		if serr.Code == CodeTooLarge && limit > 0 {
+			spent = limit
+		}
+		return ParseResult{Format: "vpn"}, nil, nil, spent, serr
 	}
+	spent := int64(len(unpacked))
 	v, jerr := decodeJSON(unpacked)
 	if jerr != nil {
-		return ParseResult{Format: "vpn"}, nil, nil, jerr
+		return ParseResult{Format: "vpn"}, nil, nil, spent, jerr
 	}
-	return parseVPNValue(v, vars)
+	res, cloudCfg, secrets, err := parseVPNValue(v, vars)
+	return res, cloudCfg, secrets, spent, err
 }
 
 type vpnExtracted struct {
@@ -197,8 +230,8 @@ func parseVPNValue(v any, vars map[string]string) (ParseResult, *CloudAPIConfig,
 	name := strings.TrimSpace(strOf(doc["name"]))
 	desc := strings.TrimSpace(strOf(doc["description"]))
 	hostName := strings.TrimSpace(pickStr(doc, "hostName", "host_name", "host"))
-	dns1 := orDefault(strings.TrimSpace(strOf(doc["dns1"])), "1.1.1.1")
-	dns2 := orDefault(strings.TrimSpace(strOf(doc["dns2"])), "1.0.0.1")
+	dns1 := cleanVPNDNS(strOf(doc["dns1"]), "1.1.1.1")
+	dns2 := cleanVPNDNS(strOf(doc["dns2"]), "1.0.0.1")
 	configVersion := intOf(doc["config_version"])
 	apiConfig := mapOf(doc["api_config"])
 
@@ -534,38 +567,177 @@ func pickContainerObj(cm map[string]any, keys ...string) map[string]any {
 	return cm
 }
 
-func substituteVPNVars(s, dns1, dns2 string, vars map[string]string) string {
+func cleanVPNDNS(raw, fallback string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return fallback
+	}
+	if ip := net.ParseIP(s); ip != nil {
+		return ip.String()
+	}
+	return fallback
+}
+
+func substituteVPNDNS(s, dns1, dns2 string) string {
 	if s == "" {
 		return s
 	}
 	out := strings.ReplaceAll(s, "$PRIMARY_DNS", dns1)
 	out = strings.ReplaceAll(out, "$SECONDARY_DNS", dns2)
-	if len(vars) == 0 {
+	return out
+}
+
+func substituteVPNDNSInValue(v any, dns1, dns2 string, depth int) any {
+	if depth > 16 || v == nil {
+		return v
+	}
+	switch x := v.(type) {
+	case string:
+		return substituteVPNDNS(x, dns1, dns2)
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[k] = substituteVPNDNSInValue(val, dns1, dns2, depth+1)
+		}
 		return out
-	}
-	keys := make([]string, 0, len(vars))
-	for k := range vars {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool {
-		if len(keys[i]) != len(keys[j]) {
-			return len(keys[i]) > len(keys[j])
+	case []any:
+		out := make([]any, len(x))
+		for i, val := range x {
+			out[i] = substituteVPNDNSInValue(val, dns1, dns2, depth+1)
 		}
-		return keys[i] < keys[j]
-	})
-	for _, k := range keys {
-		placeholder := k
-		if !strings.HasPrefix(placeholder, "$") {
-			placeholder = "$" + placeholder
+		return out
+	default:
+		return v
+	}
+}
+
+func lookupVPNVar(vars map[string]string, name string) string {
+	if len(vars) == 0 {
+		return ""
+	}
+	name = strings.TrimPrefix(name, "$")
+	if v := strings.TrimSpace(vars["$"+name]); v != "" {
+		return v
+	}
+	return strings.TrimSpace(vars[name])
+}
+
+func substituteExactVar(val, placeholder, secret string) string {
+	if val == "" || secret == "" || !strings.Contains(val, placeholder) {
+		return val
+	}
+	if strings.TrimSpace(val) == placeholder {
+		return secret
+	}
+	return strings.ReplaceAll(val, placeholder, secret)
+}
+
+// substituteWGQuickPrivateKey подставляет $WIREGUARD_CLIENT_PRIVATE_KEY строго
+// в значениях ключей PrivateKey / SecretKey wg-quick INI, никогда не раскрывая
+// приватный ключ в комментариях, имени узла или иных полях интерфейса/пира.
+func substituteWGQuickPrivateKey(iniText, privKey string) string {
+	if iniText == "" || privKey == "" || !strings.Contains(iniText, "$WIREGUARD_CLIENT_PRIVATE_KEY") {
+		return iniText
+	}
+	lines := strings.Split(iniText, "\n")
+	for i, rawLine := range lines {
+		trimmed := strings.TrimSpace(rawLine)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "[") {
+			continue
 		}
-		out = strings.ReplaceAll(out, placeholder, vars[k])
+		eq := strings.IndexByte(rawLine, '=')
+		if eq <= 0 {
+			continue
+		}
+		key := normAWGKey(rawLine[:eq])
+		if key != "privatekey" && key != "secretkey" {
+			continue
+		}
+		rhs := rawLine[eq+1:]
+		if strings.Contains(rhs, "$WIREGUARD_CLIENT_PRIVATE_KEY") {
+			lines[i] = rawLine[:eq+1] + strings.ReplaceAll(rhs, "$WIREGUARD_CLIENT_PRIVATE_KEY", privKey)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// extractWgQuickSecrets собирает секреты из строкового wg-quick INI до разбора,
+// чтобы при сбое ParseWgQuickConf они попадали в SkippedSecrets и маскировались.
+func extractWgQuickSecrets(iniText string) []string {
+	var out []string
+	for _, rawLine := range strings.Split(iniText, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "[") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		switch normAWGKey(k) {
+		case "privatekey", "secretkey", "presharedkey", "headerprotectionkey":
+			val := strings.TrimSpace(stripWgInlineComment(strings.TrimSpace(v)))
+			if val != "" && !strings.HasPrefix(val, "$") {
+				out = append(out, val)
+			}
+		}
 	}
 	return out
+}
+
+// substituteXrayClientUUID подставляет $XRAY_CLIENT_UUID строго в поле "id"
+// элементов массивов "users" и "clients" внутри JSON-дерева Xray.
+func substituteXrayClientUUID(v any, clientUUID string, depth int) {
+	if depth > 16 || v == nil || clientUUID == "" {
+		return
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		for _, arrKey := range []string{"users", "clients"} {
+			for _, item := range listOf(x[arrKey]) {
+				if u := mapOf(item); u != nil {
+					if idStr, ok := u["id"].(string); ok && strings.Contains(idStr, "$XRAY_CLIENT_UUID") {
+						u["id"] = substituteExactVar(idStr, "$XRAY_CLIENT_UUID", clientUUID)
+					}
+				}
+			}
+		}
+		for _, child := range x {
+			substituteXrayClientUUID(child, clientUUID, depth+1)
+		}
+	case []any:
+		for _, item := range x {
+			substituteXrayClientUUID(item, clientUUID, depth+1)
+		}
+	}
 }
 
 func hasUnresolvedVPNPlaceholder(s string) bool {
 	return strings.Contains(s, "$WIREGUARD_CLIENT_PRIVATE_KEY") ||
 		strings.Contains(s, "$XRAY_CLIENT_UUID")
+}
+
+func hasUnresolvedVPNPlaceholderInValue(v any, depth int) bool {
+	if depth > 16 || v == nil {
+		return false
+	}
+	switch x := v.(type) {
+	case string:
+		return hasUnresolvedVPNPlaceholder(x)
+	case map[string]any:
+		for _, child := range x {
+			if hasUnresolvedVPNPlaceholderInValue(child, depth+1) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range x {
+			if hasUnresolvedVPNPlaceholderInValue(item, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // extractVPNAWGContainer извлекает узлы из контейнеров amnezia-awg, amnezia-awg2
@@ -590,6 +762,7 @@ func extractVPNAWGContainer(
 		return nil, nil, true, nil
 	}
 
+	wgPrivVar := lookupVPNVar(vars, "WIREGUARD_CLIENT_PRIVATE_KEY")
 	var (
 		lcMap   map[string]any
 		iniText string
@@ -601,10 +774,7 @@ func extractVPNAWGContainer(
 		if s == "" {
 			return nil, nil, true, nil
 		}
-		s = substituteVPNVars(s, dns1, dns2, vars)
-		if hasUnresolvedVPNPlaceholder(s) {
-			return nil, nil, true, nil
-		}
+		s = substituteVPNDNS(s, dns1, dns2)
 		if s[0] == '{' {
 			decoded, jerr := decodeJSON([]byte(s))
 			if jerr != nil {
@@ -613,12 +783,20 @@ func extractVPNAWGContainer(
 			lcMap = mapOf(decoded)
 			secrets = append(secrets, credentialValues(lcMap)...)
 		} else if LooksLikeWgQuickConf(s) {
+			s = substituteWGQuickPrivateKey(s, wgPrivVar)
+			secrets = append(secrets, extractWgQuickSecrets(s)...)
+			if hasUnresolvedVPNPlaceholder(s) {
+				return nil, secrets, true, nil
+			}
 			iniText = s
 		} else {
+			if hasUnresolvedVPNPlaceholder(s) {
+				return nil, nil, true, nil
+			}
 			return nil, nil, false, NewError(CodeUnrecognized)
 		}
 	case map[string]any:
-		lcMap = v
+		lcMap, _ = substituteVPNDNSInValue(deepCopyMap(v), dns1, dns2, 0).(map[string]any)
 		secrets = append(secrets, credentialValues(lcMap)...)
 	default:
 		return nil, nil, false, NewError(CodeUnrecognized)
@@ -626,7 +804,9 @@ func extractVPNAWGContainer(
 
 	if lcMap != nil {
 		if cfg := strings.TrimSpace(strOf(lcMap["config"])); cfg != "" {
-			cfg = substituteVPNVars(cfg, dns1, dns2, vars)
+			cfg = substituteVPNDNS(cfg, dns1, dns2)
+			cfg = substituteWGQuickPrivateKey(cfg, wgPrivVar)
+			secrets = append(secrets, extractWgQuickSecrets(cfg)...)
 			if hasUnresolvedVPNPlaceholder(cfg) {
 				return nil, secrets, true, nil
 			}
@@ -668,16 +848,22 @@ func extractVPNAWGContainer(
 	if lcMap == nil {
 		return nil, secrets, true, nil
 	}
-	priv := substituteVPNVars(strings.TrimSpace(pickStr(lcMap, "client_priv_key", "client_private_key", "private_key", "privateKey")), dns1, dns2, vars)
-	pub := substituteVPNVars(strings.TrimSpace(pickStr(lcMap, "server_pub_key", "server_public_key", "public_key", "publicKey")), dns1, dns2, vars)
-	psk := substituteVPNVars(strings.TrimSpace(pickStr(lcMap, "psk_key", "preshared_key", "pre_shared_key", "preSharedKey")), dns1, dns2, vars)
-	if hasUnresolvedVPNPlaceholder(priv) || priv == "" || pub == "" {
+	priv := substituteExactVar(
+		strings.TrimSpace(pickStr(lcMap, "client_priv_key", "client_private_key", "private_key", "privateKey")),
+		"$WIREGUARD_CLIENT_PRIVATE_KEY",
+		wgPrivVar,
+	)
+	pub := strings.TrimSpace(pickStr(lcMap, "server_pub_key", "server_public_key", "public_key", "publicKey"))
+	psk := strings.TrimSpace(pickStr(lcMap, "psk_key", "preshared_key", "pre_shared_key", "preSharedKey"))
+	host := strings.TrimSpace(orDefault(pickStr(lcMap, "hostName", "host_name", "host", "server"), rootHost))
+	if hasUnresolvedVPNPlaceholder(priv) || hasUnresolvedVPNPlaceholder(pub) ||
+		hasUnresolvedVPNPlaceholder(psk) || hasUnresolvedVPNPlaceholder(host) ||
+		priv == "" || pub == "" {
 		return nil, secrets, true, nil
 	}
 	if !validWgQuickKey(priv) || !validWgQuickKey(pub) || (psk != "" && !validWgQuickKey(psk)) {
 		return nil, secrets, false, NewError(CodeUnrecognized)
 	}
-	host := strings.TrimSpace(orDefault(pickStr(lcMap, "hostName", "host_name", "host", "server"), rootHost))
 	port := intOf(lcMap["port"])
 	if port == 0 {
 		port = intOf(sub["port"])
@@ -698,10 +884,15 @@ func extractVPNAWGContainer(
 	}
 	var dnsList []string
 	if d := strListOf(lcMap["dns"]); len(d) > 0 {
-		dnsList = d
-	} else {
-		d1 := orDefault(strings.TrimSpace(strOf(lcMap["dns1"])), dns1)
-		d2 := orDefault(strings.TrimSpace(strOf(lcMap["dns2"])), dns2)
+		for _, item := range d {
+			if ip := net.ParseIP(strings.TrimSpace(item)); ip != nil {
+				dnsList = append(dnsList, ip.String())
+			}
+		}
+	}
+	if len(dnsList) == 0 {
+		d1 := cleanVPNDNS(strOf(lcMap["dns1"]), dns1)
+		d2 := cleanVPNDNS(strOf(lcMap["dns2"]), dns2)
 		if d1 != "" {
 			dnsList = append(dnsList, d1)
 		}
@@ -874,31 +1065,36 @@ func extractVPNXrayContainer(
 		return nil, nil, true, nil
 	}
 
-	var data []byte
+	var lcVal any
 	switch v := rawLC.(type) {
 	case string:
 		s := strings.TrimSpace(v)
 		if s == "" {
 			return nil, nil, true, nil
 		}
-		s = substituteVPNVars(s, dns1, dns2, vars)
-		if hasUnresolvedVPNPlaceholder(s) {
-			return nil, nil, true, nil
+		s = substituteVPNDNS(s, dns1, dns2)
+		dec, jerr := decodeJSON([]byte(s))
+		if jerr != nil {
+			if hasUnresolvedVPNPlaceholder(s) {
+				return nil, nil, true, nil
+			}
+			return nil, nil, false, jerr
 		}
-		data = []byte(s)
+		lcVal = dec
 	case map[string]any:
-		raw := marshalIndent(v)
-		raw = substituteVPNVars(raw, dns1, dns2, vars)
-		if hasUnresolvedVPNPlaceholder(raw) {
-			return nil, nil, true, nil
-		}
-		data = []byte(raw)
+		lcVal = substituteVPNDNSInValue(deepCopyMap(v), dns1, dns2, 0)
 	default:
 		return nil, nil, false, NewError(CodeUnrecognized)
 	}
 
-	xres, err := ParseXray(data)
-	secrets := append([]string(nil), xres.SkippedSecrets...)
+	substituteXrayClientUUID(lcVal, lookupVPNVar(vars, "XRAY_CLIENT_UUID"), 0)
+	secrets := credentialValues(lcVal)
+	if hasUnresolvedVPNPlaceholderInValue(lcVal, 0) {
+		return nil, secrets, true, nil
+	}
+
+	xres, err := parseXrayValue(lcVal)
+	secrets = append(secrets, xres.SkippedSecrets...)
 	if err != nil {
 		return nil, secrets, false, asSourceError(err)
 	}
@@ -930,30 +1126,26 @@ func extractVPNSSContainer(
 		if s == "" {
 			return nil, nil, true, nil
 		}
-		s = substituteVPNVars(s, dns1, dns2, vars)
-		if hasUnresolvedVPNPlaceholder(s) {
-			return nil, nil, true, nil
-		}
+		s = substituteVPNDNS(s, dns1, dns2)
 		dec, jerr := decodeJSON([]byte(s))
 		if jerr != nil {
+			if hasUnresolvedVPNPlaceholder(s) {
+				return nil, nil, true, nil
+			}
 			return nil, nil, false, jerr
 		}
 		lcVal = dec
 	case map[string]any:
-		s := substituteVPNVars(marshalIndent(v), dns1, dns2, vars)
-		if hasUnresolvedVPNPlaceholder(s) {
-			return nil, nil, true, nil
-		}
-		dec, jerr := decodeJSON([]byte(s))
-		if jerr != nil {
-			return nil, nil, false, jerr
-		}
-		lcVal = dec
+		lcVal = substituteVPNDNSInValue(deepCopyMap(v), dns1, dns2, 0)
 	default:
 		return nil, nil, false, NewError(CodeUnrecognized)
 	}
 
+	substituteXrayClientUUID(lcVal, lookupVPNVar(vars, "XRAY_CLIENT_UUID"), 0)
 	secrets := credentialValues(lcVal)
+	if hasUnresolvedVPNPlaceholderInValue(lcVal, 0) {
+		return nil, secrets, true, nil
+	}
 	lcMap := mapOf(lcVal)
 	if lcMap == nil {
 		return nil, secrets, false, NewError(CodeUnrecognized)

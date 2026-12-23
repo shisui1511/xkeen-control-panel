@@ -964,6 +964,22 @@ func TestRouterPreviewDupSubscription(t *testing.T) {
 		if ssrfRes.Err == nil || ssrfRes.Err.Code != nodes.CodeSSRFBlocked {
 			t.Errorf("fetchCloudRaw на 127.0.0.1: ожидался %s, получено %+v", nodes.CodeSSRFBlocked, ssrfRes.Err)
 		}
+
+		// 9. Запрет HTTP-редиректов (301/302/307/308) для credential-bearing POST
+		// в cloudHTTPClient без мутации базового клиента.
+		baseCl := utils.SafeHTTPClient(5 * time.Second)
+		cloudCl := cloudHTTPClient(baseCl)
+		if baseCl.CheckRedirect != nil {
+			t.Error("cloudHTTPClient мутировал базовый SafeHTTPClient")
+		}
+		if cloudCl.CheckRedirect == nil || !errors.Is(cloudCl.CheckRedirect(req, nil), http.ErrUseLastResponse) {
+			t.Error("cloudHTTPClient должен запрещать редиректы через http.ErrUseLastResponse")
+		}
+		for _, redirStatus := range []int{http.StatusMovedPermanently, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+			if _, _, rerr := evaluateCloudResponse(redirStatus, http.Header{"Location": {"http://gw.example/leak"}}, nil, *cfg, vars1, now); rerr == nil || rerr.HTTPStatus != redirStatus {
+				t.Errorf("evaluateCloudResponse(%d): ожидался отказ со статусом %d, получено %+v", redirStatus, redirStatus, rerr)
+			}
+		}
 	})
 }
 

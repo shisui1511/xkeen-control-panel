@@ -33,9 +33,10 @@ func rtNodeTag(i int) string {
 // ожидаемых (xrayNo, mihomoNo); любой другой отказ — ошибка проверки.
 func rtEmitAll(t *testing.T, nodes []Node, xrayNo, mihomoNo map[string]string) (obs, px []map[string]any) {
 	t.Helper()
+	caps := rtXrayCaps(t)
 	for i, n := range nodes {
 		name := "Узел " + strconv.Itoa(i+1)
-		ob, err := XrayOutbound(n, rtNodeTag(i))
+		ob, err := XrayOutboundWithCaps(n, rtNodeTag(i), caps)
 		if err != nil {
 			var se *SourceError
 			if !errors.As(err, &se) || xrayNo[n.Protocol+"/"+se.Code] == "" && xrayNo["*/"+se.Code] == "" {
@@ -316,12 +317,18 @@ func TestRouterParseSingbox(t *testing.T) {
 	}
 
 	// Оба ядра получают эмиттер; невыразимое — код причины.
+	caps := rtXrayCaps(t)
 	xrayNo := map[string]string{
 		"shadowsocks/" + CodeSSPluginXray: "x", "tuic/" + CodeTUICXray: "x",
 	}
+	wantObs := 6
+	if !caps.XrayHysteria2.OK {
+		xrayNo["hysteria2/"+CodeNeedsXray] = "x"
+		wantObs = 5
+	}
 	obs, px := rtEmitAll(t, res.Nodes, xrayNo, nil)
-	if len(obs) != 6 || len(px) != 8 {
-		t.Errorf("эмиссия: outbound Xray %d (ожидалось 6), прокси Mihomo %d (ожидалось 8)", len(obs), len(px))
+	if len(obs) != wantObs || len(px) != 8 {
+		t.Errorf("эмиссия: outbound Xray %d (ожидалось %d), прокси Mihomo %d (ожидалось 8)", len(obs), wantObs, len(px))
 	}
 	work := rtParseWork(t)
 	redact := rtRedactNodes(res.Nodes...)

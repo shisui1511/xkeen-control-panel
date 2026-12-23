@@ -373,11 +373,22 @@ func evaluateBody(body []byte, contentType string) (parsed, *nodes.SourceError) 
 		case stubs > 0:
 			return out, nodes.NewError(nodes.CodeAllStubs)
 		case len(res.Skipped) > 0:
-			return out, nodes.NewError(res.Skipped[0].Code)
+			return out, skippedSourceError(res.Skipped[0])
 		}
 		return out, nodes.NewError(nodes.CodeEmptyResponse)
 	}
 	return out, nil
+}
+
+func skippedSourceError(sk nodes.Skipped) *nodes.SourceError {
+	e := nodes.NewError(sk.Code)
+	if len(sk.Params) > 0 {
+		e.Params = make(map[string]string, len(sk.Params))
+		for k, v := range sk.Params {
+			e.Params[k] = v
+		}
+	}
+	return e
 }
 
 // kernelOutcome — итог запроса и разбора под одно ядро. Ref задан, когда рабочий

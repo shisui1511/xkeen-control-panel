@@ -219,15 +219,30 @@ func skippedLinkName(line string) string {
 // parseLinks разбирает список ссылок построчно: пустые строки и комментарии # пропускаются.
 func parseLinks(text string) (ParseResult, error) {
 	res := ParseResult{Format: "links"}
+	var (
+		vpnCount int
+		vpnBytes int64
+	)
 	for i, raw := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		if scheme, _, ok := strings.Cut(line, "://"); ok && strings.EqualFold(scheme, "vpn") {
-			vpnRes, cloudCfg, secrets, err := ParseVPN(line, MaxInputBytes)
+			vpnCount++
+			rem := maxParseBodyVPNBytes - vpnBytes
+			if vpnCount > maxVPNPayloads || rem <= 0 {
+				return res, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(maxParseBodyVPNBytes)))
+			}
+			perLimit := min(int64(MaxInputBytes), rem)
+			vpnRes, cloudCfg, secrets, spent, err := parseVPNCounted(line, perLimit, nil)
+			vpnBytes += spent
 			res.SkippedSecrets = append(res.SkippedSecrets, secrets...)
 			if err != nil {
+				var se *SourceError
+				if errors.As(err, &se) && se.Code == CodeTooLarge && perLimit < int64(MaxInputBytes) {
+					return res, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(maxParseBodyVPNBytes)))
+				}
 				res.Skipped = append(res.Skipped, skippedFrom(asSourceError(err), i+1, "", "vpn://"))
 				continue
 			}
