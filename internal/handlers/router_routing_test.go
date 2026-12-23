@@ -29,6 +29,7 @@ import (
 
 	"github.com/shisui1511/xkeen-control-panel/internal/config"
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
+	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/proxyping"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routerprofile"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/speedtest"
@@ -3071,6 +3072,71 @@ func TestRouterRoutingProtected(t *testing.T) {
 		}
 		if _, exists := afterReset.object(t)["dashboard_layout"]; exists {
 			t.Error("GET /api/settings: dashboard_layout остался после сброса null")
+		}
+	})
+
+	// Контракт восстановления configlayer.Store из резервной копии state.json.prev
+	// и гарантии FlushSync после UpdateNoSync (161 S06).
+	t.Run("configlayer-store-prev-and-flush-sync", func(t *testing.T) {
+		dir := t.TempDir()
+		st := configlayer.NewStore(dir, nil)
+
+		if err := st.Update(func(s *configlayer.State) error {
+			s.Live["s06_prev"] = json.RawMessage(`{"v":1}`)
+			return nil
+		}); err != nil {
+			t.Fatalf("Store.Update (v1): %v", err)
+		}
+		if err := st.UpdateNoSync(func(s *configlayer.State) error {
+			s.Live["s06_prev"] = json.RawMessage(`{"v":2}`)
+			return nil
+		}); err != nil {
+			t.Fatalf("Store.UpdateNoSync (v2): %v", err)
+		}
+		if err := st.FlushSync(); err != nil {
+			t.Fatalf("Store.FlushSync: %v", err)
+		}
+
+		// После FlushSync состояние v2 доступно новому экземпляру, а v1 лежит в state.json.prev (0600).
+		reopened := configlayer.NewStore(dir, nil).Snapshot()
+		if !configlayer.SectionEqual(reopened.Live["s06_prev"], json.RawMessage(`{"v":2}`)) {
+			t.Errorf("состояние после FlushSync = %q, ожидалось {\"v\":2}", reopened.Live["s06_prev"])
+		}
+		prevPath := filepath.Join(dir, configlayer.StateFileName+".prev")
+		fi, err := os.Stat(prevPath)
+		if err != nil {
+			t.Fatalf("резервная копия %s не найдена: %v", prevPath, err)
+		}
+		if perm := fi.Mode().Perm(); perm != 0o600 {
+			t.Errorf("права %s = %#o, ожидались 0600", prevPath, perm)
+		}
+
+		// Повреждение основного state.json восстанавливается из state.json.prev без SchemaReset.
+		statePath := filepath.Join(dir, configlayer.StateFileName)
+		if err := os.WriteFile(statePath, []byte("{corrupted"), 0o600); err != nil {
+			t.Fatalf("запись повреждённого state.json: %v", err)
+		}
+		recovered := configlayer.NewStore(dir, nil).Snapshot()
+		if recovered.Notices.SchemaReset {
+			t.Error("восстановление из state.json.prev не должно выставлять SchemaReset")
+		}
+		if !configlayer.SectionEqual(recovered.Live["s06_prev"], json.RawMessage(`{"v":1}`)) {
+			t.Errorf("восстановленное состояние из .prev = %q, ожидалось {\"v\":1}", recovered.Live["s06_prev"])
+		}
+
+		// При повреждении обоих файлов срабатывает resetState с резервной копией.
+		if err := os.WriteFile(statePath, []byte("{corrupted"), 0o600); err != nil {
+			t.Fatalf("запись повреждённого state.json: %v", err)
+		}
+		if err := os.WriteFile(prevPath, []byte("{corrupted"), 0o600); err != nil {
+			t.Fatalf("запись повреждённого state.json.prev: %v", err)
+		}
+		resetSnap := configlayer.NewStore(dir, nil).Snapshot()
+		if !resetSnap.Notices.SchemaReset {
+			t.Error("при повреждении обоих файлов ожидался SchemaReset=true")
+		}
+		if resetSnap.Notices.SchemaResetBackup == "" {
+			t.Error("при SchemaReset не указан путь резервной копии SchemaResetBackup")
 		}
 	})
 }
