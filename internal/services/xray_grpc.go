@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,12 +21,27 @@ var (
 	ErrServiceStopped = errors.New("Xray gRPC service stopped")
 )
 
+// defaultXrayGRPCIdleDuration — пауза простоя перед закрытием grpc.ClientConn.
+// Меньше периода опроса LimitsService (10 с), чтобы соединение закрывалось между
+// опросами, а не висело открытым бесконечно.
+const defaultXrayGRPCIdleDuration = 5 * time.Second
+
+// grpcConnSlot держит одно открытое gRPC-соединение с его адресом и счётчиком
+// активных держателей. При смене целевого адреса старый слот помечается retired
+// и закрывается, как только освободится последний активный RPC.
+type grpcConnSlot struct {
+	conn    *grpc.ClientConn
+	addr    string
+	refs    int
+	retired bool
+}
+
 // XrayGRPCService manages an on-demand, reference-counted gRPC connection to Xray.
 type XrayGRPCService struct {
 	addr           string
+	addrResolver   func() string
 	mu             sync.Mutex
-	conn           *grpc.ClientConn
-	refCount       int
+	slot           *grpcConnSlot
 	idleTimer      *time.Timer
 	idleDuration   time.Duration
 	stopped        bool
@@ -36,7 +52,7 @@ type XrayGRPCService struct {
 func NewXrayGRPCService(addr string) *XrayGRPCService {
 	return &XrayGRPCService{
 		addr:         addr,
-		idleDuration: 30 * time.Second,
+		idleDuration: defaultXrayGRPCIdleDuration,
 	}
 }
 
@@ -45,6 +61,15 @@ func (s *XrayGRPCService) SetActiveKernelFunc(fn func() string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.activeKernelFn = fn
+}
+
+// SetAddrResolver задаёт функцию динамического определения адреса Xray gRPC API
+// (например из FindXrayAPIFragment). Пустой результат функции использует
+// базовый адрес, переданный в NewXrayGRPCService.
+func (s *XrayGRPCService) SetAddrResolver(fn func() string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.addrResolver = fn
 }
 
 // Start starts the service.
@@ -56,28 +81,64 @@ func (s *XrayGRPCService) Start() {
 // along with a release function. The caller MUST call release() when finished.
 func (s *XrayGRPCService) Acquire(ctx context.Context) (*xrayapi.Client, func(), error) {
 	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return nil, nil, ErrServiceStopped
+	}
+	kernelFn := s.activeKernelFn
+	resolver := s.addrResolver
+	fallbackAddr := s.addr
+	s.mu.Unlock()
+
+	if kernelFn != nil {
+		kernel := kernelFn()
+		if kernel != "xray" {
+			return nil, nil, fmt.Errorf("%w (active: %s)", ErrKernelNotXray, kernel)
+		}
+	}
+
+	targetAddr := fallbackAddr
+	if resolver != nil {
+		if resolved := strings.TrimSpace(resolver()); resolved != "" {
+			targetAddr = resolved
+		}
+	}
+
+	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if s.stopped {
 		return nil, nil, ErrServiceStopped
 	}
 
-	if s.activeKernelFn != nil {
-		kernel := s.activeKernelFn()
-		if kernel != "xray" {
-			return nil, nil, fmt.Errorf("%w (active: %s)", ErrKernelNotXray, kernel)
+	// Если адрес API изменился относительно текущего соединения, закрываем
+	// старое немедленно (когда refs == 0) или переводим в retired до завершения
+	// активных RPC.
+	if s.slot != nil && s.slot.addr != targetAddr {
+		if s.idleTimer != nil {
+			s.idleTimer.Stop()
+			s.idleTimer = nil
 		}
+		if s.slot.refs == 0 {
+			_ = s.slot.conn.Close()
+		} else {
+			s.slot.retired = true
+		}
+		s.slot = nil
 	}
 
-	if s.conn == nil {
+	if s.slot == nil {
 		conn, err := grpc.NewClient(
-			s.addr,
+			targetAddr,
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
 		)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to connect to Xray gRPC: %w", err)
 		}
-		s.conn = conn
+		s.slot = &grpcConnSlot{
+			conn: conn,
+			addr: targetAddr,
+		}
 	}
 
 	if s.idleTimer != nil {
@@ -85,34 +146,38 @@ func (s *XrayGRPCService) Acquire(ctx context.Context) (*xrayapi.Client, func(),
 		s.idleTimer = nil
 	}
 
-	s.refCount++
+	slot := s.slot
+	slot.refs++
 
 	var once sync.Once
 	release := func() {
 		once.Do(func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			s.refCount--
-			if s.refCount <= 0 {
-				s.refCount = 0
-				if !s.stopped && s.conn != nil {
-					if s.idleTimer != nil {
-						s.idleTimer.Stop()
-					}
-					s.idleTimer = time.AfterFunc(s.idleDuration, func() {
-						s.mu.Lock()
-						defer s.mu.Unlock()
-						if s.refCount == 0 && s.conn != nil && !s.stopped {
-							_ = s.conn.Close()
-							s.conn = nil
-						}
-					})
-				}
+			slot.refs--
+			if slot.refs > 0 {
+				return
 			}
+			slot.refs = 0
+			if slot.retired || s.stopped || s.slot != slot {
+				_ = slot.conn.Close()
+				return
+			}
+			if s.idleTimer != nil {
+				s.idleTimer.Stop()
+			}
+			s.idleTimer = time.AfterFunc(s.idleDuration, func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if s.slot == slot && slot.refs == 0 && !s.stopped {
+					_ = slot.conn.Close()
+					s.slot = nil
+				}
+			})
 		})
 	}
 
-	return xrayapi.NewClient(s.conn), release, nil
+	return xrayapi.NewClient(slot.conn), release, nil
 }
 
 // BalancerTarget читает текущую цель для опроса «Сейчас» страницы «Прокси».
@@ -154,8 +219,12 @@ func (s *XrayGRPCService) Stop() {
 		s.idleTimer = nil
 	}
 
-	if s.conn != nil {
-		_ = s.conn.Close()
-		s.conn = nil
+	if s.slot != nil {
+		if s.slot.refs == 0 {
+			_ = s.slot.conn.Close()
+		} else {
+			s.slot.retired = true
+		}
+		s.slot = nil
 	}
 }

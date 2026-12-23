@@ -186,8 +186,9 @@ func (s *Service) AccessLog() (AccessLogView, error) {
 // запускается: исход перезапуска deferred, решение за интерфейсом (D-17).
 //
 // dirOK проверяет путь журнала: вернув очищенный путь и true, он разрешает
-// создать каталог журнала (MkdirAll 0755) до запуска конвейера; false — каталог
-// не трогается, включение идёт. nil — каталог не создаётся. Сбой создания
+// создать каталог журнала (MkdirAll 0755) до запуска конвейера; false — путь
+// вне разрешённого корня журналов, включение отклоняется ошибкой до запуска
+// конвейера. nil — проверка и создание каталога пропускаются. Сбой создания
 // каталога — ошибка, конвейер не запускается.
 func (s *Service) SetAccessLog(ctx context.Context, enabled, ackComments bool, dirOK func(path string) (string, bool)) (configlayer.ApplyView, error) {
 	if err := s.needXray(configlayer.KernelXray); err != nil {
@@ -222,14 +223,15 @@ func (s *Service) SetAccessLog(ctx context.Context, enabled, ackComments bool, d
 	return s.takeAccess(ctx, path, ackComments)
 }
 
-// ensureLogDir создаёт каталог журнала, если путь прошёл проверку dirOK.
+// ensureLogDir проверяет путь журнала через dirOK и создаёт каталог журнала.
+// При отказе dirOK включение отклоняется до запуска конвейера.
 func ensureLogDir(path string, dirOK func(string) (string, bool)) error {
 	if dirOK == nil {
 		return nil
 	}
 	clean, ok := dirOK(path)
 	if !ok {
-		return nil
+		return errCode(configlayer.IssueCoreSectionInvalid, "key", accessKey)
 	}
 	return os.MkdirAll(filepath.Dir(clean), 0o755)
 }

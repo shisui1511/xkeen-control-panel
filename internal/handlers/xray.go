@@ -92,16 +92,37 @@ func (a *API) XrayGRPCMonitoring(w http.ResponseWriter, r *http.Request) {
 
 	info := services.FindXrayAPIFragmentLegacy(a.cfg.XRayConfigDir)
 
-	// У блока api один владелец: блок, который ведёт слой (файл панели или
-	// маршрутизация Xray, взятая панелью), переключатель мониторинга не трогает.
-	// Проверка идёт до любой записи.
+	// У блока api один владелец: блок, который ведёт слой (файл панели,
+	// маршрутизация Xray или управляемые секции inbounds/policy/other,
+	// ключи которых пересекаются с 00_api.json), переключатель мониторинга
+	// не трогает. Проверка идёт до любой записи.
 	if a.configLayer != nil {
 		panelFile := info.APIPresent && configlayer.IsPanelFileName(configlayer.KernelXray, filepath.Base(info.Path))
-		xrayTaken := false
-		if x := a.configLayer.Snapshot().Routing.Xray; x != nil && x.Taken {
-			xrayTaken = true
+		snap := a.configLayer.Snapshot()
+		xrayTaken := snap.Routing.Xray != nil && snap.Routing.Xray.Taken
+		sectionManaged := false
+		for _, id := range []string{"inbounds", "policy", "other"} {
+			if sec, ok := snap.Cores.Xray[id]; ok && (sec.Taken || sec.Desired) {
+				sectionManaged = true
+				break
+			}
 		}
-		if panelFile || xrayTaken {
+		if !sectionManaged {
+			if st, err := a.configLayer.ReadState(); err == nil {
+				for _, desired := range []map[string]configlayer.CoreSection{
+					configlayer.DesiredCores(st.Applied),
+					configlayer.DesiredCores(st.Draft),
+				} {
+					if desired[configlayer.SectionXrayInbounds].Managed ||
+						desired[configlayer.SectionXrayPolicy].Managed ||
+						desired[configlayer.SectionXrayOther].Managed {
+						sectionManaged = true
+						break
+					}
+				}
+			}
+		}
+		if panelFile || xrayTaken || sectionManaged {
 			JSONErrorCode(w, http.StatusConflict, "xray_api_managed", a.t(r, "xray.api_managed"))
 			return
 		}

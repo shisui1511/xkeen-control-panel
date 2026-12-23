@@ -460,6 +460,9 @@ func main() {
 	limitsSvc := services.NewLimitsService(cfg.DataDir)
 	trafficQuotaSvc := services.NewTrafficQuotaService(cfg.DataDir, cfg.MihomoSecret, api.MihomoService())
 	xrayGRPCSvc := services.NewXrayGRPCService(fmt.Sprintf("127.0.0.1:%d", cfg.XRayAPIPort))
+	xrayGRPCSvc.SetAddrResolver(func() string {
+		return services.FindXrayAPIFragment(cfg.XRayConfigDir).Addr
+	})
 	wireTelemetryHooks(api, kernelSvc, limitsSvc, trafficQuotaSvc, xrayGRPCSvc)
 
 	limitsSvc.Start()

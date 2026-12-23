@@ -100,6 +100,11 @@ func ValidateXray(ctx context.Context, tmpBase string, roots Roots, bin string, 
 	if err := overlayXrayRouting(tmp, plan.Routing); err != nil {
 		return notRun(KernelXray, err)
 	}
+	// Нейтрализуем log.access/log.error во временном зеркале: Xray >= 26.11.9
+	// при -test открывает пути из секции log с O_CREATE на реальной ФС.
+	if err := services.SanitizeXrayMirrorLogs(tmp); err != nil {
+		return notRun(KernelXray, err)
+	}
 
 	return ValidateXrayTree(ctx, bin, tmp, roots.Xray, env)
 }
@@ -108,6 +113,9 @@ func ValidateXray(ctx context.Context, tmpBase string, roots Roots, bin string, 
 func ValidateXrayTree(ctx context.Context, bin, tmp, assetsDir string, env func(dir string) []string) ValidationResult {
 	if bin == "" {
 		return skippedResult(KernelXray, NoteKernelNotInstalled)
+	}
+	if err := services.SanitizeXrayMirrorLogs(tmp); err != nil {
+		return notRun(KernelXray, err)
 	}
 	// Проверка не идёт во время операции XKeen над ядром; ожидание не съедает
 	// её таймаут (services.AcquireKernelHelper).

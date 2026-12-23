@@ -693,33 +693,31 @@ func TestRouterAccessLogEmptyAccess(t *testing.T) {
 
 	t.Run("outside_root", func(t *testing.T) {
 		c := e.with(t)
-		t.Cleanup(func() {
-			// Сбрасываем LastAccess с запрещённого пути на штатный каталог журналов,
-			// иначе после Release() в state.json останется /opt/etc/xray/rt.log.
-			rc := e.with(t)
-			rc.rtAccSaveForm("возврат штатного пути каталога журналов", &pathA)
-			rc.rtRtApplyOK("возврат штатного пути каталога журналов")
-			_ = rc.rtAccPost(false, false)
+		sec := rtCoresSection(c.rtCoresView("xray"), "log")
+		if sec == nil {
+			t.Fatal("в виде Xray нет секции log")
+		}
+		form, _ := sec["form"].(map[string]any)
+		if form == nil {
+			form = map[string]any{}
+		}
+		form["access"] = denied
+		advanced, _ := sec["advanced"].(string)
+		sv := c.rtCoresPost("/save", map[string]any{"kernel": "xray", "section": "log", "form": form, "advanced": advanced})
+		c.rtRtExpect("сохранение пути вне каталога журналов", sv, http.StatusBadRequest, "core_section_invalid")
+
+		// Проверка валидатором /api/config/validate с путём вне /opt/var/log не
+		// создаёт файл на реальной ФС: зеркало санитизирует log в "none".
+		valBody := `{"log":{"access":"` + denied + `","error":"` + denied + `","loglevel":"warning"}}`
+		val := c.call(http.MethodPost, "/api/config/validate", map[string]any{
+			"path":    filepath.Join(rtRtXrayDir, configlayer.PanelXrayLogFile),
+			"content": valBody,
 		})
-		c.rtAccSaveForm("путь вне каталога журналов", &denied)
-		c.rtRtApplyOK("путь вне каталога журналов")
-		st := c.rtAccStatus()
-		if st["path_denied"] != true {
-			t.Errorf("статус для пути вне /opt/var/log: path_denied %v, ожидалось true", st["path_denied"])
+		if val.Status != http.StatusOK {
+			t.Fatalf("POST /api/config/validate: %d %s", val.Status, val.Code)
 		}
-		r := c.call(http.MethodGet, rtAccStatusPath, nil)
-		if r.Status != http.StatusOK {
-			t.Fatalf("GET %s: %d %s", rtAccStatusPath, r.Status, r.Code)
-		}
-		report, _ := r.object(t)["report"].(map[string]any)
-		if entries, _ := report["entries"].([]any); len(entries) != 0 {
-			t.Errorf("для запрещённого пути в отчёте %d записей, ожидалось 0", len(entries))
-		}
-		if core != "xray" {
-			_, statErr := os.Stat(denied)
-			routertest.Verdict(t, statErr != nil,
-				routertest.Known("arm64/mihomo", "xray-validate-test-creates-outside-root-access-log"),
-				"панель создала журнал по пути вне /opt/var/log")
+		if _, statErr := os.Stat(denied); statErr == nil {
+			t.Errorf("панель создала журнал по пути вне /opt/var/log (%s)", denied)
 		}
 	})
 }

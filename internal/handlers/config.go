@@ -873,6 +873,12 @@ func copyDirConfigs(srcDir, dstDir string, targetFilename string, newContent str
 		}
 	}
 
+	if detectKernelFromPath(filepath.Join(srcDir, targetFilename)) == "xray" {
+		if err := services.SanitizeXrayMirrorLogs(dstDir); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 

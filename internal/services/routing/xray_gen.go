@@ -750,6 +750,7 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 	fallbackOK := s.xrayModeAvailable(configlayer.FeatureXrayFallbackGroup)
 	apiOK := s.xrayModeAvailable(configlayer.FeatureXrayHotSwapAPI)
 	apiPort := s.xrayAPIPort()
+	apiInbound := xrayAPIInboundPresent(in)
 	forceTags := xrayForceProxyTags(in)
 	var forceGroup *Group
 	if g, ok := forceProxyTarget(in, groups.Items, configlayer.KernelXray); ok && len(forceTags) > 0 {
@@ -759,7 +760,7 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 	parts := []string{
 		xrayGenID, string(in.Mode), s.d.GOARCH,
 		strconv.FormatBool(autoOK), strconv.FormatBool(fallbackOK),
-		strconv.FormatBool(in.Routing.XrayAPIInbound),
+		strconv.FormatBool(apiInbound),
 		strconv.FormatBool(in.Routing.XrayForeignAPI), strconv.FormatBool(in.Routing.XrayObservatory),
 		strconv.FormatBool(apiOK), strconv.Itoa(apiPort),
 		string(in.Sections[GroupsSection]), string(in.Sections[RulesSection]), string(in.Sections[ProbeSection]),
@@ -791,7 +792,7 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 	b := newXrayBuild(xrayBuild{
 		groups: groups.Items, rules: rules, probe: probe, catalog: cat.Xray,
 		live: liveSelection(in.Live), autoOK: autoOK, fallbackOK: fallbackOK,
-		apiInbound: in.Routing.XrayAPIInbound,
+		apiInbound: apiInbound,
 		forceTags:  forceTags, forceGroup: forceGroup,
 		foreignAPI: in.Routing.XrayForeignAPI, foreignObservatory: in.Routing.XrayObservatory,
 		apiOK: apiOK, apiPort: apiPort,
@@ -836,6 +837,33 @@ func forceGroupID(g *Group) string {
 		return ""
 	}
 	return g.ID
+}
+
+// xrayAPIInboundPresent сообщает, есть ли входящий с тегом "api" в итоговой
+// раскладке Xray: либо в чужих файлах (in.Routing.XrayAPIInbound), либо во
+// взятой панелью секции inbounds (ScanXrayKeyFiles пропускает файлы панели,
+// поэтому после взятия inbounds чужой флаг сбрасывается, а входящий остаётся
+// в 03_inbounds.xcp-inbounds.json).
+func xrayAPIInboundPresent(in configlayer.Input) bool {
+	if in.Routing.XrayAPIInbound {
+		return true
+	}
+	cs := configlayer.DesiredCores(in.Sections)[configlayer.SectionXrayInbounds]
+	if !cs.Managed || len(bytes.TrimSpace(cs.Value)) == 0 {
+		return false
+	}
+	var items []struct {
+		Tag string `json:"tag"`
+	}
+	if json.Unmarshal(cs.Value, &items) != nil {
+		return false
+	}
+	for _, it := range items {
+		if it.Tag == "api" {
+			return true
+		}
+	}
+	return false
 }
 
 // xrayForceProxyTags возвращает теги входящих force-proxy* Xray: из чужих файлов
