@@ -558,6 +558,68 @@ func TestRouterRoutingAPIFlow(t *testing.T) {
 		c.rtRtPurge()
 	})
 
+	// Подтест: ручное создание группы «Прокси» до добавления первого источника
+	// не создаёт дубликат в draftExtras — сохраняется созданная группа «Прокси»,
+	// добавляется только недостающая «Авто» и выставляется defaults_done=true.
+	t.Run("no_duplicate_default_proxy_group", func(t *testing.T) {
+		c := e.with(t)
+		defer c.resetDraft()
+		saveManual := c.call(http.MethodPost, rtRoutingBase+"/groups/save", map[string]any{
+			"revision": c.rtRtRevision(),
+			"group": map[string]any{
+				"name": "Прокси", "mode": "manual",
+				"sources": map[string]any{"all": true},
+				"members": []map[string]string{{"kind": "direct"}},
+			},
+		})
+		if saveManual.Status != http.StatusOK {
+			t.Fatalf("groups/save Прокси до источника: %d %s", saveManual.Status, saveManual.Code)
+		}
+		manualSaved, _ := saveManual.object(t)["group"].(map[string]any)
+		manualID, _ := manualSaved["id"].(string)
+		if manualID == "" {
+			t.Fatal("groups/save Прокси: пустой id")
+		}
+		link := rtRtUniqueLink(t)
+		pv := c.call(http.MethodPost, rtSourcesBase+"/preview", map[string]any{"text": link})
+		if pv.Status != http.StatusOK {
+			t.Fatalf("sources/preview: %d %s", pv.Status, pv.Code)
+		}
+		token, _ := pv.object(t)["token"].(string)
+		if add := c.call(http.MethodPost, rtSourcesBase+"/add", map[string]any{"revision": c.revision(), "token": token}); add.Status != http.StatusOK {
+			t.Fatalf("sources/add: %d %s", add.Status, add.Code)
+		}
+		v := c.rtRtView()
+		if done, _ := v["defaults_done"].(bool); !done {
+			t.Error("draftExtras: defaults_done=false после добавления первого источника")
+		}
+		groups, _ := v["groups"].([]any)
+		var proxyCount, autoCount int
+		var proxyFoundID string
+		for _, raw := range groups {
+			m, _ := raw.(map[string]any)
+			if m == nil {
+				continue
+			}
+			switch m["name"] {
+			case "Прокси":
+				proxyCount++
+				proxyFoundID, _ = m["id"].(string)
+			case "Авто":
+				autoCount++
+			}
+		}
+		if proxyCount != 1 {
+			t.Errorf("draftExtras: найдено %d групп «Прокси», ожидалась ровно 1", proxyCount)
+		}
+		if proxyFoundID != manualID {
+			t.Errorf("draftExtras: id группы «Прокси» = %q, ожидался вручную созданный %q", proxyFoundID, manualID)
+		}
+		if autoCount != 1 {
+			t.Errorf("draftExtras: найдено %d групп «Авто», ожидалась ровно 1", autoCount)
+		}
+	})
+
 	// «Мои узлы»: одна ссылка с уникальным портом.
 	link := rtRtUniqueLink(t)
 	pv := e.call(http.MethodPost, rtSourcesBase+"/preview", map[string]any{"text": link})
@@ -1609,7 +1671,6 @@ func (e *rtSrc) rtRtLongwaitPair(core, kind, gid, secondID string, check func(t 
 // ядра: тест читает активное ядро и ставит выбор в нём.
 func TestRouterRoutingSelectLive(t *testing.T) {
 	routertest.Slow(t, "серия «Применить» и переключение группы на живом ядре")
-	routertest.Quarantine(t, "mihomo-select-clash-put-flash-stall")
 	tg := routertest.CoreSpecific(t)
 	e := rtNewSrc(t)
 	e.freshDraft()

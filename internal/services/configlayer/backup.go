@@ -57,8 +57,9 @@ type BackupMeta struct {
 // конвейер перезапишет или удалит, лежат в <Dir>/<ядро>/<путь> (0600), каталоги
 // 0700. Набор лежит вне каталогов ядер и вне путей статики (T-144-17).
 type BackupSet struct {
-	Dir  string
-	Meta BackupMeta
+	Dir    string
+	Meta   BackupMeta
+	NoSync bool
 }
 
 // NewBackupSet создаёт каталог набора <dataDir>/backup/config-layer/apply-<наносекунды>.
@@ -173,6 +174,9 @@ func (b *BackupSet) writeCopy(kernel, rel string, data []byte) error {
 			return err
 		}
 	}
+	if b.NoSync {
+		return utils.AtomicWriteFileNoSync(dst, data, 0o600)
+	}
 	return utils.AtomicWriteFile(dst, data, 0o600)
 }
 
@@ -208,7 +212,11 @@ func (b *BackupSet) WriteMeta() error {
 	if err != nil {
 		return fmt.Errorf("configlayer: encode backup meta: %w", err)
 	}
-	if err := utils.AtomicWriteFile(filepath.Join(b.Dir, backupMetaName), data, 0o600); err != nil {
+	writeFile := utils.AtomicWriteFile
+	if b.NoSync {
+		writeFile = utils.AtomicWriteFileNoSync
+	}
+	if err := writeFile(filepath.Join(b.Dir, backupMetaName), data, 0o600); err != nil {
 		return fmt.Errorf("configlayer: write backup meta: %w", err)
 	}
 	return nil

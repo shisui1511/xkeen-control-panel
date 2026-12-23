@@ -356,22 +356,46 @@ func (s *Service) draftExtras(st configlayer.StateView, added []string) (map[str
 	if err != nil {
 		rules = RulesConfig{}
 	}
-	taken := takenIDs(cfg.Items, rules.Items)
-	autoID, err := s.newUniqueID(taken)
-	if err != nil {
-		return nil, err
+	var existingAutoID string
+	hasAuto, hasProxy := false, false
+	for _, g := range cfg.Items {
+		name := strings.TrimSpace(g.Name)
+		if strings.EqualFold(name, defaultAutoGroupName) {
+			hasAuto = true
+			if existingAutoID == "" {
+				existingAutoID = g.ID
+			}
+		} else if strings.EqualFold(name, defaultProxyGroupName) {
+			hasProxy = true
+		}
 	}
-	taken[autoID] = true
-	proxyID, err := s.newUniqueID(taken)
-	if err != nil {
-		return nil, err
+	taken := takenIDs(cfg.Items, rules.Items)
+	autoID := existingAutoID
+	if !hasAuto {
+		autoID, err = s.newUniqueID(taken)
+		if err != nil {
+			return nil, err
+		}
+		taken[autoID] = true
+		cfg.Items = append(cfg.Items,
+			Group{ID: autoID, Name: defaultAutoGroupName, Mode: ModeAuto, Sources: GroupSources{All: true}},
+		)
+	}
+	if !hasProxy {
+		proxyID, err := s.newUniqueID(taken)
+		if err != nil {
+			return nil, err
+		}
+		var members []Member
+		if autoID != "" {
+			members = []Member{{Kind: KindGroup, ID: autoID}}
+		}
+		cfg.Items = append(cfg.Items,
+			Group{ID: proxyID, Name: defaultProxyGroupName, Mode: ModeManual, Sources: GroupSources{All: true},
+				Members: members},
+		)
 	}
 	cfg.DefaultsDone = true
-	cfg.Items = append(cfg.Items,
-		Group{ID: autoID, Name: defaultAutoGroupName, Mode: ModeAuto, Sources: GroupSources{All: true}},
-		Group{ID: proxyID, Name: defaultProxyGroupName, Mode: ModeManual, Sources: GroupSources{All: true},
-			Members: []Member{{Kind: KindGroup, ID: autoID}}},
-	)
 	raw, err := encodeGroups(cfg)
 	if err != nil {
 		return nil, err

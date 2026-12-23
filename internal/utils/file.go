@@ -148,3 +148,14 @@ func AtomicReplaceFile(path string, data []byte) error {
 	}
 	return AtomicWriteFile(path, data, perm)
 }
+
+// AtomicReplaceFileNoSync — AtomicReplaceFile без fsync: сохраняет права и
+// следует симлинку, но не ждёт фиксации журнала на носителе. Используется на
+// горячем пути выбора узла (TriggerSelect).
+func AtomicReplaceFileNoSync(path string, data []byte) error {
+	perm := os.FileMode(0o644)
+	if st, err := os.Stat(path); err == nil {
+		perm = st.Mode().Perm()
+	}
+	return AtomicWriteFileNoSync(path, data, perm)
+}

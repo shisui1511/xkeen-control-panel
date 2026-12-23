@@ -1047,6 +1047,18 @@ func (l *Layer) UpdateLive(fn func(live Sections) error) error {
 	})
 }
 
+// UpdateLiveNoSync — UpdateLive без синхронного fsync: пишет файл состояния
+// через AtomicWriteFileNoSync и планирует отложенную досинхронизацию
+// scheduleSync(). Используется на горячем пути выбора узла (TriggerSelect).
+func (l *Layer) UpdateLiveNoSync(fn func(live Sections) error) error {
+	return l.store.UpdateNoSync(func(st *State) error {
+		if st.Live == nil {
+			st.Live = Sections{}
+		}
+		return fn(st.Live)
+	})
+}
+
 // UpdateLiveWith — как UpdateLive, но fn видит и черновик с применённым
 // состоянием той же записи: сервис может сверить, что конфигурация, по которой он
 // считал живые данные, не изменилась, пока шёл долгий запрос. Draft и Applied в
@@ -1083,6 +1095,25 @@ func (l *Layer) ReadState() (StateView, error) {
 		Live:          st.Live,
 		Routing:       routingFacts(l.opts.Roots, st.Routing),
 	}, nil
+}
+
+// ReadStateSnapshot возвращает глубокие копии черновика, применённого состояния
+// и живых данных вместе с монотонной версией хранилища, без чтения каталогов
+// ядер с диска (RoutingFacts). Используется горячим путём выбора узла, которому
+// не нужны дисковые факты чужих файлов.
+func (l *Layer) ReadStateSnapshot() (StateView, uint64) {
+	st, ver := l.store.SnapshotWithVersion()
+	return StateView{
+		DraftRevision: st.DraftRevision,
+		Draft:         st.Draft,
+		Applied:       st.Applied,
+		Live:          st.Live,
+	}, ver
+}
+
+// StateVersion возвращает монотонную версию состояния в памяти хранилища.
+func (l *Layer) StateVersion() uint64 {
+	return l.store.Version()
 }
 
 // RegisterGenerator добавляет генератор в реестр. Допустима только до Start;
@@ -1467,13 +1498,20 @@ func (l *Layer) ApplyEdit(ctx context.Context, edit func(st StateView) (map[stri
 	if err != nil {
 		return ApplyView{}, err
 	}
-	ev, err := l.store.EditDraftBatch(st.DraftRevision, sections, nil)
+	ev, snap, err := l.store.EditDraftBatchSnapshot(st.DraftRevision, sections, nil)
 	if err != nil {
 		return ApplyView{}, err
 	}
-	// Хуки до применения видят черновик с правкой, которая сейчас применится.
-	seq := l.fireBeforeApply(nil)
-	req := ApplyRequest{Trigger: TriggerUser, Source: SourceDraft, ApplySeq: seq}
+	// Хуки до применения и конвейер видят атомарный снимок черновика с этой
+	// правкой без подмешивания параллельных правок из других вкладок.
+	seq := l.fireBeforeApply(snap)
+	req := ApplyRequest{
+		Trigger:        TriggerUser,
+		Source:         SourceDraft,
+		ApplySeq:       seq,
+		ExpectRevision: ev.DraftRevision,
+		draftSnapshot:  snap,
+	}
 	view := l.runPipeline(req)
 	if view.Result == nil || !view.Result.OK {
 		l.discardEdit(ev.DraftRevision, st.Draft, sections)

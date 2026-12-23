@@ -4,8 +4,6 @@ import (
 	"errors"
 	"log"
 	"time"
-
-	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 var (
@@ -43,7 +41,7 @@ func (s *Store) MarkLegacyClosed(now time.Time) (bool, error) {
 	ver := s.ver
 	s.mu.Unlock()
 
-	if err := s.writeVersion(next, ver, utils.AtomicWriteFileNoSync); err != nil {
+	if err := s.writeVersion(next, ver, false); err != nil {
 		s.mu.Lock()
 		if s.ver == ver {
 			s.st.Legacy = nil

@@ -11,10 +11,16 @@ import (
 	"regexp"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
+
+// defaultSyncDebounce — задержка коалесцирующей фоновой досинхронизации файла
+// состояния (scheduleSync): серия быстрых выборов узла сливается в один fsync
+// и не конкурирует с bbolt cache.db Mihomo сразу после PUT /proxies.
+const defaultSyncDebounce = 1500 * time.Millisecond
 
 // ErrDraftConflict — правка черновика сделана на устаревшей ревизии.
 var ErrDraftConflict = errors.New("configlayer: draft revision conflict")
@@ -69,12 +75,18 @@ type Store struct {
 	flushDone *sync.Cond
 	// wmu упорядочивает записи файла; written — версия, лежащая в файле
 	// (меняется под wmu): запись версии старше записанной пропускается.
+	// synced — версия, гарантированно сброшенная на диск через f.Sync() /
+	// AtomicWriteFile (IN-02).
 	wmu     sync.Mutex
 	written atomic.Uint64
-	// syncing — идёт досинхронизация файла (scheduleSync); syncWanted — после
-	// неё файл снова записывался без fsync и нужен ещё один проход.
-	syncing    atomic.Bool
-	syncWanted atomic.Bool
+	synced  atomic.Uint64
+	// syncMu защищает отложенную досинхронизацию файла (scheduleSync):
+	// коалесцирующий таймер syncTimer (1500 мс), прерываемый в FlushSync/FlushNoSync.
+	syncMu       sync.Mutex
+	syncTimer    *time.Timer
+	syncRunning  bool
+	syncWanted   bool
+	syncDebounce time.Duration
 
 	// describers — описатели строк изменений черновика (D-12): из них
 	// считается число неприменённых изменений. Наполняется слоем до Start.
@@ -85,9 +97,10 @@ type Store struct {
 // создаётся при первом Load (или первом чтении и мутации). broker может быть nil.
 func NewStore(dataDir string, broker *Broker) *Store {
 	s := &Store{
-		path:   filepath.Join(dataDir, StateFileName),
-		broker: broker,
-		now:    time.Now,
+		path:         filepath.Join(dataDir, StateFileName),
+		broker:       broker,
+		now:          time.Now,
+		syncDebounce: defaultSyncDebounce,
 	}
 	s.flushDone = sync.NewCond(&s.mu)
 	return s
@@ -113,6 +126,7 @@ func (s *Store) loadLocked() error {
 	s.commitLocked(st)
 	s.loaded = true
 	s.markWrittenLocked()
+	s.advanceSynced(s.ver)
 	return nil
 }
 
@@ -122,29 +136,54 @@ func (s *Store) loadLocked() error {
 func (s *Store) Invalidate() {
 	s.mu.Lock()
 	s.markWrittenLocked()
+	s.advanceSynced(s.ver)
 	s.st, s.loaded = State{}, false
 	s.mu.Unlock()
 }
 
-// Flush дожидается фоновой записи правок черновика.
+// Flush дожидается фоновой записи правок черновика до текущей версии на момент
+// вызова (IN-01): последующие правки черновика не задерживают ожидание бесконечно.
 func (s *Store) Flush() {
 	s.mu.Lock()
-	for s.flushing {
+	target := s.ver
+	for s.flushing && s.written.Load() < target {
 		s.flushDone.Wait()
 	}
 	s.mu.Unlock()
 }
 
+// prevPath — путь резервной предыдущей валидной версии файла состояния (IN-03).
+func (s *Store) prevPath() string { return s.path + ".prev" }
+
+// readPrevFile читает предыдущую валидную версию состояния из state.json.prev.
+func (s *Store) readPrevFile() (State, bool) {
+	data, err := os.ReadFile(s.prevPath())
+	if err != nil || len(data) == 0 {
+		return State{}, false
+	}
+	var st State
+	if err := json.Unmarshal(data, &st); err != nil || st.SchemaVersion != SchemaVersion {
+		return State{}, false
+	}
+	st.normalize()
+	return st, true
+}
+
 // readFile читает файл состояния; если файла нет — создаёт пустое состояние.
 //
-// Файл с чужим schema_version или нечитаемым JSON не разбирается: его байты
-// копируются в backup/config-layer/state, после чего создаётся пустое
+// При повреждении JSON или нулевой версии (обрыв питания до отложенного fsync)
+// сначала пробует восстановиться из валидного state.json.prev (IN-03). Файл с
+// чужим schema_version или при нечитаемости обоих файлов не разбирается: его
+// байты копируются в backup/config-layer/state, после чего создаётся пустое
 // состояние с уведомлением schema_reset (D-08). Миграций нет.
 func (s *Store) readFile() (State, error) {
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		st := emptyState()
-		if err := s.persist(st); err != nil {
+		if err := s.writeRaw(st, true, false); err != nil {
+			return State{}, err
+		}
+		if err := syncParentDir(s.path); err != nil {
 			return State{}, err
 		}
 		return st, nil
@@ -154,7 +193,21 @@ func (s *Store) readFile() (State, error) {
 	}
 
 	var st State
-	if err := json.Unmarshal(data, &st); err != nil || st.SchemaVersion != SchemaVersion {
+	unmarshalErr := json.Unmarshal(data, &st)
+	if unmarshalErr != nil || st.SchemaVersion <= 0 {
+		if prev, ok := s.readPrevFile(); ok {
+			log.Printf("[configlayer] файл состояния %s повреждён, восстановление из %s", StateFileName, filepath.Base(s.prevPath()))
+			if err := s.writeRaw(prev, true, false); err != nil {
+				return State{}, err
+			}
+			if err := syncParentDir(s.path); err != nil {
+				return State{}, err
+			}
+			return prev, nil
+		}
+		return s.resetState(data)
+	}
+	if st.SchemaVersion != SchemaVersion {
 		return s.resetState(data)
 	}
 	st.normalize()
@@ -173,9 +226,13 @@ func (s *Store) resetState(original []byte) (State, error) {
 	st := emptyState()
 	st.Notices.SchemaReset = true
 	st.Notices.SchemaResetBackup = backupPath
-	if err := s.persist(st); err != nil {
+	if err := s.writeRaw(st, true, false); err != nil {
 		return State{}, err
 	}
+	if err := syncParentDir(s.path); err != nil {
+		return State{}, err
+	}
+	_ = os.Remove(s.prevPath())
 	return st, nil
 }
 
@@ -210,7 +267,13 @@ func (s *Store) backupOriginal(original []byte) (string, error) {
 // fsync. Вызывается под mu до подмены; после успеха вызывающий делает
 // commitLocked(next). next включает и незаписанные фоном правки черновика.
 func (s *Store) persist(next State) error {
-	return s.writeVersion(next, s.ver+1, utils.AtomicWriteFile)
+	return s.writeVersion(next, s.ver+1, true)
+}
+
+// persistNoSync записывает next на диск без fsync (права 0600). Вызывается под
+// mu до подмены; вызывающий ставит scheduleSync() после снятия mu.
+func (s *Store) persistNoSync(next State) error {
+	return s.writeVersion(next, s.ver+1, false)
 }
 
 // commitLocked подменяет состояние в памяти и поднимает версию (под mu).
@@ -225,6 +288,20 @@ func (s *Store) markWrittenLocked() {
 	s.wmu.Lock()
 	s.written.Store(s.ver)
 	s.wmu.Unlock()
+	s.flushDone.Broadcast()
+}
+
+// advanceSynced монотонно поднимает счётчик синхронизированной версии до ver.
+func (s *Store) advanceSynced(ver uint64) {
+	for {
+		cur := s.synced.Load()
+		if cur >= ver {
+			return
+		}
+		if s.synced.CompareAndSwap(cur, ver) {
+			return
+		}
+	}
 }
 
 // scheduleFlushLocked запускает фоновую запись правок черновика, если она ещё
@@ -246,6 +323,9 @@ func (s *Store) flushLoop() {
 	wrote := false
 	for {
 		s.mu.Lock()
+		if wrote {
+			s.flushDone.Broadcast()
+		}
 		ver := s.ver
 		if !s.loaded || s.written.Load() >= ver {
 			s.flushing = false
@@ -259,7 +339,7 @@ func (s *Store) flushLoop() {
 		st := s.st.clone()
 		s.mu.Unlock()
 
-		if err := s.writeVersion(st, ver, utils.AtomicWriteFileNoSync); err != nil {
+		if err := s.writeVersion(st, ver, false); err != nil {
 			log.Printf("[configlayer] правка черновика не записана на диск: %v", err)
 			s.mu.Lock()
 			// Правка, пришедшая во время неудачной записи, не запускала новую
@@ -282,89 +362,284 @@ func (s *Store) flushLoop() {
 	}
 }
 
-// scheduleSync досинхронизирует файл состояния (fsync) в отдельной горутине:
-// запись без fsync (flushLoop) не защищает от пустого файла после обрыва питания
-// вне ext4 с auto_da_alloc, а ожидание fsync внутри flushLoop держало бы
-// следующую фоновую запись. Ни mu, ни wmu не берётся: fsync по пути относится к
-// файлу, лежащему там сейчас, а более новая подмена сама попросит ещё проход.
+// scheduleSync планирует коалесцирующую фоновую досинхронизацию файла состояния
+// (fsync) через syncDebounce (1500 мс): повторные вызовы за окно сбрасывают
+// таймер, снимая конкуренцию с записью cache.db (bbolt) Mihomo после PUT /proxies.
+// Таймер прерывается немедленно в FlushSync() и FlushNoSync().
 func (s *Store) scheduleSync() {
-	s.syncWanted.Store(true)
-	if !s.syncing.CompareAndSwap(false, true) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	s.syncWanted = true
+	if s.syncRunning {
 		return
 	}
-	go func() {
-		for s.syncWanted.Swap(false) {
-			f, err := os.Open(s.path)
-			if err != nil {
-				continue
-			}
-			if err := f.Sync(); err != nil {
-				log.Printf("[configlayer] fsync файла состояния: %v", err)
-			}
-			_ = f.Close()
+	delay := s.syncDebounce
+	if delay <= 0 {
+		delay = defaultSyncDebounce
+	}
+	if s.syncTimer != nil {
+		s.syncTimer.Reset(delay)
+		return
+	}
+	s.syncTimer = time.AfterFunc(delay, s.runScheduledSync)
+}
+
+// cancelScheduledSync отменяет ожидающий таймер фоновой досинхронизации.
+func (s *Store) cancelScheduledSync() {
+	s.syncMu.Lock()
+	if s.syncTimer != nil {
+		s.syncTimer.Stop()
+		s.syncTimer = nil
+	}
+	s.syncWanted = false
+	s.syncMu.Unlock()
+}
+
+// runScheduledSync выполняет фоновый fsync файла состояния по истечении debounce.
+func (s *Store) runScheduledSync() {
+	s.syncMu.Lock()
+	if !s.syncWanted {
+		s.syncTimer = nil
+		s.syncMu.Unlock()
+		return
+	}
+	s.syncTimer = nil
+	s.syncWanted = false
+	s.syncRunning = true
+	s.syncMu.Unlock()
+
+	if err := s.syncCurrentFile(); err != nil {
+		log.Printf("[configlayer] fsync файла состояния: %v", err)
+	}
+
+	s.syncMu.Lock()
+	s.syncRunning = false
+	if s.syncWanted && s.syncTimer == nil {
+		delay := s.syncDebounce
+		if delay <= 0 {
+			delay = defaultSyncDebounce
 		}
-		s.syncing.Store(false)
-		// Запрос, пришедший между последней проверкой и сбросом флага.
-		if s.syncWanted.Load() {
-			s.scheduleSync()
+		s.syncTimer = time.AfterFunc(delay, s.runScheduledSync)
+	}
+	s.syncMu.Unlock()
+}
+
+// syncCurrentFile сбрасывает на диск текущий файл состояния без удержания wmu.
+// ver захватывается до os.Open: после атомарного переименования inode файла
+// соответствует версии >= ver, поэтому advanceSynced(ver) безопасен.
+func (s *Store) syncCurrentFile() error {
+	ver := s.written.Load()
+	if ver == 0 || s.synced.Load() >= ver {
+		return nil
+	}
+	if err := syncFileAndDir(s.path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
 		}
-	}()
-}
-
-// FlushSync дожидается фоновой записи и, если в файле осталась версия старше
-// памяти (запись не удалась или не успела), пишет текущее состояние синхронно, с
-// fsync. Вызывается при явной синхронизации состояния.
-func (s *Store) FlushSync() error {
-	s.Flush()
-	s.mu.Lock()
-	if !s.loaded || s.written.Load() >= s.ver {
-		s.mu.Unlock()
-		return nil
-	}
-	st, ver := s.st.clone(), s.ver
-	s.mu.Unlock()
-	return s.writeVersion(st, ver, utils.AtomicWriteFile)
-}
-
-// FlushNoSync дожидается фоновой записи и, если в файле осталась версия старше
-// памяти, пишет текущее состояние атомарно без fsync (utils.AtomicWriteFileNoSync).
-// Используется при остановке слоя (WR-01), чтобы выход панели не упирался в fsync
-// на USB-носителе — новый процесс читает файл из кэша страниц.
-func (s *Store) FlushNoSync() error {
-	s.Flush()
-	s.mu.Lock()
-	if !s.loaded || s.written.Load() >= s.ver {
-		s.mu.Unlock()
-		return nil
-	}
-	st, ver := s.st.clone(), s.ver
-	s.mu.Unlock()
-	return s.writeVersion(st, ver, utils.AtomicWriteFileNoSync)
-}
-
-// writeVersion пишет st версии ver, если в файле нет версии новее.
-func (s *Store) writeVersion(st State, ver uint64, writeFile func(path string, data []byte, perm os.FileMode) error) error {
-	s.wmu.Lock()
-	defer s.wmu.Unlock()
-	if s.written.Load() >= ver {
-		return nil
-	}
-	if err := s.write(st, writeFile); err != nil {
 		return err
 	}
-	s.written.Store(ver)
+	s.advanceSynced(ver)
 	return nil
 }
 
-func (s *Store) write(st State, writeFile func(path string, data []byte, perm os.FileMode) error) error {
+// syncFileAtLeast гарантирует, что версия на диске >= target прошла реальный
+// f.Sync() и синхронизацию родительского каталога (под wmu).
+func (s *Store) syncFileAtLeast(target uint64) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	if s.synced.Load() >= target {
+		return nil
+	}
+	return s.syncCurrentFileLocked()
+}
+
+// syncCurrentFileLocked выполняет f.Sync() текущего файла состояния и каталога
+// под wmu, обновляя s.synced до s.written.
+func (s *Store) syncCurrentFileLocked() error {
+	ver := s.written.Load()
+	if err := syncFileAndDir(s.path); err != nil {
+		return fmt.Errorf("configlayer: sync state: %w", err)
+	}
+	s.advanceSynced(ver)
+	return nil
+}
+
+// syncFileAndDir выполняет fsync файла и его родительского каталога.
+func syncFileAndDir(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	syncErr := f.Sync()
+	closeErr := f.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return syncParentDir(path)
+}
+
+// syncParentDir синхронизирует родительский каталог файла, чтобы атомарное
+// переименование зафиксировалось на диске; на ФС без fsync каталогов (EINVAL/EROFS)
+// возвращает nil.
+func syncParentDir(filePath string) error {
+	dir, err := os.Open(filepath.Dir(filePath))
+	if err != nil {
+		return err
+	}
+	syncErr := dir.Sync()
+	closeErr := dir.Close()
+	if syncErr != nil {
+		if errors.Is(syncErr, syscall.EINVAL) || errors.Is(syncErr, syscall.EROFS) {
+			return nil
+		}
+		return syncErr
+	}
+	return closeErr
+}
+
+// FlushSync дожидается фоновой записи, прерывает отложенный debounce и
+// гарантирует, что версия на момент вызова записана на диск и прошла физический
+// f.Sync() (s.synced >= target, IN-02).
+func (s *Store) FlushSync() error {
+	s.Flush()
+	s.cancelScheduledSync()
+	s.mu.Lock()
+	if !s.loaded {
+		s.mu.Unlock()
+		return nil
+	}
+	target := s.ver
+	needWrite := s.written.Load() < target
+	needSync := s.synced.Load() < target
+	if !needWrite && !needSync {
+		s.mu.Unlock()
+		return nil
+	}
+	var st State
+	if needWrite {
+		st = s.st.clone()
+	}
+	s.mu.Unlock()
+	if needWrite {
+		return s.writeVersion(st, target, true)
+	}
+	return s.syncFileAtLeast(target)
+}
+
+// FlushNoSync дожидается фоновой записи, прерывает отложенный debounce и, если
+// в файле осталась версия старше памяти, пишет текущее состояние атомарно без
+// fsync (utils.AtomicWriteFileNoSync). Используется при остановке слоя (WR-01).
+func (s *Store) FlushNoSync() error {
+	s.Flush()
+	s.cancelScheduledSync()
+	s.mu.Lock()
+	if !s.loaded || s.written.Load() >= s.ver {
+		s.mu.Unlock()
+		return nil
+	}
+	st, ver := s.st.clone(), s.ver
+	s.mu.Unlock()
+	return s.writeVersion(st, ver, false)
+}
+
+// writeVersion пишет st версии ver, если в файле нет версии новее. При
+// syncWrite=true и уже записанной без fsync версии >= ver доводит физический
+// fsync (IN-02).
+func (s *Store) writeVersion(st State, ver uint64, syncWrite bool) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	if s.written.Load() >= ver {
+		if !syncWrite || s.synced.Load() >= ver {
+			return nil
+		}
+		return s.syncCurrentFileLocked()
+	}
+	if err := s.writeRaw(st, syncWrite, true); err != nil {
+		return err
+	}
+	s.written.Store(ver)
+	if syncWrite {
+		if err := syncParentDir(s.path); err != nil {
+			return fmt.Errorf("configlayer: sync state dir: %w", err)
+		}
+		s.advanceSynced(ver)
+	}
+	return nil
+}
+
+// savePrev сохраняет текущую валидную версию файла состояния в state.json.prev
+// (0600) перед атомарной подменой основного файла (IN-03). Предпочитает
+// мгновенный hardlink старого inode без копирования данных и без лишнего fsync;
+// на ФС без hardlink или при отличающихся правах делает атомарную копию.
+func (s *Store) savePrev(writeFile func(path string, data []byte, perm os.FileMode) error) {
+	fi, err := os.Stat(s.path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+		return
+	}
+	prev := s.prevPath()
+	if fi.Mode().Perm() == 0o600 {
+		tmpPrev := prev + ".tmp"
+		_ = os.Remove(tmpPrev)
+		if err := os.Link(s.path, tmpPrev); err == nil {
+			if err := os.Rename(tmpPrev, prev); err == nil {
+				return
+			}
+			_ = os.Remove(tmpPrev)
+		}
+	}
+	cur, err := os.ReadFile(s.path)
+	if err != nil || len(cur) == 0 {
+		return
+	}
+	if err := writeFile(prev, cur, 0o600); err != nil {
+		log.Printf("[configlayer] не удалось сохранить резервную копию %s: %v", filepath.Base(prev), err)
+	}
+}
+
+func (s *Store) writeRaw(st State, syncWrite, preservePrev bool) error {
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return fmt.Errorf("configlayer: encode state: %w", err)
+	}
+	writeFile := utils.AtomicWriteFileNoSync
+	if syncWrite {
+		writeFile = utils.AtomicWriteFile
+	}
+	if preservePrev {
+		s.savePrev(writeFile)
 	}
 	if err := writeFile(s.path, data, 0o600); err != nil {
 		return fmt.Errorf("configlayer: write state: %w", err)
 	}
 	return nil
+}
+
+// Version возвращает монотонную версию состояния в памяти (0, если состояние не
+// загружено).
+func (s *Store) Version() uint64 {
+	s.mu.RLock()
+	var v uint64
+	if s.loaded {
+		v = s.ver
+	}
+	s.mu.RUnlock()
+	return v
+}
+
+// SnapshotWithVersion возвращает глубокую копию текущего состояния и его версию.
+func (s *Store) SnapshotWithVersion() (State, uint64) {
+	var out State
+	var ver uint64
+	s.read(func(st State) {
+		out = st.clone()
+		if s.loaded {
+			ver = s.ver
+		}
+	})
+	return out, ver
 }
 
 // Snapshot возвращает глубокую копию текущего состояния.
@@ -559,6 +834,60 @@ func (s *Store) EditDraftBatch(baseRev int64, sections map[string]json.RawMessag
 	return ev, nil
 }
 
+// EditDraftBatchSnapshot атомарно применяет батч секций и удалений (clear) под
+// проверкой expectRev и возвращает под тем же замком s.mu глубокую копию
+// состояния сразу после правки. Используется ApplyEdit, чтобы конвейер запускался
+// строго по своему атомарному снимку без подмешивания параллельных правок.
+func (s *Store) EditDraftBatchSnapshot(expectRev int64, sections map[string]json.RawMessage, clear []string) (DraftEvent, *State, error) {
+	for name := range sections {
+		if !sectionNameRE.MatchString(name) {
+			return DraftEvent{}, nil, fmt.Errorf("%w: %q", ErrInvalidSection, name)
+		}
+	}
+	for _, name := range clear {
+		if !sectionNameRE.MatchString(name) {
+			return DraftEvent{}, nil, fmt.Errorf("%w: %q", ErrInvalidSection, name)
+		}
+	}
+
+	s.mu.Lock()
+	if err := s.loadLocked(); err != nil {
+		s.mu.Unlock()
+		return DraftEvent{}, nil, err
+	}
+	if expectRev != s.st.DraftRevision {
+		s.mu.Unlock()
+		return DraftEvent{}, nil, ErrDraftConflict
+	}
+
+	next := s.st.clone()
+	for name, value := range sections {
+		if len(value) == 0 || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			delete(next.Draft, name)
+			continue
+		}
+		compact, err := compactRaw(value)
+		if err != nil {
+			s.mu.Unlock()
+			return DraftEvent{}, nil, fmt.Errorf("configlayer: section %q value is not valid JSON: %w", name, err)
+		}
+		next.Draft[name] = compact
+	}
+	for _, name := range clear {
+		delete(next.Draft, name)
+	}
+	next.DraftRevision++
+
+	s.commitLocked(next)
+	s.scheduleFlushLocked()
+	ev := s.draftEventOf(next)
+	snap := next.clone()
+	s.mu.Unlock()
+
+	s.broker.Publish(Event{Type: EventDraft, Data: ev})
+	return ev, &snap, nil
+}
+
 // SettleSection меняет секцию в применённом состоянии и в черновике одновременно, без
 // проверки ревизии клиента. fn получает текущие Applied[section] и Draft[section]
 // (nil, если секции нет) и возвращает новые значения; nil или JSON null удаляет
@@ -664,29 +993,52 @@ func (s *Store) ResetDraft(baseRev int64) (DraftEvent, error) {
 	return ev, nil
 }
 
-// Update применяет fn к глубокой копии состояния и сохраняет копию. Если fn
-// вернула ошибку или запись на диск не удалась, состояние в памяти и файл не
-// меняются. Событий Update не публикует: их рассылает вызывающий конвейер.
+// Update применяет fn к глубокой копии состояния и сохраняет копию с fsync.
+// Если fn вернула ошибку или запись на диск не удалась, состояние в памяти и
+// файл не меняются. Событий Update не публикует: их рассылает вызывающий конвейер.
 func (s *Store) Update(fn func(st *State) error) error {
+	return s.update(fn, true)
+}
+
+// UpdateNoSync — Update без ожидания fsync: записывает файл через
+// AtomicWriteFileNoSync и планирует отложенную досинхронизацию scheduleSync().
+// Используется на горячем пути выбора узла (TriggerSelect).
+func (s *Store) UpdateNoSync(fn func(st *State) error) error {
+	return s.update(fn, false)
+}
+
+func (s *Store) update(fn func(st *State) error, syncWrite bool) error {
 	// Синхронная запись берёт wmu под mu, а фоновая держит wmu всю запись (на
 	// флешке десятки секунд): дождаться её без mu, иначе правки и чтения встанут
 	// за этой записью. Окно остаётся только для правки, пришедшей после ожидания.
 	s.Flush()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err := s.loadLocked(); err != nil {
+		s.mu.Unlock()
 		return err
 	}
 
 	next := s.st.clone()
 	if err := fn(&next); err != nil {
+		s.mu.Unlock()
 		return err
 	}
 	next.normalize()
-	if err := s.persist(next); err != nil {
+	var err error
+	if syncWrite {
+		err = s.persist(next)
+	} else {
+		err = s.persistNoSync(next)
+	}
+	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
 	s.commitLocked(next)
+	s.mu.Unlock()
+	if !syncWrite {
+		s.scheduleSync()
+	}
 	return nil
 }
 
@@ -746,5 +1098,6 @@ func (s *Store) ReplaceExternally(fn func() error) (fnErr, reloadErr error) {
 	s.commitLocked(st)
 	s.loaded = true
 	s.markWrittenLocked()
+	s.advanceSynced(s.ver)
 	return fnErr, nil
 }

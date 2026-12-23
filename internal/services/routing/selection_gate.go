@@ -53,6 +53,11 @@ type xrayIntent struct {
 	// маркер повторного выбора группы, его снимает repickOne после поставленного
 	// выбора (WR-01 ревью 2).
 	keepRepick bool
+	// xrayRunning/xrayRunningKnown — снимок запущенности Xray, снятый в selectOpts
+	// один раз на операцию выбора, чтобы не дублировать обход /proc в prepareXrayBatch
+	// и xrayOutcome (150-38-gap2-x1).
+	xrayRunning      bool
+	xrayRunningKnown bool
 	// Выход записи (Prepare): прежнее значение выбора, поставлен ли маркер
 	// неизвестного исхода на компоненту, записано ли намерение и ошибка до записи.
 	prev    string
@@ -238,7 +243,8 @@ func (s *Service) execXrayBatch(b *xrayBatch) {
 	g.mu.Unlock()
 	switch {
 	case err == nil:
-		b.out, b.reason, b.outcome = s.xrayOutcome(view)
+		runningKnown, running := batchXrayRunning(b.intents)
+		b.out, b.reason, b.outcome = s.xrayOutcome(view, runningKnown, running)
 	case errors.Is(err, errXrayNothingToRun):
 		// Ни одно намерение не записано: у каждого своя ошибка, исхода нет.
 	case errors.Is(err, ErrApplyBusy) || (errors.Is(err, context.DeadlineExceeded) && base.Err() == nil):
@@ -282,7 +288,7 @@ func (s *Service) settleXrayBatch(b *xrayBatch) {
 		if len(comps) == 0 {
 			return
 		}
-		err := s.d.Layer.UpdateLive(func(live configlayer.Sections) error {
+		err := s.d.Layer.UpdateLiveNoSync(func(live configlayer.Sections) error {
 			m := readUnconfirmed(live)
 			for _, comp := range comps {
 				for _, id := range comp {
@@ -362,6 +368,24 @@ func (s *Service) xrayValidateChanged(ctx context.Context, bin, tmpBase string, 
 	return code == 0
 }
 
+// batchXrayRunning возвращает согласованный снимок запущенности Xray из
+// намерений пачки; false — требуется свежий вызов s.d.Running(KernelXray).
+func batchXrayRunning(intents []*xrayIntent) (known, running bool) {
+	if len(intents) == 0 {
+		return false, false
+	}
+	first := intents[0]
+	if !first.xrayRunningKnown {
+		return false, false
+	}
+	for _, in := range intents[1:] {
+		if !in.xrayRunningKnown || in.xrayRunning != first.xrayRunning {
+			return false, false
+		}
+	}
+	return true, first.xrayRunning
+}
+
 // prepareXrayBatch пишет намерения пачки одной записью Live (под замками
 // применения и жизненного цикла, до сборки): выбор каждой группы, маркер
 // неизвестного исхода Xray на её компоненту при запущенном Xray и снятие группы
@@ -371,7 +395,10 @@ func (s *Service) xrayValidateChanged(ctx context.Context, bin, tmpBase string, 
 // становятся группами коммита хода (xrayRunGate.commitComp).
 func (s *Service) prepareXrayBatch(b *xrayBatch) error {
 	start := time.Now()
-	running := s.d.Running(configlayer.KernelXray)
+	runningKnown, running := batchXrayRunning(b.intents)
+	if !runningKnown {
+		running = s.d.Running(configlayer.KernelXray)
+	}
 	type result struct {
 		prev    string
 		had     bool
@@ -380,7 +407,7 @@ func (s *Service) prepareXrayBatch(b *xrayBatch) error {
 	}
 	results := make([]result, len(b.intents))
 	n := 0
-	err := s.d.Layer.UpdateLive(func(live configlayer.Sections) error {
+	err := s.d.Layer.UpdateLiveNoSync(func(live configlayer.Sections) error {
 		n = 0
 		unconfirmed := readUnconfirmed(live)
 		sel := liveSelection(live)

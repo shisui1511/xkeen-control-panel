@@ -391,6 +391,9 @@ type LiveCommitFunc func(st *State, req ApplyRequest, used Input) error
 // (TryBegin): applyMu, затем замок жизненного цикла.
 type Pipeline struct {
 	d PipelineDeps
+	// writeFileCustom — вызывающий (тест) явно передал свой WriteFile: режим
+	// NoSync на TriggerSelect его не подменяет.
+	writeFileCustom bool
 	// applyMu — «одно применение за раз»; берётся в TryBegin раньше замка жизненного цикла.
 	applyMu sync.Mutex
 	// tail — итог запуска опубликован (finish), а замок применения держится до конца
@@ -453,13 +456,23 @@ func (p *Pipeline) fireBeforeRollback() {
 // NewPipeline создаёт конвейер; WriteFile и Now имеют значения по умолчанию
 // (utils.AtomicReplaceFile и time.Now).
 func NewPipeline(d PipelineDeps) *Pipeline {
+	writeFileCustom := d.WriteFile != nil
 	if d.WriteFile == nil {
 		d.WriteFile = utils.AtomicReplaceFile
 	}
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Pipeline{d: d, commitLive: append([]LiveCommitFunc(nil), d.CommitLive...)}
+	return &Pipeline{d: d, writeFileCustom: writeFileCustom, commitLive: append([]LiveCommitFunc(nil), d.CommitLive...)}
+}
+
+// updateStore обновляет состояние хранилища: на горячем пути TriggerSelect —
+// без ожидания fsync (UpdateNoSync + scheduleSync), на остальных путях — с fsync.
+func (p *Pipeline) updateStore(noSync bool, fn func(st *State) error) error {
+	if noSync {
+		return p.d.Store.UpdateNoSync(fn)
+	}
+	return p.d.Store.Update(fn)
 }
 
 // addCommitLive добавляет хук фиксации живых данных в конец списка (до Start слоя).
@@ -1149,7 +1162,7 @@ func (p *Pipeline) syncApplied(snap State, src Sections, req ApplyRequest, used 
 	if !syncDraft && !overlay && !restore && !liveCommit && hook == nil {
 		return nil
 	}
-	return p.d.Store.Update(func(st *State) error {
+	return p.updateStore(req.Trigger == TriggerSelect, func(st *State) error {
 		if syncDraft {
 			st.Applied = src.Clone()
 		}
@@ -1335,7 +1348,7 @@ func (p *Pipeline) commitState(plan Plan, src Sections, req ApplyRequest, used I
 	applyDraft := req.Source == SourceDraft && len(req.Only) == 0
 	overlay := req.overlayActive()
 	restore := req.restoreActive()
-	return p.d.Store.Update(func(st *State) error {
+	return p.updateStore(req.Trigger == TriggerSelect, func(st *State) error {
 		for _, fp := range plan.Files {
 			switch fp.Action {
 			case ActionWrite:
