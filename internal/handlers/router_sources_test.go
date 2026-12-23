@@ -6,6 +6,9 @@ package handlers
 
 import (
 	"bytes"
+	"compress/zlib"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -479,6 +482,77 @@ func TestRouterSourcesMyNodesFlow(t *testing.T) {
 	}
 	if again := e.call(http.MethodPost, rtSourcesBase+"/nodes/delete", map[string]any{"revision": e.revision(), "entry_id": entryID}); again.Status != http.StatusNotFound || again.Code != "node_not_found" {
 		t.Errorf("повторное nodes/delete: %d %q", again.Status, again.Code)
+	}
+
+	// AWG2-01..AWG2-05 по живому HTTP API панели: предпросмотр контейнера vpn://
+	// (AWG 3.1 + AnyTLS), маскирование секретов и точные коды отказов
+	// (awg_v3_conflict, ssr_removed, vpn_legacy_api_v1_eol).
+	const (
+		vpnPriv = "aGVsbG93b3JsZHRoaXNpc2EzdHdvYnl0ZWtleTAwMDE="
+		vpnPub  = "cGVlcnB1YmxpY2tleXRoaXNpc2EzdHdvYnl0ZWtleTA="
+		vpnHPK  = "aGVhZGVycHJvdGVjdGlvbmtleTMyYnl0ZXM5ODc2NTQ="
+		anyPass = "AnyTLSLiveHttpSecret99"
+	)
+	wgAWG31 := "[Interface]\nPrivateKey = " + vpnPriv + "\nAddress = 10.66.66.2/32\nDNS = $PRIMARY_DNS, $SECONDARY_DNS\nVersion = 3.1\nJc = 4\nJmin = 10\nJmax = 50\nS1 = 20\nS2 = 30\nH1 = 101-109\nH2 = 201-209\nH3 = 301-309\nH4 = 401-409\nHeaderProtectionKey = " + vpnHPK + "\nCPA = 8-32\nip-stack = system\ncongestion-controller = bbr\n\n[Peer]\nPublicKey = " + vpnPub + "\nEndpoint = node11.example:51820\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n"
+	vpnDoc, err := json.Marshal(map[string]any{
+		"config_version": 2,
+		"description":    "RT VPN Profile",
+		"dns1":           "192.0.2.53",
+		"dns2":           "198.51.100.53",
+		"containers": []any{
+			map[string]any{
+				"container": "amnezia-awg2",
+				"awg":       map[string]any{"last_config": wgAWG31},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	packVPN := func(raw []byte) string {
+		var zbuf bytes.Buffer
+		var hdr [4]byte
+		binary.BigEndian.PutUint32(hdr[:], uint32(len(raw)))
+		zbuf.Write(hdr[:])
+		zw := zlib.NewWriter(&zbuf)
+		if _, werr := zw.Write(raw); werr != nil {
+			t.Fatal(werr)
+		}
+		if cerr := zw.Close(); cerr != nil {
+			t.Fatal(cerr)
+		}
+		return "vpn://" + base64.RawURLEncoding.EncodeToString(zbuf.Bytes())
+	}
+	vpnLink := packVPN(vpnDoc)
+	anyLink := "anytls://" + anyPass + "@node12.example/?sni=sni12.example#RT-AnyTLS"
+	pvS07 := e.call(http.MethodPost, rtSourcesBase+"/preview", map[string]any{
+		"text": vpnLink + "\n" + anyLink,
+	})
+	if pvS07.Status != http.StatusOK {
+		t.Fatalf("preview vpn:// + anytls://: %d %s", pvS07.Status, pvS07.Code)
+	}
+	rtNoSecrets(t, "preview vpn:// + anytls://", pvS07.Raw, vpnPriv, vpnHPK, anyPass, vpnLink)
+	pvS07Obj := pvS07.object(t)
+	rtAssertContractKeys(t, contract, pvS07Obj, "PreviewView", "data")
+	if myS07, _ := pvS07Obj["my_nodes"].(map[string]any); myS07 == nil || myS07["count"] != float64(2) {
+		t.Errorf("preview vpn:// + anytls://: my_nodes=%v, ожидалось count=2", myS07)
+	}
+
+	// Негативные коды по HTTP API: awg_v3_conflict, ssr_removed, vpn_legacy_api_v1_eol
+	conflictAWG := "awg://" + url.QueryEscape(vpnPriv) + "@node11.example:51820?publickey=" + url.QueryEscape(vpnPub) + "&version=3&j1=bad"
+	v1VPN := packVPN([]byte(`{"config_version":1,"api_endpoint":"https://gw.example/v1","auth_data":"LegacyHttpSecret88"}`))
+	pvNeg := e.call(http.MethodPost, rtSourcesBase+"/preview", map[string]any{
+		"text": strings.Join([]string{conflictAWG, "ssr://c2VydmVy", v1VPN}, "\n"),
+	})
+	if pvNeg.Status != http.StatusOK {
+		t.Fatalf("preview негативных входов S07: %d %s", pvNeg.Status, pvNeg.Code)
+	}
+	rtNoSecrets(t, "preview негативных входов S07", pvNeg.Raw, vpnPriv, "LegacyHttpSecret88", v1VPN)
+	negRaw := string(pvNeg.Data)
+	for _, wantCode := range []string{`"awg_v3_conflict"`, `"ssr_removed"`, `"vpn_legacy_api_v1_eol"`} {
+		if !strings.Contains(negRaw, wantCode) {
+			t.Errorf("preview негативных входов S07 не содержит код %s: %.300s", wantCode, negRaw)
+		}
 	}
 }
 
