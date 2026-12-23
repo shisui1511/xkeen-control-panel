@@ -355,6 +355,11 @@ func main() {
 	srv.HandleProtected("/api/xkeen/settings/validate", api.XKeenSettingsValidate)
 	srv.HandleProtected("/api/xkeen/settings/save", api.XKeenSettingsSave)
 
+	// XKeen runtime flags: geo_cron, pbr, killswitch, speed_balancer, dscp
+	xkeenFlagsSvc := services.NewXKeenFlagsService(api.XKeenService(), cfg.XKeenBinary, services.DefaultXKeenConfigDir)
+	api.SetXKeenFlagsService(xkeenFlagsSvc)
+	srv.HandleProtected("/api/xkeen/flags", api.XKeenFlags)
+
 	// Mihomo profiles: profiles/<name>.yaml with config.yaml as a symlink
 	mihomoProfileSvc := services.NewMihomoProfileService(cfg.MihomoConfigDir, cfg.DataDir)
 	api.SetMihomoProfileService(mihomoProfileSvc)
@@ -423,6 +428,25 @@ func main() {
 	kernelSvc := services.NewKernelService(cfg.DataDir)
 	kernelSvc.SetMihomoConfigDir(cfg.MihomoConfigDir)
 	api.SetKernelService(kernelSvc)
+	// Подключаем источник процессов /proc и проверку готовности сокета контроллера
+	// для сверки целевого ядра/смены PID в runArgs и досрочного снятия InRestart().
+	api.XKeenService().SetProcessStates(kernelSvc.ProcessStates)
+	api.XKeenService().SetControllerReady(func() bool {
+		mSvc := api.MihomoService()
+		if mSvc == nil {
+			return true
+		}
+		info, err := mSvc.UnixController()
+		if err != nil {
+			return errors.Is(err, services.ErrMihomoNoSocket)
+		}
+		conn, err := net.DialTimeout("unix", info.Target, 200*time.Millisecond)
+		if err != nil {
+			return false
+		}
+		_ = conn.Close()
+		return true
+	})
 	// После start/stop/restart/switch кэш статуса и активного ядра обновляются
 	// сразу, без ожидания. Тот же сигнал обновляет потоки контроллера Mihomo.
 	api.XKeenService().SetLifecycleHook(func() {
@@ -464,7 +488,12 @@ func main() {
 	// писать ложные ошибки Xray в xcp.log при работающем Mihomo.
 	watchdogSvc.SetActiveKernelFunc(func() string { return kernelSvc.ActiveState().Kernel })
 	// Если аварийное снятие удалило правила перехвата, после восстановления ядра
-	// watchdog один раз возвращает их перезапуском XKeen (KERN-03).
+	// watchdog один раз возвращает их перезапуском XKeen под LifecycleLock (KERN-03).
+	watchdogSvc.SetLifecycleLock(func() func() {
+		mu := api.LifecycleLock()
+		mu.Lock()
+		return mu.Unlock
+	})
 	if xSvc := api.XKeenService(); xSvc != nil {
 		watchdogSvc.SetRearmFunc(func() error {
 			_, err := xSvc.Restart()

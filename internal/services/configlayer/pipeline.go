@@ -705,6 +705,10 @@ func (p *Pipeline) Run(ctx context.Context, req ApplyRequest) ApplyView {
 		return p.finish(ResultView{OK: true, Code: ResultNothingToApply})
 	}
 
+	// До перезаписи симлинка config.yaml снимаем параметры контроллера (сокет/TCP
+	// и prevSecret) текущего работающего процесса Mihomo для горячего PUT /configs.
+	prevMihomoCtrl := p.capturePrevMihomoController(plan)
+
 	p.setStep(StepWrite, StepRunning, "", "")
 	out, err := p.writePlan(plan, req.Trigger)
 	if err != nil {
@@ -721,7 +725,7 @@ func (p *Pipeline) Run(ctx context.Context, req ApplyRequest) ApplyView {
 
 	// Манифест и применённое состояние фиксируются только после перезапуска (D-16):
 	// до этого прежнее состояние восстановимо из набора копий.
-	views, err := p.runRestart(ctx, plan, out.Set)
+	views, err := p.runRestart(ctx, plan, out.Set, prevMihomoCtrl)
 	if err != nil {
 		if errors.Is(err, errInterrupted) {
 			return p.finish(ResultView{Code: ResultInterrupted, Message: err.Error()})

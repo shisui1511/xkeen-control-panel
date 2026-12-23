@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -80,21 +79,18 @@ func NewMihomoService(binary, xkeenPath, configDir string) *MihomoService {
 }
 
 func (s *MihomoService) Status() (string, error) {
-	// Status checks if the binary is in the process list
-	cmd := exec.Command("pidof", filepath.Base(s.BinaryPath))
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "stopped", nil
-	}
-	pids := strings.Fields(strings.TrimSpace(string(out)))
-	var activePids []string
-	for _, pidStr := range pids {
-		if !isShortLivedOrHelperProcess(pidStr) {
-			activePids = append(activePids, pidStr)
+	binPath := s.BinaryPath
+	if binPath != "" && !filepath.IsAbs(binPath) {
+		if resolved := findKernelBinary(binPath); resolved != "" {
+			binPath = resolved
 		}
 	}
-	if len(activePids) > 0 {
-		return "running (pid: " + strings.Join(activePids, " ") + ")", nil
+	status, pid, _ := kernelProcessStatusDetailed(binPath)
+	if status == "running" {
+		if pid > 0 {
+			return fmt.Sprintf("running (pid: %d)", pid), nil
+		}
+		return "running", nil
 	}
 	return "stopped", nil
 }
@@ -499,15 +495,80 @@ func (s *MihomoService) HasController() bool {
 	return err == nil
 }
 
+// resetControllerClient сбрасывает кэш HTTP-клиента и кэш параметров
+// контроллера после горячей перезагрузки конфигурации (смена секрета/сокета).
+func (s *MihomoService) resetControllerClient() {
+	s.clientMu.Lock()
+	if s.cachedClient != nil {
+		s.cachedClient.CloseIdleConnections()
+		s.cachedClient = nil
+	}
+	s.cachedTarget = ""
+	s.clientMu.Unlock()
+
+	s.ctrlCacheMu.Lock()
+	s.ctrlFile = nil
+	s.ctrlPath = ""
+	s.ctrlCache = ControllerInfo{}
+	s.ctrlCacheMu.Unlock()
+}
+
 // ReloadConfig reloads Mihomo configuration at runtime via PUT /configs?force=true.
 func (s *MihomoService) ReloadConfig(configPath string) error {
-	info, err := s.UnixController()
-	if err != nil {
-		return err
-	}
-	reqURL := mihomoControllerURL + "/configs?force=true"
+	return s.ReloadConfigWithPrev(configPath, nil)
+}
 
-	payload := map[string]string{"path": configPath}
+// ReloadConfigWithPrev reloads Mihomo configuration at runtime via PUT /configs?force=true,
+// обращаясь к сокету/адресу и секрету текущего работающего процесса (prevInfo),
+// снятым до перезаписи симлинка config.yaml. Если prevInfo пуст, используется
+// текущий UnixController(). Путь configPath разрешается через filepath.EvalSymlinks
+// (с фолбэком на исходный путь). После успешного reload сбрасывается cachedTarget
+// и вызывается NotifyControllerChanged().
+func (s *MihomoService) ReloadConfigWithPrev(configPath string, prevInfo *ControllerInfo) error {
+	var info ControllerInfo
+	if prevInfo != nil && (prevInfo.Type == "unix" || prevInfo.Type == "tcp") && prevInfo.Target != "" {
+		info = *prevInfo
+	} else {
+		var err error
+		info, err = s.UnixController()
+		if err != nil {
+			return err
+		}
+	}
+
+	realPath := configPath
+	if resolved, err := filepath.EvalSymlinks(configPath); err == nil && resolved != "" {
+		realPath = resolved
+	}
+
+	var (
+		reqURL string
+		client *http.Client
+	)
+	switch info.Type {
+	case "unix":
+		reqURL = mihomoControllerURL + "/configs?force=true"
+		client = s.httpClient(info.Target)
+	case "tcp":
+		host := strings.TrimSpace(info.Target)
+		host = strings.TrimPrefix(host, "http://")
+		host = strings.TrimPrefix(host, "https://")
+		host = strings.TrimRight(host, "/")
+		switch {
+		case strings.HasPrefix(host, ":"):
+			host = "127.0.0.1" + host
+		case strings.HasPrefix(host, "0.0.0.0:"):
+			host = "127.0.0.1:" + strings.TrimPrefix(host, "0.0.0.0:")
+		case host == "0.0.0.0":
+			host = "127.0.0.1"
+		}
+		reqURL = "http://" + host + "/configs?force=true"
+		client = &http.Client{Timeout: 10 * time.Second}
+	default:
+		return ErrMihomoNoSocket
+	}
+
+	payload := map[string]string{"path": realPath}
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("failed to marshal reload payload: %w", err)
@@ -525,7 +586,6 @@ func (s *MihomoService) ReloadConfig(configPath string) error {
 		req.Header.Set("Authorization", "Bearer "+info.Secret)
 	}
 
-	client := s.httpClient(info.Target)
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -536,6 +596,8 @@ func (s *MihomoService) ReloadConfig(configPath string) error {
 		body, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("failed to reload mihomo config (status %d): %s", resp.StatusCode, string(body))
 	}
+	s.resetControllerClient()
+	s.NotifyControllerChanged()
 	return nil
 }
 

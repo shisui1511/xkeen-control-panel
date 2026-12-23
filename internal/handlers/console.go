@@ -46,6 +46,17 @@ func (a *API) ConsoleExecute(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer a.lifecycleMu.Unlock()
+		// Помечаем намеренную остановку или окно планового рестарта до запуска
+		// команды, чтобы MihomoProxy и Watchdog не видели слепой зоны.
+		if a.xkeenSvc != nil {
+			switch req.Command {
+			case "-stop":
+				a.xkeenSvc.MarkIntentionalStop()
+			case "-restart", "-start", "-mihomo", "-xray", "-dns", "-ipv6", "-tp":
+				a.xkeenSvc.MarkRestartWindow()
+			}
+			defer a.xkeenSvc.NotifyLifecycle()
+		}
 		// Состояние ядер после команды изменилось: кэши capabilities и активного
 		// ядра сбрасываются, иначе панель до 5 с показывает прежнее ядро.
 		defer a.ClearCapabilitiesCache()

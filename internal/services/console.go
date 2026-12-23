@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -190,6 +192,44 @@ func (s *ConsoleService) Execute(command string) (*CommandResult, error) {
 	return s.ExecuteContext(context.Background(), command)
 }
 
+// optBinTarPath — путь к GNU tar из Entware; если существует, для `xkeen -uk`
+// каталог /opt/bin ставится перед /opt/usr/bin в PATH, чтобы избежать сбоя BusyBox tar.
+var optBinTarPath = "/opt/bin/tar"
+
+const busyboxTarHint = "Подсказка: распаковка архива завершилась с ошибкой BusyBox tar. Установите GNU tar командой `opkg update && opkg install tar` и повторите обновление XKeen (-uk)."
+
+func consoleEnvWithOptBinFirst(baseEnv []string) []string {
+	out := make([]string, 0, len(baseEnv)+1)
+	foundPath := false
+	for _, entry := range baseEnv {
+		if strings.HasPrefix(entry, "PATH=") {
+			foundPath = true
+			raw := strings.TrimPrefix(entry, "PATH=")
+			parts := strings.Split(raw, ":")
+			rebuilt := []string{"/opt/bin"}
+			for _, p := range parts {
+				if p == "" || p == "/opt/bin" {
+					continue
+				}
+				rebuilt = append(rebuilt, p)
+			}
+			out = append(out, "PATH="+strings.Join(rebuilt, ":"))
+		} else {
+			out = append(out, entry)
+		}
+	}
+	if !foundPath {
+		out = append(out, "PATH=/opt/bin:/opt/sbin:/opt/usr/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+	}
+	return out
+}
+
+func hasBusyboxTarArchiveError(text string) bool {
+	lower := strings.ToLower(text)
+	return strings.Contains(lower, "not found in archive") ||
+		strings.Contains(lower, "нет ожидаемых xkeen/_xkeen")
+}
+
 // ExecuteContext запускает разрешённую команду XKeen или диагностики в
 // собственной группе процессов (Setpgid: true) с таймаутом (60 с для обычных
 // команд, 180 с для команд обновления/бэкапа). При таймауте или отмене ctx
@@ -225,6 +265,11 @@ func (s *ConsoleService) ExecuteContext(ctx context.Context, command string) (*C
 		cmd = exec.CommandContext(cmdCtx, dc.binary, dc.args...)
 	} else {
 		cmd = exec.CommandContext(cmdCtx, s.xkeenPath, command)
+		if command == "-uk" {
+			if _, statErr := os.Stat(optBinTarPath); statErr == nil {
+				cmd.Env = consoleEnvWithOptBinFirst(os.Environ())
+			}
+		}
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 2 * time.Second
@@ -266,6 +311,17 @@ func (s *ConsoleService) ExecuteContext(ctx context.Context, command string) (*C
 		result.Success = true
 		if stderr.Len() > 0 {
 			result.Output += "\n" + utils.StripANSI(stderr.String())
+		}
+	}
+
+	if command == "-uk" && hasBusyboxTarArchiveError(result.Output+"\n"+result.Error) {
+		if result.Error != "" {
+			result.Error = strings.TrimRight(result.Error, "\n") + "\n" + busyboxTarHint
+		}
+		if result.Output != "" {
+			result.Output = strings.TrimRight(result.Output, "\n") + "\n" + busyboxTarHint
+		} else if result.Error == "" {
+			result.Output = busyboxTarHint
 		}
 	}
 

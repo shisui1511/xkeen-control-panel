@@ -38,9 +38,17 @@ type XKeenService struct {
 	logMu      sync.Mutex
 	restartLog []RestartLogEntry
 
-	stateMu         sync.Mutex
-	intentionalStop bool
-	inRestartUntil  time.Time
+	stateMu             sync.Mutex
+	intentionalStop     bool
+	inRestartUntil      time.Time
+	restartPrevPID      int
+	restartTargetKernel string
+	// processStates возвращает состояния процессов ядер из /proc (подключается в
+	// main.go к kernelSvc.ProcessStates) для сверки целевого ядра и смены PID.
+	processStates func() []KernelProcessState
+	// controllerReady проверяет готовность сокета контроллера активного ядра
+	// (для досрочного снятия окна InRestart при подтверждённом новом PID).
+	controllerReady func() bool
 	// beforeLifecycleHook вызывается строго до Stop/Restart/SwitchKernel
 	// (например, чтобы успеть снять финальную дельту счётчиков Xray).
 	beforeLifecycleHook func()
@@ -222,6 +230,9 @@ func (s *XKeenService) Stop() (string, error) {
 
 	s.stateMu.Lock()
 	s.intentionalStop = true
+	s.inRestartUntil = time.Time{}
+	s.restartPrevPID = 0
+	s.restartTargetKernel = ""
 	s.stateMu.Unlock()
 
 	out, err := s.runWithTimeout("-stop", 60*time.Second)
@@ -233,10 +244,7 @@ func (s *XKeenService) Stop() (string, error) {
 func (s *XKeenService) Restart() (string, error) {
 	s.runBeforeLifecycleHook()
 
-	s.stateMu.Lock()
-	s.intentionalStop = false
-	s.inRestartUntil = s.now().Add(xkeenRestartWindow)
-	s.stateMu.Unlock()
+	s.markRestartWindowFor("")
 
 	out, err := s.runWithTimeout("-restart", 60*time.Second)
 	s.RecordAction("restart", out, err)
@@ -251,10 +259,7 @@ func (s *XKeenService) SwitchKernel(name string) (string, error) {
 
 	s.runBeforeLifecycleHook()
 
-	s.stateMu.Lock()
-	s.intentionalStop = false
-	s.inRestartUntil = s.now().Add(xkeenRestartWindow)
-	s.stateMu.Unlock()
+	s.markRestartWindowFor(name)
 
 	// В отличие от отвязанных -start/-stop/-restart, команды -xray/-mihomo
 	// выполняются синхронно и сами останавливают прежнее ядро и выгружают правила.
@@ -268,6 +273,86 @@ func (s *XKeenService) SwitchKernel(name string) (string, error) {
 	s.RecordAction("switch_kernel:"+name, out, err)
 	s.runLifecycleHook()
 	return out, err
+}
+
+// SetProcessStates подключает источник состояний процессов ядер из /proc
+// (в main.go — kernelSvc.ProcessStates) для сверки целевого ядра и смены PID.
+func (s *XKeenService) SetProcessStates(fn func() []KernelProcessState) {
+	s.stateMu.Lock()
+	s.processStates = fn
+	s.stateMu.Unlock()
+}
+
+// SetControllerReady подключает проверку готовности сокета контроллера ядра
+// для досрочного снятия окна InRestart при подтверждённом новом PID.
+func (s *XKeenService) SetControllerReady(fn func() bool) {
+	s.stateMu.Lock()
+	s.controllerReady = fn
+	s.stateMu.Unlock()
+}
+
+// currentRunningKernelSnapshot возвращает имя единственного запущенного ядра и
+// его PID по processStates; при конфликте или отсутствии процессов возвращает "", 0.
+func (s *XKeenService) currentRunningKernelSnapshot(target string) (kernel string, pid int, hasSource bool) {
+	s.stateMu.Lock()
+	fn := s.processStates
+	s.stateMu.Unlock()
+	if fn == nil {
+		return "", 0, false
+	}
+	states := fn()
+	var running []KernelProcessState
+	for _, st := range states {
+		if st.Status == "running" && st.PID > 0 {
+			running = append(running, st)
+		}
+	}
+	if target != "" {
+		for _, st := range running {
+			if st.Name == target {
+				return st.Name, st.PID, true
+			}
+		}
+		return target, 0, true
+	}
+	if len(running) == 1 {
+		return running[0].Name, running[0].PID, true
+	}
+	return "", 0, true
+}
+
+func (s *XKeenService) markRestartWindowFor(target string) {
+	resolvedTarget := target
+	if resolvedTarget == "" {
+		resolvedTarget = s.ConfiguredKernel()
+	}
+	kernel, prevPID, _ := s.currentRunningKernelSnapshot(resolvedTarget)
+	if resolvedTarget == "" {
+		resolvedTarget = kernel
+	}
+	s.stateMu.Lock()
+	s.intentionalStop = false
+	s.inRestartUntil = s.now().Add(xkeenRestartWindow)
+	s.restartPrevPID = prevPID
+	s.restartTargetKernel = resolvedTarget
+	s.stateMu.Unlock()
+}
+
+// MarkRestartWindow открывает окно планового перезапуска ядра (до
+// xkeenRestartWindow = 60 с) с фиксацией прежнего PID — для консольных команд
+// и переключения прикладных флагов XKeen, перезапускающих ядро.
+func (s *XKeenService) MarkRestartWindow() {
+	s.markRestartWindowFor("")
+}
+
+// ClearRestartWindow досрочно закрывает окно планового перезапуска (например,
+// при немедленной ошибке команды до перезапуска ядра).
+func (s *XKeenService) ClearRestartWindow() {
+	s.stateMu.Lock()
+	s.inRestartUntil = time.Time{}
+	s.restartPrevPID = 0
+	s.restartTargetKernel = ""
+	s.stateMu.Unlock()
 }
 
 // SetBeforeLifecycleHook задаёт колбэк, вызываемый перед Stop, Restart и
@@ -305,12 +390,15 @@ func (s *XKeenService) runLifecycleHook() {
 }
 
 // MarkIntentionalStop помечает остановку ядра намеренной без вызова `xkeen -stop`
-// (остановка конкретного ядра сигналом). Сторожевой таймер считает такую
-// остановку плановой, а при активных правилах TPROXY — инцидентом, как и после
-// Stop().
+// (остановка конкретного ядра сигналом или консольная команда -stop). Сторожевой
+// таймер считает такую остановку плановой, а при активных правилах TPROXY —
+// инцидентом, как и после Stop().
 func (s *XKeenService) MarkIntentionalStop() {
 	s.stateMu.Lock()
 	s.intentionalStop = true
+	s.inRestartUntil = time.Time{}
+	s.restartPrevPID = 0
+	s.restartTargetKernel = ""
 	s.stateMu.Unlock()
 }
 
@@ -328,12 +416,62 @@ func (s *XKeenService) IntentionalStop() bool {
 	return s.intentionalStop
 }
 
-// InRestart reports whether a planned restart window (Restart / SwitchKernel) is currently active (D-06).
-// Read by WatchdogService to avoid spurious failure increments during kernel restart.
+// InRestart reports whether a planned restart window (Restart / SwitchKernel /
+// MarkRestartWindow) is currently active (D-06). Верхняя граница — 60 с
+// (xkeenRestartWindow); если подключён processStates, операция XKeen уже
+// завершилась, подтверждён новый PID целевого ядра и (для Mihomo) готов сокет
+// контроллера, окно снимается досрочно.
 func (s *XKeenService) InRestart() bool {
 	s.stateMu.Lock()
-	defer s.stateMu.Unlock()
-	return !s.inRestartUntil.IsZero() && s.now().Before(s.inRestartUntil)
+	until := s.inRestartUntil
+	if until.IsZero() || !s.now().Before(until) {
+		s.stateMu.Unlock()
+		return false
+	}
+	procStates := s.processStates
+	ctrlReady := s.controllerReady
+	target := s.restartTargetKernel
+	prevPID := s.restartPrevPID
+	s.stateMu.Unlock()
+
+	if procStates == nil || xkeenLifecycleRunning() {
+		return true
+	}
+
+	states := procStates()
+	var running []KernelProcessState
+	for _, st := range states {
+		if st.Status == "running" && st.PID > 0 {
+			running = append(running, st)
+		}
+	}
+	// Конфликт или процесс ещё не запущен — окно остаётся активным.
+	if len(running) != 1 {
+		return true
+	}
+	cur := running[0]
+	if target != "" && cur.Name != target {
+		return true
+	}
+	if prevPID > 0 && cur.PID == prevPID {
+		return true
+	}
+	if cur.Name == "mihomo" {
+		if ctrlReady == nil || !ctrlReady() {
+			return true
+		}
+	}
+
+	// Новый PID целевого ядра подтверждён и контроллер готов: снимаем окно досрочно,
+	// не затирая возможное новое окно, открытое параллельно.
+	s.stateMu.Lock()
+	if s.inRestartUntil.Equal(until) {
+		s.inRestartUntil = time.Time{}
+		s.restartPrevPID = 0
+		s.restartTargetKernel = ""
+	}
+	s.stateMu.Unlock()
+	return false
 }
 
 // ClearIntentionalStop resets the intentional stop flag (D-03, D-07).
@@ -486,19 +624,109 @@ var (
 	startGraceInterval = 2 * time.Second
 )
 
-// waitKernelHealthy опрашивает `xkeen -status`, пока ядро не станет здоровым
-// или не истечёт window. Первая проверка выполняется сразу.
-func (s *XKeenService) waitKernelHealthy(window, interval time.Duration) bool {
+// kernelStartExpectation хранит снимок состояния ядра до запуска команды
+// жизненного цикла (-start/-restart/-xray/-mihomo) для верификации итога.
+type kernelStartExpectation struct {
+	check         bool
+	hasProcStates bool
+	targetKernel  string
+	prevPID       int
+	requireNewPID bool
+}
+
+func (s *XKeenService) captureStartExpectation(args []string) kernelStartExpectation {
+	var exp kernelStartExpectation
+	for _, arg := range args {
+		switch arg {
+		case "-start":
+			exp.check = true
+		case "-restart":
+			exp.check = true
+			exp.requireNewPID = true
+		case "-xray":
+			exp.check = true
+			exp.targetKernel = "xray"
+		case "-mihomo":
+			exp.check = true
+			exp.targetKernel = "mihomo"
+		}
+	}
+	if !exp.check {
+		return exp
+	}
+	if exp.targetKernel == "" {
+		exp.targetKernel = s.ConfiguredKernel()
+	}
+	kernel, prevPID, hasSource := s.currentRunningKernelSnapshot(exp.targetKernel)
+	exp.hasProcStates = hasSource
+	exp.prevPID = prevPID
+	if exp.targetKernel == "" {
+		exp.targetKernel = kernel
+	}
+	return exp
+}
+
+// confirmTargetKernelStarted проверяет по /proc и `xkeen -status`, что запущено
+// именно целевое ядро (без конфликта двух ядер) и для `-restart` его PID
+// действительно сменился. Без processStates подтверждение невозможно (false):
+// ошибка или таймаут команды никогда не маскируются на nil без факта.
+func (s *XKeenService) confirmTargetKernelStarted(ctx context.Context, exp kernelStartExpectation) bool {
+	if !exp.check || !exp.hasProcStates {
+		return false
+	}
+	s.stateMu.Lock()
+	fn := s.processStates
+	s.stateMu.Unlock()
+	if fn == nil {
+		return false
+	}
+	states := fn()
+	var running []KernelProcessState
+	for _, st := range states {
+		if st.Status == "running" && st.PID > 0 {
+			running = append(running, st)
+		}
+	}
+	if len(running) != 1 {
+		return false
+	}
+	cur := running[0]
+	target := exp.targetKernel
+	if target == "" {
+		target = s.ConfiguredKernel()
+	}
+	if target != "" && cur.Name != target {
+		return false
+	}
+	if exp.requireNewPID && exp.prevPID > 0 && cur.PID == exp.prevPID {
+		return false
+	}
+	status, err := s.StatusContext(ctx, 5*time.Second)
+	return err == nil && IsKernelStatusHealthy(status)
+}
+
+// waitTargetKernelHealthy опрашивает /proc и `xkeen -status` в пределах window,
+// пока не будет подтверждено целевое ядро (и новый PID для -restart).
+func (s *XKeenService) waitTargetKernelHealthy(ctx context.Context, exp kernelStartExpectation, window, interval time.Duration) bool {
+	if !exp.check || !exp.hasProcStates {
+		return false
+	}
 	deadline := time.Now().Add(window)
 	for {
-		status, _ := s.Status()
-		if IsKernelStatusHealthy(status) {
+		if ctx.Err() != nil {
+			return false
+		}
+		if s.confirmTargetKernelStarted(ctx, exp) {
 			return true
 		}
 		if !time.Now().Add(interval).Before(deadline) {
 			return false
 		}
-		time.Sleep(interval)
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(interval):
+		}
 	}
 }
 
@@ -509,9 +737,10 @@ func (s *XKeenService) runWithTimeoutArgs(timeout time.Duration, args ...string)
 // runArgs запускает xkeen с аргументами args и таймаутом timeout. Отмена ctx
 // убивает процесс и сразу возвращает ctx.Err(): выхода процесса не ждёт — скрипт
 // в непрерываемом ожидании носителя умрёт, когда чтение вернётся, а Wait в фоне
-// его подберёт. Вывод при отмене не собирается. Отмена действует и после таймаута
-// и выхода скрипта: ожидание выхода убитого процесса и остатка вывода
-// (scriptOutputGrace) прерывается.
+// его подберёт. Вывод при отмене не собирается, а scriptOutput запечатывается
+// при любом выходе из runArgs. Отмена действует и после таймаута и выхода
+// скрипта: ожидание выхода убитого процесса и остатка вывода (scriptOutputGrace)
+// прерывается.
 func (s *XKeenService) runArgs(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -535,8 +764,16 @@ func (s *XKeenService) runArgs(ctx context.Context, timeout time.Duration, args 
 	// бинарника ядра (XKeen принял бы его за запущенное ядро) или предыдущая
 	// операция XKeen, ушедшая в фон (kernel_exec_gate.go).
 	if isXKeenLifecycleCmdline(append([]string{"xkeen"}, args...)) {
-		defer lockKernelLifecycleExec(ctx)()
+		unlock, err := lockKernelLifecycleExec(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer unlock()
 	}
+
+	// Фиксируем целевое ядро и прежний PID строго до старта команды, чтобы
+	// никогда не маскировать ошибку/таймаут на nil без факта смены PID и целевого ядра.
+	startExp := s.captureStartExpectation(args)
 
 	// INVARIANT: no shell interpreter — exec.Command receives the binary path directly,
 	// never via "sh -c", so action cannot trigger shell injection.
@@ -547,6 +784,7 @@ func (s *XKeenService) runArgs(ctx context.Context, timeout time.Duration, args 
 	if err != nil {
 		return "", err
 	}
+	defer out.seal()
 
 	err = cmd.Start()
 	out.started()
@@ -578,14 +816,7 @@ func (s *XKeenService) runArgs(ctx context.Context, timeout time.Duration, args 
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		isStart := false
-		for _, arg := range args {
-			if strings.Contains(arg, "start") || strings.Contains(arg, "restart") {
-				isStart = true
-				break
-			}
-		}
-		if isStart && s.waitKernelHealthy(startGraceWindow, startGraceInterval) {
+		if startExp.check && s.waitTargetKernelHealthy(ctx, startExp, startGraceWindow, startGraceInterval) {
 			return output, nil
 		}
 		return output, fmt.Errorf("timeout exceeded")
@@ -594,18 +825,8 @@ func (s *XKeenService) runArgs(ctx context.Context, timeout time.Duration, args 
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return "", ctxErr
 		}
-		isStart := false
-		for _, arg := range args {
-			if strings.Contains(arg, "start") || strings.Contains(arg, "restart") {
-				isStart = true
-				break
-			}
-		}
-		if err != nil && isStart {
-			status, _ := s.Status()
-			if IsKernelStatusHealthy(status) {
-				return output, nil
-			}
+		if err != nil && startExp.check && s.confirmTargetKernelStarted(ctx, startExp) {
+			return output, nil
 		}
 		return output, err
 	}

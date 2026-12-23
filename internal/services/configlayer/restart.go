@@ -22,7 +22,9 @@ type KernelApplier interface {
 
 // MihomoControl — управление Mihomo через Clash API (*services.MihomoService).
 type MihomoControl interface {
+	ParseControllerConfig() (services.ControllerInfo, error)
 	ReloadConfig(configPath string) error
+	ReloadConfigWithPrev(configPath string, prevInfo *services.ControllerInfo) error
 	ProviderCount(ctx context.Context, providerType, name string) (int, error)
 	// UpdateProvider обновляет один провайдер точечно (PUT /providers/{тип}/{имя}),
 	// не перечитывая профиль целиком. providerType — "proxies" или "rules".
@@ -217,14 +219,29 @@ func (p *Pipeline) setRestartViews(views []RestartView) {
 	p.mu.Unlock()
 }
 
+// capturePrevMihomoController считывает параметры контроллера (сокет/TCP и
+// секрет) текущего работающего процесса Mihomo до перезаписи симлинка
+// config.yaml, чтобы горячий reload (PUT /configs?force=true) обращался к
+// действующему процессу со старым prevSecret.
+func (p *Pipeline) capturePrevMihomoController(plan Plan) *services.ControllerInfo {
+	if p.d.Mihomo == nil || !plan.RuntimeChanges(KernelMihomo) {
+		return nil
+	}
+	info, err := p.d.Mihomo.ParseControllerConfig()
+	if err != nil || (info.Type != "unix" && info.Type != "tcp") || info.Target == "" {
+		return nil
+	}
+	return &info
+}
+
 // runRestart выполняет шаг «Перезапуск» и отражает его в состоянии шага.
-func (p *Pipeline) runRestart(ctx context.Context, plan Plan, set *BackupSet) ([]RestartView, error) {
+func (p *Pipeline) runRestart(ctx context.Context, plan Plan, set *BackupSet, prevMihomoCtrl *services.ControllerInfo) ([]RestartView, error) {
 	if p.d.Applier == nil {
 		p.setStep(StepRestart, StepSkipped, NoteRestartNotConfigured, "")
 		return nil, nil
 	}
 	p.setStep(StepRestart, StepRunning, "", "")
-	views, err := p.restartKernels(ctx, plan, set)
+	views, err := p.restartKernels(ctx, plan, set, prevMihomoCtrl)
 	if err != nil {
 		note := ""
 		var re *restartError
@@ -273,7 +290,7 @@ func restartStepState(views []RestartView) (StepState, string) {
 // по каждому ядру принимает KernelApplier.Preview; рестарт идёт только через
 // ApplyLocked под замком жизненного цикла, который держит вызывающий (замок не
 // реентерабелен: Apply взял бы его второй раз).
-func (p *Pipeline) restartKernels(ctx context.Context, plan Plan, set *BackupSet) ([]RestartView, error) {
+func (p *Pipeline) restartKernels(ctx context.Context, plan Plan, set *BackupSet, prevMihomoCtrl *services.ControllerInfo) ([]RestartView, error) {
 	var views []RestartView
 	for _, kernel := range []string{KernelXray, KernelMihomo} {
 		if !plan.Changes(kernel) {
@@ -288,7 +305,7 @@ func (p *Pipeline) restartKernels(ctx context.Context, plan Plan, set *BackupSet
 			p.setRestartViews(views)
 			continue
 		}
-		rv, err := p.restartKernel(ctx, kernel, plan, set)
+		rv, err := p.restartKernel(ctx, kernel, plan, set, prevMihomoCtrl)
 		views = append(views, rv)
 		p.setRestartViews(views)
 		if err != nil {
@@ -319,7 +336,7 @@ type kernelRestarter interface {
 
 // restartKernel перезапускает одно ядро с изменениями. Неудача любого пути —
 // откат файлов панели и повторный рестарт на прежних файлах (D-17, A3).
-func (p *Pipeline) restartKernel(ctx context.Context, kernel string, plan Plan, set *BackupSet) (RestartView, error) {
+func (p *Pipeline) restartKernel(ctx context.Context, kernel string, plan Plan, set *BackupSet, prevMihomoCtrl *services.ControllerInfo) (RestartView, error) {
 	pr := p.d.Applier.Preview(kernel)
 	if pr.Outcome != services.ApplyRestarted {
 		if v, ok := untouchedView(kernel, pr.Outcome); ok {
@@ -407,9 +424,10 @@ func (p *Pipeline) restartKernel(ctx context.Context, kernel string, plan Plan, 
 			log.Printf("configlayer: горячая замена Xray: причина=%s файлов=%d PID=%d", note, len(files), prevPID)
 		}
 	}
-	if kernel == KernelMihomo && fullNote == "" && p.d.Mihomo != nil && p.d.Mihomo.HasController() {
+	hasPrevMihomoCtrl := prevMihomoCtrl != nil && (prevMihomoCtrl.Type == "unix" || prevMihomoCtrl.Type == "tcp") && prevMihomoCtrl.Target != ""
+	if kernel == KernelMihomo && fullNote == "" && p.d.Mihomo != nil && (p.d.Mihomo.HasController() || hasPrevMihomoCtrl) {
 		var targeted bool
-		if targeted, hotErr = p.hotReloadMihomo(ctx, plan, set); hotErr == nil {
+		if targeted, hotErr = p.hotReloadMihomo(ctx, plan, set, prevMihomoCtrl); hotErr == nil {
 			p.d.Mihomo.NotifyControllerChanged()
 			view := RestartView{Kernel: kernel, Outcome: RestartOutcomeHotReloaded}
 			if targeted {
@@ -498,7 +516,7 @@ func fullRestartNote(reason string) string {
 // обновляется точечно (PUT /providers/{тип}/{имя}); иначе, или если точечное
 // обновление не удалось, профиль перечитывается целиком (PUT /configs?force=true,
 // одна попытка). Результат targeted — прошло ли применение точечным путём.
-func (p *Pipeline) hotReloadMihomo(ctx context.Context, plan Plan, set *BackupSet) (targeted bool, err error) {
+func (p *Pipeline) hotReloadMihomo(ctx context.Context, plan Plan, set *BackupSet, prevCtrl *services.ControllerInfo) (targeted bool, err error) {
 	prev := 0
 	if st, ok := p.processState(KernelMihomo); ok {
 		prev = st.PID
@@ -512,19 +530,21 @@ func (p *Pipeline) hotReloadMihomo(ctx context.Context, plan Plan, set *BackupSe
 		}
 	}
 	if !targeted {
-		if err := p.d.Mihomo.ReloadConfig(filepath.Join(p.d.Roots.Mihomo, "config.yaml")); err != nil {
+		if err := p.d.Mihomo.ReloadConfigWithPrev(filepath.Join(p.d.Roots.Mihomo, "config.yaml"), prevCtrl); err != nil {
 			return false, err
 		}
 	}
 	// Точечное обновление отвечает 204 и при пустом наборе: считаем применённым
 	// только после сверки числа узлов и правил с Expect (143-FINDINGS Q3).
-	if err := p.checkExpect(ctx, plan, false); err != nil {
+	// При полной горячей перезагрузке (с возможной сменой секрета/сокета) ждём
+	// готовности провайдеров в пределах RestartExpectTimeout.
+	if err := p.checkExpect(ctx, plan, !targeted); err != nil {
 		return false, err
 	}
 	if err := p.confirmRunning(ctx, KernelMihomo, prev); err != nil {
 		return false, err
 	}
-	if p.d.MihomoAPIReady != nil && !p.d.MihomoAPIReady() {
+	if p.d.Mihomo.HasController() && p.d.MihomoAPIReady != nil && !p.d.MihomoAPIReady() {
 		return false, errors.New("API Mihomo не отвечает после перезагрузки")
 	}
 	return targeted, nil

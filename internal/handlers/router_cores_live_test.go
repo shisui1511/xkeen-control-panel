@@ -721,7 +721,7 @@ func (m *rtCoresLiveMihomo) rtCoresLiveReleaseChecked(t *testing.T, reason strin
 	outcome, note, a := c.rtCoresLiveApplyRestart("mihomo")
 	if reason == "" {
 		routertest.Verdict(t, outcome == "hot_reloaded",
-			routertest.Known("*/mihomo", "cores-xkeen-inbounds-mihomo-reload-failed"),
+			routertest.KnownMark{},
 			"отпускание без смены порта и tun: исход %q, ожидалась горячая перезагрузка (hot_reloaded); %s", outcome, rtRstDescribe(a))
 	} else {
 		if outcome == "hot_reloaded" {
@@ -791,7 +791,7 @@ func rtCoresLiveMihomoProfile(t *testing.T, e *rtSrc, tg routertest.Target) {
 	}
 	outcome, _, a := e.rtCoresLiveApplyRestart("mihomo")
 	routertest.Verdict(t, outcome == "hot_reloaded",
-		routertest.Known("*/mihomo", "cores-xkeen-inbounds-mihomo-reload-failed"),
+		routertest.KnownMark{},
 		"взятие без смены порта и tun: исход %q, ожидалась горячая перезагрузка (hot_reloaded); %s", outcome, rtRstDescribe(a))
 	redir, tproxy := m.rtCoresLivePorted(t)
 	rtCoresLiveWaitRules(t, redir, tproxy, 0, 0)

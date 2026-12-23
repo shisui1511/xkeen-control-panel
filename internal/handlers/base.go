@@ -42,6 +42,7 @@ type API struct {
 	kernelSwitcher      *services.KernelSwitcher
 	networkSvc          *services.NetworkToolsService
 	xkeenSettingsSvc    *services.XKeenSettingsService
+	xkeenFlagsSvc       *services.XKeenFlagsService
 	mihomoProfileSvc    *services.MihomoProfileService
 	xrayAccessLogSvc    *services.XrayAccessLogService
 	trafficQuotaSvc     *services.TrafficQuotaService

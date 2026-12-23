@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
@@ -318,6 +319,9 @@ type KernelInfo struct {
 	// имени файла в .backup, без запуска бинарников; пусто, если версия в имени
 	// не закодирована.
 	BackupVersion string `json:"backup_version,omitempty"`
+	// CompatWarning — предупреждение о совместимости архитектуры/ядра ОС
+	// (например, MIPSLE на Linux 4.9).
+	CompatWarning string `json:"compat_warning,omitempty"`
 
 	// binaryPathCachedAt records when BinaryPath was last resolved via auto-detection.
 	// Access must be protected by the KernelService mutex.
@@ -757,6 +761,7 @@ func (s *KernelService) List() []KernelInfo {
 		snapshots[i].PID = pid
 		snapshots[i].Uptime = uptime
 		snapshots[i].fillBackup()
+		snapshots[i].CompatWarning = mipsleKernel49Warning(snapshots[i].Name)
 	}
 	return snapshots
 }
@@ -813,6 +818,7 @@ func (s *KernelService) Get(name string) *KernelInfo {
 	snap.PID = pid
 	snap.Uptime = uptime
 	snap.fillBackup()
+	snap.CompatWarning = mipsleKernel49Warning(snap.Name)
 	return &snap
 }
 
@@ -1452,6 +1458,109 @@ func knownKernelVersion(v string) bool {
 	return true
 }
 
+// procOSReleasePath — путь к файлу версии ядра Linux для проверки совместимости MIPSLE 4.9.
+var procOSReleasePath = "/proc/sys/kernel/osrelease"
+
+func isMIPSLEKernel49For(goarch, osrelease string) bool {
+	if goarch != "mipsle" {
+		return false
+	}
+	rel := strings.TrimSpace(osrelease)
+	return rel == "4.9" || strings.HasPrefix(rel, "4.9.") || strings.HasPrefix(rel, "4.9-")
+}
+
+func mipsleKernel49Warning(kernelName string) string {
+	if runtime.GOARCH != "mipsle" {
+		return ""
+	}
+	raw, err := os.ReadFile(procOSReleasePath)
+	if err != nil {
+		return ""
+	}
+	if !isMIPSLEKernel49For(runtime.GOARCH, string(raw)) {
+		return ""
+	}
+	if kernelName == "xray" {
+		return "MIPSLE Linux 4.9: свежие сборки Xray-core могут падать с SIGSEGV; при сбое используйте совместимую сборку или откат"
+	}
+	return "MIPSLE Linux 4.9: при падении нового бинарника ядра с SIGSEGV используйте совместимую сборку или откат"
+}
+
+// verifyKernelBinary выполняет пробный запуск нового бинарника ядра (`xray version`
+// или `mihomo -v`) с таймаутом kernelVersionTimeout (5 с) до финальной фиксации
+// установки, чтобы битые или несовместимые сборки (например, SIGSEGV на MIPSLE 4.9)
+// отклонялись до замены рабочего бинарника.
+func verifyKernelBinary(ctx context.Context, binPath, kernelName string) error {
+	var arg string
+	switch kernelName {
+	case "xray":
+		arg = "version"
+	case "mihomo":
+		arg = "-v"
+	default:
+		return fmt.Errorf("unknown kernel: %s", kernelName)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, kernelVersionTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(probeCtx, binPath, arg)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		detail := err.Error()
+		if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
+			detail = fmt.Sprintf("probe %q timed out after %v", arg, kernelVersionTimeout)
+		} else {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+					detail = fmt.Sprintf("terminated by signal %s (%v)", ws.Signal(), err)
+				}
+			}
+		}
+		if snippet := strings.TrimSpace(utils.StripANSI(string(out))); snippet != "" {
+			if len(snippet) > 200 {
+				snippet = snippet[:200]
+			}
+			detail += ": " + snippet
+		}
+		if warn := mipsleKernel49Warning(kernelName); warn != "" {
+			detail += " (" + warn + ")"
+		}
+		return errors.New(detail)
+	}
+	return nil
+}
+
+// restoreKernelFromLatestBackup атомарно восстанавливает рабочий бинарник из
+// последнего бэкапа, если пост-проверка после замены выявила неработоспособность.
+func restoreKernelFromLatestBackup(name, safeBinaryPath string) error {
+	backup, ok := latestBackupEntry(name, safeBinaryPath)
+	if !ok {
+		return fmt.Errorf("no backup available for %s", name)
+	}
+	tempDest, err := sanitizeKernelPath(filepath.Join(filepath.Dir(safeBinaryPath), filepath.Base(safeBinaryPath)+".rollback"))
+	if err != nil {
+		return err
+	}
+	if err := copyKernelFile(backup.path, tempDest); err != nil {
+		_ = os.Remove(tempDest)
+		return err
+	}
+	if err := os.Chmod(tempDest, 0755); err != nil {
+		_ = os.Remove(tempDest)
+		return err
+	}
+	if err := os.Rename(tempDest, safeBinaryPath); err != nil {
+		_ = os.Remove(tempDest)
+		return err
+	}
+	return nil
+}
+
 // runInstall — исполняющая часть установки; вызывается с уже взятым замком ядра.
 // Порядок: скачивание → распаковка → бэкап → замена. Проверка релиза внутри —
 // тихая (checkLatest quiet): она не возвращает статус в idle посреди скачивания.
@@ -1580,13 +1689,21 @@ func (s *KernelService) runInstall(name string) error {
 		return fail("Chmod failed: "+err.Error(), err)
 	}
 
-	// Atomic replace
+	// Atomic replace with pre-rename probe verification
 	tempDest, err := sanitizeKernelPath(filepath.Join(filepath.Dir(safeBinaryPath), filepath.Base(safeBinaryPath)+".new"))
 	if err != nil {
 		return fail("Invalid temp dest path: "+err.Error(), err)
 	}
 	if err := moveKernelFile(safeExtracted, tempDest); err != nil {
 		return fail("Replace failed: "+err.Error(), err)
+	}
+	if err := os.Chmod(tempDest, 0755); err != nil {
+		_ = os.Remove(tempDest)
+		return fail("Chmod failed: "+err.Error(), err)
+	}
+	if err := verifyKernelBinary(context.Background(), tempDest, name); err != nil {
+		_ = os.Remove(tempDest)
+		return fail("Binary verification failed: "+err.Error(), err)
 	}
 	if err := os.Rename(tempDest, safeBinaryPath); err != nil {
 		// Rename в пределах каталога атомарен: при ошибке рабочее ядро не
@@ -1602,6 +1719,20 @@ func (s *KernelService) runInstall(name string) error {
 	// Версия нового бинарника определяется вне s.mu (может ждать конца операции XKeen),
 	// пока статус остаётся на этапе «Replacing…»; итог записывается под s.mu.
 	newVersion, newCache := s.probeInstalledVersion(name)
+	if newVersion == "error" {
+		if hadBinary {
+			if rbErr := restoreKernelFromLatestBackup(name, safeBinaryPath); rbErr != nil {
+				log.Printf("Kernel: auto-rollback after failed post-probe for %s failed: %v", name, rbErr)
+			}
+		} else {
+			_ = os.Remove(safeBinaryPath)
+		}
+		err := fmt.Errorf("installed %s binary failed post-install version probe", name)
+		if warn := mipsleKernel49Warning(name); warn != "" {
+			err = fmt.Errorf("%w (%s)", err, warn)
+		}
+		return fail("Binary verification failed: "+err.Error(), err)
+	}
 	s.mu.Lock()
 	if kk := s.kernels[name]; kk != nil {
 		s.setInstalledVersionLocked(kk, newVersion, newCache)
@@ -2256,13 +2387,21 @@ func (s *KernelService) UploadBinary(requestedName string, src io.Reader, filena
 		return fmt.Errorf("chmod failed: %w", err)
 	}
 
-	// Atomic replace
+	// Atomic replace with pre-rename probe verification
 	tempDest, err := sanitizeKernelPath(filepath.Join(filepath.Dir(binaryPath), filepath.Base(binaryPath)+".new"))
 	if err != nil {
 		return err
 	}
 	if err := moveKernelFile(safeExtracted, tempDest); err != nil {
 		return fmt.Errorf("replace failed: %w", err)
+	}
+	if err := os.Chmod(tempDest, 0755); err != nil {
+		_ = os.Remove(tempDest)
+		return fmt.Errorf("chmod failed: %w", err)
+	}
+	if err := verifyKernelBinary(context.Background(), tempDest, name); err != nil {
+		_ = os.Remove(tempDest)
+		return fmt.Errorf("binary verification failed: %w", err)
 	}
 	if err := os.Rename(tempDest, safeBinaryPath); err != nil {
 		// Рабочее ядро не тронуто (rename атомарен) — убрать только .new
@@ -2275,6 +2414,20 @@ func (s *KernelService) UploadBinary(requestedName string, src io.Reader, filena
 	}
 
 	newVersion, newCache := s.probeInstalledVersion(name)
+	if newVersion == "error" {
+		if hadBinary {
+			if rbErr := restoreKernelFromLatestBackup(name, safeBinaryPath); rbErr != nil {
+				log.Printf("Kernel: auto-rollback after failed upload post-probe for %s failed: %v", name, rbErr)
+			}
+		} else {
+			_ = os.Remove(safeBinaryPath)
+		}
+		err := fmt.Errorf("uploaded %s binary failed post-install version probe", name)
+		if warn := mipsleKernel49Warning(name); warn != "" {
+			err = fmt.Errorf("%w (%s)", err, warn)
+		}
+		return err
+	}
 	s.mu.Lock()
 	if kk := s.kernels[name]; kk != nil {
 		s.setInstalledVersionLocked(kk, newVersion, newCache)

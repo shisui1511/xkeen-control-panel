@@ -78,10 +78,12 @@
           "title": "XKeen: статус, перезапуск, проверка конфигурации, установщик и настройки",
           "paths": [
             "internal/services/xkeen.go",
+            "internal/services/xkeen_flags.go",
             "internal/services/xkeen_installer.go",
             "internal/services/xkeen_names.go",
             "internal/services/xkeen_settings.go",
             "internal/services/xkeen_status_cache.go",
+            "internal/handlers/xkeen_flags.go",
             "internal/handlers/xkeen_settings.go"
           ],
           "tests": [

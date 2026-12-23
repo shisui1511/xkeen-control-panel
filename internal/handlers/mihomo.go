@@ -36,6 +36,21 @@ func (a *API) kernelRestarting() bool {
 	return a.xkeenSvc != nil && a.xkeenSvc.InRestart()
 }
 
+// kernelIntentionallyStopped сообщает, что ядро остановлено намеренно через
+// панель или консоль (`-stop`) и процесс Mihomo не работает: в этом случае
+// MihomoProxy отвечает 409 kernel_inactive вместо 502 Bad Gateway.
+func (a *API) kernelIntentionallyStopped() bool {
+	if a.xkeenSvc == nil || !a.xkeenSvc.IntentionalStop() {
+		return false
+	}
+	if a.mihomoSvc != nil {
+		if st, err := a.mihomoSvc.Status(); err == nil && strings.Contains(st, "running") {
+			return false
+		}
+	}
+	return true
+}
+
 // mihomoProxyContext проверяет сокет до открытия потока и отменяет его при смене профиля.
 func (a *API) mihomoProxyContext(w http.ResponseWriter, r *http.Request) (services.ControllerInfo, context.Context, context.CancelFunc) {
 	if a.mihomoSvc == nil {
@@ -53,6 +68,8 @@ func (a *API) mihomoProxyContext(w http.ResponseWriter, r *http.Request) (servic
 		JSONErrorCode(w, http.StatusConflict, "no_socket", a.t(r, "mihomo.not_running"))
 	case a.kernelRestarting():
 		JSONErrorCode(w, http.StatusConflict, "kernel_restarting", a.t(r, "kernel.restarting"))
+	case a.kernelIntentionallyStopped():
+		JSONErrorKernelInactive(w, a.t(r, "kernel.inactive"), "mihomo", "none")
 	default:
 		a.errorResponse(w, a.t(r, "mihomo.not_running"), http.StatusBadGateway)
 	}
@@ -113,6 +130,10 @@ func (a *API) MihomoProxy(w http.ResponseWriter, r *http.Request) {
 			// своему такту, а гейт опросов закроется по capabilities.
 			if a.kernelRestarting() {
 				JSONErrorCode(w, http.StatusConflict, "kernel_restarting", a.t(r, "kernel.restarting"))
+				return
+			}
+			if a.kernelIntentionallyStopped() {
+				JSONErrorKernelInactive(w, a.t(r, "kernel.inactive"), "mihomo", "none")
 				return
 			}
 			a.errorResponse(w, a.t(r, "mihomo.not_running")+": "+err.Error(), http.StatusBadGateway)

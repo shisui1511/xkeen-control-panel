@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -173,22 +174,50 @@ func WaitKernelHelper(ctx context.Context) (release func(), ok bool) {
 }
 
 // lockKernelLifecycleExec берёт замок на вызов команды жизненного цикла XKeen:
-// ждёт конца идущих вспомогательных запусков и не даёт начаться новым, пока
-// команда не вернулась (дальше их держит процесс XKeen в /proc).
-//
-// Под замком команда ждёт и конца предыдущей операции XKeen, отвязавшейся в фон
-// (`xkeen -restart` без терминала возвращается сразу): иначе два init-скрипта
-// поднимают ядра одновременно — переключение на Mihomo во время фонового
-// перезапуска Xray (обновление подписки) оставляло работать оба ядра, и панель
-// упиралась в конфликт ядер. Ожидание — не дольше kernelHelperWait и до отмены ctx.
-func lockKernelLifecycleExec(ctx context.Context) (unlock func()) {
-	kernelExecGate.Lock()
+// сначала ждёт конца предыдущей операции XKeen, отвязавшейся в фон (`xkeen -restart`
+// без терминала возвращается сразу), НЕ удерживая kernelExecGate.Lock() — иначе
+// параллельные AcquireKernelHelper (валидация конфигов, версии, пинг) встают на
+// эксклюзивном замке до kernelHelperWait (2 мин). После захвата Lock выполняется
+// повторная проверка xkeenLifecycleRunning (мог стартовать внешний процесс XKeen);
+// при отмене ctx или истечении kernelHelperWait возвращает ошибку без удержания замка.
+func lockKernelLifecycleExec(ctx context.Context) (func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	deadline := time.Now().Add(kernelHelperWait)
-	for xkeenLifecycleRunning() && ctx.Err() == nil && time.Now().Before(deadline) {
+	for {
+		for xkeenLifecycleRunning() {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if !time.Now().Before(deadline) {
+				return nil, fmt.Errorf("xkeen lifecycle operation still in progress after %v", kernelHelperWait)
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(kernelHelperPoll):
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		kernelExecGate.Lock()
+		if err := ctx.Err(); err != nil {
+			kernelExecGate.Unlock()
+			return nil, err
+		}
+		if !xkeenLifecycleRunning() {
+			return kernelExecGate.Unlock, nil
+		}
+		kernelExecGate.Unlock()
+		if !time.Now().Before(deadline) {
+			return nil, fmt.Errorf("xkeen lifecycle operation still in progress after %v", kernelHelperWait)
+		}
 		select {
 		case <-ctx.Done():
+			return nil, ctx.Err()
 		case <-time.After(kernelHelperPoll):
 		}
 	}
-	return kernelExecGate.Unlock
 }
