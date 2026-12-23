@@ -114,6 +114,20 @@ const tlsSettingsSchema = {
         en: 'Accept the server TLS certificate without validation.\n\n> Enabling this defeats TLS security by allowing trivial man-in-the-middle attacks. Only use for self-signed certs on servers you control.'
       }
     },
+    pinnedPeerCertSha256: {
+      type: 'string',
+      description: {
+        ru: 'Закрепление сертификата сервера по SHA-256 хешу (один или несколько hex-хешей через запятую).',
+        en: 'Server certificate pinning by SHA-256 hash (one or multiple comma-separated hex hashes).'
+      }
+    },
+    echConfigList: {
+      type: 'string',
+      description: {
+        ru: 'Параметры Encrypted Client Hello (ECH): статический ECHConfigList в base64 или строка «домен+https://doh...».',
+        en: 'Encrypted Client Hello (ECH) configuration: base64 ECHConfigList or "domain+https://doh..." lookup string.'
+      }
+    },
     certificates: {
       type: 'array',
       description: {
@@ -308,10 +322,10 @@ const streamSettingsSchema = {
   properties: {
     network: {
       type: 'string',
-      enum: ['tcp', 'kcp', 'ws', 'http', 'domainsocket', 'quic', 'grpc', 'httpupgrade', 'xhttp'],
+      enum: ['raw', 'tcp', 'kcp', 'ws', 'grpc', 'httpupgrade', 'xhttp', 'hysteria', 'xdrive'],
       description: {
-        ru: 'Транспортный протокол для передачи данных:\n- **tcp** — прямой TCP-поток (наименьшие накладные расходы).\n- **ws** / **grpc** / **httpupgrade** / **xhttp** — инкапсуляция в HTTP(S)-подобный протокол для маскировки под веб-трафик или прохождения через CDN.\n\n> Значение обязано в точности совпадать с настройкой на стороне сервера.',
-        en: 'Wire protocol for data delivery:\n- **tcp** — raw TCP stream (lowest overhead).\n- **ws** / **grpc** / **httpupgrade** / **xhttp** — encapsulation in HTTP(S)-like layers to disguise traffic or pass through CDNs.\n\n> Must match the server configuration exactly.'
+        ru: 'Транспортный протокол для передачи данных:\n- **raw** / **tcp** — прямой TCP-поток (наименьшие накладные расходы).\n- **xhttp** — рекомендуемый HTTP-транспорт (замена устаревших `ws`, `grpc`, `httpupgrade`).\n- **hysteria** — QUIC-транспорт для исходящего Hysteria 2.\n\n> Значение обязано в точности совпадать с настройкой на стороне сервера.',
+        en: 'Wire protocol for data delivery:\n- **raw** / **tcp** — raw TCP stream (lowest overhead).\n- **xhttp** — recommended HTTP-based transport (supersedes legacy `ws`, `grpc`, `httpupgrade`).\n- **hysteria** — QUIC transport for Hysteria 2 outbound.\n\n> Must match the server configuration exactly.'
       }
     },
     security: {
@@ -327,6 +341,44 @@ const streamSettingsSchema = {
     wsSettings: wsSettingsSchema,
     grpcSettings: grpcSettingsSchema,
     httpupgradeSettings: httpupgradeSettingsSchema,
+    xhttpSettings: {
+      type: 'object',
+      description: {
+        ru: 'Параметры транспорта XHTTP (`network: xhttp`).',
+        en: 'XHTTP transport options (`network: xhttp`).'
+      }
+    },
+    hysteriaSettings: {
+      type: 'object',
+      description: {
+        ru: 'Параметры транспорта Hysteria 2 (`network: hysteria`).',
+        en: 'Hysteria 2 transport options (`network: hysteria`).'
+      },
+      properties: {
+        version: {
+          type: 'integer',
+          enum: [2],
+          description: {
+            ru: 'Версия протокола Hysteria (2).',
+            en: 'Hysteria protocol version (2).'
+          }
+        },
+        auth: {
+          type: 'string',
+          description: {
+            ru: 'Пароль аутентификации Hysteria 2.',
+            en: 'Hysteria 2 authentication password.'
+          }
+        }
+      }
+    },
+    finalmask: {
+      type: 'object',
+      description: {
+        ru: 'Слой маскировки пакетов `finalmask` (salamander, udphop, mkcp-legacy, quicParams brutal).',
+        en: 'Packet obfuscation layer `finalmask` (salamander, udphop, mkcp-legacy, quicParams brutal).'
+      }
+    },
     sockopt: sockoptSchema
   }
 } as const;
@@ -1134,6 +1186,9 @@ export const xraySchema = {
               'vless',
               'trojan',
               'shadowsocks',
+              'hysteria',
+              'socks',
+              'http',
               'freedom',
               'blackhole',
               'dns',
@@ -1152,6 +1207,15 @@ export const xraySchema = {
               en: 'Protocol-specific outbound settings.'
             },
             properties: {
+              // hysteria v2
+              version: {
+                type: 'integer',
+                enum: [2],
+                description: {
+                  ru: 'Версия протокола Hysteria (2).',
+                  en: 'Hysteria protocol version (2).'
+                }
+              },
               // vmess/vless
               vnext: vmessVlessOutboundSettingsSchema.properties.vnext,
               // trojan

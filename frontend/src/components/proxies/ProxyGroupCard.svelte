@@ -132,6 +132,7 @@
     if (type === 'hysteria') return 'Hysteria';
     if (type === 'hysteria2') return 'Hysteria 2';
     if (type === 'tuic') return 'TUIC';
+    if (type === 'anytls') return 'AnyTLS';
     if (type === 'socks5') return 'Socks5';
     if (type === 'http') return 'HTTP';
     if (type === 'wireguard') return 'WG';
