@@ -5,8 +5,12 @@
 package sources
 
 import (
+	"bytes"
+	"compress/zlib"
 	"context"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -758,4 +762,223 @@ func TestRouterPreviewDupSubscription(t *testing.T) {
 	if dupOf(rtDeadURL) {
 		t.Error("подписка, удалённая в черновике, помечена как повтор")
 	}
+
+	// AWG2-03: облачные профили API v2 (X25519, newCloudRequest, evaluateCloudResponse,
+	// Meta.Print в View() после Add, сброс Cloud при смене URL в Update, writeDiag 0600,
+	// и SSRF через настоящий utils.SafeHTTPClient).
+	t.Run("cloud_api_v2", func(t *testing.T) {
+		// 1. ensureCloudKeys: генерация 32B X25519 (44 char StdBase64) и детерминированное
+		// восстановление того же pubKey при повторном вызове.
+		cfg := &CloudSubscriptionConfig{
+			ServiceType:         "vpn",
+			ServiceProtocol:     "awg",
+			ServerCountryCode:   "NL",
+			ServerCountryName:   "Netherlands",
+			SubscriptionEndDate: "2027-02-01T00:00:00Z",
+			Name:                "Cloud AWG",
+			AuthData:            map[string]any{"token": "CloudAuthSecretTok11"},
+			APIKey:              "CloudApiKeySecret22",
+		}
+		pub1, vars1, err := ensureCloudKeys(nil, cfg)
+		if err != nil {
+			t.Fatalf("ensureCloudKeys #1: %v", err)
+		}
+		if len(cfg.PrivateKey) != 44 || len(pub1) != 44 || vars1["$WIREGUARD_CLIENT_PRIVATE_KEY"] != cfg.PrivateKey {
+			t.Fatalf("X25519 ключи: privLen=%d pubLen=%d vars=%v", len(cfg.PrivateKey), len(pub1), len(vars1))
+		}
+		if rawPriv, err := base64.StdEncoding.DecodeString(cfg.PrivateKey); err != nil || len(rawPriv) != 32 {
+			t.Errorf("PrivateKey не 32B StdBase64: err=%v len=%d", err, len(rawPriv))
+		}
+		savedPriv := cfg.PrivateKey
+		pub2, vars2, err := ensureCloudKeys(nil, cfg)
+		if err != nil || pub2 != pub1 || cfg.PrivateKey != savedPriv || vars2["$WIREGUARD_CLIENT_PRIVATE_KEY"] != savedPriv {
+			t.Errorf("повторный ensureCloudKeys изменил ключи: err=%v samePub=%v samePriv=%v", err, pub2 == pub1, cfg.PrivateKey == savedPriv)
+		}
+
+		// 2. newCloudRequest: дописывание /v1/config и отказ CodeInvalidURL на http://.
+		req, u, serr := newCloudRequest(context.Background(), "https://gw.example/api/", *cfg, pub1)
+		if serr != nil || req == nil || u.Path != "/api/v1/config" || req.Method != http.MethodPost {
+			t.Fatalf("newCloudRequest https: serr=%v path=%v", serr, u)
+		}
+		if _, _, serr := newCloudRequest(context.Background(), "http://gw.example/api/", *cfg, pub1); serr == nil || serr.Code != nodes.CodeInvalidURL {
+			t.Errorf("newCloudRequest http:// должен отказать CodeInvalidURL, получено %v", serr)
+		}
+
+		// 3. evaluateCloudResponse: 200 с vpn:// и подстановкой $WIREGUARD_CLIENT_PRIVATE_KEY + Meta.
+		const peerPub = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+		const hpk = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="
+		wgConf := "[Interface]\nPrivateKey = $WIREGUARD_CLIENT_PRIVATE_KEY\nAddress = 10.0.0.2/32\nVersion = 3.1\nJc = 4\nJmin = 10\nJmax = 50\nS1 = 20\nS2 = 30\nH1 = 111\nH2 = 222\nH3 = 333\nH4 = 444\nHeaderProtectionKey = " + hpk + "\n\n[Peer]\nPublicKey = " + peerPub + "\nEndpoint = node13.example:51820\nAllowedIPs = 0.0.0.0/0\n"
+		innerJSON, err := json.Marshal(map[string]any{
+			"config_version": 2,
+			"description":    "Cloud AWG",
+			"containers": []any{
+				map[string]any{
+					"container": "amnezia-awg2",
+					"awg":       map[string]any{"last_config": wgConf},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		vpnTok := rtPackCloudVPN(t, 0x000000ff, innerJSON)
+		okResp, err := json.Marshal(map[string]any{
+			"config":                vpnTok,
+			"server_country_name":   "Netherlands",
+			"server_country_code":   "NL",
+			"subscription_end_date": "2027-02-01T00:00:00Z",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+		p, meta, serr := evaluateCloudResponse(http.StatusOK, http.Header{"Content-Type": {"application/json"}}, okResp, *cfg, vars1, now)
+		if serr != nil || len(p.Working) != 1 || p.Working[0].WG == nil || p.Working[0].WG.PrivateKey != cfg.PrivateKey {
+			t.Fatalf("evaluateCloudResponse 200: serr=%v working=%d", serr, len(p.Working))
+		}
+		if !strings.Contains(meta.Title, "Cloud AWG") || !strings.Contains(meta.Title, "Netherlands") || meta.Expire <= 0 {
+			t.Errorf("Meta облачного ответа: title=%q expire=%d", meta.Title, meta.Expire)
+		}
+
+		// 4. evaluateCloudResponse: 402 и внутренний http_status: 402 с captcha_id ->
+		// CodeCaptchaRequired в StatusProviderError без RetryAt.
+		for _, tc := range []struct {
+			name   string
+			status int
+			body   string
+		}{
+			{"http_402", http.StatusPaymentRequired, `{"captcha_id":"cap-123"}`},
+			{"json_402", http.StatusOK, `{"http_status":402,"data":{"captcha_id":"cap-456"}}`},
+		} {
+			_, _, cerr := evaluateCloudResponse(tc.status, http.Header{}, []byte(tc.body), *cfg, vars1, now)
+			if cerr == nil || cerr.Code != nodes.CodeCaptchaRequired || statusGroup(cerr.Code) != StatusProviderError {
+				t.Errorf("%s: ожидался %s в StatusProviderError, получено %+v", tc.name, nodes.CodeCaptchaRequired, cerr)
+				continue
+			}
+			var kl KernelLive
+			e.svc.setFailure(&kl, cerr, now)
+			if kl.Status.Code != StatusProviderError || !kl.Status.RetryAt.IsZero() {
+				t.Errorf("%s: статус %+v не должен назначать RetryAt", tc.name, kl.Status)
+			}
+		}
+
+		// 5. evaluateCloudResponse: 422 subscription_expired_by_server ->
+		// CodeExpired с параметром "date" в StatusProviderError без RetryAt.
+		_, _, expErr := evaluateCloudResponse(http.StatusUnprocessableEntity, http.Header{},
+			[]byte(`{"subscription_expired_by_server":true,"subscription":{"end_date":"2026-11-30T00:00:00Z"}}`), *cfg, vars1, now)
+		if expErr == nil || expErr.Code != nodes.CodeExpired || expErr.Params["date"] != "2026-11-30" || statusGroup(expErr.Code) != StatusProviderError {
+			t.Fatalf("422 expired: получено %+v", expErr)
+		}
+		var klExp KernelLive
+		e.svc.setFailure(&klExp, expErr, now)
+		if klExp.Status.Code != StatusProviderError || !klExp.Status.RetryAt.IsZero() {
+			t.Errorf("422 expired: статус %+v не должен назначать RetryAt", klExp.Status)
+		}
+
+		// 6. Сохранность Meta в View() после Add (liveSource Meta.Print) и сброс
+		// cfg.Cloud = nil при смене URL в Service.Update.
+		eCloud, _ := rtSubscriptionEnv(t, true, true, false)
+		blobHash, err := eCloud.svc.blobs.put(p.Working)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := &Ref{Hash: blobHash, FetchedAt: now, Format: p.Format, Total: 1, Usable: 1}
+		cand := &subCandidate{
+			line:  1,
+			url:   "https://gw.example/api/",
+			name:  meta.Title,
+			meta:  meta,
+			cloud: cloneCloudConfig(cfg),
+			kernels: map[string]*kernelOutcome{
+				kernelXray:   {Ref: ref, Meta: meta, Nodes: p.Working},
+				kernelMihomo: {Ref: ref, Meta: meta, Nodes: p.Working},
+			},
+			diagID: "c1d2e3f4",
+		}
+		tok, _, err := eCloud.svc.putPreview(&previewEntry{subs: []*subCandidate{cand}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := eCloud.svc.Add(eCloud.rev(t), tok); err != nil {
+			t.Fatalf("Add cloud: %v", err)
+		}
+		view, err := eCloud.svc.View()
+		if err != nil {
+			t.Fatalf("View cloud: %v", err)
+		}
+		var cloudSrc *SourceView
+		for i := range view.Sources {
+			if view.Sources[i].ID == "c1d2e3f4" {
+				cloudSrc = &view.Sources[i]
+				break
+			}
+		}
+		if cloudSrc == nil || cloudSrc.Meta == nil || cloudSrc.Meta.Title != meta.Title || cloudSrc.Meta.Expire != meta.Expire {
+			t.Fatalf("View() после Add потерял облачную Meta (Meta.Print): %+v", cloudSrc)
+		}
+		// Правка имени сохраняет cfg.Cloud.
+		newName := "Renamed Cloud"
+		if _, err := eCloud.svc.Update(eCloud.rev(t), "c1d2e3f4", Patch{Name: &newName}); err != nil {
+			t.Fatalf("Update name: %v", err)
+		}
+		_, savedCfg, _ := rtDraftSubscription(t, eCloud)
+		if savedCfg.Cloud == nil || savedCfg.Cloud.PrivateKey != cfg.PrivateKey {
+			t.Errorf("Update Name сбросил Cloud: %+v", savedCfg.Cloud)
+		}
+		// Смена URL сбрасывает cfg.Cloud = nil.
+		newURL := "https://other-sub.example/list"
+		if _, err := eCloud.svc.Update(eCloud.rev(t), "c1d2e3f4", Patch{URL: &newURL}); err != nil {
+			t.Fatalf("Update URL: %v", err)
+		}
+		_, updatedCfg, _ := rtDraftSubscription(t, eCloud)
+		if updatedCfg.Cloud != nil || updatedCfg.URL != newURL {
+			t.Errorf("Update URL не сбросил Cloud: cloud=%+v url=%q", updatedCfg.Cloud, updatedCfg.URL)
+		}
+
+		// 7. writeDiag 0600 маскирует облачные секреты (PrivateKey, AuthData, APIKey, vpn://).
+		frDiag := fetchResult{
+			Body:    okResp,
+			Status:  http.StatusOK,
+			Header:  http.Header{"Content-Type": {"application/json"}},
+			Secrets: cloudConfigSecrets(*cfg),
+		}
+		eCloud.svc.writeDiag("c1d2e3f4", kernelMihomo, frDiag, p.Result)
+		diagPath := filepath.Join(eCloud.dir, "config_layer", "diag", "c1d2e3f4."+kernelMihomo+".json")
+		st, err := os.Stat(diagPath)
+		if err != nil || st.Mode().Perm() != 0o600 {
+			t.Fatalf("cloud diag file mode: %v %v", st, err)
+		}
+		diagBytes, err := os.ReadFile(diagPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vpnPayload := strings.TrimPrefix(vpnTok, "vpn://")
+		for _, leak := range []string{cfg.PrivateKey, cfg.APIKey, "CloudAuthSecretTok11", vpnPayload[:min(12, len(vpnPayload))]} {
+			if strings.Contains(string(diagBytes), leak) {
+				t.Errorf("cloud writeDiag оставил секрет %q…", leak[:4])
+			}
+		}
+
+		// 8. SSRF на приватный IP через настоящий utils.SafeHTTPClient -> CodeSSRFBlocked.
+		ssrfRes := eCloud.svc.fetchCloudRaw(context.Background(), "https://127.0.0.1:1/v1/config", *cfg, pub1)
+		if ssrfRes.Err == nil || ssrfRes.Err.Code != nodes.CodeSSRFBlocked {
+			t.Errorf("fetchCloudRaw на 127.0.0.1: ожидался %s, получено %+v", nodes.CodeSSRFBlocked, ssrfRes.Err)
+		}
+	})
+}
+
+func rtPackCloudVPN(t *testing.T, header uint32, raw []byte) string {
+	t.Helper()
+	var zbuf bytes.Buffer
+	zw := zlib.NewWriter(&zbuf)
+	if _, err := zw.Write(raw); err != nil {
+		t.Fatalf("zlib write: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zlib close: %v", err)
+	}
+	var hdr [4]byte
+	binary.BigEndian.PutUint32(hdr[:], header)
+	blob := append(hdr[:], zbuf.Bytes()...)
+	return "vpn://" + base64.RawURLEncoding.EncodeToString(blob)
 }

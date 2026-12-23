@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 // Проверка заглушек и маскирования на устройстве: утверждения о свойствах
@@ -203,6 +204,73 @@ func TestRouterMask(t *testing.T) {
 	} {
 		if strings.Contains(maskedDiag, leak) {
 			t.Errorf("MaskText оставил секрет %q: %s", MaskSecret(leak), maskedDiag)
+		}
+	}
+
+	// AWG2-02 / AWG2-03: сквозное маскирование vpn://, awg://, wireguard://,
+	// anytls://, ssd://, auth_data (строка и объект), api_key, header-protection-key
+	// и echServerKeys в nodes.MaskText, nodes.Secrets, Fragment и utils.RedactSensitiveText.
+	const (
+		vpnBody   = "eJzT0yMAAGTvBe8SuperSecretVPNPayloadXYZ"
+		awgPriv   = "AwgPrivateSecretKeyValue1234567890abcdef="
+		wgPriv    = "WgPrivateSecretKeyValue1234567890abcdefg="
+		anyPass   = "AnyTLSSecretPass9988"
+		ssdBody   = "eyJhaXJwb3J0IjoiU2VjcmV0U1NEUGF5bG9hZCJ9"
+		authStr   = "AuthDataStringSecret7766"
+		authObj   = "AuthDataObjectSecret5544"
+		apiKeySec = "CloudApiKeySecret3322"
+		hpkSec    = "HeaderProtectionKeySecretValue1234567890="
+		echSrvKey = "ECHServerPrivateKeySecretValue1234567890="
+	)
+	awgNode := Node{
+		Protocol: "wireguard", Host: "node13.example", Port: 51820,
+		WG: &WireGuard{
+			PrivateKey:    awgPriv,
+			PeerPublicKey: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+			AWG:           map[string]any{"header-protection-key": hpkSec},
+		},
+	}
+	if s := Secrets(awgNode); !has(s, awgPriv) || !has(s, hpkSec) {
+		t.Errorf("Secrets(awgNode) не содержит PrivateKey или header-protection-key: %d значений", len(s))
+	}
+
+	sensitiveBlock := strings.Join([]string{
+		"vpn://" + vpnBody,
+		"awg://" + awgPriv + "@node13.example:51820?header_protection_key=" + hpkSec + "#a",
+		"wireguard://" + wgPriv + "@node10.example:51820#w",
+		"anytls://" + anyPass + "@node4.example:443?sni=cdn.example#any",
+		"ssd://" + ssdBody,
+		`{"auth_data": "` + authStr + `", "api_key": "` + apiKeySec + `"}`,
+		`{"auth_data": {"token": "` + authObj + `"}, "header-protection-key": "` + hpkSec + `", "echServerKeys": "` + echSrvKey + `"}`,
+	}, "\n")
+	extraSec := []string{authObj}
+	maskedNodes := MaskText(sensitiveBlock, extraSec)
+	redactedUtils := utils.RedactSensitiveText(sensitiveBlock)
+	allNewLeaks := []string{
+		vpnBody, vpnBody[:8], awgPriv, wgPriv, anyPass, ssdBody, ssdBody[:8],
+		authStr, apiKeySec, hpkSec, echSrvKey,
+	}
+	for _, leak := range allNewLeaks {
+		if strings.Contains(maskedNodes, leak) {
+			t.Errorf("MaskText оставил секрет %q…", leak[:min(4, len(leak))])
+		}
+		if strings.Contains(redactedUtils, leak) {
+			t.Errorf("RedactSensitiveText оставил секрет %q…", leak[:min(4, len(leak))])
+		}
+	}
+	if strings.Contains(maskedNodes, authObj) {
+		t.Errorf("MaskText оставил auth_data.token")
+	}
+	if strings.Contains(redactedUtils, authObj) {
+		t.Errorf("RedactSensitiveText оставил auth_data.token")
+	}
+	// Fragment в Recognize для битой/отвергнутой ssd:// и vpn:// не раскрывает payload.
+	recMask := Recognize(Input{Text: "ssd://" + ssdBody + "\nvpn://" + vpnBody + "\n"})
+	for _, e := range recMask.Errors {
+		for _, leak := range []string{ssdBody[:8], vpnBody[:8]} {
+			if strings.Contains(e.Fragment, leak) {
+				t.Errorf("Fragment строки %d раскрыл payload: %q", e.Line, e.Fragment)
+			}
 		}
 	}
 }

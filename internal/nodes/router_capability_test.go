@@ -266,8 +266,8 @@ func TestRouterCapabilityMatrix(t *testing.T) {
 		{name: "http_proxy", node: rtCapFromLink("http_proxy", nil)},
 		{name: "wireguard", node: rtCapFromLink("wireguard", nil)},
 		{name: "ss_plugin", node: rtCapFromLink("ss_plugin", nil), xrayCode: CodeSSPluginXray},
-		{name: "hysteria2", node: rtCapFromLink("hysteria2", nil), xrayCode: CodeHysteria2Xray},
-		{name: "hy2_alias", node: rtCapFromLink("hy2_alias", nil), xrayCode: CodeHysteria2Xray},
+		{name: "hysteria2", node: rtCapFromLink("hysteria2", nil)},
+		{name: "hy2_alias", node: rtCapFromLink("hy2_alias", nil)},
 		{name: "tuic", node: rtCapFromLink("tuic", nil), xrayCode: CodeTUICXray},
 		{name: "hysteria_v1", node: rtCapFromLink("hysteria_v1", nil), xrayCode: CodeUnsupportedType, mihomoCode: CodeUnsupportedType},
 		{name: "vmess_h2", node: rtCapFromLink("vmess_h2", nil), xrayCode: CodeXrayNoHTTPTransport,
@@ -289,7 +289,7 @@ func TestRouterCapabilityMatrix(t *testing.T) {
 			}
 			t.Fatal("в clash_passthrough.yaml нет узла anytls")
 			return Node{}
-		}, xrayCode: CodeUnsupportedType, xrayParams: map[string]string{"type": "anytls"}},
+		}, xrayCode: CodeAnyTLSXray},
 		// Родные узлы Xray-JSON: оригинал уходит ядру как есть, поэтому запреты
 		// Xray 26.x проверяет пробная эмиссия оригинала.
 		{name: "raw_allow_insecure_with_pin", node: rtCapFromInput("xray_forbidden_fields.json", 0, nil), xrayCode: CodeXrayNoInsecure},
@@ -394,6 +394,315 @@ func TestRouterCapabilityAWG(t *testing.T) {
 			rtCapExpect(t, "mihomo/other-gates-closed", Support(n, "mihomo", other), true, "", nil)
 		})
 	}
+
+	// AWG2-01: классификация диалектов 1.0/1.5/2.0/3.1, строгий int(3) для version,
+	// конфликт v3 + v1.5 (CodeAWGV3Conflict) и вложенный ip-stack.
+	t.Run("dialects_and_v3_rules", func(t *testing.T) {
+		jc, s1, s3, itime := 4, 20, 17, 60
+		rt := true
+		if got := DetectWireGuardDialect(&AWGOptions{Jc: &jc, S1: &s1, H1: "111"}); got != DialectClassic {
+			t.Errorf("DialectClassic: получено %s", got)
+		}
+		if got := DetectWireGuardDialect(&AWGOptions{I1: "<b 0x01>", Jc: &jc}); got != Dialect15 {
+			t.Errorf("Dialect15 (I1): получено %s", got)
+		}
+		if got := DetectWireGuardDialect(&AWGOptions{J1: "100", Itime: &itime}); got != Dialect15 {
+			t.Errorf("Dialect15 (J1/Itime): получено %s", got)
+		}
+		if got := DetectWireGuardDialect(&AWGOptions{S3: &s3, I1: "<b 0x01>"}); got != Dialect20 {
+			t.Errorf("Dialect20 (S3): получено %s", got)
+		}
+		if got := DetectWireGuardDialect(&AWGOptions{H1: "100-200"}); got != Dialect20 {
+			t.Errorf("Dialect20 (H1 range): получено %s", got)
+		}
+		if got := DetectWireGuardDialect(&AWGOptions{Version: "3.1", Jc: &jc}); got != Dialect31 {
+			t.Errorf("Dialect31 (Version): получено %s", got)
+		}
+		if got := DetectWireGuardDialect(&AWGOptions{HeaderProtectionKey: "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="}); got != Dialect31 {
+			t.Errorf("Dialect31 (HPK): получено %s", got)
+		}
+		if got := DetectWireGuardDialect(&AWGOptions{ContentPaddingAddition: "0-32", RandomTrailers: &rt, RekeyAfterTime: "100-140"}); got != Dialect31 {
+			t.Errorf("Dialect31 (CPA/timers): получено %s", got)
+		}
+
+		// Строгий int(3) только для 3.x и отсутствие version для 1.0/1.5/2.0.
+		for _, tc := range []struct {
+			file, ver string
+			wantV3    bool
+		}{
+			{"wg_awg15.conf", "1.0", false},
+			{"wg_awg15.conf", "1.5", false},
+			{"wg_awg20.conf", "2.0", false},
+			{"wg_awg31.conf", "3.1", true},
+		} {
+			n := rtCapAWG(t, tc.file, tc.ver)
+			px, err := ClashProxy(n, "AWG-"+tc.ver)
+			if err != nil {
+				t.Fatalf("ClashProxy(%s): %v", tc.ver, err)
+			}
+			opt, _ := px["amnezia-wg-option"].(map[string]any)
+			v, has := opt["version"]
+			if tc.wantV3 {
+				if iv, ok := v.(int); !has || !ok || iv != 3 {
+					t.Errorf("версия %s: ожидался int(3), получено %T(%v)", tc.ver, v, v)
+				}
+			} else if has {
+				t.Errorf("версия %s: ключ version не должен писаться, получено %v", tc.ver, v)
+			}
+		}
+
+		// Конфликты v3 + v1.5: version:3 + j1/itime, HPK + j1/itime, version:1.5 + HPK.
+		const privKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+		const pubKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+		const hpk = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="
+		conflicts := []struct {
+			name string
+			opt  map[string]any
+			ver  string
+		}{
+			{"v3_plus_j1", map[string]any{"version": 3, "j1": "100"}, "3.1"},
+			{"hpk_plus_itime", map[string]any{"header-protection-key": hpk, "itime": 60}, "3.1"},
+			{"v15_plus_hpk", map[string]any{"version": "1.5", "header-protection-key": hpk}, "1.5"},
+		}
+		for _, c := range conflicts {
+			if serr := ValidateAWGConflict(c.opt, c.ver); serr == nil || serr.Code != CodeAWGV3Conflict {
+				t.Errorf("ValidateAWGConflict(%s): %v, ожидался %s", c.name, serr, CodeAWGV3Conflict)
+			}
+			badNode := Node{
+				Protocol: "wireguard", Host: "node13.example", Port: 51820,
+				WG: &WireGuard{
+					PrivateKey: privKey, PeerPublicKey: pubKey, Address: []string{"10.0.0.2/32"},
+					AWG: c.opt, AWGVersion: c.ver,
+				},
+			}
+			rtCapExpect(t, "conflict/"+c.name, Support(badNode, "mihomo", latest), false, CodeAWGV3Conflict, nil)
+		}
+
+		// Вложенный ip-stack (нормализация system -> mips), persistent-keepalive,
+		// remote-dns-resolve и refresh-server-ip-interval.
+		wgExt := Node{
+			Protocol: "wireguard", Host: "node13.example", Port: 51820,
+			WG: &WireGuard{
+				PrivateKey: privKey, PeerPublicKey: pubKey, Address: []string{"10.0.0.2/32"},
+				KeepAlive:               25,
+				IPStack:                 "system",
+				CongestionController:    "bbr",
+				RemoteDNSResolve:        true,
+				RefreshServerIPInterval: 300,
+			},
+		}
+		px, err := ClashProxy(wgExt, "WG-Ext")
+		if err != nil {
+			t.Fatalf("ClashProxy wgExt: %v", err)
+		}
+		stack, _ := px["ip-stack"].(map[string]any)
+		if stack == nil || stack["mode"] != "mips" || stack["congestion-controller"] != "bbr" {
+			t.Errorf("ip-stack ожидался {mode:mips, congestion-controller:bbr}, получено %#v", px["ip-stack"])
+		}
+		if px["persistent-keepalive"] != 25 || px["remote-dns-resolve"] != true || px["refresh-server-ip-interval"] != 300 {
+			t.Errorf("расширенные поля WG: keepalive=%v rdns=%v refresh=%v",
+				px["persistent-keepalive"], px["remote-dns-resolve"], px["refresh-server-ip-interval"])
+		}
+	})
+
+	// AWG2-04: Hysteria2 Xray >= 26.11.9, round-trip, AnyTLS, VLESS PQ, TLS ECH,
+	// native-транспорты (xdrive, masque, shadow-tls-opts/restls-opts) и hellochrome_155.
+	t.Run("awg2_04_matrix", func(t *testing.T) {
+		hy2, err := ParseLink("hysteria2://hy2-pass@node5.example:443?obfs=salamander&obfs-password=obfs-pw&mport=20000-30000&upmbps=100&downmbps=200&sni=cdn.example#Hy2Full")
+		if err != nil {
+			t.Fatalf("ParseLink hy2: %v", err)
+		}
+		ob, err := XrayOutboundWithCaps(hy2, "xcp-hy2", latest)
+		if err != nil {
+			t.Fatalf("XrayOutboundWithCaps hy2: %v", err)
+		}
+		if ob["protocol"] != "hysteria" || rtDig(ob, "settings", "version") != 2 || rtDig(ob, "streamSettings", "network") != "hysteria" {
+			t.Errorf("hy2 outbound protocol/version/network: %#v", ob)
+		}
+		udpMasks := listOf(rtDig(ob, "streamSettings", "finalmask", "udp"))
+		var hasSalamander, hasUDPHop bool
+		for _, item := range udpMasks {
+			m := mapOf(item)
+			switch strOf(m["type"]) {
+			case "salamander":
+				if strOf(rtDig(m, "settings", "password")) == "obfs-pw" {
+					hasSalamander = true
+				}
+			case "udphop":
+				if strOf(rtDig(m, "settings", "mode")) == "intervalRemote" && strOf(rtDig(m, "settings", "port")) == "20000-30000" {
+					hasUDPHop = true
+				}
+			}
+		}
+		if !hasSalamander || !hasUDPHop {
+			t.Errorf("hy2 finalmask.udp: salamander=%v udphop(intervalRemote)=%v (%#v)", hasSalamander, hasUDPHop, udpMasks)
+		}
+		if rtDig(ob, "streamSettings", "finalmask", "quicParams", "brutalUp") != "100 mbps" ||
+			rtDig(ob, "streamSettings", "finalmask", "quicParams", "brutalDown") != "200 mbps" {
+			t.Errorf("hy2 quicParams brutal: %#v", rtDig(ob, "streamSettings", "finalmask", "quicParams"))
+		}
+
+		// Ворота Xray < 26.11.9 -> CodeNeedsXray (включая OriginXrayJSON).
+		oldHy2 := latest
+		oldHy2.XrayHysteria2 = Gate{OK: false, Min: "26.11.9"}
+		rtCapExpect(t, "hy2/xray-old", Support(hy2, "xray", oldHy2), false, CodeNeedsXray, map[string]string{"kernel_min": "26.11.9"})
+
+		// Round-trip ParseXray -> EmitClash без ложного CodeFinalmaskMihomo.
+		file, err := XrayFile([]map[string]any{ob})
+		if err != nil {
+			t.Fatalf("XrayFile hy2: %v", err)
+		}
+		back, err := ParseXray(file)
+		if err != nil || len(back.Nodes) != 1 {
+			t.Fatalf("ParseXray hy2: %v, узлов %d", err, len(back.Nodes))
+		}
+		rtCapExpect(t, "hy2-raw/xray-old", Support(back.Nodes[0], "xray", oldHy2), false, CodeNeedsXray, map[string]string{"kernel_min": "26.11.9"})
+		rtCapExpect(t, "hy2-raw/mihomo", Support(back.Nodes[0], "mihomo", latest), true, "", nil)
+		if back.Nodes[0].Transport.Finalmask {
+			t.Errorf("round-trip hy2 выставил Finalmask=true")
+		}
+		if px, err := EmitClash(back.Nodes[0]); err != nil || px["type"] != "hysteria2" || px["obfs"] != "salamander" || px["ports"] != "20000-30000" {
+			t.Errorf("round-trip hy2 EmitClash: %v, %#v", err, px)
+		}
+
+		// AnyTLS: дефолтный порт 443, фильтр IP-SNI, Clash, sing-box, ворота MihomoAnyTLS, отказ Xray.
+		anyLink, err := ParseLink("anytls://any-pass@203.0.113.10?sni=203.0.113.10&alpn=h2#AnyDefaultPort")
+		if err != nil {
+			t.Fatalf("ParseLink anytls: %v", err)
+		}
+		if anyLink.Protocol != "anytls" || anyLink.Port != 443 || (anyLink.TLS != nil && anyLink.TLS.SNI != "") {
+			t.Errorf("anytls дефолтный порт/IP-SNI: port=%d tls=%+v", anyLink.Port, anyLink.TLS)
+		}
+		rtCapExpect(t, "anytls/xray", Support(anyLink, "xray", latest), false, CodeAnyTLSXray, nil)
+		rtCapExpect(t, "anytls/mihomo", Support(anyLink, "mihomo", latest), true, "", nil)
+		oldAny := latest
+		oldAny.MihomoAnyTLS = Gate{OK: false, Min: "1.19.15"}
+		rtCapExpect(t, "anytls/mihomo-old", Support(anyLink, "mihomo", oldAny), false, CodeNeedsMihomo, map[string]string{"kernel_min": "1.19.15"})
+
+		sbAny, err := ParseSingbox([]byte(`{"outbounds":[{"type":"anytls","tag":"a","server":"node4.example","server_port":8443,"password":"p","idle_session_check_interval":"30s","idle_session_timeout":"45s","min_idle_session":2,"tls":{"enabled":true,"server_name":"cdn.example"}}]}`))
+		if err != nil || len(sbAny.Nodes) != 1 || sbAny.Nodes[0].AnyTLS == nil || sbAny.Nodes[0].AnyTLS.MinIdleSession != 2 {
+			t.Fatalf("ParseSingbox anytls: %v, %+v", err, sbAny.Nodes)
+		}
+		if px, err := ClashProxy(sbAny.Nodes[0], "any"); err != nil || px["type"] != "anytls" || px["min-idle-session"] != 2 {
+			t.Errorf("ClashProxy anytls: %v, %#v", err, px)
+		}
+
+		// VLESS PQ encryption + TLS ECH round-trip (echConfigList <-> ech-opts) + hellochrome_155.
+		pqLink := "vless://11111111-1111-4111-8111-111111111111@node1.example:443?encryption=mlkem768x25519plus.native.0rtt.pub&security=tls&sni=cdn.example&fp=hellochrome_155&ech=AEX%2BBAAA#VLESSPQ"
+		pqNode, err := ParseLink(pqLink)
+		if err != nil {
+			t.Fatalf("ParseLink VLESS PQ+ECH: %v", err)
+		}
+		if !strings.HasPrefix(pqNode.Encryption, "mlkem768x25519plus") || pqNode.TLS == nil || !pqNode.TLS.ECHEnabled || pqNode.TLS.ECHConfig == "" {
+			t.Errorf("VLESS PQ/ECH IR: enc=%q tls=%+v", pqNode.Encryption, pqNode.TLS)
+		}
+		obPQ, err := XrayOutbound(pqNode, "xcp-pq")
+		if err != nil {
+			t.Fatalf("XrayOutbound VLESS PQ+ECH: %v", err)
+		}
+		if rtDig(obPQ, "streamSettings", "tlsSettings", "echConfigList") != pqNode.TLS.ECHConfig ||
+			rtDig(obPQ, "streamSettings", "tlsSettings", "fingerprint") != "hellochrome_155" {
+			t.Errorf("Xray ECH/fp: %#v", rtDig(obPQ, "streamSettings", "tlsSettings"))
+		}
+		pxPQ, err := ClashProxy(pqNode, "PQ")
+		if err != nil {
+			t.Fatalf("ClashProxy VLESS PQ+ECH: %v", err)
+		}
+		echOpts := mapOf(pxPQ["ech-opts"])
+		if echOpts["enable"] != true || echOpts["config"] != pqNode.TLS.ECHConfig || pxPQ["encryption"] != pqNode.Encryption {
+			t.Errorf("Clash ECH/encryption: ech=%#v enc=%v", echOpts, pxPQ["encryption"])
+		}
+		// hellochrome_155: нативный в Xray (без note_fingerprint_dropped), в Mihomo заменяется с note.
+		if v := Support(pqNode, "xray", latest); !v.OK || rtCapHasNote(v, CodeNoteFingerprintDropped) {
+			t.Errorf("hellochrome_155 в Xray не должен давать note_fingerprint_dropped: %+v", v)
+		}
+		if v := Support(pqNode, "mihomo", latest); !v.OK || !rtCapHasNote(v, CodeNoteFingerprintDropped) {
+			t.Errorf("hellochrome_155 в Mihomo должен давать note_fingerprint_dropped: %+v", v)
+		}
+
+		// Native-транспорты: xdrive (Xray), masque и shadow-tls-opts/restls-opts (Clash).
+		xdriveJSON := `{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"xdrive","security":"tls","tlsSettings":{"serverName":"cdn.example"}}}`
+		if pr, err := ParseXray([]byte(xdriveJSON)); err != nil || len(pr.Nodes) != 1 {
+			t.Fatalf("ParseXray xdrive: %v", err)
+		} else {
+			rtCapExpect(t, "xdrive/xray", Support(pr.Nodes[0], "xray", latest), true, "", nil)
+			rtCapExpect(t, "xdrive/mihomo", Support(pr.Nodes[0], "mihomo", latest), false, CodeUnsupportedType, nil)
+		}
+		nativeClashYAML := "proxies:\n" +
+			"  - {name: m1, type: masque, server: node5.example, port: 443, private-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=, public-key: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=}\n" +
+			"  - {name: st1, type: ss, server: node4.example, port: 8388, cipher: aes-128-gcm, password: p, shadow-tls-opts: {host: cdn.example, password: sp, version: 3}}\n" +
+			"  - {name: rt1, type: vless, server: node1.example, port: 443, uuid: 11111111-1111-4111-8111-111111111111, restls-opts: {host: cdn.example, password: rp}}\n"
+		if pr, err := ParseClash([]byte(nativeClashYAML)); err != nil || len(pr.Nodes) != 3 {
+			t.Fatalf("ParseClash masque/shadow-tls/restls: %v, узлов %d", err, len(pr.Nodes))
+		} else {
+			for _, n := range pr.Nodes {
+				rtCapExpect(t, "native-clash/"+n.Name+"/mihomo", Support(n, "mihomo", latest), true, "", nil)
+				rtCapExpect(t, "native-clash/"+n.Name+"/xray", Support(n, "xray", latest), false, CodeUnsupportedType, nil)
+			}
+		}
+	})
+
+	// AWG2-05: отказы удалённых транспортов/XTLS/SSR/SS-шифров и неблокирующие заметки.
+	t.Run("awg2_05_removals_and_notes", func(t *testing.T) {
+		// h3 и domainsocket/ds (dsSettings) -> CodeXrayNoHTTPTransport.
+		for _, raw := range []string{
+			`{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"h3","security":"tls","tlsSettings":{"serverName":"cdn.example"}}}`,
+			`{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"ds","dsSettings":{"path":"/tmp/x.sock"}}}`,
+		} {
+			pr, err := ParseXray([]byte(raw))
+			if err != nil || len(pr.Nodes) != 1 {
+				t.Fatalf("ParseXray removed transport: %v", err)
+			}
+			rtCapExpect(t, "removed-transport/"+pr.Nodes[0].Transport.Network, Support(pr.Nodes[0], "xray", latest), false, CodeXrayNoHTTPTransport, nil)
+		}
+
+		// security: "xtls", xtlsSettings, flow: xtls-rprx-direct -> CodeXrayRemovedXTLS.
+		for _, raw := range []string{
+			`{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"xtls","xtlsSettings":{"serverName":"cdn.example"}}}`,
+			`{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none","flow":"xtls-rprx-direct"}]}]},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"cdn.example"}}}`,
+		} {
+			pr, err := ParseXray([]byte(raw))
+			if err != nil || len(pr.Nodes) != 1 {
+				t.Fatalf("ParseXray xtls: %v", err)
+			}
+			rtCapExpect(t, "xtls", Support(pr.Nodes[0], "xray", latest), false, CodeXrayRemovedXTLS, nil)
+		}
+
+		// ssr:// и ssd:// -> CodeSSRRemoved.
+		for _, link := range []string{
+			"ssr://bm9kZTEuZXhhbXBsZTo4Mzg4Om9yaWdpbjphZXMtMjU2LWNmYjpwbGFpbjpiV1Z6YzJGbQ",
+			"ssd://eyJhaXJwb3J0IjoiZXhhbXBsZSIsInBvcnQiOjgzODh9",
+		} {
+			if _, err := ParseLink(link); err == nil {
+				t.Errorf("ParseLink(%s) не отказал", link[:6])
+			} else {
+				rtMustCode(t, err, CodeSSRRemoved)
+			}
+		}
+
+		// Устаревшие stream-шифры Shadowsocks -> CodeSSCipherRemoved.
+		for _, cipher := range []string{"rc4-md5", "aes-256-cfb", "chacha20"} {
+			n := Node{Protocol: "shadowsocks", Host: "node4.example", Port: 8388, Method: cipher, Password: "pw"}
+			rtCapExpect(t, "ss-cipher/"+cipher+"/xray", Support(n, "xray", latest), false, CodeSSCipherRemoved, nil)
+			rtCapExpect(t, "ss-cipher/"+cipher+"/mihomo", Support(n, "mihomo", latest), false, CodeSSCipherRemoved, nil)
+		}
+
+		// Неблокирующие заметки Xray: ws/grpc/httpupgrade -> CodeNoteXrayDeprecatedTransport,
+		// vmess с alterId > 0 -> CodeNoteVMessAlterID (при OK == true).
+		for _, scheme := range []string{"vless_ws", "vless_grpc", "vless_httpupgrade"} {
+			n := rtCapLink(t, scheme)
+			v := Support(n, "xray", latest)
+			if !v.OK || !rtCapHasNote(v, CodeNoteXrayDeprecatedTransport) {
+				t.Errorf("%s: ожидался OK + %s, получено %+v", scheme, CodeNoteXrayDeprecatedTransport, v)
+			}
+		}
+		vmAid := rtCapLink(t, "vmess_ws_tls")
+		vmAid.AlterID = 16
+		vAid := Support(vmAid, "xray", latest)
+		if !vAid.OK || !rtCapHasNote(vAid, CodeNoteVMessAlterID) || !rtCapHasNote(vAid, CodeNoteXrayDeprecatedTransport) {
+			t.Errorf("vmess alterId=16: ожидался OK + обе заметки, получено %+v", vAid)
+		}
+	})
 }
 
 func rtCapHasNote(v Verdict, code string) bool {

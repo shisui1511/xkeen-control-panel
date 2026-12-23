@@ -178,6 +178,10 @@ func TestRouterFeatureThresholdsNodes(t *testing.T) {
 		{"xray", "26.6.22", FeatureXrayMKCPLegacy, Available},
 		{"xray", "26.6.21", FeatureXraySessionIDFields, Unavailable},
 		{"xray", "26.6.22", FeatureXraySessionIDFields, Available},
+		{"xray", "26.11.8", FeatureXrayHysteria2, Unavailable},
+		{"xray", "26.11.9", FeatureXrayHysteria2, Available},
+		{"mihomo", "1.19.14", FeatureMihomoAnyTLS, Unavailable},
+		{"mihomo", "1.19.15", FeatureMihomoAnyTLS, Available},
 		{"mihomo", "1.19.22", FeatureMihomoXHTTPReuse, Unavailable},
 		{"mihomo", "1.19.23", FeatureMihomoXHTTPReuse, Available},
 		{"mihomo", "1.18.8", FeatureMihomoAWG, Unavailable},
@@ -204,12 +208,12 @@ func TestRouterFeatureThresholdsNodes(t *testing.T) {
 	}
 
 	features := FeatureMap([]KernelVersionInput{
-		{Name: "xray", Installed: true, Version: "26.9.9"},
+		{Name: "xray", Installed: true, Version: "26.11.9"},
 		{Name: "mihomo", Installed: true, Version: "1.19.31"},
 	})
 	for _, f := range []Feature{
-		FeatureXrayXHTTP, FeatureXrayFinalmask, FeatureXrayMKCPLegacy, FeatureXraySessionIDFields,
-		FeatureMihomoXHTTP, FeatureMihomoXHTTPReuse,
+		FeatureXrayXHTTP, FeatureXrayFinalmask, FeatureXrayMKCPLegacy, FeatureXraySessionIDFields, FeatureXrayHysteria2,
+		FeatureMihomoXHTTP, FeatureMihomoXHTTPReuse, FeatureMihomoAnyTLS,
 		FeatureMihomoAWG, FeatureMihomoAWG15, FeatureMihomoAWG20, FeatureMihomoAWG3,
 	} {
 		if features[f] != Available {

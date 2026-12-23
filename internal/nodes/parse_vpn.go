@@ -801,10 +801,8 @@ func enrichWGNodeFromMaps(n *Node, lcMap, sub map[string]any, dns1, dns2 string,
 			awg.RawOptions[k] = v
 		}
 	}
-	if awg.Version == "" && n.WG.AWGVersion != "" {
-		// Не фиксируем выведенную версию поверх новых JSON-полей, чтобы DetectWireGuardDialect
-		// пересчитал диалект, если JSON добавил v2/v3 поля.
-	}
+	// Не фиксируем выведенную версию поверх новых JSON-полей, чтобы DetectWireGuardDialect
+	// пересчитал диалект, если JSON добавил v2/v3 поля.
 
 	awgJSONKeys := []string{
 		"Jc", "jc", "Jmin", "jmin", "Jmax", "jmax",
@@ -925,10 +923,7 @@ func extractVPNSSContainer(
 		return nil, nil, true, nil
 	}
 
-	var (
-		rawStr string
-		lcVal  any
-	)
+	var lcVal any
 	switch v := rawLC.(type) {
 	case string:
 		s := strings.TrimSpace(v)
@@ -939,18 +934,17 @@ func extractVPNSSContainer(
 		if hasUnresolvedVPNPlaceholder(s) {
 			return nil, nil, true, nil
 		}
-		rawStr = s
 		dec, jerr := decodeJSON([]byte(s))
 		if jerr != nil {
 			return nil, nil, false, jerr
 		}
 		lcVal = dec
 	case map[string]any:
-		rawStr = substituteVPNVars(marshalIndent(v), dns1, dns2, vars)
-		if hasUnresolvedVPNPlaceholder(rawStr) {
+		s := substituteVPNVars(marshalIndent(v), dns1, dns2, vars)
+		if hasUnresolvedVPNPlaceholder(s) {
 			return nil, nil, true, nil
 		}
-		dec, jerr := decodeJSON([]byte(rawStr))
+		dec, jerr := decodeJSON([]byte(s))
 		if jerr != nil {
 			return nil, nil, false, jerr
 		}

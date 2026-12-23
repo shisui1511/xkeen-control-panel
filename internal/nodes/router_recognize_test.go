@@ -251,6 +251,23 @@ func TestRouterRecognizeStructured(t *testing.T) {
 		t.Errorf("битый base64: %+v", rec.Errors)
 	}
 	rtCheckFragments(t, rec, "AAAAAAAAAAAAAAAAA")
+
+	// AWG2-02 / AWG2-03: распознавание vpn:// (в тексте и файле .vpn), облачный API v2 и awg://.
+	cloudJSON := `{"config_version":2,"api_endpoint":"https://gw.example/api/","api_config":{"service_type":"vpn","service_protocol":"awg","server_country_code":"DE","auth_data":{"token":"CloudSecretTok99"},"api_key":"CloudApiKeySecret88"}}`
+	cloudTok := rtPackVPN(t, 0x000000ff, []byte(cloudJSON))
+	recCloud := Recognize(Input{Files: []File{{Name: "profile.vpn", Content: cloudTok}}})
+	if len(recCloud.URLs) != 1 || len(recCloud.Errors) != 0 || recCloud.URLs[0].Cloud == nil ||
+		recCloud.URLs[0].Cloud.APIEndpoint != "https://gw.example/api/" || recCloud.URLs[0].Cloud.ServerCountryCode != "DE" {
+		t.Errorf("распознавание облачного .vpn: urls=%+v errors=%+v", recCloud.URLs, recCloud.Errors)
+	}
+	// Отказной vpn:// (API v1) не должен светить payload или auth_data во фрагменте.
+	v1Tok := rtPackVPN(t, 64, []byte(`{"config_version":1,"api_endpoint":"https://gw.example/v1","auth_data":"LegacySecretValue77"}`))
+	recV1 := Recognize(Input{Text: v1Tok})
+	if e := rtErrorAt(recV1, "", 1, CodeVPNLegacyAPIV1EOL); e == nil {
+		t.Errorf("ожидался %s для API v1: %+v", CodeVPNLegacyAPIV1EOL, recV1.Errors)
+	}
+	payloadSample := strings.TrimPrefix(v1Tok, "vpn://")
+	rtCheckFragments(t, recV1, "LegacySecretValue77", payloadSample[:min(12, len(payloadSample))])
 }
 
 func TestRouterRecognizeMixedWithWG(t *testing.T) {

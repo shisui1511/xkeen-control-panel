@@ -5,7 +5,10 @@
 package nodes
 
 import (
+	"bytes"
+	"compress/zlib"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"net/url"
 	"os"
@@ -434,10 +437,14 @@ func TestRouterParseClashPassthrough(t *testing.T) {
 		}
 		proxies = append(proxies, px)
 		// В Xray такой узел не выражается: причина — код, а не молчание.
+		wantXray := CodeUnsupportedType
+		if n.Protocol == "anytls" {
+			wantXray = CodeAnyTLSXray
+		}
 		if _, xerr := XrayOutbound(n, "xcp-ab12cd34-0000000c"); xerr == nil {
 			t.Errorf("тип %s ушёл в Xray", n.Protocol)
 		} else {
-			rtMustCode(t, xerr, CodeUnsupportedType)
+			rtMustCode(t, xerr, wantXray)
 		}
 	}
 	rtMihomoKernel(t, "clash_passthrough", rtParseWork(t), rtRedactNodes(res.Nodes...), proxies...)
@@ -685,4 +692,135 @@ func TestRouterParseClashErrors(t *testing.T) {
 	} else {
 		rtMustCode(t, xerr, CodeXrayForbiddenKey)
 	}
+
+	// --- AWG2-02 и офлайн-часть AWG2-03: контейнеры vpn:// / .vpn и ссылки awg:///wireguard:// ---
+	t.Run("awg2_02_vpn_containers_and_awg_links", func(t *testing.T) {
+		const (
+			privKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+			pubKey  = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+			hpk     = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="
+		)
+		// Многоконтейнерный JSON (> 500 байт) с config_version: 2, $PRIMARY_DNS/$SECONDARY_DNS
+		// и сопутствующим amnezia-dns.
+		wgINI := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.0.0.2/32\nDNS = $PRIMARY_DNS, $SECONDARY_DNS\nVersion = 3.1\nJc = 4\nJmin = 10\nJmax = 50\nS1 = 20\nS2 = 30\nH1 = 111\nH2 = 222\nH3 = 333\nH4 = 444\nHeaderProtectionKey = " + hpk + "\nContentPaddingAddition = 0-32\nRandomTrailers = on\n\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = node13.example:51820\nAllowedIPs = 0.0.0.0/0\n"
+		wgPlainINI := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.0.0.3/32\nDNS = $PRIMARY_DNS\n\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = node10.example:51820\nAllowedIPs = 0.0.0.0/0\n"
+		xrayLC := `{"outbounds":[{"protocol":"vless","tag":"proxy","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"cdn.example"}}}]}`
+		ssLC := `{"cipher":"aes-128-gcm","password":"ss-vpn-password-1","port":"8388","server":"node4.example"}`
+
+		multiJSON := `{"config_version":2,"description":"Cloud Profile","dns1":"192.0.2.53","dns2":"198.51.100.53","hostName":"node13.example",` +
+			`"api_config":{"service_type":"vpn","server_country_code":"NL","server_country_name":"Netherlands","subscription":{"end_date":"2027-01-15T00:00:00Z"}},` +
+			`"containers":[` +
+			`{"container":"amnezia-awg2","awg":{"last_config":` + rtJSONQuote(wgINI) + `}},` +
+			`{"container":"amnezia-wireguard","wireguard":{"last_config":` + rtJSONQuote(wgPlainINI) + `}},` +
+			`{"container":"amnezia-xray","xray":{"last_config":` + rtJSONQuote(xrayLC) + `}},` +
+			`{"container":"amnezia-ssxray","shadowsocks":{"last_config":` + rtJSONQuote(ssLC) + `}},` +
+			`{"container":"amnezia-dns","dns":{"port":"53"}}` +
+			`]}`
+		if len(multiJSON) <= 500 {
+			t.Fatalf("тестовый JSON должен быть > 500 байт, сейчас %d", len(multiJSON))
+		}
+
+		// 1. Стандартный 4B qCompress и сигнатура API v2 0x000000ff при JSON > 500 байт.
+		for name, hdr := range map[string]uint32{
+			"qCompress": uint32(len(multiJSON)),
+			"api_v2_ff": 0x000000ff,
+		} {
+			tok := rtPackVPN(t, hdr, []byte(multiJSON))
+			res, cloudCfg, _, err := ParseVPN(tok, MaxInputBytes)
+			if err != nil || cloudCfg != nil || len(res.Nodes) != 4 || len(res.Skipped) != 0 {
+				t.Fatalf("%s: узлов %d, пропусков %d, cloudCfg %v, ошибка %v", name, len(res.Nodes), len(res.Skipped), cloudCfg != nil, err)
+			}
+			awgNode := res.Nodes[0]
+			if awgNode.WG == nil || awgNode.WG.AWGVersion != "3.1" {
+				t.Errorf("%s: первый узел должен быть AWG 3.1: %+v", name, awgNode.WG)
+			}
+			if !reflect.DeepEqual(awgNode.WG.DNS, []string{"192.0.2.53", "198.51.100.53"}) {
+				t.Errorf("%s: подстановка $PRIMARY_DNS/$SECONDARY_DNS: %v", name, awgNode.WG.DNS)
+			}
+			if awgNode.Cloud == nil || awgNode.Cloud.CountryCode != "NL" || awgNode.Cloud.SubscriptionEndDate != "2027-01-15T00:00:00Z" {
+				t.Errorf("%s: метаданные Cloud не сохранены: %+v", name, awgNode.Cloud)
+			}
+			if res.Nodes[1].Protocol != "wireguard" || res.Nodes[2].Protocol != "vless" || res.Nodes[3].Protocol != "shadowsocks" {
+				t.Errorf("%s: порядок/протоколы контейнеров: %s, %s, %s", name, res.Nodes[1].Protocol, res.Nodes[2].Protocol, res.Nodes[3].Protocol)
+			}
+		}
+
+		// 2. Обе формы zip-bomb -> CodeTooLarge.
+		// (a) 4-байтовый заголовок больше limit.
+		bombHdr := rtPackVPN(t, uint32(MaxInputBytes+4096), []byte(`{"containers":[]}`))
+		if _, serr := UnpackVPNPayload(bombHdr, MaxInputBytes); serr == nil || serr.Code != CodeTooLarge {
+			t.Errorf("zip-bomb (header > limit): получено %v, ожидался %s", serr, CodeTooLarge)
+		}
+		// (b) Заголовок 0x000000ff, но распакованный zlib-поток превышает limit.
+		const smallLimit = 4096
+		bombStream := rtPackVPN(t, 0x000000ff, bytes.Repeat([]byte("A"), smallLimit+1024))
+		if _, serr := UnpackVPNPayload(bombStream, smallLimit); serr == nil || serr.Code != CodeTooLarge {
+			t.Errorf("zip-bomb (stream > limit): получено %v, ожидался %s", serr, CodeTooLarge)
+		}
+
+		// 3. Разбор awg:// и wireguard:// с URL-safe base64 ключами и параметрами AWG 3.1.
+		urlPriv := strings.TrimRight(base64.URLEncoding.EncodeToString(bytes.Repeat([]byte{0xfb}, 32)), "=")
+		urlPub := strings.TrimRight(base64.URLEncoding.EncodeToString(bytes.Repeat([]byte{0xff}, 32)), "=")
+		urlHPK := strings.TrimRight(base64.URLEncoding.EncodeToString(bytes.Repeat([]byte{0xfe}, 32)), "=")
+		for _, scheme := range []string{"awg", "wireguard"} {
+			uri := scheme + "://" + urlPriv + "@node13.example:51820?publickey=" + urlPub +
+				"&address=10.0.0.2/32&version=3.1&header_protection_key=" + urlHPK +
+				"&cpa=0-32&random_trailers=on&rekey_after_time=100-140#AWGLink"
+			n, err := ParseLink(uri)
+			if err != nil {
+				t.Fatalf("ParseLink(%s://): %v", scheme, err)
+			}
+			if n.WG == nil || n.WG.AWGVersion != "3.1" || n.WG.AWG["content-padding-addition"] != "0-32" ||
+				n.WG.AWG["random-trailers"] != true || n.WG.AWG["rekey-after-time"] != "100-140" {
+				t.Errorf("%s:// AWG 3.1 поля: %+v", scheme, n.WG)
+			}
+			if strings.ContainsAny(n.WG.PrivateKey, "-_") || len(n.WG.PrivateKey) != 44 {
+				t.Errorf("%s:// PrivateKey не нормализован в StdBase64: %q", scheme, n.WG.PrivateKey)
+			}
+		}
+
+		// 4. Точные отказы vpn://.
+		negCases := []struct {
+			name string
+			json string
+			code string
+		}{
+			{"api_v1_eol", `{"config_version":1,"api_endpoint":"https://gw.example/v1","auth_data":"legacy-secret-1"}`, CodeVPNLegacyAPIV1EOL},
+			{"cloud_activation_required", `{"config_version":2,"api_config":{"service_type":"vpn"}}`, CodeVPNCloudActivationRequired},
+			{"unsupported_openvpn", `{"containers":[{"container":"amnezia-openvpn","openvpn":{"last_config":"client\n"}}]}`, CodeVPNUnsupportedContainer},
+			{"missing_client_config", `{"hostName":"node13.example","userName":"root","password":"admin-secret-9","containers":[{"container":"amnezia-awg2","awg":{}}]}`, CodeVPNMissingClientConfig},
+		}
+		for _, nc := range negCases {
+			tok := rtPackVPN(t, uint32(len(nc.json)), []byte(nc.json))
+			if _, _, _, err := ParseVPN(tok, MaxInputBytes); err == nil {
+				t.Errorf("%s: ожидался отказ %s", nc.name, nc.code)
+			} else {
+				rtMustCode(t, err, nc.code)
+			}
+		}
+	})
+}
+
+// rtPackVPN упаковывает payload в vpn://<raw-url-base64(4B header + zlib(payload))>.
+func rtPackVPN(t *testing.T, header uint32, raw []byte) string {
+	t.Helper()
+	var zbuf bytes.Buffer
+	zw := zlib.NewWriter(&zbuf)
+	if _, err := zw.Write(raw); err != nil {
+		t.Fatalf("zlib write: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zlib close: %v", err)
+	}
+	var hdr [4]byte
+	binary.BigEndian.PutUint32(hdr[:], header)
+	blob := append(hdr[:], zbuf.Bytes()...)
+	return "vpn://" + base64.RawURLEncoding.EncodeToString(blob)
+}
+
+func rtJSONQuote(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	s = strings.ReplaceAll(s, "\n", `\n`)
+	return `"` + s + `"`
 }

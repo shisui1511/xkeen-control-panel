@@ -58,7 +58,7 @@ func TestRouterDiagMaskedAndCapped(t *testing.T) {
 	// Строки, которые не стали узлом (неизвестная схема, недопустимый порт), своих
 	// секретов в список не дают: userinfo маскируется по форме ссылки.
 	const unknownSecret, brokenUUID = "Sup3rSecretPass", "11111111-2222-3333-4444-555555555555"
-	unknown := "anytls://" + unknownSecret + "@node9.invalid:443?sni=a#n1"
+	unknown := "mieru://" + unknownSecret + "@node9.invalid:443?sni=a#n1"
 	broken := "vless://" + brokenUUID + "@node9.invalid:99999?type=tcp#bad"
 	// Неэкранированные «#» и «?» в пароле: адрес разбирается с частью пароля в роли
 	// хоста, ссылка не становится узлом. Хвост пароля не должен остаться ни в теле,
@@ -138,6 +138,31 @@ func TestRouterDiagMaskedAndCapped(t *testing.T) {
 	}
 	if !strings.Contains(text, "Subscription-Userinfo") {
 		t.Error("безопасный заголовок потерян")
+	}
+
+	// Маскирование секретов vpn:// и anytls:// в writeDiag (права 0600).
+	const (
+		vpnPayload = "eJzT0yMAAGTvBe8DiagSecretVPNToken123456"
+		anyPass    = "AnyTLSDiagSecretPass7788"
+		apiKeySec  = "CloudDiagApiKeySecret4455"
+		authSec    = "CloudDiagAuthSecret6677"
+	)
+	vpnAnyBody := "anytls://" + anyPass + "@node9.invalid:443?sni=cdn.example#Any\nvpn://" + vpnPayload + "\n{\"auth_data\":\"" + authSec + "\",\"api_key\":\"" + apiKeySec + "\"}\n"
+	prVA, _ := nodes.ParseBody([]byte(vpnAnyBody))
+	e.svc.writeDiag("b2c3d4e5", kernelMihomo, fetchResult{
+		Body:    []byte(vpnAnyBody),
+		Status:  200,
+		Secrets: []string{authSec, apiKeySec},
+	}, prVA)
+	vaPath := filepath.Join(rtDiagDir(e), "b2c3d4e5."+kernelMihomo+".json")
+	if st, err := os.Stat(vaPath); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("права файла диагностики vpn/anytls: %v %v", st, err)
+	}
+	_, _, vaData := rtReadDiag(t, vaPath)
+	for _, leak := range []string{vpnPayload, vpnPayload[:10], anyPass, apiKeySec, authSec} {
+		if strings.Contains(string(vaData), leak) {
+			t.Errorf("в диагностике vpn/anytls остался секрет %q…", leak[:4])
+		}
 	}
 }
 

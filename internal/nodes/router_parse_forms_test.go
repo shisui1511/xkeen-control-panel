@@ -317,11 +317,11 @@ func TestRouterParseSingbox(t *testing.T) {
 
 	// Оба ядра получают эмиттер; невыразимое — код причины.
 	xrayNo := map[string]string{
-		"shadowsocks/" + CodeSSPluginXray: "x", "hysteria2/" + CodeHysteria2Xray: "x", "tuic/" + CodeTUICXray: "x",
+		"shadowsocks/" + CodeSSPluginXray: "x", "tuic/" + CodeTUICXray: "x",
 	}
 	obs, px := rtEmitAll(t, res.Nodes, xrayNo, nil)
-	if len(obs) != 5 || len(px) != 8 {
-		t.Errorf("эмиссия: outbound Xray %d (ожидалось 5), прокси Mihomo %d (ожидалось 8)", len(obs), len(px))
+	if len(obs) != 6 || len(px) != 8 {
+		t.Errorf("эмиссия: outbound Xray %d (ожидалось 6), прокси Mihomo %d (ожидалось 8)", len(obs), len(px))
 	}
 	work := rtParseWork(t)
 	redact := rtRedactNodes(res.Nodes...)
@@ -436,7 +436,7 @@ func TestRouterParseWG(t *testing.T) {
 		t.Fatalf("wg.conf с переопределениями: формат %q, узлов %d, ошибка %v", res.Format, len(res.Nodes), err)
 	}
 	wg := res.Nodes[0].WG
-	if wg.AWGVersion != "3.1" || wg.AWG["content-padding-addition"] != 0 || wg.AWG["random-trailers"] != false {
+	if wg.AWGVersion != "3.1" || wg.AWG["content-padding-addition"] != "0" || wg.AWG["random-trailers"] != false {
 		t.Error("версия или переопределения AWG потеряны")
 	}
 }
