@@ -57,7 +57,8 @@
  *    dnsContract.json (DNS*); configLayer.ts слушает событие dns в одном SSE-потоке, знает
  *    префикс уведомлений dns_ и не импортирует configDns.ts; клиент подписан на dns и draft
  *    с дебаунсом 300 мс и подключается только из components/config/**,
- *    components/DnsConfirmBanner.svelte, Dashboard.svelte и Settings.svelte; у каждого кода
+ *    components/DnsConfirmBanner.svelte, components/shell/AppShell.svelte,
+ *    components/shell/SystemBannersSlot.svelte и Settings.svelte; у каждого кода
  *    из dnsErrorCodes.json (codes) есть cfg.dns.err.<код>, у каждой проблемы (issues) —
  *    cfg.dns.issue.<код> в ru и en, routingView.ts переводит проблемы в cfg.dns.issue.*; в
  *    components/config/dns/*.svelte нет {@html} и нестилизованного нативного выбора.
@@ -75,12 +76,13 @@
  *    нигде в frontend/src не встречаются.
  *
  * 14. Мастер первого запуска (план 149.1-06, 149 D-27, B9): клиент configWizard.ts
- *    (не-type импорт) подключают только Config.svelte, Dashboard.svelte,
- *    components/dashboard/SetupChecklistCard.svelte и components/config/**
- *    (константа WIZARD_CLIENT_EXTRA); в Dashboard.svelte прежней карточки <QuickstartCard
- *    нет, а <SetupChecklistCard рисуется, когда сервер отвечает card_visible: ближайшее
- *    условие — ровно $wizardView?.card_visible, а охватывающие условия читают только
- *    допустимые имена SETUP_CARD_ROOTS (фаза 151, CUT-01); в SetupChecklistCard и components/config/setup/
+ *    (не-type импорт) подключают только Config.svelte, components/shell/AppShell.svelte,
+ *    DashboardPage.svelte, components/dashboard/SetupChecklistCard.svelte и
+ *    components/config/** (константа WIZARD_CLIENT_EXTRA); в DashboardPage.svelte и
+ *    AppShell.svelte прежней карточки <QuickstartCard нет, а <SetupChecklistCard рисуется
+ *    в DashboardPage.svelte, когда сервер отвечает card_visible: ближайшее условие — ровно
+ *    $wizardView?.card_visible, а охватывающие условия читают только допустимые имена
+ *    SETUP_CARD_ROOTS (фаза 151, CUT-01); в SetupChecklistCard и components/config/setup/
  *    нет {@html}; configSubTab.ts экспортирует isConfigSetupHash, а CONFIG_SUBTABS не
  *    содержит setup; ключи входа в мастер и карточки есть в ru и en.
  *
@@ -88,16 +90,16 @@
  *    адаптера proxyRuntimeAdapter есть только в ProxiesRuntime.svelte, components/proxies/**
  *    и lib/proxyRuntimeAdapter.ts; configLayer.ts
  *    знает событие proxies (EVENT_NAMES и HandlerEvent), configProxies.ts подписан на него с
- *    дебаунсом PROXIES_DEBOUNCE_MS = 300 и второго EventSource не открывает; в Dashboard.svelte
- *    ближайшее условие {#if …}/{:else if …} перед ленивым импортом ProxiesRuntime.svelte —
- *    ровно currentTab === 'proxies' (страница групп панели — единственная), охватывающие
- *    условия читают только PROXIES_PAGE_ROOTS, прежняя страница Proxies напрямую не
- *    рисуется, а ближайшее условие плашки ApiOffline — только сравнения currentTab !== '…'
- *    с 'proxies' среди них, охватывающие — только API_OFFLINE_ROOTS; в
+ *    дебаунсом PROXIES_DEBOUNCE_MS = 300 и второго EventSource не открывает; в
+ *    components/shell/AppShell.svelte ближайшее условие {#if …}/{:else if …} перед ленивым
+ *    импортом ProxiesRuntime.svelte — ровно currentTab === 'proxies' (страница групп панели
+ *    — единственная), охватывающие условия читают только PROXIES_PAGE_ROOTS, прежняя
+ *    страница Proxies напрямую не рисуется, а в components/shell/SystemBannersSlot.svelte
+ *    плашка ApiOffline исключает proxies и rules и зависит только от ядра/вкладки; в
  *    ProxiesRuntime.svelte и components/proxies/*.svelte нет {@html}, у ключей $tp этих
  *    файлов есть формы _one/_few/_many в ru и en.
  *
- * 16. Постоянный слой и единственные входы (фаза 151, CUT-01, D-10, D-11): Dashboard.svelte
+ * 16. Постоянный слой и единственные входы (фаза 151, CUT-01, D-10, D-11): AppShell.svelte
  *    запускает поток слоя в onMount без условий (startConfigLayer, на выходе
  *    stopConfigLayer); ни один .ts/.svelte клиента не читает поле config_layer настроек,
  *    configLayer.ts не обращается к /api/settings; в меню ровно один пункт #/config и нет
@@ -105,6 +107,22 @@
  *    #/subscriptions); в нижней панели нет вкладки editor; клиент не обращается к
  *    /api/settings/config-layer, «Настройки» не держат переключатель слоя, а карточка
  *    диагностики слоя охвачена только условиями вкладки (DEV_DIAG_ROOTS).
+ *
+ * 17. Каркас оболочки, навигация и системные баннеры (фаза 159, SHELL-01..04):
+ *    AppShell.svelte не вызывает preventDefault() в обработчике vite:preloadError,
+ *    статически импортирует DashboardPage.svelte для currentTab === 'dashboard', а все
+ *    динамические import('…') в AppShell.svelte и ProxiesRuntime.svelte обёрнуты в
+ *    loadChunk() и сопровождаются data-testid="chunk-error-state"; в Sidebar.svelte нет
+ *    снятых однопунктовых групп (groupOpen.overview/proxy_subs/routing), ровно 2 блока
+ *    <details class="nav-group">, ссылка #/rules лежит в observability, showMihomoApiBadge
+ *    только на #/connections, а badgeTotal в configLayer.ts использует mergeTwinNotices /
+ *    mergedVisibleNotices; BottomDock.svelte постоянно держит proxies и config с ключом
+ *    nav.config_dock (без showProxiesNavFor), SystemStatusCapsule.svelte использует
+ *    физическую мобильную кнопку с aria-haspopup="menu" и min-height: 44px без tap-zone-44;
+ *    SystemBannersSlot.svelte безусловно монтирует <DnsConfirmBanner visible={…} /> и
+ *    соблюдает порядок приоритетов 1..6 (panel-unreachable → dns → conflict →
+ *    panel-new-version → service-restarting → api-offline), а stores.ts экспортирует
+ *    MAX_VISIBLE_TOASTS = 3.
  *
  * Usage: node scripts/check-config-ui.js [--root <каталог>]
  */
@@ -1711,7 +1729,8 @@ expect(
 // настройки: запросы /api/configlayer/dns идут только из этих мест
 const DNS_CLIENT_EXTRA = new Set([
   `${SRC}/components/DnsConfirmBanner.svelte`,
-  `${SRC}/Dashboard.svelte`,
+  `${SRC}/components/shell/AppShell.svelte`,
+  `${SRC}/components/shell/SystemBannersSlot.svelte`,
   `${SRC}/Settings.svelte`,
 ]);
 for (const file of walk(SRC, [])) {
@@ -1721,7 +1740,7 @@ for (const file of walk(SRC, [])) {
     /^\s*import(?!\s+type\b)[^;]*?from '[^']*\/configDns'/m.test(read(file))
   ) {
     errors.push(
-      `${file}: импортирует configDns вне components/config/, DnsConfirmBanner, Dashboard и Settings (запросы перехвата вне допустимых мест)`,
+      `${file}: импортирует configDns вне components/config/, DnsConfirmBanner, AppShell, SystemBannersSlot и Settings (запросы перехвата вне допустимых мест)`,
     );
   }
 }
@@ -1906,16 +1925,19 @@ for (const file of walk(SRC, [])) {
 // --- 14. Мастер первого запуска (план 149.1-06, D-27, B9) -------------------
 
 const WIZARD_TS = `${SRC}/lib/configWizard.ts`;
-const DASHBOARD = `${SRC}/Dashboard.svelte`;
+const APP_SHELL = `${SRC}/components/shell/AppShell.svelte`;
+const DASHBOARD_PAGE = `${SRC}/DashboardPage.svelte`;
+const BANNERS_SLOT = `${SRC}/components/shell/SystemBannersSlot.svelte`;
 const SETUP_CARD = `${SRC}/components/dashboard/SetupChecklistCard.svelte`;
 const SETUP_DIR = `${SRC}/components/config/setup`;
 const SUBTAB_TS = `${SRC}/lib/configSubTab.ts`;
 
-// (1) Клиент мастера подключают только раздел, страница мастера, дашборд и карточка: на
-// дашборде нет клиентов источников и секций (T-149.1-23)
+// (1) Клиент мастера подключают только раздел, страница мастера, оболочка, дашборд и карточка:
+// на дашборде нет клиентов источников и секций (T-149.1-23)
 const WIZARD_CLIENT_EXTRA = new Set([
   `${SRC}/Config.svelte`,
-  DASHBOARD,
+  APP_SHELL,
+  DASHBOARD_PAGE,
   SETUP_CARD,
 ]);
 for (const file of walk(SRC, [])) {
@@ -1925,7 +1947,7 @@ for (const file of walk(SRC, [])) {
     /^\s*import(?!\s+type\b)[^;]*?from '[^']*\/configWizard'/m.test(read(file))
   ) {
     errors.push(
-      `${file}: импортирует configWizard вне Config.svelte, Dashboard.svelte, SetupChecklistCard и components/config/ (149 D-27)`,
+      `${file}: импортирует configWizard вне Config.svelte, AppShell.svelte, DashboardPage.svelte, SetupChecklistCard и components/config/ (149 D-27)`,
     );
   }
 }
@@ -2009,25 +2031,28 @@ const API_OFFLINE_ROOTS = new Set([
   "$isServiceRestarting",
 ]);
 const DEV_DIAG_ROOTS = new Set(["activeTab"]);
-const dashText = stripCommentsForCalls(read(DASHBOARD));
+const appShellText = stripCommentsForCalls(read(APP_SHELL));
+const dashPageText = stripCommentsForCalls(read(DASHBOARD_PAGE));
+const bannersSlotText = stripCommentsForCalls(read(BANNERS_SLOT));
 expect(
-  !/<QuickstartCard\b/.test(dashText),
-  `${DASHBOARD}: прежняя карточка <QuickstartCard осталась (149 D-27)`,
+  !/<QuickstartCard\b/.test(dashPageText) &&
+    !/<QuickstartCard\b/.test(appShellText),
+  `${DASHBOARD_PAGE} / ${APP_SHELL}: прежняя карточка <QuickstartCard осталась (149 D-27)`,
 );
-const setupCond = conditionBefore(dashText, "<SetupChecklistCard");
+const setupCond = conditionBefore(dashPageText, "<SetupChecklistCard");
 if (setupCond === null) {
   errors.push(
-    `${DASHBOARD}: нет условия {#if}/{:else if} перед <SetupChecklistCard (149 D-27)`,
+    `${DASHBOARD_PAGE}: нет условия {#if}/{:else if} перед <SetupChecklistCard (149 D-27)`,
   );
 } else {
   expect(
     /^\s*\$wizardView\?\.card_visible\s*$/.test(setupCond),
-    `${DASHBOARD}: ветка <SetupChecklistCard не ровно $wizardView?.card_visible — карточка ждёт только ответа сервера (D-06, D-11, CUT-01)`,
+    `${DASHBOARD_PAGE}: ветка <SetupChecklistCard не ровно $wizardView?.card_visible — карточка ждёт только ответа сервера (D-06, D-11, CUT-01)`,
   );
 }
 expectRootsWithin(
-  DASHBOARD,
-  dashText,
+  DASHBOARD_PAGE,
+  dashPageText,
   "<SetupChecklistCard",
   SETUP_CARD_ROOTS,
   "карточка доступна при постоянном слое, CUT-01",
@@ -2146,55 +2171,89 @@ expect(
   `${PROXIES_TS}: открывает свой EventSource — события идут общим потоком слоя (T-150-29)`,
 );
 
-// (в) Выбор страницы в Dashboard: «Прокси» — всегда страница групп панели, охваченная
+// (в) Выбор страницы в AppShell: «Прокси» — всегда страница групп панели, охваченная
 // только условиями вкладки и конфликта ядер; прежняя страница Proxies напрямую из
 // оболочки не рисуется (фаза 151, CUT-01)
 const proxiesCond = conditionBefore(
-  dashText,
-  "import('./ProxiesRuntime.svelte')",
+  appShellText,
+  "import('../../ProxiesRuntime.svelte')",
 );
 if (proxiesCond === null) {
   errors.push(
-    `${DASHBOARD}: нет условия {#if}/{:else if} перед ленивым импортом ProxiesRuntime.svelte (15. Страница «Прокси»)`,
+    `${APP_SHELL}: нет условия {#if}/{:else if} перед ленивым импортом ProxiesRuntime.svelte (15. Страница «Прокси»)`,
   );
 } else {
   expect(
     /^\s*currentTab\s*===\s*'proxies'\s*$/.test(proxiesCond),
-    `${DASHBOARD}: ветка ProxiesRuntime не выбирается одной вкладкой currentTab === 'proxies' (CUT-01)`,
+    `${APP_SHELL}: ветка ProxiesRuntime не выбирается одной вкладкой currentTab === 'proxies' (CUT-01)`,
   );
 }
 expectRootsWithin(
-  DASHBOARD,
-  dashText,
-  "import('./ProxiesRuntime.svelte')",
+  APP_SHELL,
+  appShellText,
+  "import('../../ProxiesRuntime.svelte')",
   PROXIES_PAGE_ROOTS,
   "страница групп панели — единственная страница «Прокси», CUT-01",
 );
 expect(
-  !/<Proxies\b/.test(dashText) &&
-    !dashText.includes("import('./Proxies.svelte')"),
-  `${DASHBOARD}: оболочка рисует прежнюю страницу Proxies мимо ProxiesRuntime (CUT-01)`,
+  !/<Proxies\b/.test(appShellText) &&
+    !appShellText.includes("import('../../Proxies.svelte')") &&
+    !appShellText.includes("import('./Proxies.svelte')"),
+  `${APP_SHELL}: оболочка рисует прежнюю страницу Proxies мимо ProxiesRuntime (CUT-01)`,
 );
 
-// (г) Плашка ApiOffline на «Прокси» не рисуется: страница объясняет состояние ядра своей
-// плашкой (D-01…D-03); ближайшее условие — только исключения вкладок, охватывающие —
-// только состояние ядра и вкладки
-const bannerCond = conditionBefore(dashText, "<ApiOffline");
+// (г) Плашка ApiOffline на «Прокси» и «Маршрутах» не рисуется: страница объясняет состояние
+// ядра своей плашкой (D-01…D-03); в SystemBannersSlot.svelte <ApiOffline рендерится только
+// при activeBanner === 'api-offline', а условие ветки исключает proxies и rules и зависит
+// только от состояния ядра и вкладки
+const apiOfflineRenderCond = conditionBefore(bannersSlotText, "<ApiOffline");
 expect(
-  bannerCond !== null &&
-    /^\s*currentTab\s*!==\s*'[\w-]+'(?:\s*&&\s*currentTab\s*!==\s*'[\w-]+')*\s*$/.test(
-      bannerCond,
-    ) &&
-    /currentTab\s*!==\s*'proxies'/.test(bannerCond),
-  `${DASHBOARD}: условие плашки ApiOffline не сводится к исключениям вкладок с currentTab !== 'proxies' (15. Страница «Прокси»)`,
+  apiOfflineRenderCond !== null &&
+    /^\s*activeBanner\s*===\s*'api-offline'\s*$/.test(apiOfflineRenderCond),
+  `${BANNERS_SLOT}: <ApiOffline рендерится не по условию activeBanner === 'api-offline' (15. Страница «Прокси»)`,
 );
 expectRootsWithin(
-  DASHBOARD,
-  dashText,
+  BANNERS_SLOT,
+  bannersSlotText,
   "<ApiOffline",
-  API_OFFLINE_ROOTS,
-  "плашка зависит только от ядра и вкладки, 15. Страница «Прокси»",
+  new Set(["activeBanner"]),
+  "плашка зависит только от приоритетного слота activeBanner, 15. Страница «Прокси»",
 );
+const apiOfflineBranch =
+  /if\s*\(([^)]+)\)\s*\{\s*return\s*'api-offline'\s*;/.exec(bannersSlotText);
+expect(
+  apiOfflineBranch !== null &&
+    /\bmihomoBannerEligible\b/.test(apiOfflineBranch[1]) &&
+    /currentTab\s*!==\s*'proxies'/.test(apiOfflineBranch[1]) &&
+    /currentTab\s*!==\s*'rules'/.test(apiOfflineBranch[1]),
+  `${BANNERS_SLOT}: условие плашки ApiOffline не исключает currentTab !== 'proxies' и currentTab !== 'rules' (15. Страница «Прокси»)`,
+);
+if (apiOfflineBranch) {
+  const extraBranchRoots = [...conditionRoots(apiOfflineBranch[1])].filter(
+    (name) => name !== "mihomoBannerEligible" && name !== "currentTab",
+  );
+  expect(
+    extraBranchRoots.length === 0,
+    `${BANNERS_SLOT}: ветка 'api-offline' читает ${extraBranchRoots.join(", ")} — допустимы только mihomoBannerEligible, currentTab`,
+  );
+}
+const eligibleMatch =
+  /const\s+mihomoBannerEligible\s*=\s*\$derived\(([\s\S]*?)\);/.exec(
+    bannersSlotText,
+  );
+expect(
+  eligibleMatch !== null,
+  `${BANNERS_SLOT}: не найдено определение mihomoBannerEligible`,
+);
+if (eligibleMatch) {
+  const extraEligibleRoots = [...conditionRoots(eligibleMatch[1])].filter(
+    (name) => !API_OFFLINE_ROOTS.has(name),
+  );
+  expect(
+    extraEligibleRoots.length === 0,
+    `${BANNERS_SLOT}: mihomoBannerEligible читает ${extraEligibleRoots.join(", ")} — допустимы только ${[...API_OFFLINE_ROOTS].join(", ")} (плашка зависит только от ядра и вкладки)`,
+  );
+}
 
 // (16) Постоянный слой и единственные входы (фаза 151, CUT-01, D-10, D-11)
 const SIDEBAR = `${SRC}/components/Sidebar.svelte`;
@@ -2204,9 +2263,9 @@ const dockText = stripCommentsForCalls(read(DOCK));
 // Поток слоя оболочка открывает при монтировании без условий и закрывает при выходе
 expect(
   /\bonMount\(\s*\(\)\s*=>\s*\{\s*startConfigLayer\(\);\s*return\s*\(\)\s*=>\s*stopConfigLayer\(\);?\s*\}\s*\)/.test(
-    dashText,
+    appShellText,
   ),
-  `${DASHBOARD}: onMount не начинается безусловным startConfigLayer() с возвратом stopConfigLayer() — слой постоянный (CUT-01)`,
+  `${APP_SHELL}: onMount не начинается безусловным startConfigLayer() с возвратом stopConfigLayer() — слой постоянный (CUT-01)`,
 );
 expect(
   !/['"`]\/api\/settings['"`?]/.test(stripCommentsForCalls(layerTs)),
@@ -2235,9 +2294,9 @@ expect(
 );
 expect(
   !/<MihomoSocketMigrateModal\b|<DATManager\b|<MihomoGenerator\b|<Editor\b/.test(
-    dashText,
+    appShellText,
   ),
-  `${DASHBOARD}: оболочка рисует удалённый экран вместо раздела «Конфигурация» (D-09)`,
+  `${APP_SHELL}: оболочка рисует удалённый экран вместо раздела «Конфигурация» (D-09)`,
 );
 const settingsText = stripCommentsForCalls(read(`${SRC}/Settings.svelte`));
 expect(
@@ -2301,6 +2360,192 @@ for (const lang of ["ru", "en"]) {
     }
   }
 }
+
+// --- 17. Каркас оболочки, навигация и системные баннеры (фаза 159, SHELL-01..04) ---
+
+// (а) AppShell.svelte и ProxiesRuntime.svelte: честный сбой чанков (loadChunk, без preventDefault)
+// и статический DashboardPage на вкладке dashboard (SHELL-01)
+const preloadHandlerMatch =
+  /const\s+handlePreloadError\s*=\s*\([^)]*\)\s*=>\s*\{([\s\S]*?)\};/.exec(
+    appShellText,
+  );
+expect(
+  preloadHandlerMatch !== null &&
+    /addEventListener\(\s*'vite:preloadError'\s*,\s*handlePreloadError\s*\)/.test(
+      appShellText,
+    ),
+  `${APP_SHELL}: не найден обработчик handlePreloadError для vite:preloadError (SHELL-01)`,
+);
+if (preloadHandlerMatch) {
+  expect(
+    !/\.preventDefault\s*\(/.test(preloadHandlerMatch[1]),
+    `${APP_SHELL}: обработчик vite:preloadError вызывает preventDefault() — сломает {:catch} (SHELL-01)`,
+  );
+}
+expect(
+  /^\s*import\s+DashboardPage\s+from\s+['"]\.\.\/\.\.\/DashboardPage\.svelte['"]/m.test(
+    appShellText,
+  ),
+  `${APP_SHELL}: нет статического импорта DashboardPage.svelte (SHELL-01)`,
+);
+const dashBranchCond = conditionBefore(appShellText, "<DashboardPage");
+expect(
+  dashBranchCond !== null &&
+    /^\s*currentTab\s*===\s*'dashboard'\s*$/.test(dashBranchCond),
+  `${APP_SHELL}: <DashboardPage рендерится не в ветке currentTab === 'dashboard' (SHELL-01)`,
+);
+
+const proxiesPageText = stripCommentsForCalls(read(PROXIES_PAGE));
+for (const [file, src] of [
+  [APP_SHELL, appShellText],
+  [PROXIES_PAGE, proxiesPageText],
+]) {
+  const dynImports = [
+    ...src.matchAll(/\bimport\s*\(\s*['"][^'"]+['"]\s*\)/g),
+  ];
+  const wrappedImports = [
+    ...src.matchAll(
+      /\bloadChunk\s*\(\s*\(\)\s*=>\s*import\s*\(\s*['"][^'"]+['"]\s*\)\s*\)/g,
+    ),
+  ];
+  expect(
+    dynImports.length > 0 && dynImports.length === wrappedImports.length,
+    `${file}: все динамические import('…') должны быть обёрнуты в loadChunk(() => import('…')) (найдено ${dynImports.length}, обёрнуто ${wrappedImports.length}, SHELL-01)`,
+  );
+  expect(
+    src.includes('data-testid="chunk-error-state"'),
+    `${file}: нет data-testid="chunk-error-state" для состояния ошибки загрузки чанка (SHELL-01)`,
+  );
+}
+
+// (б) Sidebar.svelte и configLayer.ts: 3 плоских верхних раздела + 2 группы, перенос #/rules
+// в observability, бейдж API Mihomo только на #/connections и слияние парных уведомлений (SHELL-02)
+for (const legacyGroup of [
+  "groupOpen.overview",
+  "groupOpen.proxy_subs",
+  "groupOpen.routing",
+]) {
+  expect(
+    !sidebarText.includes(legacyGroup),
+    `${SIDEBAR}: осталась снятая однопунктовая группа ${legacyGroup} (SHELL-02)`,
+  );
+}
+const navGroupCount = (
+  sidebarText.match(/<details\s+class="nav-group"/g) || []
+).length;
+expect(
+  navGroupCount === 2,
+  `${SIDEBAR}: должно быть ровно 2 блока <details class="nav-group">, найдено ${navGroupCount} (SHELL-02)`,
+);
+const obsGroupMatch =
+  /<details\s+class="nav-group"\s+bind:open=\{groupOpen\.observability\}>([\s\S]*?)<\/details>/.exec(
+    sidebarText,
+  );
+expect(
+  obsGroupMatch !== null && obsGroupMatch[1].includes('href="#/rules"'),
+  `${SIDEBAR}: ссылка href="#/rules" должна находиться внутри группы observability (SHELL-02)`,
+);
+expect(
+  (sidebarText.match(/href="#\/rules"/g) || []).length === 1,
+  `${SIDEBAR}: ссылка href="#/rules" должна встречаться ровно один раз (SHELL-02)`,
+);
+const apiBadgeUses = sidebarText.match(/\{#if\s+showMihomoApiBadge\s*\}/g) || [];
+const connLinkMatch =
+  /<a\b[^>]*href="#\/connections"[\s\S]*?<\/a>/.exec(sidebarText);
+expect(
+  apiBadgeUses.length === 1 &&
+    connLinkMatch !== null &&
+    /\{#if\s+showMihomoApiBadge\s*\}/.test(connLinkMatch[0]),
+  `${SIDEBAR}: showMihomoApiBadge должен отображаться только на пункте #/connections (SHELL-02)`,
+);
+for (const href of ["#/proxies", "#/rules"]) {
+  const linkMatch = new RegExp(
+    `<a\\b[^>]*href="${href.replace("/", "\\/")}"[\\s\\S]*?<\\/a>`,
+  ).exec(sidebarText);
+  expect(
+    linkMatch !== null &&
+      !/nav-badge-warn|showMihomoApiBadge/.test(linkMatch[0]),
+    `${SIDEBAR}: на пункте ${href} не должно быть бейджа недоступности Mihomo API (SHELL-02)`,
+  );
+}
+const layerClean = stripCommentsForCalls(layerTs);
+expect(
+  /export function mergeTwinNotices\(/.test(layerClean) &&
+    /export const mergedVisibleNotices\b[\s\S]*?mergeTwinNotices/.test(
+      layerClean,
+    ) &&
+    /export const badgeTotal\b[\s\S]*?derived\(\s*\[\s*draftChanges\s*,\s*mergedVisibleNotices\s*\]/.test(
+      layerClean,
+    ),
+  `${LAYER_TS}: badgeTotal должен считаться через mergedVisibleNotices / mergeTwinNotices (SHELL-02)`,
+);
+
+// (в) BottomDock.svelte и SystemStatusCapsule.svelte: 5 постоянных слотов и сенсорная кнопка >=44px (SHELL-03)
+expect(
+  /tab:\s*'proxies'/.test(dockText) &&
+    /tab:\s*'config'/.test(dockText) &&
+    dockText.includes("nav.config_dock") &&
+    !/showProxiesNavFor/.test(dockText),
+  `${DOCK}: нижняя панель должна постоянно содержать proxies и config с ключом nav.config_dock без showProxiesNavFor (SHELL-03)`,
+);
+const CAPSULE = `${SRC}/components/status/SystemStatusCapsule.svelte`;
+const capsuleText = stripCommentsForCalls(read(CAPSULE));
+const mobileBtnMatch =
+  /<button\b[^>]*class="capsule-mobile-btn"[\s\S]*?>/.exec(capsuleText);
+expect(
+  mobileBtnMatch !== null &&
+    /aria-haspopup="menu"/.test(mobileBtnMatch[0]) &&
+    /\.capsule-mobile-btn\s*\{[^}]*min-height:\s*44px/.test(capsuleText) &&
+    !/tap-zone-44/.test(capsuleText),
+  `${CAPSULE}: мобильная кнопка .capsule-mobile-btn должна иметь aria-haspopup="menu", min-height: 44px и не использовать tap-zone-44 (SHELL-03)`,
+);
+
+// (г) SystemBannersSlot.svelte и stores.ts: однослотовый приоритетный баннер и лимит стека тостов (SHELL-04)
+expect(
+  /<DnsConfirmBanner\s+visible=\{[^}]+\}\s*\/>/.test(bannersSlotText),
+  `${BANNERS_SLOT}: <DnsConfirmBanner visible={…} /> должен монтироваться с пропом visible (SHELL-04)`,
+);
+expectRootsWithin(
+  BANNERS_SLOT,
+  bannersSlotText,
+  "<DnsConfirmBanner",
+  new Set(),
+  "DnsConfirmBanner постоянно смонтирован вне условных ветвей, SHELL-04",
+);
+const BANNER_PRIORITIES = [
+  "panel-unreachable",
+  "dns",
+  "conflict",
+  "panel-new-version",
+  "service-restarting",
+  "api-offline",
+];
+const activeBannerBodyMatch =
+  /const\s+activeBanner\s*=\s*\$derived\.by(?:<[^>]+>)?\(\(\)\s*=>\s*\{([\s\S]*?)\n\s*\}\);/.exec(
+    bannersSlotText,
+  );
+expect(
+  activeBannerBodyMatch !== null,
+  `${BANNERS_SLOT}: не найден блок activeBanner = $derived.by(...) (SHELL-04)`,
+);
+if (activeBannerBodyMatch) {
+  const body = activeBannerBodyMatch[1];
+  let prevIdx = -1;
+  for (const kind of BANNER_PRIORITIES) {
+    const m = new RegExp(`return\\s+'${kind}'\\s*;`).exec(body);
+    expect(
+      m !== null && m.index > prevIdx,
+      `${BANNERS_SLOT}: приоритет '${kind}' отсутствует или нарушает порядок 1..6 (${BANNER_PRIORITIES.join(" → ")}, SHELL-04)`,
+    );
+    if (m) prevIdx = m.index;
+  }
+}
+const STORES_TS = `${SRC}/stores.ts`;
+const storesText = stripCommentsForCalls(read(STORES_TS));
+expect(
+  /export const MAX_VISIBLE_TOASTS\s*=\s*3\b/.test(storesText),
+  `${STORES_TS}: отсутствует экспорт MAX_VISIBLE_TOASTS = 3 (SHELL-04)`,
+);
 
 if (errors.length > 0) {
   console.error("check-config-ui: найдено нарушений: " + errors.length);

@@ -309,10 +309,107 @@ export const visibleNotices: Readable<LayerNotice[]> = derived(layerSnapshot, (s
   (s?.notices ?? []).filter((n) => isKnownNoticeId(n.id))
 );
 
-/** Бейдж меню «Конфигурация»: изменения черновика плюс видимые уведомления слоя (D-29). */
+/**
+ * Префиксы парных уведомлений ядер: сервер ведёт по одному на ядро, а текст ядра не
+ * упоминает — совпадающие по виду, источнику и параметрам записи сливаются в одну группу.
+ */
+export const TWIN_PREFIXES = ['source_network:', 'source_rejected:'] as const;
+
+export interface MergedNoticeGroup {
+  notice: LayerNotice;
+  ids: string[];
+}
+
+const DEVICE_REJECTED_CODES = ['all_stubs', 'http_auth'] as const;
+
+/** Календарная дата ДД.ММ.ГГГГ в локальном часовом поясе (как formatDate в nodesView.ts). */
+function formatNoticeDay(value: string | undefined): string {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  return `${dd}.${mm}.${d.getFullYear()}`;
+}
+
+/** Нормализованная ссылка кабинета (только http/https). */
+function normalizedCabinetUrl(raw: string | undefined): string {
+  if (!raw) return '';
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : '';
+  } catch {
+    return '';
+  }
+}
+
+function twinSignature(prefix: (typeof TWIN_PREFIXES)[number], n: LayerNotice): string {
+  const sourceId = n.id.split(':')[1] ?? '';
+  const p = n.params ?? {};
+  const name = p.name ?? '';
+  const day = p.date ? formatNoticeDay(p.date) || p.date : '';
+  if (prefix === 'source_rejected:') {
+    const code = p.code ?? '';
+    const isDeviceRejected = (DEVICE_REJECTED_CODES as readonly string[]).includes(code);
+    return JSON.stringify([
+      prefix,
+      sourceId,
+      name,
+      isDeviceRejected ? 'device_rejected' : 'code',
+      isDeviceRejected ? '' : code,
+      day,
+      normalizedCabinetUrl(p.web_url)
+    ]);
+  }
+  const retryKey =
+    p.retry_at && Number.isFinite(Date.parse(p.retry_at)) ? p.retry_at : (p.in ?? '');
+  return JSON.stringify([
+    prefix,
+    sourceId,
+    name,
+    day,
+    p.no_retry ? 'no_retry' : 'retry',
+    p.no_retry ? '' : retryKey
+  ]);
+}
+
+/**
+ * Сливает парные уведомления ядер с префиксами TWIN_PREFIXES, если совпадают вид,
+ * идентификатор источника и нормализованная сигнатура параметров. Порядок первых
+ * вхождений сохраняется.
+ */
+export function mergeTwinNotices(notices: readonly LayerNotice[]): MergedNoticeGroup[] {
+  const out: MergedNoticeGroup[] = [];
+  const groups = new Map<string, MergedNoticeGroup>();
+  for (const n of notices) {
+    const prefix = TWIN_PREFIXES.find((p) => n.id.startsWith(p));
+    if (!prefix) {
+      out.push({ notice: n, ids: [n.id] });
+      continue;
+    }
+    const key = twinSignature(prefix, n);
+    const existing = groups.get(key);
+    if (existing) {
+      if (!existing.ids.includes(n.id)) existing.ids.push(n.id);
+    } else {
+      const group: MergedNoticeGroup = { notice: n, ids: [n.id] };
+      groups.set(key, group);
+      out.push(group);
+    }
+  }
+  return out;
+}
+
+/** Видимые уведомления слоя после слияния парных уведомлений ядер. */
+export const mergedVisibleNotices: Readable<MergedNoticeGroup[]> = derived(
+  visibleNotices,
+  (notices) => mergeTwinNotices(notices)
+);
+
+/** Бейдж меню «Конфигурация»: изменения черновика плюс слитые видимые уведомления слоя (D-29, D084). */
 export const badgeTotal: Readable<number> = derived(
-  [draftChanges, visibleNotices],
-  ([changes, notices]) => changes + notices.length
+  [draftChanges, mergedVisibleNotices],
+  ([changes, groups]) => changes + groups.length
 );
 
 export const navBadgeCount: Readable<string> = derived(badgeTotal, (n) => formatBadgeCount(n));

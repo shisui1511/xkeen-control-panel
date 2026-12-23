@@ -299,13 +299,16 @@ const SHELL_APPLY_CANARY = 'tests/router/config-presets.spec.ts';
 // public/ — статика первого кадра и PWA (theme-init.js, manifest.json, иконки), Vite копирует её в
 // сборку без обработки: отрисовывается на каждой странице одинаково, как тема (D-32).
 const FRONT_STYLE = [/^src\/styles\//, /^src\/assets\//, /\.css$/, /^src\/lib\/theme\.ts$/, /^public\//];
-// Каркас (D-09): точка входа, корневой компонент, маршрутизация и заголовок страниц — pages со
-// всеми маршрутами и канарейка «правка → Применить». Dashboard.svelte ещё и страница dashboard.
+// Каркас (D-09): точка входа, корневой компонент, оболочка, маршрутизация и заголовок страниц —
+// pages со всеми маршрутами и канарейка «правка → Применить». Прежний Dashboard.svelte сохранён
+// для исторических пар коммитов select-replay.mjs; правка DashboardPage.svelte идёт по графу
+// только в маршрут dashboard.
 // index.html — HTML-шаблон точки входа (подключает /theme-init.js и /src/main.ts), как main.ts (D-32).
 const FRONT_FRAME = [
   /^index\.html$/,
   /^src\/App\.svelte$/,
   /^src\/main\.ts$/,
+  /^src\/components\/shell\/AppShell\.svelte$/,
   /^src\/Dashboard\.svelte$/,
   /^src\/lib\/tabFromHash\.ts$/,
   /^src\/PageHeader\.svelte$/

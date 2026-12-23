@@ -1,17 +1,13 @@
 <script lang="ts">
-  import { toastStore, type ToastItem } from '../stores';
+  import { toastStore, dismissToast, type ToastItem } from '../stores';
   import Icon, { type IconName } from '../lib/components/Icon.svelte';
   import Button from './Button.svelte';
   import { t } from '../i18n';
   import { fly, flip, easeOut, DURATION } from '../lib/motion.svelte';
 
-  function dismiss(id: number) {
-    toastStore.update((items) => items.filter((t) => t.id !== id));
-  }
-
   function handleAction(item: ToastItem) {
     item.action?.onClick();
-    dismiss(item.id);
+    dismissToast(item.id);
   }
 
   function getIconName(type: ToastItem['type']): IconName {
@@ -41,7 +37,7 @@
       aria-live={toast.type === 'error' ? 'assertive' : 'polite'}
       aria-atomic="true"
     >
-      <span class="toast__icon">
+      <span class="toast__icon" aria-hidden="true">
         <Icon name={getIconName(toast.type)} size={16} />
       </span>
       <span class="toast__message">{toast.message}</span>
@@ -58,7 +54,7 @@
       <button
         type="button"
         class="toast__close"
-        onclick={() => dismiss(toast.id)}
+        onclick={() => dismissToast(toast.id)}
         aria-label={$t('app.dismiss')}
       >
         <Icon name="close" size={14} />
@@ -70,8 +66,8 @@
 <style>
   .toast-container {
     position: fixed;
-    top: var(--spacing-4);
-    right: var(--spacing-4);
+    top: max(var(--spacing-4), var(--safe-top));
+    right: max(var(--spacing-4), var(--safe-right));
     z-index: var(--z-toast);
     display: flex;
     flex-direction: column;
@@ -91,7 +87,8 @@
     box-shadow: var(--shadow-xl);
     pointer-events: all;
     font-family: var(--font-family-sans);
-    font-size: var(--font-size-sm);
+    font-size: var(--font-size-base);
+    line-height: var(--leading-normal);
     border-left-width: 3px;
   }
   .toast--success {
@@ -147,6 +144,7 @@
     justify-content: center;
     background: transparent;
     border: 0;
+    border-radius: var(--radius-sm);
     cursor: pointer;
     touch-action: manipulation;
     color: var(--fg-dim);

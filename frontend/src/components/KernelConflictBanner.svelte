@@ -41,10 +41,10 @@
     {#each $runningKernels as kernel (kernel)}
       <Button
         variant="secondary"
-        class="btn-sm"
+        size="sm"
         title={$t('kernel.conflict_stop_title', { kernel: kernelLabel(kernel) })}
         ariaLabel={$t('kernel.conflict_stop_title', { kernel: kernelLabel(kernel) })}
-        data-testid={'kernel-conflict-stop-' + kernel}
+        testid={'kernel-conflict-stop-' + kernel}
         loading={stopping === kernel}
         disabled={stopping !== null}
         onclick={() => stopKernel(kernel)}
@@ -57,8 +57,9 @@
 
 <style>
   .kernel-conflict {
-    margin: var(--spacing-3) var(--spacing-4) 0;
-    padding: var(--spacing-3) var(--spacing-4);
+    margin: var(--spacing-4) max(var(--spacing-4), var(--safe-right)) 0
+      max(var(--spacing-4), var(--safe-left));
+    padding: var(--spacing-4);
     justify-content: space-between;
     align-items: flex-start;
     gap: var(--spacing-4);
@@ -81,7 +82,7 @@
   .kernel-conflict__text strong {
     font-size: var(--font-size-lg);
     font-weight: 600;
-    line-height: 1.2;
+    line-height: var(--leading-tight);
     overflow-wrap: anywhere;
   }
 
@@ -89,7 +90,7 @@
     margin: 0;
     font-size: var(--font-size-base);
     font-weight: 400;
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     color: var(--fg-primary);
     overflow-wrap: anywhere;
   }
@@ -113,9 +114,8 @@
       width: 100%;
     }
 
-    .kernel-conflict__actions :global(.btn) {
+    .kernel-conflict__actions > :global(button) {
       width: 100%;
-      min-height: 40px;
     }
   }
 </style>

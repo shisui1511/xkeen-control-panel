@@ -24,6 +24,35 @@ body.drawer-locked {
   overflow: hidden;
 }
 
+/* ------------ Skip to Main Content Link ------------- */
+.skip-link {
+  position: fixed;
+  top: max(var(--spacing-2), var(--safe-top));
+  left: max(var(--spacing-2), var(--safe-left));
+  z-index: var(--z-toast);
+  padding: var(--spacing-2-5) var(--spacing-4);
+  border-radius: var(--radius-md);
+  background: var(--bg-deep);
+  color: var(--on-deep);
+  border: 1px solid var(--on-deep-accent);
+  box-shadow: var(--shadow-md);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  line-height: var(--leading-normal);
+  text-decoration: none;
+  transform: translateY(-200%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.skip-link:focus-visible {
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+  outline: 2px solid var(--on-deep-accent);
+  outline-offset: 2px;
+}
+
 /* ------------ Shell Wrappers & Container Cascade ------------- */
 .dashboard-layout {
   display: flex;
@@ -208,8 +237,9 @@ body.drawer-locked {
   align-items: center;
   justify-content: space-between;
   padding: var(--spacing-3-5) var(--spacing-5) var(--spacing-2);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-base);
   font-weight: 600;
+  line-height: var(--leading-tight);
   letter-spacing: 0.01em;
   color: var(--fg-secondary);
   cursor: pointer;
@@ -268,13 +298,26 @@ body.drawer-locked {
   border: 0;
   font-family: inherit;
   font-size: var(--font-size-base);
-  font-weight: 500;
+  font-weight: 400;
   text-align: left;
   gap: var(--spacing-2-5);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   touch-action: manipulation;
+}
+
+.sidebar-nav > .nav-item {
+  padding-left: var(--spacing-5);
+}
+
+/* Внутри .sidebar (.sidebar-nav overflow-y: auto) внешний outline-offset: 2px обрезался бы
+   по бокам контейнера — рисуем кольцо фокуса внутри границ пункта, как у .dock-item */
+.nav-item:focus-visible,
+.nav-group summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
 }
 
 @media (hover: hover) {
@@ -361,14 +404,23 @@ body.drawer-locked {
     display: none;
   }
 
-  .sidebar.rail .nav-item {
+  .sidebar.rail .nav-item,
+  .sidebar.rail .sidebar-nav > .nav-item {
     justify-content: center;
     padding: var(--spacing-2) 0;
     gap: 0;
   }
 
   .sidebar.rail .lbl {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
 
   .sidebar.rail .nav-group summary {
@@ -389,6 +441,8 @@ body.drawer-locked {
     margin-top: 0;
   }
 
+  .sidebar.rail .sidebar-nav > .nav-item + .nav-group,
+  .sidebar.rail .sidebar-nav > .nav-skeleton + .nav-group,
   .sidebar.rail .nav-group + .nav-group {
     margin-top: var(--spacing-2-5);
     padding-top: var(--spacing-2-5);
@@ -400,11 +454,23 @@ body.drawer-locked {
   }
 
   .sidebar.rail .nav-badge-warn,
-  .sidebar.rail .nav-badge-update {
+  .sidebar.rail .nav-badge-update,
+  .sidebar.rail .nav-badge-config {
     margin-left: 0;
     position: absolute;
     top: var(--spacing-1);
     right: var(--spacing-2);
+  }
+
+  /* Свёрнутое меню: вместо числа — точка, как у .nav-badge-update */
+  .sidebar.rail .nav-badge-config {
+    min-width: 0;
+    width: 8px;
+    height: 8px;
+    padding: 0;
+    font-size: 0;
+    overflow: hidden;
+    text-indent: -9999px;
   }
 }
 
@@ -431,6 +497,7 @@ body.drawer-locked {
   display: none;
   align-items: center;
   justify-content: space-between;
+  gap: var(--spacing-2);
   padding: var(--spacing-1) max(var(--spacing-4), var(--safe-right)) var(--spacing-1)
     max(var(--spacing-4), var(--safe-left));
   padding-top: calc(var(--spacing-1) + var(--safe-top));
@@ -501,7 +568,7 @@ body.drawer-locked {
   border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
   border-radius: var(--radius-md);
   position: relative;
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-base);
   color: var(--fg-primary);
   margin: 0;
   box-sizing: border-box;
@@ -564,6 +631,26 @@ body.drawer-locked {
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .api-offline-led {
+    animation: none;
+  }
+
+  .api-offline-led::after {
+    animation: none;
+    display: none;
+  }
+}
+
+:root[data-motion='reduced'] .api-offline-led {
+  animation: none;
+}
+
+:root[data-motion='reduced'] .api-offline-led::after {
+  animation: none;
+  display: none;
+}
+
 .api-offline-body {
   display: flex;
   flex-direction: column;
@@ -576,13 +663,13 @@ body.drawer-locked {
   align-items: center;
   gap: var(--spacing-2);
   font-weight: 600;
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-base);
   letter-spacing: 0.04em;
   color: var(--danger);
 }
 
 .api-offline-desc {
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-base);
   color: var(--fg-secondary);
   overflow-wrap: anywhere;
 }
@@ -829,6 +916,10 @@ body.drawer-locked {
     -webkit-overflow-scrolling: touch;
   }
 
+  .sidebar-nav > .nav-item {
+    padding-left: var(--spacing-3-5);
+  }
+
   .sidebar-footer {
     flex-shrink: 0;
     border-top: 1px solid var(--border);
@@ -873,11 +964,6 @@ body.drawer-locked {
 
   .page-header {
     margin-bottom: var(--spacing-4);
-  }
-
-  .page-header h1 {
-    font-size: var(--font-size-2xl);
-    line-height: var(--leading-tight);
   }
 
   .page-header-subtitle {

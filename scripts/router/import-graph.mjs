@@ -3,11 +3,11 @@
 // Граф строится заново при каждом запуске, поэтому карту «файл → страница → спеки»
 // не нужно поддерживать вручную:
 //   1. «Оболочка» — всё, что статически достижимо из src/main.ts (App,
-//      Dashboard, Sidebar, i18n, стили…). Она рендерится на каждой странице.
+//      AppShell, Sidebar, i18n, стили…). Она рендерится на каждой странице.
 //   2. Страницы — ленивые import() в ветках `{:else if currentTab === '<маршрут>' …}`
-//      в Dashboard.svelte (ветка может нести дополнительное условие, как у editor и dat).
-//      Для маршрута dashboard страницей считаются импорты Dashboard.svelte, которые
-//      используются только в его ветке.
+//      в AppShell.svelte (с fallback на Dashboard.svelte для старых ревизий).
+//      Для маршрута dashboard страницей считаются импорты, которые используются
+//      только в его ветке (в частности DashboardPage.svelte).
 //   3. Спек привязан к маршрутам, которые он открывает (`#/<маршрут>`,
 //      строковые литералы с именем маршрута), и к маршрутам из комментария
 //      `// e2e-pages: a, b`. Вход через корень ('/') — маршрут dashboard только
@@ -245,13 +245,17 @@ function reach(graph, starts, { followDynamic, skip = new Set() }) {
 }
 
 /**
- * Страницы из Dashboard.svelte: маршрут → входные файлы.
- * Для dashboard — статические импорты, используемые только в его ветке.
+ * Страницы из AppShell.svelte (с fallback на Dashboard.svelte для старых ревизий):
+ * маршрут → входные файлы. Для dashboard — статические импорты, используемые
+ * только в его ветке (например DashboardPage.svelte).
  */
 export function parsePages(frontendDir = FRONTEND_DIR, reader = fsReader(frontendDir), aliases = loadAliases(reader)) {
-  const dashFile = path.join(frontendDir, 'src', 'Dashboard.svelte');
+  const appShellFile = path.join(frontendDir, 'src', 'components', 'shell', 'AppShell.svelte');
+  const legacyDashFile = path.join(frontendDir, 'src', 'Dashboard.svelte');
+  const dashFile = reader.isFile(appShellFile) ? appShellFile : legacyDashFile;
   const text = reader.read(dashFile);
-  if (text === null) throw new Error(`${reader.name}: нет src/Dashboard.svelte — маршруты не определить`);
+  if (text === null)
+    throw new Error(`${reader.name}: нет src/components/shell/AppShell.svelte и src/Dashboard.svelte — маршруты не определить`);
   // Ветка маршрута: `{:else if currentTab === 'x'}` или с дополнительным условием
   // (`currentTab === 'editor' && !(…)}`)
   const branchRe = /\{(?:#if|:else if)\s+currentTab === '([a-z][\w-]*)'/g;
@@ -267,11 +271,11 @@ export function parsePages(frontendDir = FRONTEND_DIR, reader = fsReader(fronten
       const resolved = resolveImport(reader, aliases, dashFile, m[1]);
       if (resolved) entries.add(resolved);
     }
-    if (b.route === 'dashboard') dashboardRange = [b.start, end];
+    if (b.route === 'dashboard') dashboardRange = [b.start, end === -1 ? text.length : end];
     pages.set(b.route, entries);
   });
 
-  // Импорты Dashboard.svelte, чьи имена встречаются только в ветке dashboard
+  // Импорты AppShell/Dashboard, чьи имена встречаются только в ветке dashboard
   const dashboardOnly = new Set();
   if (dashboardRange) {
     const importRe = /import\s+(\w+)\s+from\s+['"](\.[^'"]+)['"]/g;

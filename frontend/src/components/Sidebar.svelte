@@ -12,7 +12,12 @@
     activeKernelName
   } from '../stores';
   import { navBadgeCount, badgeTotal } from '../lib/configLayer';
-  import { showMihomoNavFor, showProxiesNavFor, showTrafficNavFor } from '../lib/navCaps';
+  import {
+    showMihomoNavFor,
+    showProxiesNavFor,
+    showRulesNavFor,
+    showTrafficNavFor
+  } from '../lib/navCaps';
   import Skeleton from './Skeleton.svelte';
   import BrandMark from './BrandMark.svelte';
   import { capsuleConfigStore } from '../lib/capsuleSettings';
@@ -87,11 +92,8 @@
     };
   }
 
-  type GroupKey = 'overview' | 'proxy_subs' | 'routing' | 'observability' | 'system';
+  type GroupKey = 'observability' | 'system';
   const DEFAULT_GROUP_OPEN: Record<GroupKey, boolean> = {
-    overview: true,
-    proxy_subs: true,
-    routing: true,
     observability: true,
     system: true
   };
@@ -110,7 +112,8 @@
           }
           // Группа «Инструменты» снята, «Консоль» перешла в «Система»: у тех, кто свернул
           // «Систему», но держал «Инструменты» открытой, консоль не должна пропасть (однажды —
-          // сохранённый снимок ключа tools уже не содержит)
+          // сохранённый снимок ключа tools уже не содержит). Устаревшие ключи overview,
+          // proxy_subs, routing безопасно игнорируются.
           if (parsed.tools === true) state.system = true;
         }
       }
@@ -124,9 +127,6 @@
 
   $effect(() => {
     const snapshot = {
-      overview: groupOpen.overview,
-      proxy_subs: groupOpen.proxy_subs,
-      routing: groupOpen.routing,
       observability: groupOpen.observability,
       system: groupOpen.system
     };
@@ -137,10 +137,19 @@
     }
   });
 
+  function isDesktopViewport(): boolean {
+    return typeof window !== 'undefined' && !window.matchMedia('(max-width: 768px)').matches;
+  }
+
   // Page-global Ctrl+B / Cmd+B hotkey toggles icon-rail collapse (D-13),
-  // ignored while a text input/textarea/select/contenteditable has focus.
+  // ignored on mobile viewports and while a text input/textarea/select/contenteditable has focus.
+  // Escape dismisses the hover/focus rail tooltip (WCAG 1.4.13 Dismissible).
   function handleGlobalKeydown(e: KeyboardEvent) {
-    if (!(e.ctrlKey || e.metaKey) || (e.key !== 'b' && e.key !== 'B')) {
+    if (e.key === 'Escape' && railTooltip !== null) {
+      railTooltip = null;
+      return;
+    }
+    if (!(e.ctrlKey || e.metaKey) || (e.key !== 'b' && e.key !== 'B') || !isDesktopViewport()) {
       return;
     }
     const target = e.target as HTMLElement | null;
@@ -166,9 +175,11 @@
   const showProxiesNav = $derived($isConflict ? false : showProxiesNavFor($navCaps, true));
   // «Трафик» — при любом ядре: под Xray страница читает статистику самого Xray
   const showTrafficNav = $derived($isConflict ? false : showTrafficNavFor($navCaps));
+  // «Маршруты» — при любом ядре: под Xray и без API Mihomo открывается оффлайн-инспектор провайдеров
+  const showRulesNav = $derived($isConflict ? false : showRulesNavFor($navCaps));
 
-  // Same hoist for the "Mihomo API unreachable" nav-item badge (72-REVIEW WR-05)
-  // — was copy-pasted verbatim at 3 call sites, risking condition drift.
+  // Индикатор «Mihomo API недоступен» отображается только на пункте «Подключения»,
+  // так как «Прокси» и «Маршруты» умеют работать в оффлайн-режиме без API Mihomo.
   const showMihomoApiBadge = $derived($isMihomo && !$mihomoApiAvailable);
 
   // CR-01: rail-mode (collapsed) nav-item labels used to rely on a CSS-only
@@ -181,14 +192,23 @@
   // below it) gets a working tooltip without per-element handlers.
   let railTooltip = $state<{ label: string; top: number; left: number } | null>(null);
 
-  onMount(() =>
-    isSidebarCollapsed.subscribe((collapsed) => {
+  onMount(() => {
+    const unsubCollapsed = isSidebarCollapsed.subscribe((collapsed) => {
       if (!collapsed) railTooltip = null;
-    })
-  );
+    });
+    const mql = window.matchMedia('(max-width: 768px)');
+    const handleViewportChange = (e: MediaQueryListEvent) => {
+      if (e.matches) railTooltip = null;
+    };
+    mql.addEventListener('change', handleViewportChange);
+    return () => {
+      unsubCollapsed();
+      mql.removeEventListener('change', handleViewportChange);
+    };
+  });
 
   function showRailTooltipFor(target: EventTarget | null) {
-    if (!$isSidebarCollapsed) {
+    if (!$isSidebarCollapsed || !isDesktopViewport()) {
       railTooltip = null;
       return;
     }
@@ -210,21 +230,21 @@
   function handleRailPointerOver(e: PointerEvent) {
     showRailTooltipFor(e.target);
   }
-  function handleRailPointerOut() {
-    if (railTooltip !== null) {
-      queueMicrotask(() => {
-        railTooltip = null;
-      });
+  function handleRailPointerOut(e: PointerEvent) {
+    if (railTooltip === null) return;
+    const nextItem = (e.relatedTarget as HTMLElement | null)?.closest?.('.nav-item[data-label]');
+    if (!nextItem) {
+      railTooltip = null;
     }
   }
   function handleRailFocusIn(e: FocusEvent) {
     showRailTooltipFor(e.target);
   }
-  function handleRailFocusOut() {
-    if (railTooltip !== null) {
-      queueMicrotask(() => {
-        railTooltip = null;
-      });
+  function handleRailFocusOut(e: FocusEvent) {
+    if (railTooltip === null) return;
+    const nextItem = (e.relatedTarget as HTMLElement | null)?.closest?.('.nav-item[data-label]');
+    if (!nextItem) {
+      railTooltip = null;
     }
   }
 </script>
@@ -246,68 +266,54 @@
   </span>
 </div>
 
-<nav class="sidebar-nav" {@attach revealActiveItem}>
-  <!-- Overview group -->
-  <details class="nav-group" bind:open={groupOpen.overview}>
-    <summary>
-      <span class="group-ttl">
-        <!-- Обзор → compass: центр / навигация -->
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <circle cx="12" cy="12" r="9" /><path
-            d="M16.24 7.76 14 14l-6.24 2.24L10 10z"
-            fill="currentColor"
-            stroke="none"
-            opacity=".85"
-          />
-        </svg>
-        <span class="lbl" title={$t('nav.group_overview')}>{$t('nav.group_overview')}</span>
-      </span>
-      <span class="nav-group-arrow" aria-hidden="true">
-        <Icon name="chevron-right" size={14} />
-      </span>
-    </summary>
+<nav
+  class="sidebar-nav"
+  {@attach revealActiveItem}
+  onscroll={() => {
+    if (railTooltip !== null) railTooltip = null;
+  }}
+>
+  <!-- Верхний плоский блок прямых разделов -->
+  <a
+    href="#/dashboard"
+    class="nav-item"
+    aria-current={currentTab === 'dashboard' ? 'page' : undefined}
+    data-label={$t('nav.dashboard')}
+    onclick={() => isSidebarOpen.set(false)}
+    title={$isSidebarCollapsed ? undefined : $t('nav.dashboard')}
+  >
+    <Icon name="dashboard" size={16} />
+    <span class="lbl">{$t('nav.dashboard')}</span>
+  </a>
+  {#if showProxiesNav === true}
     <a
-      href="#/dashboard"
+      href="#/proxies"
       class="nav-item"
-      aria-current={currentTab === 'dashboard' ? 'page' : undefined}
-      data-label={$t('nav.dashboard')}
+      aria-current={currentTab === 'proxies' ? 'page' : undefined}
+      data-label={$t('nav.proxies')}
       onclick={() => isSidebarOpen.set(false)}
-      title={$isSidebarCollapsed ? undefined : $t('nav.dashboard')}
+      title={$isSidebarCollapsed ? undefined : $t('nav.proxies')}
     >
-      <Icon name="dashboard" size={16} />
-      <span class="lbl">{$t('nav.dashboard')}</span>
+      <Icon name="proxies" size={16} />
+      <span class="lbl">{$t('nav.proxies')}</span>
     </a>
-    <a
-      href="#/config"
-      class="nav-item"
-      aria-current={currentTab === 'config' ? 'page' : undefined}
-      data-label={$t('nav.config')}
-      onclick={() => isSidebarOpen.set(false)}
-      title={$isSidebarCollapsed ? undefined : $t('nav.config')}
-    >
-      <Icon name="config" size={16} />
-      <span class="lbl">{$t('nav.config')}</span>
-      {#if $navBadgeCount}
-        <span
-          class={['nav-badge-config', $isSidebarCollapsed && 'dot']}
-          role="img"
-          aria-label={$t('nav.config_badge_aria', { n: $badgeTotal })}
-        >
-          {$navBadgeCount}
-        </span>
-      {/if}
-    </a>
-  </details>
+  {/if}
+  <a
+    href="#/config"
+    class="nav-item"
+    aria-current={currentTab === 'config' ? 'page' : undefined}
+    data-label={$t('nav.config')}
+    onclick={() => isSidebarOpen.set(false)}
+    title={$isSidebarCollapsed ? undefined : $t('nav.config')}
+  >
+    <Icon name="config" size={16} />
+    <span class="lbl">{$t('nav.config')}</span>
+    {#if $navBadgeCount}
+      <span class="nav-badge-config" aria-hidden="true">{$navBadgeCount}</span>
+      <span class="sr-only"> ({$t('nav.config_badge_aria', { n: $badgeTotal })})</span>
+    {/if}
+  </a>
 
-  <!-- Proxies & Subscriptions group -->
   {#if showMihomoNav === null}
     <div
       class="nav-skeleton"
@@ -320,117 +326,13 @@
       <Skeleton type="text-line" width="62%" />
     </div>
   {/if}
-  {#if showMihomoNav === true || showProxiesNav === true}
-    <details class="nav-group" bind:open={groupOpen.proxy_subs}>
-      <summary>
-        <span class="group-ttl">
-          <!-- Прокси и подписки → shield -->
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M12 2 4 6v6c0 5 3.5 9 8 10 4.5-1 8-5 8-10V6Z" />
-          </svg>
-          <span class="lbl" title={$t('nav.group_proxy_subs')}>{$t('nav.group_proxy_subs')}</span>
-        </span>
-        <span class="nav-group-arrow" aria-hidden="true">
-          <Icon name="chevron-right" size={14} />
-        </span>
-      </summary>
-      {#if showProxiesNav === true}
-        <a
-          href="#/proxies"
-          class="nav-item"
-          aria-current={currentTab === 'proxies' ? 'page' : undefined}
-          data-label={$t('nav.proxies')}
-          onclick={() => isSidebarOpen.set(false)}
-          title={$isSidebarCollapsed ? undefined : $t('nav.proxies')}
-        >
-          <Icon name="proxies" size={16} />
-          <span class="lbl">{$t('nav.proxies')}</span>
-          {#if showMihomoApiBadge}
-            <span
-              class="nav-badge-warn"
-              role="img"
-              aria-label={$t('dash.quickstart.sidebar_badge_aria')}
-            >
-              !
-            </span>
-          {/if}
-        </a>
-      {/if}
-    </details>
-  {/if}
-
-  <!-- Routing group -->
-  {#if showMihomoNav === true}
-    <details class="nav-group" bind:open={groupOpen.routing}>
-      <summary>
-        <span class="group-ttl">
-          <!-- Маршрутизация → routed path between two points -->
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <circle cx="6" cy="6" r="2.5" />
-            <circle cx="18" cy="18" r="2.5" />
-            <path d="M8.2 7.5C10 10 14 14 15.8 16.5" />
-          </svg>
-          <span class="lbl" title={$t('nav.group_routing')}>{$t('nav.group_routing')}</span>
-        </span>
-        <span class="nav-group-arrow" aria-hidden="true">
-          <Icon name="chevron-right" size={14} />
-        </span>
-      </summary>
-      <a
-        href="#/rules"
-        class="nav-item"
-        aria-current={currentTab === 'rules' ? 'page' : undefined}
-        data-label={$t('nav.rules')}
-        onclick={() => isSidebarOpen.set(false)}
-        title={$isSidebarCollapsed ? undefined : $t('nav.rules')}
-      >
-        <Icon name="rules" size={16} />
-        <span class="lbl">{$t('nav.rules')}</span>
-        {#if showMihomoApiBadge}
-          <span
-            class="nav-badge-warn"
-            role="img"
-            aria-label={$t('dash.quickstart.sidebar_badge_aria')}
-          >
-            !
-          </span>
-        {/if}
-      </a>
-    </details>
-  {/if}
 
   <!-- Observability group -->
   <details class="nav-group" bind:open={groupOpen.observability}>
     <summary>
       <span class="group-ttl">
         <!-- Наблюдение → activity/pulse -->
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M3 12h4l2-7 4 14 2-7h6" />
-        </svg>
+        <Icon name="activity" size={16} />
         <span class="lbl" title={$t('nav.group_observability')}>
           {$t('nav.group_observability')}
         </span>
@@ -451,13 +353,8 @@
         <Icon name="connections" size={16} />
         <span class="lbl">{$t('nav.connections')}</span>
         {#if showMihomoApiBadge}
-          <span
-            class="nav-badge-warn"
-            role="img"
-            aria-label={$t('dash.quickstart.sidebar_badge_aria')}
-          >
-            !
-          </span>
+          <span class="nav-badge-warn" aria-hidden="true">!</span>
+          <span class="sr-only"> ({$t('dash.quickstart.sidebar_badge_aria')})</span>
         {/if}
       </a>
     {/if}
@@ -472,6 +369,19 @@
       >
         <Icon name="traffic" size={16} />
         <span class="lbl">{$t('nav.traffic')}</span>
+      </a>
+    {/if}
+    {#if showRulesNav === true}
+      <a
+        href="#/rules"
+        class="nav-item"
+        aria-current={currentTab === 'rules' ? 'page' : undefined}
+        data-label={$t('nav.rules')}
+        onclick={() => isSidebarOpen.set(false)}
+        title={$isSidebarCollapsed ? undefined : $t('nav.rules')}
+      >
+        <Icon name="rules" size={16} />
+        <span class="lbl">{$t('nav.rules')}</span>
       </a>
     {/if}
     <a
@@ -533,13 +443,12 @@
       <Icon name="settings" size={16} />
       <span class="lbl">{$t('nav.settings')}</span>
       {#if $updateState?.has_update}
-        <span
-          class="nav-badge-update"
-          role="img"
-          aria-label={$t('nav.update_available_aria', {
+        <span class="nav-badge-update" aria-hidden="true"></span>
+        <span class="sr-only">
+          ({$t('nav.update_available_aria', {
             version: $updateState.latest_version ?? ''
-          })}
-        ></span>
+          })})
+        </span>
       {/if}
     </a>
   </details>
@@ -732,15 +641,24 @@
     transform: translateY(-50%);
     background: var(--bg-deep);
     color: var(--on-deep);
+    border: 1px solid var(--on-deep-line);
     padding: var(--spacing-1-5) var(--spacing-2-5);
     border-radius: var(--radius-md);
     font-size: var(--font-size-xs);
     font-weight: 600;
-    line-height: 1.2;
+    line-height: var(--leading-tight);
     white-space: nowrap;
     pointer-events: none;
     box-shadow: var(--shadow-md);
     z-index: var(--z-popover);
+  }
+
+  @media (forced-colors: active) {
+    .rail-tooltip {
+      background: Canvas;
+      color: CanvasText;
+      border-color: CanvasText;
+    }
   }
 
   .nav-badge-update {
@@ -765,18 +683,10 @@
     color: var(--btn-primary-text);
     font-size: var(--font-size-xs);
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     line-height: 1;
     margin-left: auto;
     flex-shrink: 0;
-  }
-
-  /* Свёрнутое меню: вместо числа — точка, как у .nav-badge-update */
-  .nav-badge-config.dot {
-    min-width: 0;
-    width: 8px;
-    height: 8px;
-    padding: 0;
-    font-size: 0;
   }
 
   .nav-badge-warn {

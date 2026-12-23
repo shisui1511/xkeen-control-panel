@@ -136,21 +136,24 @@
   <div class="capsule-mobile-wrapper">
     <button
       type="button"
-      class="capsule-mobile tap-zone-44"
+      class="capsule-mobile-btn"
       onclick={toggleMenu}
       {@attach trackTrigger}
+      aria-haspopup="menu"
       aria-expanded={isMenuOpen}
     >
-      <span class={['led-dot', ledClass]}></span>
-      <span class={['mobile-kernel', (!activeKernel || activeKernel === 'none') && 'is-wide']}>
-        {kernelDisplayName}
+      <span class="capsule-mobile">
+        <span class={['led-dot', ledClass]} aria-hidden="true"></span>
+        <span class={['mobile-kernel', (!activeKernel || activeKernel === 'none') && 'is-wide']}>
+          {kernelDisplayName}
+        </span>
+        <!-- Без ядра трафик всегда «0 B/s»: место в узкой шапке отдаём подписи состояния -->
+        {#if $capsuleConfigStore.showTraffic && activeKernel && activeKernel !== 'none'}
+          <span class="mobile-traffic">↓↑ {combinedSpeedFormatted}</span>
+        {/if}
+        <!-- Accessible name = visible text + purpose (WCAG 2.5.3 Label in Name) -->
+        <span class="sr-only">{$t('capsule.quick_actions')}</span>
       </span>
-      <!-- Без ядра трафик всегда «0 B/s»: место в узкой шапке отдаём подписи состояния -->
-      {#if $capsuleConfigStore.showTraffic && activeKernel && activeKernel !== 'none'}
-        <span class="mobile-traffic">↓↑ {combinedSpeedFormatted}</span>
-      {/if}
-      <!-- Accessible name = visible text + purpose (WCAG 2.5.3 Label in Name) -->
-      <span class="sr-only">{$t('capsule.quick_actions')}</span>
     </button>
 
     <SystemQuickMenu
@@ -170,13 +173,19 @@
       onclick={toggleMenu}
       {@attach trackTrigger}
       data-label="{$t('capsule.kernel_status')}: {kernelDisplayName}"
-      aria-label={$t('capsule.quick_actions')}
+      aria-label="{$t('capsule.kernel_status')}: {kernelDisplayName} — {$t(
+        'capsule.quick_actions'
+      )}"
+      aria-haspopup="menu"
       aria-expanded={isMenuOpen}
-      title={$t('capsule.quick_actions')}
     >
-      <span class={['led-dot', ledClass]}></span>
-      <span class="rail-code">
-        {$isConflict ? 'X+M' : activeKernel ? activeKernel.slice(0, 3).toUpperCase() : 'OFF'}
+      <span class={['led-dot', ledClass]} aria-hidden="true"></span>
+      <span class="rail-code" aria-hidden="true">
+        {$isConflict
+          ? 'X+M'
+          : activeKernel && activeKernel !== 'none'
+            ? activeKernel.slice(0, 3).toUpperCase()
+            : 'OFF'}
       </span>
     </button>
 
@@ -306,7 +315,7 @@
     flex-direction: column;
     flex: 1 1 auto;
     min-width: 0;
-    line-height: 1.25;
+    line-height: var(--leading-tight);
   }
 
   .kernel-name {
@@ -352,6 +361,7 @@
     padding: var(--spacing-1) var(--spacing-2);
     color: var(--fg-secondary);
     font-size: var(--font-size-xs);
+    line-height: var(--leading-tight);
     text-align: left;
     cursor: pointer;
     touch-action: manipulation;
@@ -565,6 +575,28 @@
     align-items: center;
   }
 
+  .capsule-mobile-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-full);
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .capsule-mobile-btn:focus-visible {
+    outline: 2px solid var(--on-deep-accent);
+    outline-offset: 2px;
+  }
+
   .capsule-mobile {
     position: relative;
     display: inline-flex;
@@ -579,8 +611,7 @@
     color: var(--on-deep);
     font-size: var(--font-size-xs);
     font-weight: 600;
-    cursor: pointer;
-    touch-action: manipulation;
+    line-height: var(--leading-tight);
     height: 28px;
   }
 

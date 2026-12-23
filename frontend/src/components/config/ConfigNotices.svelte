@@ -5,6 +5,7 @@
   import { cleanLegacy, legacyErrorReason } from '../../lib/configLegacy';
   import {
     visibleNotices,
+    mergeTwinNotices,
     dismissNotice,
     handleLayerError,
     driftCount,
@@ -429,28 +430,17 @@
   }
 
   // Уведомления о связи и об отказе провайдера сервер ведёт по одному на ядро, а в тексте
-  // ядра нет: совпадающие по виду, источнику, тексту и ссылке кабинета показываются одним,
-  // закрытие снимает все слитые
-  const TWIN_PREFIXES = ['source_network:', 'source_rejected:'];
-
+  // ядра нет: mergeTwinNotices сливает совпадающие записи в одну группу (как и badgeTotal),
+  // а крестик закрытия снимает все ids группы разом
   const shown = $derived.by(() => {
+    const base = filtered
+      ? $visibleNotices.filter((n) => prefixes?.some((p) => n.id.startsWith(p)))
+      : $visibleNotices;
     const out: Shown[] = [];
-    for (const n of $visibleNotices) {
-      if (filtered && !prefixes?.some((p) => n.id.startsWith(p))) continue;
-      const d = describe(n);
+    for (const group of mergeTwinNotices(base)) {
+      const d = describe(group.notice);
       if (d === null) continue;
-      const prefix = TWIN_PREFIXES.find((p) => n.id.startsWith(p));
-      const twin = prefix
-        ? out.find(
-            (o) =>
-              o.notice.id.startsWith(prefix) &&
-              o.notice.id.split(':')[1] === n.id.split(':')[1] &&
-              o.text === d.text &&
-              o.cabinet === d.cabinet
-          )
-        : undefined;
-      if (twin) twin.ids.push(n.id);
-      else out.push({ ...d, ids: [n.id] });
+      out.push({ ...d, ids: group.ids });
     }
     return out;
   });
@@ -526,7 +516,7 @@
       <span class="notice-text">
         {$t('cfg.files.drift_notice', { k: $driftCount })}
         <a
-          class="notice-link"
+          class="notice-link tap-zone-44"
           href="#/config/files"
           data-testid="config-drift-notice-link"
           onclick={openFirstDrift}
@@ -588,7 +578,7 @@
           {text}
           {#if cabinet}
             <a
-              class="notice-link"
+              class="notice-link tap-zone-44"
               href={cabinet}
               target="_blank"
               rel="noopener noreferrer"
@@ -626,7 +616,7 @@
   .config-notices .alert {
     margin: 0;
     font-size: var(--font-size-base);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
   }
 
   .config-notices .alert :global(svg) {
@@ -664,6 +654,7 @@
   .legacy-file {
     font-family: var(--font-family-mono);
     font-size: var(--font-size-sm);
+    line-height: var(--leading-mono);
     overflow-wrap: anywhere;
   }
 

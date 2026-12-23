@@ -1,10 +1,11 @@
 <script lang="ts">
   import { t } from '../i18n';
-  import { isSidebarOpen, isConflict, isMihomo, mihomoApiAvailable, navCaps } from '../stores';
-  import { showProxiesNavFor } from '../lib/navCaps';
+  import { isSidebarOpen } from '../stores';
+  import { badgeTotal } from '../lib/configLayer';
+  import { updateState } from '../lib/updateNotify';
   import Icon, { type IconName } from '../lib/components/Icon.svelte';
 
-  // Нижняя панель разделов на телефоне (≤768 px): четыре частых раздела под большим
+  // Нижняя панель разделов на телефоне (≤768 px): четыре постоянных раздела под большим
   // пальцем и «Ещё» — открывает то же выдвижное меню, что и кнопка в шапке.
   // Активный раздел подсвечен «светодиодом» над иконкой — как порт на корпусе роутера.
   let {
@@ -15,18 +16,16 @@
     onOpenMenu?: () => void;
   } = $props();
 
-  // «Прокси» доступна обоим ядрам. Пока срез неизвестен или ядра в конфликте, на её месте —
-  // «Конфигурация» (единственный вход в настройку и файлы, D-11).
-  const showProxiesNav = $derived($isConflict ? false : showProxiesNavFor($navCaps, true));
-  const showApiBadge = $derived($isMihomo && !$mihomoApiAvailable);
-
-  const items: { tab: string; icon: IconName; label: string; badge?: boolean }[] = $derived([
+  const items: { tab: string; icon: IconName; label: string; badgeAria?: string }[] = $derived([
     { tab: 'dashboard', icon: 'dashboard', label: $t('nav.dashboard') },
-    showProxiesNav === true
-      ? { tab: 'proxies', icon: 'proxies', label: $t('nav.proxies'), badge: showApiBadge }
-      : { tab: 'config', icon: 'config', label: $t('nav.config') },
-    { tab: 'logs', icon: 'logs', label: $t('nav.logs') },
-    { tab: 'services', icon: 'services', label: $t('nav.services') }
+    { tab: 'proxies', icon: 'proxies', label: $t('nav.proxies') },
+    {
+      tab: 'config',
+      icon: 'config',
+      label: $t('nav.config_dock'),
+      badgeAria: $badgeTotal > 0 ? $t('nav.config_badge_aria', { n: $badgeTotal }) : ''
+    },
+    { tab: 'logs', icon: 'logs', label: $t('nav.logs') }
   ]);
 
   // Страница, которой нет в панели, — значит, она в меню: «Ещё» горит, чтобы было видно,
@@ -45,12 +44,14 @@
       <span class="dock-led" aria-hidden="true"></span>
       <span class="dock-icon">
         <Icon name={item.icon} size={20} />
-        {#if item.badge}
-          <span class="dock-badge" role="img" aria-label={$t('dash.quickstart.sidebar_badge_aria')}
-          ></span>
+        {#if item.badgeAria}
+          <span class="dock-badge" aria-hidden="true"></span>
         {/if}
       </span>
       <span class="dock-label">{item.label}</span>
+      {#if item.badgeAria}
+        <span class="sr-only"> ({item.badgeAria})</span>
+      {/if}
     </a>
   {/each}
   <button
@@ -62,13 +63,19 @@
   >
     <span class="dock-led" aria-hidden="true"></span>
     <span class="dock-icon">
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-        <circle cx="4" cy="10" r="1.8" />
-        <circle cx="10" cy="10" r="1.8" />
-        <circle cx="16" cy="10" r="1.8" />
-      </svg>
+      <Icon name="more" size={20} />
+      {#if $updateState?.has_update}
+        <span class="dock-badge" aria-hidden="true"></span>
+      {/if}
     </span>
     <span class="dock-label">{$t('nav.more')}</span>
+    {#if $updateState?.has_update}
+      <span class="sr-only">
+        ({$t('nav.update_available_aria', {
+          version: $updateState.latest_version ?? ''
+        })})
+      </span>
+    {/if}
   </button>
 </nav>
 
@@ -134,7 +141,7 @@
     justify-content: center;
     gap: var(--spacing-0-5);
     min-width: 0;
-    padding: var(--spacing-1-5) var(--spacing-0-5) var(--spacing-1);
+    padding: var(--spacing-1-5) 0 var(--spacing-1);
     border: 0;
     background: none;
     color: inherit;
@@ -182,9 +189,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: var(--font-size-2xs);
+    font-size: var(--font-size-xs);
     font-weight: 600;
-    line-height: 1.2;
+    line-height: var(--leading-tight);
   }
 
   .dock-item[aria-current='page'],
@@ -205,6 +212,16 @@
     transform: scale(0.9);
   }
 
+  @media (prefers-reduced-motion: reduce) {
+    .dock-item:active .dock-icon {
+      transform: none;
+    }
+  }
+
+  :global(:root[data-motion='reduced']) .dock-item:active .dock-icon {
+    transform: none;
+  }
+
   .dock-badge {
     position: absolute;
     top: 0;
@@ -212,7 +229,7 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--on-deep-warning);
+    background: var(--on-deep-accent);
     box-shadow: 0 0 0 2px var(--bg-deep);
   }
 </style>

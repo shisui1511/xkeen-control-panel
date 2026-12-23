@@ -12,7 +12,7 @@ import { routes } from './lib/pages';
 // На каждой странице: она отрисовалась, консоль и сеть чистые (D-14), axe не находит
 // нарушений critical/serious (WCAG 2.0/2.1 A/AA), на 390 px нет горизонтальной прокрутки.
 //
-// Список маршрутов берётся из Dashboard.svelte во время прогона (lib/pages.ts): новая
+// Список маршрутов берётся из AppShell.svelte во время прогона (lib/pages.ts): новая
 // страница попадает в обход без правки этого файла. Страницы из обхода и проверки из
 // axe не исключаются: находка размечается knownFailure с todo (D-12).
 //
@@ -132,6 +132,61 @@ test(
       await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
       await page.evaluate(() => document.fonts.ready);
       await assertLightTheme('после перезагрузки');
+
+      // SHELL-01 / SHELL-02: PWA-метатег, семантический <main> + skip-link и плоская ИА Sidebar
+      await expect(
+        page.locator('meta[name="mobile-web-app-capable"][content="yes"]'),
+        'meta[name="mobile-web-app-capable"] присутствует в <head>'
+      ).toHaveCount(1);
+      await expect(page.locator('main#main-content')).toBeVisible();
+      const skipLink = page.locator('.skip-link[href="#main-content"]');
+      await expect(skipLink).toBeAttached();
+      await skipLink.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('main#main-content')).toBeFocused();
+      expect(await page.evaluate(() => window.location.hash)).toBe('#/dashboard');
+      await expect(page.getByTestId('nav-skeleton')).toHaveCount(0, { timeout: T.action });
+      const sidebarStructure = await page.evaluate(() => {
+        const nav = document.querySelector('.sidebar-nav');
+        if (!nav) return null;
+        const directHrefs = Array.from(nav.querySelectorAll(':scope > a.nav-item')).map(
+          (el) => el.getAttribute('href') ?? ''
+        );
+        const groups = Array.from(nav.querySelectorAll('details.nav-group'));
+        const groupItemCounts = groups.map((g) => g.querySelectorAll('a.nav-item').length);
+        const rulesInFirstGroup = Boolean(groups[0]?.querySelector('a.nav-item[href="#/rules"]'));
+        const warnOnProxies = Boolean(
+          nav.querySelector('a.nav-item[href="#/proxies"] .nav-badge-warn')
+        );
+        const warnOnRules = Boolean(
+          nav.querySelector('a.nav-item[href="#/rules"] .nav-badge-warn')
+        );
+        return {
+          directHrefs,
+          groupCount: groups.length,
+          groupItemCounts,
+          rulesInFirstGroup,
+          warnOnProxies,
+          warnOnRules
+        };
+      });
+      expect(sidebarStructure, 'структура Sidebar').not.toBeNull();
+      expect(sidebarStructure!.directHrefs, '3 плоских верхних раздела Sidebar').toEqual([
+        '#/dashboard',
+        '#/proxies',
+        '#/config'
+      ]);
+      expect(sidebarStructure!.groupCount, 'ровно 2 группы details.nav-group').toBe(2);
+      expect(
+        sidebarStructure!.groupItemCounts.every((c) => c >= 2),
+        `0 однопунктовых групп в Sidebar (получено: ${sidebarStructure!.groupItemCounts.join(', ')})`
+      ).toBe(true);
+      expect(
+        sidebarStructure!.rulesInFirstGroup,
+        'ссылка #/rules находится внутри первой группы (Наблюдение)'
+      ).toBe(true);
+      expect(sidebarStructure!.warnOnProxies, 'на #/proxies нет .nav-badge-warn').toBe(false);
+      expect(sidebarStructure!.warnOnRules, 'на #/rules нет .nav-badge-warn').toBe(false);
 
       expect(
         themeInitStatuses.filter((status) => status === 200).length,
@@ -695,7 +750,8 @@ test(
         localStorage.setItem('density', 'compact');
       });
 
-      // 1. Dashboard: data-density=compact, BottomDock overflow: hidden, ServiceCard и SystemInfoWidget >=44px
+      // 1. Dashboard: data-density=compact, BottomDock 5 слотов + overflow: hidden,
+      //    капсула статуса >=44x44px, слот баннеров <=1, ServiceCard и SystemInfoWidget >=44px
       await mPage.goto('/#/dashboard', { timeout: T.page });
       await expect(mPage.locator(HEADING).first()).toBeVisible({ timeout: T.page });
       const dashChecks = await mPage.evaluate(() => {
@@ -703,8 +759,82 @@ test(
         const density = document.documentElement.getAttribute('data-density');
         if (density !== 'compact') problems.push(`data-density=${density}, ожидался compact`);
         const dock = document.querySelector<HTMLElement>('.bottom-dock');
-        if (dock && getComputedStyle(dock).overflow !== 'hidden') {
-          problems.push(`.bottom-dock overflow=${getComputedStyle(dock).overflow}, нужен hidden`);
+        if (!dock) {
+          problems.push('.bottom-dock не найден');
+        } else {
+          if (getComputedStyle(dock).overflow !== 'hidden') {
+            problems.push(`.bottom-dock overflow=${getComputedStyle(dock).overflow}, нужен hidden`);
+          }
+          const items = Array.from(dock.querySelectorAll<HTMLElement>('.dock-item'));
+          if (items.length !== 5) {
+            problems.push(`.bottom-dock .dock-item: найдено ${items.length}, ожидалось 5`);
+          } else {
+            const expectedHrefs = ['#/dashboard', '#/proxies', '#/config', '#/logs'];
+            for (let i = 0; i < 4; i++) {
+              const href = items[i].getAttribute('href') ?? '';
+              if (href !== expectedHrefs[i]) {
+                problems.push(`.bottom-dock слот ${i}: href=${href}, ожидался ${expectedHrefs[i]}`);
+              }
+            }
+            if (items[4].getAttribute('aria-haspopup') !== 'dialog') {
+              problems.push(
+                `.bottom-dock слот 4: aria-haspopup=${items[4].getAttribute('aria-haspopup')}, ожидался dialog`
+              );
+            }
+            for (const item of items) {
+              const r = item.getBoundingClientRect();
+              if (r.width <= 0 || r.height <= 0) {
+                problems.push(`.bottom-dock .dock-item не виден: ${item.textContent?.trim()}`);
+              }
+              const lbl = item.querySelector<HTMLElement>('.dock-label');
+              if (!lbl || !lbl.textContent?.trim()) {
+                problems.push('.bottom-dock .dock-label отсутствует или пуст');
+              } else if (lbl.scrollWidth > lbl.clientWidth + 1) {
+                problems.push(
+                  `.dock-label «${lbl.textContent.trim()}» обрезан: scrollWidth ${lbl.scrollWidth} > clientWidth ${lbl.clientWidth}`
+                );
+              }
+            }
+          }
+        }
+        const capsuleBtn = document.querySelector<HTMLElement>('.capsule-mobile-btn');
+        if (!capsuleBtn) {
+          problems.push('.capsule-mobile-btn не найдена в мобильной шапке');
+        } else {
+          const r = capsuleBtn.getBoundingClientRect();
+          if (r.width < 43.5 || r.height < 43.5) {
+            problems.push(
+              `.capsule-mobile-btn: ${Math.round(r.width)}x${Math.round(r.height)}px < 44x44px`
+            );
+          }
+          if (capsuleBtn.getAttribute('aria-haspopup') !== 'menu') {
+            problems.push(
+              `.capsule-mobile-btn aria-haspopup=${capsuleBtn.getAttribute('aria-haspopup')}, нужен menu`
+            );
+          }
+          if (!capsuleBtn.querySelector('.capsule-mobile')) {
+            problems.push('.capsule-mobile-btn не оборачивает .capsule-mobile');
+          }
+        }
+        const bannersSlot = document.querySelector<HTMLElement>(
+          '[data-testid="system-banners-slot"]'
+        );
+        if (!bannersSlot) {
+          problems.push('[data-testid="system-banners-slot"] не найден');
+        } else {
+          const visibleBanners = Array.from(bannersSlot.children).filter((child) => {
+            const el = child as HTMLElement;
+            const cs = getComputedStyle(el);
+            const r = el.getBoundingClientRect();
+            return (
+              cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0
+            );
+          });
+          if (visibleBanners.length > 1) {
+            problems.push(
+              `system-banners-slot: одновременно видно ${visibleBanners.length} баннеров (максимум 1)`
+            );
+          }
         }
         for (const el of document.querySelectorAll<HTMLElement>('.svc-actions .btn, .svc-more')) {
           const r = el.getBoundingClientRect();
@@ -724,7 +854,7 @@ test(
         }
         return problems;
       });
-      expect(dashChecks, 'Dashboard 393px touch targets').toEqual([]);
+      expect(dashChecks, 'Dashboard 393px touch targets & shell invariants').toEqual([]);
 
       // 2. Settings: открываем раздел general (на <=768px #/settings без tab оставляет список разделов hidden={listMode})
       await mPage.goto('/#/settings?tab=general', { timeout: T.page });
