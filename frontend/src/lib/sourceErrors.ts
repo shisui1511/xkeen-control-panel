@@ -115,12 +115,17 @@ export function errorFromThrown(err: unknown): SourceErrorPayload {
 
 /**
  * Текст ошибки записи в черновик для алерта в модали: конфликт ревизии — своя строка слоя,
- * иначе сообщение сервера (в нём нет ни адресов, ни учётных данных), иначе общий текст.
+ * известный код SourceError — локализованный заголовок с параметрами, иначе сообщение
+ * сервера (в том числе типизированный InvalidInputError без адресов и учётных данных),
+ * иначе общий текст.
  */
 export function writeErrorText(err: unknown, t: TFn): string {
   const code =
     (typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : '') ?? '';
   if (code === 'draft_conflict') return t('cfg.toast.draft_conflict');
+  if (typeof code === 'string' && KNOWN.has(code)) {
+    return sourceErrorText(errorFromThrown(err), t).title;
+  }
   if (err instanceof Error && err.message !== '') return err.message;
   return t('cfg.nodes.save_failed');
 }

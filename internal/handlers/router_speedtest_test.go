@@ -813,8 +813,8 @@ func rtSpeedStartLocalSource(t *testing.T) string {
 	return "http://" + ln.Addr().String()
 }
 
-// rtSpeedDiscoverLocalProxy подбирает локальный прокси-вход активного ядра
-// роутера из настроек стенда или из конфигурации ядра через API панели.
+// rtSpeedDiscoverLocalProxy подбирает локальный прокси-вход без пароля у
+// активного ядра роутера из настроек стенда или из конфигурации ядра через API панели.
 func rtSpeedDiscoverLocalProxy(t *testing.T, e *rtSrc, core string, input rtSpeedInput) string {
 	t.Helper()
 	if input.MainProxy != "" {
@@ -822,33 +822,75 @@ func rtSpeedDiscoverLocalProxy(t *testing.T, e *rtSrc, core string, input rtSpee
 	}
 	switch core {
 	case "mihomo":
-		mainSec := rtSpeedXraySectionReady(t, e, "mihomo_main")
-		if val, ok := mainSec["value"].(map[string]any); ok {
-			for _, pair := range []struct{ key, scheme string }{
-				{"mixed-port", "http"},
-				{"port", "http"},
-				{"socks-port", "socks5"},
-			} {
-				if p, ok := val[pair.key].(float64); ok && int(p) > 0 {
-					return fmt.Sprintf("%s://127.0.0.1:%d", pair.scheme, int(p))
+		mView := e.rtCoresView("mihomo")
+		if mainSec := rtCoresSection(mView, "main"); mainSec != nil {
+			if val, ok := mainSec["value"].(map[string]any); ok {
+				for _, pair := range []struct{ key, scheme string }{
+					{"mixed-port", "http"},
+					{"port", "http"},
+					{"socks-port", "socks5"},
+				} {
+					if p := rtCoresLiveInt(val[pair.key]); p > 0 {
+						return fmt.Sprintf("%s://127.0.0.1:%d", pair.scheme, p)
+					}
+				}
+			}
+		}
+		if inbSec := rtCoresSection(mView, "inbounds"); inbSec != nil {
+			if val, ok := inbSec["value"].(map[string]any); ok {
+				listeners, _ := val["listeners"].([]any)
+				for _, it := range listeners {
+					m, _ := it.(map[string]any)
+					if m == nil {
+						continue
+					}
+					if name, _ := m["name"].(string); strings.HasPrefix(name, "xcp-spd") {
+						continue
+					}
+					if users, _ := m["users"].([]any); len(users) > 0 {
+						continue
+					}
+					p := rtCoresLiveInt(m["port"])
+					listen, _ := m["listen"].(string)
+					if p <= 0 || !rtSpeedMihomoLoopbackListen(listen) {
+						continue
+					}
+					switch strings.ToLower(fmt.Sprint(m["type"])) {
+					case "socks":
+						return fmt.Sprintf("socks5://127.0.0.1:%d", p)
+					case "http", "mixed":
+						return fmt.Sprintf("http://127.0.0.1:%d", p)
+					}
 				}
 			}
 		}
 	case "xray":
-		inbSec := rtSpeedXraySectionReady(t, e, "xray_inbounds")
-		if rows, ok := inbSec["value"].([]any); ok {
-			for _, it := range rows {
-				m, _ := it.(map[string]any)
-				proto, _ := m["protocol"].(string)
-				p, _ := m["port"].(float64)
-				if int(p) <= 0 {
-					continue
-				}
-				switch strings.ToLower(proto) {
-				case "socks":
-					return fmt.Sprintf("socks5://127.0.0.1:%d", int(p))
-				case "http":
-					return fmt.Sprintf("http://127.0.0.1:%d", int(p))
+		if inbSec := rtCoresSection(e.rtCoresView("xray"), "inbounds"); inbSec != nil {
+			if rows, ok := inbSec["value"].([]any); ok {
+				for _, it := range rows {
+					m, _ := it.(map[string]any)
+					if m == nil {
+						continue
+					}
+					if tag, _ := m["tag"].(string); strings.HasPrefix(tag, "xcp-spd") {
+						continue
+					}
+					if settings, _ := m["settings"].(map[string]any); settings != nil {
+						if auth, _ := settings["auth"].(string); auth != "" && !strings.EqualFold(auth, "noauth") {
+							continue
+						}
+					}
+					proto, _ := m["protocol"].(string)
+					p := rtCoresLiveInt(m["port"])
+					if p <= 0 {
+						continue
+					}
+					switch strings.ToLower(proto) {
+					case "socks":
+						return fmt.Sprintf("socks5://127.0.0.1:%d", p)
+					case "http":
+						return fmt.Sprintf("http://127.0.0.1:%d", p)
+					}
 				}
 			}
 		}
@@ -967,10 +1009,26 @@ func rtSpeedClientImpact(t *testing.T, core string) {
 
 	// Самодостаточный контур измерения влияния на клиентский поток на самом роутере
 	// без внешнего драйвера/телефона: локальный HTTP-источник потока + реальный
-	// локальный прокси-вход активного рабочего ядра роутера.
+	// локальный прокси-вход активного рабочего ядра роутера (если в шаблоне ядра
+	// только прозрачный TPROXY/redirect — поднимается временный контрольный вход
+	// rt-speed-ctrl на 127.0.0.1 с откатом в Cleanup до замера базовой линии).
 	proxyAddr := rtSpeedDiscoverLocalProxy(t, e, core, input)
 	if proxyAddr == "" {
-		t.Fatalf("не найден локальный прокси-вход активного ядра %s для direct_client_impact", core)
+		probeLn, lnErr := net.Listen("tcp", "127.0.0.1:0")
+		if lnErr != nil {
+			t.Fatalf("выделение loopback-порта контрольного прокси %s: %v", core, lnErr)
+		}
+		ctrlPort := probeLn.Addr().(*net.TCPAddr).Port
+		_ = probeLn.Close()
+		proxyAddr = fmt.Sprintf("socks5://127.0.0.1:%d", ctrlPort)
+		ctrlInput := input
+		ctrlInput.MainProxy = proxyAddr
+		rtSpeedApplyReadyManualControls(t, e, core, ctrlInput)
+		pids, _ = rtRstKernelPIDs(core)
+		if len(pids) != 1 {
+			t.Fatalf("рабочее ядро %s не поднялось с контрольным входом %s", core, proxyAddr)
+		}
+		selection = rtSpeedSelection(t, e)
 	}
 	localBase := rtSpeedStartLocalSource(t)
 	blobURL := localBase + "/blob"

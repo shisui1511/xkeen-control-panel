@@ -35,6 +35,7 @@ export interface KernelStatusView {
   variant: StatusVariant;
   key: string;
   params: Record<string, string>;
+  errorParams?: Record<string, string>;
 }
 
 /** Пометка узла в просматриваемом наборе; null — узел обычный. */
@@ -138,9 +139,19 @@ const P = 'cfg.nodes.status.';
 function view(
   variant: StatusVariant,
   key: string,
-  params: Record<string, string> = {}
+  params: Record<string, string> = {},
+  errorParams?: Record<string, string>
 ): KernelStatusView {
-  return { variant, key: P + key, params };
+  return errorParams
+    ? { variant, key: P + key, params, errorParams }
+    : { variant, key: P + key, params };
+}
+
+function statusErrorParams(st: KernelStateView['status']): Record<string, string> | undefined {
+  if (!st.params && !(st.http && st.http > 0)) return undefined;
+  const out: Record<string, string> = { ...(st.params ?? {}) };
+  if (!out.status && st.http && st.http > 0) out.status = String(st.http);
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /**
@@ -166,9 +177,19 @@ export function kernelStatusView(
     case 'deferred':
       return view('warning', 'deferred');
     case 'rejected':
-      return view('warning', 'rejected', { date: snapshot, code: st.error_code ?? '' });
+      return view(
+        'warning',
+        'rejected',
+        { date: snapshot, code: st.error_code ?? '' },
+        statusErrorParams(st)
+      );
     case 'provider_error':
-      return view('warning', 'provider_error', { date: snapshot, code: st.error_code ?? '' });
+      return view(
+        'warning',
+        'provider_error',
+        { date: snapshot, code: st.error_code ?? '' },
+        statusErrorParams(st)
+      );
     case 'network': {
       if (st.retry_off) return view('warning', 'network_no_retry');
       if (st.retry_after_apply) return view('warning', 'network_after_apply');
@@ -213,7 +234,7 @@ export function statusLabel(v: KernelStatusView, t: TFn): string {
     p.snapshot = p.date ? t(P + 'snapshot_from', { date: p.date }) : '';
     if (v.key === P + 'provider_error') {
       p.reason = p.code
-        ? sourceErrorText({ code: p.code }, t).title
+        ? sourceErrorText({ code: p.code, params: v.errorParams }, t).title
         : t(P + 'provider_error_plain');
     }
   }

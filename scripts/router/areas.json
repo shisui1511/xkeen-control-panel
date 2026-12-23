@@ -334,6 +334,7 @@
             "go:TestRouterWizardState",
             "go:TestRouterWizardAPI",
             "go:TestRouterWizardConflict",
+            "go:TestRouterDraftEditWithDirtyDisk",
             "tests/router/config-setup.spec.ts"
           ]
         },

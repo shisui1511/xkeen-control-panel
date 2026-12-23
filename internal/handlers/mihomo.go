@@ -37,18 +37,12 @@ func (a *API) kernelRestarting() bool {
 }
 
 // kernelIntentionallyStopped сообщает, что ядро остановлено намеренно через
-// панель или консоль (`-stop`) и процесс Mihomo не работает: в этом случае
-// MihomoProxy отвечает 409 kernel_inactive вместо 502 Bad Gateway.
+// панель или консоль (`-stop`). Вызывается только после отказа сокета Clash API
+// (в mihomoProxyContext и ErrorHandler): даже если процесс Mihomo ещё доли
+// секунды виден в /proc после закрытия listener-а по SIGTERM или пока xkeen -stop
+// завершается в фоне, запросы получают 409 kernel_inactive вместо 502 Bad Gateway.
 func (a *API) kernelIntentionallyStopped() bool {
-	if a.xkeenSvc == nil || !a.xkeenSvc.IntentionalStop() {
-		return false
-	}
-	if a.mihomoSvc != nil {
-		if st, err := a.mihomoSvc.Status(); err == nil && strings.Contains(st, "running") {
-			return false
-		}
-	}
-	return true
+	return a.xkeenSvc != nil && a.xkeenSvc.IntentionalStop()
 }
 
 // mihomoProxyContext проверяет сокет до открытия потока и отменяет его при смене профиля.

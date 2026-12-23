@@ -471,9 +471,11 @@ func (l *Layer) RequestCheck() {
 // истёкший дедлайн не должен выглядеть остановкой панели.
 func (l *Layer) Context() context.Context { return l.ctx }
 
-// Stop останавливает слой: отменяет контекст, дожидается всех горутин и
-// фоновой записи черновика (без fsync, WR-01) и закрывает шину. Безопасен при
-// повторном вызове.
+// Stop останавливает слой: отменяет контекст, дожидается всех горутин, сначала
+// атомарно записывает несохранённый остаток в кэш страниц (FlushStateNoSync на
+// случай длинного застоя носителя, WR-01), затем гарантирует физический fsync
+// под бюджетом shutdownSteps.save (FlushState / Store.FlushSync, CORE2-04/IN-02)
+// и закрывает шину. Безопасен при повторном вызове.
 func (l *Layer) Stop() {
 	l.stopOnce.Do(func() {
 		l.mu.Lock()
@@ -483,6 +485,7 @@ func (l *Layer) Stop() {
 	})
 	l.wg.Wait()
 	l.FlushStateNoSync()
+	l.FlushState()
 	l.broker.Close()
 }
 

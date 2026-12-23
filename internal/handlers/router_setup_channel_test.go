@@ -851,5 +851,38 @@ func TestRouterSetupChannel(t *testing.T) {
 		if err := services.SanitizeXrayMirrorLogs(mirrorDir); err != nil {
 			t.Errorf("повторный SanitizeXrayMirrorLogs: %v", err)
 		}
+
+		// Проверка runSanitizedXrayDirTest (используется в /api/system и switchConfigCheck):
+		// исходный каталог не изменяется, а вызываемому бинарнику передаётся санитизированное зеркало.
+		liveDir := filepath.Join(base, "live")
+		if err := os.MkdirAll(liveDir, 0o755); err != nil {
+			t.Fatalf("создание liveDir: %v", err)
+		}
+		liveLogPath := filepath.Join(liveDir, "01_log.json")
+		if err := os.WriteFile(liveLogPath, []byte(origBody), 0o644); err != nil {
+			t.Fatalf("запись live 01_log.json: %v", err)
+		}
+		fakeXray := filepath.Join(base, "fake-xray.sh")
+		fakeScript := "#!/bin/sh\n" +
+			"confdir=\"\"\n" +
+			"while [ $# -gt 0 ]; do\n" +
+			"  if [ \"$1\" = \"-confdir\" ]; then confdir=\"$2\"; shift 2; else shift; fi\n" +
+			"done\n" +
+			"grep -q '\"access\": \"none\"' \"$confdir/01_log.json\" || { echo \"unsanitized:$confdir/01_log.json\"; exit 2; }\n" +
+			"echo \"checked:$confdir/01_log.json\"\n" +
+			"exit 1\n"
+		if err := os.WriteFile(fakeXray, []byte(fakeScript), 0o700); err != nil {
+			t.Fatalf("запись fake-xray.sh: %v", err)
+		}
+		out, runErr := runSanitizedXrayDirTest(context.Background(), fakeXray, liveDir)
+		if runErr == nil {
+			t.Errorf("ожидался ненулевой код выхода fake-xray.sh")
+		}
+		if !strings.Contains(out, "checked:"+filepath.Join(liveDir, "01_log.json")) {
+			t.Errorf("runSanitizedXrayDirTest не подменил путь зеркала или не санитизировал log: %q", out)
+		}
+		if gotLive, err := os.ReadFile(liveLogPath); err != nil || string(gotLive) != origBody {
+			t.Errorf("исходный %s изменён после runSanitizedXrayDirTest: %q", liveLogPath, string(gotLive))
+		}
 	})
 }

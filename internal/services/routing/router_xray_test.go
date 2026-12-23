@@ -677,7 +677,7 @@ func TestRouterXrayRulesTranslate(t *testing.T) {
 
 		outs := rtxOutbounds(t, e.xrayDoc(t, xrayGroupsFile))
 		for _, g := range []Group{inner, outer} {
-			want, err := nodes.XrayOutbound(x.Node, GroupTag(g.ID))
+			want, err := nodes.XrayOutboundWithCaps(x.Node, GroupTag(g.ID), e.svc.xrayNodeCaps())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -817,6 +817,81 @@ func TestRouterXrayRulesTranslate(t *testing.T) {
 		ob := rtxOutbounds(t, e.xrayDoc(t, xrayGroupsFile))[GroupTag(proxyG.ID)]
 		if ob == nil || ob["protocol"] == "loopback" || ob["protocol"] == "blackhole" {
 			t.Errorf("«Прокси» ниже порога: %v (ожидалась копия первого узла)", ob)
+		}
+	})
+
+	t.Run("mkcp_finalmask_caps", func(t *testing.T) {
+		// Копия выбранного mKCP-узла в 04_outbounds.xcp-groups.tail.json обязана
+		// учитывать версионные ворота установленного Xray (26.3.27 -> header-* +
+		// mkcp-aes128gcm; 26.11.9 -> mkcp-legacy; 26.1.0 -> kcpSettings.header/seed).
+		const kcpLink = "vless://11111111-1111-4111-8111-111111111111@node1.example:443?security=none&type=kcp&headerType=wechat-video&seed=kcp-seed#KCP"
+		for _, tc := range []struct {
+			ver      string
+			wantType string
+			legacy   bool
+		}{
+			{ver: "26.1.0", legacy: true},
+			{ver: "26.3.27", wantType: "header-wechat"},
+			{ver: "26.11.9", wantType: "mkcp-legacy"},
+		} {
+			curVer := tc.ver
+			e := rtNewEnv(t, rtWithKernels(rtXrayOnly), rtWithDeps(func(d *Deps) {
+				d.KernelVersion = func(kernel string) string {
+					if kernel == configlayer.KernelXray {
+						return curVer
+					}
+					return ""
+				}
+			}))
+			e.addMyRaw(t, kcpLink)
+			proxyG, ok := rtGroupByName(e.groups(t), "Прокси")
+			if !ok {
+				t.Fatalf("%s: нет группы «Прокси»", curVer)
+			}
+			// Переводим «Прокси» напрямую на узел (без вложенной «Авто»), чтобы в
+			// xcp-groups материализовалась прямая копия mKCP outbound.
+			if _, _, err := e.svc.SaveGroup(e.rev(t), Group{
+				ID: proxyG.ID, Name: proxyG.Name, Mode: ModeManual,
+				Sources: GroupSources{All: true},
+			}); err != nil {
+				t.Fatalf("%s: SaveGroup: %v", curVer, err)
+			}
+			if _, err := e.svc.Take(e.rev(t)); err != nil {
+				t.Fatalf("%s: Take: %v", curVer, err)
+			}
+			files, err := e.svc.Generators()[0].Generate(inputOf(e.state(t)), e.installed)
+			if err != nil {
+				t.Fatalf("%s: Generate: %v", curVer, err)
+			}
+			var groupsDoc map[string]any
+			for _, f := range files {
+				if f.RelPath == xrayGroupsFile {
+					if err := json.Unmarshal(f.Content, &groupsDoc); err != nil {
+						t.Fatalf("%s: разбор %s: %v", curVer, xrayGroupsFile, err)
+					}
+				}
+			}
+			ob := rtxOutbounds(t, groupsDoc)[GroupTag(proxyG.ID)]
+			if ob == nil {
+				t.Fatalf("%s: нет исходящего группы %s", curVer, GroupTag(proxyG.ID))
+			}
+			ss, _ := ob["streamSettings"].(map[string]any)
+			if tc.legacy {
+				ks, _ := ss["kcpSettings"].(map[string]any)
+				if ks["seed"] != "kcp-seed" || ss["finalmask"] != nil {
+					t.Errorf("%s: ожидался legacy kcpSettings без finalmask, получено %#v", curVer, ss)
+				}
+				continue
+			}
+			fm, _ := ss["finalmask"].(map[string]any)
+			udp, _ := fm["udp"].([]any)
+			if len(udp) == 0 {
+				t.Fatalf("%s: пустой finalmask.udp: %#v", curVer, ss)
+			}
+			first, _ := udp[0].(map[string]any)
+			if first["type"] != tc.wantType {
+				t.Errorf("%s: finalmask.udp[0].type = %v, ожидался %s (%#v)", curVer, first["type"], tc.wantType, udp)
+			}
 		}
 	})
 }

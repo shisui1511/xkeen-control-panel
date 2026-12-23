@@ -217,6 +217,8 @@ type xrayBuild struct {
 	sections configlayer.Sections
 	dnsLive  configlayer.DNSTakeoverLive
 	dnsOn    bool
+	nodeCaps nodes.Caps
+	hasCaps  bool
 
 	byID      map[string]*Group
 	nodeByRef map[string]sources.CatalogNode
@@ -235,6 +237,10 @@ type xrayBuild struct {
 // newXrayBuild готовит расчёт: состав каждой группы по списку узлов Xray и
 // balancer доступных режимов.
 func newXrayBuild(b xrayBuild) *xrayBuild {
+	if !b.hasCaps {
+		b.nodeCaps = nodes.CapsLatest()
+		b.hasCaps = true
+	}
 	b.byID = make(map[string]*Group, len(b.groups))
 	b.nodeByRef = make(map[string]sources.CatalogNode, len(b.catalog))
 	b.res = make(map[string]Resolved, len(b.groups))
@@ -364,7 +370,7 @@ func (b *xrayBuild) groupOutbound(top Group) map[string]any {
 			if !ok {
 				return blackholeOutbound(tag)
 			}
-			ob, err := nodes.XrayOutbound(n.Node, tag)
+			ob, err := nodes.XrayOutboundWithCaps(n.Node, tag, b.nodeCaps)
 			if err != nil {
 				// Узел каталога прошёл пробную эмиссию; сюда не доходим. Закрытый
 				// выход надёжнее, чем исходящий по умолчанию.
@@ -749,6 +755,7 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 	autoOK := s.xrayModeAvailable(configlayer.FeatureXrayAutoGroup)
 	fallbackOK := s.xrayModeAvailable(configlayer.FeatureXrayFallbackGroup)
 	apiOK := s.xrayModeAvailable(configlayer.FeatureXrayHotSwapAPI)
+	nodeCaps := s.xrayNodeCaps()
 	apiPort := s.xrayAPIPort()
 	apiInbound := xrayAPIInboundPresent(in)
 	forceTags := xrayForceProxyTags(in)
@@ -760,6 +767,10 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 	parts := []string{
 		xrayGenID, string(in.Mode), s.d.GOARCH,
 		strconv.FormatBool(autoOK), strconv.FormatBool(fallbackOK),
+		strconv.FormatBool(nodeCaps.XrayXHTTP.OK),
+		strconv.FormatBool(nodeCaps.XrayFinalmask.OK),
+		strconv.FormatBool(nodeCaps.XrayMKCPLegacy.OK),
+		strconv.FormatBool(nodeCaps.XraySessionID.OK),
 		strconv.FormatBool(apiInbound),
 		strconv.FormatBool(in.Routing.XrayForeignAPI), strconv.FormatBool(in.Routing.XrayObservatory),
 		strconv.FormatBool(apiOK), strconv.Itoa(apiPort),
@@ -797,6 +808,7 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 		foreignAPI: in.Routing.XrayForeignAPI, foreignObservatory: in.Routing.XrayObservatory,
 		apiOK: apiOK, apiPort: apiPort,
 		sections: in.Sections, dnsLive: dnsLive, dnsOn: dnsOn,
+		nodeCaps: nodeCaps, hasCaps: true,
 	})
 	if speedEmit.ready() {
 		b.speed = &speedEmit

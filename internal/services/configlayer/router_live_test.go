@@ -385,6 +385,20 @@ func TestRouterLiveLayer(t *testing.T) {
 	if err := layer.RegisterGenerator(&rtProbeGen{}); !errors.Is(err, ErrAlreadyStarted) {
 		t.Errorf("регистрация после Start: %v", err)
 	}
+
+	// После UpdateLiveNoSync и последующего layer.Stop() состояние слоя
+	// гарантированно проходит физический fsync (synced >= ver).
+	if err := layer.UpdateLiveNoSync(func(live Sections) error {
+		live["stop_sync"] = rtRaw(`{"ok":true}`)
+		return nil
+	}); err != nil {
+		t.Fatalf("UpdateLiveNoSync: %v", err)
+	}
+	wantVer := layer.StateVersion()
+	layer.Stop()
+	if layer.store.synced.Load() < wantVer {
+		t.Errorf("после Layer.Stop() synced=%d < ver=%d", layer.store.synced.Load(), wantVer)
+	}
 }
 
 func TestRouterInertPlan(t *testing.T) {

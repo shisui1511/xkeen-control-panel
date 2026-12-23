@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/services"
-	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
@@ -297,10 +296,7 @@ func (a *API) switchConfigCheck(target string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), switchConfigCheckTimeout)
 	defer cancel()
 	defer services.AcquireKernelHelper(ctx)()
-	cmd := exec.CommandContext(ctx, xrayBin, "-test", "-confdir", a.cfg.XRayConfigDir)
-	setupXrayCmdEnv(cmd, a.cfg.XRayConfigDir)
-	cmd.WaitDelay = configlayer.ValidateWaitDelay
-	out, err := cmd.CombinedOutput()
+	out, err := runSanitizedXrayDirTest(ctx, xrayBin, a.cfg.XRayConfigDir)
 	if err == nil || ctx.Err() != nil {
 		return ""
 	}
@@ -308,7 +304,7 @@ func (a *API) switchConfigCheck(target string) string {
 	if !errors.As(err, &exitErr) {
 		return ""
 	}
-	return lastNonEmptyLines(utils.StripANSI(string(out)), switchOutputLines)
+	return lastNonEmptyLines(utils.StripANSI(out), switchOutputLines)
 }
 
 // countLines — число строк непустого текста (для журнала без самих строк).

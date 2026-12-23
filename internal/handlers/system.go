@@ -402,9 +402,7 @@ func (a *API) checkActiveConfigsInvalid() bool {
 			if _, err := os.Stat(a.cfg.XRayConfigDir); err == nil {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer cancel()
-				cmd := exec.CommandContext(ctx, xrayBin, "-test", "-confdir", a.cfg.XRayConfigDir)
-				setupXrayCmdEnv(cmd, a.cfg.XRayConfigDir)
-				if err := cmd.Run(); err != nil {
+				if _, err := runSanitizedXrayDirTest(ctx, xrayBin, a.cfg.XRayConfigDir); err != nil {
 					return true
 				}
 			}
