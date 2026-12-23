@@ -395,7 +395,7 @@ func findXrayAPIFragment(configDir string, allowComments bool) XrayAPIFragmentIn
 		}
 		text := string(data)
 		if allowComments {
-			text = StripJSONComments(text)
+			text = StripXrayJSONComments(text)
 		}
 		var root map[string]interface{}
 		if json.Unmarshal([]byte(text), &root) != nil || root == nil {
@@ -474,9 +474,10 @@ func SanitizeXrayMirrorLogs(dir string) error {
 			}
 			return readErr
 		}
-		cleaned := StripJSONComments(string(data))
+		cleaned := StripXrayJSONComments(string(data))
 		var root map[string]json.RawMessage
-		if json.Unmarshal([]byte(cleaned), &root) != nil || root == nil {
+		dec := json.NewDecoder(strings.NewReader(cleaned))
+		if dec.Decode(&root) != nil || root == nil {
 			continue
 		}
 
@@ -520,6 +521,106 @@ func SanitizeXrayMirrorLogs(dir string) error {
 		}
 	}
 	return nil
+}
+
+// StripXrayJSONComments очищает расширения JSON-ридера Xray-core (infra/conf/json):
+// ведущий UTF-8 BOM, комментарии //, /* */ и # вне строковых литералов, а также
+// висячие запятые перед '}' и ']'.
+func StripXrayJSONComments(s string) string {
+	s = strings.TrimPrefix(s, "\xef\xbb\xbf")
+	var b strings.Builder
+	b.Grow(len(s))
+	inString, escaped := false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inString {
+			b.WriteByte(c)
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+			b.WriteByte(c)
+			continue
+		}
+		if c == '#' {
+			for i < len(s) && s[i] != '\n' {
+				i++
+			}
+			if i < len(s) {
+				b.WriteByte('\n')
+			}
+			continue
+		}
+		if c == '/' && i+1 < len(s) {
+			switch s[i+1] {
+			case '/':
+				for i < len(s) && s[i] != '\n' {
+					i++
+				}
+				if i < len(s) {
+					b.WriteByte('\n')
+				}
+				continue
+			case '*':
+				i += 2
+				for i < len(s) && !(s[i] == '*' && i+1 < len(s) && s[i+1] == '/') {
+					if s[i] == '\n' {
+						b.WriteByte('\n')
+					}
+					i++
+				}
+				i++
+				continue
+			}
+		}
+		b.WriteByte(c)
+	}
+	return stripJSONTrailingCommas(b.String())
+}
+
+func stripJSONTrailingCommas(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	inString, escaped := false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inString {
+			b.WriteByte(c)
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+			b.WriteByte(c)
+			continue
+		}
+		if c == ',' {
+			j := i + 1
+			for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\r' || s[j] == '\n') {
+				j++
+			}
+			if j < len(s) && (s[j] == '}' || s[j] == ']') {
+				continue
+			}
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }
 
 // sanitizeSingleXrayLogObject приводит строковые/null ключи access и error (в

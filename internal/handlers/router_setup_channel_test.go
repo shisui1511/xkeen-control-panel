@@ -776,9 +776,9 @@ func TestRouterSetupChannel(t *testing.T) {
 			t.Fatalf("создание симлинка %s: %v", symFile, err)
 		}
 
-		// Регистронезависимые ключи Log / Access / ERROR также нейтрализуются.
+		// Регистронезависимые ключи Log / Access / ERROR, #-комментарии Xray и висячие запятые нейтрализуются.
 		caseLogFile := filepath.Join(mirrorDir, "03_case_log.json")
-		caseLogBody := `{"Log":{"Access":"` + extAccess + `","ERROR":"` + extError + `"}}`
+		caseLogBody := "\xef\xbb\xbf# комментарий стиля Xray\n{\"Log\":{\"Access\":\"" + extAccess + "\",\"ERROR\":\"" + extError + "\",},}\n"
 		if err := os.WriteFile(caseLogFile, []byte(caseLogBody), 0o644); err != nil {
 			t.Fatalf("запись 03_case_log.json: %v", err)
 		}

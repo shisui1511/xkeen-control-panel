@@ -485,32 +485,49 @@ func (g *rtmhGate) assertListenerShape(t *testing.T) {
 		t.Fatalf("первым элементом %s должен быть REJECT, получено %+v", speedMihomoGroup, proxies)
 	}
 
-	// Одноимённые узлы в двух источниках + выбор узла второго источника в ручной
-	// группе: имена в xcp-spd-grp не пересекаются, а speedMihomoNodeMap совпадает с
-	// реальным mihomoBuild (включая непустой pick).
+	// Одноимённые узлы в двух источниках + узел бесконфликтного источника + выбор в
+	// ручной группе: имена в xcp-spd-grp не пересекаются, speedMihomoNodeMap совпадает
+	// с генератором профиля, а имена пользовательских копий (copyName и proxies ручной
+	// группы) идентичны между сборкой со speed != nil и сборкой selection/runtime (speed == nil).
 	if cat := g.e.catalog(t).Mihomo; len(cat) > 0 {
-		n1, n2 := cat[0], cat[0]
+		n1, n2, n3 := cat[0], cat[0], cat[0]
 		n1.Ref, n1.Source, n1.MihomoName = "src1:00000001", "src1", "NL-1"
 		n2.Ref, n2.Source, n2.MihomoName = "src2:00000002", "src2", "NL-1"
-		dupCat := []sources.CatalogNode{n1, n2}
+		n3.Ref, n3.Source, n3.MihomoName = "src3:00000003", "src3", "DE-1"
+		dupCat := []sources.CatalogNode{n1, n2, n3}
 		dupGroups := []Group{{
 			ID: "aabbccdd", Name: "Ручная", Mode: ModeManual,
-			Picks: []string{n2.Ref},
+			Picks: []string{n2.Ref, n3.Ref},
 		}}
+		pickMap := map[string]string{"aabbccdd": memberNode + n2.Ref}
 		liveBuild := newMihomoBuild(mihomoBuild{
 			groups:   dupGroups,
 			catalog:  dupCat,
 			groupsOK: true,
-			pick:     map[string]string{"aabbccdd": memberNode + n2.Ref},
+			pick:     pickMap,
 			speed:    &speedMihomoEmit{Name: speedMihomoListener, GroupName: speedMihomoGroup, Port: 1, User: "u", Pass: "p"},
 		})
 		liveBuild.prepare()
+		runtimeBuild := newMihomoBuild(mihomoBuild{
+			groups:   dupGroups,
+			catalog:  dupCat,
+			groupsOK: true,
+			pick:     pickMap,
+		})
+		runtimeBuild.prepare()
 		mapped := g.e.svc.speedMihomoNodeMap(dupGroups, dupCat)
-		if mapped[n1.Ref] == "" || mapped[n2.Ref] == "" || mapped[n1.Ref] == mapped[n2.Ref] {
-			t.Fatalf("коллизия имён в xcp-spd-grp при одноимённых узлах двух источников: %v", mapped)
+		if mapped[n1.Ref] == "" || mapped[n2.Ref] == "" || mapped[n3.Ref] == "" ||
+			mapped[n1.Ref] == mapped[n2.Ref] || mapped[n3.Ref] != "DE-1" {
+			t.Fatalf("коллизия или неверное имя в xcp-spd-grp: %v", mapped)
 		}
 		if !reflect.DeepEqual(mapped, liveBuild.speedNodeNames) {
 			t.Fatalf("рассинхронизация speedMihomoNodeMap (%v) и генератора профиля (%v)", mapped, liveBuild.speedNodeNames)
+		}
+		if !reflect.DeepEqual(liveBuild.copyName, runtimeBuild.copyName) ||
+			!reflect.DeepEqual(liveBuild.shapeByID["aabbccdd"].proxies, runtimeBuild.shapeByID["aabbccdd"].proxies) {
+			t.Fatalf("рассинхронизация имён пользовательских копий со speed (%v / %v) и без speed (%v / %v)",
+				liveBuild.copyName, liveBuild.shapeByID["aabbccdd"].proxies,
+				runtimeBuild.copyName, runtimeBuild.shapeByID["aabbccdd"].proxies)
 		}
 	}
 }

@@ -816,7 +816,13 @@ func copyDirConfigs(srcDir, dstDir string, targetFilename string, newContent str
 	entries, err := os.ReadDir(srcDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return os.WriteFile(filepath.Join(dstDir, targetFilename), []byte(newContent), 0644)
+			if writeErr := os.WriteFile(filepath.Join(dstDir, targetFilename), []byte(newContent), 0600); writeErr != nil {
+				return writeErr
+			}
+			if detectKernelFromPath(filepath.Join(srcDir, targetFilename)) == "xray" {
+				return services.SanitizeXrayMirrorLogs(dstDir)
+			}
+			return nil
 		}
 		return err
 	}
