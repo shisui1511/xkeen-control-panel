@@ -1019,5 +1019,22 @@ export function handleLayerError(err: unknown): void {
     void refetchLayerState();
     return;
   }
+  if (code === 'invalid_request') {
+    const params =
+      isObject(err) || err instanceof Error
+        ? (err as { params?: Record<string, unknown> }).params
+        : undefined;
+    const field = typeof params?.field === 'string' ? params.field : '';
+    const reason = typeof params?.reason === 'string' ? params.reason : '';
+    if (field !== '' && reason !== '') {
+      const key = `cfg.nodes.invalid.${field}_${reason}`;
+      const limit = typeof params?.limit === 'string' && params.limit !== '' ? params.limit : '?';
+      const localized = tr(key, { limit });
+      if (localized !== key) {
+        showToast('error', localized);
+        return;
+      }
+    }
+  }
   showToast('error', err instanceof Error ? err.message : String(err));
 }

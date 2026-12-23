@@ -91,6 +91,13 @@
 
   let root = $state<HTMLDivElement>();
 
+  function attachRoot(node: HTMLDivElement) {
+    root = node;
+    return () => {
+      if (root === node) root = undefined;
+    };
+  }
+
   // Причины нет — имя ядра не выдаётся за причину: текст называет ядро и отсылает к логу
   const failKey = $derived.by(() => {
     const withLog = logLines.length > 0;
@@ -235,6 +242,7 @@
     const kernel = chosen;
     if (kernel === '' || running || conflict) return;
     const hadFocus = root?.contains(document.activeElement) === true;
+    let unauthorized = false;
     // В ошибке строка «Запустить …» скрыта: вход из ошибки — это повтор
     retrying = phase === 'error';
     phase = 'running';
@@ -252,7 +260,11 @@
       }
     } catch (e: unknown) {
       const err = e as { code?: unknown; status?: unknown } | null;
-      if (err?.code === 'kernel_conflict' || err?.status === 401) {
+      if (err?.status === 401) {
+        unauthorized = true;
+        clearFailure();
+        phase = 'idle';
+      } else if (err?.code === 'kernel_conflict') {
         // Конфликт возник между ответом и нажатием: это не сбой запуска — шаг покажет
         // причину конфликта после перечитывания
         clearFailure();
@@ -272,16 +284,18 @@
       }
     } finally {
       retrying = false;
-      void loadWizard();
-      if (hadFocus) {
-        await tick();
-        restoreFocus();
+      if (!unauthorized) {
+        void loadWizard();
+        if (hadFocus) {
+          await tick();
+          restoreFocus();
+        }
       }
     }
   }
 </script>
 
-<div class="step-start" bind:this={root}>
+<div class="step-start" aria-busy={running || undefined} {@attach attachRoot}>
   {#if installed.length === 0}
     <p class="step-start-note">{$t('cfg.setup.sections.need_kernel')}</p>
   {:else if done}
@@ -296,7 +310,10 @@
           items={segments}
           value={chosen}
           ariaLabel={$t('cfg.setup.start.segment_aria')}
-          onchange={(v) => (picked = v as KernelName)}
+          disabled={running}
+          onchange={(v) => {
+            if (!running) picked = v as KernelName;
+          }}
         />
         <p class="step-start-note">{$t('cfg.setup.start.choice_hint')}</p>
       </div>
@@ -393,6 +410,7 @@
   }
 
   .step-start-choice {
+    align-items: flex-start;
     gap: var(--spacing-2);
   }
 
@@ -407,8 +425,9 @@
 
   .step-start-note {
     margin: 0;
+    max-width: 100%;
     color: var(--fg-secondary);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
   }
 
@@ -421,7 +440,7 @@
     color: var(--warning);
     font-size: var(--font-size-xs);
     font-weight: 600;
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
   }
 
@@ -429,6 +448,7 @@
     display: inline-flex;
     flex-shrink: 0;
     align-items: center;
+    height: 1.5em;
     height: 1lh;
   }
 
@@ -443,40 +463,48 @@
     min-width: 0;
     color: var(--fg-primary);
     font-size: var(--font-size-base);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     overflow-wrap: anywhere;
   }
 
   /* Хвост лога: до 8 строк по высоте, дальше — внутренняя прокрутка */
   .step-start-log {
-    --log-line: 1.5;
+    --log-line: var(--leading-mono);
+    color-scheme: dark;
     margin: 0;
     padding: var(--spacing-2);
     max-height: calc(var(--log-line) * 8em + 2 * var(--spacing-2));
     overflow: auto;
+    overscroll-behavior: contain;
+    contain: content;
     background: var(--bg-terminal);
     color: var(--fg-terminal);
     border-radius: var(--radius-sm);
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
+    font-variant-ligatures: none;
+    hyphens: none;
     line-height: var(--log-line);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     user-select: text;
     scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
+    scrollbar-color: var(--scrollbar-terminal-thumb) var(--scrollbar-terminal-track);
   }
 
   .step-start-log::-webkit-scrollbar {
-    width: 4px;
-    height: 4px;
+    width: 6px;
+    height: 6px;
   }
   .step-start-log::-webkit-scrollbar-track {
-    background: transparent;
+    background: var(--scrollbar-terminal-track);
   }
   .step-start-log::-webkit-scrollbar-thumb {
-    background: var(--border);
+    background: var(--scrollbar-terminal-thumb);
     border-radius: var(--radius-sm);
+  }
+  .step-start-log::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-terminal-thumb-hover);
   }
 
   @media (max-width: 480px) {

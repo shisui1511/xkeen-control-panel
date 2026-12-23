@@ -31,6 +31,7 @@
     items: SegmentItem[];
     value: string;
     ariaLabel?: string;
+    disabled?: boolean;
     onchange?: (value: string) => void;
     /** Значения, показываемые в частично выбранном виде (aria-pressed="mixed"). */
     partial?: string[];
@@ -42,6 +43,7 @@
     items,
     value = $bindable(),
     ariaLabel,
+    disabled = false,
     onchange,
     partial = [],
     bare = false
@@ -53,6 +55,7 @@
   }
 
   function handleClick(item: SegmentItem) {
+    if (disabled) return;
     const next = resolveSegmentValue(item);
     if (next === value) return;
     value = next;
@@ -61,7 +64,7 @@
 </script>
 
 <div
-  class={['seg', { 'seg-bare': bare }]}
+  class={['seg', { 'seg-bare': bare, 'is-disabled': disabled }]}
   role="group"
   aria-label={ariaLabel}
   {@attach slidingIndicator('.seg-item.active')}
@@ -77,6 +80,7 @@
           partial: item.value !== value && partial.includes(item.value)
         }
       ]}
+      {disabled}
       data-value={item.value}
       data-testid={item.testId}
       aria-label={item.ariaLabel || undefined}
@@ -179,9 +183,17 @@
   }
 
   @media (hover: hover) {
-    .seg-item:hover:not(.active):not(.partial) {
+    .seg-item:hover:not(:disabled):not(.active):not(.partial) {
       color: var(--fg-primary);
     }
+  }
+
+  .seg.is-disabled {
+    opacity: 0.55;
+  }
+
+  .seg-item:disabled {
+    cursor: not-allowed;
   }
 
   .seg-item.active {

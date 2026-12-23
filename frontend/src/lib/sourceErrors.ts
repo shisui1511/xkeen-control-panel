@@ -114,17 +114,60 @@ export function errorFromThrown(err: unknown): SourceErrorPayload {
 }
 
 /**
+ * Локализация типизированного InvalidInputError сервиса источников (400 invalid_request
+ * с машинными params.field и params.reason): сервер шлёт безопасное русское сообщение по
+ * умолчанию, а фронтенд собирает текст из словаря для текущей локали (ru / en).
+ */
+const SOURCE_INVALID_REASONS: ReadonlySet<string> = new Set([
+  'name_too_long',
+  'name_invalid_chars',
+  'exclude_too_many',
+  'exclude_pattern_too_long',
+  'exclude_invalid_chars',
+  'interval_invalid_hours',
+  'interval_invalid_mode',
+  'hwid_too_long',
+  'hwid_invalid_chars',
+  'url_empty_or_too_long',
+  'url_invalid_chars',
+  'url_invalid_scheme',
+  'patch_empty',
+  'patch_my_only_enabled',
+  'extra_source_section_forbidden',
+  'id_my_undeletable',
+  'id_my_no_url'
+]);
+
+export function sourceInvalidInputText(
+  params: Record<string, unknown> | undefined,
+  t: TFn
+): string | null {
+  if (!params || typeof params !== 'object') return null;
+  const field = typeof params.field === 'string' ? params.field : '';
+  const reason = typeof params.reason === 'string' ? params.reason : '';
+  if (!field || !reason) return null;
+  const pair = `${field}_${reason}`;
+  if (!SOURCE_INVALID_REASONS.has(pair)) return null;
+  const limit = typeof params.limit === 'string' && params.limit !== '' ? params.limit : '?';
+  return t(`cfg.nodes.invalid.${pair}`, { limit });
+}
+
+/**
  * Текст ошибки записи в черновик для алерта в модали: конфликт ревизии — своя строка слоя,
- * известный код SourceError — локализованный заголовок с параметрами, иначе сообщение
- * сервера (в том числе типизированный InvalidInputError без адресов и учётных данных),
- * иначе общий текст.
+ * известный код SourceError — локализованный заголовок с параметрами, типизированный
+ * InvalidInputError источников — локализованная строка по field + reason, иначе сообщение
+ * сервера (без адресов и учётных данных), иначе общий текст.
  */
 export function writeErrorText(err: unknown, t: TFn): string {
-  const code =
-    (typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : '') ?? '';
+  const obj = typeof err === 'object' && err !== null ? (err as Record<string, unknown>) : null;
+  const code = obj?.code ?? '';
   if (code === 'draft_conflict') return t('cfg.toast.draft_conflict');
   if (typeof code === 'string' && KNOWN.has(code)) {
     return sourceErrorText(errorFromThrown(err), t).title;
+  }
+  if (code === 'invalid_request') {
+    const localized = sourceInvalidInputText(obj?.params as Record<string, unknown> | undefined, t);
+    if (localized !== null) return localized;
   }
   if (err instanceof Error && err.message !== '') return err.message;
   return t('cfg.nodes.save_failed');
