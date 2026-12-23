@@ -1012,7 +1012,22 @@ func (p *Pipeline) listenerFileKeys(used Input, snap State, installed InstalledK
 	before.Preview = true
 	prev, err := p.d.Registry.Build(before, installed)
 	if err != nil {
-		return nil, err
+		// Прежние живые данные (например, удалённая из черновика DNS-группа)
+		// могут ломать сборку before: не блокируем снятие слушателя :53 ошибкой
+		// build_failed, а считаем затронутыми все файлы запуска целевого ядра.
+		log.Printf("configlayer: listenerFileKeys: сборка прежнего состояния не удалась (%v); снимаем слушатель по всем файлам области (kernel=%q)", err, req.Kernel)
+		scoped := filesOfScope(files, req.Kernel)
+		keys := make([]string, 0, len(scoped))
+		seen := make(map[string]bool, len(scoped))
+		for _, f := range scoped {
+			key := f.Key()
+			if !seen[key] {
+				seen[key] = true
+				keys = append(keys, key)
+			}
+		}
+		sort.Strings(keys)
+		return keys, nil
 	}
 	prev = filesOfScope(prev, req.Kernel)
 	old := make(map[string][]byte, len(prev))

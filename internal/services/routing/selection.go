@@ -699,7 +699,7 @@ func (s *Service) selectOpts(ctx context.Context, groupID, member string, fast, 
 	// (исключает устаревший маркер без лишних ReadState).
 	modelSt, modelVer := st, stateVer
 	if s.d.Layer.StateVersion() != stateVer {
-		st, stateVer = s.d.Layer.ReadStateSnapshot()
+		st, _ = s.d.Layer.ReadStateSnapshot()
 	}
 	// Маркер Xray ставится на всю компоненту (общий файл групп), маркер Mihomo —
 	// только на группу со сбоем: выбор в Mihomo у каждой группы свой. Связанная
@@ -1600,8 +1600,13 @@ func (s *Service) reconcileMihomo(ctx context.Context) error {
 	defer s.selMu.Unlock()
 
 	installed := s.d.Installed()
-	if !installed.Mihomo || s.d.Mihomo == nil {
+	if !installed.Mihomo || s.d.Mihomo == nil || !s.d.Mihomo.HasController() {
 		return nil
+	}
+	if s.d.KernelState != nil {
+		if active := s.d.KernelState(); active.Kernel != "" && active.Kernel != configlayer.KernelMihomo && !active.Conflict {
+			return nil
+		}
 	}
 	if !s.d.Running(configlayer.KernelMihomo) {
 		// Процесс, который увидел наблюдатель, источник состояния ещё не признал
@@ -1611,9 +1616,6 @@ func (s *Service) reconcileMihomo(ctx context.Context) error {
 	snap := s.d.Layer.Snapshot()
 	if mh := snap.Routing.Mihomo; mh == nil || !mh.Taken || len(mh.Drift) > 0 {
 		s.setReconcileNotices(nil)
-		return nil
-	}
-	if !s.d.Mihomo.HasController() {
 		return nil
 	}
 	st, err := s.d.Layer.ReadState()

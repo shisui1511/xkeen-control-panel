@@ -59,12 +59,32 @@ var (
 //
 // Команда сохранения конфигурации прошивки не вызывается (D-16).
 func (s *Service) reconcileOnStart(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	if !s.reserveOp(opReconcile) {
+		return
+	}
+	activated := false
+	defer func() {
+		if activated {
+			s.endOp()
+		} else {
+			s.abortReservedOp()
+		}
+	}()
 	if ok, _ := s.fw.Available(ctx); !ok {
+		return
+	}
+	if ctx.Err() != nil {
 		return
 	}
 	override, err := s.fw.OverrideEnabled(ctx)
 	if err != nil {
 		log.Printf("dnstakeover: сверка на старте: override не прочитан: %v", err)
+		return
+	}
+	if ctx.Err() != nil {
 		return
 	}
 	if !override {
@@ -78,21 +98,27 @@ func (s *Service) reconcileOnStart(ctx context.Context) {
 		log.Printf("dnstakeover: сверка на старте: состояние слоя не прочитано: %v", err)
 		return
 	}
+	if ctx.Err() != nil {
+		return
+	}
 	live, on := configlayer.ParseDNSTakeoverLive(st.Live)
 	switch {
 	case on && !override && isKernelName(live.Kernel):
+		activated = true
+		s.activateOpSteps(reconcileSteps)
 		s.reconcileReboot(ctx, live.Kernel)
 	case !on && override:
-		s.reconcileStaleOverride(ctx)
+		if s.reconcileStaleOverrideReady() {
+			activated = true
+			s.activateOpSteps(reconcileOverrideSteps)
+			s.reconcileStaleOverride(ctx)
+		}
 	}
 }
 
 // reconcileReboot — случай 1 сверки: перехват ядра kernel включён, override нет.
+// Вызывается под активным слотом opReconcile из reconcileOnStart.
 func (s *Service) reconcileReboot(ctx context.Context, kernel string) {
-	if !s.beginOp(opReconcile, reconcileSteps) {
-		return
-	}
-	defer s.endOp()
 	log.Printf("dnstakeover: сверка на старте: перехват %s включён, override нет — файлы без слушателя, ожидание возврата", kernel)
 	hctx, cancel := context.WithTimeout(ctx, 4*hookTimeout)
 	defer cancel()
@@ -203,13 +229,10 @@ func (s *Service) reconcileKernelChanged(ctx context.Context, from, to string, e
 	s.recordOutcome(Outcome{Kind: OutcomeKernelChanged, Kernel: to, From: from, To: to, Reason: reasonKernelChanged}, fail)
 }
 
-// reconcileStaleOverride — случай 2 сверки (R3): перехват выключен, override
-// включён. Override снимается, если его поставила панель и не вернула
-// (OverrideSetByPanel) и порт 53 не держит ни ядро, ни другой процесс: включённый
-// override при свободном :53 оставляет LAN без DNS, а занятый :53 значит, что DNS
-// роутера сознательно отдан другому слушателю. Override без признака (поставлен
-// вручную, остался от прежнего формата файла) не трогается.
-func (s *Service) reconcileStaleOverride(ctx context.Context) {
+// reconcileStaleOverrideReady проверяет условия случая 2 сверки (R3): override
+// поставила панель (OverrideSetByPanel) и порт 53 не держит ни ядро, ни другой
+// процесс. Вызывается под зарезервированным слотом opReconcile из reconcileOnStart.
+func (s *Service) reconcileStaleOverrideReady() bool {
 	s.mu.Lock()
 	byPanel := s.st.OverrideSetByPanel
 	s.mu.Unlock()
@@ -217,17 +240,20 @@ func (s *Service) reconcileStaleOverride(ctx context.Context) {
 		// Override поставила не панель (вручную, при старте роутера, прошивкой): чужой
 		// override не трогается, даже когда :53 свободен.
 		log.Printf("dnstakeover: сверка на старте: override включён не панелью — не трогаем")
-		return
+		return false
 	}
 	switch owner := PortOwner(); owner.Kind {
 	case OwnerKernel, OwnerOther:
 		log.Printf("dnstakeover: сверка на старте: override включён, порт 53 держит %s %s%s — не трогаем", owner.Kind, owner.Kernel, owner.Process)
-		return
+		return false
 	}
-	if !s.beginOp(opReconcile, reconcileOverrideSteps) {
-		return
-	}
-	defer s.endOp()
+	return true
+}
+
+// reconcileStaleOverride — случай 2 сверки (R3): перехват выключен, override
+// включён панелью при свободном :53. Вызывается под активным слотом opReconcile
+// из reconcileOnStart.
+func (s *Service) reconcileStaleOverride(ctx context.Context) {
 	log.Printf("dnstakeover: сверка на старте: override включён без перехвата — no opkg dns-override")
 	hctx, cancel := context.WithTimeout(ctx, hookTimeout)
 	defer cancel()

@@ -168,16 +168,15 @@ func disabledLive(kernel string) (json.RawMessage, error) {
 // не меняются; ошибка stop возвращается как есть. Идёт другая операция службы —
 // busy до остановки.
 func (s *Service) AroundKernelStop(ctx context.Context, kernel string, stop func() error) error {
-	if s.opActive() {
+	if !s.reserveOp(opKernelStop) {
 		return errCode(CodeBusy)
 	}
 	liveKernel, on := s.takeoverLive()
 	if !on || (kernel != "" && liveKernel != kernel) {
+		s.abortReservedOp()
 		return stop()
 	}
-	if !s.beginOp(opKernelStop, kernelStopSteps) {
-		return errCode(CodeBusy)
-	}
+	s.activateOpSteps(kernelStopSteps)
 	handed := false
 	defer func() {
 		if !handed {
@@ -216,6 +215,18 @@ func (s *Service) AroundKernelStop(ctx context.Context, kernel string, stop func
 		cancel()
 	}
 	s.stepResult(stepRelease, relErr == nil)
+
+	// Синхронно до возврата управления фиксируем намерение восстановления
+	// (кроме неподтверждённого окна enable/kernel_switch, которое откатывается в
+	// finishKernelStop), чтобы быстрый AfterKernelStart не потерял Desired.
+	if !hasWindow || (w.Kind != kindEnable && w.Kind != kindKernelSwitch) {
+		s.mu.Lock()
+		s.st.Desired = true
+		s.st.Kernel = liveKernel
+		s.st.KernelWasRunning = false
+		s.st.WaitingReason = waitingKernelStopped
+		s.mu.Unlock()
+	}
 
 	handed = true
 	if !s.spawn(func() {
@@ -320,14 +331,23 @@ func (s *Service) wantsRestore() bool {
 // прерывала возврат и укладывалась в дедлайн 8 с. Провал — DNS остаётся у
 // прошивки, state waiting.
 func (s *Service) AfterKernelStart(_ context.Context) {
-	if !s.wantsRestore() || s.ctx.Err() != nil {
+	if s.ctx.Err() != nil {
+		return
+	}
+	if !s.wantsRestore() && !s.kernelStopActive() {
 		return
 	}
 	s.spawn(func() {
 		if err := s.awaitLifecycle(); err != nil {
 			return
 		}
+		if err := s.waitOpIdle(s.ctx, opKernelStop); err != nil {
+			return
+		}
 		if s.ctx.Err() != nil {
+			return
+		}
+		if !s.wantsRestore() {
 			return
 		}
 		s.d.Kernel.InvalidateActiveState()
@@ -364,20 +384,23 @@ var errNothingToRestore = errors.New("dnstakeover: возвращать нече
 // on; провал — откат как у включения, DNS у прошивки, state waiting (причина probe
 // при провале пробы). Отказ предпроверки — *Error, сбой — *Error с кодом сбоя.
 func (s *Service) restoreDesired(ctx context.Context) error {
+	if !s.reserveOp(opRestore) {
+		return errCode(CodeBusy)
+	}
 	pl, err := s.restorePreflight(ctx)
 	switch {
 	case errors.Is(err, errNothingToRestore):
+		s.abortReservedOp()
 		return nil
 	case err != nil:
+		s.abortReservedOp()
 		var de *Error
 		if errors.As(err, &de) && de.Code != CodeBusy && de.Code != CodeKernelStopped && de.Code != CodeDraftOpen {
 			s.setFailure(&Failure{Code: de.Code, Params: de.Params, Detail: de.Detail})
 		}
 		return err
 	}
-	if !s.beginOp(opRestore, restoreSteps) {
-		return errCode(CodeBusy)
-	}
+	s.activateOpSteps(restoreSteps)
 	defer s.endOp()
 	if fail := s.runRestore(ctx, pl); fail != nil {
 		return &Error{Code: fail.Code, Params: fail.Params, Detail: fail.Detail}
@@ -405,7 +428,7 @@ func (s *Service) restorePreflight(ctx context.Context) (enablePlan, error) {
 	switch {
 	case active.Conflict:
 		return enablePlan{}, errCode(CodeKernelConflict)
-	case snap.Apply.Running || snap.BusyHolder != "" || s.checking.Load() || s.opActive() || s.rollingClaim():
+	case snap.Apply.Running || snap.BusyHolder != "" || s.checking.Load() || s.rollingClaim():
 		return enablePlan{}, errCode(CodeBusy)
 	case snap.DraftChanges > 0:
 		// Черновик открыт (D-01): Guard прохода отказал бы тем же кодом уже после

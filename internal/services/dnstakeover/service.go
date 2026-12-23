@@ -119,12 +119,16 @@ type Service struct {
 	// domain — служебный домен роутера (string), прогретый в Start.
 	domain atomic.Value
 
-	// opMu защищает op, steps и failure — ход транзакции службы (включение,
-	// выключение) для View. op — идущая операция ("" — нет): она же блокировка busy.
-	opMu    sync.Mutex
-	op      string
-	steps   []Step
-	failure *Failure
+	// opMu защищает op, opReserved, opDone, steps и failure — ход транзакции службы
+	// (включение, выключение) для View. op — идущая или зарезервированная операция
+	// ("" — нет): она же блокировка busy. opDone закрывается при освобождении слота
+	// (endOp / abortReservedOp), позволяя дождаться конца идущей операции.
+	opMu       sync.Mutex
+	op         string
+	opReserved bool
+	opDone     chan struct{}
+	steps      []Step
+	failure    *Failure
 }
 
 // New проверяет обязательные зависимости и создаёт службу. Фоновой работы New
