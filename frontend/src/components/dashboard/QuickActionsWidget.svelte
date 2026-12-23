@@ -6,7 +6,9 @@
     showConfirm,
     mihomoApiReady,
     mihomoOfflineReason,
-    isConflict
+    isConflict,
+    isXray,
+    kernelKnown
   } from '../../stores';
   import Icon from '../../lib/components/Icon.svelte';
   import Card from '../Card.svelte';
@@ -30,9 +32,12 @@
   );
   // Причина видна прямо в подписи строки, а не только во всплывающей подсказке:
   // серая кнопка без объяснения выглядит сломанной.
-  const unavailableReason = $derived(
-    $mihomoApiReady ? null : (offlineTitle ?? ($isConflict ? $t('kernel.conflict_blocked') : null))
-  );
+  const unavailableReason = $derived.by(() => {
+    if ($mihomoApiReady || !$kernelKnown) return null;
+    if ($isConflict) return $t('kernel.conflict_blocked');
+    if ($isXray) return $t('dash.mihomo_offline_xray_active');
+    return offlineTitle ?? $t('dash.mihomo_offline_not_running');
+  });
 
   // Итоги, после которых набор узлов ядер новый или прежний без ошибки
   const REFRESH_OK = new Set(['unchanged', 'applied', 'pending_updated']);
@@ -63,7 +68,7 @@
         showToast('info', $t('dash.qa_refresh_subs_none'));
         return;
       }
-      showToast('info', $t('dash.qa_refresh_subs_title') + '...');
+      showToast('info', $t('dash.qa_refresh_subs_progress'));
       const outcomes: RefreshOutcome[] = [];
       for (const id of ids) {
         try {
@@ -109,7 +114,7 @@
   async function handleLatencyTest() {
     if (isTestingLatency) return;
     isTestingLatency = true;
-    showToast('info', $t('dash.qa_latency_test_title') + '...');
+    showToast('info', $t('dash.qa_latency_test_progress'));
     try {
       const targetUrl = encodeURIComponent('http://www.gstatic.com/generate_204');
       const global = await apiFetchJSON<{ all?: string[]; now?: string }>(
@@ -226,6 +231,7 @@
           class="qa-btn"
           onclick={handleRefreshSubs}
           disabled={isRefreshingSubs}
+          aria-busy={isRefreshingSubs || undefined}
           title={$t('dash.qa_refresh_subs_sub')}
         >
           <div class={['qa-icon-wrap', { 'is-loading': isRefreshingSubs }]}>
@@ -239,7 +245,7 @@
             <div class="qa-title">{$t('dash.qa_refresh_subs_title')}</div>
             <div class="qa-sub">{$t('dash.qa_refresh_subs_sub')}</div>
           </div>
-          <span class="qa-chevron"><Icon name="chevron-right" size={14} /></span>
+          <span class="qa-chevron" aria-hidden="true"><Icon name="chevron-right" size={14} /></span>
         </button>
 
         <!-- 2. Latency Test -->
@@ -248,7 +254,8 @@
           class="qa-btn"
           onclick={handleLatencyTest}
           disabled={isTestingLatency || !$mihomoApiReady}
-          title={offlineTitle ?? $t('dash.qa_latency_test_sub')}
+          aria-busy={isTestingLatency || undefined}
+          title={unavailableReason ?? $t('dash.qa_latency_test_sub')}
         >
           <div class={['qa-icon-wrap', { 'is-loading': isTestingLatency }]}>
             {#if isTestingLatency}
@@ -265,7 +272,7 @@
               <div class="qa-sub">{$t('dash.qa_latency_test_sub')}</div>
             {/if}
           </div>
-          <span class="qa-chevron"><Icon name="chevron-right" size={14} /></span>
+          <span class="qa-chevron" aria-hidden="true"><Icon name="chevron-right" size={14} /></span>
         </button>
 
         <!-- 3. Reset Sessions -->
@@ -274,7 +281,8 @@
           class="qa-btn qa-btn-destructive"
           onclick={handleResetSessions}
           disabled={isResettingSessions || !$mihomoApiReady}
-          title={offlineTitle ?? $t('dash.qa_reset_sessions_sub')}
+          aria-busy={isResettingSessions || undefined}
+          title={unavailableReason ?? $t('dash.qa_reset_sessions_sub')}
         >
           <div class={['qa-icon-wrap', 'icon-wrap-danger', { 'is-loading': isResettingSessions }]}>
             {#if isResettingSessions}
@@ -291,7 +299,7 @@
               <div class="qa-sub">{$t('dash.qa_reset_sessions_sub')}</div>
             {/if}
           </div>
-          <span class="qa-chevron"><Icon name="chevron-right" size={14} /></span>
+          <span class="qa-chevron" aria-hidden="true"><Icon name="chevron-right" size={14} /></span>
         </button>
 
         <!-- 4. Download Backup -->
@@ -300,6 +308,7 @@
           class="qa-btn"
           onclick={handleDownloadBackup}
           disabled={isCreatingBackup}
+          aria-busy={isCreatingBackup || undefined}
           title={$t('dash.qa_backup_sub')}
         >
           <div class={['qa-icon-wrap', { 'is-loading': isCreatingBackup }]}>
@@ -313,7 +322,7 @@
             <div class="qa-title">{$t('dash.qa_backup_title')}</div>
             <div class="qa-sub">{$t('dash.qa_backup_sub')}</div>
           </div>
-          <span class="qa-chevron"><Icon name="chevron-right" size={14} /></span>
+          <span class="qa-chevron" aria-hidden="true"><Icon name="chevron-right" size={14} /></span>
         </button>
       </div>
     </Card>
@@ -352,8 +361,15 @@
     transition: background-color var(--transition-fast);
   }
 
-  .qa-btn:hover:not(:disabled) {
-    background: var(--surface-tint-faint);
+  @media (hover: hover) {
+    .qa-btn:hover:not(:disabled) {
+      background: var(--surface-tint-faint);
+    }
+
+    .qa-btn:hover:not(:disabled) .qa-chevron {
+      color: var(--fg-secondary);
+      transform: translateX(2px);
+    }
   }
 
   .qa-btn:focus-visible {
@@ -373,10 +389,6 @@
   }
 
   .qa-btn:disabled .qa-title {
-    color: var(--fg-secondary);
-  }
-
-  .qa-reason {
     color: var(--fg-secondary);
   }
 
@@ -409,8 +421,7 @@
     font-size: var(--font-size-base);
     font-weight: 600;
     color: var(--fg-primary);
-    line-height: 1.3;
-    letter-spacing: -0.01em;
+    line-height: var(--leading-tight);
   }
 
   .title-danger {
@@ -420,10 +431,18 @@
   .qa-sub {
     font-size: var(--font-size-xs);
     color: var(--fg-dim);
-    line-height: 1.35;
+    line-height: var(--leading-normal);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .qa-reason {
+    color: var(--fg-secondary);
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
   }
 
   .qa-chevron {
@@ -435,8 +454,27 @@
       transform var(--transition-fast);
   }
 
-  .qa-btn:hover:not(:disabled) .qa-chevron {
-    color: var(--fg-secondary);
-    transform: translateX(2px);
+  @media (max-width: 768px), (pointer: coarse) {
+    .qa-btn {
+      touch-action: manipulation;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .qa-chevron {
+      transition: none;
+    }
+
+    .qa-btn:hover:not(:disabled) .qa-chevron {
+      transform: none;
+    }
+  }
+
+  :global(:root[data-motion='reduced']) .qa-chevron {
+    transition: none;
+  }
+
+  :global(:root[data-motion='reduced']) .qa-btn:hover:not(:disabled) .qa-chevron {
+    transform: none;
   }
 </style>

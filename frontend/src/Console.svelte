@@ -6,6 +6,7 @@
   import Tabs, { type TabItem } from './components/Tabs.svelte';
   import { showConfirm, showToast } from './stores';
   import { apiFetch } from './lib/api';
+  import { humanizeError } from './lib/errorText';
 
   interface CommandDef {
     name: string;
@@ -74,8 +75,9 @@
       categories = await res.json();
     } catch (e: any) {
       if (e?.status === 401) return;
-      showToast('error', e instanceof Error ? e.message : String(e));
-      error = e.message;
+      const msg = humanizeError(e instanceof Error ? e.message : String(e));
+      showToast('error', msg);
+      error = msg;
     } finally {
       loading = false;
     }
@@ -104,9 +106,10 @@
       }
     } catch (e: any) {
       if (e?.status === 401) return;
-      showToast('error', e instanceof Error ? e.message : String(e));
-      error = e.message;
-      output = e.message;
+      const msg = humanizeError(e instanceof Error ? e.message : String(e));
+      showToast('error', msg);
+      error = msg;
+      output = msg;
     } finally {
       executing = '';
     }

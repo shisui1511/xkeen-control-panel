@@ -523,13 +523,14 @@
       }
       startPolling(name);
     } catch (e: any) {
-      if (e?.status === 401) return;
-      showToast('error', `${$t('svc.action_error')}: ${e.message || e}`);
       const idx = kernels.findIndex((k) => k.name === name);
       if (idx >= 0) {
         kernels[idx] = { ...kernels[idx], status: 'idle' };
         kernels = [...kernels];
       }
+      checkIfFinishedChecking();
+      if (e?.status === 401) return;
+      showToast('error', `${$t('svc.action_error')}: ${e.message || e}`);
     }
   }
 

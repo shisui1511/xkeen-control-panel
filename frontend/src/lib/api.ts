@@ -91,7 +91,13 @@ function handleUnauthorized(reason?: string): void {
 }
 
 function createTimeoutError(timeoutMs: number): ApiError {
-  const err: ApiError = new Error(`Request timed out after ${timeoutMs}ms`);
+  const tr = get(t);
+  const localized = tr('errors.timeout');
+  const message =
+    localized && localized !== 'errors.timeout'
+      ? localized
+      : `Request timed out after ${timeoutMs}ms`;
+  const err: ApiError = new Error(message);
   err.name = 'TimeoutError';
   err.code = 'timeout';
   return err;
