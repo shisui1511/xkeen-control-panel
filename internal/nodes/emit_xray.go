@@ -216,75 +216,65 @@ func pinsDropped(n Node, kernel string) bool {
 // целого беззнакового числа (Xray StringToBps принимает только ^([0-9]+)\s*([a-zA-Z]+)$).
 // Go-литералы (1_000, 1e2, 0x1p4), NaN/Inf, неизвестные суффиксы, значения < 65536 бит/с
 // и переполнение (> 1 Pbps) отбрасываются.
-func normXrayBandwidth(raw string) string {
-	const (
-		minXrayBps = 65536.0
-		maxXrayBps = 1e15 // 1 Pbps, заведомо меньше math.MaxUint64
-	)
-	s := strings.TrimSpace(raw)
+func parseXrayBandwidthNumber(s string) (float64, int, bool) {
 	if s == "" || strings.HasPrefix(s, "-") {
-		return ""
+		return 0, 0, false
 	}
 	numEnd := 0
 	if s[0] == '+' {
 		numEnd = 1
 	}
-	dots := 0
-	digits := 0
+	dots, digits := 0, 0
 	for numEnd < len(s) {
 		c := s[numEnd]
 		if c >= '0' && c <= '9' {
 			digits++
 			numEnd++
-			continue
-		}
-		if c == '.' && dots == 0 {
+		} else if c == '.' && dots == 0 {
 			dots++
 			numEnd++
-			continue
+		} else {
+			break
 		}
-		break
 	}
 	if digits == 0 {
-		return ""
+		return 0, 0, false
 	}
 	val, err := strconv.ParseFloat(s[:numEnd], 64)
 	if err != nil || math.IsNaN(val) || math.IsInf(val, 0) || val <= 0 {
-		return ""
+		return 0, 0, false
 	}
-	rawUnit := strings.TrimSpace(s[numEnd:])
+	return val, numEnd, true
+}
+
+func xrayBandwidthUnitMultiplier(rawUnit string) (mult float64, isBytes bool, ok bool) {
 	if len(rawUnit) >= 2 && strings.EqualFold(rawUnit[len(rawUnit)-2:], "/s") {
 		rawUnit = strings.TrimSpace(rawUnit[:len(rawUnit)-2])
 	}
-	mult := 1e6
-	if rawUnit != "" {
-		// Байты/с только при явном регистре "B" (MBps, Bps, MB, KB, B и т.д.),
-		// но не при сплошном верхнем регистре "MBPS"/"KBPS"/"BPS"/"GBPS"/"TBPS".
-		isAllUpperPS := rawUnit == strings.ToUpper(rawUnit) && len(rawUnit) >= 3 && strings.HasSuffix(rawUnit, "PS")
-		isBytes := !isAllUpperPS && strings.Contains(rawUnit, "B") && !strings.Contains(rawUnit, "b")
-		switch strings.ToLower(rawUnit) {
-		case "b", "bps":
-			mult = 1
-		case "k", "kb", "kbps":
-			mult = 1e3
-		case "m", "mb", "mbps":
-			mult = 1e6
-		case "g", "gb", "gbps":
-			mult = 1e9
-		case "t", "tb", "tbps":
-			mult = 1e12
-		default:
-			return ""
-		}
-		if isBytes {
-			val *= 8
-		}
+	if rawUnit == "" {
+		return 1e6, false, true
 	}
-	bps := math.Round(val * mult)
-	if math.IsNaN(bps) || math.IsInf(bps, 0) || bps < minXrayBps || bps > maxXrayBps {
-		return ""
+	// Байты/с только при явном регистре "B" (MBps, Bps, MB, KB, B и т.д.),
+	// но не при сплошном верхнем регистре "MBPS"/"KBPS"/"BPS"/"GBPS"/"TBPS".
+	isAllUpperPS := rawUnit == strings.ToUpper(rawUnit) && len(rawUnit) >= 3 && strings.HasSuffix(rawUnit, "PS")
+	isBytes = !isAllUpperPS && strings.Contains(rawUnit, "B") && !strings.Contains(rawUnit, "b")
+	switch strings.ToLower(rawUnit) {
+	case "b", "bps":
+		return 1, isBytes, true
+	case "k", "kb", "kbps":
+		return 1e3, isBytes, true
+	case "m", "mb", "mbps":
+		return 1e6, isBytes, true
+	case "g", "gb", "gbps":
+		return 1e9, isBytes, true
+	case "t", "tb", "tbps":
+		return 1e12, isBytes, true
+	default:
+		return 0, false, false
 	}
-	u := uint64(bps)
+}
+
+func formatXrayBps(u uint64) string {
 	switch {
 	case u%1_000_000 == 0:
 		return strconv.FormatUint(u/1_000_000, 10) + " mbps"
@@ -293,6 +283,30 @@ func normXrayBandwidth(raw string) string {
 	default:
 		return strconv.FormatUint(u, 10) + " bps"
 	}
+}
+
+func normXrayBandwidth(raw string) string {
+	const (
+		minXrayBps = 65536.0
+		maxXrayBps = 1e15 // 1 Pbps, заведомо меньше math.MaxUint64
+	)
+	s := strings.TrimSpace(raw)
+	val, numEnd, ok := parseXrayBandwidthNumber(s)
+	if !ok {
+		return ""
+	}
+	mult, isBytes, ok := xrayBandwidthUnitMultiplier(strings.TrimSpace(s[numEnd:]))
+	if !ok {
+		return ""
+	}
+	if isBytes {
+		val *= 8
+	}
+	bps := math.Round(val * mult)
+	if math.IsNaN(bps) || math.IsInf(bps, 0) || bps < minXrayBps || bps > maxXrayBps {
+		return ""
+	}
+	return formatXrayBps(uint64(bps))
 }
 
 // xrayECHConfigList возвращает значение tlsSettings.echConfigList для Xray:
@@ -313,26 +327,97 @@ func xrayECHConfigList(t *TLS) string {
 	return cfg
 }
 
+func validateXrayHy2(n Node, c Caps) error {
+	if !c.XrayHysteria2.OK {
+		return NewError(CodeNeedsXray, "kernel_min", orDefault(c.XrayHysteria2.Min, "26.11.9"))
+	}
+	if n.TLS != nil && n.TLS.LegacyXTLS {
+		return NewError(CodeXrayRemovedXTLS)
+	}
+	if n.TLS != nil && n.TLS.SubTLS != "" {
+		return NewError(CodeUnsupportedType, "type", n.TLS.SubTLS)
+	}
+	if pinLostInsecure(n) {
+		return NewError(CodePinNotExpressible)
+	}
+	if xrayInsecureForbidden(n) {
+		return NewError(CodeXrayNoInsecure)
+	}
+	if n.Hy2 != nil && n.Hy2.Obfs != "" && !strings.EqualFold(n.Hy2.Obfs, "salamander") {
+		return NewError(CodeUnsupportedType, "type", n.Hy2.Obfs)
+	}
+	return nil
+}
+
+func buildXrayHy2TLS(t *TLS) map[string]any {
+	ts := map[string]any{}
+	var alpn []string
+	if t != nil {
+		if t.SNI != "" {
+			ts["serverName"] = t.SNI
+		}
+		alpn = t.ALPN
+		if fp, _ := XrayFingerprint(t.Fingerprint, false); fp != "" {
+			ts["fingerprint"] = fp
+		}
+		if pins := normPins(t.PinSHA256); len(pins) > 0 {
+			ts["pinnedPeerCertSha256"] = strings.Join(pins, ",")
+		}
+		if ech := xrayECHConfigList(t); ech != "" {
+			ts["echConfigList"] = ech
+		}
+	}
+	if len(alpn) == 0 {
+		alpn = []string{"h3"}
+	}
+	ts["alpn"] = stringsToAny(alpn)
+	return ts
+}
+
+func buildXrayHy2Finalmask(hy2 *Hysteria2) map[string]any {
+	if hy2 == nil {
+		return nil
+	}
+	fm := map[string]any{}
+	var udp []any
+	if strings.EqualFold(hy2.Obfs, "salamander") {
+		udp = append(udp, map[string]any{
+			"type":     "salamander",
+			"settings": map[string]any{"password": hy2.ObfsPassword},
+		})
+	}
+	if ports := strings.TrimSpace(hy2.Ports); ports != "" {
+		udp = append(udp, map[string]any{
+			"type": "udphop",
+			"settings": map[string]any{
+				"mode":        "intervalRemote",
+				"remotePorts": ports,
+			},
+		})
+	}
+	up := normXrayBandwidth(hy2.Up)
+	down := normXrayBandwidth(hy2.Down)
+	if up != "" || down != "" {
+		qp := map[string]any{"congestion": "brutal"}
+		if up != "" {
+			qp["brutalUp"] = up
+		}
+		if down != "" {
+			qp["brutalDown"] = down
+		}
+		fm["quicParams"] = qp
+	}
+	if len(udp) > 0 {
+		fm["udp"] = udp
+	}
+	return fm
+}
+
 // xrayHysteria2Outbound строит нативный outbound Hysteria2 для Xray-core >= 26.11.9
 // (protocol: "hysteria", version: 2, finalmask для salamander/udphop/brutal).
 func xrayHysteria2Outbound(n Node, c Caps) (map[string]any, error) {
-	if !c.XrayHysteria2.OK {
-		return nil, NewError(CodeNeedsXray, "kernel_min", orDefault(c.XrayHysteria2.Min, "26.11.9"))
-	}
-	if n.TLS != nil && n.TLS.LegacyXTLS {
-		return nil, NewError(CodeXrayRemovedXTLS)
-	}
-	if n.TLS != nil && n.TLS.SubTLS != "" {
-		return nil, NewError(CodeUnsupportedType, "type", n.TLS.SubTLS)
-	}
-	if pinLostInsecure(n) {
-		return nil, NewError(CodePinNotExpressible)
-	}
-	if xrayInsecureForbidden(n) {
-		return nil, NewError(CodeXrayNoInsecure)
-	}
-	if n.Hy2 != nil && n.Hy2.Obfs != "" && !strings.EqualFold(n.Hy2.Obfs, "salamander") {
-		return nil, NewError(CodeUnsupportedType, "type", n.Hy2.Obfs)
+	if err := validateXrayHy2(n, c); err != nil {
+		return nil, err
 	}
 	settings := map[string]any{
 		"version": 2,
@@ -343,73 +428,15 @@ func xrayHysteria2Outbound(n Node, c Caps) (map[string]any, error) {
 	if n.Password != "" {
 		hs["auth"] = n.Password
 	}
-	ts := map[string]any{}
-	var alpn []string
-	if n.TLS != nil {
-		if n.TLS.SNI != "" {
-			ts["serverName"] = n.TLS.SNI
-		}
-		alpn = n.TLS.ALPN
-		if fp, _ := XrayFingerprint(n.TLS.Fingerprint, false); fp != "" {
-			ts["fingerprint"] = fp
-		}
-		if pins := normPins(n.TLS.PinSHA256); len(pins) > 0 {
-			ts["pinnedPeerCertSha256"] = strings.Join(pins, ",")
-		}
-		if ech := xrayECHConfigList(n.TLS); ech != "" {
-			ts["echConfigList"] = ech
-		}
-	}
-	if len(alpn) == 0 {
-		alpn = []string{"h3"}
-	}
-	ts["alpn"] = stringsToAny(alpn)
-
 	ss := map[string]any{
 		"network":          "hysteria",
 		"hysteriaSettings": hs,
 		"security":         "tls",
-		"tlsSettings":      ts,
+		"tlsSettings":      buildXrayHy2TLS(n.TLS),
 	}
-
-	fm := map[string]any{}
-	var udp []any
-	if n.Hy2 != nil {
-		if strings.EqualFold(n.Hy2.Obfs, "salamander") {
-			udp = append(udp, map[string]any{
-				"type":     "salamander",
-				"settings": map[string]any{"password": n.Hy2.ObfsPassword},
-			})
-		}
-		if ports := strings.TrimSpace(n.Hy2.Ports); ports != "" {
-			udp = append(udp, map[string]any{
-				"type": "udphop",
-				"settings": map[string]any{
-					"mode":        "intervalRemote",
-					"remotePorts": ports,
-				},
-			})
-		}
-		up := normXrayBandwidth(n.Hy2.Up)
-		down := normXrayBandwidth(n.Hy2.Down)
-		if up != "" || down != "" {
-			qp := map[string]any{"congestion": "brutal"}
-			if up != "" {
-				qp["brutalUp"] = up
-			}
-			if down != "" {
-				qp["brutalDown"] = down
-			}
-			fm["quicParams"] = qp
-		}
-	}
-	if len(udp) > 0 {
-		fm["udp"] = udp
-	}
-	if len(fm) > 0 {
+	if fm := buildXrayHy2Finalmask(n.Hy2); len(fm) > 0 {
 		ss["finalmask"] = fm
 	}
-
 	return map[string]any{
 		"protocol":       "hysteria",
 		"settings":       settings,

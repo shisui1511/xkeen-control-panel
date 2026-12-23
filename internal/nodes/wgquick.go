@@ -286,6 +286,58 @@ func normAWGKey(k string) string {
 	return strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(k), "_", ""), "-", ""))
 }
 
+var awgV3OnlyStringKeys = map[string]struct{}{
+	"headerprotectionkey":    {},
+	"contentpaddingaddition": {},
+	"cpa":                    {},
+	"rekeyaftertime":         {},
+	"rekey":                  {},
+	"rekeytimeout":           {},
+	"rejectaftertime":        {},
+	"keepalivetimeout":       {},
+	"maxhandshakeattempts":   {},
+}
+
+func classifyAWGConflictEntry(k string, v any) (ver string, v3Only, v15Only bool) {
+	if v == nil {
+		return "", false, false
+	}
+	nk := normAWGKey(k)
+	if nk == "version" {
+		return strings.TrimSpace(strOf(v)), false, false
+	}
+	if _, ok := awgV3OnlyStringKeys[nk]; ok {
+		return "", strings.TrimSpace(strOf(v)) != "", false
+	}
+	switch nk {
+	case "randomtrailers", "disablecookies":
+		_, isBool := v.(bool)
+		return "", isBool || strings.TrimSpace(strOf(v)) != "", false
+	case "j1", "j2", "j3":
+		return "", false, strings.TrimSpace(strOf(v)) != ""
+	case "itime":
+		return "", false, strings.TrimSpace(strOf(v)) != "" && intOf(v) != 0
+	default:
+		return "", false, false
+	}
+}
+
+func classifyAWGVersion(ver string) (explicitV3, explicitPreV3 bool) {
+	vl := strings.ToLower(strings.TrimSpace(ver))
+	if vl == "" {
+		return false, false
+	}
+	if strings.HasPrefix(vl, "3") || strings.HasPrefix(vl, "v3") {
+		return true, false
+	}
+	for _, p := range []string{"1", "v1", "2", "v2"} {
+		if strings.HasPrefix(vl, p) {
+			return false, true
+		}
+	}
+	return false, false
+}
+
 // ValidateAWGConflict проверяет несовместимую комбинацию параметров AmneziaWG:
 // - явная version 3*/v3* ИЛИ любое v3-поле одновременно с v1.5-only (j1..j3, ненулевой itime);
 // - явная version 1*/2* одновременно с v3-полями.
@@ -296,42 +348,14 @@ func ValidateAWGConflict(opt map[string]any, explicitVer string) *SourceError {
 	var hasV3Only, hasV15Only bool
 	ver := strings.TrimSpace(explicitVer)
 	for k, v := range opt {
-		if v == nil {
-			continue
+		ev, v3, v15 := classifyAWGConflictEntry(k, v)
+		if ver == "" && ev != "" {
+			ver = ev
 		}
-		nk := normAWGKey(k)
-		switch nk {
-		case "version":
-			if ver == "" {
-				ver = strings.TrimSpace(strOf(v))
-			}
-		case "headerprotectionkey", "contentpaddingaddition", "cpa",
-			"rekeyaftertime", "rekey", "rekeytimeout", "rejectaftertime",
-			"keepalivetimeout", "maxhandshakeattempts":
-			if strings.TrimSpace(strOf(v)) != "" {
-				hasV3Only = true
-			}
-		case "randomtrailers", "disablecookies":
-			if _, isBool := v.(bool); isBool || strings.TrimSpace(strOf(v)) != "" {
-				hasV3Only = true
-			}
-		case "j1", "j2", "j3":
-			if strings.TrimSpace(strOf(v)) != "" {
-				hasV15Only = true
-			}
-		case "itime":
-			if strings.TrimSpace(strOf(v)) != "" && intOf(v) != 0 {
-				hasV15Only = true
-			}
-		}
+		hasV3Only = hasV3Only || v3
+		hasV15Only = hasV15Only || v15
 	}
-	verLower := strings.ToLower(ver)
-	explicitV3 := strings.HasPrefix(verLower, "3") || strings.HasPrefix(verLower, "v3")
-	explicitPreV3 := verLower != "" && (strings.HasPrefix(verLower, "1") ||
-		strings.HasPrefix(verLower, "v1") ||
-		strings.HasPrefix(verLower, "2") ||
-		strings.HasPrefix(verLower, "v2"))
-
+	explicitV3, explicitPreV3 := classifyAWGVersion(ver)
 	if (explicitV3 || hasV3Only) && hasV15Only {
 		return NewError(CodeAWGV3Conflict)
 	}

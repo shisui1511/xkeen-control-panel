@@ -310,43 +310,26 @@ func normalizeRawClashIPStack(m map[string]any) {
 	delete(m, "congestion-controller")
 }
 
-func clashWireGuard(n Node, m map[string]any) error {
-	wg := n.WG
-	m["type"] = "wireguard"
-	m["private-key"] = normWGKeyStdBase64(wg.PrivateKey)
-	m["public-key"] = normWGKeyStdBase64(wg.PeerPublicKey)
-	if wg.PreSharedKey != "" {
-		m["pre-shared-key"] = normWGKeyStdBase64(wg.PreSharedKey)
-	}
-	var v4, v6 string
-	for _, a := range wg.Address {
+func splitClashWGAddresses(addrs []string) (v4, v6 string) {
+	for _, a := range addrs {
 		a = strings.TrimSpace(a)
 		ip := a
 		if i := strings.Index(ip, "/"); i >= 0 {
 			ip = ip[:i]
 		}
 		parsed := net.ParseIP(ip)
-		switch {
-		case parsed == nil:
+		if parsed == nil || parsed.To4() != nil {
 			if v4 == "" {
 				v4 = a
 			}
-		case parsed.To4() != nil:
-			if v4 == "" {
-				v4 = a
-			}
-		default:
-			if v6 == "" {
-				v6 = a
-			}
+		} else if v6 == "" {
+			v6 = a
 		}
 	}
-	if v4 != "" {
-		m["ip"] = v4
-	}
-	if v6 != "" {
-		m["ipv6"] = v6
-	}
+	return v4, v6
+}
+
+func applyClashWGExtras(m map[string]any, wg *WireGuard) {
 	if len(wg.AllowedIPs) > 0 {
 		m["allowed-ips"] = stringsToAny(wg.AllowedIPs)
 	}
@@ -375,6 +358,24 @@ func clashWireGuard(n Node, m map[string]any) error {
 		}
 		m["reserved"] = r
 	}
+}
+
+func clashWireGuard(n Node, m map[string]any) error {
+	wg := n.WG
+	m["type"] = "wireguard"
+	m["private-key"] = normWGKeyStdBase64(wg.PrivateKey)
+	m["public-key"] = normWGKeyStdBase64(wg.PeerPublicKey)
+	if wg.PreSharedKey != "" {
+		m["pre-shared-key"] = normWGKeyStdBase64(wg.PreSharedKey)
+	}
+	v4, v6 := splitClashWGAddresses(wg.Address)
+	if v4 != "" {
+		m["ip"] = v4
+	}
+	if v6 != "" {
+		m["ipv6"] = v6
+	}
+	applyClashWGExtras(m, wg)
 	if len(wg.AWG) > 0 {
 		awgOpt, err := clashAWGOptions(wg.AWG, wg.AWGVersion)
 		if err != nil {
@@ -561,6 +562,55 @@ func udpValue(n Node) bool {
 	return *n.UDP
 }
 
+func normMapWGKeys(m map[string]any, keys ...string) {
+	for _, kk := range keys {
+		if v := strOf(m[kk]); v != "" {
+			m[kk] = normWGKeyStdBase64(v)
+		}
+	}
+}
+
+func normalizeRawClashWG(n Node, m map[string]any) error {
+	normMapWGKeys(m, "private-key", "public-key", "pre-shared-key")
+	for _, item := range listOf(m["peers"]) {
+		if pm := mapOf(item); pm != nil {
+			normMapWGKeys(pm, "public-key", "pre-shared-key")
+		}
+	}
+	if opt := mapOf(m["amnezia-wg-option"]); len(opt) > 0 {
+		ver := ""
+		if n.WG != nil {
+			ver = n.WG.AWGVersion
+		}
+		fixed, err := clashAWGOptions(opt, ver)
+		if err != nil {
+			return err
+		}
+		m["amnezia-wg-option"] = fixed
+	}
+	normalizeRawClashIPStack(m)
+	return nil
+}
+
+func normalizeRawClashProxy(n Node) (map[string]any, error) {
+	m := deepCopyMap(n.Raw)
+	proto := normProtocol(n.Protocol)
+	if (n.TLS != nil && n.TLS.LegacyXTLS) || (proto == "vless" && isLegacyXTLSFlow(strOf(m["flow"]))) {
+		return nil, NewError(CodeXrayRemovedXTLS)
+	}
+	if proto == "shadowsocks" {
+		if cipher := strOf(m["cipher"]); isRemovedStreamSSCipher(cipher) {
+			return nil, NewError(CodeSSCipherRemoved, "type", cipher)
+		}
+	}
+	if proto == "wireguard" {
+		if err := normalizeRawClashWG(n, m); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
+}
+
 // ClashProxy — прокси с именем. Родной узел Clash (Origin clash с Raw)
 // отдаётся копией оригинала, с проверкой конфликтов AWG и нормализацией
 // amnezia-wg-option / ip-stack под схему Mihomo v1.19.35.
@@ -568,50 +618,17 @@ func ClashProxy(n Node, name string) (map[string]any, error) {
 	if n.Reality != nil && strings.TrimSpace(n.Reality.PublicKey) == "" {
 		return nil, NewError(CodeRealityNoPublicKey)
 	}
-	var m map[string]any
+	var (
+		m   map[string]any
+		err error
+	)
 	if n.Origin == OriginClash && n.Raw != nil {
-		m = deepCopyMap(n.Raw)
-		if (n.TLS != nil && n.TLS.LegacyXTLS) || (normProtocol(n.Protocol) == "vless" && isLegacyXTLSFlow(strOf(m["flow"]))) {
-			return nil, NewError(CodeXrayRemovedXTLS)
-		}
-		if normProtocol(n.Protocol) == "shadowsocks" {
-			if cipher := strOf(m["cipher"]); isRemovedStreamSSCipher(cipher) {
-				return nil, NewError(CodeSSCipherRemoved, "type", cipher)
-			}
-		}
-		if normProtocol(n.Protocol) == "wireguard" {
-			for _, kk := range []string{"private-key", "public-key", "pre-shared-key"} {
-				if v := strOf(m[kk]); v != "" {
-					m[kk] = normWGKeyStdBase64(v)
-				}
-			}
-			for _, item := range listOf(m["peers"]) {
-				if pm := mapOf(item); pm != nil {
-					for _, kk := range []string{"public-key", "pre-shared-key"} {
-						if v := strOf(pm[kk]); v != "" {
-							pm[kk] = normWGKeyStdBase64(v)
-						}
-					}
-				}
-			}
-			if opt := mapOf(m["amnezia-wg-option"]); len(opt) > 0 {
-				ver := ""
-				if n.WG != nil {
-					ver = n.WG.AWGVersion
-				}
-				fixed, err := clashAWGOptions(opt, ver)
-				if err != nil {
-					return nil, err
-				}
-				m["amnezia-wg-option"] = fixed
-			}
-			normalizeRawClashIPStack(m)
-		}
+		m, err = normalizeRawClashProxy(n)
 	} else {
-		var err error
-		if m, err = EmitClash(n); err != nil {
-			return nil, err
-		}
+		m, err = EmitClash(n)
+	}
+	if err != nil {
+		return nil, err
 	}
 	m["name"] = name
 	return m, nil

@@ -42,63 +42,68 @@ func isVPNTrailingPunct(c byte) bool {
 	return false
 }
 
+func skipMaskLineBreak(s string, cur, limit int) (int, bool) {
+	nl := cur
+	for nl < limit && (s[nl] == ' ' || s[nl] == '\t') {
+		nl++
+	}
+	if nl < limit && s[nl] == '\r' {
+		nl++
+	}
+	if nl >= limit || s[nl] != '\n' || nl+1 >= limit {
+		return cur, false
+	}
+	return nl + 1, true
+}
+
+func isAllBase64TokenBytes(s string, start, end int) bool {
+	for i := start; i < end; i++ {
+		if !isBase64TokenByte(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func consumeWrappedVPNTailLine(s string, cur, limit int) (nextCur int, cont bool) {
+	lineStart, ok := skipMaskLineBreak(s, cur, limit)
+	if !ok {
+		return cur, false
+	}
+	lineEnd := lineStart
+	for lineEnd < limit && s[lineEnd] != '\r' && s[lineEnd] != '\n' {
+		lineEnd++
+	}
+	trimmed := strings.Trim(s[lineStart:lineEnd], " \t")
+	if trimmed == "" {
+		return cur, false
+	}
+	trimmedRightEnd := lineEnd - (len(s[lineStart:lineEnd]) - len(strings.TrimRight(s[lineStart:lineEnd], " \t")))
+	b64End := trimmedRightEnd
+	start := trimmedRightEnd - len(trimmed)
+	for b64End > start && isVPNTrailingPunct(s[b64End-1]) {
+		b64End--
+	}
+	if b64End <= start || !isAllBase64TokenBytes(s, start, b64End) {
+		return cur, false
+	}
+	if b64End < trimmedRightEnd {
+		return b64End, false
+	}
+	return lineEnd, true
+}
+
 // consumeWrappedVPNTail расширяет конец ссылки vpn:// на непосредственно
 // следующие строки, целиком состоящие из символов base64 (перенесённый по ширине токен),
 // включая последнюю строку, оканчивающуюся закрывающей пунктуацией (кавычка, скобка, запятая).
 func consumeWrappedVPNTail(s string, end, limit int) int {
 	cur := end
 	for cur < limit {
-		nl := cur
-		for nl < limit && (s[nl] == ' ' || s[nl] == '\t') {
-			nl++
-		}
-		if nl < limit && s[nl] == '\r' {
-			nl++
-		}
-		if nl >= limit || s[nl] != '\n' {
+		nextCur, cont := consumeWrappedVPNTailLine(s, cur, limit)
+		cur = nextCur
+		if !cont {
 			break
 		}
-		lineStart := nl + 1
-		if lineStart >= limit {
-			break
-		}
-		lineEnd := lineStart
-		for lineEnd < limit && s[lineEnd] != '\r' && s[lineEnd] != '\n' {
-			lineEnd++
-		}
-		start := lineStart
-		for start < lineEnd && (s[start] == ' ' || s[start] == '\t') {
-			start++
-		}
-		trimEnd := lineEnd
-		for trimEnd > start && (s[trimEnd-1] == ' ' || s[trimEnd-1] == '\t') {
-			trimEnd--
-		}
-		if start == trimEnd {
-			break
-		}
-		b64End := trimEnd
-		for b64End > start && isVPNTrailingPunct(s[b64End-1]) {
-			b64End--
-		}
-		if b64End == start {
-			break
-		}
-		allB64 := true
-		for i := start; i < b64End; i++ {
-			if !isBase64TokenByte(s[i]) {
-				allB64 = false
-				break
-			}
-		}
-		if !allB64 {
-			break
-		}
-		if b64End < trimEnd {
-			cur = b64End
-			break
-		}
-		cur = lineEnd
 	}
 	return cur
 }

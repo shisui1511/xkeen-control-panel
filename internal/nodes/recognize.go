@@ -504,6 +504,36 @@ func looksRecognizableBase64Payload(decoded string) bool {
 	return false
 }
 
+func (r *recognizer) tryBase64ZlibVPN(file, block string, raw []byte, lineNo int) bool {
+	if !looksLikeZlibPayload(raw) {
+		return false
+	}
+	perLimit, berr := r.reserveVPNBudget()
+	if berr != nil {
+		r.addSourceError(file, lineNo, MaskSecret(block), berr)
+		return true
+	}
+	unpacked, spent, uerr := unpackVPNBinaryCounted(raw, perLimit, false)
+	r.vpnBytes += spent
+	if uerr != nil && uerr.Code == CodeTooLarge {
+		if spent < perLimit {
+			r.vpnBytes += perLimit - spent
+		}
+		if perLimit < int64(MaxInputBytes) {
+			uerr = NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(maxRecognizeVPNBytes)))
+		}
+		r.addSourceError(file, lineNo, MaskSecret(block), uerr)
+		return true
+	}
+	if uerr == nil {
+		if v, jerr := decodeJSON(unpacked); jerr == nil && looksVPNJSON(v) {
+			r.vpnValue(file, v, lineNo)
+			return true
+		}
+	}
+	return false
+}
+
 // base64Block декодирует блок base64. Подпиской или конфигом он считается, если
 // после декодирования получился печатный текст со ссылками («://»), Clash YAML,
 // JSON (outbounds/endpoints) или wg.conf; иначе строка — unrecognized. Ошибки и
@@ -519,32 +549,9 @@ func (r *recognizer) base64Block(file, block string, lineNo, depth int) {
 		return
 	}
 	if !isPrintableText(raw) {
-		if looksLikeZlibPayload(raw) {
-			perLimit, berr := r.reserveVPNBudget()
-			if berr != nil {
-				r.addSourceError(file, lineNo, MaskSecret(block), berr)
-				return
-			}
-			unpacked, spent, uerr := unpackVPNBinaryCounted(raw, perLimit, false)
-			r.vpnBytes += spent
-			if uerr != nil && uerr.Code == CodeTooLarge {
-				if spent < perLimit {
-					r.vpnBytes += perLimit - spent
-				}
-				if perLimit < int64(MaxInputBytes) {
-					uerr = NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(maxRecognizeVPNBytes)))
-				}
-				r.addSourceError(file, lineNo, MaskSecret(block), uerr)
-				return
-			}
-			if uerr == nil {
-				if v, jerr := decodeJSON(unpacked); jerr == nil && looksVPNJSON(v) {
-					r.vpnValue(file, v, lineNo)
-					return
-				}
-			}
+		if !r.tryBase64ZlibVPN(file, block, raw, lineNo) {
+			r.addSourceError(file, lineNo, MaskSecret(block), NewError(CodeUnrecognized))
 		}
-		r.addSourceError(file, lineNo, MaskSecret(block), NewError(CodeUnrecognized))
 		return
 	}
 	decoded := string(raw)
@@ -669,6 +676,44 @@ func schemeRequiresCredentials(scheme string) bool {
 // секретом без '@' тело заменяется на «…». Если до первого '?'/'#' нет '@', но
 // '@' встречается дальше (неэкранированный '?' или '#' внутри пароля), хост
 // берётся после последнего '@'.
+func extractURIAuthorityFragment(scheme, rest string) string {
+	head := rest
+	if i := strings.IndexAny(head, "?#"); i >= 0 {
+		head = head[:i]
+	}
+	if i := strings.LastIndexByte(head, '@'); i >= 0 {
+		auth := head[i+1:]
+		if j := strings.IndexByte(auth, '/'); j >= 0 {
+			return auth[:j]
+		}
+		return auth
+	}
+	if scheme != "http" && scheme != "https" {
+		if i := strings.LastIndexByte(rest, '@'); i >= 0 {
+			// Неэкранированный '?' или '#' внутри пароля перед '@host'.
+			auth := rest[i+1:]
+			if j := strings.IndexAny(auth, "/?#"); j >= 0 {
+				return auth[:j]
+			}
+			return auth
+		}
+	}
+	if schemeRequiresCredentials(scheme) {
+		return maskEllipsis
+	}
+	auth := head
+	if j := strings.IndexByte(auth, '/'); j >= 0 {
+		auth = auth[:j]
+	}
+	if auth == "" {
+		return ""
+	}
+	if scheme != "http" && scheme != "https" && !looksHostAuthority(auth) {
+		return maskEllipsis
+	}
+	return MaskText(auth, nil)
+}
+
 func fragmentOfLine(line string) string {
 	if scheme, rest, ok := strings.Cut(line, "://"); ok {
 		scheme = strings.ToLower(scheme)
@@ -679,35 +724,7 @@ func fragmentOfLine(line string) string {
 			if scheme == "vmess" || scheme == "ssr" {
 				return scheme + "://" + maskEllipsis
 			}
-			head := rest
-			if i := strings.IndexAny(head, "?#"); i >= 0 {
-				head = head[:i]
-			}
-			auth := head
-			if i := strings.LastIndexByte(head, '@'); i >= 0 {
-				auth = head[i+1:]
-				if j := strings.IndexByte(auth, '/'); j >= 0 {
-					auth = auth[:j]
-				}
-			} else if scheme != "http" && scheme != "https" && strings.Contains(rest, "@") {
-				// Неэкранированный '?' или '#' внутри пароля перед '@host'.
-				auth = rest[strings.LastIndexByte(rest, '@')+1:]
-				if i := strings.IndexAny(auth, "/?#"); i >= 0 {
-					auth = auth[:i]
-				}
-			} else if schemeRequiresCredentials(scheme) {
-				auth = maskEllipsis
-			} else {
-				if j := strings.IndexByte(auth, '/'); j >= 0 {
-					auth = auth[:j]
-				}
-				if scheme != "http" && scheme != "https" && auth != "" && !looksHostAuthority(auth) {
-					auth = maskEllipsis
-				} else if auth != "" {
-					auth = MaskText(auth, nil)
-				}
-			}
-			return truncFragment(scheme + "://" + auth)
+			return truncFragment(scheme + "://" + extractURIAuthorityFragment(scheme, rest))
 		}
 	}
 	return truncFragment(MaskText(line, nil))

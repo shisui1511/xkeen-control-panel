@@ -835,43 +835,58 @@ func validateAwgHeaders(pName string, awgMap map[string]interface{}, res *Prefli
 	}
 }
 
-func validateAwgTokensAndV31(pName string, awgMap map[string]interface{}, installedVersion string, res *PreflightResult) {
-	// 6. CPS <c> token check in I1..I5
+func hasAwgCPSCounterToken(awgMap map[string]interface{}) bool {
 	for _, ik := range []string{"i1", "i2", "i3", "i4", "i5"} {
 		if iv, exists := awgMap[ik]; exists && iv != nil {
 			if strings.Contains(strings.ToLower(fmt.Sprintf("%v", iv)), "<c>") {
-				res.Warnings = append(res.Warnings, PreflightIssue{
-					Code:    "preflight.awg_i_token",
-					Message: fmt.Sprintf("Proxy %q: CPS token <c> in I1-I5 is not supported by client", pName),
-				})
-				break
+				return true
 			}
 		}
 	}
+	return false
+}
 
-	// 6.5. AWG 3.1 kernel version compatibility & v3/v1.5 conflict check
-	hasAwg31Knobs := false
+func hasAwg31Options(awgMap map[string]interface{}) bool {
 	if v, ok := awgMap["version"]; ok && v != nil {
 		verLower := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", v)))
 		if strings.HasPrefix(verLower, "3") || strings.HasPrefix(verLower, "v3") {
-			hasAwg31Knobs = true
+			return true
 		}
 	}
-	if !hasAwg31Knobs {
-		for _, k := range awg31Keys {
-			if hasNonEmptyAwgValue(awgMap, k) {
-				hasAwg31Knobs = true
-				break
-			}
+	for _, k := range awg31Keys {
+		if hasNonEmptyAwgValue(awgMap, k) {
+			return true
 		}
 	}
+	return false
+}
+
+func isAwgRandomTrailersEnabled(awgMap map[string]interface{}) bool {
+	rtVal, exists := awgMap["random-trailers"]
+	if !exists || rtVal == nil {
+		return false
+	}
+	rtStr := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", rtVal)))
+	return rtStr == "true" || rtStr == "yes" || rtStr == "1"
+}
+
+func validateAwgTokensAndV31(pName string, awgMap map[string]interface{}, installedVersion string, res *PreflightResult) {
+	// 6. CPS <c> token check in I1..I5
+	if hasAwgCPSCounterToken(awgMap) {
+		res.Warnings = append(res.Warnings, PreflightIssue{
+			Code:    "preflight.awg_i_token",
+			Message: fmt.Sprintf("Proxy %q: CPS token <c> in I1-I5 is not supported by client", pName),
+		})
+	}
+
+	// 6.5. AWG 3.1 kernel version compatibility & v3/v1.5 conflict check
 	if nodes.ValidateAWGConflict(awgMap, "") != nil {
 		res.Warnings = append(res.Warnings, PreflightIssue{
 			Code:    "preflight.awg_v3_conflict",
 			Message: fmt.Sprintf("Proxy %q: AmneziaWG 3 options cannot be combined with v1.5 parameters (j1-j3, itime)", pName),
 		})
 	}
-	if hasAwg31Knobs && installedVersion != "" && !isMihomoAwg31Supported(installedVersion) {
+	if hasAwg31Options(awgMap) && installedVersion != "" && !isMihomoAwg31Supported(installedVersion) {
 		res.Warnings = append(res.Warnings, PreflightIssue{
 			Code:    "preflight.awg_version_incompatible",
 			Message: fmt.Sprintf("Proxy %q: AmneziaWG 3.1 options require Mihomo >= 1.19.30 (current: %s)", pName, installedVersion),
@@ -879,14 +894,11 @@ func validateAwgTokensAndV31(pName string, awgMap map[string]interface{}, instal
 	}
 
 	// 7. Random trailers informational warning
-	if rtVal, exists := awgMap["random-trailers"]; exists && rtVal != nil {
-		rtStr := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", rtVal)))
-		if rtStr == "true" || rtStr == "yes" || rtStr == "1" {
-			res.Warnings = append(res.Warnings, PreflightIssue{
-				Code:    "preflight.awg_random_trailers",
-				Message: fmt.Sprintf("Proxy %q: AmneziaWG random-trailers enabled; server must support this mode", pName),
-			})
-		}
+	if isAwgRandomTrailersEnabled(awgMap) {
+		res.Warnings = append(res.Warnings, PreflightIssue{
+			Code:    "preflight.awg_random_trailers",
+			Message: fmt.Sprintf("Proxy %q: AmneziaWG random-trailers enabled; server must support this mode", pName),
+		})
 	}
 }
 

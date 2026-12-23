@@ -218,6 +218,62 @@ func skippedLinkName(line string) string {
 	return name
 }
 
+func parseVPNLinkLine(line string, lineNo int, res *ParseResult, vpnCount *int, vpnBytes *int64) error {
+	*vpnCount++
+	rem := maxParseBodyVPNBytes - *vpnBytes
+	if *vpnCount > maxVPNPayloads || rem <= 0 {
+		return NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(maxParseBodyVPNBytes)))
+	}
+	perLimit := min(int64(MaxInputBytes), rem)
+	vpnRes, cloudCfg, secrets, spent, err := parseVPNCounted(line, perLimit, nil)
+	*vpnBytes += spent
+	res.SkippedSecrets = append(res.SkippedSecrets, secrets...)
+	if err != nil {
+		var se *SourceError
+		if errors.As(err, &se) && se.Code == CodeTooLarge && perLimit < int64(MaxInputBytes) {
+			return NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(maxParseBodyVPNBytes)))
+		}
+		res.Skipped = append(res.Skipped, skippedFrom(asSourceError(err), lineNo, "", "vpn://"))
+		return nil
+	}
+	if cloudCfg != nil {
+		res.Skipped = append(res.Skipped, skippedFrom(NewError(CodeVPNCloudActivationRequired), lineNo, "", "vpn://"))
+		return nil
+	}
+	res.Nodes = append(res.Nodes, vpnRes.Nodes...)
+	for _, sk := range vpnRes.Skipped {
+		if sk.Line == 0 {
+			sk.Line = lineNo
+		}
+		res.Skipped = append(res.Skipped, sk)
+	}
+	if len(res.Nodes) > maxNodes {
+		return NewError(CodeTooLarge)
+	}
+	return nil
+}
+
+func appendRegularLinkLine(line string, lineNo int, res *ParseResult) error {
+	n, err := ParseLink(line)
+	if err != nil {
+		var se *SourceError
+		if !errors.As(err, &se) {
+			se = NewError(CodeUnrecognized)
+		}
+		fragment := ""
+		if scheme, _, ok := strings.Cut(line, "://"); ok && validScheme(strings.ToLower(scheme)) {
+			fragment = strings.ToLower(scheme) + "://"
+		}
+		res.Skipped = append(res.Skipped, skippedFrom(se, lineNo, skippedLinkName(line), fragment))
+		return nil
+	}
+	res.Nodes = append(res.Nodes, n)
+	if len(res.Nodes) > maxNodes {
+		return NewError(CodeTooLarge)
+	}
+	return nil
+}
+
 // parseLinks разбирает список ссылок построчно: пустые строки и комментарии # пропускаются.
 func parseLinks(text string) (ParseResult, error) {
 	res := ParseResult{Format: "links"}
@@ -231,56 +287,13 @@ func parseLinks(text string) (ParseResult, error) {
 			continue
 		}
 		if scheme, _, ok := strings.Cut(line, "://"); ok && strings.EqualFold(scheme, "vpn") {
-			vpnCount++
-			rem := maxParseBodyVPNBytes - vpnBytes
-			if vpnCount > maxVPNPayloads || rem <= 0 {
-				return res, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(maxParseBodyVPNBytes)))
-			}
-			perLimit := min(int64(MaxInputBytes), rem)
-			vpnRes, cloudCfg, secrets, spent, err := parseVPNCounted(line, perLimit, nil)
-			vpnBytes += spent
-			res.SkippedSecrets = append(res.SkippedSecrets, secrets...)
-			if err != nil {
-				var se *SourceError
-				if errors.As(err, &se) && se.Code == CodeTooLarge && perLimit < int64(MaxInputBytes) {
-					return res, NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(maxParseBodyVPNBytes)))
-				}
-				res.Skipped = append(res.Skipped, skippedFrom(asSourceError(err), i+1, "", "vpn://"))
-				continue
-			}
-			if cloudCfg != nil {
-				res.Skipped = append(res.Skipped, skippedFrom(NewError(CodeVPNCloudActivationRequired), i+1, "", "vpn://"))
-				continue
-			}
-			res.Nodes = append(res.Nodes, vpnRes.Nodes...)
-			for _, sk := range vpnRes.Skipped {
-				if sk.Line == 0 {
-					sk.Line = i + 1
-				}
-				res.Skipped = append(res.Skipped, sk)
-			}
-			if len(res.Nodes) > maxNodes {
-				return res, NewError(CodeTooLarge)
+			if err := parseVPNLinkLine(line, i+1, &res, &vpnCount, &vpnBytes); err != nil {
+				return res, err
 			}
 			continue
 		}
-		n, err := ParseLink(line)
-		if err != nil {
-			var se *SourceError
-			if !errors.As(err, &se) {
-				se = NewError(CodeUnrecognized)
-			}
-			name := skippedLinkName(line)
-			fragment := ""
-			if scheme, _, ok := strings.Cut(line, "://"); ok && validScheme(strings.ToLower(scheme)) {
-				fragment = strings.ToLower(scheme) + "://"
-			}
-			res.Skipped = append(res.Skipped, skippedFrom(se, i+1, name, fragment))
-			continue
-		}
-		res.Nodes = append(res.Nodes, n)
-		if len(res.Nodes) > maxNodes {
-			return res, NewError(CodeTooLarge)
+		if err := appendRegularLinkLine(line, i+1, &res); err != nil {
+			return res, err
 		}
 	}
 	return res, nil

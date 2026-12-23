@@ -209,96 +209,103 @@ func FormatJSONLimited(v any, limit int) (string, bool) {
 	return string(compact), true
 }
 
+type limitedJSONIndenter struct {
+	b     bytes.Buffer
+	limit int
+	depth int
+	inStr bool
+}
+
+func (w *limitedJSONIndenter) writeByte(c byte) bool {
+	if w.b.Len()+1 > w.limit {
+		return false
+	}
+	w.b.WriteByte(c)
+	return true
+}
+
+func (w *limitedJSONIndenter) writeIndent(d int) bool {
+	if w.b.Len()+1+d*2 > w.limit {
+		return false
+	}
+	w.b.WriteByte('\n')
+	for k := 0; k < d; k++ {
+		w.b.WriteString("  ")
+	}
+	return true
+}
+
+func (w *limitedJSONIndenter) stepString(src []byte, i *int) bool {
+	c := src[*i]
+	if !w.writeByte(c) {
+		return false
+	}
+	if c == '\\' && *i+1 < len(src) {
+		*i++
+		return w.writeByte(src[*i])
+	}
+	if c == '"' {
+		w.inStr = false
+	}
+	return true
+}
+
+func (w *limitedJSONIndenter) stepOpen(src []byte, i *int) bool {
+	c := src[*i]
+	if !w.writeByte(c) {
+		return false
+	}
+	if *i+1 < len(src) && ((c == '{' && src[*i+1] == '}') || (c == '[' && src[*i+1] == ']')) {
+		*i++
+		return w.writeByte(src[*i])
+	}
+	w.depth++
+	return w.writeIndent(w.depth)
+}
+
+func (w *limitedJSONIndenter) stepToken(src []byte, i *int) bool {
+	c := src[*i]
+	switch c {
+	case '"':
+		w.inStr = true
+		return w.writeByte(c)
+	case '{', '[':
+		return w.stepOpen(src, i)
+	case '}', ']':
+		if w.depth > 0 {
+			w.depth--
+		}
+		return w.writeIndent(w.depth) && w.writeByte(c)
+	case ',':
+		return w.writeByte(',') && w.writeIndent(w.depth)
+	case ':':
+		return w.writeByte(':') && w.writeByte(' ')
+	case ' ', '\t', '\r', '\n':
+		return true
+	default:
+		return w.writeByte(c)
+	}
+}
+
 func indentJSONBytesLimited(src []byte, limit int) (string, bool) {
-	var b bytes.Buffer
+	w := limitedJSONIndenter{limit: limit}
 	grow := len(src) * 2
 	if grow > limit {
 		grow = limit
 	}
-	b.Grow(grow)
-	depth := 0
-	inStr := false
-	writeByte := func(c byte) bool {
-		if b.Len()+1 > limit {
-			return false
-		}
-		b.WriteByte(c)
-		return true
-	}
-	writeIndent := func(d int) bool {
-		need := 1 + d*2
-		if b.Len()+need > limit {
-			return false
-		}
-		b.WriteByte('\n')
-		for k := 0; k < d; k++ {
-			b.WriteString("  ")
-		}
-		return true
-	}
+	w.b.Grow(grow)
 	for i := 0; i < len(src); i++ {
-		c := src[i]
-		if inStr {
-			if !writeByte(c) {
+		if w.inStr {
+			if !w.stepString(src, &i) {
 				return "", false
-			}
-			if c == '\\' && i+1 < len(src) {
-				i++
-				if !writeByte(src[i]) {
-					return "", false
-				}
-				continue
-			}
-			if c == '"' {
-				inStr = false
 			}
 			continue
 		}
-		switch c {
-		case '"':
-			inStr = true
-			if !writeByte(c) {
-				return "", false
-			}
-		case '{', '[':
-			if !writeByte(c) {
-				return "", false
-			}
-			if i+1 < len(src) && ((c == '{' && src[i+1] == '}') || (c == '[' && src[i+1] == ']')) {
-				i++
-				if !writeByte(src[i]) {
-					return "", false
-				}
-				continue
-			}
-			depth++
-			if !writeIndent(depth) {
-				return "", false
-			}
-		case '}', ']':
-			if depth > 0 {
-				depth--
-			}
-			if !writeIndent(depth) || !writeByte(c) {
-				return "", false
-			}
-		case ',':
-			if !writeByte(',') || !writeIndent(depth) {
-				return "", false
-			}
-		case ':':
-			if !writeByte(':') || !writeByte(' ') {
-				return "", false
-			}
-		case ' ', '\t', '\r', '\n':
-			continue
-		default:
-			if !writeByte(c) {
-				return "", false
-			}
+		if !w.stepToken(src, &i) {
+			return "", false
 		}
 	}
-	return b.String(), true
+	return w.b.String(), true
 }
 
 // marshalIndent — JSON с отступом в два пробела без экранирования HTML,

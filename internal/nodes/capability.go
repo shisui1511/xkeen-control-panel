@@ -83,6 +83,22 @@ func Support(n Node, kernel string, c Caps) Verdict {
 	return Verdict{Code: CodeUnsupportedType, Params: map[string]string{"kernel": kernel}}
 }
 
+func checkXrayNonNativeStream(n Node, proto string) (Verdict, bool) {
+	if (n.TLS != nil && n.TLS.LegacyXTLS) || (proto == "vless" && isLegacyXTLSFlow(n.Flow)) {
+		return fromError(NewError(CodeXrayRemovedXTLS)), true
+	}
+	if network := normNetwork(n.Transport.Network); isRemovedTransport(network) {
+		return fromError(NewError(CodeXrayNoHTTPTransport, "network", network)), true
+	}
+	if pinLostInsecure(n) {
+		return fromError(NewError(CodePinNotExpressible)), true
+	}
+	if xrayInsecureForbidden(n) {
+		return fromError(NewError(CodeXrayNoInsecure)), true
+	}
+	return Verdict{}, false
+}
+
 func supportXray(n Node, c Caps) Verdict {
 	proto := normProtocol(n.Protocol)
 	if proto == "hysteria2" && !c.XrayHysteria2.OK {
@@ -94,17 +110,8 @@ func supportXray(n Node, c Caps) Verdict {
 	// httpSettings/quicSettings/dsSettings, xtls, Host в заголовках xhttp, отпечаток
 	// вне таблиц Xray. Вердикт OK для оригинала невозможен без успешной проверки оригинала.
 	if !nativeXray(n) && reachesXrayStream(n) {
-		if (n.TLS != nil && n.TLS.LegacyXTLS) || (proto == "vless" && isLegacyXTLSFlow(n.Flow)) {
-			return fromError(NewError(CodeXrayRemovedXTLS))
-		}
-		if network := normNetwork(n.Transport.Network); isRemovedTransport(network) {
-			return fromError(NewError(CodeXrayNoHTTPTransport, "network", network))
-		}
-		if pinLostInsecure(n) {
-			return fromError(NewError(CodePinNotExpressible))
-		}
-		if xrayInsecureForbidden(n) {
-			return fromError(NewError(CodeXrayNoInsecure))
+		if v, blocked := checkXrayNonNativeStream(n, proto); blocked {
+			return v
 		}
 	}
 	if normNetwork(n.Transport.Network) == "xhttp" {

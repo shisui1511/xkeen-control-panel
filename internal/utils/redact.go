@@ -127,62 +127,122 @@ func isRedactedVPNTrailingPunct(c byte) bool {
 	return false
 }
 
+func skipLineBreak(s string, cur, limit int) (int, bool) {
+	nl := cur
+	for nl < limit && (s[nl] == ' ' || s[nl] == '\t') {
+		nl++
+	}
+	if nl < limit && s[nl] == '\r' {
+		nl++
+	}
+	if nl >= limit || s[nl] != '\n' || nl+1 >= limit {
+		return cur, false
+	}
+	return nl + 1, true
+}
+
+func isAllRedactedB64(s string, start, end int) bool {
+	for i := start; i < end; i++ {
+		if !isRedactedB64Byte(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func consumeWrappedVPNLine(s string, cur, limit int) (nextCur int, cont bool) {
+	ls, ok := skipLineBreak(s, cur, limit)
+	if !ok {
+		return cur, false
+	}
+	le := ls
+	for le < limit && s[le] != '\r' && s[le] != '\n' {
+		le++
+	}
+	line := s[ls:le]
+	trimmed := strings.Trim(line, " \t")
+	if trimmed == "" {
+		return cur, false
+	}
+	trimEnd := ls + len(strings.TrimRight(line, " \t"))
+	start := trimEnd - len(trimmed)
+	b64End := trimEnd
+	for b64End > start && isRedactedVPNTrailingPunct(s[b64End-1]) {
+		b64End--
+	}
+	if b64End <= start || !isAllRedactedB64(s, start, b64End) {
+		return cur, false
+	}
+	if b64End < trimEnd {
+		return b64End, false
+	}
+	return le, true
+}
+
 func consumeWrappedVPNLines(s string, end, limit int) int {
 	cur := end
 	for cur < limit {
-		nl := cur
-		for nl < limit && (s[nl] == ' ' || s[nl] == '\t') {
-			nl++
-		}
-		if nl < limit && s[nl] == '\r' {
-			nl++
-		}
-		if nl >= limit || s[nl] != '\n' {
+		nextCur, cont := consumeWrappedVPNLine(s, cur, limit)
+		cur = nextCur
+		if !cont {
 			break
 		}
-		ls := nl + 1
-		if ls >= limit {
-			break
-		}
-		le := ls
-		for le < limit && s[le] != '\r' && s[le] != '\n' {
-			le++
-		}
-		start := ls
-		for start < le && (s[start] == ' ' || s[start] == '\t') {
-			start++
-		}
-		trimEnd := le
-		for trimEnd > start && (s[trimEnd-1] == ' ' || s[trimEnd-1] == '\t') {
-			trimEnd--
-		}
-		if start == trimEnd {
-			break
-		}
-		b64End := trimEnd
-		for b64End > start && isRedactedVPNTrailingPunct(s[b64End-1]) {
-			b64End--
-		}
-		if b64End == start {
-			break
-		}
-		allB64 := true
-		for i := start; i < b64End; i++ {
-			if !isRedactedB64Byte(s[i]) {
-				allB64 = false
-				break
-			}
-		}
-		if !allB64 {
-			break
-		}
-		if b64End < trimEnd {
-			cur = b64End
-			break
-		}
-		cur = le
 	}
 	return cur
+}
+
+var opaqueShareSchemes = map[string]struct{}{
+	"vmess": {}, "ssr": {}, "ss": {}, "awg": {}, "wireguard": {}, "wg": {},
+	"vless": {}, "trojan": {}, "tuic": {}, "anytls": {}, "hy2": {}, "hysteria2": {}, "hysteria": {},
+}
+
+func isOpaqueShareScheme(lowerScheme, body string) bool {
+	if _, ok := opaqueShareSchemes[lowerScheme]; ok {
+		return true
+	}
+	return !strings.ContainsAny(body, ".:") && len(body) > 0
+}
+
+func writeRedactedUserinfoLink(b *strings.Builder, scheme, rest, userinfo, after string) {
+	if isAlreadyMasked(userinfo) {
+		b.WriteString(scheme)
+		b.WriteString("://")
+		b.WriteString(rest)
+		return
+	}
+	b.WriteString(scheme)
+	b.WriteString("://[REDACTED]")
+	b.WriteString(after)
+}
+
+func writeRedactedProxyLink(b *strings.Builder, scheme, lowerScheme, rest string) {
+	authPart, tail := rest, ""
+	if cut := strings.IndexAny(rest, "?#"); cut >= 0 {
+		authPart = rest[:cut]
+		tail = rest[cut:]
+	}
+	if at := strings.LastIndexByte(authPart, '@'); at >= 0 {
+		writeRedactedUserinfoLink(b, scheme, rest, authPart[:at], authPart[at:]+tail)
+		return
+	}
+	if lowerScheme != "vmess" && lowerScheme != "ssr" {
+		if at := strings.LastIndexByte(rest, '@'); at >= 0 {
+			// Unescaped '?' or '#' inside password before '@host:port'.
+			writeRedactedUserinfoLink(b, scheme, rest, rest[:at], rest[at:])
+			return
+		}
+	}
+	// Base64-encoded links (vmess://, ssr://, legacy ss://, awg:///wireguard:// without @)
+	// or malformed credential-bearing schemes without @.
+	if isOpaqueShareScheme(lowerScheme, authPart) && !isAlreadyMasked(authPart) {
+		b.WriteString(scheme)
+		b.WriteString("://[REDACTED]")
+		b.WriteString(tail)
+		return
+	}
+	b.WriteString(scheme)
+	b.WriteString("://")
+	b.WriteString(rest)
 }
 
 func redactProxyShareLinks(s string) string {
@@ -224,58 +284,7 @@ func redactProxyShareLinks(s string) string {
 			continue
 		}
 
-		authPart := rest
-		tail := ""
-		if cut := strings.IndexAny(rest, "?#"); cut >= 0 {
-			authPart = rest[:cut]
-			tail = rest[cut:]
-		}
-		if at := strings.LastIndexByte(authPart, '@'); at >= 0 {
-			userinfo := authPart[:at]
-			after := authPart[at:] + tail
-			if isAlreadyMasked(userinfo) {
-				b.WriteString(scheme)
-				b.WriteString("://")
-				b.WriteString(rest)
-			} else {
-				b.WriteString(scheme)
-				b.WriteString("://[REDACTED]")
-				b.WriteString(after)
-			}
-		} else if lowerScheme != "vmess" && lowerScheme != "ssr" && strings.Contains(rest, "@") {
-			// Unescaped '?' or '#' inside password before '@host:port'.
-			at := strings.LastIndexByte(rest, '@')
-			userinfo := rest[:at]
-			after := rest[at:]
-			if isAlreadyMasked(userinfo) {
-				b.WriteString(scheme)
-				b.WriteString("://")
-				b.WriteString(rest)
-			} else {
-				b.WriteString(scheme)
-				b.WriteString("://[REDACTED]")
-				b.WriteString(after)
-			}
-		} else {
-			// Base64-encoded links (vmess://, ssr://, legacy ss://, awg:///wireguard:// without @)
-			// or malformed credential-bearing schemes without @.
-			body := authPart
-			suffix := tail
-			isOpaque := lowerScheme == "vmess" || lowerScheme == "ssr" || lowerScheme == "ss" ||
-				lowerScheme == "awg" || lowerScheme == "wireguard" || lowerScheme == "wg" ||
-				lowerScheme == "vless" || lowerScheme == "trojan" || lowerScheme == "tuic" ||
-				lowerScheme == "anytls" || lowerScheme == "hy2" || lowerScheme == "hysteria2" || lowerScheme == "hysteria" ||
-				(!strings.ContainsAny(body, ".:") && len(body) > 0)
-			if isOpaque && !isAlreadyMasked(body) {
-				b.WriteString(scheme)
-				b.WriteString("://[REDACTED]")
-				b.WriteString(suffix)
-			} else {
-				b.WriteString(scheme)
-				b.WriteString("://")
-				b.WriteString(rest)
-			}
-		}
+		writeRedactedProxyLink(&b, scheme, lowerScheme, rest)
 		last = end
 	}
 	b.WriteString(s[last:])
@@ -370,6 +379,29 @@ func detectJSONQuoteToken(prefix string) (qTok string, bsCount int) {
 	return strings.Repeat(`\`, bsCount) + `"`, bsCount
 }
 
+func advanceBalancedQuote(inStr bool, k, bsCount, unit, pos int) (nextInStr bool, stopPos int, stop bool) {
+	if !inStr {
+		if k == bsCount {
+			return true, 0, false
+		}
+		if k < bsCount {
+			return false, pos - k, true
+		}
+		return false, 0, false
+	}
+	if k < bsCount {
+		return false, pos - k, true
+	}
+	rem := (k - bsCount) % (2 * unit)
+	if rem == 0 {
+		return false, 0, false
+	}
+	if rem == unit {
+		return true, 0, false
+	}
+	return false, pos, true
+}
+
 // scanBalancedDelim scans a JSON object ({...}) or array ([...]) starting at
 // openPos, handling arbitrary JSON string escaping depths (bsCount = 0, 1, 3, ...).
 // Returns end offset and closed=true if balanced, or the truncation offset and
@@ -386,30 +418,14 @@ func scanBalancedDelim(s string, openPos int, openCh, closeCh byte, bsCount int)
 			continue
 		}
 		if c == '"' {
-			k := bsRun
+			var stopPos int
+			var stop bool
+			inStr, stopPos, stop = advanceBalancedQuote(inStr, bsRun, bsCount, unit, i)
 			bsRun = 0
-			if !inStr {
-				if k == bsCount {
-					inStr = true
-					continue
-				}
-				if k < bsCount {
-					return i - k, false
-				}
-				continue
+			if stop {
+				return stopPos, false
 			}
-			if k < bsCount {
-				return i - k, false
-			}
-			rem := k - bsCount
-			if rem%(2*unit) == 0 {
-				inStr = false
-				continue
-			}
-			if rem%(2*unit) == unit {
-				continue
-			}
-			return i, false
+			continue
 		}
 		bsRun = 0
 		if bsCount > 0 && (c == '\r' || c == '\n') {
@@ -461,6 +477,36 @@ func redactSensitiveJSONObjects(s string) string {
 	return b.String()
 }
 
+func findSingleQuoteEnd(s string, valStart int) (int, int, bool) {
+	for i := valStart; i < len(s); i++ {
+		if s[i] == '\r' || s[i] == '\n' {
+			return i, i, false
+		}
+		if s[i] == '\'' {
+			if i+1 < len(s) && s[i+1] == '\'' {
+				i++
+				continue
+			}
+			return i, i + 1, true
+		}
+	}
+	return len(s), len(s), false
+}
+
+func classifyEscapedQuote(k, bsCount, unit, pos int) (closeStart, closeEnd int, done, closed bool) {
+	if k < bsCount {
+		return pos - k, pos - k, true, false
+	}
+	rem := (k - bsCount) % (2 * unit)
+	if rem == 0 {
+		return pos - bsCount, pos + 1, true, true
+	}
+	if rem == unit {
+		return 0, 0, false, false
+	}
+	return pos, pos, true, false
+}
+
 // findMatchingQuoteEnd returns the start/end indices of the closing quote matching
 // qOpen on the same line and closed=true; if the value is truncated by EOL, EOF,
 // or an outer quote (fewer backslashes than qOpen), returns the truncation offset
@@ -472,19 +518,7 @@ func findMatchingQuoteEnd(s string, valStart int, qOpen string) (closeStart, clo
 	quoteChar := qOpen[len(qOpen)-1]
 	bsCount := len(qOpen) - 1
 	if quoteChar == '\'' && bsCount == 0 {
-		for i := valStart; i < len(s); i++ {
-			if s[i] == '\r' || s[i] == '\n' {
-				return i, i, false
-			}
-			if s[i] == '\'' {
-				if i+1 < len(s) && s[i+1] == '\'' {
-					i++
-					continue
-				}
-				return i, i + 1, true
-			}
-		}
-		return len(s), len(s), false
+		return findSingleQuoteEnd(s, valStart)
 	}
 	if quoteChar != '"' && quoteChar != '\'' {
 		return len(s), len(s), false
@@ -498,19 +532,12 @@ func findMatchingQuoteEnd(s string, valStart int, qOpen string) (closeStart, clo
 			continue
 		}
 		if c == quoteChar {
-			k := bsRun
+			cs, ce, done, cl := classifyEscapedQuote(bsRun, bsCount, unit, i)
 			bsRun = 0
-			if k < bsCount {
-				return i - k, i - k, false
+			if done {
+				return cs, ce, cl
 			}
-			rem := k - bsCount
-			if rem%(2*unit) == 0 {
-				return i - bsCount, i + 1, true
-			}
-			if rem%(2*unit) == unit {
-				continue
-			}
-			return i, i, false
+			continue
 		}
 		bsRun = 0
 		if c == '\r' || c == '\n' {
@@ -624,6 +651,47 @@ func leadingMaskedTokenLen(s string) int {
 	return 0
 }
 
+func isUnquotedKVSkipStart(c byte) bool {
+	switch c {
+	case '\r', '\n', '"', '\'', '\\', '[', '{', '}':
+		return true
+	}
+	return false
+}
+
+func findLineEnd(s string, from int) int {
+	for from < len(s) && s[from] != '\r' && s[from] != '\n' {
+		from++
+	}
+	return from
+}
+
+func findUnquotedKVEnd(s, prefix string, valStart, lineEnd int) int {
+	valEnd := lineEnd
+	if br := strings.IndexByte(s[valStart:lineEnd], '}'); br >= 0 {
+		valEnd = valStart + br
+	}
+	if strings.HasSuffix(prefix, "=") {
+		// Compact key=value pairs in URLs and log lines end at token delimiters.
+		for i := valStart; i < valEnd; i++ {
+			if isUnquotedValueDelim(s[i]) || s[i] == '"' || s[i] == '\'' {
+				return i
+			}
+		}
+		return valEnd
+	}
+	if nextLoc := sensitiveKVUnquotedPrefixRegex.FindStringSubmatchIndex(s[valStart:valEnd]); nextLoc != nil && nextLoc[0] > 0 {
+		cut := valStart + nextLoc[0]
+		for cut > valStart && (s[cut-1] == ' ' || s[cut-1] == '\t' || s[cut-1] == ',' || s[cut-1] == ';') {
+			cut--
+		}
+		if cut > valStart {
+			return cut
+		}
+	}
+	return valEnd
+}
+
 func redactSensitiveUnquotedKV(s string) string {
 	var b strings.Builder
 	last := 0
@@ -639,49 +707,21 @@ func redactSensitiveUnquotedKV(s string) string {
 		if valStart >= len(s) {
 			break
 		}
-		c := s[valStart]
-		if c == '\r' || c == '\n' || c == '"' || c == '\'' || c == '\\' || c == '[' || c == '{' || c == '}' {
+		if isUnquotedKVSkipStart(s[valStart]) {
 			searchFrom = valStart
 			continue
 		}
-
-		lineEnd := valStart
-		for lineEnd < len(s) && s[lineEnd] != '\r' && s[lineEnd] != '\n' {
-			lineEnd++
-		}
-		restLine := s[valStart:lineEnd]
-		if mlen := leadingMaskedTokenLen(restLine); mlen > 0 {
+		lineEnd := findLineEnd(s, valStart)
+		if mlen := leadingMaskedTokenLen(s[valStart:lineEnd]); mlen > 0 {
 			searchFrom = valStart + mlen
 			continue
 		}
-
-		valEnd := lineEnd
-		if br := strings.IndexByte(restLine, '}'); br >= 0 {
-			valEnd = valStart + br
-		}
-		if strings.HasSuffix(prefix, "=") {
-			// Compact key=value pairs in URLs and log lines end at token delimiters.
-			for i := valStart; i < valEnd; i++ {
-				if isUnquotedValueDelim(s[i]) || s[i] == '"' || s[i] == '\'' {
-					valEnd = i
-					break
-				}
-			}
-		} else if nextLoc := sensitiveKVUnquotedPrefixRegex.FindStringSubmatchIndex(s[valStart:valEnd]); nextLoc != nil && nextLoc[0] > 0 {
-			cut := valStart + nextLoc[0]
-			for cut > valStart && (s[cut-1] == ' ' || s[cut-1] == '\t' || s[cut-1] == ',' || s[cut-1] == ';') {
-				cut--
-			}
-			if cut > valStart {
-				valEnd = cut
-			}
-		}
+		valEnd := findUnquotedKVEnd(s, prefix, valStart, lineEnd)
 		if valEnd <= valStart {
 			searchFrom = valStart + 1
 			continue
 		}
-		val := s[valStart:valEnd]
-		if isAlreadyMasked(val) {
+		if isAlreadyMasked(s[valStart:valEnd]) {
 			searchFrom = valEnd
 			continue
 		}

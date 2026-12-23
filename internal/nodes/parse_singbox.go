@@ -67,14 +67,40 @@ func singboxServiceType(t string) bool {
 	return false
 }
 
-func singboxOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceError) {
-	typ := strings.ToLower(strings.TrimSpace(strOf(ob["type"])))
-	if singboxServiceType(typ) {
-		return Node{}, true, nil
+func singboxHysteria2IR(ob map[string]any, n *Node) {
+	n.Protocol = "hysteria2"
+	n.Password = strOf(ob["password"])
+	h := &Hysteria2{}
+	if o := mapOf(ob["obfs"]); o != nil {
+		h.Obfs = strOf(o["type"])
+		h.ObfsPassword = strOf(o["password"])
 	}
-	host, port := strOf(ob["server"]), intOf(ob["server_port"])
-	n = Node{Name: strOf(ob["tag"]), Origin: OriginSingbox, Format: "json"}
-	alwaysTLS := false
+	h.Up = singboxMbps(ob["up_mbps"])
+	h.Down = singboxMbps(ob["down_mbps"])
+	var ports []string
+	for _, p := range strListOf(ob["server_ports"]) {
+		ports = append(ports, strings.ReplaceAll(p, ":", "-"))
+	}
+	h.Ports = strings.Join(ports, ",")
+	n.Hy2 = h
+}
+
+func singboxAnyTLSIR(ob map[string]any, n *Node) {
+	n.Protocol = "anytls"
+	n.Password = strOf(ob["password"])
+	check := parseDurationSeconds(ob["idle_session_check_interval"])
+	timeout := parseDurationSeconds(ob["idle_session_timeout"])
+	minIdle := intOf(ob["min_idle_session"])
+	if check > 0 || timeout > 0 || minIdle > 0 {
+		n.AnyTLS = &AnyTLSOpts{
+			IdleSessionCheckInterval: check,
+			IdleSessionTimeout:       timeout,
+			MinIdleSession:           minIdle,
+		}
+	}
+}
+
+func populateSingboxOutboundProto(typ string, ob map[string]any, n *Node) (alwaysTLS bool, wgHost string, wgPort int, err *SourceError) {
 	switch typ {
 	case "vless":
 		n.Protocol = "vless"
@@ -104,21 +130,7 @@ func singboxOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceErr
 		n.UUID = strOf(ob["username"])
 		n.Password = strOf(ob["password"])
 	case "hysteria2":
-		n.Protocol = "hysteria2"
-		n.Password = strOf(ob["password"])
-		h := &Hysteria2{}
-		if o := mapOf(ob["obfs"]); o != nil {
-			h.Obfs = strOf(o["type"])
-			h.ObfsPassword = strOf(o["password"])
-		}
-		h.Up = singboxMbps(ob["up_mbps"])
-		h.Down = singboxMbps(ob["down_mbps"])
-		var ports []string
-		for _, p := range strListOf(ob["server_ports"]) {
-			ports = append(ports, strings.ReplaceAll(p, ":", "-"))
-		}
-		h.Ports = strings.Join(ports, ",")
-		n.Hy2 = h
+		singboxHysteria2IR(ob, n)
 		alwaysTLS = true
 	case "tuic":
 		n.Protocol = "tuic"
@@ -131,33 +143,50 @@ func singboxOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceErr
 		}
 		alwaysTLS = true
 	case "anytls":
-		n.Protocol = "anytls"
-		n.Password = strOf(ob["password"])
-		check := parseDurationSeconds(ob["idle_session_check_interval"])
-		timeout := parseDurationSeconds(ob["idle_session_timeout"])
-		minIdle := intOf(ob["min_idle_session"])
-		if check > 0 || timeout > 0 || minIdle > 0 {
-			n.AnyTLS = &AnyTLSOpts{
-				IdleSessionCheckInterval: check,
-				IdleSessionTimeout:       timeout,
-				MinIdleSession:           minIdle,
-			}
-		}
+		singboxAnyTLSIR(ob, n)
 		alwaysTLS = true
 	case "wireguard":
 		n.Protocol = "wireguard"
-		var h string
-		var p int
-		var wgErr *SourceError
-		n.WG, h, p, wgErr = singboxWireGuardIR(ob)
-		if wgErr != nil {
-			return Node{}, false, wgErr
-		}
-		if host == "" {
-			host, port = h, p
-		}
+		n.WG, wgHost, wgPort, err = singboxWireGuardIR(ob)
 	default:
-		return Node{}, false, NewError(CodeUnsupportedType, "type", fragmentOf(typ))
+		err = NewError(CodeUnsupportedType, "type", fragmentOf(typ))
+	}
+	return alwaysTLS, wgHost, wgPort, err
+}
+
+func finalizeSingboxOutboundMeta(typ string, ob map[string]any, alwaysTLS bool, n *Node) {
+	if typ != "wireguard" {
+		singboxTLSIR(n, ob, alwaysTLS)
+		singboxTransportIR(n, mapOf(ob["transport"]))
+	}
+	if n.Protocol == "vless" && isLegacyXTLSFlow(n.Flow) {
+		if n.TLS == nil {
+			n.TLS = &TLS{}
+		}
+		n.TLS.LegacyXTLS = true
+	}
+	if strings.TrimSpace(strOf(ob["detour"])) != "" {
+		if n.TLS == nil {
+			n.TLS = &TLS{}
+		}
+		n.TLS.SubTLS = "detour"
+	}
+	n.Text = marshalIndent(ob)
+}
+
+func singboxOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceError) {
+	typ := strings.ToLower(strings.TrimSpace(strOf(ob["type"])))
+	if singboxServiceType(typ) {
+		return Node{}, true, nil
+	}
+	host, port := strOf(ob["server"]), intOf(ob["server_port"])
+	n = Node{Name: strOf(ob["tag"]), Origin: OriginSingbox, Format: "json"}
+	alwaysTLS, wgHost, wgPort, perr := populateSingboxOutboundProto(typ, ob, &n)
+	if perr != nil {
+		return Node{}, false, perr
+	}
+	if typ == "wireguard" && host == "" {
+		host, port = wgHost, wgPort
 	}
 	if host == "" || port < 1 || port > 65535 {
 		return Node{}, false, NewError(CodeUnrecognized, "type", fragmentOf(typ))
@@ -166,23 +195,7 @@ func singboxOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceErr
 	if n.Name == "" {
 		n.Name = defaultName(host, port)
 	}
-	if typ != "wireguard" {
-		singboxTLSIR(&n, ob, alwaysTLS)
-		singboxTransportIR(&n, mapOf(ob["transport"]))
-	}
-	if n.Protocol == "vless" && isLegacyXTLSFlow(n.Flow) {
-		if n.TLS == nil {
-			n.TLS = &TLS{}
-		}
-		n.TLS.LegacyXTLS = true
-	}
-	if detour := strings.TrimSpace(strOf(ob["detour"])); detour != "" {
-		if n.TLS == nil {
-			n.TLS = &TLS{}
-		}
-		n.TLS.SubTLS = "detour"
-	}
-	n.Text = marshalIndent(ob)
+	finalizeSingboxOutboundMeta(typ, ob, alwaysTLS, &n)
 	return n, false, nil
 }
 

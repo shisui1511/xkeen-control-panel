@@ -228,13 +228,10 @@ func (s *Service) ensureCloudKeys(cfg *CloudSubscriptionConfig) (string, map[str
 	return ensureCloudKeys(s.d.Rand, cfg)
 }
 
-// newCloudRequest собирает защищённый HTTPS POST-запрос к шлюзу API v2.
-// Разрешается только схема https:// с непустым хостом; при пустом пути или пути
-// на «/» добавляется сегмент /v1/config. Тело формируется строго через json.Marshal.
-func newCloudRequest(ctx context.Context, target string, cfg CloudSubscriptionConfig, pubKey string) (*http.Request, *url.URL, *nodes.SourceError) {
+func parseCloudTargetURL(target string) (*url.URL, *nodes.SourceError) {
 	u, err := url.Parse(strings.TrimSpace(target))
 	if err != nil || u.Hostname() == "" || !strings.EqualFold(u.Scheme, "https") {
-		return nil, nil, nodes.NewError(nodes.CodeInvalidURL)
+		return nil, nodes.NewError(nodes.CodeInvalidURL)
 	}
 	if u.Path == "" || strings.HasSuffix(u.Path, "/") {
 		trimmed := strings.TrimRight(u.Path, "/")
@@ -245,39 +242,44 @@ func newCloudRequest(ctx context.Context, target string, cfg CloudSubscriptionCo
 		}
 		u.RawPath = ""
 	}
+	return u, nil
+}
+
+func buildCloudRequestPayload(cfg CloudSubscriptionConfig, pubKey string) map[string]any {
 	payload := map[string]any{
 		"os_version": "Linux",
 	}
-	if cfg.ServiceType != "" {
-		payload["service_type"] = cfg.ServiceType
-	}
-	if cfg.ServiceProtocol != "" {
-		payload["service_protocol"] = cfg.ServiceProtocol
-	}
-	if cfg.UserCountryCode != "" {
-		payload["user_country_code"] = cfg.UserCountryCode
-	}
-	if cfg.ServerCountryCode != "" {
-		payload["server_country_code"] = cfg.ServerCountryCode
-	}
-	if pubKey != "" {
-		payload["public_key"] = pubKey
+	for _, kv := range [][2]string{
+		{"service_type", cfg.ServiceType},
+		{"service_protocol", cfg.ServiceProtocol},
+		{"user_country_code", cfg.UserCountryCode},
+		{"server_country_code", cfg.ServerCountryCode},
+		{"public_key", pubKey},
+		{"api_key", cfg.APIKey},
+	} {
+		if kv[1] != "" {
+			payload[kv[0]] = kv[1]
+		}
 	}
 	if len(cfg.AuthData) > 0 {
-		if len(cfg.AuthData) == 1 {
-			if raw, ok := cfg.AuthData["raw"].(string); ok {
-				payload["auth_data"] = raw
-			} else {
-				payload["auth_data"] = cfg.AuthData
-			}
+		if raw, ok := cfg.AuthData["raw"].(string); ok && len(cfg.AuthData) == 1 {
+			payload["auth_data"] = raw
 		} else {
 			payload["auth_data"] = cfg.AuthData
 		}
 	}
-	if cfg.APIKey != "" {
-		payload["api_key"] = cfg.APIKey
+	return payload
+}
+
+// newCloudRequest собирает защищённый HTTPS POST-запрос к шлюзу API v2.
+// Разрешается только схема https:// с непустым хостом; при пустом пути или пути
+// на «/» добавляется сегмент /v1/config. Тело формируется строго через json.Marshal.
+func newCloudRequest(ctx context.Context, target string, cfg CloudSubscriptionConfig, pubKey string) (*http.Request, *url.URL, *nodes.SourceError) {
+	u, serr := parseCloudTargetURL(target)
+	if serr != nil {
+		return nil, nil, serr
 	}
-	body, err := json.Marshal(payload)
+	body, err := json.Marshal(buildCloudRequestPayload(cfg, pubKey))
 	if err != nil {
 		return nil, nil, nodes.NewError(nodes.CodeInvalidURL)
 	}
@@ -345,6 +347,118 @@ func (s *Service) fetchCloudRaw(ctx context.Context, target string, cfg CloudSub
 	return res
 }
 
+func isCloudHTMLResponse(status int, header http.Header, body []byte) bool {
+	if status < 200 || status >= 300 {
+		return false
+	}
+	ct := strings.ToLower(header.Get("Content-Type"))
+	if strings.Contains(ct, "text/html") || strings.Contains(ct, "application/xhtml+xml") {
+		return true
+	}
+	head := strings.ToLower(strings.TrimSpace(string(body[:min(len(body), 512)])))
+	if strings.HasPrefix(head, "<!doctype html") || strings.HasPrefix(head, "<html") {
+		return true
+	}
+	for _, p := range htmlPrefixes {
+		if strings.HasPrefix(head, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseCloudJSONEnvelope(trimmed []byte) (map[string]any, *nodes.SourceError) {
+	if len(trimmed) > maxCloudFetchBody {
+		return nil, nodes.NewError(nodes.CodeTooLarge, "unit", "bytes", "limit", strconv.Itoa(maxCloudFetchBody))
+	}
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, nil
+	}
+	if !nodes.WithinJSONDepth(trimmed, maxDiagJSONDepth) {
+		return nil, nodes.NewError(nodes.CodeJSONError)
+	}
+	var doc map[string]any
+	_ = json.Unmarshal(trimmed, &doc)
+	return doc, nil
+}
+
+func classifyCloudStatus(status int, doc map[string]any, cfg CloudSubscriptionConfig, now time.Time) *nodes.SourceError {
+	effStatus := status
+	if doc != nil {
+		if js := cloudJSONInt(doc["http_status"]); js >= 100 && js < 600 && (effStatus < 400 || js >= 400) {
+			effStatus = js
+		}
+	}
+	if effStatus == http.StatusPaymentRequired && isCloudCaptcha(doc) {
+		e := nodes.NewError(nodes.CodeCaptchaRequired)
+		e.HTTPStatus = effStatus
+		return e
+	}
+	if effStatus == http.StatusUnprocessableEntity && isCloudExpired(doc) {
+		e := nodes.NewError(nodes.CodeExpired, "date", cloudExpiredDate(doc, cfg, now))
+		e.HTTPStatus = effStatus
+		return e
+	}
+	return classifyStatus(effStatus)
+}
+
+func extractCloudRawConfig(doc map[string]any, trimmed []byte) (string, *nodes.SourceError) {
+	if len(trimmed) == 0 {
+		return "", nodes.NewError(nodes.CodeEmptyResponse)
+	}
+	if doc == nil {
+		if len(trimmed) >= 6 && strings.EqualFold(string(trimmed[:6]), "vpn://") {
+			return string(trimmed), nil
+		}
+		return "", nodes.NewError(nodes.CodeUnrecognized)
+	}
+	switch v := doc["config"].(type) {
+	case string:
+		raw := strings.TrimSpace(v)
+		if raw == "" {
+			return "", nodes.NewError(nodes.CodeEmptyResponse)
+		}
+		return raw, nil
+	case map[string]any:
+		formatted, ok := nodes.FormatJSONLimited(v, maxDiagBody)
+		if !ok {
+			return "", nodes.NewError(nodes.CodeTooLarge, "unit", "bytes", "limit", strconv.Itoa(maxDiagBody))
+		}
+		return formatted, nil
+	default:
+		if doc["containers"] != nil {
+			return string(trimmed), nil
+		}
+		if len(doc) == 0 {
+			return "", nodes.NewError(nodes.CodeEmptyResponse)
+		}
+		return "", nodes.NewError(nodes.CodeUnrecognized)
+	}
+}
+
+func buildCloudParsedOutcome(res nodes.ParseResult) (parsed, *nodes.SourceError) {
+	working, stubs := nodes.SplitStubs(res.Nodes)
+	out := parsed{
+		Format:  res.Format,
+		Working: working,
+		Total:   len(res.Nodes),
+		Stubs:   stubs,
+		Skipped: len(res.Skipped),
+		Result:  res,
+	}
+	if len(working) > 0 {
+		return out, nil
+	}
+	switch {
+	case stubs > 0:
+		return out, nodes.NewError(nodes.CodeAllStubs)
+	case len(res.Skipped) > 0:
+		return out, skippedSourceError(res.Skipped[0])
+	default:
+		return out, nodes.NewError(nodes.CodeEmptyResponse)
+	}
+}
+
 // evaluateCloudResponse разбирает ответ облачного шлюза API v2: классифицирует
 // HTTP-статус и вложенный JSON http_status (402 CAPTCHA, 422 истекшая подписка
 // с датой YYYY-MM-DD, 401/403 auth, 5xx), распаковывает поле config через
@@ -358,96 +472,21 @@ func evaluateCloudResponse(
 	vars map[string]string,
 	now time.Time,
 ) (parsed, Meta, *nodes.SourceError) {
-	if status >= 200 && status < 300 {
-		ct := strings.ToLower(header.Get("Content-Type"))
-		if strings.Contains(ct, "text/html") || strings.Contains(ct, "application/xhtml+xml") {
-			return parsed{}, Meta{}, nodes.NewError(nodes.CodeHTMLResponse)
-		}
-		head := strings.ToLower(strings.TrimSpace(string(body[:min(len(body), 512)])))
-		if strings.HasPrefix(head, "<!doctype html") || strings.HasPrefix(head, "<html") {
-			return parsed{}, Meta{}, nodes.NewError(nodes.CodeHTMLResponse)
-		}
-		for _, p := range htmlPrefixes {
-			if strings.HasPrefix(head, p) {
-				return parsed{}, Meta{}, nodes.NewError(nodes.CodeHTMLResponse)
-			}
-		}
+	if isCloudHTMLResponse(status, header, body) {
+		return parsed{}, Meta{}, nodes.NewError(nodes.CodeHTMLResponse)
 	}
 
-	var doc map[string]any
 	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) > maxCloudFetchBody {
-		return parsed{}, Meta{}, nodes.NewError(nodes.CodeTooLarge, "unit", "bytes", "limit", strconv.Itoa(maxCloudFetchBody))
-	}
-	if len(trimmed) > 0 && trimmed[0] == '{' {
-		if !nodes.WithinJSONDepth(trimmed, maxDiagJSONDepth) {
-			return parsed{}, Meta{}, nodes.NewError(nodes.CodeJSONError)
-		}
-		_ = json.Unmarshal(trimmed, &doc)
-	}
-
-	effStatus := status
-	if doc != nil {
-		if js := cloudJSONInt(doc["http_status"]); js >= 100 && js < 600 {
-			if effStatus < 400 || js >= 400 {
-				effStatus = js
-			}
-		}
-	}
-
-	if effStatus == http.StatusPaymentRequired {
-		if isCloudCaptcha(doc) {
-			e := nodes.NewError(nodes.CodeCaptchaRequired)
-			e.HTTPStatus = effStatus
-			return parsed{}, Meta{}, e
-		}
-		return parsed{}, Meta{}, classifyStatus(effStatus)
-	}
-	if effStatus == http.StatusUnprocessableEntity {
-		if isCloudExpired(doc) {
-			expDate := cloudExpiredDate(doc, cfg, now)
-			e := nodes.NewError(nodes.CodeExpired, "date", expDate)
-			e.HTTPStatus = effStatus
-			return parsed{}, Meta{}, e
-		}
-		return parsed{}, Meta{}, classifyStatus(effStatus)
-	}
-	if serr := classifyStatus(effStatus); serr != nil {
+	doc, serr := parseCloudJSONEnvelope(trimmed)
+	if serr != nil {
 		return parsed{}, Meta{}, serr
 	}
-
-	if len(trimmed) == 0 {
-		return parsed{}, Meta{}, nodes.NewError(nodes.CodeEmptyResponse)
+	if serr := classifyCloudStatus(status, doc, cfg, now); serr != nil {
+		return parsed{}, Meta{}, serr
 	}
-
-	var rawConfig string
-	if doc != nil {
-		switch v := doc["config"].(type) {
-		case string:
-			rawConfig = strings.TrimSpace(v)
-		case map[string]any:
-			formatted, ok := nodes.FormatJSONLimited(v, maxDiagBody)
-			if !ok {
-				return parsed{}, Meta{}, nodes.NewError(nodes.CodeTooLarge, "unit", "bytes", "limit", strconv.Itoa(maxDiagBody))
-			}
-			rawConfig = formatted
-		default:
-			if doc["containers"] != nil {
-				rawConfig = string(trimmed)
-			} else if len(doc) == 0 {
-				return parsed{}, Meta{}, nodes.NewError(nodes.CodeEmptyResponse)
-			} else {
-				return parsed{}, Meta{}, nodes.NewError(nodes.CodeUnrecognized)
-			}
-		}
-	} else if len(trimmed) >= 6 && strings.EqualFold(string(trimmed[:6]), "vpn://") {
-		rawConfig = string(trimmed)
-	} else {
-		return parsed{}, Meta{}, nodes.NewError(nodes.CodeUnrecognized)
-	}
-
-	if rawConfig == "" {
-		return parsed{}, Meta{}, nodes.NewError(nodes.CodeEmptyResponse)
+	rawConfig, serr := extractCloudRawConfig(doc, trimmed)
+	if serr != nil {
+		return parsed{}, Meta{}, serr
 	}
 
 	res, nestedCloud, _, err := nodes.ParseVPNWithVars(rawConfig, maxDiagBody, vars)
@@ -462,27 +501,11 @@ func evaluateCloudResponse(
 		return parsed{Format: "vpn", Result: res}, Meta{}, nodes.NewError(nodes.CodeVPNCloudActivationRequired)
 	}
 
-	working, stubs := nodes.SplitStubs(res.Nodes)
-	out := parsed{
-		Format:  res.Format,
-		Working: working,
-		Total:   len(res.Nodes),
-		Stubs:   stubs,
-		Skipped: len(res.Skipped),
-		Result:  res,
+	out, serr := buildCloudParsedOutcome(res)
+	if serr != nil {
+		return out, Meta{}, serr
 	}
-	if len(working) == 0 {
-		switch {
-		case stubs > 0:
-			return out, Meta{}, nodes.NewError(nodes.CodeAllStubs)
-		case len(res.Skipped) > 0:
-			return out, Meta{}, skippedSourceError(res.Skipped[0])
-		}
-		return out, Meta{}, nodes.NewError(nodes.CodeEmptyResponse)
-	}
-
-	meta := buildCloudMeta(header, doc, working, cfg, now)
-	return out, meta, nil
+	return out, buildCloudMeta(header, doc, out.Working, cfg, now), nil
 }
 
 // fetchCloudAll выполняет ровно один HTTP POST к облачному шлюзу API v2 и

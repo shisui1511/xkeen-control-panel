@@ -216,6 +216,74 @@ func decodeBase64Body(body []byte) (string, bool) {
 // патологических глубоко вложенных массивах/объектах).
 const maxDiagJSONDepth = 64
 
+func formatDiagRedactedDoc(doc map[string]any, extra []string) (string, []string, bool) {
+	if pretty, ok := nodes.FormatJSONLimited(doc, maxDiagBody); ok {
+		return pretty, extra, true
+	}
+	return `{"config":"vpn://[REDACTED]"}`, extra, true
+}
+
+func expandDiagVPNJSONEnvelope(trimmed, format string) (string, []string, bool) {
+	if len(trimmed) > maxDiagBody || !nodes.WithinJSONDepth([]byte(trimmed), maxDiagJSONDepth) {
+		if format == "vpn" || looksLikeCloudConfigEnvelope(trimmed) {
+			return `{"config":"vpn://[REDACTED]"}`, nil, true
+		}
+		return "", nil, false
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &doc); err != nil || doc == nil {
+		return "", nil, false
+	}
+	cfgStr, ok := doc["config"].(string)
+	if !ok {
+		return "", nil, false
+	}
+	cs := strings.TrimSpace(cfgStr)
+	if cs == "" || (!hasVPNPrefix(cs) && strings.HasPrefix(cs, "{")) {
+		return "", nil, false
+	}
+	unpacked, serr := nodes.UnpackVPNPayload(cs, maxDiagBody)
+	if serr != nil || !nodes.WithinJSONDepth(unpacked, maxDiagJSONDepth) {
+		doc["config"] = "vpn://[REDACTED]"
+		return formatDiagRedactedDoc(doc, collectDiagJSONSecrets(doc))
+	}
+	var inner any
+	if err := json.Unmarshal(unpacked, &inner); err != nil {
+		// Распакованное поле не является валидным JSON: не оставляем сырую
+		// строку внутри doc["config"] (чтобы избежать двойного экранирования
+		// секретов), а закрываем контейнер fail-closed.
+		doc["config"] = "vpn://[REDACTED]"
+		extra := append(collectDiagJSONSecrets(doc), collectDiagTextSecrets(string(unpacked))...)
+		return formatDiagRedactedDoc(doc, extra)
+	}
+	// Собираем секреты внешнего doc и вложенного inner раздельно с depth=0,
+	// чтобы суммарная глубина > maxDiagJSONDepth после объединения не скрывала
+	// вложенные учётные данные.
+	doc["config"] = nil
+	extra := append(collectDiagJSONSecrets(doc), collectDiagJSONSecrets(inner)...)
+	doc["config"] = inner
+	if pretty, ok := nodes.FormatJSONLimited(doc, maxDiagBody); ok {
+		return pretty, extra, true
+	}
+	return string(unpacked), extra, true
+}
+
+func expandDiagVPNStandalone(trimmed string) (string, []string, bool) {
+	unpacked, serr := nodes.UnpackVPNPayload(trimmed, maxDiagBody)
+	if serr != nil || !nodes.WithinJSONDepth(unpacked, maxDiagJSONDepth) {
+		return "vpn://[REDACTED]", nil, true
+	}
+	var inner any
+	if err := json.Unmarshal(unpacked, &inner); err == nil {
+		extra := collectDiagJSONSecrets(inner)
+		if pretty, ok := nodes.FormatJSONLimited(inner, maxDiagBody); ok {
+			return pretty, extra, true
+		}
+		return string(unpacked), extra, true
+	}
+	return string(unpacked), collectDiagTextSecrets(string(unpacked)), true
+}
+
 // expandDiagVPNBody раскрывает контейнер vpn:// (как самостоятельный, так и
 // вложенный в поле "config" JSON-ответа облачного шлюза, с префиксом vpn:// или
 // в виде чистого base64 qCompress) в форматированный JSON в пределах maxDiagBody
@@ -228,67 +296,12 @@ func expandDiagVPNBody(raw []byte, format string) (string, []string, bool) {
 		return "", nil, false
 	}
 	if strings.HasPrefix(trimmed, "{") {
-		if len(trimmed) > maxDiagBody || !nodes.WithinJSONDepth([]byte(trimmed), maxDiagJSONDepth) {
-			if format == "vpn" || looksLikeCloudConfigEnvelope(trimmed) {
-				return `{"config":"vpn://[REDACTED]"}`, nil, true
-			}
-		} else {
-			var doc map[string]any
-			if err := json.Unmarshal([]byte(trimmed), &doc); err == nil && doc != nil {
-				if cfgStr, ok := doc["config"].(string); ok {
-					cs := strings.TrimSpace(cfgStr)
-					if cs != "" && (hasVPNPrefix(cs) || !strings.HasPrefix(cs, "{")) {
-						unpacked, serr := nodes.UnpackVPNPayload(cs, maxDiagBody)
-						if serr != nil || !nodes.WithinJSONDepth(unpacked, maxDiagJSONDepth) {
-							doc["config"] = "vpn://[REDACTED]"
-							extra := collectDiagJSONSecrets(doc)
-							if pretty, ok := nodes.FormatJSONLimited(doc, maxDiagBody); ok {
-								return pretty, extra, true
-							}
-							return `{"config":"vpn://[REDACTED]"}`, extra, true
-						}
-						var inner any
-						if err := json.Unmarshal(unpacked, &inner); err != nil {
-							// Распакованное поле не является валидным JSON: не оставляем сырую
-							// строку внутри doc["config"] (чтобы избежать двойного экранирования
-							// секретов), а закрываем контейнер fail-closed.
-							doc["config"] = "vpn://[REDACTED]"
-							extra := append(collectDiagJSONSecrets(doc), collectDiagTextSecrets(string(unpacked))...)
-							if pretty, ok := nodes.FormatJSONLimited(doc, maxDiagBody); ok {
-								return pretty, extra, true
-							}
-							return `{"config":"vpn://[REDACTED]"}`, extra, true
-						}
-						// Собираем секреты внешнего doc и вложенного inner раздельно с depth=0,
-						// чтобы суммарная глубина > maxDiagJSONDepth после объединения не скрывала
-						// вложенные учётные данные.
-						doc["config"] = nil
-						extra := collectDiagJSONSecrets(doc)
-						extra = append(extra, collectDiagJSONSecrets(inner)...)
-						doc["config"] = inner
-						if pretty, ok := nodes.FormatJSONLimited(doc, maxDiagBody); ok {
-							return pretty, extra, true
-						}
-						return string(unpacked), extra, true
-					}
-				}
-			}
+		if body, extra, ok := expandDiagVPNJSONEnvelope(trimmed, format); ok {
+			return body, extra, true
 		}
 	}
 	if format == "vpn" || hasVPNPrefix(trimmed) {
-		unpacked, serr := nodes.UnpackVPNPayload(trimmed, maxDiagBody)
-		if serr != nil || !nodes.WithinJSONDepth(unpacked, maxDiagJSONDepth) {
-			return "vpn://[REDACTED]", nil, true
-		}
-		var inner any
-		if err := json.Unmarshal(unpacked, &inner); err == nil {
-			extra := collectDiagJSONSecrets(inner)
-			if pretty, ok := nodes.FormatJSONLimited(inner, maxDiagBody); ok {
-				return pretty, extra, true
-			}
-			return string(unpacked), extra, true
-		}
-		return string(unpacked), collectDiagTextSecrets(string(unpacked)), true
+		return expandDiagVPNStandalone(trimmed)
 	}
 	return "", nil, false
 }
