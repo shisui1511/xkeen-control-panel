@@ -423,7 +423,10 @@
   async function installUpdate() {
     installing = true;
     try {
-      await apiFetchJSON(`/api/update/install?channel=${channel}`, { method: 'POST' });
+      await apiFetchJSON(`/api/update/install?channel=${channel}`, {
+        method: 'POST',
+        timeoutMs: 120_000
+      });
       startStatusSSE();
     } catch (e: any) {
       installing = false;
@@ -448,7 +451,8 @@
       await apiFetchJSON('/api/update/rollback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ backup: backup.name })
+        body: JSON.stringify({ backup: backup.name }),
+        timeoutMs: 120_000
       });
       startStatusSSE();
     } catch (e: any) {

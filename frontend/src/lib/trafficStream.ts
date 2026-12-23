@@ -1,5 +1,5 @@
 import { get, writable, type Readable } from 'svelte/store';
-import { mihomoApiReady } from '../stores';
+import { fetchCapabilities, mihomoApiReady } from '../stores';
 import { isServiceRestarting } from './serviceGrace';
 
 export interface TrafficPeaks {
@@ -62,6 +62,8 @@ export class TrafficStreamManager {
   private readonly RESTART_RETRY_MS = 1500;
   private disconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   private readonly DISCONNECT_GRACE_MS = 5000;
+  private readonly CAP_SYNC_THROTTLE_MS = 3000;
+  private lastCapSyncAt = 0;
 
   // Гейт подключения: пока закрыт (ядро не Mihomo или конфликт ядер), сокет не открывается
   // и не переподключается — иначе сервер заваливает отказами 409.
@@ -92,8 +94,8 @@ export class TrafficStreamManager {
     // Immediately deliver current state to new subscriber
     fn({ ...this.state });
 
-    // Connect if this is the first subscriber
-    if (this.subscribers.size === 1 && (!this.ws || this.ws.readyState === WebSocket.CLOSED)) {
+    // Connect if there are subscribers and socket is not active
+    if (this.subscribers.size > 0 && (!this.ws || this.ws.readyState === WebSocket.CLOSED)) {
       this.connect();
     }
 
@@ -158,8 +160,10 @@ export class TrafficStreamManager {
       const url = `${protocol}//${host}/api/traffic/ws`;
 
       this.ws = new WebSocket(url);
+      let openedThisAttempt = false;
 
       this.ws.onopen = () => {
+        openedThisAttempt = true;
         this.reconnectDelay = 1000;
         this.updateState({ connected: true });
       };
@@ -202,6 +206,15 @@ export class TrafficStreamManager {
       this.ws.onclose = () => {
         this.lastTickTime = 0;
         this.updateState({ connected: false });
+        // Быстрый отказ до onopen (например, 409 после смены ядра на Xray в другой вкладке):
+        // дросселируемо перечитываем capabilities, чтобы закрыть гейт mihomoApiReady без шторма.
+        if (!openedThisAttempt && this.gateOpen) {
+          const now = Date.now();
+          if (now - this.lastCapSyncAt >= this.CAP_SYNC_THROTTLE_MS) {
+            this.lastCapSyncAt = now;
+            void fetchCapabilities();
+          }
+        }
         if (this.subscribers.size > 0) {
           this.scheduleReconnect();
         }
@@ -263,6 +276,7 @@ export class TrafficStreamManager {
       }
       this.ws = null;
     }
+    this.reconnectDelay = 1000;
     this.updateState({ connected: false, up: 0, down: 0 });
     this.lastTickTime = 0;
   }
@@ -285,6 +299,7 @@ export class TrafficStreamManager {
     this.state = { ...initialTrafficState };
     this.stateStore.set(this.state);
     this.reconnectDelay = 1000;
+    this.lastCapSyncAt = 0;
   }
 }
 

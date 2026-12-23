@@ -67,7 +67,13 @@
       const outcomes: RefreshOutcome[] = [];
       for (const id of ids) {
         try {
-          outcomes.push(await post<RefreshOutcome>('/api/configlayer/sources/refresh', { id }));
+          outcomes.push(
+            await post<RefreshOutcome>(
+              '/api/configlayer/sources/refresh',
+              { id },
+              { timeoutMs: 90_000 }
+            )
+          );
         } catch (e: any) {
           if (e?.status === 401) return;
           handleLayerError(e);
@@ -192,7 +198,8 @@
       const meta = await apiFetchJSON<{ id: string }>('/api/snapshots/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ label: `dashboard-backup-${dateStr}` })
+        body: JSON.stringify({ label: `dashboard-backup-${dateStr}` }),
+        timeoutMs: 120_000
       });
       if (meta && meta.id) {
         window.location.href = `/api/snapshots/${meta.id}/download`;
@@ -221,7 +228,7 @@
           disabled={isRefreshingSubs}
           title={$t('dash.qa_refresh_subs_sub')}
         >
-          <div class="qa-icon-wrap" class:is-loading={isRefreshingSubs}>
+          <div class={['qa-icon-wrap', { 'is-loading': isRefreshingSubs }]}>
             {#if isRefreshingSubs}
               <Spinner size={14} tone="current" />
             {:else}
@@ -243,7 +250,7 @@
           disabled={isTestingLatency || !$mihomoApiReady}
           title={offlineTitle ?? $t('dash.qa_latency_test_sub')}
         >
-          <div class="qa-icon-wrap" class:is-loading={isTestingLatency}>
+          <div class={['qa-icon-wrap', { 'is-loading': isTestingLatency }]}>
             {#if isTestingLatency}
               <Spinner size={14} tone="current" />
             {:else}
@@ -269,7 +276,7 @@
           disabled={isResettingSessions || !$mihomoApiReady}
           title={offlineTitle ?? $t('dash.qa_reset_sessions_sub')}
         >
-          <div class="qa-icon-wrap icon-wrap-danger" class:is-loading={isResettingSessions}>
+          <div class={['qa-icon-wrap', 'icon-wrap-danger', { 'is-loading': isResettingSessions }]}>
             {#if isResettingSessions}
               <Spinner size={14} tone="current" />
             {:else}
@@ -295,7 +302,7 @@
           disabled={isCreatingBackup}
           title={$t('dash.qa_backup_sub')}
         >
-          <div class="qa-icon-wrap" class:is-loading={isCreatingBackup}>
+          <div class={['qa-icon-wrap', { 'is-loading': isCreatingBackup }]}>
             {#if isCreatingBackup}
               <Spinner size={14} tone="current" />
             {:else}

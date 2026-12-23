@@ -414,12 +414,12 @@ export function fetchOutput(job: 'ug' | 'jq', from: number): Promise<OutputChunk
 
 /** «Обновить сейчас»: xkeen -ug под замком слоя; вывод читается опросом fetchOutput. */
 export function runUpdate(): Promise<RunView> {
-  return post<RunView>(`${BASE}/run`, {}).finally(() => void loadGeodata());
+  return post<RunView>(`${BASE}/run`, {}, { timeoutMs: 120_000 }).finally(() => void loadGeodata());
 }
 
 /** «Установить jq»: opkg install jq; вывод читается опросом fetchOutput('jq', …). */
 export function installJQ(): Promise<RunView> {
-  return post<RunView>(`${BASE}/jq`, {}).finally(() => void loadGeodata());
+  return post<RunView>(`${BASE}/jq`, {}, { timeoutMs: 120_000 }).finally(() => void loadGeodata());
 }
 
 export function saveSchedule(input: ScheduleInput): Promise<View> {
@@ -433,7 +433,7 @@ export function cronAction(action: 'adopt' | 'keep' | 'remove' | 'give'): Promis
 
 /** Проверка источника тем же путём, что загрузка XKeen; файл и ссылка не сохраняются. */
 export function probeSource(file: string, url: string, mode: 'add' | 'edit'): Promise<ProbeResult> {
-  return post<ProbeResult>(`${BASE}/probe`, { file, url, mode });
+  return post<ProbeResult>(`${BASE}/probe`, { file, url, mode }, { timeoutMs: 120_000 });
 }
 
 /** Предпросмотр записи в xkeen.json: до и после, потеря комментариев, отпечаток base. */
@@ -452,12 +452,16 @@ export function writeOp(
   acceptCommentLoss: boolean,
   updateNow: boolean
 ): Promise<View> {
-  return post<View>(`${BASE}/write`, {
-    op,
-    base,
-    accept_comment_loss: acceptCommentLoss,
-    update_now: updateNow
-  }).then(acceptView, (err: unknown) => {
+  return post<View>(
+    `${BASE}/write`,
+    {
+      op,
+      base,
+      accept_comment_loss: acceptCommentLoss,
+      update_now: updateNow
+    },
+    updateNow ? { timeoutMs: 120_000 } : undefined
+  ).then(acceptView, (err: unknown) => {
     void loadGeodata();
     throw err;
   });

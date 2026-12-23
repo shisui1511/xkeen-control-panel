@@ -92,7 +92,8 @@
         headers: {
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ command })
+        body: JSON.stringify({ command }),
+        timeoutMs: 200_000
       });
       const result: CommandResult = await res.json();
       output = result.output || result.error;

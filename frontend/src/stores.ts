@@ -75,11 +75,11 @@ export const conflictVisible = derived([isConflict, isServiceRestarting], ([c, r
 // каждом такте (10 с). Общий гейт опросов: usePoller(..., { enabledWhen: mihomoApiReady }).
 export type MihomoApiState = 'unknown' | 'up' | 'down';
 export const mihomoApiState = writable<MihomoApiState>('unknown');
-// В конфликте живые маршруты Mihomo отвечают 409 — опросы прокси и WebSocket трафика
-// не идут (гейт закрыт), даже если api_reachable истинен.
+// Живые маршруты Mihomo отвечают 409 при активном Xray, none и в конфликте ядер —
+// опросы прокси и WebSocket трафика идут только при активном Mihomo (гейт закрыт иначе).
 export const mihomoApiReady = derived(
   [mihomoApiState, activeKernelState],
-  ([s, k]) => s === 'up' && k !== 'conflict'
+  ([s, k]) => s === 'up' && k === 'mihomo'
 );
 // Совместимость с Sidebar и быстрым стартом дашборда: прежний boolean по смыслу «up».
 export const mihomoApiAvailable = derived(mihomoApiState, (s) => s === 'up');
