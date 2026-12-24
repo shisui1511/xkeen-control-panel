@@ -56,7 +56,7 @@ func (a *API) ConsoleExecute(w http.ResponseWriter, r *http.Request) {
 				a.xkeenSvc.MarkRestartWindowFor("mihomo")
 			case "-xray":
 				a.xkeenSvc.MarkRestartWindowFor("xray")
-			case "-restart", "-start", "-dns", "-ipv6", "-tp", "-ux auto", "-um auto", "-ug":
+			case "-restart", "-start", "-dns", "-ipv6", "-tp", "-uk auto", "-ux auto", "-um auto", "-ug":
 				a.xkeenSvc.MarkRestartWindow()
 			}
 			defer a.xkeenSvc.NotifyLifecycle()
@@ -67,7 +67,7 @@ func (a *API) ConsoleExecute(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result, err := a.consoleSvc.ExecuteContext(r.Context(), req.Command)
-	// Команды XKeen (-xbr, -mbr, -uk и т. п.) делают манифест слоя недостоверным,
+	// Команды XKeen (-xbr, -mbr, -uk auto и т. п.) делают манифест слоя недостоверным,
 	// в том числе при ненулевом коде выхода (частичное восстановление).
 	if !strings.HasPrefix(req.Command, "__diag:") {
 		a.layerRequestCheck()

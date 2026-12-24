@@ -646,14 +646,27 @@ func TestRouterCoresMihomoSeedRoundTrip(t *testing.T) {
 		if len(checkWithAuth) != 0 {
 			t.Fatalf("CheckMihomo с authentication в other: %+v", checkWithAuth)
 		}
+		// skip-auth-prefixes вне loopback отключает authentication для LAN -> inbound_lan_no_auth.
+		checkSkipAuth := CheckMihomo(configlayer.Input{
+			Sections: rtMihomoSeedSections(t, map[string]json.RawMessage{
+				"main":  draftMain,
+				"other": json.RawMessage(`{"authentication":["u:p"],"skip-auth-prefixes":["0.0.0.0/0"]}`),
+			}, "main", "other"),
+		}, configlayer.InstalledKernels{Mihomo: true})
+		if len(checkSkipAuth) != 1 || checkSkipAuth[0].Code != configlayer.IssueInboundLANNoAuth {
+			t.Fatalf("CheckMihomo skip-auth-prefixes 0.0.0.0/0 не отклонён: %+v", checkSkipAuth)
+		}
 
-		// LAN listener (socks/http/mixed) без users/authentication -> inbound_lan_no_auth.
+		// LAN listener (socks/http/mixed) без собственного users (даже при наличии корневого authentication) -> inbound_lan_no_auth.
 		lanInbounds := json.RawMessage(`{"listeners":[{"name":"lan-socks","type":"socks","port":1080,"listen":"0.0.0.0"}]}`)
 		checkLanListener := CheckMihomo(configlayer.Input{
-			Sections: rtMihomoSeedSections(t, map[string]json.RawMessage{"inbounds": lanInbounds}, "inbounds"),
+			Sections: rtMihomoSeedSections(t, map[string]json.RawMessage{
+				"inbounds": lanInbounds,
+				"other":    json.RawMessage(`{"authentication":["u:p"]}`),
+			}, "inbounds", "other"),
 		}, configlayer.InstalledKernels{Mihomo: true})
 		if len(checkLanListener) != 1 || checkLanListener[0].Code != configlayer.IssueInboundLANNoAuth {
-			t.Fatalf("CheckMihomo LAN listener без users: %+v", checkLanListener)
+			t.Fatalf("CheckMihomo LAN listener без собственного users: %+v", checkLanListener)
 		}
 		// Loopback listener и LAN listener с users -> 0 проблем.
 		okListeners := json.RawMessage(`{"listeners":[{"name":"loop-socks","type":"socks","port":1080,"listen":"127.0.0.1"},{"name":"lan-mixed","type":"mixed","port":1081,"listen":"0.0.0.0","users":[{"username":"u","password":"p"}]}]}`)

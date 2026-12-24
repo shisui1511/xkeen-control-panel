@@ -204,9 +204,9 @@ const (
 // отсутствующая патч-часть читается как 0 («2.0» → 2.0.0).
 var versionRe = regexp.MustCompile(`^v?(\d+)\.(\d+)(?:\.(\d+))?`)
 
-// xkeenPrefixRe снимает ведущий префикс «XKeen » / «Версия XKeen » / «Version XKeen »
-// из вывода `xkeen -v` (например, «XKeen 2.2 Stable» → «2.2 Stable»).
-var xkeenPrefixRe = regexp.MustCompile(`(?i)^(?:(?:Версия|Version)\s+)?XKeen\s+`)
+// xkeenPrefixRe снимает ведущий префикс имени бинарника/службы («XKeen »,
+// «Версия XKeen », «Xray », «Mihomo Meta » и т. п.) из сырого вывода версии.
+var xkeenPrefixRe = regexp.MustCompile(`(?i)^(?:(?:(?:Версия|Version)\s+)?XKeen|Xray|Mihomo(?:\s+Meta)?)\s+`)
 
 // ParseKernelVersion разбирает сырую строку версии. Пустая строка, Alpha-сборка
 // Mihomo («alpha-<хэш>») и всё нераспознанное («unknown», «error») дают

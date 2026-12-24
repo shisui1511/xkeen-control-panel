@@ -135,13 +135,6 @@ func canonicalKernelName(name string) (string, error) {
 	}
 }
 
-func safeTempPath(name string) (string, error) {
-	if strings.Contains(name, "..") || strings.Contains(name, "/") || strings.Contains(name, "\\") {
-		return "", errors.New("invalid temp file name")
-	}
-	return filepath.Join(os.TempDir(), name), nil
-}
-
 // versionCache holds the detected version string and its expiry time.
 // Access must be protected by the KernelService mutex (or the caller's lock).
 type versionCache struct {
@@ -1115,13 +1108,22 @@ func selectBestStableRelease(releases []githubKernelRelease) (githubKernelReleas
 var mihomoAlphaAssetRe = regexp.MustCompile(`^mihomo-linux-[a-z0-9-]+-(alpha-[0-9a-f]+)\.gz$`)
 
 // previewVersion — версия pre-release: semver из тега, а для плавающего тега
-// mihomo (Prerelease-Alpha) — alpha-<sha> из имени ассета.
+// mihomo (Prerelease-Alpha) — alpha-<sha> из имени ассета (приоритетно для
+// целевой архитектуры роутера).
 func previewVersion(name string, rel githubKernelRelease) string {
 	v := strings.TrimPrefix(rel.TagName, "v")
 	if isValidSemver(v) {
 		return v
 	}
 	if name == "mihomo" {
+		archPrefix := "mihomo-linux-" + kernelAssetArch(runtime.GOARCH) + "-"
+		for _, a := range rel.Assets {
+			if strings.HasPrefix(a.Name, archPrefix) {
+				if m := mihomoAlphaAssetRe.FindStringSubmatch(a.Name); m != nil {
+					return m[1]
+				}
+			}
+		}
 		for _, a := range rel.Assets {
 			if m := mihomoAlphaAssetRe.FindStringSubmatch(a.Name); m != nil {
 				return m[1]
@@ -1295,101 +1297,20 @@ func (s *KernelService) checkLatest(ctx context.Context, name string, quiet bool
 	// which produced a false "up to date" instead of surfacing the real preview.
 	const previewReleaseWindow = 30
 
-	apiURL := fmt.Sprintf("%s/repos/%s/releases/latest", githubBase, repo)
-	if channel != "stable" {
-		apiURL = fmt.Sprintf("%s/repos/%s/releases?per_page=%d", githubBase, repo, previewReleaseWindow)
-	}
-
-	client := utils.SafeHTTPClient(15 * time.Second)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
-	if err != nil {
-		return fail("Request error: "+err.Error(), err)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fail("GitHub API error: "+err.Error(), err)
-	}
-
+	client := safeHTTPSClient(15 * time.Second)
 	var (
 		latestVersion, latestTag string
 		releaseAssets            []githubKernelAsset
+		fetchMsg                 string
+		fetchErr                 error
 	)
 	if channel == "stable" {
-		needFallback := false
-		switch resp.StatusCode {
-		case http.StatusOK:
-			var release githubKernelRelease
-			decErr := json.NewDecoder(io.LimitReader(resp.Body, githubReleaseBodyLimit)).Decode(&release)
-			_ = resp.Body.Close()
-			if decErr != nil {
-				return fail("Parse error: "+decErr.Error(), decErr)
-			}
-			if isValidStableRelease(release) {
-				latestVersion = strings.TrimPrefix(release.TagName, "v")
-				latestTag = release.TagName
-				releaseAssets = release.Assets
-			} else {
-				needFallback = true
-			}
-		case http.StatusNotFound:
-			_ = resp.Body.Close()
-			needFallback = true
-		default:
-			statusCode := resp.StatusCode
-			_ = resp.Body.Close()
-			return fail(fmt.Sprintf("GitHub API HTTP %d", statusCode), fmt.Errorf("github api: HTTP %d", statusCode))
-		}
-
-		if needFallback {
-			listURL := fmt.Sprintf("%s/repos/%s/releases?per_page=%d", githubBase, repo, previewReleaseWindow)
-			fbReq, err := http.NewRequestWithContext(ctx, http.MethodGet, listURL, nil)
-			if err != nil {
-				return fail("Request error: "+err.Error(), err)
-			}
-			fbResp, err := client.Do(fbReq)
-			if err != nil {
-				return fail("GitHub API error: "+err.Error(), err)
-			}
-			if fbResp.StatusCode != http.StatusOK {
-				statusCode := fbResp.StatusCode
-				_ = fbResp.Body.Close()
-				return fail(fmt.Sprintf("GitHub API HTTP %d", statusCode), fmt.Errorf("github api: HTTP %d", statusCode))
-			}
-			var releases []githubKernelRelease
-			decErr := json.NewDecoder(io.LimitReader(fbResp.Body, githubReleaseBodyLimit)).Decode(&releases)
-			_ = fbResp.Body.Close()
-			if decErr != nil {
-				return fail("Parse error: "+decErr.Error(), decErr)
-			}
-			best, ok := selectBestStableRelease(releases)
-			if !ok {
-				return fail("GitHub API: no valid stable release found", errors.New("github api: no valid stable release found"))
-			}
-			latestVersion = strings.TrimPrefix(best.TagName, "v")
-			latestTag = best.TagName
-			releaseAssets = best.Assets
-		}
+		latestVersion, latestTag, releaseAssets, fetchMsg, fetchErr = fetchStableKernelRelease(ctx, client, githubBase, repo, previewReleaseWindow)
 	} else {
-		// Лимит анонимного API (403), 404 и прочие статусы — ошибка проверки, а не «актуально».
-		if resp.StatusCode != http.StatusOK {
-			statusCode := resp.StatusCode
-			_ = resp.Body.Close()
-			return fail(fmt.Sprintf("GitHub API HTTP %d", statusCode), fmt.Errorf("github api: HTTP %d", statusCode))
-		}
-		var releases []githubKernelRelease
-		decErr := json.NewDecoder(io.LimitReader(resp.Body, githubReleaseBodyLimit)).Decode(&releases)
-		_ = resp.Body.Close()
-		if decErr != nil {
-			return fail("Parse error: "+decErr.Error(), decErr)
-		}
-		for _, rel := range releases {
-			if channel == "preview" && !rel.Draft && rel.Prerelease {
-				if v := previewVersion(name, rel); v != "" {
-					latestVersion, latestTag, releaseAssets = v, rel.TagName, rel.Assets
-					break
-				}
-			}
-		}
+		latestVersion, latestTag, releaseAssets, fetchMsg, fetchErr = fetchPreviewKernelRelease(ctx, client, githubBase, repo, name, channel, previewReleaseWindow)
+	}
+	if fetchErr != nil {
+		return fail(fetchMsg, fetchErr)
 	}
 
 	// On the preview channel, an empty result only means no prerelease tag was
@@ -1432,6 +1353,83 @@ func (s *KernelService) checkLatest(ctx context.Context, name string, quiet bool
 	}
 	s.mu.Unlock()
 	return nil
+}
+
+func fetchKernelReleasesList(ctx context.Context, client *http.Client, listURL string) ([]githubKernelRelease, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, listURL, nil)
+	if err != nil {
+		return nil, "Request error: " + err.Error(), err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, "GitHub API error: " + err.Error(), err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Sprintf("GitHub API HTTP %d", resp.StatusCode), fmt.Errorf("github api: HTTP %d", resp.StatusCode)
+	}
+	var releases []githubKernelRelease
+	if err := json.NewDecoder(io.LimitReader(resp.Body, githubReleaseBodyLimit)).Decode(&releases); err != nil {
+		return nil, "Parse error: " + err.Error(), err
+	}
+	return releases, "", nil
+}
+
+func fetchStableKernelRelease(ctx context.Context, client *http.Client, githubBase, repo string, window int) (string, string, []githubKernelAsset, string, error) {
+	latestURL := fmt.Sprintf("%s/repos/%s/releases/latest", githubBase, repo)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
+	if err != nil {
+		return "", "", nil, "Request error: " + err.Error(), err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", nil, "GitHub API error: " + err.Error(), err
+	}
+	switch resp.StatusCode {
+	case http.StatusOK:
+		var release githubKernelRelease
+		decErr := json.NewDecoder(io.LimitReader(resp.Body, githubReleaseBodyLimit)).Decode(&release)
+		_ = resp.Body.Close()
+		if decErr != nil {
+			return "", "", nil, "Parse error: " + decErr.Error(), decErr
+		}
+		if isValidStableRelease(release) {
+			return strings.TrimPrefix(release.TagName, "v"), release.TagName, release.Assets, "", nil
+		}
+	case http.StatusNotFound:
+		_ = resp.Body.Close()
+	default:
+		statusCode := resp.StatusCode
+		_ = resp.Body.Close()
+		return "", "", nil, fmt.Sprintf("GitHub API HTTP %d", statusCode), fmt.Errorf("github api: HTTP %d", statusCode)
+	}
+
+	listURL := fmt.Sprintf("%s/repos/%s/releases?per_page=%d", githubBase, repo, window)
+	releases, msg, err := fetchKernelReleasesList(ctx, client, listURL)
+	if err != nil {
+		return "", "", nil, msg, err
+	}
+	best, ok := selectBestStableRelease(releases)
+	if !ok {
+		return "", "", nil, "GitHub API: no valid stable release found", errors.New("github api: no valid stable release found")
+	}
+	return strings.TrimPrefix(best.TagName, "v"), best.TagName, best.Assets, "", nil
+}
+
+func fetchPreviewKernelRelease(ctx context.Context, client *http.Client, githubBase, repo, name, channel string, window int) (string, string, []githubKernelAsset, string, error) {
+	listURL := fmt.Sprintf("%s/repos/%s/releases?per_page=%d", githubBase, repo, window)
+	releases, msg, err := fetchKernelReleasesList(ctx, client, listURL)
+	if err != nil {
+		return "", "", nil, msg, err
+	}
+	for _, rel := range releases {
+		if channel == "preview" && !rel.Draft && rel.Prerelease {
+			if v := previewVersion(name, rel); v != "" {
+				return v, rel.TagName, rel.Assets, "", nil
+			}
+		}
+	}
+	return "", "", nil, "", nil
 }
 
 // lockKernel берёт замок операций над ядром (установка, откат, загрузка файла).
@@ -1742,56 +1740,32 @@ func (s *KernelService) runInstall(name string) error {
 		return failKind("Unsupported architecture: "+arch, KernelErrorUnsupportedArch, fmt.Errorf("unsupported architecture: %s", arch))
 	}
 
-	tempFile, err := safeTempPath(filename)
-	if err != nil {
-		return fail("Invalid filename: "+err.Error(), err)
+	tempFile, actualHash, dlMsg, dlErr := s.downloadAndVerifyKernelArchive(&snap, filename, downloadURL)
+	if dlErr != nil {
+		return fail(dlMsg, dlErr)
 	}
-	defer os.Remove(tempFile) // Cleanup archive after extraction
-
-	if err := s.downloadFile(context.Background(), downloadURL, tempFile); err != nil {
-		return fail("Download failed: "+err.Error(), err)
-	}
-
-	// Обязательная сверка SHA-256 архива до распаковки и замены бинарника ядра.
-	releaseTag := snap.LatestTag
-	if releaseTag == "" {
-		releaseTag = "v" + snap.LatestVersion
-	}
-	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	expectedHash, hashErr := s.expectedAssetSHA256(verifyCtx, &snap, releaseTag, filename, downloadURL)
-	verifyCancel()
-	if hashErr != nil {
-		_ = os.Remove(tempFile)
-		return fail("Checksum lookup failed: "+hashErr.Error(), hashErr)
-	}
-	actualHash, sumErr := fileSHA256(tempFile)
-	if sumErr != nil {
-		_ = os.Remove(tempFile)
-		return fail("Checksum calculation failed: "+sumErr.Error(), sumErr)
-	}
-	if subtle.ConstantTimeCompare([]byte(strings.ToLower(actualHash)), []byte(strings.ToLower(expectedHash))) != 1 {
-		_ = os.Remove(tempFile)
-		err := fmt.Errorf("SHA-256 mismatch for %s: expected %s, got %s", filename, expectedHash, actualHash)
-		return fail("Checksum verification failed: "+err.Error(), err)
-	}
+	defer os.Remove(tempFile) // Cleanup archive if extraction or early step exits
 
 	// Extract if needed
 	extractedPath := tempFile
-	if strings.HasSuffix(tempFile, ".zip") {
+	if strings.HasSuffix(filename, ".zip") {
 		s.setStage(name, "installing", KernelStageExtracting, "Extracting...")
 		extracted, err := s.extractZip(tempFile, name)
 		if err != nil {
 			return fail("Extract failed: "+err.Error(), err)
 		}
+		_ = os.Remove(tempFile)
 		extractedPath = extracted
-	} else if strings.HasSuffix(tempFile, ".gz") {
+	} else if strings.HasSuffix(filename, ".gz") {
 		s.setStage(name, "installing", KernelStageExtracting, "Extracting...")
 		extracted, err := s.extractGz(tempFile)
 		if err != nil {
 			return fail("Extract failed: "+err.Error(), err)
 		}
+		_ = os.Remove(tempFile)
 		extractedPath = extracted
 	}
+	_ = actualHash
 
 	// Ensure extracted file is cleaned up if rename fails or it's not moved
 	if extractedPath != tempFile {
@@ -2171,6 +2145,16 @@ func kernelAssetArch(goarch string) string {
 // zipPreferSoftfloat: на MIPS из архива Xray берётся xray_softfloat, если он есть.
 var zipPreferSoftfloat = runtime.GOARCH == "mips" || runtime.GOARCH == "mipsle"
 
+func kernelReleaseTag(name, latestTag, version string) string {
+	if latestTag != "" {
+		return latestTag
+	}
+	if name == "mihomo" && isRollingBuild(version) {
+		return "Prerelease-Alpha"
+	}
+	return "v" + version
+}
+
 func (s *KernelService) buildDownloadURL(k *KernelInfo, arch string) (string, string) {
 	version := k.LatestVersion
 	if version == "" {
@@ -2178,10 +2162,7 @@ func (s *KernelService) buildDownloadURL(k *KernelInfo, arch string) (string, st
 	}
 
 	// Тег релиза: у плавающих pre-release он свой, иначе "v"+версия
-	tag := k.LatestTag
-	if tag == "" {
-		tag = "v" + version
-	}
+	escapedTag := url.PathEscape(kernelReleaseTag(k.Name, k.LatestTag, version))
 
 	switch k.Name {
 	case "xray":
@@ -2198,7 +2179,7 @@ func (s *KernelService) buildDownloadURL(k *KernelInfo, arch string) (string, st
 		default:
 			return "", ""
 		}
-		return fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", k.Repo, tag, file), file
+		return fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", k.Repo, escapedTag, file), file
 
 	case "mihomo":
 		// Mihomo: mihomo-linux-arm64-v1.18.0.gz or mihomo-linux-mipsle-softfloat-v1.18.0.gz
@@ -2214,7 +2195,7 @@ func (s *KernelService) buildDownloadURL(k *KernelInfo, arch string) (string, st
 		default:
 			return "", ""
 		}
-		return fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", k.Repo, tag, file), file
+		return fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", k.Repo, escapedTag, file), file
 	}
 
 	return "", ""
@@ -2300,25 +2281,31 @@ func parseChecksumsTxt(data []byte, filename string) (string, error) {
 	return "", fmt.Errorf("SHA-256 for %s not found in checksums.txt", want)
 }
 
-func fileSHA256(path string) (string, error) {
-	safePath, err := sanitizeKernelPath(path)
-	if err != nil {
-		return "", err
+func safeHTTPSClient(timeout time.Duration) *http.Client {
+	c := utils.SafeHTTPClient(timeout)
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if len(via) > 0 && strings.EqualFold(via[0].URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+			return errors.New("HTTPS downgrade redirect blocked")
+		}
+		return nil
 	}
-	f, err := os.Open(safePath)
-	if err != nil {
-		return "", err
+	return c
+}
+
+func isTrustedGitHubDownloadURL(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") {
+		return false
 	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	h := strings.ToLower(u.Hostname())
+	return h == "github.com" || h == "api.github.com" || strings.HasSuffix(h, ".githubusercontent.com")
 }
 
 func fetchLimitedBytes(ctx context.Context, rawURL string, limit int64) ([]byte, error) {
-	client := utils.SafeHTTPClient(15 * time.Second)
+	client := safeHTTPSClient(15 * time.Second)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
@@ -2344,7 +2331,7 @@ func fetchLimitedBytes(ctx context.Context, rawURL string, limit int64) ([]byte,
 
 func (s *KernelService) fetchReleaseByTag(ctx context.Context, repo, tag string) (*githubKernelRelease, error) {
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/tags/%s", repo, url.PathEscape(tag))
-	client := utils.SafeHTTPClient(15 * time.Second)
+	client := safeHTTPSClient(15 * time.Second)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return nil, err
@@ -2365,6 +2352,58 @@ func (s *KernelService) fetchReleaseByTag(ctx context.Context, repo, tag string)
 	return &rel, nil
 }
 
+func lookupDigestInReleaseAssets(assets []githubKernelAsset, filename string) (hash, checksumsURL string, found bool, err error) {
+	for _, a := range assets {
+		if a.Name == filename {
+			if h, present, valid := parseAssetDigest(a.Digest); valid {
+				return h, "", true, nil
+			} else if present {
+				return "", "", false, fmt.Errorf("invalid sha256 digest in GitHub release metadata for %s", filename)
+			}
+		}
+		if a.Name == "checksums.txt" && isTrustedGitHubDownloadURL(a.BrowserDownloadURL) {
+			checksumsURL = a.BrowserDownloadURL
+		}
+	}
+	return "", checksumsURL, false, nil
+}
+
+func fallbackChecksumFileSHA256(ctx context.Context, snap *KernelInfo, tag, filename, downloadURL, checksumsURL string, releaseErr error) (string, error) {
+	wrapFetchErr := func(label string, err error) error {
+		if releaseErr != nil {
+			return fmt.Errorf("release metadata failed (%v) and %s download failed: %w", releaseErr, label, err)
+		}
+		return fmt.Errorf("%s download failed: %w", label, err)
+	}
+	switch snap.Name {
+	case "xray":
+		data, err := fetchLimitedBytes(ctx, downloadURL+".dgst", maxChecksumFileBytes)
+		if err != nil {
+			return "", wrapFetchErr(".dgst", err)
+		}
+		hash, err := parseXrayDgst(data)
+		if err != nil {
+			return "", fmt.Errorf(".dgst parse failed: %w", err)
+		}
+		return hash, nil
+	case "mihomo":
+		if checksumsURL == "" {
+			checksumsURL = fmt.Sprintf("https://github.com/%s/releases/download/%s/checksums.txt", snap.Repo, url.PathEscape(tag))
+		}
+		data, err := fetchLimitedBytes(ctx, checksumsURL, maxChecksumFileBytes)
+		if err != nil {
+			return "", wrapFetchErr("checksums.txt", err)
+		}
+		hash, err := parseChecksumsTxt(data, filename)
+		if err != nil {
+			return "", fmt.Errorf("checksums.txt parse failed: %w", err)
+		}
+		return hash, nil
+	default:
+		return "", fmt.Errorf("checksum verification unsupported for kernel %s", snap.Name)
+	}
+}
+
 // expectedAssetSHA256 получает ожидаемый SHA-256 архива ядра:
 //  1. Приоритетно из assets[].digest ("sha256:<64hex>") кэшированного релиза или
 //     GET /repos/{repo}/releases/tags/{tag};
@@ -2378,108 +2417,117 @@ func (s *KernelService) expectedAssetSHA256(ctx context.Context, snap *KernelInf
 	)
 	if snap.cachedReleaseTag == tag && len(snap.cachedReleaseAssets) > 0 {
 		assets = snap.cachedReleaseAssets
+	} else if rel, err := s.fetchReleaseByTag(ctx, snap.Repo, tag); err != nil {
+		releaseErr = err
 	} else {
-		rel, err := s.fetchReleaseByTag(ctx, snap.Repo, tag)
-		if err != nil {
-			releaseErr = err
-		} else {
-			assets = rel.Assets
-		}
+		assets = rel.Assets
 	}
 
-	var checksumsURL string
-	for _, a := range assets {
-		if a.Name == filename {
-			if hash, present, valid := parseAssetDigest(a.Digest); valid {
-				return hash, nil
-			} else if present {
-				return "", fmt.Errorf("invalid sha256 digest in GitHub release metadata for %s", filename)
-			}
-		}
-		if a.Name == "checksums.txt" && a.BrowserDownloadURL != "" {
-			checksumsURL = a.BrowserDownloadURL
-		}
+	hash, checksumsURL, found, err := lookupDigestInReleaseAssets(assets, filename)
+	if err != nil || found {
+		return hash, err
 	}
-
-	switch snap.Name {
-	case "xray":
-		data, err := fetchLimitedBytes(ctx, downloadURL+".dgst", maxChecksumFileBytes)
-		if err != nil {
-			if releaseErr != nil {
-				return "", fmt.Errorf("release metadata failed (%v) and .dgst download failed: %w", releaseErr, err)
-			}
-			return "", fmt.Errorf(".dgst download failed: %w", err)
-		}
-		hash, err := parseXrayDgst(data)
-		if err != nil {
-			return "", fmt.Errorf(".dgst parse failed: %w", err)
-		}
-		return hash, nil
-	case "mihomo":
-		if checksumsURL == "" {
-			checksumsURL = fmt.Sprintf("https://github.com/%s/releases/download/%s/checksums.txt", snap.Repo, url.PathEscape(tag))
-		}
-		data, err := fetchLimitedBytes(ctx, checksumsURL, maxChecksumFileBytes)
-		if err != nil {
-			if releaseErr != nil {
-				return "", fmt.Errorf("release metadata failed (%v) and checksums.txt download failed: %w", releaseErr, err)
-			}
-			return "", fmt.Errorf("checksums.txt download failed: %w", err)
-		}
-		hash, err := parseChecksumsTxt(data, filename)
-		if err != nil {
-			return "", fmt.Errorf("checksums.txt parse failed: %w", err)
-		}
-		return hash, nil
-	default:
-		return "", fmt.Errorf("checksum verification unsupported for kernel %s", snap.Name)
-	}
+	return fallbackChecksumFileSHA256(ctx, snap, tag, filename, downloadURL, checksumsURL, releaseErr)
 }
 
-func (s *KernelService) downloadFile(ctx context.Context, rawURL, filePath string) error {
-	client := utils.SafeHTTPClient(120 * time.Second)
+func (s *KernelService) downloadAndVerifyKernelArchive(snap *KernelInfo, filename, downloadURL string) (tempPath, actualHash, failMsg string, err error) {
+	releaseTag := kernelReleaseTag(snap.Name, snap.LatestTag, snap.LatestVersion)
+	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	expectedHash, hashErr := s.expectedAssetSHA256(verifyCtx, snap, releaseTag, filename, downloadURL)
+	verifyCancel()
+	if hashErr != nil {
+		return "", "", "Checksum lookup failed: " + hashErr.Error(), hashErr
+	}
+
+	ext := filepath.Ext(filename)
+	tmp, tmpErr := os.CreateTemp(os.TempDir(), fmt.Sprintf("kernel-dl-%s-*%s", snap.Name, ext))
+	if tmpErr != nil {
+		return "", "", "Temp file error: " + tmpErr.Error(), tmpErr
+	}
+	tempPath = tmp.Name()
+	_ = tmp.Close()
+
+	actualHash, dlErr := s.downloadFileWithSHA256(context.Background(), downloadURL, tempPath)
+	if dlErr != nil {
+		_ = os.Remove(tempPath)
+		return "", "", "Download failed: " + dlErr.Error(), dlErr
+	}
+	if subtle.ConstantTimeCompare([]byte(strings.ToLower(actualHash)), []byte(strings.ToLower(expectedHash))) != 1 {
+		_ = os.Remove(tempPath)
+		mismatch := fmt.Errorf("SHA-256 mismatch for %s: expected %s, got %s", filename, expectedHash, actualHash)
+		return "", "", "Checksum verification failed: " + mismatch.Error(), mismatch
+	}
+	return tempPath, actualHash, "", nil
+}
+
+func (s *KernelService) downloadFileWithSHA256(ctx context.Context, rawURL, filePath string) (string, error) {
+	client := safeHTTPSClient(120 * time.Second)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 
 	safePath, err := sanitizeKernelPath(filePath)
 	if err != nil {
-		return err
+		return "", err
 	}
-	out, err := os.Create(safePath)
+	out, err := os.OpenFile(safePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
-		return err
+		return "", err
 	}
 
-	n, copyErr := io.Copy(out, io.LimitReader(resp.Body, maxKernelArchiveBytes+1))
+	h := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(out, h), io.LimitReader(resp.Body, maxKernelArchiveBytes+1))
 	closeErr := out.Close()
 	if copyErr != nil {
 		_ = os.Remove(safePath)
-		return copyErr
+		return "", copyErr
 	}
 	if n > maxKernelArchiveBytes {
 		_ = os.Remove(safePath)
-		return fmt.Errorf("downloaded archive exceeds %d MiB limit", maxKernelArchiveBytes>>20)
+		return "", fmt.Errorf("downloaded archive exceeds %d MiB limit", maxKernelArchiveBytes>>20)
 	}
 	if closeErr != nil {
 		_ = os.Remove(safePath)
-		return closeErr
+		return "", closeErr
 	}
-	return nil
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // maxKernelExtractBytes caps the size of decompressed kernel binaries (100 MB).
 const maxKernelExtractBytes = 100 * 1024 * 1024
+
+func extractStreamToTemp(prefix string, src io.Reader) (string, error) {
+	out, err := os.CreateTemp(os.TempDir(), "kernel-extract-"+prefix+"-*")
+	if err != nil {
+		return "", err
+	}
+	outPath := out.Name()
+	n, copyErr := io.Copy(out, io.LimitReader(src, maxKernelExtractBytes+1))
+	closeErr := out.Close()
+	if copyErr != nil {
+		_ = os.Remove(outPath)
+		return "", copyErr
+	}
+	if n > maxKernelExtractBytes {
+		_ = os.Remove(outPath)
+		return "", fmt.Errorf("extracted binary exceeds %d MiB limit", maxKernelExtractBytes>>20)
+	}
+	if closeErr != nil {
+		_ = os.Remove(outPath)
+		return "", closeErr
+	}
+	return sanitizeKernelPath(outPath)
+}
 
 func (s *KernelService) extractZip(zipPath, binaryName string) (string, error) {
 	r, err := zip.OpenReader(zipPath)
@@ -2514,29 +2562,7 @@ func (s *KernelService) extractZip(zipPath, binaryName string) (string, error) {
 	}
 	defer rc.Close()
 
-	outPath, err := safeTempPath(binaryName + ".new")
-	if err != nil {
-		return "", err
-	}
-	outPath, err = sanitizeKernelPath(outPath)
-	if err != nil {
-		return "", err
-	}
-	out, err := os.Create(outPath)
-	if err != nil {
-		return "", err
-	}
-	defer out.Close()
-
-	_, copyErr := io.Copy(out, io.LimitReader(rc, maxKernelExtractBytes))
-	closeErr := out.Close()
-	if copyErr != nil {
-		return "", copyErr
-	}
-	if closeErr != nil {
-		return "", closeErr
-	}
-	return outPath, nil
+	return extractStreamToTemp(binaryName, rc)
 }
 
 func (s *KernelService) extractGz(gzPath string) (string, error) {
@@ -2552,30 +2578,7 @@ func (s *KernelService) extractGz(gzPath string) (string, error) {
 	}
 	defer gr.Close()
 
-	outPath := strings.TrimSuffix(filepath.Base(gzPath), ".gz")
-	outPath, err = safeTempPath(outPath)
-	if err != nil {
-		return "", err
-	}
-	outPath, err = sanitizeKernelPath(outPath)
-	if err != nil {
-		return "", err
-	}
-	out, err := os.Create(outPath)
-	if err != nil {
-		return "", err
-	}
-	defer out.Close()
-
-	_, copyErr := io.Copy(out, io.LimitReader(gr, maxKernelExtractBytes))
-	closeErr := out.Close()
-	if copyErr != nil {
-		return "", copyErr
-	}
-	if closeErr != nil {
-		return "", closeErr
-	}
-	return outPath, nil
+	return extractStreamToTemp("gz", gr)
 }
 
 func isELF(path string) bool {
@@ -2712,6 +2715,7 @@ func (s *KernelService) UploadBinary(requestedName string, src io.Reader, filena
 		if err != nil {
 			return fmt.Errorf("extract zip failed: %w", err)
 		}
+		_ = os.Remove(tempUploadPath)
 		extractedPath = extracted
 		defer os.Remove(extractedPath)
 	} else if strings.HasSuffix(lowerFilename, ".gz") {
@@ -2719,6 +2723,7 @@ func (s *KernelService) UploadBinary(requestedName string, src io.Reader, filena
 		if err != nil {
 			return fmt.Errorf("extract gz failed: %w", err)
 		}
+		_ = os.Remove(tempUploadPath)
 		extractedPath = extracted
 		defer os.Remove(extractedPath)
 	}

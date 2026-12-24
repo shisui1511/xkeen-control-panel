@@ -203,6 +203,7 @@ func (r *Runner) Run(ctx context.Context, args []string, out *Output) (int, erro
 	// os/exec без контекста: контекстный вариант сам убивает процесс при отмене,
 	// а сигнал должен идти по правилам выше.
 	cmd := exec.Command(r.Bin, args...)
+	cmd.Env = utils.EnvWithXKeenForeground(nil)
 	devnull, err := os.Open(os.DevNull)
 	if err != nil {
 		return -1, err

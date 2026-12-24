@@ -250,9 +250,9 @@ func (a *API) KernelUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 100 MB max in request
+	// 100 MB max in request (4 MB in-memory buffer, rest spilled to temp file)
 	r.Body = http.MaxBytesReader(w, r.Body, 100<<20)
-	if err := r.ParseMultipartForm(100 << 20); err != nil {
+	if err := r.ParseMultipartForm(4 << 20); err != nil {
 		JSONError(w, http.StatusBadRequest, "file too large or invalid multipart form")
 		return
 	}

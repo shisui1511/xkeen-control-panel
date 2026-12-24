@@ -752,25 +752,27 @@ func speedXrayMultiplexActive(v any) bool {
 	return speedXrayPositiveNumber(m["maxInnerConns"]) || speedXrayPositiveNumber(m["xudpMaxInnerConns"])
 }
 
+func speedXrayForbiddenEntry(k string, child any) bool {
+	switch k {
+	case "mux", "proxySettings", "dialerProxy":
+		return true
+	case "multiplex":
+		return speedXrayMultiplexActive(child)
+	case "streamSettings":
+		if ss, ok := child.(map[string]any); ok {
+			if netName, ok := ss["network"].(string); ok {
+				return strings.EqualFold(strings.TrimSpace(netName), "xdrive")
+			}
+		}
+	}
+	return false
+}
+
 func speedXrayForbidden(v any) bool {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, child := range x {
-			switch k {
-			case "mux", "proxySettings", "dialerProxy":
-				return true
-			case "multiplex":
-				if speedXrayMultiplexActive(child) {
-					return true
-				}
-			case "streamSettings":
-				if ss, ok := child.(map[string]any); ok {
-					if netName, ok := ss["network"].(string); ok && strings.EqualFold(strings.TrimSpace(netName), "xdrive") {
-						return true
-					}
-				}
-			}
-			if speedXrayForbidden(child) {
+			if speedXrayForbiddenEntry(k, child) || speedXrayForbidden(child) {
 				return true
 			}
 		}

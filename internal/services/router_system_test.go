@@ -498,9 +498,24 @@ func TestRouterKernelVersions(t *testing.T) {
 				t.Errorf("ValidateXKeenJSON не вернул код %q (получены: %+v)", want, issues)
 			}
 		}
+
+		// Защита прав доступа: xkeen.json записывается с 0600 (защита rci_token).
+		setDir := t.TempDir()
+		setSvc := NewXKeenSettingsService(setDir, setDir, []string{setDir})
+		if _, saveErr := setSvc.Save(XKeenConfigJSON, `{"xkeen":{"verify_downloads":"strict"}}`); saveErr != nil {
+			t.Fatalf("XKeenSettingsService.Save(xkeen_json): %v", saveErr)
+		}
+		if st, statErr := os.Stat(filepath.Join(setDir, "xkeen.json")); statErr != nil {
+			t.Fatalf("stat xkeen.json: %v", statErr)
+		} else if st.Mode().Perm() != 0o600 {
+			t.Errorf("права xkeen.json = %04o, ожидалось 0600", st.Mode().Perm())
+		}
 	})
 
 	t.Run("krn2_03_console_whitelist_and_args", func(t *testing.T) {
+		if !IsKernelLifecycleCommand("-uk auto") {
+			t.Errorf("-uk auto обязан входить в kernelLifecycleCommands")
+		}
 		cs := NewConsoleService(rtXKeenBinary)
 		allowed := map[string][]string{
 			"-uk auto":           {"-uk", "auto"},
@@ -586,6 +601,14 @@ func TestRouterKernelVersions(t *testing.T) {
 		}
 		if _, err := parseChecksumsTxt(checksums, "missing.gz"); err == nil {
 			t.Errorf("parseChecksumsTxt(missing) должен вернуть ошибку")
+		}
+		if gotTag := kernelReleaseTag("mihomo", "", "alpha-f103639"); gotTag != "Prerelease-Alpha" {
+			t.Errorf("kernelReleaseTag(mihomo, alpha) = %q, ожидалось Prerelease-Alpha", gotTag)
+		}
+		if !isTrustedGitHubDownloadURL("https://objects.githubusercontent.com/github-production-release-asset/checksums.txt") ||
+			isTrustedGitHubDownloadURL("http://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/checksums.txt") ||
+			isTrustedGitHubDownloadURL("https://evil.example/checksums.txt") {
+			t.Errorf("isTrustedGitHubDownloadURL нарушил проверку схемы/домена GitHub")
 		}
 	})
 }

@@ -653,9 +653,10 @@ func (s *Service) settleKernel(kl *KernelLive, kernel string, ref Ref, sr settle
 }
 
 var (
-	// reasonErrorMarker находит первую содержательную позицию ошибки в выводе ядра,
-	// чтобы стартовый баннер и пролог Xray не вытесняли суть отказа из 200 рун.
-	reasonErrorMarker = regexp.MustCompile(`(?i)(?:failed to start:|failed to |error:|panic:)`)
+	// reasonFatalMarker находит финальную фатальную ошибку старта/панику ядра,
+	// чтобы ни стартовый баннер, ни ранние [Warning] не вытесняли суть отказа из 200 рун.
+	reasonFatalMarker    = regexp.MustCompile(`(?i)(?:failed to start:|panic:)`)
+	reasonFallbackMarker = regexp.MustCompile(`(?i)(?:failed to |error:)`)
 	// bracketedPathsRe находит пути файлов конфигурации внутри квадратных скобок
 	// вывода Xray (`[/.../configs/<file>]`) для сворачивания к имени файла.
 	bracketedPathsRe = regexp.MustCompile(`\[[^\]]*/[^\]]+\]`)
@@ -663,21 +664,31 @@ var (
 )
 
 // compactKernelReason отсекает стартовый пролог до первой содержательной ошибки,
-// сворачивает абсолютные пути конфигов в квадратных скобках до имени файла и
-// сокращает повторяющиеся префиксы `> infra/conf: ` до `> `.
+// сворачивает абсолютные пути конфигов в квадратных скобках до имени файла (не
+// затрагивая URL со схемой `://`) и сокращает повторяющиеся префиксы `> infra/conf: `.
 func compactKernelReason(msg string) string {
-	s := strings.TrimSpace(msg)
-	if s == "" {
+	orig := strings.TrimSpace(msg)
+	if orig == "" {
 		return ""
 	}
-	if loc := reasonErrorMarker.FindStringIndex(s); loc != nil {
+	s := orig
+	if loc := reasonFatalMarker.FindStringIndex(s); loc != nil {
+		s = s[loc[0]:]
+	} else if loc := reasonFallbackMarker.FindStringIndex(s); loc != nil {
 		s = s[loc[0]:]
 	}
 	s = bracketedPathsRe.ReplaceAllStringFunc(s, func(block string) string {
+		if strings.Contains(block, "://") {
+			return block
+		}
 		return absPathTokenRe.ReplaceAllString(block, "$1")
 	})
 	s = strings.ReplaceAll(s, "> infra/conf: ", "> ")
-	return strings.TrimSpace(s)
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return orig
+	}
+	return s
 }
 
 // maskReason — причина отказа ядра без секретов: пролог до сути ошибки и пути

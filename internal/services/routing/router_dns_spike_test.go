@@ -535,7 +535,7 @@ func TestRouterDNSCoreFacts(t *testing.T) {
 
 	t.Run("xray", func(t *testing.T) {
 		rtNeedBins(t, rtXrayBin)
-		xrayVer := rtxaRun(t, "version")
+		xrayVer := rtxsVersion(rtxaRun(t, "version"))
 		nodePort, accessLog := rtStartNode(t)
 		readyPort, dnsPort := rtFreePort(t), rtFreePort(t)
 		dir := rtWorkSubdir(t, "rt-dns-x-")

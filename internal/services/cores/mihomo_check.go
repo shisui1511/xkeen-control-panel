@@ -174,84 +174,15 @@ func mihomoValueIssues(id string, value json.RawMessage, siblings []*configlayer
 		return []configlayer.KeyIssue{{Code: configlayer.IssueCoreSectionInvalid}}
 	}
 	var out []configlayer.KeyIssue
-	add := func(key, code string) { out = append(out, configlayer.KeyIssue{Key: key, Code: code}) }
-
 	switch id {
 	case mihomoOther:
-		for _, k := range obj.Keys() {
-			if mihomoRoutingKeys[k] || mihomoPinnedTop[k] || mihomoOwnKeys[k] {
-				add(k, configlayer.IssueRawReserved)
-			}
-		}
+		out = append(out, mihomoOtherIssues(obj)...)
 	case mihomoMain:
-		for _, k := range obj.Keys() {
-			switch {
-			case mihomoPinnedTop[k]:
-				add(k, configlayer.IssueRawPinned)
-			case mihomoRoutingKeys[k] || k == "dns" || k == "sniffer" || k == "listeners" || k == "tun":
-				add(k, configlayer.IssueRawReserved)
-			}
-		}
-		if raw, ok := obj.Get("profile"); ok && mihomoIsObject(raw) {
-			if po, perr := configlayer.ParseOrderedObject(raw); perr == nil {
-				if sel, has := po.Get("store-selected"); has && string(bytes.TrimSpace(sel)) == "false" {
-					add("profile.store-selected", configlayer.IssueRawPinned)
-				}
-			}
-		}
-		for _, k := range mihomoPortKeys {
-			if raw, ok := obj.Get(k); ok && mihomoPortInvalid(raw, 0, 65535) {
-				add(k, configlayer.IssueInboundPort)
-			}
-		}
+		out = append(out, mihomoMainIssues(obj)...)
 	case mihomoDNS:
-		if raw, ok := obj.Get("fake-ip-disable-mapping"); ok && !mihomoIsNull(raw) {
-			t := bytes.TrimSpace(raw)
-			if !bytes.Equal(t, []byte("true")) && !bytes.Equal(t, []byte("false")) {
-				add("fake-ip-disable-mapping", configlayer.IssueCoreSectionInvalid)
-			}
-		}
+		out = append(out, mihomoDNSIssues(obj)...)
 	case mihomoInbounds:
-		for _, k := range obj.Keys() {
-			if mihomoRoutingKeys[k] || mihomoPinnedTop[k] || mihomoInboundsForeignKey(k) {
-				add(k, configlayer.IssueRawReserved)
-			}
-		}
-		if raw, ok := obj.Get("listeners"); ok && !mihomoIsNull(raw) {
-			var list []map[string]json.RawMessage
-			if json.Unmarshal(raw, &list) != nil {
-				add("listeners", configlayer.IssueCoreSectionInvalid)
-				break
-			}
-			seen := map[string]bool{}
-			for _, l := range list {
-				var name string
-				if nr, ok := l["name"]; ok {
-					_ = json.Unmarshal(nr, &name)
-				}
-				if name != "" {
-					if seen[name] {
-						add("listeners[].name", configlayer.IssueInboundDuplicate)
-					}
-					seen[name] = true
-				}
-				if pr, ok := l["port"]; ok && mihomoPortInvalid(pr, 1, 65535) {
-					add("listeners[].port", configlayer.IssueInboundPort)
-				}
-			}
-		}
-		if raw, ok := obj.Get("tun"); ok && !mihomoIsNull(raw) {
-			if !mihomoIsObject(raw) {
-				add("tun", configlayer.IssueCoreSectionInvalid)
-			} else if tunObj, terr := configlayer.ParseOrderedObject(raw); terr == nil {
-				if dmRaw, has := tunObj.Get("dns-mode"); has && !mihomoIsNull(dmRaw) {
-					var dm string
-					if json.Unmarshal(dmRaw, &dm) != nil || !slices.Contains([]string{"", "disabled", "native", "hijack"}, dm) {
-						add("tun.dns-mode", configlayer.IssueCoreSectionInvalid)
-					}
-				}
-			}
-		}
+		out = append(out, mihomoInboundsIssues(obj)...)
 	}
 	// API Mihomo по TCP открыт в LAN: без непустого secret в собранном корне
 	// профиля «Применить» блокируется (D-11). Панель сама ходит через
@@ -261,6 +192,117 @@ func mihomoValueIssues(id string, value json.RawMessage, siblings []*configlayer
 		out = append(out, mihomoControllerIssues(obj, siblings)...)
 	}
 	return out
+}
+
+func mihomoOtherIssues(obj *configlayer.OrderedObject) []configlayer.KeyIssue {
+	var out []configlayer.KeyIssue
+	for _, k := range obj.Keys() {
+		if mihomoRoutingKeys[k] || mihomoPinnedTop[k] || mihomoOwnKeys[k] {
+			out = append(out, configlayer.KeyIssue{Key: k, Code: configlayer.IssueRawReserved})
+		}
+	}
+	return out
+}
+
+func isMihomoMainReservedKey(k string) bool {
+	return mihomoRoutingKeys[k] || k == "dns" || k == "sniffer" || k == "listeners" || k == "tun"
+}
+
+func mihomoMainIssues(obj *configlayer.OrderedObject) []configlayer.KeyIssue {
+	var out []configlayer.KeyIssue
+	for _, k := range obj.Keys() {
+		switch {
+		case mihomoPinnedTop[k]:
+			out = append(out, configlayer.KeyIssue{Key: k, Code: configlayer.IssueRawPinned})
+		case isMihomoMainReservedKey(k):
+			out = append(out, configlayer.KeyIssue{Key: k, Code: configlayer.IssueRawReserved})
+		}
+	}
+	if raw, ok := obj.Get("profile"); ok && mihomoIsObject(raw) {
+		if po, perr := configlayer.ParseOrderedObject(raw); perr == nil {
+			if sel, has := po.Get("store-selected"); has && string(bytes.TrimSpace(sel)) == "false" {
+				out = append(out, configlayer.KeyIssue{Key: "profile.store-selected", Code: configlayer.IssueRawPinned})
+			}
+		}
+	}
+	for _, k := range mihomoPortKeys {
+		if raw, ok := obj.Get(k); ok && mihomoPortInvalid(raw, 0, 65535) {
+			out = append(out, configlayer.KeyIssue{Key: k, Code: configlayer.IssueInboundPort})
+		}
+	}
+	return out
+}
+
+func mihomoDNSIssues(obj *configlayer.OrderedObject) []configlayer.KeyIssue {
+	if raw, ok := obj.Get("fake-ip-disable-mapping"); ok && !mihomoIsNull(raw) {
+		t := bytes.TrimSpace(raw)
+		if !bytes.Equal(t, []byte("true")) && !bytes.Equal(t, []byte("false")) {
+			return []configlayer.KeyIssue{{Key: "fake-ip-disable-mapping", Code: configlayer.IssueCoreSectionInvalid}}
+		}
+	}
+	return nil
+}
+
+func mihomoInboundsIssues(obj *configlayer.OrderedObject) []configlayer.KeyIssue {
+	var out []configlayer.KeyIssue
+	for _, k := range obj.Keys() {
+		if mihomoRoutingKeys[k] || mihomoPinnedTop[k] || mihomoInboundsForeignKey(k) {
+			out = append(out, configlayer.KeyIssue{Key: k, Code: configlayer.IssueRawReserved})
+		}
+	}
+	if raw, ok := obj.Get("listeners"); ok && !mihomoIsNull(raw) {
+		issues, fatal := mihomoListenersIssues(raw)
+		out = append(out, issues...)
+		if fatal {
+			return out
+		}
+	}
+	if raw, ok := obj.Get("tun"); ok && !mihomoIsNull(raw) {
+		out = append(out, mihomoTunIssues(raw)...)
+	}
+	return out
+}
+
+func mihomoListenersIssues(raw json.RawMessage) ([]configlayer.KeyIssue, bool) {
+	var list []map[string]json.RawMessage
+	if json.Unmarshal(raw, &list) != nil {
+		return []configlayer.KeyIssue{{Key: "listeners", Code: configlayer.IssueCoreSectionInvalid}}, true
+	}
+	var out []configlayer.KeyIssue
+	seen := map[string]bool{}
+	for _, l := range list {
+		var name string
+		if nr, ok := l["name"]; ok {
+			_ = json.Unmarshal(nr, &name)
+		}
+		if name != "" {
+			if seen[name] {
+				out = append(out, configlayer.KeyIssue{Key: "listeners[].name", Code: configlayer.IssueInboundDuplicate})
+			}
+			seen[name] = true
+		}
+		if pr, ok := l["port"]; ok && mihomoPortInvalid(pr, 1, 65535) {
+			out = append(out, configlayer.KeyIssue{Key: "listeners[].port", Code: configlayer.IssueInboundPort})
+		}
+	}
+	return out, false
+}
+
+func mihomoTunIssues(raw json.RawMessage) []configlayer.KeyIssue {
+	if !mihomoIsObject(raw) {
+		return []configlayer.KeyIssue{{Key: "tun", Code: configlayer.IssueCoreSectionInvalid}}
+	}
+	tunObj, err := configlayer.ParseOrderedObject(raw)
+	if err != nil {
+		return nil
+	}
+	if dmRaw, has := tunObj.Get("dns-mode"); has && !mihomoIsNull(dmRaw) {
+		var dm string
+		if json.Unmarshal(dmRaw, &dm) != nil || !slices.Contains([]string{"", "disabled", "native", "hijack"}, dm) {
+			return []configlayer.KeyIssue{{Key: "tun.dns-mode", Code: configlayer.IssueCoreSectionInvalid}}
+		}
+	}
+	return nil
 }
 
 // mihomoProxyPortKeys — верхнеуровневые порты HTTP/SOCKS/Mixed прокси Mihomo.
@@ -351,6 +393,21 @@ func mihomoAddrIsLoopback(addr string) bool {
 	return ip.Unmap().IsLoopback()
 }
 
+// mihomoEntryIsLoopbackOnly сообщает, что CIDR или IP-адрес покрывает исключительно
+// петлевой диапазон (127.0.0.0/8 для IPv4, ::1/128 для IPv6).
+func mihomoEntryIsLoopbackOnly(entry string) bool {
+	s := strings.TrimSpace(entry)
+	if pfx, err := netip.ParsePrefix(s); err == nil {
+		addr := pfx.Masked().Addr()
+		if addr.Is4() {
+			return pfx.Bits() >= 8 && addr.IsLoopback()
+		}
+		return pfx.Bits() == 128 && addr.Unmap().IsLoopback()
+	}
+	ip, err := netip.ParseAddr(s)
+	return err == nil && ip.Unmap().IsLoopback()
+}
+
 // mihomoLANAllowedOnlyLoopback сообщает, что lan-allowed-ips непуст и содержит
 // исключительно loopback CIDR/адреса (например 127.0.0.0/8, ::1/128).
 func mihomoLANAllowedOnlyLoopback(objs ...*configlayer.OrderedObject) bool {
@@ -363,26 +420,30 @@ func mihomoLANAllowedOnlyLoopback(objs ...*configlayer.OrderedObject) bool {
 		return false
 	}
 	for _, entry := range list {
-		s := strings.TrimSpace(entry)
-		if pfx, err := netip.ParsePrefix(s); err == nil {
-			addr := pfx.Masked().Addr()
-			if addr.Is4() {
-				if pfx.Bits() < 8 || !addr.IsLoopback() {
-					return false
-				}
-			} else {
-				if pfx.Bits() != 128 || !addr.Unmap().IsLoopback() {
-					return false
-				}
-			}
-			continue
-		}
-		ip, err := netip.ParseAddr(s)
-		if err != nil || !ip.Unmap().IsLoopback() {
+		if !mihomoEntryIsLoopbackOnly(entry) {
 			return false
 		}
 	}
 	return true
+}
+
+// mihomoSkipAuthExposesLAN сообщает, что skip-auth-prefixes задан и пропускает
+// адреса вне loopback (тем самым отключая authentication для LAN-клиентов).
+func mihomoSkipAuthExposesLAN(objs ...*configlayer.OrderedObject) bool {
+	raw, ok := mihomoLookupKey("skip-auth-prefixes", objs...)
+	if !ok {
+		return false
+	}
+	var list []string
+	if json.Unmarshal(raw, &list) != nil {
+		return true
+	}
+	for _, entry := range list {
+		if !mihomoEntryIsLoopbackOnly(entry) {
+			return true
+		}
+	}
+	return false
 }
 
 // mihomoListenerUsersValid проверяет наличие непустого списка users у listener
@@ -406,25 +467,103 @@ func mihomoListenerUsersValid(raw json.RawMessage) bool {
 	return true
 }
 
+func parseManagedMihomoObj(sections configlayer.Sections, id string) (*configlayer.OrderedObject, bool) {
+	name := configlayer.CoreSectionName(configlayer.KernelMihomo, id)
+	cs, err := configlayer.ParseCoreSection(sections[name])
+	if err != nil || !cs.Managed || len(bytes.TrimSpace(cs.Value)) == 0 {
+		return nil, false
+	}
+	o, perr := configlayer.ParseOrderedObject(cs.Value)
+	if perr != nil {
+		return nil, false
+	}
+	return o, true
+}
+
+func checkMihomoRootLANProxy(mainObj, inboundsObj, otherObj *configlayer.OrderedObject) []configlayer.BuildIssue {
+	var allowLAN bool
+	if raw, ok := mihomoLookupKey("allow-lan", mainObj, otherObj); ok {
+		_ = json.Unmarshal(raw, &allowLAN)
+	}
+	if !allowLAN {
+		return nil
+	}
+	bindAddr := "*"
+	if raw, ok := mihomoLookupKey("bind-address", mainObj, otherObj); ok {
+		_ = json.Unmarshal(raw, &bindAddr)
+	}
+	if mihomoAddrIsLoopback(bindAddr) || mihomoLANAllowedOnlyLoopback(otherObj, mainObj, inboundsObj) {
+		return nil
+	}
+	if mihomoRootAuthValid(otherObj, mainObj, inboundsObj) && !mihomoSkipAuthExposesLAN(otherObj, mainObj, inboundsObj) {
+		return nil
+	}
+	var out []configlayer.BuildIssue
+	for _, portKey := range mihomoProxyPortKeys {
+		if raw, ok := mihomoLookupKey(portKey, mainObj, otherObj); ok && mihomoPortPositive(raw) {
+			out = append(out, configlayer.BuildIssue{
+				Key:    configlayer.SectionMihomoMain,
+				Code:   configlayer.IssueInboundLANNoAuth,
+				Params: map[string]string{"key": portKey},
+			})
+		}
+	}
+	return out
+}
+
+// checkMihomoListenersLANProxy проверяет listeners[] управляемой секции inbounds:
+// в Mihomo listeners не наследуют верхнеуровневый authentication и требуют
+// собственного поля users (либо привязки listen к loopback / lan-allowed-ips только loopback).
+func checkMihomoListenersLANProxy(inboundsObj *configlayer.OrderedObject, lanRestrictedToLoopback bool) []configlayer.BuildIssue {
+	if inboundsObj == nil || lanRestrictedToLoopback {
+		return nil
+	}
+	raw, ok := inboundsObj.Get("listeners")
+	if !ok || mihomoIsNull(raw) {
+		return nil
+	}
+	var list []map[string]json.RawMessage
+	if json.Unmarshal(raw, &list) != nil {
+		return nil
+	}
+	var out []configlayer.BuildIssue
+	for _, l := range list {
+		if mihomoListenerExposesLANWithoutAuth(l) {
+			out = append(out, configlayer.BuildIssue{
+				Key:    configlayer.SectionMihomoInbounds,
+				Code:   configlayer.IssueInboundLANNoAuth,
+				Params: map[string]string{"key": "listeners[].users"},
+			})
+		}
+	}
+	return out
+}
+
+func mihomoListenerExposesLANWithoutAuth(l map[string]json.RawMessage) bool {
+	var typ string
+	if tr, ok := l["type"]; ok {
+		_ = json.Unmarshal(tr, &typ)
+	}
+	typ = strings.ToLower(strings.TrimSpace(typ))
+	if typ != "socks" && typ != "http" && typ != "mixed" {
+		return false
+	}
+	var listen string
+	if lr, ok := l["listen"]; ok {
+		_ = json.Unmarshal(lr, &listen)
+	}
+	if mihomoAddrIsLoopback(listen) {
+		return false
+	}
+	return !mihomoListenerUsersValid(l["users"])
+}
+
 // checkMihomoLANProxyAuth выполняет кросс-секционную проверку собранного профиля
 // Mihomo на открытые в LAN socks/http/mixed прокси без авторизации.
 func checkMihomoLANProxyAuth(in configlayer.Input) []configlayer.BuildIssue {
-	parseManaged := func(id string) (*configlayer.OrderedObject, bool) {
-		name := configlayer.CoreSectionName(configlayer.KernelMihomo, id)
-		cs, err := configlayer.ParseCoreSection(in.Sections[name])
-		if err != nil || !cs.Managed || len(bytes.TrimSpace(cs.Value)) == 0 {
-			return nil, false
-		}
-		o, perr := configlayer.ParseOrderedObject(cs.Value)
-		if perr != nil {
-			return nil, false
-		}
-		return o, true
-	}
-
-	mainObj, mainManaged := parseManaged(mihomoMain)
-	inboundsObj, inboundsManaged := parseManaged(mihomoInbounds)
-	otherObj, otherManaged := parseManaged(mihomoOther)
+	mainObj, mainManaged := parseManagedMihomoObj(in.Sections, mihomoMain)
+	inboundsObj, inboundsManaged := parseManagedMihomoObj(in.Sections, mihomoInbounds)
+	otherObj, otherManaged := parseManagedMihomoObj(in.Sections, mihomoOther)
 
 	panelManaged := configlayer.DesiredRouting(in.Sections).ManagedFor(configlayer.KernelMihomo) ||
 		mainManaged || inboundsManaged || otherManaged
@@ -437,72 +576,12 @@ func checkMihomoLANProxyAuth(in configlayer.Input) []configlayer.BuildIssue {
 		}
 	}
 
-	hasRootAuth := mihomoRootAuthValid(otherObj, mainObj, inboundsObj)
 	var out []configlayer.BuildIssue
-
-	// (a) Верхнеуровневые mixed-port / port / socks-port при allow-lan: true.
-	allowLAN := false
-	if raw, ok := mihomoLookupKey("allow-lan", mainObj, otherObj); ok {
-		var b bool
-		if json.Unmarshal(raw, &b) == nil {
-			allowLAN = b
-		}
+	out = append(out, checkMihomoRootLANProxy(mainObj, inboundsObj, otherObj)...)
+	if inboundsManaged {
+		loopbackOnly := mihomoLANAllowedOnlyLoopback(otherObj, mainObj, inboundsObj)
+		out = append(out, checkMihomoListenersLANProxy(inboundsObj, loopbackOnly)...)
 	}
-	bindAddr := "*"
-	if raw, ok := mihomoLookupKey("bind-address", mainObj, otherObj); ok {
-		var s string
-		if json.Unmarshal(raw, &s) == nil {
-			bindAddr = s
-		}
-	}
-	if allowLAN && !mihomoAddrIsLoopback(bindAddr) &&
-		!mihomoLANAllowedOnlyLoopback(otherObj, mainObj, inboundsObj) &&
-		!hasRootAuth {
-		for _, portKey := range mihomoProxyPortKeys {
-			if raw, ok := mihomoLookupKey(portKey, mainObj, otherObj); ok && mihomoPortPositive(raw) {
-				out = append(out, configlayer.BuildIssue{
-					Key:    configlayer.SectionMihomoMain,
-					Code:   configlayer.IssueInboundLANNoAuth,
-					Params: map[string]string{"key": portKey},
-				})
-			}
-		}
-	}
-
-	// (b) listeners[] в управляемой секции inbounds с type ∈ socks|http|mixed.
-	if inboundsManaged && inboundsObj != nil {
-		if raw, ok := inboundsObj.Get("listeners"); ok && !mihomoIsNull(raw) {
-			var list []map[string]json.RawMessage
-			if json.Unmarshal(raw, &list) == nil {
-				for _, l := range list {
-					var typ string
-					if tr, ok := l["type"]; ok {
-						_ = json.Unmarshal(tr, &typ)
-					}
-					typ = strings.ToLower(strings.TrimSpace(typ))
-					if typ != "socks" && typ != "http" && typ != "mixed" {
-						continue
-					}
-					var listen string
-					if lr, ok := l["listen"]; ok {
-						_ = json.Unmarshal(lr, &listen)
-					}
-					if mihomoAddrIsLoopback(listen) {
-						continue
-					}
-					if hasRootAuth || mihomoListenerUsersValid(l["users"]) {
-						continue
-					}
-					out = append(out, configlayer.BuildIssue{
-						Key:    configlayer.SectionMihomoInbounds,
-						Code:   configlayer.IssueInboundLANNoAuth,
-						Params: map[string]string{"key": "listeners[].users"},
-					})
-				}
-			}
-		}
-	}
-
 	return out
 }
 

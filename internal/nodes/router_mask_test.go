@@ -423,6 +423,7 @@ func TestRouterMask(t *testing.T) {
 	)
 	rciInput := strings.Join([]string{
 		`{"xkeen":{"rci_token":"` + rciTokVal + `","verify_downloads":"strict"}}`,
+		`{"headers":{"X-Ndma-Tkn":["` + ndmaHdr + `"]},"authentication":["admin:SecretAuthPass77"]}`,
 		"rci_token: " + rciTokVal,
 		"X-Ndma-Tkn: " + ndmaHdr,
 		"x-ndma-tkn=" + ndmaHdr + " lan=192.168.1.1",
@@ -432,7 +433,7 @@ func TestRouterMask(t *testing.T) {
 		"RedactSensitiveTextPreservePrivate": utils.RedactSensitiveTextPreservePrivate(rciInput),
 		"MaskText":                           MaskText(rciInput, nil),
 	} {
-		for _, leak := range []string{rciTokVal, "SecretRciToken99", ndmaHdr, "SecretHeader88"} {
+		for _, leak := range []string{rciTokVal, "SecretRciToken99", ndmaHdr, "SecretHeader88", "SecretAuthPass77"} {
 			if strings.Contains(out, leak) {
 				t.Errorf("%s оставил секрет %q…: %s", name, leak[:min(8, len(leak))], out)
 			}

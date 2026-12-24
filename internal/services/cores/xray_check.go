@@ -156,7 +156,6 @@ type xrayInbound struct {
 	networks     []string
 	auth         string
 	accounts     []xrayInboundAccount
-	users        []xrayInboundAccount
 	mptcpRaw     json.RawMessage
 	mptcpPresent bool
 	raw          json.RawMessage
@@ -182,7 +181,6 @@ func parseXrayInbound(raw json.RawMessage) xrayInbound {
 			AllowedNetwork *json.RawMessage     `json:"allowedNetwork"`
 			Auth           string               `json:"auth"`
 			Accounts       []xrayInboundAccount `json:"accounts"`
-			Users          []xrayInboundAccount `json:"users"`
 		} `json:"settings"`
 		StreamSettings struct {
 			Sockopt map[string]json.RawMessage `json:"sockopt"`
@@ -197,7 +195,6 @@ func parseXrayInbound(raw json.RawMessage) xrayInbound {
 		port:      in.Port,
 		auth:      strings.TrimSpace(in.Settings.Auth),
 		accounts:  in.Settings.Accounts,
-		users:     in.Settings.Users,
 		raw:       raw,
 	}
 	if mptcp, ok := in.StreamSettings.Sockopt["mptcp"]; ok {
@@ -270,9 +267,10 @@ func xrayAccountsValid(list []xrayInboundAccount) bool {
 }
 
 // xrayProxyInboundAuthOK проверяет наличие парольной авторизации для открытого
-// в LAN прокси-входящего socks/http/mixed.
+// в LAN прокси-входящего socks/http/mixed (в Xray-core входящие socks/http/mixed
+// читают учётные данные исключительно из settings.accounts).
 func xrayProxyInboundAuthOK(in xrayInbound) bool {
-	hasCreds := xrayAccountsValid(in.accounts) || xrayAccountsValid(in.users)
+	hasCreds := xrayAccountsValid(in.accounts)
 	switch in.protocol {
 	case "socks", "mixed":
 		return in.auth == "password" && hasCreds
@@ -281,6 +279,22 @@ func xrayProxyInboundAuthOK(in xrayInbound) bool {
 	default:
 		return true
 	}
+}
+
+func inboundSecurityIssues(id string, in xrayInbound) []configlayer.KeyIssue {
+	var out []configlayer.KeyIssue
+	if (in.protocol == "socks" || in.protocol == "http" || in.protocol == "mixed") &&
+		xrayListenExposed(in.rawListen) && !xrayProxyInboundAuthOK(in) {
+		out = append(out, configlayer.KeyIssue{Key: id + ".settings.auth", Code: configlayer.IssueInboundLANNoAuth})
+	}
+	if in.mptcpPresent {
+		t := bytes.TrimSpace(in.mptcpRaw)
+		if len(t) > 0 && !bytes.Equal(t, []byte("null")) &&
+			!bytes.Equal(t, []byte("true")) && !bytes.Equal(t, []byte("false")) {
+			out = append(out, configlayer.KeyIssue{Key: id + ".streamSettings.sockopt.mptcp", Code: configlayer.IssueCoreSectionInvalid})
+		}
+	}
+	return out
 }
 
 // inboundsIssues проверяет порты, повторы, авторизацию открытых в LAN прокси,
@@ -308,17 +322,7 @@ func inboundsIssues(items []json.RawMessage, keep []string) []configlayer.KeyIss
 				break
 			}
 		}
-		if (in.protocol == "socks" || in.protocol == "http" || in.protocol == "mixed") &&
-			xrayListenExposed(in.rawListen) && !xrayProxyInboundAuthOK(in) {
-			out = append(out, configlayer.KeyIssue{Key: id + ".settings.auth", Code: configlayer.IssueInboundLANNoAuth})
-		}
-		if in.mptcpPresent {
-			t := bytes.TrimSpace(in.mptcpRaw)
-			if len(t) > 0 && !bytes.Equal(t, []byte("null")) &&
-				!bytes.Equal(t, []byte("true")) && !bytes.Equal(t, []byte("false")) {
-				out = append(out, configlayer.KeyIssue{Key: id + ".streamSettings.sockopt.mptcp", Code: configlayer.IssueCoreSectionInvalid})
-			}
-		}
+		out = append(out, inboundSecurityIssues(id, in)...)
 	}
 	return append(out, keepIssues(parsed, keep)...)
 }

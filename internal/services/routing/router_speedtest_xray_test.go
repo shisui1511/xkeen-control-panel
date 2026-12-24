@@ -50,7 +50,7 @@ func TestRouterSpeedtestXrayGate(t *testing.T) {
 	blobURL := target.URL + rtlmBlobPath
 	proxyA, hitsA := rtxaConnectProxy(t, u.Host)
 	proxyB, hitsB := rtxaConnectProxy(t, u.Host)
-	version := rtxaRun(t, "version")
+	version := rtxsVersion(rtxaRun(t, "version"))
 	apiPort := rtFreePort(t)
 	var apiOverride atomic.Int64
 	apiOverride.Store(int64(apiPort))

@@ -125,7 +125,7 @@ func (s *XKeenService) RecordAction(action, output string, err error) {
 		Action:    action,
 		Success:   err == nil,
 		ExitCode:  exitCode,
-		Output:    lastNLines(output, 50),
+		Output:    utils.RedactSensitiveTextPreservePrivate(lastNLines(output, 50)),
 	}
 	s.logMu.Lock()
 	s.restartLog = append(s.restartLog, entry)
@@ -160,29 +160,8 @@ func (s *XKeenService) GetVersion() string {
 }
 
 // envWithXKeenForeground возвращает копию окружения с XKEEN_FOREGROUND=1.
-// Если base == nil, используется os.Environ(). Существующие записи
-// XKEEN_FOREGROUND=... заменяются без дублирования, чтобы XKeen 2.1/2.2 без TTY
-// выполнял -start/-stop/-restart синхронно, без self-detach через start-stop-daemon -b.
 func envWithXKeenForeground(base []string) []string {
-	if base == nil {
-		base = os.Environ()
-	}
-	out := make([]string, 0, len(base)+1)
-	replaced := false
-	for _, entry := range base {
-		if strings.HasPrefix(entry, "XKEEN_FOREGROUND=") {
-			if !replaced {
-				out = append(out, "XKEEN_FOREGROUND=1")
-				replaced = true
-			}
-			continue
-		}
-		out = append(out, entry)
-	}
-	if !replaced {
-		out = append(out, "XKEEN_FOREGROUND=1")
-	}
-	return out
+	return utils.EnvWithXKeenForeground(base)
 }
 
 func trimRunePrefix(s string, n int) string {
@@ -613,7 +592,7 @@ func (s *XKeenService) ValidateXrayConfig(configDir string) (PreflightResult, er
 				continue
 			}
 			protocol, _ := entry["protocol"].(string)
-			if realProtocols[protocol] {
+			if realProtocols[strings.ToLower(strings.TrimSpace(protocol))] {
 				hasReal = true
 				break
 			}

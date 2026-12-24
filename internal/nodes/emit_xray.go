@@ -21,99 +21,10 @@ func EmitXray(n Node) (map[string]any, error) {
 }
 
 // EmitXrayWithCaps строит outbound Xray с учётом версионных возможностей ядра
-// (в том числе формат маскировки mKCP finalmask для разных веток Xray).
+// (в том числе формат маскировки mKCP finalmask и плоский формат settings).
 func EmitXrayWithCaps(n Node, c Caps) (map[string]any, error) {
 	proto := normProtocol(n.Protocol)
-	var settings map[string]any
 	switch proto {
-	case "vless":
-		if isLegacyXTLSFlow(n.Flow) {
-			return nil, NewError(CodeXrayRemovedXTLS)
-		}
-		if c.XrayFlatOutbound.OK {
-			settings = map[string]any{
-				"address":    n.Host,
-				"port":       n.Port,
-				"id":         n.UUID,
-				"encryption": orDefault(n.Encryption, "none"),
-			}
-			if n.Flow != "" {
-				settings["flow"] = n.Flow
-			}
-		} else {
-			user := map[string]any{"id": n.UUID, "encryption": orDefault(n.Encryption, "none")}
-			if n.Flow != "" {
-				user["flow"] = n.Flow
-			}
-			settings = vnextSettings(n, user)
-		}
-	case "vmess":
-		if c.XrayFlatOutbound.OK {
-			settings = map[string]any{
-				"address":  n.Host,
-				"port":     n.Port,
-				"id":       n.UUID,
-				"security": orDefault(n.Security, "auto"),
-			}
-		} else {
-			user := map[string]any{
-				"id":       n.UUID,
-				"alterId":  n.AlterID,
-				"security": orDefault(n.Security, "auto"),
-			}
-			settings = vnextSettings(n, user)
-		}
-	case "trojan":
-		if c.XrayFlatOutbound.OK {
-			settings = map[string]any{
-				"address":  n.Host,
-				"port":     n.Port,
-				"password": n.Password,
-			}
-		} else {
-			settings = serversSettings(n, map[string]any{"password": n.Password})
-		}
-	case "shadowsocks":
-		if !isXrayAllowedSSCipher(n.Method) {
-			return nil, NewError(CodeSSCipherRemoved, "type", n.Method)
-		}
-		if n.Plugin != "" {
-			return nil, NewError(CodeSSPluginXray, "plugin", n.Plugin)
-		}
-		if c.XrayFlatOutbound.OK {
-			settings = map[string]any{
-				"address":  n.Host,
-				"port":     n.Port,
-				"method":   n.Method,
-				"password": n.Password,
-			}
-		} else {
-			settings = serversSettings(n, map[string]any{"method": n.Method, "password": n.Password})
-		}
-	case "socks", "http":
-		if c.XrayFlatOutbound.OK {
-			settings = map[string]any{
-				"address": n.Host,
-				"port":    n.Port,
-			}
-			if n.UUID != "" {
-				settings["user"] = n.UUID
-			}
-			if n.Password != "" {
-				settings["pass"] = n.Password
-			}
-		} else {
-			extra := map[string]any{}
-			if n.UUID != "" || n.Password != "" {
-				extra["users"] = []any{map[string]any{"user": n.UUID, "pass": n.Password}}
-			}
-			settings = serversSettings(n, extra)
-		}
-	case "wireguard":
-		var err error
-		if settings, err = wireguardSettings(n); err != nil {
-			return nil, err
-		}
 	case "tuic":
 		return nil, NewError(CodeTUICXray)
 	case "anytls":
@@ -122,8 +33,10 @@ func EmitXrayWithCaps(n Node, c Caps) (map[string]any, error) {
 		return nil, NewError(CodeSSRRemoved, "scheme", "ssr")
 	case "hysteria2":
 		return xrayHysteria2Outbound(n, c)
-	default:
-		return nil, NewError(CodeUnsupportedType, "type", n.Protocol)
+	}
+	settings, err := emitXrayProxySettings(proto, n, c.XrayFlatOutbound.OK)
+	if err != nil {
+		return nil, err
 	}
 	if n.TLS != nil && n.TLS.LegacyXTLS {
 		return nil, NewError(CodeXrayRemovedXTLS)
@@ -143,6 +56,114 @@ func EmitXrayWithCaps(n Node, c Caps) (map[string]any, error) {
 		ob["streamSettings"] = ss
 	}
 	return ob, nil
+}
+
+func emitXrayProxySettings(proto string, n Node, flat bool) (map[string]any, error) {
+	switch proto {
+	case "vless":
+		return emitXrayVLESSSettings(n, flat)
+	case "vmess":
+		return emitXrayVMessSettings(n, flat), nil
+	case "trojan":
+		return emitXrayTrojanSettings(n, flat), nil
+	case "shadowsocks":
+		return emitXrayShadowsocksSettings(n, flat)
+	case "socks", "http":
+		return emitXraySocksHTTPSettings(n, flat), nil
+	case "wireguard":
+		return wireguardSettings(n)
+	default:
+		return nil, NewError(CodeUnsupportedType, "type", n.Protocol)
+	}
+}
+
+func emitXrayVLESSSettings(n Node, flat bool) (map[string]any, error) {
+	if isLegacyXTLSFlow(n.Flow) {
+		return nil, NewError(CodeXrayRemovedXTLS)
+	}
+	if flat {
+		s := map[string]any{
+			"address":    n.Host,
+			"port":       n.Port,
+			"id":         n.UUID,
+			"encryption": orDefault(n.Encryption, "none"),
+		}
+		if n.Flow != "" {
+			s["flow"] = n.Flow
+		}
+		return s, nil
+	}
+	user := map[string]any{"id": n.UUID, "encryption": orDefault(n.Encryption, "none")}
+	if n.Flow != "" {
+		user["flow"] = n.Flow
+	}
+	return vnextSettings(n, user), nil
+}
+
+func emitXrayVMessSettings(n Node, flat bool) map[string]any {
+	if flat {
+		return map[string]any{
+			"address":  n.Host,
+			"port":     n.Port,
+			"id":       n.UUID,
+			"security": orDefault(n.Security, "auto"),
+		}
+	}
+	return vnextSettings(n, map[string]any{
+		"id":       n.UUID,
+		"alterId":  n.AlterID,
+		"security": orDefault(n.Security, "auto"),
+	})
+}
+
+func emitXrayTrojanSettings(n Node, flat bool) map[string]any {
+	if flat {
+		return map[string]any{
+			"address":  n.Host,
+			"port":     n.Port,
+			"password": n.Password,
+		}
+	}
+	return serversSettings(n, map[string]any{"password": n.Password})
+}
+
+func emitXrayShadowsocksSettings(n Node, flat bool) (map[string]any, error) {
+	if !isXrayAllowedSSCipher(n.Method) {
+		return nil, NewError(CodeSSCipherRemoved, "type", n.Method)
+	}
+	if n.Plugin != "" {
+		return nil, NewError(CodeSSPluginXray, "plugin", n.Plugin)
+	}
+	if flat {
+		return map[string]any{
+			"address":  n.Host,
+			"port":     n.Port,
+			"method":   n.Method,
+			"password": n.Password,
+		}, nil
+	}
+	return serversSettings(n, map[string]any{"method": n.Method, "password": n.Password}), nil
+}
+
+func emitXraySocksHTTPSettings(n Node, flat bool) map[string]any {
+	if flat {
+		s := map[string]any{
+			"address": n.Host,
+			"port":    n.Port,
+		}
+		if n.UUID != "" {
+			s["user"] = n.UUID
+		}
+		if n.Password != "" {
+			s["pass"] = n.Password
+		}
+		return s
+	}
+	extra := map[string]any{}
+	if n.UUID != "" || n.Password != "" {
+		extra["users"] = []any{map[string]any{"user": n.UUID, "pass": n.Password}}
+	}
+	return serversSettings(n, extra)
 }
 
 func vnextSettings(n Node, user map[string]any) map[string]any {
@@ -981,39 +1002,65 @@ func normalizeXrayRawOutbound(ob map[string]any, c Caps) {
 	}
 }
 
+func copyMissingFields(dst, src map[string]any, skipKey string) {
+	for k, v := range src {
+		if skipKey != "" && k == skipKey {
+			continue
+		}
+		if _, exists := dst[k]; !exists {
+			dst[k] = v
+		}
+	}
+}
+
+func flattenNestedUsers(settings map[string]any, rawUsers any, copyFn func(map[string]any, map[string]any)) {
+	if rawUsers == nil {
+		return
+	}
+	us, ok := rawUsers.([]any)
+	if !ok {
+		copyMissingFields(settings, map[string]any{"users": rawUsers}, "")
+		return
+	}
+	if len(us) == 0 {
+		return
+	}
+	if u := mapOf(us[0]); u != nil {
+		copyFn(settings, u)
+		return
+	}
+	copyMissingFields(settings, map[string]any{"users": rawUsers}, "")
+}
+
+func flattenTopUsers(settings map[string]any, copyFn func(map[string]any, map[string]any)) {
+	rawUsers, hasUsers := settings["users"]
+	if !hasUsers {
+		return
+	}
+	us, ok := rawUsers.([]any)
+	if !ok {
+		return
+	}
+	if len(us) == 0 {
+		delete(settings, "users")
+		return
+	}
+	if u := mapOf(us[0]); u != nil {
+		delete(settings, "users")
+		copyFn(settings, u)
+	}
+}
+
 func flattenXrayVnext(settings map[string]any, proto string) {
+	copyVnextUser := func(dst, u map[string]any) { copyMissingFields(dst, u, "") }
 	if vn := listOf(settings["vnext"]); len(vn) > 0 {
 		if srv := mapOf(vn[0]); srv != nil {
 			delete(settings, "vnext")
-			for k, v := range srv {
-				if k == "users" {
-					continue
-				}
-				if _, exists := settings[k]; !exists {
-					settings[k] = v
-				}
-			}
-			if us := listOf(srv["users"]); len(us) > 0 {
-				if u := mapOf(us[0]); u != nil {
-					for k, v := range u {
-						if _, exists := settings[k]; !exists {
-							settings[k] = v
-						}
-					}
-				}
-			}
+			copyMissingFields(settings, srv, "users")
+			flattenNestedUsers(settings, srv["users"], copyVnextUser)
 		}
 	}
-	if us := listOf(settings["users"]); len(us) > 0 {
-		if u := mapOf(us[0]); u != nil {
-			delete(settings, "users")
-			for k, v := range u {
-				if _, exists := settings[k]; !exists {
-					settings[k] = v
-				}
-			}
-		}
-	}
+	flattenTopUsers(settings, copyVnextUser)
 	if proto == "vmess" {
 		delete(settings, "alterId")
 	}
@@ -1024,42 +1071,18 @@ func flattenXrayServers(settings map[string]any, proto string) {
 	if sv := listOf(settings["servers"]); len(sv) > 0 {
 		if srv := mapOf(sv[0]); srv != nil {
 			delete(settings, "servers")
-			for k, v := range srv {
-				if isSocksHTTP && k == "users" {
-					continue
-				}
-				if _, exists := settings[k]; !exists {
-					settings[k] = v
-				}
-			}
+			skip := ""
 			if isSocksHTTP {
-				if rawUsers, hasUsers := srv["users"]; hasUsers && rawUsers != nil {
-					if us, ok := rawUsers.([]any); ok {
-						if len(us) > 0 {
-							if u := mapOf(us[0]); u != nil {
-								copyFlatSocksHTTPUser(settings, u)
-							} else if _, exists := settings["users"]; !exists {
-								settings["users"] = rawUsers
-							}
-						}
-					} else if _, exists := settings["users"]; !exists {
-						settings["users"] = rawUsers
-					}
-				}
+				skip = "users"
+			}
+			copyMissingFields(settings, srv, skip)
+			if isSocksHTTP {
+				flattenNestedUsers(settings, srv["users"], copyFlatSocksHTTPUser)
 			}
 		}
 	}
 	if isSocksHTTP {
-		if rawUsers, hasUsers := settings["users"]; hasUsers {
-			if us, ok := rawUsers.([]any); ok {
-				if len(us) == 0 {
-					delete(settings, "users")
-				} else if u := mapOf(us[0]); u != nil {
-					delete(settings, "users")
-					copyFlatSocksHTTPUser(settings, u)
-				}
-			}
-		}
+		flattenTopUsers(settings, copyFlatSocksHTTPUser)
 	}
 	if proto == "trojan" {
 		delete(settings, "flow")
@@ -1084,6 +1107,7 @@ func wrapXrayVnext(settings map[string]any) {
 	if _, hasAddr := settings["address"]; !hasAddr {
 		return
 	}
+	delete(settings, "multiplex")
 	srv := map[string]any{}
 	moveKeys(settings, srv, "address", "port")
 	user := map[string]any{}
@@ -1101,6 +1125,7 @@ func wrapXrayServers(settings map[string]any, proto string) {
 	if _, hasAddr := settings["address"]; !hasAddr {
 		return
 	}
+	delete(settings, "multiplex")
 	srv := map[string]any{}
 	moveKeys(settings, srv, "address", "port")
 	switch proto {
@@ -1109,16 +1134,29 @@ func wrapXrayServers(settings map[string]any, proto string) {
 	case "shadowsocks":
 		moveKeys(settings, srv, "method", "password", "email", "level", "uot", "UoTVersion", "ivCheck")
 	case "socks", "http":
-		if _, hasU := settings["user"]; hasU || settings["pass"] != nil {
-			user := map[string]any{}
-			moveKeys(settings, user, "user", "pass", "level", "email")
-			srv["users"] = []any{user}
-		} else if rawUsers, hasUsers := settings["users"]; hasUsers {
-			srv["users"] = rawUsers
-			delete(settings, "users")
-		}
+		wrapSocksHTTPAuth(settings, srv)
 	}
 	settings["servers"] = []any{srv}
+}
+
+func wrapSocksHTTPAuth(settings, srv map[string]any) {
+	uStr, pStr := strOf(settings["user"]), strOf(settings["pass"])
+	if uStr != "" || pStr != "" {
+		user := map[string]any{}
+		if uStr != "" {
+			user["user"] = uStr
+		}
+		if pStr != "" {
+			user["pass"] = pStr
+		}
+		moveKeys(settings, user, "level", "email")
+		srv["users"] = []any{user}
+	} else if rawUsers, hasUsers := settings["users"]; hasUsers {
+		srv["users"] = rawUsers
+	}
+	delete(settings, "user")
+	delete(settings, "pass")
+	delete(settings, "users")
 }
 
 func moveKeys(src, dst map[string]any, keys ...string) {

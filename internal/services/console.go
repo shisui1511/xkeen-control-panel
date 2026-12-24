@@ -20,6 +20,8 @@ const (
 	defaultConsoleTimeout = 60 * time.Second
 	// longConsoleTimeout — расширенный таймаут для команд обновления и бэкапа/восстановления XKeen (180 с).
 	longConsoleTimeout = 180 * time.Second
+	// maxConsoleOutputBytes — верхний предел буферизации stdout/stderr команды консоли (512 КиБ).
+	maxConsoleOutputBytes = 512 << 10
 )
 
 // longConsoleCommands — команды обновления/бэкапа/восстановления XKeen, которым
@@ -88,6 +90,7 @@ var kernelLifecycleCommands = map[string]bool{
 	"-dns":     true,
 	"-ipv6":    true,
 	"-tp":      true,
+	"-uk auto": true,
 	"-ux auto": true,
 	"-um auto": true,
 	// -ug перезапускает ядро и правит dat-файлы: не должна идти параллельно с
@@ -239,13 +242,70 @@ func hasBusyboxTarArchiveError(text string) bool {
 		strings.Contains(lower, "нет ожидаемых xkeen/_xkeen")
 }
 
+type limitedConsoleBuffer struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (b *limitedConsoleBuffer) Write(p []byte) (int, error) {
+	total := len(p)
+	rem := b.limit - b.buf.Len()
+	if rem <= 0 {
+		b.truncated = true
+		return total, nil
+	}
+	if len(p) > rem {
+		_, _ = b.buf.Write(p[:rem])
+		b.truncated = true
+		return total, nil
+	}
+	_, _ = b.buf.Write(p)
+	return total, nil
+}
+
+func (b *limitedConsoleBuffer) String() string {
+	s := b.buf.String()
+	if b.truncated {
+		return strings.TrimRight(s, "\n") + "\n...[output truncated]"
+	}
+	return s
+}
+
+type resolvedConsoleExec struct {
+	binary        string
+	args          []string
+	isXKeen       bool
+	prioritizeTar bool
+}
+
+func (s *ConsoleService) resolveConsoleExec(command string) (resolvedConsoleExec, bool) {
+	if dc, ok := diagnosticCommands[command]; ok {
+		return resolvedConsoleExec{
+			binary: dc.binary,
+			args:   append([]string(nil), dc.args...),
+		}, true
+	}
+	args, ok := s.resolveXKeenArgs(command)
+	if !ok {
+		return resolvedConsoleExec{}, false
+	}
+	return resolvedConsoleExec{
+		binary:        s.xkeenPath,
+		args:          args,
+		isXKeen:       true,
+		prioritizeTar: command == "-uk auto",
+	}, true
+}
+
 // ExecuteContext запускает разрешённую команду XKeen или диагностики в
 // собственной группе процессов (Setpgid: true) с таймаутом (60 с для обычных
 // команд, 180 с для команд обновления/бэкапа). При таймауте или отмене ctx
 // принудительно завершает всю группу процессов (-pgid, SIGKILL) и не держит
 // мьютекс консоли навечно.
 func (s *ConsoleService) ExecuteContext(ctx context.Context, command string) (*CommandResult, error) {
-	if !s.isAllowedCommand(command) {
+	spec, ok := s.resolveConsoleExec(command)
+	if !ok {
 		return &CommandResult{
 			Success: false,
 			Error:   fmt.Sprintf("command %q is not allowed", command),
@@ -269,10 +329,11 @@ func (s *ConsoleService) ExecuteContext(ctx context.Context, command string) (*C
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := s.buildConsoleCommand(cmdCtx, command)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd := buildConsoleCommand(cmdCtx, spec)
+	stdout := &limitedConsoleBuffer{limit: maxConsoleOutputBytes}
+	stderr := &limitedConsoleBuffer{limit: maxConsoleOutputBytes}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 
 	err := cmd.Run()
 	result := formatConsoleCommandResult(cmdCtx, command, timeout, stdout.String(), stderr.String(), err)
@@ -280,20 +341,13 @@ func (s *ConsoleService) ExecuteContext(ctx context.Context, command string) (*C
 	return result, nil
 }
 
-func (s *ConsoleService) buildConsoleCommand(cmdCtx context.Context, command string) *exec.Cmd {
-	var cmd *exec.Cmd
-	if dc, ok := diagnosticCommands[command]; ok {
-		cmd = exec.CommandContext(cmdCtx, dc.binary, dc.args...)
-	} else {
-		args, ok := s.resolveXKeenArgs(command)
-		if !ok {
-			args = []string{command}
-		}
-		// INVARIANT: аргументы берутся исключительно из фиксированного белого списка
-		// GetCommands(), без shell-интерполяции ("sh -c").
-		cmd = exec.CommandContext(cmdCtx, s.xkeenPath, args...)
+func buildConsoleCommand(cmdCtx context.Context, spec resolvedConsoleExec) *exec.Cmd {
+	// INVARIANT: binary и args берутся исключительно из фиксированного белого списка
+	// diagnosticCommands / GetCommands(), без shell-интерполяции ("sh -c").
+	cmd := exec.CommandContext(cmdCtx, spec.binary, spec.args...)
+	if spec.isXKeen {
 		var baseEnv []string
-		if command == "-uk auto" {
+		if spec.prioritizeTar {
 			if _, statErr := os.Stat(optBinTarPath); statErr == nil {
 				baseEnv = consoleEnvWithOptBinFirst(os.Environ())
 			}
@@ -312,18 +366,20 @@ func (s *ConsoleService) buildConsoleCommand(cmdCtx context.Context, command str
 }
 
 func formatConsoleCommandResult(cmdCtx context.Context, command string, timeout time.Duration, stdout, stderr string, err error) *CommandResult {
+	cleanOut := utils.RedactSensitiveTextPreservePrivate(utils.StripANSI(stdout))
+	cleanErr := utils.RedactSensitiveTextPreservePrivate(utils.StripANSI(stderr))
 	result := &CommandResult{
-		Output: utils.StripANSI(stdout),
+		Output: cleanOut,
 	}
 	if err == nil {
 		result.Success = true
-		if stderr != "" {
-			result.Output += "\n" + utils.StripANSI(stderr)
+		if cleanErr != "" {
+			result.Output += "\n" + cleanErr
 		}
 		return result
 	}
 	result.Success = false
-	result.Error = utils.StripANSI(formatConsoleExecError(cmdCtx.Err(), command, timeout, stderr, err))
+	result.Error = utils.RedactSensitiveTextPreservePrivate(utils.StripANSI(formatConsoleExecError(cmdCtx.Err(), command, timeout, cleanErr, err)))
 	return result
 }
 
