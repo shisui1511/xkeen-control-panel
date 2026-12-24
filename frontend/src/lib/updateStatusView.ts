@@ -33,6 +33,7 @@ export const STEP_CODES = [
 export const FAILURE_CODES = [
   'panic',
   'check_failed',
+  'disk_full',
   'download_failed',
   'checksum_failed',
   'chmod_failed',
@@ -90,6 +91,8 @@ export const UPDATE_API_ERROR_CODES = [
   'invalid_request_body',
   'update_channel_invalid',
   'update_version_required',
+  'update_backup_invalid',
+  'update_backup_delete_failed',
   'update_save_failed',
   'update_window_invalid',
   'update_check_failed',

@@ -30,6 +30,7 @@
     failureMessage,
     formatKernelVersion,
     kernelBadge,
+    kernelNote,
     showInstallStable,
     stageLabelKey,
     resultMessage,
@@ -68,6 +69,7 @@
     channel: string;
     status: string;
     process_status: string;
+    note_kind?: string;
     message: string;
     pid?: number;
     uptime?: string;
@@ -217,8 +219,8 @@
   function kernelHint(k: Kernel): string {
     const failure = failureMessage(k);
     if (failure) return $t(failure.key, failure.params).trim();
-    if (k.status === 'idle' && k.message.startsWith('No prerelease found'))
-      return $t('svc.kernel_no_prerelease');
+    const note = kernelNote(k);
+    if (note) return $t(note.key, note.params).trim();
     return k.message;
   }
 
@@ -1456,7 +1458,7 @@
                   />
                 {/if}
               </div>
-              {#if kernelsLoaded && mihomo?.message && (mihomo.status === 'failed' || mihomo.status === 'idle')}
+              {#if kernelsLoaded && (mihomo?.message || mihomo?.note_kind) && (mihomo.status === 'failed' || mihomo.status === 'idle')}
                 <p class="update-hint" class:update-hint-error={mihomo.status === 'failed'}>
                   {kernelHint(mihomo)}
                 </p>
@@ -1504,7 +1506,7 @@
                 >
                   {$t((mihomo ? stageLabelKey(mihomo) : null) ?? 'svc.install_kernel')}
                 </button>
-              {:else}
+              {:else if !mihomo || !showInstallStable(mihomo)}
                 {@const busyLabel = stageLabelKey(mihomo)}
                 <button
                   class={['btn btn-sm btn-secondary', { 'btn-icon-only': !busyLabel }]}
@@ -1611,7 +1613,7 @@
                   />
                 {/if}
               </div>
-              {#if kernelsLoaded && xray?.message && (xray.status === 'failed' || xray.status === 'idle')}
+              {#if kernelsLoaded && (xray?.message || xray?.note_kind) && (xray.status === 'failed' || xray.status === 'idle')}
                 <p class="update-hint" class:update-hint-error={xray.status === 'failed'}>
                   {kernelHint(xray)}
                 </p>
@@ -1659,7 +1661,7 @@
                 >
                   {$t((xray ? stageLabelKey(xray) : null) ?? 'svc.install_kernel')}
                 </button>
-              {:else}
+              {:else if !xray || !showInstallStable(xray)}
                 {@const busyLabel = stageLabelKey(xray)}
                 <button
                   class={['btn btn-sm btn-secondary', { 'btn-icon-only': !busyLabel }]}

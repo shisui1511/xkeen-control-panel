@@ -83,14 +83,79 @@ export function dismissUpdate(version: string, store: KV | null = storage()): vo
   write(store, DISMISSED_KEY, version);
 }
 
+function stripBuildMeta(v: string): string {
+  return v.trim().replace(/^v/, '').split('+')[0];
+}
+
+/** Признак сборки разработки (-alpha / -alpha.N) независимо от build-метаданных +g<sha>. */
+export function isAlphaVersion(v: string): boolean {
+  const clean = stripBuildMeta(v);
+  const dash = clean.indexOf('-');
+  if (dash < 0) return false;
+  const pre = clean.slice(dash + 1);
+  return pre === 'alpha' || pre.startsWith('alpha.');
+}
+
+/**
+ * Сравнение версий панели по SemVer 2.0: игнорирует префикс v и +build,
+ * считает стабильный релиз старше его пре-релизов и сравнивает сегменты
+ * пре-релиза численно (если оба числовые) либо лексикографически.
+ */
+export function comparePanelSemver(a: string, b: string): number {
+  const na = stripBuildMeta(a);
+  const nb = stripBuildMeta(b);
+
+  const aDash = na.indexOf('-');
+  const bDash = nb.indexOf('-');
+  const aCore = aDash < 0 ? na : na.slice(0, aDash);
+  const bCore = bDash < 0 ? nb : nb.slice(0, bDash);
+  const aPre = aDash < 0 ? null : na.slice(aDash + 1);
+  const bPre = bDash < 0 ? null : nb.slice(bDash + 1);
+
+  const aNums = aCore.split('.');
+  const bNums = bCore.split('.');
+  const maxLen = Math.max(aNums.length, bNums.length);
+  for (let i = 0; i < maxLen; i++) {
+    const an = i < aNums.length ? Number.parseInt(aNums[i], 10) || 0 : 0;
+    const bn = i < bNums.length ? Number.parseInt(bNums[i], 10) || 0 : 0;
+    if (an !== bn) return an < bn ? -1 : 1;
+  }
+
+  if (aPre !== null && bPre === null) return -1;
+  if (aPre === null && bPre !== null) return 1;
+  if (aPre === null && bPre === null) return 0;
+
+  const aIDs = aPre!.split('.');
+  const bIDs = bPre!.split('.');
+  const minLen = Math.min(aIDs.length, bIDs.length);
+  for (let i = 0; i < minLen; i++) {
+    const aNum = /^\d+$/.test(aIDs[i]);
+    const bNum = /^\d+$/.test(bIDs[i]);
+    if (aNum && bNum) {
+      const an = Number(aIDs[i]);
+      const bn = Number(bIDs[i]);
+      if (an !== bn) return an < bn ? -1 : 1;
+    } else if (aNum !== bNum) {
+      return aNum ? -1 : 1;
+    } else if (aIDs[i] !== bIDs[i]) {
+      return aIDs[i] < bIDs[i] ? -1 : 1;
+    }
+  }
+  if (aIDs.length !== bIDs.length) return aIDs.length < bIDs.length ? -1 : 1;
+  return 0;
+}
+
 /**
  * Запоминает версию панели и возвращает её, если с прошлого визита панель
- * обновилась (вручную или автоматически). Первый визит — null.
+ * обновилась вверх на стабильный/beta выпуск (исключая ручной/аварийный откат,
+ * смену ветки вниз и пересборки -alpha). Первый визит — null.
  */
 export function detectPanelUpdate(current: string, store: KV | null = storage()): string | null {
-  const version = current.replace(/^v/, '');
+  const version = current.trim().replace(/^v/, '');
   if (!version || version === 'unknown') return null;
   const prev = read(store, SEEN_VERSION_KEY);
   write(store, SEEN_VERSION_KEY, version);
-  return prev && prev !== version ? version : null;
+  if (!prev || prev === version) return null;
+  if (isAlphaVersion(version)) return null;
+  return comparePanelSemver(version, prev) > 0 ? version : null;
 }
