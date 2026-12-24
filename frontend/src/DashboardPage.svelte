@@ -48,6 +48,7 @@
   let isCustomizing = $state(false);
   let isSavingLayout = $state(false);
   let reorderAnnouncement = $state('');
+  let layoutMutationSeq = 0;
 
   const isDefaultSaved = $derived(isDefaultDashboardLayout(savedLayout));
   const isDefaultDraft = $derived(isDefaultDashboardLayout(draftLayout));
@@ -87,13 +88,17 @@
 
   onMount(() => {
     let cancelled = false;
+    const startSeq = layoutMutationSeq;
     const syncLayout = async () => {
       try {
         const remote = await fetchServerDashboardLayout();
-        if (cancelled) return;
-        if (!isCustomizing && !layoutsEqual(savedLayout, remote)) {
+        if (cancelled || layoutMutationSeq !== startSeq) return;
+        if (!layoutsEqual(savedLayout, remote)) {
           savedLayout = remote;
           writeCachedDashboardLayout(remote);
+          if (!isCustomizing) {
+            draftLayout = cloneDashboardLayout(remote);
+          }
         }
       } catch {
         // При сетевом сбое остаёмся на локальном кэше без срыва рендера
@@ -206,6 +211,7 @@
 
   async function handleSaveLayout() {
     if (isSavingLayout) return;
+    layoutMutationSeq += 1;
     isSavingLayout = true;
     try {
       const next = await saveServerDashboardLayout(draftLayout);
@@ -224,6 +230,7 @@
 
   async function handleResetLayout() {
     if (isSavingLayout || (isDefaultSaved && isDefaultDraft)) return;
+    layoutMutationSeq += 1;
     isSavingLayout = true;
     try {
       const next = await saveServerDashboardLayout(null);
@@ -301,7 +308,6 @@
       systemStats={shellTelemetry.systemStats}
       version={shellTelemetry.version}
       panelVersion={shellTelemetry.panelVersion}
-      statsLastFetched={shellTelemetry.statsLastFetched}
       xkeenState={shellTelemetry.xkeenStateValue}
       {onOpenAbout}
     />
@@ -424,6 +430,7 @@
                   checked={!isHidden}
                   onchange={(e) => toggleWidgetVisible(id, e.currentTarget.checked)}
                   label={$t('dash.layout.show_widget')}
+                  ariaLabel={$t('dash.layout.show_widget_aria', { widget: widgetTitle(id) })}
                   disabled={isSavingLayout}
                   testid="dash-widget-visible-{id}"
                 />

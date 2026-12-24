@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/config"
 )
+
+const maxSettingsBodyBytes = 8 << 10 // 8 КиБ
 
 type SettingsResponse struct {
 	Port            int                     `json:"port"`
@@ -49,6 +52,7 @@ func (a *API) SettingsGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) settingsUpdate(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxSettingsBodyBytes)
 	var raw map[string]json.RawMessage
 	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
 		JSONError(w, http.StatusBadRequest, err.Error())
@@ -92,7 +96,8 @@ func (a *API) settingsUpdate(w http.ResponseWriter, r *http.Request) {
 
 		if configPath != "" {
 			if err := config.Save(configPath, a.cfg); err != nil {
-				JSONError(w, http.StatusInternalServerError, "failed to save config: "+err.Error())
+				log.Printf("settings: failed to save config: %v", err)
+				JSONError(w, http.StatusInternalServerError, "failed to save config")
 				return
 			}
 		}
@@ -107,6 +112,7 @@ func (a *API) SettingsDevMode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, maxSettingsBodyBytes)
 	var req struct {
 		Enabled bool `json:"enabled"`
 	}
@@ -123,7 +129,8 @@ func (a *API) SettingsDevMode(w http.ResponseWriter, r *http.Request) {
 
 	if a.cfg.ConfigPath != "" {
 		if err := config.Save(a.cfg.ConfigPath, a.cfg); err != nil {
-			JSONError(w, http.StatusInternalServerError, "failed to save config: "+err.Error())
+			log.Printf("settings: failed to save config: %v", err)
+			JSONError(w, http.StatusInternalServerError, "failed to save config")
 			return
 		}
 	}

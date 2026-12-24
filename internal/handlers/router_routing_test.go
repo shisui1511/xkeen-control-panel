@@ -3015,6 +3015,13 @@ func TestRouterRoutingProtected(t *testing.T) {
 				code: "invalid_dashboard_layout",
 			},
 			{
+				name: "oversized-order",
+				body: map[string]any{"dashboard_layout": map[string]any{"order": []string{
+					"problems", "services", "resources", "traffic", "quick_actions", "system_info", "traffic",
+				}}},
+				code: "invalid_dashboard_layout",
+			},
+			{
 				name: "hide-problems",
 				body: map[string]any{"dashboard_layout": map[string]any{"hidden": []string{"problems"}}},
 				code: "dashboard_critical_widget",

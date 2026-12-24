@@ -1155,6 +1155,7 @@ test(
   },
   async ({ page, browser, baseURL }) => {
     // 1. Промежуточная ширина 900x800 (диапазон 820–1100px)
+    const initialViewport = page.viewportSize() ?? { width: 1280, height: 800 };
     const guard = attachConsoleGuard(page);
     try {
       await page.setViewportSize({ width: 900, height: 800 });
@@ -1164,6 +1165,7 @@ test(
       await guard.assertClean();
     } finally {
       guard.detach();
+      await page.setViewportSize(initialViewport).catch(() => {});
       await page.goto('about:blank').catch(() => {});
     }
 

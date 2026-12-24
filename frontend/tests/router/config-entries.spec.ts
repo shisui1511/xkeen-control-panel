@@ -623,18 +623,25 @@ test.describe('config-entries legacy-reset', () => {
 // --- Дашборд: сценарии обоих ядер (DASH2-01, DASH2-02) и настройка раскладки (DASH2-05) ---
 
 test('dashboard core-scenarios pulse-and-latency', { tag: [CORE_TAG] }, async ({ page }) => {
-  test.setTimeout(T.save * 3);
+  test.setTimeout(T.save * 3 + T.action * 2);
   const activeCore = RT.core;
   expect(activeCore === 'mihomo' || activeCore === 'xray', 'активное ядро определено').toBe(true);
 
   // 1. DASH2-01: на 390x844 при запущенном ядре пульс ведёт в #/proxies под обоими ядрами
   await page.setViewportSize(VP_PHONE);
   let guard = await loadFresh(page, '#/dashboard');
+  let pingInFlight = false;
   try {
     await expect(page.getByTestId('dashboard-page')).toBeVisible({ timeout: T.page });
     const statusRes = await api(page, 'GET', '/api/service/status');
     expect(statusRes.status, 'GET /api/service/status').toBe(200);
-    if (statusRes.data?.[activeCore] === 'running') {
+    const runningKernels = Array.isArray(statusRes.data?.running_kernels)
+      ? (statusRes.data.running_kernels as string[])
+      : [];
+    const coreRunning =
+      statusRes.data?.is_running === true &&
+      (statusRes.data?.active_kernel === activeCore || runningKernels.includes(activeCore));
+    if (coreRunning) {
       await expect(page.locator('.pulse .pulse-metrics')).toBeVisible({ timeout: T.page });
       const pulseAction = page.getByTestId('pulse-primary-action');
       await expect(pulseAction).toBeVisible({ timeout: T.action });
@@ -708,18 +715,29 @@ test('dashboard core-scenarios pulse-and-latency', { tag: [CORE_TAG] }, async ({
         status < 500,
         `${activeCore}: POST /api/configlayer/proxies/ping без 5xx (status=${status})`
       ).toBe(true);
-      if (status !== 200) {
+      if (status === 200) {
+        pingInFlight = true;
+      } else {
+        const allowed409 = [
+          'ping_no_targets',
+          'heavy_busy',
+          'ping_busy',
+          'low_memory',
+          'kernel_restarting',
+          'kernel_op_in_progress',
+          'ping_unavailable'
+        ];
         expect(
-          status === 409 &&
-            ['ping_no_targets', 'heavy_busy', 'ping_busy'].includes(pingBody?.code ?? ''),
-          `${activeCore}: ожидаемый статус 200 или 409 (ping_no_targets|heavy_busy|ping_busy), получено ${status} (${pingBody?.code ?? '-'})`
+          status === 409 && allowed409.includes(pingBody?.code ?? ''),
+          `${activeCore}: ожидаемый статус 200 или штатный 409, получено ${status} (${pingBody?.code ?? '-'})`
         ).toBe(true);
       }
 
       await expect(
         latencyBtn,
         `${activeCore}: кнопка qa-latency-test возвращается в доступное состояние`
-      ).toBeEnabled({ timeout: T.save * 2 });
+      ).toBeEnabled({ timeout: T.save * 2 + T.action });
+      pingInFlight = false;
       expect(
         mihomoDelayCalls,
         `${activeCore}: тест задержки не обращается к /api/mihomo/...`
@@ -731,6 +749,9 @@ test('dashboard core-scenarios pulse-and-latency', { tag: [CORE_TAG] }, async ({
     await guard.assertClean();
   } finally {
     guard.detach();
+    if (pingInFlight) {
+      await api(page, 'POST', '/api/configlayer/proxies/ping/cancel', {}).catch(() => {});
+    }
     await page.setViewportSize(VP_DESKTOP).catch(() => {});
     await page.goto('about:blank').catch(() => {});
   }

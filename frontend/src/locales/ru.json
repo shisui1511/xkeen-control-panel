@@ -3934,6 +3934,7 @@
   "dash.layout.cancel_btn": "Отмена",
   "dash.layout.save_btn": "Сохранить",
   "dash.layout.show_widget": "Показывать",
+  "dash.layout.show_widget_aria": "Показывать «{widget}»",
   "dash.layout.required_badge": "Обязательный",
   "dash.layout.hidden_badge": "Скрыт",
   "dash.layout.widget_problems": "Замечания и предупреждения",

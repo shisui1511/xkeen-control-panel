@@ -21,6 +21,8 @@ export interface DashboardLayoutState {
 }
 
 const VALID_WIDGET_IDS = new Set<string>(DASHBOARD_WIDGET_IDS);
+const MAX_LAYOUT_STORAGE_BYTES = 4096;
+const MAX_LAYOUT_ARRAY_LEN = 64;
 
 function isDashboardWidgetId(value: unknown): value is DashboardWidgetId {
   return typeof value === 'string' && VALID_WIDGET_IDS.has(value);
@@ -54,8 +56,11 @@ export function normalizeDashboardLayout(raw: unknown): DashboardLayoutState {
   const order: DashboardWidgetId[] = [];
   const seenOrder = new Set<DashboardWidgetId>();
 
-  if (Array.isArray(record.order)) {
-    for (const item of record.order) {
+  const rawOrder = Object.prototype.hasOwnProperty.call(record, 'order') ? record.order : null;
+  if (Array.isArray(rawOrder)) {
+    const limit = Math.min(rawOrder.length, MAX_LAYOUT_ARRAY_LEN);
+    for (let i = 0; i < limit && seenOrder.size < DASHBOARD_WIDGET_IDS.length; i++) {
+      const item = rawOrder[i];
       if (isDashboardWidgetId(item) && !seenOrder.has(item)) {
         seenOrder.add(item);
         order.push(item);
@@ -73,8 +78,11 @@ export function normalizeDashboardLayout(raw: unknown): DashboardLayoutState {
   const hidden: DashboardWidgetId[] = [];
   const seenHidden = new Set<DashboardWidgetId>();
 
-  if (Array.isArray(record.hidden)) {
-    for (const item of record.hidden) {
+  const rawHidden = Object.prototype.hasOwnProperty.call(record, 'hidden') ? record.hidden : null;
+  if (Array.isArray(rawHidden)) {
+    const limit = Math.min(rawHidden.length, MAX_LAYOUT_ARRAY_LEN);
+    for (let i = 0; i < limit && seenHidden.size < DASHBOARD_WIDGET_IDS.length; i++) {
+      const item = rawHidden[i];
       if (isDashboardWidgetId(item) && !CRITICAL_WIDGET_IDS.has(item) && !seenHidden.has(item)) {
         seenHidden.add(item);
         hidden.push(item);
@@ -114,7 +122,7 @@ export function readCachedDashboardLayout(): DashboardLayoutState {
       return createDefaultDashboardLayout();
     }
     const raw = localStorage.getItem(LAYOUT_STORAGE_KEY);
-    if (!raw) {
+    if (!raw || raw.length > MAX_LAYOUT_STORAGE_BYTES) {
       return createDefaultDashboardLayout();
     }
     return normalizeDashboardLayout(JSON.parse(raw));

@@ -41,7 +41,7 @@
   let pingPollTimer: ReturnType<typeof setInterval> | null = null;
   let pingGuardTimer: ReturnType<typeof setTimeout> | null = null;
   let pingDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-  let trackedBatchId = '';
+  let trackedBatch: PingBatch | null = null;
   let pingPollInFlight = false;
   let destroyed = false;
 
@@ -79,7 +79,7 @@
       clearTimeout(pingDebounceTimer);
       pingDebounceTimer = null;
     }
-    trackedBatchId = '';
+    trackedBatch = null;
     pingPollInFlight = false;
     latencyProgress = null;
     isTestingLatency = false;
@@ -169,13 +169,12 @@
     const all = Object.values(results ?? {});
     const byKernel = batch.kernel ? all.filter((r) => r.kernel === batch.kernel) : all;
     const startedMs = batch.started_at ? Date.parse(batch.started_at) : Number.NaN;
-    const fresh = Number.isNaN(startedMs)
+    const sample = Number.isNaN(startedMs)
       ? byKernel
       : byKernel.filter((r) => {
           const at = Date.parse(r.at);
-          return !Number.isNaN(at) && at >= startedMs - 2000;
+          return !Number.isNaN(at) && at >= startedMs;
         });
-    const sample = fresh.length > 0 ? fresh : byKernel;
 
     let alive = 0;
     let best: number | null = null;
@@ -186,6 +185,9 @@
       }
     }
     const total = batch.total > 0 ? batch.total : sample.length;
+    if (total > 0 && alive > total) {
+      alive = total;
+    }
     return { alive, total, best };
   }
 
@@ -239,12 +241,13 @@
   }
 
   async function pollLatencyResults() {
-    if (!trackedBatchId || pingPollInFlight || destroyed) return;
-    const expectedId = trackedBatchId;
+    if (!trackedBatch || pingPollInFlight || destroyed) return;
+    const expectedBatch = trackedBatch;
+    const expectedId = expectedBatch.id;
     pingPollInFlight = true;
     try {
       const snap = await apiFetchJSON<PingSnapshot>('/api/configlayer/proxies/results');
-      if (destroyed || trackedBatchId !== expectedId) return;
+      if (destroyed || trackedBatch?.id !== expectedId) return;
       const b = snap?.batch;
       if (!b) {
         stopLatencyTracking();
@@ -252,14 +255,25 @@
         return;
       }
       if (b.id !== expectedId) {
+        // На сервере одновременно активна максимум одна пачка: смена ID означает,
+        // что запущенная нами пачка уже завершилась. Если следом стартовала чужая
+        // пачка другого охвата (group / repick), не переподписываемся на неё.
+        if (b.scope !== 'all') {
+          finishLatencyBatch(
+            { ...expectedBatch, state: 'done', done: expectedBatch.total },
+            snap.results ?? {}
+          );
+          return;
+        }
         if (b.state !== 'running') {
           finishLatencyBatch(b, snap.results ?? {});
         } else {
-          trackedBatchId = b.id;
+          trackedBatch = b;
           latencyProgress = { done: b.done, total: b.total };
         }
         return;
       }
+      trackedBatch = b;
       latencyProgress = { done: b.done, total: b.total };
       if (b.state !== 'running') {
         finishLatencyBatch(b, snap.results ?? {});
@@ -274,17 +288,17 @@
   }
 
   function scheduleLatencyPoll() {
-    if (!trackedBatchId || destroyed || pingDebounceTimer !== null) return;
+    if (!trackedBatch || destroyed || pingDebounceTimer !== null) return;
     pingDebounceTimer = setTimeout(() => {
       pingDebounceTimer = null;
       void pollLatencyResults();
     }, PING_DEBOUNCE_MS);
   }
 
-  function startLatencyTracking(batchId: string) {
-    trackedBatchId = batchId;
+  function startLatencyTracking(batch: PingBatch) {
+    trackedBatch = batch;
     pingOff = onLayerEvent('proxies', (data) => {
-      if (!trackedBatchId || destroyed) return;
+      if (!trackedBatch || destroyed) return;
       const kind = (data as { kind?: unknown } | null | undefined)?.kind;
       if (
         kind === undefined ||
@@ -300,7 +314,7 @@
       void pollLatencyResults();
     }, PING_POLL_MS);
     pingGuardTimer = setTimeout(() => {
-      if (!trackedBatchId || destroyed) return;
+      if (!trackedBatch || destroyed) return;
       stopLatencyTracking();
       showToast('warning', $t('dash.qa_latency_test_timeout'));
     }, PING_GUARD_MS);
@@ -417,10 +431,12 @@
         'info',
         start.joined ? $t('proxies.rt.ping.joined') : $t('dash.qa_latency_test_progress')
       );
-      startLatencyTracking(batch.id);
+      startLatencyTracking(batch);
     } catch (err: unknown) {
       stopLatencyTracking();
-      handleLatencyStartError(err);
+      if (!destroyed) {
+        handleLatencyStartError(err);
+      }
     }
   }
 

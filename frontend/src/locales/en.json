@@ -3934,6 +3934,7 @@
   "dash.layout.cancel_btn": "Cancel",
   "dash.layout.save_btn": "Save",
   "dash.layout.show_widget": "Show",
+  "dash.layout.show_widget_aria": "Show “{widget}”",
   "dash.layout.required_badge": "Required",
   "dash.layout.hidden_badge": "Hidden",
   "dash.layout.widget_problems": "Alerts & warnings",

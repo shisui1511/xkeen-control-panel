@@ -11,14 +11,12 @@
     systemStats,
     version,
     panelVersion,
-    statsLastFetched: _statsLastFetched = '',
     xkeenState = 'unknown',
     onOpenAbout
   }: {
     systemStats: SystemStats | null;
     version: string;
     panelVersion: string;
-    statsLastFetched?: string;
     /** Состояние XKeen: без установки вместо версии — «не установлен», вместо unknown — «—». */
     xkeenState?: XKeenState;
     onOpenAbout?: () => void;
