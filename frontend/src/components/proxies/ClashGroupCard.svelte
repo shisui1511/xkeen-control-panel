@@ -107,7 +107,9 @@
     anytls: 'AnyTLS',
     socks5: 'Socks5',
     http: 'HTTP',
-    wireguard: 'WG'
+    wireguard: 'WG',
+    amneziawg: 'AWG',
+    awg: 'AWG'
   };
 
   const GROUP_TYPE_KEYS: Record<string, string> = {
@@ -384,7 +386,7 @@
             {providerName}
           </Badge>
         {/if}
-        <span class="gc-separator">·</span>
+        <span class="gc-separator" aria-hidden="true">·</span>
         <span class="gc-active-label">{$t('proxies.active')}:</span>
 
         {#snippet chainItem(item: ChainItem)}
@@ -463,14 +465,14 @@
 
         {#if displayChain.truncated}
           {@render chainItem(displayChain.items[0])}
-          <span class="gc-arrow">›</span>
+          <span class="gc-arrow" aria-hidden="true">›</span>
           <span class="gc-chain-ellipsis" title={displayChain.fullText}>…</span>
-          <span class="gc-arrow">›</span>
+          <span class="gc-arrow" aria-hidden="true">›</span>
           {@render chainItem(displayChain.items[1])}
         {:else if displayChain.items.length > 0}
           {#each displayChain.items as item, index (index)}
             {#if index > 0}
-              <span class="gc-arrow">›</span>
+              <span class="gc-arrow" aria-hidden="true">›</span>
             {/if}
             {@render chainItem(item)}
           {/each}

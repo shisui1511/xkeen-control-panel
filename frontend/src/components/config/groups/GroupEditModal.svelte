@@ -1,12 +1,11 @@
 <script lang="ts">
-  import Toggle from '../../Toggle.svelte';
-  import Checkbox from '../../Checkbox.svelte';
   import { untrack } from 'svelte';
-  import { t, tp } from '../../../i18n';
+  import { t } from '../../../i18n';
+  import Toggle from '../../Toggle.svelte';
   import Modal from '../../Modal.svelte';
   import Button from '../../Button.svelte';
+  import Badge from '../../Badge.svelte';
   import Input from '../../Input.svelte';
-  import Select from '../../Select.svelte';
   import SegmentedControl from '../../SegmentedControl.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import { handleLayerError, layerSnapshot } from '../../../lib/configLayer';
@@ -21,15 +20,13 @@
     type GroupView,
     type Member
   } from '../../../lib/configRouting';
-  import { kernelLabel } from '../../../lib/kernelState';
-  import { PAGE_FIRST, PAGE_STEP, SEARCH_THRESHOLD } from '../../../lib/nodesView';
-  import { targetLabel } from '../../../lib/routingView';
+  import { PAGE_FIRST, PAGE_STEP } from '../../../lib/nodesView';
+  import GroupFilterFields from './GroupFilterFields.svelte';
+  import GroupPreviewPane from './GroupPreviewPane.svelte';
 
-  // Диалог группы: имя, режим, состав (источники, подстроки, отдельные узлы, участники
-  // «Вручную», резервный узел «Резерв») и предпросмотр состава по каждому ядру. Состав
-  // считает сервер (previewGroup): интерфейс ничего не вычисляет сам и только показывает
-  // ответ. Правка пишется в черновик одним запросом saveGroup.
-  // Корень диалога получает data-testid="group-modal" через проп dataTestid у Modal.
+  // Диалог группы: имя, режим, состав (GroupFilterFields) и предпросмотр состава по каждому
+  // ядру (GroupPreviewPane). Состав считает сервер (previewGroup); правка пишется в черновик
+  // одним запросом saveGroup.
   const PREVIEW_DELAY_MS = 250;
 
   let {
@@ -48,10 +45,6 @@
   } = $props();
 
   const uid = $props.id();
-  const KERNELS: { id: KernelName; name: string }[] = [
-    { id: 'xray', name: 'Xray' },
-    { id: 'mihomo', name: 'Mihomo' }
-  ];
 
   // --- Открытие и закрытие ---
   // Исходные значения пересчитываются при каждом открытии и закрытии диалога. Поля ниже —
@@ -137,12 +130,6 @@
       }))
     )
   );
-  const filteredNodes = $derived.by(() => {
-    const q = pickQuery.trim().toLowerCase();
-    return q === '' ? allNodes : allNodes.filter((n) => n.name.toLowerCase().includes(q));
-  });
-  const shownNodes = $derived(filteredNodes.slice(0, pickLimit));
-  const searchableNodes = $derived(allNodes.length > SEARCH_THRESHOLD);
 
   const modeItems = $derived([
     { value: 'manual', label: $t('cfg.groups.mode_manual') },
@@ -224,68 +211,6 @@
     return out;
   });
 
-  // --- Участники «Вручную» ---
-  const addOptions = $derived.by(() => {
-    const opts: { value: string; label: string; disabled?: boolean }[] = [
-      { value: '', label: $t('cfg.groups.add_member'), disabled: true }
-    ];
-    for (const g of groups as GroupView[]) {
-      if (g.id === group?.id) continue;
-      if (members.some((m) => m.kind === 'group' && m.id === g.id)) continue;
-      opts.push({ value: `group:${g.id}`, label: $t('cfg.groups.member_group', { name: g.name }) });
-    }
-    if (!members.some((m) => m.kind === 'direct')) opts.push({ value: 'direct', label: 'DIRECT' });
-    if (!members.some((m) => m.kind === 'reject')) opts.push({ value: 'reject', label: 'REJECT' });
-    return opts;
-  });
-
-  function memberName(m: Member): string {
-    return targetLabel($t, m, groups);
-  }
-
-  function onAddMember(e: Event & { currentTarget: HTMLSelectElement }) {
-    const v = e.currentTarget.value;
-    if (v === '') return;
-    const m: Member = v.startsWith('group:') ? { kind: 'group', id: v.slice(6) } : { kind: v };
-    members = [...members, m];
-    addValue = '';
-    cycleError = '';
-  }
-
-  function moveMember(i: number, delta: number) {
-    const j = i + delta;
-    if (j < 0 || j >= members.length) return;
-    const next = [...members];
-    [next[i], next[j]] = [next[j], next[i]];
-    members = next;
-  }
-
-  function removeMember(i: number) {
-    members = members.filter((_, k) => k !== i);
-    cycleError = '';
-  }
-
-  // --- Источники и узлы ---
-  function toggleAllSources(e: Event) {
-    const on = (e.currentTarget as HTMLInputElement).checked;
-    allSources = on;
-    // Снятая отметка «Все источники» начинает с полного набора, а не с пустого
-    if (!on && sourceIds.length === 0) sourceIds = sourceList.map((s) => s.id);
-  }
-
-  function toggleSource(id: string, on: boolean) {
-    sourceIds = on ? [...sourceIds.filter((x) => x !== id), id] : sourceIds.filter((x) => x !== id);
-  }
-
-  function togglePick(ref: string, on: boolean) {
-    picks = on ? [...picks.filter((x) => x !== ref), ref] : picks.filter((x) => x !== ref);
-  }
-
-  function onPickQuery(e: Event) {
-    pickQuery = (e.currentTarget as HTMLInputElement).value;
-    pickLimit = PAGE_FIRST;
-  }
-
   function onMode(v: string) {
     mode = v as GroupMode;
     reserveServerError = '';
@@ -330,21 +255,6 @@
     previewLimits = { ...previewLimits, [k]: previewLimits[k] + PAGE_STEP };
   }
 
-  const kernelRows = $derived(
-    KERNELS.map((k) => ({ ...k, p: previewData?.[k.id] ?? null })).filter(
-      (r): r is { id: KernelName; name: string; p: NonNullable<typeof r.p> } => r.p !== null
-    )
-  );
-  // Пустоту считает сервер по правилу D-36 (то же, что проверка до записи)
-  const emptyKernels = $derived(kernelRows.filter((r) => r.p.empty));
-  const emptyAll = $derived(kernelRows.length > 0 && emptyKernels.length === kernelRows.length);
-  const emptyOne = $derived(emptyAll ? [] : emptyKernels);
-  const previewLine = $derived(
-    kernelRows
-      .map((r) => $tp('cfg.groups.preview_nodes', r.p.count, { kernel: r.name }))
-      .join(' · ')
-  );
-
   function close() {
     // Пока идёт запись, диалог не закрывается: ответ определит, остаются ли значения
     if (saving) return;
@@ -357,6 +267,31 @@
     cycleError = '';
     generalError = '';
     filterErrors = {};
+  }
+
+  function applyInvalidInputError(
+    e: { code?: string; params?: Record<string, string> },
+    field: string,
+    reason: string
+  ): boolean {
+    if (field === 'name') {
+      nameServerError =
+        reason === 'name_empty'
+          ? $t('cfg.groups.name_required')
+          : reason === 'name_dup'
+            ? $t('cfg.groups.name_dup')
+            : $t('cfg.groups.group_name_invalid');
+      return true;
+    }
+    if (field === 'reserve' && reason === 'reserve_required') {
+      reserveServerError = $t('cfg.groups.reserve_required');
+      return true;
+    }
+    if (field === 'include' || field === 'exclude') {
+      filterErrors = { ...filterErrors, [field]: routingErrorText($t, e.code, e.params) };
+      return true;
+    }
+    return false;
   }
 
   function showSaveError(err: unknown) {
@@ -374,26 +309,11 @@
       cycleError = $t('cfg.groups.err_cycle', { group: e.params?.group ?? '?' });
       return;
     }
-    if (e.code === 'invalid_input') {
-      const field = e.params?.field ?? '';
-      const reason = e.params?.reason ?? '';
-      if (field === 'name') {
-        nameServerError =
-          reason === 'name_empty'
-            ? $t('cfg.groups.name_required')
-            : reason === 'name_dup'
-              ? $t('cfg.groups.name_dup')
-              : $t('cfg.groups.group_name_invalid');
-        return;
-      }
-      if (field === 'reserve' && reason === 'reserve_required') {
-        reserveServerError = $t('cfg.groups.reserve_required');
-        return;
-      }
-      if (field === 'include' || field === 'exclude') {
-        filterErrors = { ...filterErrors, [field]: routingErrorText($t, e.code, e.params) };
-        return;
-      }
+    if (
+      e.code === 'invalid_input' &&
+      applyInvalidInputError(e, e.params?.field ?? '', e.params?.reason ?? '')
+    ) {
+      return;
     }
     generalError = e.code ? routingErrorText($t, e.code, e.params) : (e.message ?? '');
   }
@@ -447,284 +367,47 @@
       <p class="gm-hint" data-testid="group-mode-desc">{$t(`cfg.groups.mode_${mode}_desc`)}</p>
       {#each versionWarnings as text (text)}
         <p class="gm-warn" data-testid="group-version-warning">
-          <span class="badge badge-warning">{text}</span>
+          <Badge tone="warning" class="gm-warn-wrap">{text}</Badge>
         </p>
       {/each}
     </div>
 
     <!-- Состав -->
-    <fieldset class="gm-set">
-      <legend class="form-label">
-        {mode === 'fallback' ? $t('cfg.groups.field_primary') : $t('cfg.groups.members_title')}
-      </legend>
-
-      <div class="gm-field">
-        <Checkbox
-          testid="group-sources-all"
-          checked={allSources}
-          onchange={toggleAllSources}
-          label={$t('cfg.groups.sources_all')}
-          class="gm-check"
-        />
-        {#if !allSources}
-          <div
-            class="gm-checks"
-            role="group"
-            aria-label={$t('cfg.groups.field_sources')}
-            data-testid="group-sources"
-          >
-            {#each sourceList as s (s.id)}
-              <Checkbox
-                checked={sourceIds.includes(s.id)}
-                onchange={(e) => toggleSource(s.id, e.currentTarget.checked)}
-                label={s.label}
-                class="gm-check"
-              />
-            {/each}
-          </div>
-        {/if}
-      </div>
-
-      <div class="gm-field">
-        <label class="form-label" for="{uid}-include">
-          {$t('cfg.groups.field_include')}
-          {#if expert}<span class="gm-tag">{$t('cfg.groups.regex_label')}</span>{/if}
-        </label>
-        <textarea
-          id="{uid}-include"
-          name="{uid}-include"
-          class="input input-mono gm-mono"
-          rows="2"
-          spellcheck="false"
-          autocomplete="off"
-          autocapitalize="off"
-          bind:value={includeText}
-          aria-describedby={filterErrors.include ? `${uid}-include-error` : `${uid}-subs-hint`}
-          data-testid="group-include"></textarea>
-        {#if filterErrors.include}
-          <span class="error-text" id="{uid}-include-error">{filterErrors.include}</span>
-        {/if}
-      </div>
-
-      <div class="gm-field">
-        <label class="form-label" for="{uid}-exclude">
-          {$t('cfg.groups.field_exclude')}
-          {#if expert}<span class="gm-tag">{$t('cfg.groups.regex_label')}</span>{/if}
-        </label>
-        <textarea
-          id="{uid}-exclude"
-          name="{uid}-exclude"
-          class="input input-mono gm-mono"
-          rows="2"
-          spellcheck="false"
-          autocomplete="off"
-          autocapitalize="off"
-          bind:value={excludeText}
-          aria-describedby={filterErrors.exclude ? `${uid}-exclude-error` : `${uid}-subs-hint`}
-          data-testid="group-exclude"></textarea>
-        {#if filterErrors.exclude}
-          <span class="error-text" id="{uid}-exclude-error">{filterErrors.exclude}</span>
-        {/if}
-        {#if !expert}
-          <p class="gm-hint" id="{uid}-subs-hint">{$t('cfg.groups.subs_hint')}</p>
-        {:else}
-          <p class="gm-hint" id="{uid}-subs-hint">{$t('cfg.groups.regex_label')}</p>
-        {/if}
-      </div>
-
-      <div class="gm-field">
-        <span class="form-label" id="{uid}-picks-label">{$t('cfg.groups.field_picks')}</span>
-        {#if searchableNodes}
-          <Input
-            id="{uid}-picks-search"
-            name="{uid}-picks-search"
-            bare
-            clearable
-            type="search"
-            wrapperClass="gm-search"
-            bind:value={pickQuery}
-            placeholder={$t('cfg.groups.picks_search')}
-            ariaLabel={$t('cfg.groups.picks_search')}
-            testid="group-picks-search"
-            oninput={onPickQuery}
-            onclear={() => (pickLimit = PAGE_FIRST)}
-          />
-        {/if}
-        <div
-          class="gm-checks gm-scroll"
-          role="group"
-          aria-labelledby="{uid}-picks-label"
-          data-testid="group-picks"
-        >
-          {#each shownNodes as n (n.ref)}
-            <Checkbox
-              checked={picks.includes(n.ref)}
-              onchange={(e) => togglePick(n.ref, e.currentTarget.checked)}
-              label={n.name}
-              class="gm-check"
-            />
-          {/each}
-          {#if filteredNodes.length > pickLimit}
-            <div>
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                onclick={() => (pickLimit += PAGE_STEP)}
-              >
-                {$t('cfg.groups.show_more', { n: PAGE_STEP })}
-              </button>
-            </div>
-          {/if}
-        </div>
-        {#if picks.length === 0}
-          <p class="gm-hint">{$t('cfg.groups.picks_none')}</p>
-        {/if}
-      </div>
-
-      {#if mode === 'manual'}
-        <div class="gm-field" data-testid="group-members">
-          <span class="form-label" id="{uid}-members-label">{$t('cfg.groups.field_members')}</span>
-          {#if members.length > 0}
-            <ul class="gm-members" aria-labelledby="{uid}-members-label">
-              {#each members as m, i (`${m.kind}:${m.id ?? ''}`)}
-                {@const label = memberName(m)}
-                <li class="gm-member">
-                  <span class="gm-wrap gm-member-name">{label}</span>
-                  <span class="gm-member-actions">
-                    <button
-                      type="button"
-                      class="btn btn-secondary btn-sm"
-                      disabled={i === 0}
-                      aria-label={$t('cfg.groups.member_up_aria', { name: label })}
-                      onclick={() => moveMember(i, -1)}
-                    >
-                      {$t('cfg.groups.member_up')}
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn-secondary btn-sm"
-                      disabled={i === members.length - 1}
-                      aria-label={$t('cfg.groups.member_down_aria', { name: label })}
-                      onclick={() => moveMember(i, 1)}
-                    >
-                      {$t('cfg.groups.member_down')}
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn-secondary btn-sm"
-                      aria-label={$t('cfg.groups.member_remove_aria', { name: label })}
-                      onclick={() => removeMember(i)}
-                    >
-                      {$t('cfg.groups.member_remove')}
-                    </button>
-                  </span>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-          <Select
-            bind:value={addValue}
-            options={addOptions}
-            ariaLabel={$t('cfg.groups.add_member')}
-            data-testid="group-member-add"
-            onchange={onAddMember}
-          />
-          {#if cycleError}
-            <span class="error-text" role="alert" data-testid="group-cycle-error">
-              {cycleError}
-            </span>
-          {/if}
-        </div>
-      {/if}
-
-      {#if mode === 'fallback'}
-        <div
-          class="gm-field"
-          role="group"
-          aria-labelledby="{uid}-reserve-label"
-          aria-describedby={reserveError ? `${uid}-reserve-error` : undefined}
-        >
-          <span class="form-label" id="{uid}-reserve-label">{$t('cfg.groups.field_reserve')}</span>
-          <Select
-            bind:value={reserve}
-            options={[
-              { value: '', label: '—', disabled: true },
-              ...allNodes.map((n) => ({ value: n.ref, label: n.name }))
-            ]}
-            ariaLabel={$t('cfg.groups.field_reserve')}
-            data-testid="group-reserve"
-            onchange={() => (reserveServerError = '')}
-          />
-          {#if reserveError}
-            <span class="error-text" id="{uid}-reserve-error" data-testid="group-reserve-error">
-              {reserveError}
-            </span>
-          {/if}
-        </div>
-      {/if}
-    </fieldset>
+    <GroupFilterFields
+      {uid}
+      {mode}
+      groupId={group?.id ?? ''}
+      {groups}
+      {expert}
+      bind:allSources
+      bind:sourceIds
+      bind:includeText
+      bind:excludeText
+      bind:picks
+      bind:members
+      bind:reserve
+      bind:addValue
+      bind:pickQuery
+      bind:pickLimit
+      {sourceList}
+      {allNodes}
+      {filterErrors}
+      {cycleError}
+      {reserveError}
+      onclearcycle={() => (cycleError = '')}
+      onclearreserve={() => (reserveServerError = '')}
+    />
 
     <!-- Предпросмотр -->
-    <section class="gm-preview" aria-labelledby="{uid}-preview-title" data-testid="group-preview">
-      <h3 class="gm-preview-title" id="{uid}-preview-title">{$t('cfg.groups.preview_title')}</h3>
-      <div class="gm-preview-status" aria-live="polite">
-        {#if previewBusy}
-          <span class="gm-status" data-testid="group-preview-busy">
-            <span class="spinner" aria-hidden="true"></span>
-            {$t('cfg.groups.computing')}
-          </span>
-        {:else if previewError}
-          <span class="gm-status gm-status-error" data-testid="group-preview-error">
-            <Icon name="warning" size={14} />
-            <span>{$t('cfg.groups.preview_failed', { reason: previewError })}</span>
-            <button type="button" class="btn btn-secondary btn-sm" onclick={() => (retryTick += 1)}>
-              {$t('cfg.nodes.retry')}
-            </button>
-          </span>
-        {/if}
-      </div>
-      <div class={['gm-preview-body', { 'gm-stale': previewBusy }]}>
-        {#if previewLine}
-          <p class="gm-preview-line" data-testid="group-preview-line">{previewLine}</p>
-        {/if}
-        {#each kernelRows as r (r.id)}
-          {#if r.p.names.length > 0}
-            <div class="gm-names" data-testid="group-preview-{r.id}">
-              {#if kernelRows.length > 1}
-                <span class="gm-names-title">{kernelLabel(r.id)}</span>
-              {/if}
-              <ul class="gm-names-list">
-                {#each r.p.names.slice(0, previewLimits[r.id]) as n, i (i)}
-                  <li class="gm-wrap">{n}</li>
-                {/each}
-              </ul>
-              {#if r.p.names.length > previewLimits[r.id]}
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-sm"
-                  onclick={() => showMorePreview(r.id)}
-                >
-                  {$t('cfg.groups.preview_more', { n: PAGE_STEP })}
-                </button>
-              {/if}
-            </div>
-          {/if}
-        {/each}
-      </div>
-      {#if emptyAll}
-        <div class="alert alert-error gm-alert" role="alert" data-testid="group-empty-all">
-          <Icon name="warning" size={16} class="gm-alert-icon" />
-          <span>{$t('cfg.groups.empty_all')}</span>
-        </div>
-      {/if}
-      {#each emptyOne as r (r.id)}
-        <p class="gm-warn" data-testid="group-empty-{r.id}">
-          <span class="badge badge-warning">
-            {$t('cfg.groups.empty_one_kernel', { kernel: r.name })}
-          </span>
-        </p>
-      {/each}
-    </section>
+    <GroupPreviewPane
+      {uid}
+      {previewData}
+      {previewBusy}
+      {previewError}
+      {previewLimits}
+      onretry={() => (retryTick += 1)}
+      onshowmore={showMorePreview}
+    />
 
     <!-- Эксперт -->
     <div class="gm-expert">
@@ -777,21 +460,6 @@
     min-width: 0;
   }
 
-  .gm-set {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-3);
-    min-width: 0;
-    margin: 0;
-    padding: var(--spacing-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-  }
-
-  .gm-set > legend {
-    padding: 0 var(--spacing-2);
-  }
-
   .gm-hint {
     margin: 0;
     font-size: var(--font-size-xs);
@@ -807,194 +475,15 @@
     overflow-wrap: anywhere;
   }
 
-  .gm-warn .badge {
+  .gm-warn :global(.gm-warn-wrap) {
     white-space: normal;
     max-width: 100%;
     overflow-wrap: anywhere;
   }
 
-  .gm-tag {
-    margin-left: var(--spacing-2);
-    font-size: var(--font-size-xs);
-    font-weight: 400;
-    color: var(--fg-dim);
-  }
-
   .gm-mode {
     max-width: 100%;
     overflow-x: auto;
-  }
-
-  .gm-wrap {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  textarea.gm-mono {
-    width: 100%;
-    height: auto;
-    min-height: 0;
-    padding: var(--spacing-2) var(--spacing-3);
-    resize: vertical;
-    overflow-y: auto;
-    font-size: var(--font-size-xs);
-    font-weight: 400;
-    line-height: var(--leading-mono);
-    overflow-wrap: anywhere;
-    word-break: break-word;
-    white-space: pre-wrap;
-  }
-
-  .gm-field :global(.gm-search) {
-    width: 100%;
-    max-width: 360px;
-  }
-
-  .gm-checks {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-1);
-    min-width: 0;
-  }
-
-  .gm-scroll {
-    max-height: 220px;
-    overflow-y: auto;
-    padding: var(--spacing-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    scrollbar-width: thin;
-  }
-
-  .gm-set :global(.gm-check) {
-    display: flex;
-    min-width: 0;
-    font-size: var(--font-size-base);
-  }
-
-  .gm-set :global(.gm-check > span) {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .gm-members {
-    display: flex;
-    flex-direction: column;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .gm-member {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-1) var(--spacing-2);
-    min-width: 0;
-    padding: var(--spacing-2) 0;
-    border-top: 1px solid var(--border);
-  }
-
-  .gm-member:first-child {
-    border-top: 0;
-  }
-
-  .gm-member-name {
-    font-size: var(--font-size-base);
-    font-weight: 600;
-  }
-
-  .gm-member-actions {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: var(--spacing-1);
-  }
-
-  .gm-preview {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-2);
-    min-width: 0;
-    padding: var(--spacing-3);
-    background: var(--bg-elevated);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-  }
-
-  .gm-preview-title {
-    margin: 0;
-    font-size: var(--font-size-base);
-    font-weight: 600;
-    color: var(--fg-primary);
-  }
-
-  /* Строка состояния занимает место всегда: высота блока не прыгает */
-  .gm-preview-status {
-    min-height: 28px;
-    display: flex;
-    align-items: center;
-  }
-
-  .gm-status {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--spacing-2);
-    font-size: var(--font-size-xs);
-    color: var(--fg-secondary);
-    overflow-wrap: anywhere;
-  }
-
-  .gm-status-error {
-    color: var(--fg-secondary);
-  }
-
-  .gm-preview-body {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-2);
-    min-height: 24px;
-    min-width: 0;
-  }
-
-  .gm-stale {
-    color: var(--fg-dim);
-  }
-
-  .gm-preview-line {
-    margin: 0;
-    font-size: var(--font-size-base);
-    font-weight: 600;
-    color: inherit;
-    overflow-wrap: anywhere;
-  }
-
-  .gm-names {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--spacing-1);
-    min-width: 0;
-  }
-
-  .gm-names-title {
-    font-size: var(--font-size-xs);
-    font-weight: 600;
-    color: var(--fg-secondary);
-  }
-
-  .gm-names-list {
-    width: 100%;
-    max-height: 180px;
-    margin: 0;
-    padding: 0 var(--spacing-2) 0 0;
-    list-style: none;
-    overflow-y: auto;
-    scrollbar-width: thin;
-    font-size: var(--font-size-xs);
-    line-height: var(--leading-normal);
-    color: var(--fg-secondary);
   }
 
   .gm-alert {
@@ -1029,14 +518,13 @@
   }
 
   @media (pointer: coarse), (max-width: 768px) {
-    .gm-member-actions .btn,
-    .gm-footer :global(.btn) {
+    .gm-footer :global(button) {
       min-height: 44px;
     }
   }
 
   @media (max-width: 480px) {
-    .gm-footer :global(.btn) {
+    .gm-footer :global(button) {
       flex: 1 1 auto;
     }
   }

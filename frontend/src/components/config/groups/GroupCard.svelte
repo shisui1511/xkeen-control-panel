@@ -1,7 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { t, tp } from '../../../i18n';
+  import Badge from '../../Badge.svelte';
   import Button from '../../Button.svelte';
+  import Input from '../../Input.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import { slide, easeOut, DURATION } from '../../../lib/motion.svelte';
   import { applyRunning } from '../../../lib/configLayer';
@@ -175,14 +177,13 @@
   const shown = $derived(filtered.slice(0, limit));
   const searchable = $derived(names.length > SEARCH_THRESHOLD);
 
-  function onQuery(e: Event) {
-    query = (e.currentTarget as HTMLInputElement).value;
+  function onQuery() {
     limit = PAGE_FIRST;
   }
 </script>
 
 <article
-  class="card card-rows group-card"
+  class={['card card-rows group-card', { expanded }]}
   aria-labelledby="{uid}-title"
   data-testid="group-card-{group.id}"
 >
@@ -200,16 +201,13 @@
         <Icon name="chevron-right" size={16} class="chevron-turn" />
         <span class="gc-name" id="{uid}-title">{group.name}</span>
       </button>
-      <span class="badge badge-neutral" data-testid="group-mode-{group.id}">
+      <Badge tone="neutral" testid="group-mode-{group.id}">
         {$t(`cfg.groups.mode_${group.mode}`)}
-      </span>
+      </Badge>
       {#each chips as chip (chip.code + chip.text)}
-        <span
-          class="badge badge-{chip.kind} gc-chip"
-          data-testid="group-chip-{group.id}-{chip.code}"
-        >
+        <Badge tone={chip.kind} class="gc-issue-tag" testid="group-chip-{group.id}-{chip.code}">
           {chip.text}
-        </span>
+        </Badge>
       {/each}
     </div>
 
@@ -261,9 +259,9 @@
           {$t('cfg.groups.preview_failed', { reason: previewReason })}
         </p>
         <div class="gc-more">
-          <button type="button" class="btn btn-secondary btn-sm" onclick={() => (retryTick += 1)}>
+          <Button variant="secondary" size="sm" onclick={() => (retryTick += 1)}>
             {$t('cfg.nodes.retry')}
-          </button>
+          </Button>
         </div>
       {:else if nested.length === 0 && names.length === 0}
         <p class="gc-empty" data-testid="group-list-empty-{group.id}">
@@ -271,14 +269,18 @@
         </p>
       {:else}
         {#if searchable}
-          <input
-            class="input gc-search"
+          <Input
             type="search"
-            value={query}
+            bare
+            clearable
+            size="sm"
+            wrapperClass="gc-search-wrap"
+            bind:value={query}
             placeholder={$t('cfg.groups.members_search')}
-            aria-label={$t('cfg.groups.members_search')}
-            data-testid="group-search-{group.id}"
+            ariaLabel={$t('cfg.groups.members_search')}
+            testid="group-search-{group.id}"
             oninput={onQuery}
+            onclear={onQuery}
           />
         {/if}
         <ul class="gc-rows" aria-label={$t('cfg.groups.members_title')}>
@@ -295,14 +297,14 @@
         </ul>
         {#if filtered.length > limit}
           <div class="gc-more">
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm"
-              data-testid="group-more-{group.id}"
+            <Button
+              variant="secondary"
+              size="sm"
+              testid="group-more-{group.id}"
               onclick={() => (limit += PAGE_STEP)}
             >
               {$t('cfg.groups.show_more', { n: PAGE_STEP })}
-            </button>
+            </Button>
           </div>
         {/if}
         {#if kernelPreview}
@@ -320,7 +322,7 @@
     {#if onedit}
       <Button
         variant="secondary"
-        class="btn-sm"
+        size="sm"
         ariaLabel={$t('cfg.groups.edit_aria', { name: group.name })}
         data-testid="group-edit-{group.id}"
         onclick={() => onedit(group)}
@@ -331,7 +333,7 @@
     {/if}
     <Button
       variant="danger-soft"
-      class="btn-sm"
+      size="sm"
       disabled={$applyRunning}
       title={$applyRunning ? $t('cfg.routing.apply_busy_hint') : undefined}
       ariaLabel={$t('cfg.groups.delete_aria', { name: group.name })}
@@ -347,6 +349,10 @@
 <style>
   .group-card {
     min-width: 0;
+  }
+
+  .group-card.expanded {
+    grid-column: 1 / -1;
   }
 
   .gc-top {
@@ -382,6 +388,7 @@
     line-height: 1.2;
     text-align: left;
     cursor: pointer;
+    touch-action: manipulation;
   }
 
   .gc-expand :global(svg) {
@@ -393,7 +400,7 @@
     overflow-wrap: anywhere;
   }
 
-  .gc-chip {
+  .group-card :global(.gc-issue-tag) {
     white-space: normal;
     overflow-wrap: anywhere;
     max-width: 100%;
@@ -403,6 +410,7 @@
     margin: 0;
     font-size: var(--font-size-base);
     line-height: 1.5;
+    font-variant-numeric: tabular-nums;
     color: var(--fg-secondary);
     overflow-wrap: anywhere;
   }
@@ -412,6 +420,7 @@
     font-size: var(--font-size-xs);
     font-weight: 400;
     line-height: 1.4;
+    font-variant-numeric: tabular-nums;
     color: var(--fg-dim);
     overflow-wrap: anywhere;
   }
@@ -421,9 +430,14 @@
     text-decoration: none;
   }
 
-  .gc-link:hover,
   .gc-link:focus-visible {
     text-decoration: underline;
+  }
+
+  @media (hover: hover) {
+    .gc-link:hover {
+      text-decoration: underline;
+    }
   }
 
   .gc-current {
@@ -446,7 +460,7 @@
     border-top: 1px solid var(--border);
   }
 
-  .gc-search {
+  .gc-list :global(.gc-search-wrap) {
     width: calc(100% - 2 * var(--card-pad));
     max-width: 360px;
     margin: var(--spacing-3) var(--card-pad) var(--spacing-1);
@@ -511,7 +525,7 @@
       min-height: 44px;
     }
 
-    .gc-actions :global(.btn) {
+    .gc-actions :global(button) {
       min-height: 44px;
     }
 

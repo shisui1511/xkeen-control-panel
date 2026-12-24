@@ -15,6 +15,8 @@
   import { onMount, onDestroy, untrack } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import { t as translate, currentLang, type Lang } from '../../i18n';
+  import Icon from '../../lib/components/Icon.svelte';
+  import Button from '../Button.svelte';
   import {
     EditorView,
     keymap,
@@ -91,6 +93,8 @@
     expertMode = false,
     schemaEnabled = true,
     readOnly = false,
+    dirty = false,
+    saving = false,
     view = $bindable(null),
     onContentChange,
     onCursorChange,
@@ -102,10 +106,14 @@
     schemaEnabled: boolean;
     /** Файл панели: ввод с клавиатуры, вставка и перетаскивание не меняют документ */
     readOnly?: boolean;
+    /** Есть ли несохранённые правки для кнопки во fullscreen-панели */
+    dirty?: boolean;
+    /** Индикатор сохранения для кнопки во fullscreen-панели */
+    saving?: boolean;
     view: EditorView | null;
     onContentChange: (newContent: string) => void;
     onCursorChange: (line: number, col: number, pos: number, state: EditorState) => void;
-    onSave: () => void;
+    onSave?: () => void;
   } = $props();
 
   const schemaCompartment = new Compartment();
@@ -288,7 +296,7 @@
             {
               key: 'Mod-s',
               run: () => {
-                onSave();
+                if (!readOnly) onSave?.();
                 return true;
               }
             },
@@ -426,6 +434,22 @@
   {@attach syncContent}
 >
   <div class={['editor-cm-toolbar', { 'is-fullscreen': isFullscreen }]}>
+    {#if isFullscreen && !readOnly && onSave}
+      <Button
+        variant="primary"
+        size="xs"
+        loading={saving}
+        disabled={!dirty}
+        testid="cm-fullscreen-save"
+        class="cm-fullscreen-save-btn"
+        onclick={() => onSave?.()}
+      >
+        {#if !saving}
+          <Icon name="save" size={14} />
+        {/if}
+        {$translate('app.save')}
+      </Button>
+    {/if}
     <button
       type="button"
       class="editor-cm-tool-btn tap-zone-44"
@@ -435,37 +459,7 @@
         ? $translate('editor.exit_fullscreen')
         : $translate('editor.fullscreen')}
     >
-      {#if isFullscreen}
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path
-            d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"
-          />
-        </svg>
-      {:else}
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
-        </svg>
-      {/if}
+      <Icon name={isFullscreen ? 'minimize' : 'maximize'} size={14} />
     </button>
   </div>
 </div>
@@ -492,6 +486,7 @@
     background: var(--cm-bg) !important;
     border-right: 1px solid var(--cm-border) !important;
     color: var(--fg-dim) !important;
+    font-variant-numeric: tabular-nums;
   }
   :global(.cm-gutter) {
     background: var(--cm-bg) !important;
@@ -523,8 +518,10 @@
     background: var(--border);
     border-radius: var(--radius-sm);
   }
-  :global(.cm-scroller::-webkit-scrollbar-thumb:hover) {
-    background: var(--fg-dim);
+  @media (hover: hover) {
+    :global(.cm-scroller::-webkit-scrollbar-thumb:hover) {
+      background: var(--fg-dim);
+    }
   }
 
   /* Schema hover tooltip — modern IDE-grade layout matching Keenetic/Netcraze design system */
@@ -705,9 +702,11 @@
       border-color var(--transition-fast),
       background var(--transition-fast);
   }
-  :global(.cm-schema-tooltip-description li:hover) {
-    border-color: var(--border-strong);
-    background: var(--bg-elevated);
+  @media (hover: hover) {
+    :global(.cm-schema-tooltip-description li:hover) {
+      border-color: var(--border-strong);
+      background: var(--bg-elevated);
+    }
   }
   :global(.cm-schema-tooltip-description li p) {
     margin: 0;
@@ -787,9 +786,11 @@
       opacity var(--transition-fast),
       transform var(--transition-fast);
   }
-  :global(.cm-schema-enum-pill:hover) {
-    border-color: var(--accent);
-    color: var(--accent);
+  @media (hover: hover) {
+    :global(.cm-schema-enum-pill:hover) {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
   }
   :global(.cm-schema-enum-pill.is-default) {
     border-color: color-mix(in srgb, var(--accent) 40%, transparent);
@@ -921,6 +922,12 @@
       display: inline-flex;
       align-items: center;
       gap: var(--spacing-2);
+    }
+
+    .editor-cm-toolbar :global(.cm-fullscreen-save-btn) {
+      min-height: 44px;
+      padding: 0 var(--spacing-3);
+      touch-action: manipulation;
     }
   }
 </style>

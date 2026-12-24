@@ -85,38 +85,33 @@ test(
     const guard = attachConsoleGuard(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await startPage(page);
+    await resetDraft(page);
 
     await openConfig(page, '#/config/nodes');
     await expect(page.getByTestId('config-tab-nodes')).toHaveAttribute('aria-selected', 'true');
     await tabReady(page, 'nodes-tab');
-    const bar = page.getByTestId('config-draftbar');
-    await expect(bar).toBeVisible({ timeout: T.action });
-    // метка на элементе полосы: если вкладки пересоздали бы её, метка пропала бы
-    await bar.evaluate((el) => {
-      (el as HTMLElement & { __kept?: boolean }).__kept = true;
-    });
-    const kept = () =>
-      bar.evaluate((el) => (el as HTMLElement & { __kept?: boolean }).__kept === true);
+    // CFG2-01: в чистом состоянии полоса черновика скрыта и не занимает sticky-высоты
+    await expect(page.getByTestId('config-draftbar')).toHaveCount(0);
 
     await page.getByTestId('config-tab-groups').click();
     await expect(page).toHaveURL(/#\/config\/groups$/);
     await expect(page.getByTestId('config-tab-groups')).toHaveAttribute('aria-selected', 'true');
     await tabReady(page, 'groups-tab');
     await expect(page.getByTestId('nodes-tab')).toHaveCount(0);
-    expect(await kept()).toBe(true);
+    await expect(page.getByTestId('config-draftbar')).toHaveCount(0);
 
     await page.getByTestId('config-tab-rules').click();
     await expect(page).toHaveURL(/#\/config\/rules$/);
     await expect(page.getByTestId('config-tab-rules')).toHaveAttribute('aria-selected', 'true');
     await tabReady(page, 'rules-tab');
     await expect(page.getByTestId('groups-tab')).toHaveCount(0);
-    expect(await kept()).toBe(true);
+    await expect(page.getByTestId('config-draftbar')).toHaveCount(0);
 
     await page.getByTestId('config-tab-files').click();
     await expect(page).toHaveURL(/#\/config\/files$/);
     await expect(page.getByTestId('files-tab')).toBeVisible({ timeout: T.action });
     await expect(page.getByTestId('rules-tab')).toHaveCount(0);
-    expect(await kept()).toBe(true);
+    await expect(page.getByTestId('config-draftbar')).toHaveCount(0);
 
     // порядок вкладок: Узлы, Группы, Правила, Списки, Xray │ Mihomo, Файлы
     const order = await page
@@ -584,6 +579,47 @@ test(
       await seedBlockedDraft(page);
       await openConfig(page, '#/config/rules');
       await tabReady(page, 'rules-tab');
+
+      // CFG2-01 + CFG2-03: плотный glass-фон DraftBar без .card, z-index >= 40, единый
+      // экземпляр полосы между вкладками и ограничение ширины чтения RulesTab <= 880px
+      const bar = page.getByTestId('config-draftbar');
+      await expect(bar).toBeVisible({ timeout: T.action });
+      const barStyle = await bar.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return {
+          hasCard: el.classList.contains('card'),
+          bg: cs.backgroundColor,
+          zIndex: Number(cs.zIndex) || 0,
+          backdrop: cs.backdropFilter
+        };
+      });
+      expect(barStyle.hasCard, 'DraftBar без класса .card').toBe(false);
+      expect(barStyle.bg, 'DraftBar имеет плотный фон').not.toBe('rgba(0, 0, 0, 0)');
+      expect(
+        barStyle.zIndex,
+        'DraftBar z-index >= 40 (выше --z-sticky: 20)'
+      ).toBeGreaterThanOrEqual(40);
+      const rulesWidth = await page
+        .getByTestId('rules-tab')
+        .evaluate((el) => el.getBoundingClientRect().width);
+      expect(rulesWidth, 'RulesTab ограничен --form-max-w (<= 880px)').toBeLessThanOrEqual(881);
+
+      // Метка на элементе полосы: при переходе между вкладками DraftBar не пересоздаётся
+      await bar.evaluate((el) => {
+        (el as HTMLElement & { __kept?: boolean }).__kept = true;
+      });
+      await page.getByTestId('config-tab-groups').click();
+      await tabReady(page, 'groups-tab');
+      expect(
+        await bar.evaluate((el) => (el as HTMLElement & { __kept?: boolean }).__kept === true),
+        'DraftBar сохраняет экземпляр при смене вкладки'
+      ).toBe(true);
+      await page.getByTestId('config-tab-rules').click();
+      await tabReady(page, 'rules-tab');
+      expect(
+        await bar.evaluate((el) => (el as HTMLElement & { __kept?: boolean }).__kept === true),
+        'DraftBar сохраняет экземпляр при возврате на вкладку правил'
+      ).toBe(true);
 
       const blocked = page.getByTestId('config-apply-blocked');
       await expect(blocked).toBeVisible({ timeout: T.action });

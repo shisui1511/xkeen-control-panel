@@ -320,6 +320,8 @@
     display: flex;
     flex-direction: column;
     gap: var(--grid-gap);
+    width: 100%;
+    max-width: var(--form-max-w);
     min-width: 0;
   }
 
@@ -345,6 +347,7 @@
     margin: 0;
     font-size: var(--font-size-base);
     line-height: 1.5;
+    font-variant-numeric: tabular-nums;
     color: var(--fg-secondary);
   }
 </style>

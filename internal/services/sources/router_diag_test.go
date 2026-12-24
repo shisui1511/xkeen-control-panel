@@ -18,6 +18,7 @@ import (
 
 	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 // Диагностика ответа по ядрам: маскирование, предел, ленивый каталог, уборка. Узлы —
@@ -463,6 +464,75 @@ func TestRouterDiagMasksSkippedStructuralSecrets(t *testing.T) {
 			if strings.Contains(string(data), s) {
 				t.Errorf("%s: в диагностике остался секрет пропущенной записи %q…", id, s[:4])
 			}
+		}
+	}
+
+	t.Run("diag_unique_collapsed_and_openvpn_pem_redaction", func(t *testing.T) {
+		rtTestDiagUniqueAndOpenVPNRedaction(t)
+	})
+}
+
+func rtTestDiagUniqueAndOpenVPNRedaction(t *testing.T) {
+	t.Helper()
+	e := rtNewEnv(t, false, false)
+	const id = "d1e2f3a4"
+
+	// 1. Счётчики unique и collapsed в writeDiag / diagRecord JSON (включая заглушки stubs > 0).
+	dupLink := rtLink(t, "vless_ws")
+	otherLink := rtLink(t, "trojan_ws")
+	stubLink := "vless://00000000-0000-0000-0000-000000000000@127.0.0.1:443#InfoStub"
+	body := dupLink + "\n" + dupLink + "\n" + otherLink + "\n" + stubLink + "\n" + stubLink + "\n"
+	pr, err := nodes.ParseBody([]byte(body))
+	if err != nil {
+		t.Fatalf("ParseBody: %v", err)
+	}
+	e.svc.writeDiag(id, kernelXray, fetchResult{Body: []byte(body), Status: 200, Header: http.Header{}}, pr)
+	rec, generic, _ := rtReadDiag(t, filepath.Join(rtDiagDir(e), id+"."+kernelXray+".json"))
+	if rec.Report.Parsed != 5 || rec.Report.Stubs != 2 || rec.Report.Unique != 2 || rec.Report.Collapsed != 1 {
+		t.Errorf("отчёт дублей+заглушек: parsed=%d stubs=%d unique=%d collapsed=%d (want 5/2/2/1)", rec.Report.Parsed, rec.Report.Stubs, rec.Report.Unique, rec.Report.Collapsed)
+	}
+	repMap, _ := generic["report"].(map[string]any)
+	if repMap["unique"] != float64(2) || repMap["collapsed"] != float64(1) {
+		t.Errorf("JSON-ключи report.unique/collapsed: %+v", repMap)
+	}
+
+	rtTestDiagOpenVPNAndUnicodePEM(t, e)
+}
+
+func rtTestDiagOpenVPNAndUnicodePEM(t *testing.T, e *rtEnv) {
+	t.Helper()
+	// 2. Редактирование PEM-ключей и XML-тегов OpenVPN (включая UTF-8 İ/K и tls-crypt-v2 PEM).
+	const (
+		pemSecret    = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC_OVPN_TEST_SECRET_KEY"
+		staticSecret = "0123456789abcdef0123456789abcdef_OVPN_STATIC_KEY_SECRET"
+		cryptSecret  = "abcdef0123456789_TLS_CRYPT_V2_SECRET_MATERIAL"
+	)
+	ovpnBody := "client\ndev tun\nremote 198.51.100.30 1194\n" +
+		"<key>\n# İİİ KKK\n-----BEGIN PRIVATE KEY-----\n" + pemSecret + "\n-----END PRIVATE KEY-----\n</key>\n" +
+		"<tls-auth>\n-----BEGIN OpenVPN Static key V1-----\n" + staticSecret + "\n-----END OpenVPN Static key V1-----\n</tls-auth>\n" +
+		"<tls-crypt-v2>\n" + cryptSecret + "\n</tls-crypt-v2>\n"
+	ovpnVPN := "vpn://" + base64.RawURLEncoding.EncodeToString([]byte(ovpnBody))
+
+	const ovpnID = "e2f3a4b5"
+	e.svc.writeDiag(ovpnID, kernelMihomo, fetchResult{Body: []byte(ovpnVPN), Status: 200, Header: http.Header{}}, nodes.ParseResult{Format: "vpn"})
+	ovpnPath := filepath.Join(rtDiagDir(e), ovpnID+"."+kernelMihomo+".json")
+	st, err := os.Stat(ovpnPath)
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("права файла диагностики OpenVPN: %v %v", st, err)
+	}
+	_, _, rawDiag := rtReadDiag(t, ovpnPath)
+	redactedDirect := utils.RedactSensitiveTextPreservePrivate(ovpnBody)
+	for _, leak := range []string{pemSecret, staticSecret, cryptSecret} {
+		if strings.Contains(string(rawDiag), leak) || strings.Contains(redactedDirect, leak) {
+			t.Errorf("утечка PEM/XML OpenVPN: найден секрет %q…", leak[:8])
+		}
+	}
+	for _, bare := range []string{
+		"-----BEGIN RSA PRIVATE KEY-----\n" + pemSecret + "\n-----END RSA PRIVATE KEY-----",
+		"-----BEGIN OpenVPN tls-crypt-v2 client key-----\n" + cryptSecret + "\n-----END OpenVPN tls-crypt-v2 client key-----",
+	} {
+		if out := utils.RedactSensitiveText(bare); strings.Contains(out, pemSecret) || strings.Contains(out, cryptSecret) || !strings.Contains(out, "[REDACTED_PEM]") {
+			t.Errorf("RedactSensitiveText не замаскировал голый PEM: %q", out)
 		}
 	}
 }

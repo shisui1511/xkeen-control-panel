@@ -328,4 +328,100 @@ func TestRouterMyNodesUniqueKeys(t *testing.T) {
 	if _, err := e.svc.SaveNode(e.rev(t), idB, "", linkA); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("правка на повтор другой записи: %v, нужна ErrInvalidInput", err)
 	}
+
+	t.Run("awg2_06_display_protocol_and_legacy_name_migration", func(t *testing.T) {
+		rtTestMyNodesAWG206Migration(t)
+	})
+}
+
+func rtTestMyNodesAWG206Migration(t *testing.T) {
+	t.Helper()
+	e, awg1 := rtSeedLegacyAWGMyNodes(t)
+	rtCheckLegacyAWGViewAndRaw(t, e)
+	rtCheckLegacyAWGGenerateSpeedPreview(t, e, awg1)
+}
+
+func rtSeedLegacyAWGMyNodes(t *testing.T) (*rtEnv, string) {
+	t.Helper()
+	e := rtNewEnv(t, false, false)
+	e.installed = rtBoth
+	const privKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	const pubKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+	awg1 := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.8.1.2/32\nJc = 4\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = 198.51.100.10:51820\n"
+	seeds := []struct{ name, raw string }{
+		{"WireGuard-198.51.100.10", awg1},
+		{"WireGuard-198.51.100.11-2", strings.Replace(awg1, "198.51.100.10", "198.51.100.11", 1)},
+		{"Custom Tunnel", strings.Replace(awg1, "198.51.100.10", "198.51.100.12", 1)},
+		{"WireGuard-198.51.100.13", "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.8.1.2/32\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = 198.51.100.13:51820\n"},
+	}
+	for _, s := range seeds {
+		if _, err := e.svc.SaveNode(e.rev(t), "", s.name, s.raw); err != nil {
+			t.Fatalf("SaveNode %s: %v", s.name, err)
+		}
+	}
+	return e, awg1
+}
+
+func rtCheckLegacyAWGViewAndRaw(t *testing.T, e *rtEnv) {
+	t.Helper()
+	byAddr := map[string]NodeView{}
+	for _, nv := range rtFindSource(t, rtView(t, e), MySourceID).Nodes {
+		byAddr[nv.Address] = nv
+	}
+	wants := map[string]struct{ name, proto string }{
+		"198.51.100.10:51820": {"AmneziaWG-198.51.100.10", "amneziawg"},
+		"198.51.100.11:51820": {"AmneziaWG-198.51.100.11-2", "amneziawg"},
+		"198.51.100.12:51820": {"Custom Tunnel", "amneziawg"},
+		"198.51.100.13:51820": {"WireGuard-198.51.100.13", "wireguard"},
+	}
+	for addr, w := range wants {
+		got := byAddr[addr]
+		if got.Name != w.name || got.Protocol != w.proto {
+			t.Errorf("View %s: got name=%q proto=%q, want %q/%q", addr, got.Name, got.Protocol, w.name, w.proto)
+		}
+	}
+	if e.my(t).Entries[0].Name != "WireGuard-198.51.100.10" {
+		t.Errorf("state.json был мутирован: %q", e.my(t).Entries[0].Name)
+	}
+	rawView, err := e.svc.NodeRaw(e.my(t).Entries[0].ID)
+	if err != nil || rawView.Name != "AmneziaWG-198.51.100.10" {
+		t.Errorf("NodeRaw: %+v, err=%v", rawView, err)
+	}
+}
+
+func rtCheckLegacyAWGGenerateSpeedPreview(t *testing.T, e *rtEnv, awg1 string) {
+	t.Helper()
+	mihomoNames := strings.Join(rtNames(rtMihomoProxies(t, rtGenerate(t, e.svc, kernelMihomo, e.draftInput(t), rtBoth))), ",")
+	if !strings.Contains(mihomoNames, "AmneziaWG-198.51.100.10") {
+		t.Errorf("Generate Mihomo names: %s", mihomoNames)
+	}
+	sp, err := e.svc.SpeedCatalog(e.draftInput(t), rtBoth)
+	if err != nil {
+		t.Fatalf("SpeedCatalog: %v", err)
+	}
+	protos := map[string]bool{}
+	for _, sn := range sp.Nodes {
+		protos[sn.Protocol] = true
+	}
+	if !protos["amneziawg"] || !protos["wireguard"] {
+		t.Errorf("SpeedCatalog protocols: %+v", protos)
+	}
+	st, err := e.layer.ReadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sawLabel := false
+	for _, row := range e.svc.Describer().Describe(configlayer.Sections{}, st.Draft) {
+		if row.Label == "AmneziaWG-198.51.100.10" {
+			sawLabel = true
+		}
+	}
+	if !sawLabel {
+		t.Errorf("Describer.Describe не нормализовал имя")
+	}
+	pv, err := e.svc.Preview(context.Background(), nodes.Input{Files: []nodes.File{{Name: "nl.conf", Content: strings.Replace(awg1, "198.51.100.10", "198.51.100.99", 1)}}})
+	if err != nil || pv.MyNodes == nil || len(pv.MyNodes.Nodes) != 1 ||
+		pv.MyNodes.Nodes[0].Protocol != "amneziawg" || pv.MyNodes.Nodes[0].Name != "NL — AmneziaWG" {
+		t.Errorf("Preview nl.conf: %+v, err=%v", pv.MyNodes, err)
+	}
 }

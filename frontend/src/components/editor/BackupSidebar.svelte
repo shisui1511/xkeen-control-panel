@@ -1,16 +1,14 @@
 <script lang="ts">
-  import { slide, DURATION } from '../../lib/motion.svelte';
+  import { fade, DURATION } from '../../lib/motion.svelte';
   import type { Snippet } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
   import { t } from '../../i18n';
+  import Icon from '../../lib/components/Icon.svelte';
   import Button from '../Button.svelte';
   import EmptyState from '../EmptyState.svelte';
   import Skeleton from '../Skeleton.svelte';
-  import Spinner from '../Spinner.svelte';
-
-  interface DiffGroup {
-    type: 'added' | 'removed' | 'collapsed' | 'unchanged';
-    lines: string[];
-  }
+  import DiffView from '../config/DiffView.svelte';
+  import type { DiffGroup } from './diff';
 
   let {
     backups = [],
@@ -42,7 +40,8 @@
   } = $props();
 
   // Мобильный лист — два экрана: список копий → сравнение на весь лист
-  let mobileScreen = $state<'list' | 'diff'>('list');
+  let mobileDiffBackup = $state('');
+  const showDiff = $derived(Boolean(selectedBackup) && mobileDiffBackup === selectedBackup);
 
   function restore(backup: string) {
     if (restoreDisabled) return;
@@ -66,41 +65,88 @@
     }
     return tsStr;
   }
+
+  const compareTitle = $derived(
+    selectedBackup
+      ? $t('editor.compare_with_backup', { date: formatBackupDate(selectedBackup) })
+      : ''
+  );
+
+  const drawerLabel = $derived(panelApplies ? $t('cfg.files.applies_title') : $t('editor.backups'));
+
+  const restoreFocusOnClose: Attachment<HTMLDivElement> = (node) => {
+    return () => {
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      const active = document.activeElement;
+      const focusLost =
+        !active || active === document.body || !active.isConnected || node.contains(active);
+      if (!focusLost) return;
+      document
+        .querySelector<HTMLElement>('.editor-statusbar .backups-toggle-btn')
+        ?.focus({ preventScroll: true });
+    };
+  };
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (
+      document.querySelector(
+        '[role="dialog"][aria-modal="true"], [role="menu"], .editor-cm-wrapper.is-fullscreen'
+      )
+    ) {
+      return;
+    }
+    const active = document.activeElement;
+    if (active instanceof Element && active.closest('.cm-panel') !== null) return;
+    if (
+      showDiff &&
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-width: 768px)').matches
+    ) {
+      e.preventDefault();
+      mobileDiffBackup = '';
+      return;
+    }
+    if (onClose) {
+      e.preventDefault();
+      onClose();
+    }
+  }
 </script>
 
-<div class="editor-bottom-drawer" transition:slide={{ duration: DURATION.enter }}>
+<svelte:window onkeydown={handleWindowKeydown} />
+
+<div
+  {@attach restoreFocusOnClose}
+  class="editor-bottom-drawer"
+  role="region"
+  aria-label={drawerLabel}
+  transition:fade={{ duration: DURATION.fast }}
+>
   <div class="drawer-topbar">
-    {#if mobileScreen === 'diff'}
-      <button type="button" class="drawer-back-btn" onclick={() => (mobileScreen = 'list')}>
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <polyline points="15 18 9 12 15 6"></polyline>
-        </svg>
+    {#if showDiff}
+      <Button
+        variant="secondary"
+        size="sm"
+        class="drawer-back-btn"
+        onclick={() => (mobileDiffBackup = '')}
+      >
+        <Icon name="chevron-left" size={14} />
         {$t('app.back')}
-      </button>
+      </Button>
     {/if}
-    <span class="drawer-title">
-      {panelApplies ? $t('cfg.files.applies_title') : $t('editor.backups')}
-    </span>
-    <button type="button" class="drawer-close-btn" onclick={() => onClose?.()}>
+    <span class="drawer-title">{drawerLabel}</span>
+    <Button variant="secondary" size="sm" class="drawer-close-btn" onclick={() => onClose?.()}>
       {$t('app.close')}
-    </button>
+    </Button>
   </div>
   {#if panelApplies}
     <div class="drawer-applies">
       {@render panelApplies()}
     </div>
   {:else}
-    <div class={['drawer-layout', { 'show-diff': mobileScreen === 'diff' }]}>
+    <div class={['drawer-layout', { 'show-diff': showDiff }]}>
       <!-- Список бэкапов слева -->
       <div class="drawer-sidebar">
         {#if status === 'error'}
@@ -134,20 +180,21 @@
               class="backup-select-btn"
               onclick={() => {
                 onSelectBackup(backup);
-                mobileScreen = 'diff';
+                mobileDiffBackup = backup;
               }}
             >
               <span class="backup-time">{formatBackupDate(backup)}</span>
             </button>
-            <button
-              type="button"
-              class="btn btn-sm btn-secondary restore-inline-btn"
+            <Button
+              variant="secondary"
+              size="sm"
+              class="restore-inline-btn"
               disabled={restoreDisabled}
               title={restoreDisabled ? $t('editor.restore_managed_title') : undefined}
               onclick={() => restore(backup)}
             >
               {$t('settings.restore')}
-            </button>
+            </Button>
           </div>
         {/each}
       </div>
@@ -157,50 +204,26 @@
         {#if selectedBackup}
           <div class="diff-viewer-container">
             <div class="diff-header">
-              <span>
-                {$t('editor.compare_with_backup', {
-                  date: formatBackupDate(selectedBackup)
-                })}
-              </span>
-              <button
-                type="button"
-                class="btn btn-primary btn-sm diff-restore-btn"
+              <span>{compareTitle}</span>
+              <Button
+                variant="primary"
+                size="sm"
+                class="diff-restore-btn"
                 disabled={restoreDisabled}
                 title={restoreDisabled ? $t('editor.restore_managed_title') : undefined}
                 onclick={() => restore(selectedBackup)}
               >
                 {$t('settings.restore')}
-              </button>
+              </Button>
             </div>
-            <div class="diff-body">
-              {#if backupLoading}
-                <div class="diff-loading">
-                  <Spinner size={24} />
-                </div>
-              {:else}
-                <div class="diff-lines">
-                  {#each diffGroups as group, gi (gi)}
-                    {#if group.type === 'added'}
-                      {#each group.lines as line, li (li)}
-                        <div class="diff-line diff-line-added">+ {line}</div>
-                      {/each}
-                    {:else if group.type === 'removed'}
-                      {#each group.lines as line, li (li)}
-                        <div class="diff-line diff-line-removed">- {line}</div>
-                      {/each}
-                    {:else if group.type === 'collapsed'}
-                      <div class="diff-line diff-line-collapsed">
-                        <span class="diff-collapsed-label">{group.lines[0]}</span>
-                      </div>
-                    {:else}
-                      {#each group.lines as line, li (li)}
-                        <div class="diff-line diff-line-unchanged">{line}</div>
-                      {/each}
-                    {/if}
-                  {/each}
-                </div>
-              {/if}
-            </div>
+            <DiffView
+              groups={diffGroups}
+              loading={backupLoading}
+              caption={compareTitle}
+              hideCaption
+              horizontalMobileScroll
+              fill
+            />
           </div>
         {:else if backups.length > 0}
           <div class="drawer-empty-state">{$t('editor.select_backup_hint')}</div>
@@ -228,8 +251,11 @@
     overflow-y: auto;
   }
 
-  .drawer-topbar,
-  .diff-restore-btn {
+  .drawer-topbar {
+    display: none;
+  }
+
+  .diff-header :global(.diff-restore-btn) {
     display: none;
   }
 
@@ -295,6 +321,7 @@
     font-size: var(--font-size-xs);
     text-align: left;
     cursor: pointer;
+    touch-action: manipulation;
     padding: var(--spacing-1) var(--spacing-1);
     border-radius: var(--radius);
   }
@@ -304,9 +331,15 @@
     outline-offset: -2px;
   }
 
-  .backup-item:hover {
-    background: var(--hover);
-    color: var(--fg-primary);
+  @media (hover: hover) {
+    .backup-item:hover {
+      background: var(--hover);
+      color: var(--fg-primary);
+    }
+
+    .backup-item:hover :global(.restore-inline-btn) {
+      opacity: 1;
+    }
   }
 
   .backup-item.active {
@@ -316,24 +349,24 @@
 
   .backup-time {
     overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
   }
 
-  .restore-inline-btn {
+  .backup-item :global(.restore-inline-btn) {
     padding: var(--spacing-0-5) var(--spacing-1-5);
     font-size: var(--font-size-xs);
     opacity: 0;
     transition: opacity var(--transition-fast);
   }
 
-  .backup-item:hover .restore-inline-btn,
-  .backup-item:focus-within .restore-inline-btn,
-  .restore-inline-btn:focus-visible,
-  .backup-item.active .restore-inline-btn {
+  .backup-item:focus-within :global(.restore-inline-btn),
+  .backup-item :global(.restore-inline-btn:focus-visible),
+  .backup-item.active :global(.restore-inline-btn) {
     opacity: 1;
   }
 
   @media (pointer: coarse) {
-    .restore-inline-btn {
+    .backup-item :global(.restore-inline-btn) {
       opacity: 1;
       min-height: 44px;
     }
@@ -356,6 +389,7 @@
     display: flex;
     flex-direction: column;
     height: 100%;
+    min-height: 0;
   }
 
   .diff-header {
@@ -369,26 +403,14 @@
     font-size: var(--font-size-xs);
     color: var(--fg-dim);
     overflow-wrap: anywhere;
-  }
-
-  .diff-body {
-    flex: 1;
-    overflow-y: auto;
-    border: none;
-    border-radius: 0;
-  }
-
-  .diff-loading {
-    display: grid;
-    place-items: center;
-    height: 100px;
+    font-variant-numeric: tabular-nums;
   }
 
   .drawer-empty-state {
     display: grid;
     place-items: center;
     height: 100%;
-    color: var(--fg-dim);
+    color: var(--fg-secondary);
     font-size: var(--font-size-xs);
   }
 
@@ -398,7 +420,7 @@
       position: absolute;
       inset: 0;
       height: auto;
-      z-index: calc(var(--z-sticky) + 5);
+      z-index: calc(var(--z-sticky-banner) + 2);
       display: flex;
       flex-direction: column;
       border-top: none;
@@ -420,28 +442,24 @@
       color: var(--fg-primary);
     }
 
-    .drawer-back-btn,
-    .drawer-close-btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: var(--spacing-1);
+    .drawer-topbar :global(.drawer-back-btn),
+    .drawer-topbar :global(.drawer-close-btn) {
       flex-shrink: 0;
       min-height: 44px;
       min-width: 44px;
-      padding: var(--spacing-1-5) var(--spacing-3-5);
-      font-size: var(--font-size-sm);
-      background: var(--surface-tint);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      color: var(--fg-secondary);
-      cursor: pointer;
+      touch-action: manipulation;
     }
 
     .drawer-layout {
       flex: 1;
       min-height: 0;
       flex-direction: column;
+    }
+
+    .drawer-applies {
+      flex: 1;
+      min-height: 0;
+      height: auto;
     }
 
     .drawer-layout:not(.show-diff) .drawer-main {
@@ -483,7 +501,7 @@
     }
 
     /* Восстановление только с экрана сравнения: случайный тап по списку ничего не меняет */
-    .restore-inline-btn {
+    .backup-item :global(.restore-inline-btn) {
       display: none;
     }
 
@@ -495,43 +513,11 @@
       padding: var(--spacing-2) var(--spacing-3);
     }
 
-    .diff-restore-btn {
+    .diff-header :global(.diff-restore-btn) {
       display: inline-flex;
       min-height: 44px;
       flex-shrink: 0;
-    }
-
-    .diff-body {
-      overflow-x: auto;
-    }
-
-    /* Строки растягиваются до самой длинной: фон добавленных и удалённых строк идёт на всю ширину
-       прокрутки, а короткое сравнение по-прежнему занимает весь лист */
-    .diff-lines {
-      width: max-content;
-      min-width: 100%;
-    }
-
-    /* Код в сравнении не переносится: длинная строка прокручивается внутри .diff-body
-       (G-142-2, D-25, UI-SPEC E5); перебивает базовые правила переноса, которые остаются для ПК */
-    .diff-line {
-      white-space: pre;
-      word-break: normal;
-      overflow-wrap: normal;
-    }
-
-    /* Строки растянуты до самой длинной (.diff-lines), поэтому подпись по центру ушла бы за правый край.
-       Подпись прижата к левому видимому краю и остаётся на виду при горизонтальной прокрутке
-       (WR-02, D-25, UI-SPEC E5) */
-    .diff-line-collapsed {
-      text-align: left;
-    }
-
-    .diff-collapsed-label {
-      position: sticky;
-      left: 0;
-      display: inline-block;
-      padding-left: var(--spacing-2-5);
+      touch-action: manipulation;
     }
   }
 </style>

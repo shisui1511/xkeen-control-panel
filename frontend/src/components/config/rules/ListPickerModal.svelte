@@ -1,8 +1,11 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { t, tp, currentLang } from '../../../i18n';
   import Modal from '../../Modal.svelte';
   import Button from '../../Button.svelte';
+  import Input from '../../Input.svelte';
+  import Checkbox from '../../Checkbox.svelte';
+  import Badge from '../../Badge.svelte';
   import SegmentedControl from '../../SegmentedControl.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import { fetchLists } from '../../../lib/configRouting';
@@ -14,19 +17,16 @@
     ServiceView
   } from '../../../lib/configRouting';
   import { reasonOf } from '../routing/routingOwner';
-  import EnableSetModal, { type EnableTarget } from '../lists/EnableSetModal.svelte';
+  import EnableSetForm, { type EnableTarget } from '../lists/EnableSetForm.svelte';
   import { geodataView, loadGeodata, type SourceView } from '../../../lib/configGeodata';
 
   // Выбор списка для условия geosite или geoip (D-19…D-21): каталог читается с роутера, а не
   // вводится вручную. «Сервисы» — человеческие имена каталога, за каждым «файл · тег»;
-  // «Все списки» — каждый тег установленных dat с числом записей и примерами. Диалог лежит
-  // поверх диалога правила и возвращает полный набор ссылок условия: убранное здесь
-  // убирается и из условия. Под списком — расширенные наборы встроенного каталога и
-  // стандартные наборы XKeen, которых нет на роутере (D-26): включаются общим диалогом
-  // EnableSetModal; ниже ссылка на вкладку «Списки». Блок доступен и при пустом каталоге, и
-  // при ошибке чтения (тогда показываются наборы последнего успешного чтения). Всё, что
-  // приходит из dat (файлы, теги, примеры) и из каталога наборов, выводится только
-  // интерполяцией.
+  // «Все списки» — каждый тег установленных dat с числом записей и примерами. Под списком —
+  // расширенные наборы встроенного каталога и стандартные наборы XKeen, которых нет на
+  // роутере (D-26): включаются встроенным шагом EnableSetForm внутри той же модалки (без
+  // 3-го уровня role="dialog", D097). Всё, что приходит из dat и из каталога наборов,
+  // выводится только интерполяцией.
   let {
     open,
     kind,
@@ -79,7 +79,20 @@
   let limit = $derived(initial.limit);
   // Наборы последнего успешного чтения каталога: ошибка повторного чтения их не стирает
   let extended = $state<ExtendedSet[]>([]);
-  let addTarget = $state<EnableTarget | null>(null);
+
+  // Внутренний шаг включения набора (без 3-й модалки поверх ListPickerModal)
+  let step = $state<'browse' | 'enable-set'>('browse');
+  let enableTarget = $state<EnableTarget | null>(null);
+  let enableTriggerTestId = $state<string | null>(null);
+  let enableFormRef = $state<ReturnType<typeof EnableSetForm>>();
+  let enableBusy = $state(false);
+  let enableWritten = $state(false);
+  let enableLoading = $state(false);
+  let enableHasPreview = $state(false);
+  const enableCanAdd = $derived(
+    enableHasPreview && !enableWritten && !enableBusy && !enableLoading
+  );
+
   // Растёт с каждым чтением: устаревший ответ не затирает более свежий
   let seq = 0;
 
@@ -111,7 +124,13 @@
     seq++;
     catalog = null;
     extended = [];
-    addTarget = null;
+    step = 'browse';
+    enableTarget = null;
+    enableTriggerTestId = null;
+    enableBusy = false;
+    enableWritten = false;
+    enableLoading = false;
+    enableHasPreview = false;
     loading = false;
     failure = '';
   }
@@ -148,12 +167,48 @@
   );
 
   function addPanel(set: ExtendedSet) {
-    addTarget = { id: set.id, name: set.name, file: set.file, origin: 'panel' };
+    enableTriggerTestId = `list-ext-add-${set.id}`;
+    enableTarget = { id: set.id, name: set.name, file: set.file, origin: 'panel' };
+    step = 'enable-set';
   }
 
   function addStandard(s: SourceView) {
-    addTarget = { id: s.set_id ?? s.id, name: s.file, file: s.file, origin: 'standard' };
+    const id = s.set_id ?? s.id;
+    enableTriggerTestId = `list-std-add-${id}`;
+    enableTarget = { id, name: s.file, file: s.file, origin: 'standard' };
+    step = 'enable-set';
   }
+
+  async function backToBrowse(force = false) {
+    if (!force && enableBusy) return;
+    const triggerId = enableTriggerTestId;
+    step = 'browse';
+    enableTarget = null;
+    enableTriggerTestId = null;
+    enableBusy = false;
+    enableWritten = false;
+    enableLoading = false;
+    enableHasPreview = false;
+    if (!triggerId) return;
+    await tick();
+    const btn = document.querySelector<HTMLElement>(`[data-testid="${CSS.escape(triggerId)}"]`);
+    btn?.focus();
+  }
+
+  function handleModalClose() {
+    if (step === 'enable-set') {
+      if (enableBusy) return;
+      void backToBrowse();
+      return;
+    }
+    onclose();
+  }
+
+  const modalTitle = $derived(
+    step === 'enable-set'
+      ? $t('cfg.geo.enable_title', { name: enableTarget?.name ?? '' })
+      : $t('cfg.list.title')
+  );
 
   const catalogLists = $derived(
     (catalog?.lists ?? []).filter((l: ListEntry) => l.kind === kind && !hideFiles.includes(l.file))
@@ -246,8 +301,7 @@
     for (const r of refsOf(sv)) toggleRef(r, on);
   }
 
-  function onQuery(e: Event & { currentTarget: HTMLInputElement }) {
-    query = e.currentTarget.value;
+  function onQuery() {
     limit = PAGE_FIRST;
   }
 
@@ -259,237 +313,289 @@
   const refLabel = (r: Pick<ListRef, 'file' | 'tag'>) => `${r.file} · ${r.tag}`;
 </script>
 
-<Modal {open} title={$t('cfg.list.title')} maxWidth="720px" testid="list-picker" {onclose}>
-  <div class="lp-body">
-    <div class="lp-controls">
-      {#if !single}
-        <div data-testid="list-picker-seg" class="lp-seg" class:lp-off={!ready}>
-          <SegmentedControl
-            items={segItems}
-            bind:value={seg}
-            ariaLabel={$t('cfg.list.seg_aria')}
-            onchange={() => (limit = PAGE_FIRST)}
-          />
-        </div>
-      {/if}
-      <label class="sr-only" for="{uid}-search">{$t('cfg.list.search')}</label>
-      <input
-        id="{uid}-search"
-        class="input lp-search"
-        type="search"
-        value={query}
-        placeholder={$t('cfg.list.search')}
-        autocomplete="off"
-        spellcheck="false"
-        disabled={!ready}
-        data-testid="list-picker-search"
-        oninput={onQuery}
+<Modal
+  {open}
+  title={modalTitle}
+  maxWidth={step === 'enable-set' ? '640px' : '720px'}
+  testid="list-picker"
+  closeDisabled={step === 'enable-set' && enableBusy}
+  onclose={handleModalClose}
+>
+  {#if step === 'enable-set'}
+    <div class="lp-enable-step" data-testid="geodata-add-modal">
+      <EnableSetForm
+        bind:this={enableFormRef}
+        active={open && step === 'enable-set'}
+        target={enableTarget}
+        bind:busy={enableBusy}
+        bind:written={enableWritten}
+        bind:loading={enableLoading}
+        bind:hasPreview={enableHasPreview}
+        onadded={() => void load()}
+        ondone={() => void backToBrowse(true)}
       />
     </div>
-
-    <div class="lp-area" data-testid="list-picker-area" aria-busy={loading}>
-      {#if loading}
-        <div class="lp-state" role="status" data-testid="list-picker-loading">
-          <span class="spinner" aria-hidden="true"></span>
-          <span>{$t('cfg.list.loading')}</span>
-        </div>
-      {:else if failure !== ''}
-        <div class="alert alert-error lp-alert" role="alert" data-testid="list-picker-error">
-          <Icon name="warning" size={16} class="lp-alert-icon" />
-          <span>{$t('cfg.list.load_failed', { reason: failure })}</span>
-        </div>
-        <div>
-          <Button variant="secondary" data-testid="list-picker-retry" onclick={() => void load()}>
-            {$t('cfg.nodes.retry')}
-          </Button>
-        </div>
-      {:else if catalogEmpty}
-        <div class="lp-state lp-empty" data-testid="list-picker-empty">
-          <strong>{$t('cfg.list.empty_title')}</strong>
-          <span>{$t('cfg.list.empty_body')}</span>
-        </div>
-      {:else}
-        {#if missing.length > 0}
-          <ul class="lp-list" aria-label={$t('cfg.list.missing')} data-testid="list-picker-missing">
-            {#each missing as r (keyOf(r))}
-              <li>
-                <label class="lp-row lp-row-missing">
-                  <input
-                    type="checkbox"
-                    checked={true}
-                    data-testid="list-row-{r.file}:{r.tag}"
-                    onchange={(e) => toggleRef(r, e.currentTarget.checked)}
-                  />
-                  <span class="lp-main">
-                    <span class="lp-mono">{refLabel(r)}</span>
-                    <span class="badge badge-danger lp-chip">{$t('cfg.list.missing')}</span>
-                  </span>
-                </label>
-              </li>
-            {/each}
-          </ul>
+  {:else}
+    <div class="lp-body">
+      <div class="lp-controls">
+        {#if !single}
+          <div data-testid="list-picker-seg" class={['lp-seg', { 'lp-off': !ready }]}>
+            <SegmentedControl
+              items={segItems}
+              bind:value={seg}
+              ariaLabel={$t('cfg.list.seg_aria')}
+              onchange={() => (limit = PAGE_FIRST)}
+            />
+          </div>
         {/if}
+        <Input
+          id="{uid}-search"
+          bare
+          clearable
+          type="search"
+          wrapperClass="lp-search"
+          bind:value={query}
+          placeholder={$t('cfg.list.search')}
+          ariaLabel={$t('cfg.list.search')}
+          autocomplete="off"
+          spellcheck={false}
+          disabled={!ready}
+          testid="list-picker-search"
+          oninput={onQuery}
+          onclear={onQuery}
+        />
+      </div>
 
-        {#if searchEmpty}
-          <p class="lp-state" role="status" data-testid="list-picker-search-empty">
-            {$t('cfg.list.search_empty')}
-          </p>
-        {:else if seg === 'services'}
-          <ul class="lp-list" data-testid="list-picker-services">
-            {#each services as sv (sv.id)}
-              <li>
-                <label class="lp-row">
-                  <input
-                    type="checkbox"
-                    checked={serviceOn(sv)}
-                    data-testid="list-service-{sv.id}"
-                    onchange={(e) => toggleService(sv, e.currentTarget.checked)}
-                  />
-                  <span class="lp-main">
-                    <span class="lp-name">{serviceName(sv)}</span>
-                    <span class="lp-mono lp-dim">
-                      {refsOf(sv).map(refLabel).join(', ')}
-                    </span>
-                  </span>
-                </label>
-              </li>
-            {/each}
-          </ul>
+      <div class="lp-area" data-testid="list-picker-area" aria-busy={loading}>
+        {#if loading}
+          <div class="lp-state" role="status" data-testid="list-picker-loading">
+            <span class="spinner" aria-hidden="true"></span>
+            <span>{$t('cfg.list.loading')}</span>
+          </div>
+        {:else if failure !== ''}
+          <div class="alert alert-error lp-alert" role="alert" data-testid="list-picker-error">
+            <Icon name="warning" size={16} class="lp-alert-icon" />
+            <span>{$t('cfg.list.load_failed', { reason: failure })}</span>
+          </div>
+          <div>
+            <Button variant="secondary" data-testid="list-picker-retry" onclick={() => void load()}>
+              {$t('cfg.nodes.retry')}
+            </Button>
+          </div>
+        {:else if catalogEmpty}
+          <div class="lp-state lp-empty" data-testid="list-picker-empty">
+            <strong>{$t('cfg.list.empty_title')}</strong>
+            <span>{$t('cfg.list.empty_body')}</span>
+          </div>
         {:else}
-          <ul class="lp-list" data-testid="list-picker-all">
-            {#each shownLists as l (keyOf(l))}
-              <li>
-                <label class="lp-row">
-                  <input
-                    type="checkbox"
+          {#if missing.length > 0}
+            <ul
+              class="lp-list"
+              aria-label={$t('cfg.list.missing')}
+              data-testid="list-picker-missing"
+            >
+              {#each missing as r (keyOf(r))}
+                <li>
+                  <Checkbox
+                    checked={true}
+                    testid="list-row-{r.file}:{r.tag}"
+                    class="lp-row lp-row-missing"
+                    onchange={(e) => toggleRef(r, e.currentTarget.checked)}
+                  >
+                    <span class="lp-main">
+                      <span class="lp-mono">{refLabel(r)}</span>
+                      <Badge tone="danger" class="lp-align-start">{$t('cfg.list.missing')}</Badge>
+                    </span>
+                  </Checkbox>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+
+          {#if searchEmpty}
+            <p class="lp-state" role="status" data-testid="list-picker-search-empty">
+              {$t('cfg.list.search_empty')}
+            </p>
+          {:else if seg === 'services'}
+            <ul class="lp-list" data-testid="list-picker-services">
+              {#each services as sv (sv.id)}
+                <li>
+                  <Checkbox
+                    checked={serviceOn(sv)}
+                    testid="list-service-{sv.id}"
+                    class="lp-row"
+                    onchange={(e) => toggleService(sv, e.currentTarget.checked)}
+                  >
+                    <span class="lp-main">
+                      <span class="lp-name">{serviceName(sv)}</span>
+                      <span class="lp-mono lp-dim">
+                        {refsOf(sv).map(refLabel).join(', ')}
+                      </span>
+                    </span>
+                  </Checkbox>
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <ul class="lp-list" data-testid="list-picker-all">
+              {#each shownLists as l (keyOf(l))}
+                <li>
+                  <Checkbox
                     checked={isPicked(l)}
-                    data-testid="list-row-{l.file}:{l.tag}"
+                    testid="list-row-{l.file}:{l.tag}"
+                    class="lp-row"
                     onchange={(e) => toggleRef(l, e.currentTarget.checked)}
-                  />
-                  <span class="lp-main">
-                    <span class="lp-line">
-                      <span class="lp-mono">{refLabel(l)}</span>
-                      <span class="lp-count">{$tp('cfg.list.entries', l.count)}</span>
-                      {#if l.count > HEAVY}
-                        <span class="badge badge-warning lp-chip">{$t('cfg.list.heavy')}</span>
+                  >
+                    <span class="lp-main">
+                      <span class="lp-line">
+                        <span class="lp-mono">{refLabel(l)}</span>
+                        <span class="lp-count">{$tp('cfg.list.entries', l.count)}</span>
+                        {#if l.count > HEAVY}
+                          <Badge tone="warning" class="lp-align-start">
+                            {$t('cfg.list.heavy')}
+                          </Badge>
+                        {/if}
+                      </span>
+                      {#if (l.examples ?? []).length > 0}
+                        <span class="lp-mono lp-dim">
+                          {(l.examples ?? []).slice(0, EXAMPLES_SHOWN).join(', ')}
+                        </span>
                       {/if}
                     </span>
-                    {#if (l.examples ?? []).length > 0}
-                      <span class="lp-mono lp-dim">
-                        {(l.examples ?? []).slice(0, EXAMPLES_SHOWN).join(', ')}
-                      </span>
-                    {/if}
-                  </span>
-                </label>
-              </li>
-            {/each}
-          </ul>
-          {#if allLists.length > limit}
-            <div>
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                data-testid="list-picker-more"
-                onclick={() => (limit += PAGE_STEP)}
-              >
-                {$t('cfg.groups.show_more', { n: PAGE_STEP })}
-              </button>
-            </div>
+                  </Checkbox>
+                </li>
+              {/each}
+            </ul>
+            {#if allLists.length > limit}
+              <div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="list-picker-more"
+                  onclick={() => (limit += PAGE_STEP)}
+                >
+                  {$t('cfg.groups.show_more', { n: PAGE_STEP })}
+                </Button>
+              </div>
+            {/if}
           {/if}
         {/if}
-      {/if}
-    </div>
+      </div>
 
-    {#if !loading && !single}
-      <section class="lp-ext" aria-labelledby="{uid}-ext" data-testid="list-picker-extended">
-        <h3 class="lp-ext-title" id="{uid}-ext">{$t('cfg.list.extended_title')}</h3>
-        <p class="lp-ext-desc">{$t('cfg.list.extended_desc')}</p>
-        {#if extendedSets.length > 0 || standardMissing.length > 0}
-          <ul class="lp-ext-list">
-            {#each extendedSets as set (set.id)}
-              <li class="lp-ext-card" data-testid="list-ext-{set.id}">
-                <span class="lp-main">
-                  <span class="lp-line">
-                    <span class="lp-name">{set.name}</span>
-                    {#if set.heavy}
-                      <span class="badge badge-warning lp-chip">{$t('cfg.list.heavy')}</span>
-                    {/if}
-                    {#if set.installed}
-                      <span class="badge badge-neutral lp-chip">{$t('setup.installed')}</span>
-                    {/if}
+      {#if !loading && !single}
+        <section class="lp-ext" aria-labelledby="{uid}-ext" data-testid="list-picker-extended">
+          <h3 class="lp-ext-title" id="{uid}-ext">{$t('cfg.list.extended_title')}</h3>
+          <p class="lp-ext-desc">{$t('cfg.list.extended_desc')}</p>
+          {#if extendedSets.length > 0 || standardMissing.length > 0}
+            <ul class="lp-ext-list">
+              {#each extendedSets as set (set.id)}
+                <li class="lp-ext-card" data-testid="list-ext-{set.id}">
+                  <span class="lp-main">
+                    <span class="lp-line">
+                      <span class="lp-name">{set.name}</span>
+                      {#if set.heavy}
+                        <Badge tone="warning" class="lp-align-start">{$t('cfg.list.heavy')}</Badge>
+                      {/if}
+                      {#if set.installed}
+                        <Badge tone="neutral" class="lp-align-start">
+                          {$t('setup.installed')}
+                        </Badge>
+                      {/if}
+                    </span>
+                    <span class="lp-mono lp-dim">{set.file} · {set.size_hint}</span>
                   </span>
-                  <span class="lp-mono lp-dim">{set.file} · {set.size_hint}</span>
-                </span>
-                {#if set.in_xkeen}
-                  <span class="badge badge-success lp-chip" data-testid="list-ext-in-{set.id}">
-                    {$t('cfg.list.in_xkeen')}
+                  {#if set.in_xkeen}
+                    <Badge tone="success" class="lp-align-start" testid="list-ext-in-{set.id}">
+                      {$t('cfg.list.in_xkeen')}
+                    </Badge>
+                  {:else}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      class="lp-ext-add"
+                      data-testid="list-ext-add-{set.id}"
+                      onclick={() => addPanel(set)}
+                    >
+                      {$t('cfg.list.add_xkeen')}
+                    </Button>
+                  {/if}
+                </li>
+              {/each}
+              {#each standardMissing as s (s.id)}
+                <li class="lp-ext-card" data-testid="list-std-{s.set_id ?? s.id}">
+                  <span class="lp-main">
+                    <span class="lp-line">
+                      <span class="lp-mono">{s.file}</span>
+                    </span>
                   </span>
-                {:else}
-                  <button
-                    type="button"
-                    class="btn btn-secondary btn-sm lp-ext-add"
-                    data-testid="list-ext-add-{set.id}"
-                    onclick={() => addPanel(set)}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    class="lp-ext-add"
+                    data-testid="list-std-add-{s.set_id ?? s.id}"
+                    onclick={() => addStandard(s)}
                   >
                     {$t('cfg.list.add_xkeen')}
-                  </button>
-                {/if}
-              </li>
-            {/each}
-            {#each standardMissing as s (s.id)}
-              <li class="lp-ext-card" data-testid="list-std-{s.set_id ?? s.id}">
-                <span class="lp-main">
-                  <span class="lp-line">
-                    <span class="lp-mono">{s.file}</span>
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-sm lp-ext-add"
-                  data-testid="list-std-add-{s.set_id ?? s.id}"
-                  onclick={() => addStandard(s)}
-                >
-                  {$t('cfg.list.add_xkeen')}
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-        {#if allEnabled}
-          <p class="lp-ext-desc" data-testid="list-picker-all-enabled">
-            {$t('cfg.geo.picker_all_enabled')}
-          </p>
-        {/if}
-        <a class="lp-ext-link" href="#/config/lists" data-testid="list-picker-manage">
-          {$t('cfg.geo.picker_link')}
-        </a>
-      </section>
-    {/if}
-
-    <div class="lp-footer">
-      <Button
-        variant="primary"
-        disabled={picked.length === 0}
-        data-testid="list-picker-pick"
-        onclick={choose}
-      >
-        {$t('cfg.list.pick')}
-      </Button>
-      <Button variant="secondary" data-testid="list-picker-cancel" onclick={onclose}>
-        {$t('app.cancel')}
-      </Button>
+                  </Button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          {#if allEnabled}
+            <p class="lp-ext-desc" data-testid="list-picker-all-enabled">
+              {$t('cfg.geo.picker_all_enabled')}
+            </p>
+          {/if}
+          <a class="lp-ext-link" href="#/config/lists" data-testid="list-picker-manage">
+            {$t('cfg.geo.picker_link')}
+          </a>
+        </section>
+      {/if}
     </div>
-  </div>
+  {/if}
+
+  {#snippet footer()}
+    <div class="lp-footer">
+      {#if step === 'enable-set'}
+        <Button
+          variant="secondary"
+          disabled={enableBusy}
+          data-testid="geodata-add-cancel"
+          onclick={() => void backToBrowse()}
+        >
+          {enableWritten ? $t('app.close') : $t('cfg.list.enable_back')}
+        </Button>
+        <Button
+          variant="primary"
+          disabled={!enableCanAdd}
+          loading={enableBusy}
+          data-testid="geodata-add-confirm"
+          onclick={() => void enableFormRef?.submit()}
+        >
+          {$t('cfg.geo.enable_submit')}
+        </Button>
+      {:else}
+        <Button variant="secondary" data-testid="list-picker-cancel" onclick={onclose}>
+          {$t('app.cancel')}
+        </Button>
+        <Button
+          variant="primary"
+          disabled={picked.length === 0}
+          data-testid="list-picker-pick"
+          onclick={choose}
+        >
+          {$t('cfg.list.pick')}
+        </Button>
+      {/if}
+    </div>
+  {/snippet}
 </Modal>
 
-<EnableSetModal
-  open={addTarget !== null}
-  target={addTarget}
-  onadded={() => void load()}
-  onclose={() => (addTarget = null)}
-/>
-
 <style>
+  .lp-enable-step {
+    min-width: 0;
+  }
+
   .lp-body {
     display: flex;
     flex-direction: column;
@@ -510,7 +616,7 @@
     opacity: 0.6;
   }
 
-  .lp-search {
+  .lp-controls :global(.lp-search) {
     flex: 1 1 220px;
     min-width: 0;
   }
@@ -567,7 +673,7 @@
     list-style: none;
   }
 
-  .lp-row {
+  .lp-list :global(.lp-row) {
     display: flex;
     align-items: flex-start;
     gap: var(--spacing-2);
@@ -578,14 +684,10 @@
     cursor: pointer;
   }
 
-  .lp-row:hover {
-    background: var(--hover);
-  }
-
-  .lp-row input {
-    flex-shrink: 0;
-    margin-top: var(--spacing-0-5);
-    accent-color: var(--accent);
+  @media (hover: hover) {
+    .lp-list :global(.lp-row:hover) {
+      background: var(--hover);
+    }
   }
 
   .lp-main {
@@ -624,14 +726,15 @@
 
   .lp-count {
     font-size: var(--font-size-xs);
+    font-variant-numeric: tabular-nums;
     color: var(--fg-secondary);
   }
 
-  .lp-chip {
+  :global(.lp-align-start) {
     align-self: flex-start;
   }
 
-  .lp-row-missing {
+  .lp-list :global(.lp-row-missing) {
     border-left: 3px solid var(--danger);
   }
 
@@ -674,10 +777,10 @@
     padding: var(--spacing-2) var(--spacing-3);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
-    background: var(--bg-card);
+    background: var(--surface-tint-faint);
   }
 
-  .lp-ext-add {
+  .lp-ext-card :global(.lp-ext-add) {
     flex-shrink: 0;
   }
 
@@ -689,6 +792,7 @@
   }
 
   .lp-footer {
+    width: 100%;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
@@ -696,13 +800,19 @@
   }
 
   @media (pointer: coarse), (max-width: 768px) {
-    .lp-row {
+    .lp-list :global(.lp-row) {
       min-height: 44px;
       align-items: center;
     }
 
-    .lp-row input {
-      margin-top: 0;
+    .lp-footer :global(button) {
+      min-height: 44px;
+    }
+
+    .lp-ext-link {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
     }
   }
 
@@ -711,7 +821,7 @@
       flex-direction: column;
     }
 
-    .lp-footer :global(.btn) {
+    .lp-footer :global(button) {
       width: 100%;
     }
   }

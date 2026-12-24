@@ -329,7 +329,7 @@ func runtimeRefs(list []sources.CatalogNode) map[string]bool {
 func runtimeNode(n sources.CatalogNode, xray, mihomo map[string]bool) RuntimeMember {
 	return RuntimeMember{
 		Member: memberNode + n.Ref, Kind: "node", Ref: n.Ref, Name: n.Display,
-		Proto: n.Node.Protocol, Source: n.Source, SourceName: n.SourceName,
+		Proto: n.Node.DisplayProtocol(), Source: n.Source, SourceName: n.SourceName,
 		Xray: xray[n.Ref], Mihomo: mihomo[n.Ref],
 	}
 }

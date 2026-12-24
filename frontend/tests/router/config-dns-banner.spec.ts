@@ -6,7 +6,15 @@ import { attachConsoleGuard, type ConsoleGuard } from './lib/console';
 import { T } from './lib/env';
 import { assertDnsReadyOrSkip, enterDnsFamily, type DnsFamilyHandle } from './lib/families';
 import { ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
-import { api, resetDraft, waitApplyIdle, withPanel } from './lib/nodes-api';
+import {
+  addToDraft,
+  api,
+  nodeLink,
+  randomPort,
+  resetDraft,
+  waitApplyIdle,
+  withPanel
+} from './lib/nodes-api';
 import { switchThemeInPlace } from './lib/pages';
 
 // Общий баннер окна подтверждения перехвата DNS на настоящей панели (фаза 148, DNSF-05,
@@ -365,70 +373,85 @@ test(
     const b = banner(page);
     await expect(b).toBeVisible({ timeout: T.action });
     await expectSingleActiveDnsBanner(page);
-    await expect(page.getByTestId('config-draftbar')).toBeVisible({ timeout: T.page });
+    // CFG2-01: при чистом черновике полоса скрыта
+    await expect(page.getByTestId('config-draftbar')).toHaveCount(0);
 
-    // Прокрутка вниз: оба липких блока приклеиваются
-    await page.evaluate(() => {
-      window.scrollTo(0, document.documentElement.scrollHeight);
-      for (const el of document.querySelectorAll('.main-content')) {
-        el.scrollTop = el.scrollHeight;
+    // Создаём черновик для проверки взаимной липкости обеих полос и сбрасываем его в finally
+    try {
+      await addToDraft(page, nodeLink('vless_ws.txt', randomPort(), 'RtDnsSticky'));
+      await expect(page.getByTestId('config-draftbar')).toBeVisible({ timeout: T.page });
+
+      // Прокрутка вниз: оба липких блока приклеиваются
+      await page.evaluate(() => {
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        for (const el of document.querySelectorAll('.main-content')) {
+          el.scrollTop = el.scrollHeight;
+        }
+      });
+      await page.waitForTimeout(300);
+
+      const pageScroll = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+      );
+      expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
+
+      const header = await page.locator('.mobile-header').boundingBox();
+      const bannerBox = await b.boundingBox();
+      expect(bannerBox, 'баннер виден').toBeTruthy();
+      if (header && bannerBox) {
+        expect(bannerBox.y, 'баннер под мобильной шапкой').toBeGreaterThanOrEqual(
+          header.y + header.height - 1
+        );
       }
-    });
-    await page.waitForTimeout(300);
+      expect(
+        (bannerBox?.x ?? 0) + (bannerBox?.width ?? 0),
+        'баннер в пределах экрана'
+      ).toBeLessThanOrEqual(390);
 
-    const pageScroll = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-    );
-    expect(pageScroll, 'горизонтальная прокрутка страницы').toBeLessThanOrEqual(0);
-
-    const header = await page.locator('.mobile-header').boundingBox();
-    const bannerBox = await b.boundingBox();
-    expect(bannerBox, 'баннер виден').toBeTruthy();
-    if (header && bannerBox) {
-      expect(bannerBox.y, 'баннер под мобильной шапкой').toBeGreaterThanOrEqual(
-        header.y + header.height - 1
+      // Высота баннера опубликована для смещения липких блоков
+      const published = await page.evaluate(() =>
+        parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dns-banner-h'))
       );
-    }
-    expect(
-      (bannerBox?.x ?? 0) + (bannerBox?.width ?? 0),
-      'баннер в пределах экрана'
-    ).toBeLessThanOrEqual(390);
+      expect(published, '--dns-banner-h').toBeGreaterThan(0);
 
-    // Высота баннера опубликована для смещения липких блоков
-    const published = await page.evaluate(() =>
-      parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dns-banner-h'))
-    );
-    expect(published, '--dns-banner-h').toBeGreaterThan(0);
+      const draftBox = await page.getByTestId('config-draftbar').boundingBox();
+      if (draftBox && bannerBox) {
+        expect(draftBox.y, 'полоса черновика не перекрыта баннером').toBeGreaterThanOrEqual(
+          bannerBox.y + bannerBox.height - 1
+        );
+      }
 
-    const draftBox = await page.getByTestId('config-draftbar').boundingBox();
-    if (draftBox && bannerBox) {
-      expect(draftBox.y, 'полоса черновика не перекрыта баннером').toBeGreaterThanOrEqual(
-        bannerBox.y + bannerBox.height - 1
+      const boxes = await b.locator('button').evaluateAll((els) =>
+        els.map((e) => {
+          const r = e.getBoundingClientRect();
+          return {
+            id: e.getAttribute('data-testid') ?? e.tagName,
+            right: r.right,
+            height: r.height
+          };
+        })
       );
-    }
+      expect(boxes.length, 'кнопки баннера').toBe(2);
+      for (const box of boxes) {
+        expect(box.right, `${box.id} в пределах экрана`).toBeLessThanOrEqual(390);
+        expect(box.height, `${box.id}: высота цели нажатия`).toBeGreaterThanOrEqual(44);
+      }
 
-    const boxes = await b.locator('button').evaluateAll((els) =>
-      els.map((e) => {
-        const r = e.getBoundingClientRect();
-        return { id: e.getAttribute('data-testid') ?? e.tagName, right: r.right, height: r.height };
-      })
-    );
-    expect(boxes.length, 'кнопки баннера').toBe(2);
-    for (const box of boxes) {
-      expect(box.right, `${box.id} в пределах экрана`).toBeLessThanOrEqual(390);
-      expect(box.height, `${box.id}: высота цели нажатия`).toBeGreaterThanOrEqual(44);
-    }
-
-    // Решение окна снимает смещение
-    await page.getByTestId('dns-confirm-keep').click();
-    await expect(b).toHaveCount(0, { timeout: T.action });
-    await expect
-      .poll(() =>
-        page.evaluate(() =>
-          parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dns-banner-h'))
+      // Решение окна снимает смещение
+      await page.getByTestId('dns-confirm-keep').click();
+      await expect(b).toHaveCount(0, { timeout: T.action });
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            parseFloat(
+              getComputedStyle(document.documentElement).getPropertyValue('--dns-banner-h')
+            )
+          )
         )
-      )
-      .toBe(0);
+        .toBe(0);
+    } finally {
+      await resetDraft(page);
+    }
 
     await guard.assertClean();
   }

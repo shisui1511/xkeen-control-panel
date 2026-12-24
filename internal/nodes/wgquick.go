@@ -3,6 +3,7 @@ package nodes
 import (
 	"bufio"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net"
 	"regexp"
@@ -55,8 +56,9 @@ func ParseWgQuickConf(content string) ([]Node, error) {
 			}
 			wg.AWG = opt
 		}
+		isAWG := len(wg.AWG) > 0 || strings.TrimSpace(wg.AWGVersion) != ""
 		out = append(out, Node{
-			Name:     orDefault(peer.Name, WgQuickPeerName(host, i, len(peers))),
+			Name:     orDefault(peer.Name, TunnelPeerName(host, i, len(peers), isAWG)),
 			Protocol: "wireguard",
 			Host:     host,
 			Port:     port,
@@ -69,9 +71,14 @@ func ParseWgQuickConf(content string) ([]Node, error) {
 	return out, nil
 }
 
-// WgQuickPeerName строит имя для пира без комментария.
-func WgQuickPeerName(host string, index, total int) string {
+// TunnelPeerName строит дефолтное имя безымянного пира WireGuard/AmneziaWG:
+// "AmneziaWG-<host>" при isAWG == true и "WireGuard-<host>" иначе
+// (с суффиксом "-<index+1>" при total > 1).
+func TunnelPeerName(host string, index, total int, isAWG bool) string {
 	name := "WireGuard"
+	if isAWG {
+		name = "AmneziaWG"
+	}
 	if host != "" {
 		name += "-" + host
 	}
@@ -79,6 +86,67 @@ func WgQuickPeerName(host string, index, total int) string {
 		name += "-" + strconv.Itoa(index+1)
 	}
 	return name
+}
+
+func parseWGKeepAliveInt(v int64) (int, bool) {
+	if v < 0 || v > 65535 {
+		return 0, false
+	}
+	return int(v), true
+}
+
+func parseWGKeepAliveString(raw string) (int, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, true
+	}
+	if loStr, hiStr, ok := strings.Cut(s, "-"); ok {
+		lo, err1 := strconv.Atoi(strings.TrimSpace(loStr))
+		hi, err2 := strconv.Atoi(strings.TrimSpace(hiStr))
+		if err1 != nil || err2 != nil || lo < 1 || hi < lo || hi > 65535 {
+			return 0, false
+		}
+		return lo, true
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 || n > 65535 {
+		return 0, false
+	}
+	return n, true
+}
+
+// parseWGKeepAlive разбирает PersistentKeepalive (число, целую строку или
+// диапазон "A-B" вида "25-35" из amnezia-client 5.1.x). Для диапазона
+// 1 <= A <= B <= 65535 возвращает нижнюю границу A; для nil/""/0 — (0, true).
+func parseWGKeepAlive(raw any) (int, bool) {
+	switch v := raw.(type) {
+	case nil:
+		return 0, true
+	case int:
+		return parseWGKeepAliveInt(int64(v))
+	case int64:
+		return parseWGKeepAliveInt(v)
+	case uint64:
+		if v > 65535 {
+			return 0, false
+		}
+		return int(v), true
+	case float64:
+		n := int64(v)
+		if float64(n) != v {
+			return 0, false
+		}
+		return parseWGKeepAliveInt(n)
+	case json.Number:
+		if i, err := v.Int64(); err == nil {
+			return parseWGKeepAliveInt(i)
+		}
+		return 0, false
+	case string:
+		return parseWGKeepAliveString(v)
+	default:
+		return 0, false
+	}
 }
 
 // WgQuickPeer содержит параметры пира, включая общие настройки интерфейса.
@@ -259,6 +327,7 @@ const (
 	DialectClassic WireGuardDialect = "classic"
 	Dialect15      WireGuardDialect = "1.5"
 	Dialect20      WireGuardDialect = "2.0"
+	Dialect30      WireGuardDialect = "3.0"
 	Dialect31      WireGuardDialect = "3.1"
 )
 
@@ -303,7 +372,7 @@ func classifyAWGConflictEntry(k string, v any) (ver string, v3Only, v15Only bool
 		return "", false, false
 	}
 	nk := normAWGKey(k)
-	if nk == "version" {
+	if nk == "version" || nk == "protocolversion" {
 		return strings.TrimSpace(strOf(v)), false, false
 	}
 	if _, ok := awgV3OnlyStringKeys[nk]; ok {
@@ -373,60 +442,85 @@ func ValidateAWGConflict(opt map[string]any, explicitVer string) *SourceError {
 //   - "3.1": AmneziaWG 3.1 (явная Version 3*/v3* или v3-поля: HeaderProtectionKey,
 //     ContentPaddingAddition, RandomTrailers, DisableCookies, RekeyAfterTime,
 //     RekeyTimeout, RejectAfterTime, KeepaliveTimeout, MaxHandshakeAttempts).
+func anyNonEmptyString(vals ...string) bool {
+	for _, s := range vals {
+		if s != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func anyAWGHRange(vals ...string) bool {
+	for _, s := range vals {
+		if isAWGHRange(s) {
+			return true
+		}
+	}
+	return false
+}
+
+func detectExplicitAWGDialect(awg *AWGOptions) (WireGuardDialect, bool) {
+	ver := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(awg.Version)), "v")
+	switch {
+	case strings.HasPrefix(ver, "3.0"):
+		if awg.RandomTrailers != nil || awg.DisableCookies != nil {
+			return Dialect31, true
+		}
+		return Dialect30, true
+	case strings.HasPrefix(ver, "3"):
+		return Dialect31, true
+	case strings.HasPrefix(ver, "2"):
+		return Dialect20, true
+	case strings.HasPrefix(ver, "1.5"):
+		return Dialect15, true
+	case strings.HasPrefix(ver, "1"):
+		return DialectClassic, true
+	default:
+		return DialectPlain, false
+	}
+}
+
+func hasAWGV3Fields(awg *AWGOptions) bool {
+	if awg.RandomTrailers != nil || awg.DisableCookies != nil {
+		return true
+	}
+	return anyNonEmptyString(
+		awg.HeaderProtectionKey,
+		awg.ContentPaddingAddition,
+		awg.RekeyAfterTime,
+		awg.RekeyTimeout,
+		awg.RejectAfterTime,
+		awg.KeepaliveTimeout,
+		awg.MaxHandshakeAttempts,
+	)
+}
+
+func hasAWGClassicFields(awg *AWGOptions) bool {
+	hasInt := awg.Jc != nil || awg.Jmin != nil || awg.Jmax != nil || awg.S1 != nil || awg.S2 != nil || awg.Itime != nil
+	return hasInt || anyNonEmptyString(awg.H1, awg.H2, awg.H3, awg.H4) || len(awg.RawOptions) > 0
+}
+
 func DetectWireGuardDialect(awg *AWGOptions) WireGuardDialect {
 	if awg.IsEmpty() {
 		return DialectPlain
 	}
-
-	// Явная версия в AWGOptions (если указана)
-	ver := strings.ToLower(strings.TrimSpace(awg.Version))
-	if strings.HasPrefix(ver, "3") || strings.HasPrefix(ver, "v3") {
+	if d, ok := detectExplicitAWGDialect(awg); ok {
+		return d
+	}
+	switch {
+	case hasAWGV3Fields(awg):
 		return Dialect31
-	}
-	if strings.HasPrefix(ver, "2") || strings.HasPrefix(ver, "v2") {
+	case awg.S3 != nil || awg.S4 != nil || anyAWGHRange(awg.H1, awg.H2, awg.H3, awg.H4):
 		return Dialect20
-	}
-	if strings.HasPrefix(ver, "1.5") || strings.HasPrefix(ver, "v1.5") {
+	case anyNonEmptyString(awg.I1, awg.I2, awg.I3, awg.I4, awg.I5, awg.J1, awg.J2, awg.J3) ||
+		(awg.Itime != nil && *awg.Itime != 0):
 		return Dialect15
-	}
-	if strings.HasPrefix(ver, "1") || strings.HasPrefix(ver, "v1") {
+	case hasAWGClassicFields(awg):
 		return DialectClassic
+	default:
+		return DialectPlain
 	}
-
-	// 1. Параметры диалекта 3.1 (строго v3-поля; I1..I5 относятся к 1.5+)
-	if awg.HeaderProtectionKey != "" ||
-		awg.ContentPaddingAddition != "" ||
-		awg.RandomTrailers != nil ||
-		awg.DisableCookies != nil ||
-		awg.RekeyAfterTime != "" ||
-		awg.RekeyTimeout != "" ||
-		awg.RejectAfterTime != "" ||
-		awg.KeepaliveTimeout != "" ||
-		awg.MaxHandshakeAttempts != "" {
-		return Dialect31
-	}
-
-	// 2. Параметры диалекта 2.0 (S3, S4 или диапазоны min-max в H1..H4)
-	if awg.S3 != nil || awg.S4 != nil ||
-		isAWGHRange(awg.H1) || isAWGHRange(awg.H2) || isAWGHRange(awg.H3) || isAWGHRange(awg.H4) {
-		return Dialect20
-	}
-
-	// 3. Параметры диалекта 1.5 (I1..I5, J1..J3, ненулевой Itime)
-	if awg.I1 != "" || awg.I2 != "" || awg.I3 != "" || awg.I4 != "" || awg.I5 != "" ||
-		awg.J1 != "" || awg.J2 != "" || awg.J3 != "" || (awg.Itime != nil && *awg.Itime != 0) {
-		return Dialect15
-	}
-
-	// 4. Параметры диалекта Classic (1.0)
-	if awg.Jc != nil || awg.Jmin != nil || awg.Jmax != nil ||
-		awg.S1 != nil || awg.S2 != nil ||
-		awg.H1 != "" || awg.H2 != "" || awg.H3 != "" || awg.H4 != "" ||
-		awg.Itime != nil || len(awg.RawOptions) > 0 {
-		return DialectClassic
-	}
-
-	return DialectPlain
 }
 
 // InferAWGVersion возвращает заданную или определённую по опциям версию AWG.
@@ -440,6 +534,8 @@ func InferAWGVersion(awg *AWGOptions) string {
 	switch DetectWireGuardDialect(awg) {
 	case Dialect31:
 		return "3.1"
+	case Dialect30:
+		return "3.0"
 	case Dialect20:
 		return "2.0"
 	case Dialect15:
@@ -475,85 +571,67 @@ func NormalizeAWGInitPacket(val string) string {
 	return strings.ToUpper(trimmed)
 }
 
-// Set разбирает известный параметр AWG и сообщает, удалось ли его применить.
-func (awg *AWGOptions) Set(key, val string) bool {
-	if awg == nil {
-		return false
-	}
-	cleanKey := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(key), "_", ""), "-", ""))
-	val = strings.TrimSpace(val)
-
+func (awg *AWGOptions) intFieldTarget(cleanKey string) (**int, bool) {
 	switch cleanKey {
 	case "jc":
-		if n, err := strconv.Atoi(val); err == nil {
-			awg.Jc = &n
-			return true
-		}
+		return &awg.Jc, true
 	case "jmin":
-		if n, err := strconv.Atoi(val); err == nil {
-			awg.Jmin = &n
-			return true
-		}
+		return &awg.Jmin, true
 	case "jmax":
-		if n, err := strconv.Atoi(val); err == nil {
-			awg.Jmax = &n
-			return true
-		}
+		return &awg.Jmax, true
 	case "s1":
-		if n, err := strconv.Atoi(val); err == nil {
-			awg.S1 = &n
-			return true
-		}
+		return &awg.S1, true
 	case "s2":
-		if n, err := strconv.Atoi(val); err == nil {
-			awg.S2 = &n
-			return true
-		}
+		return &awg.S2, true
 	case "s3":
-		if n, err := strconv.Atoi(val); err == nil {
-			awg.S3 = &n
-			return true
-		}
+		return &awg.S3, true
 	case "s4":
-		if n, err := strconv.Atoi(val); err == nil {
-			awg.S4 = &n
-			return true
-		}
-	case "h1":
-		awg.H1 = val
-		return true
-	case "h2":
-		awg.H2 = val
-		return true
-	case "h3":
-		awg.H3 = val
-		return true
-	case "h4":
-		awg.H4 = val
-		return true
+		return &awg.S4, true
+	case "itime":
+		return &awg.Itime, true
+	default:
+		return nil, false
+	}
+}
+
+func (awg *AWGOptions) initPacketTarget(cleanKey string) (*string, bool) {
+	switch cleanKey {
 	case "i1":
-		awg.I1 = NormalizeAWGInitPacket(val)
-		return true
+		return &awg.I1, true
 	case "i2":
-		awg.I2 = NormalizeAWGInitPacket(val)
-		return true
+		return &awg.I2, true
 	case "i3":
-		awg.I3 = NormalizeAWGInitPacket(val)
-		return true
+		return &awg.I3, true
 	case "i4":
-		awg.I4 = NormalizeAWGInitPacket(val)
-		return true
+		return &awg.I4, true
 	case "i5":
-		awg.I5 = NormalizeAWGInitPacket(val)
-		return true
-	case "version":
-		awg.Version = val
-		return true
+		return &awg.I5, true
+	default:
+		return nil, false
+	}
+}
+
+func (awg *AWGOptions) plainStringTargets() map[string]*string {
+	return map[string]*string{
+		"h1": &awg.H1, "h2": &awg.H2, "h3": &awg.H3, "h4": &awg.H4,
+		"j1": &awg.J1, "j2": &awg.J2, "j3": &awg.J3,
+		"version":                &awg.Version,
+		"protocolversion":        &awg.Version,
+		"contentpaddingaddition": &awg.ContentPaddingAddition,
+		"cpa":                    &awg.ContentPaddingAddition,
+		"rekeyaftertime":         &awg.RekeyAfterTime,
+		"rekey":                  &awg.RekeyAfterTime,
+		"rekeytimeout":           &awg.RekeyTimeout,
+		"rejectaftertime":        &awg.RejectAfterTime,
+		"keepalivetimeout":       &awg.KeepaliveTimeout,
+		"maxhandshakeattempts":   &awg.MaxHandshakeAttempts,
+	}
+}
+
+func (awg *AWGOptions) setBoolOrKeyField(cleanKey, val string) bool {
+	switch cleanKey {
 	case "headerprotectionkey":
 		awg.HeaderProtectionKey = normWGKeyStdBase64(val)
-		return true
-	case "contentpaddingaddition", "cpa":
-		awg.ContentPaddingAddition = val
 		return true
 	case "randomtrailers":
 		if b, err := parseBoolValue(val); err == nil {
@@ -565,37 +643,34 @@ func (awg *AWGOptions) Set(key, val string) bool {
 			awg.DisableCookies = &b
 			return true
 		}
-	case "rekeyaftertime", "rekey":
-		awg.RekeyAfterTime = val
-		return true
-	case "j1":
-		awg.J1 = val
-		return true
-	case "j2":
-		awg.J2 = val
-		return true
-	case "j3":
-		awg.J3 = val
-		return true
-	case "itime":
-		if n, err := strconv.Atoi(val); err == nil {
-			awg.Itime = &n
-			return true
-		}
-	case "rekeytimeout":
-		awg.RekeyTimeout = val
-		return true
-	case "rejectaftertime":
-		awg.RejectAfterTime = val
-		return true
-	case "keepalivetimeout":
-		awg.KeepaliveTimeout = val
-		return true
-	case "maxhandshakeattempts":
-		awg.MaxHandshakeAttempts = val
-		return true
 	}
 	return false
+}
+
+// Set разбирает известный параметр AWG и сообщает, удалось ли его применить.
+func (awg *AWGOptions) Set(key, val string) bool {
+	if awg == nil {
+		return false
+	}
+	cleanKey := normAWGKey(key)
+	val = strings.TrimSpace(val)
+
+	if dst, ok := awg.intFieldTarget(cleanKey); ok {
+		if n, err := strconv.Atoi(val); err == nil {
+			*dst = &n
+			return true
+		}
+		return false
+	}
+	if dst, ok := awg.initPacketTarget(cleanKey); ok {
+		*dst = NormalizeAWGInitPacket(val)
+		return true
+	}
+	if dst, ok := awg.plainStringTargets()[cleanKey]; ok {
+		*dst = val
+		return true
+	}
+	return awg.setBoolOrKeyField(cleanKey, val)
 }
 
 // normalizeWgQuickAddress ensures local CIDR mask (/32 for IPv4, /128 for IPv6).
@@ -661,8 +736,40 @@ func appendWgCSV(dst []string, val string) []string {
 	return dst
 }
 
+func applyWgSharedTransportField(
+	normKey, val string,
+	ipStack, cc *string,
+	remoteDNS **bool,
+	refreshInterval *int,
+) bool {
+	switch normKey {
+	case "ipstack":
+		*ipStack = val
+		return true
+	case "congestioncontroller":
+		*cc = val
+		return true
+	case "remotednsresolve":
+		if b, err := parseBoolValue(val); err == nil {
+			*remoteDNS = &b
+		}
+		return true
+	case "refreshserveripinterval":
+		if n, err := strconv.Atoi(val); err == nil && n > 0 {
+			*refreshInterval = n
+		}
+		return true
+	default:
+		return false
+	}
+}
+
 func applyWgInterfaceField(iface *parsedWgInterface, key, lowerKey, val string) {
-	switch normAWGKey(lowerKey) {
+	nk := normAWGKey(lowerKey)
+	if applyWgSharedTransportField(nk, val, &iface.ipStack, &iface.congestionController, &iface.remoteDNSResolve, &iface.refreshServerIPInterval) {
+		return
+	}
+	switch nk {
 	case "privatekey", "secretkey":
 		iface.privateKey = val
 	case "address":
@@ -673,18 +780,6 @@ func applyWgInterfaceField(iface *parsedWgInterface, key, lowerKey, val string) 
 		if n, err := strconv.Atoi(val); err == nil && n > 0 {
 			iface.mtu = n
 		}
-	case "ipstack":
-		iface.ipStack = val
-	case "congestioncontroller":
-		iface.congestionController = val
-	case "remotednsresolve":
-		if b, err := parseBoolValue(val); err == nil {
-			iface.remoteDNSResolve = &b
-		}
-	case "refreshserveripinterval":
-		if n, err := strconv.Atoi(val); err == nil && n > 0 {
-			iface.refreshServerIPInterval = n
-		}
 	default:
 		if !iface.awg.Set(key, val) {
 			// Неизвестная/пользовательская опция сохраняется в RawOptions (AWGIN-03)
@@ -694,7 +789,11 @@ func applyWgInterfaceField(iface *parsedWgInterface, key, lowerKey, val string) 
 }
 
 func applyWgPeerField(peer *parsedWgPeer, key, lowerKey, val string) {
-	switch normAWGKey(lowerKey) {
+	nk := normAWGKey(lowerKey)
+	if applyWgSharedTransportField(nk, val, &peer.ipStack, &peer.congestionController, &peer.remoteDNSResolve, &peer.refreshServerIPInterval) {
+		return
+	}
+	switch nk {
 	case "publickey":
 		peer.publicKey = val
 	case "presharedkey":
@@ -704,20 +803,8 @@ func applyWgPeerField(peer *parsedWgPeer, key, lowerKey, val string) {
 	case "allowedips":
 		peer.allowedIPs = appendWgCSV(peer.allowedIPs, val)
 	case "persistentkeepalive", "keepalive":
-		if n, err := strconv.Atoi(val); err == nil && n > 0 {
+		if n, ok := parseWGKeepAlive(val); ok && n > 0 {
 			peer.keepAlive = n
-		}
-	case "ipstack":
-		peer.ipStack = val
-	case "congestioncontroller":
-		peer.congestionController = val
-	case "remotednsresolve":
-		if b, err := parseBoolValue(val); err == nil {
-			peer.remoteDNSResolve = &b
-		}
-	case "refreshserveripinterval":
-		if n, err := strconv.Atoi(val); err == nil && n > 0 {
-			peer.refreshServerIPInterval = n
 		}
 	default:
 		if !peer.awg.Set(key, val) {

@@ -27,7 +27,7 @@ const FIXTURE_PREFIX = 'zz_e2e_files_';
 const VP_DESKTOP = { width: 1280, height: 800 };
 const VP_PHONE = { width: 390, height: 844 };
 const SHEET = '.file-tree-pane.overlay';
-const SHEET_TOGGLE = '.files-sheet-toggle';
+const TOOLBAR_TOGGLE = '.btn-sidebar-toggle';
 const SHOW_FILES = '.editor-empty-actions .btn-secondary';
 
 let fixtureName = '';
@@ -207,6 +207,19 @@ test(
     // на ПК список — колонка рядом с редактором, заголовка страницы Редактора нет (D-01)
     await expect(tab.locator('.page-header')).toHaveCount(0);
     await expect(tab.locator('[data-testid="tab-constructor"]')).toHaveCount(0);
+    // CFG2-04: единая карточка .editor-workspace.card.card-flush без тройной рамки
+    const workspace = tab.locator('.editor-workspace.card.card-flush').first();
+    await expect(workspace).toBeVisible({ timeout: T.page });
+    const mainCardChrome = await workspace
+      .locator('.editor-main-card')
+      .first()
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { borderTopWidth: cs.borderTopWidth, boxShadow: cs.boxShadow };
+      });
+    expect(mainCardChrome.borderTopWidth, 'у .editor-main-card нет вложенной рамки').toBe('0px');
+    expect(mainCardChrome.boxShadow, 'у .editor-main-card нет вложенной тени').toBe('none');
+
     const row = fileRow(tab, fixtureName);
     await expect(row).toBeVisible({ timeout: T.page });
     await row.click({ timeout: T.action });
@@ -293,10 +306,8 @@ test(
     const guard = attachConsoleGuard(page);
     const tab = await openFilesTab(page, VP_PHONE);
 
-    // кнопка «Файлы» в шапке редактора открывает лист слева шириной не больше min(85vw, 320px)
-    const toggle = tab.locator(SHEET_TOGGLE);
-    await expect(toggle).toBeVisible({ timeout: T.page });
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    // CFG2-04: на пустом мобильном экране .files-sheet-toggle удалена; список открывается через SHOW_FILES
+    await expect(tab.locator('.files-sheet-toggle')).toHaveCount(0);
     const sheet = page.locator(SHEET);
     const settled = async (): Promise<void> => {
       await expect
@@ -314,9 +325,16 @@ test(
       sheet.evaluate((el) => el.contains(document.activeElement));
     const showFiles = tab.locator(SHOW_FILES).first();
     await expect(showFiles).toBeVisible({ timeout: T.page });
+    await expect(showFiles).toHaveAttribute('aria-expanded', 'false');
     await showFiles.click();
     await expect(sheet).toBeVisible({ timeout: T.action });
     await settled();
+    const box = await sheet.boundingBox();
+    expect(box, 'лист: нет рамки').not.toBeNull();
+    const limit = Math.min(0.85 * VP_PHONE.width, 320);
+    expect(box!.width, `лист: ширина ${box!.width} при пределе ${limit}`).toBeLessThanOrEqual(
+      limit + 1
+    );
     await expect
       .poll(focusInSheet, {
         message: 'G149-04 initial focus из пустого состояния',
@@ -347,30 +365,6 @@ test(
     await expect(sheet).toBeVisible();
     await expect(newFile, 'G149-10: первый Escape возвращает фокус в лист').toBeFocused();
 
-    await page.keyboard.press('Escape');
-    await expect(sheet).toHaveCount(0, { timeout: T.action });
-    await expect(
-      showFiles,
-      'WR-05: фокус после закрытия листа, открытого из пустого состояния'
-    ).toBeFocused();
-    await expect(showFiles).toHaveAttribute('aria-expanded', 'false');
-
-    await toggle.click({ timeout: T.action });
-    await expect(sheet).toBeVisible({ timeout: T.action });
-    await settled();
-    const box = await sheet.boundingBox();
-    expect(box, 'лист: нет рамки').not.toBeNull();
-    const limit = Math.min(0.85 * VP_PHONE.width, 320);
-    expect(box!.width, `лист: ширина ${box!.width} при пределе ${limit}`).toBeLessThanOrEqual(
-      limit + 1
-    );
-
-    // G149-04: лист — модальный диалог. Обычный клик переносит фокус внутрь листа
-    await expect
-      .poll(focusInSheet, { message: 'G149-04 initial focus', timeout: T.action })
-      .toBe(true);
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-
     // Tab с последнего элемента и Shift+Tab с первого не выводят фокус на страницу под листом
     const edges = await focusEdge(sheet, 'last');
     expect(edges.count, 'G149-04: в листе меньше двух доступных элементов').toBeGreaterThan(1);
@@ -386,7 +380,7 @@ test(
     );
 
     // фон не удерживает фокус: фокус, поставленный на кнопку под листом, возвращается в лист
-    await toggle.evaluate((el) => (el as HTMLElement).focus());
+    await showFiles.evaluate((el) => (el as HTMLElement).focus());
     await expect
       .poll(focusInSheet, {
         message: 'G149-04: фокус остался на кнопке под листом',
@@ -394,26 +388,38 @@ test(
       })
       .toBe(true);
 
-    // Escape закрывает лист и возвращает фокус на кнопку «Файлы»
+    // Escape закрывает лист и возвращает фокус на «Показать файлы»
     await page.keyboard.press('Escape');
-    await expect(page.locator(SHEET)).toHaveCount(0, { timeout: T.action });
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(toggle).toBeFocused();
+    await expect(sheet).toHaveCount(0, { timeout: T.action });
+    await expect(
+      showFiles,
+      'WR-05: фокус после закрытия листа, открытого из пустого состояния'
+    ).toBeFocused();
+    await expect(showFiles).toHaveAttribute('aria-expanded', 'false');
 
-    // повторное открытие с клавиатуры: Enter по кнопке, фокус снова внутри листа
+    // повторное открытие с клавиатуры: Enter по кнопке «Показать файлы», выбор файла
     await page.keyboard.press('Enter');
     await expect(sheet).toBeVisible({ timeout: T.action });
     await settled();
     await expect
       .poll(focusInSheet, { message: 'G149-04 initial focus после Enter', timeout: T.action })
       .toBe(true);
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-
-    // выбор файла закрывает лист и показывает файл во вкладке
     await fileRow(sheet, fixtureName).click({ timeout: T.action });
     await expect(page.locator(SHEET)).toHaveCount(0, { timeout: T.action });
     await expectFileOpened(page, fixtureName);
+
+    // При открытой вкладке список файлов открывается через .btn-sidebar-toggle в EditorToolbar
+    const toggle = tab.locator(TOOLBAR_TOGGLE).first();
+    await expect(toggle).toBeVisible({ timeout: T.action });
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click({ timeout: T.action });
+    await expect(sheet).toBeVisible({ timeout: T.action });
+    await settled();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(page.locator(SHEET)).toHaveCount(0, { timeout: T.action });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toBeFocused();
 
     await guard.assertClean();
   }
@@ -842,6 +848,86 @@ function diffLine(text: string): string {
   return text.replace(/^[-+] /, '').trim();
 }
 
+interface PreparedApplies {
+  key: string;
+  idA: string;
+  idB: string;
+  markA: string[];
+  markB: string[];
+}
+
+async function prepareLogPanelApplies(
+  page: Page,
+  start: Awaited<ReturnType<typeof logSection>>,
+  idsBefore: Set<string>
+): Promise<PreparedApplies> {
+  if (start.owner !== 'panel') {
+    const took = await api(page, 'POST', '/api/configlayer/cores/take', {
+      revision: (await layerProbe(page)).revision,
+      kernel: 'xray',
+      sections: ['log'],
+      ack_comments: true
+    });
+    expect(took.status, 'G149-02 подготовка: взятие секции «Лог»').toBe(200);
+  }
+  for (const loglevel of ['warning', 'error', 'none']) {
+    const s = await logSection(page);
+    await saveLogAndApply(page, { ...s.form, loglevel, access: 'none' }, s.advanced);
+  }
+  const key = await logPanelKey(page);
+  const ids = await applyIds(page, key);
+  const idB = ids[0] ?? '';
+  const idA = ids[1] ?? '';
+  for (const id of [idB, idA]) {
+    expect(
+      APPLY_ID.test(id) && !idsBefore.has(id),
+      'G149-02 подготовка: применения создали две новые копии файла панели'
+    ).toBe(true);
+    createdSets.add(id);
+  }
+  const contentA = await applyContent(page, key, idA);
+  const contentB = await applyContent(page, key, idB);
+  expect(contentA, 'G149-02 подготовка: копии A и B различаются').not.toBe(contentB);
+  const diffRes = await api(
+    page,
+    'GET',
+    `/api/configlayer/files/diff?key=${encodeURIComponent(key)}`
+  );
+  expect(diffRes.status, 'текущий файл панели').toBe(200);
+  const linesA = lineSet(contentA);
+  const linesB = lineSet(contentB);
+  const linesNow = lineSet(String(diffRes.data?.actual ?? ''));
+  const markB = [...linesB].filter((l) => !linesA.has(l) && !linesNow.has(l));
+  const markA = [...linesA].filter((l) => !linesB.has(l) && !linesNow.has(l));
+  expect(markB.length, 'G149-02 подготовка: у B есть свои строки').toBeGreaterThan(0);
+  expect(markA.length, 'G149-02 подготовка: у A есть свои строки').toBeGreaterThan(0);
+  const level = (marks: string[], value: string) =>
+    marks.some((l) => l.includes('"loglevel"') && l.includes(`"${value}"`));
+  expect(level(markB, 'error'), 'G149-02 подготовка: B — версия с loglevel error').toBe(true);
+  expect(level(markA, 'warning'), 'G149-02 подготовка: A — версия с loglevel warning').toBe(true);
+  return { key, idA, idB, markA, markB };
+}
+
+async function cleanupLogPanelApplies(page: Page, primary: unknown): Promise<void> {
+  let errOut = primary;
+  try {
+    await restoreCopies(LOG_KEY);
+  } catch (err) {
+    errOut ??= err;
+  }
+  const before = logBefore;
+  if (before !== null) {
+    try {
+      await restoreLog(page, before);
+      logBefore = null;
+    } catch (err) {
+      errOut ??= err;
+    }
+  }
+  if (touchedSets.size === 0) createdSets.clear();
+  if (errOut !== undefined) throw errOut;
+}
+
 test(
   'config-files applies vp:1280',
   {
@@ -870,7 +956,6 @@ test(
     expect(start.installed, 'G149-02 подготовка: Xray установлен').toBe(true);
     expect(start.blocked, 'G149-02 подготовка: секция «Лог» берётся').toBe('');
     expect(start.owner, 'G149-02 подготовка: секция «Лог» не в черновике').not.toBe('pending');
-    // чужой черновик не применяется вместе с правками сценария
     expect((await layerProbe(page)).changes, 'G149-02 подготовка: черновик пуст').toBe(0);
     const files: Record<string, string | null> = {};
     for (const name of start.files)
@@ -879,56 +964,8 @@ test(
 
     let primary: unknown;
     try {
-      // наборы с копией этого файла до подготовки (в том числе от прежнего взятия секции)
       const idsBefore = new Set(await applyIds(page, LOG_KEY));
-      if (start.owner !== 'panel') {
-        const took = await api(page, 'POST', '/api/configlayer/cores/take', {
-          revision: (await layerProbe(page)).revision,
-          kernel: 'xray',
-          sections: ['log'],
-          ack_comments: true
-        });
-        expect(took.status, 'G149-02 подготовка: взятие секции «Лог»').toBe(200);
-      }
-      for (const loglevel of ['warning', 'error', 'none']) {
-        const s = await logSection(page);
-        await saveLogAndApply(page, { ...s.form, loglevel, access: 'none' }, s.advanced);
-      }
-      const key = await logPanelKey(page);
-      // применения сценария — самые новые: две первые копии списка созданы его вторым и
-      // третьим применением (до них файл уже существовал); B — до последнего, A — до предпоследнего
-      const ids = await applyIds(page, key);
-      const idB = ids[0] ?? '';
-      const idA = ids[1] ?? '';
-      for (const id of [idB, idA]) {
-        expect(
-          APPLY_ID.test(id) && !idsBefore.has(id),
-          'G149-02 подготовка: применения создали две новые копии файла панели'
-        ).toBe(true);
-        createdSets.add(id);
-      }
-      const contentA = await applyContent(page, key, idA);
-      const contentB = await applyContent(page, key, idB);
-      expect(contentA, 'G149-02 подготовка: копии A и B различаются').not.toBe(contentB);
-      const diffRes = await api(
-        page,
-        'GET',
-        `/api/configlayer/files/diff?key=${encodeURIComponent(key)}`
-      );
-      expect(diffRes.status, 'текущий файл панели').toBe(200);
-      const linesA = lineSet(contentA);
-      const linesB = lineSet(contentB);
-      const linesNow = lineSet(String(diffRes.data?.actual ?? ''));
-      const markB = [...linesB].filter((l) => !linesA.has(l) && !linesNow.has(l));
-      const markA = [...linesA].filter((l) => !linesB.has(l) && !linesNow.has(l));
-      expect(markB.length, 'G149-02 подготовка: у B есть свои строки').toBeGreaterThan(0);
-      expect(markA.length, 'G149-02 подготовка: у A есть свои строки').toBeGreaterThan(0);
-      const level = (marks: string[], value: string) =>
-        marks.some((l) => l.includes('"loglevel"') && l.includes(`"${value}"`));
-      expect(level(markB, 'error'), 'G149-02 подготовка: B — версия с loglevel error').toBe(true);
-      expect(level(markA, 'warning'), 'G149-02 подготовка: A — версия с loglevel warning').toBe(
-        true
-      );
+      const { key, idA, idB, markA, markB } = await prepareLogPanelApplies(page, start, idsBefore);
 
       const guard = attachConsoleGuard(page);
       const tab = await openFilesTab(page, VP_DESKTOP);
@@ -956,21 +993,17 @@ test(
       await expect(list.locator('.apply-row')).toHaveCount(Math.min(5, uiIds.length), {
         timeout: T.action
       });
-      // отката к применению нет (D-06)
       await expect(list.locator('.restore-inline-btn, .diff-restore-btn')).toHaveCount(0);
       const rowA = list.locator('.apply-row').nth(iA);
       const rowB = list.locator('.apply-row').nth(iB);
       const expanded = list.locator('.apply-row-btn[aria-expanded="true"]');
 
-      /** Нажимает строку и возвращает фактический запрос содержимого этого id. */
       const select = async (row: Locator, id: string): Promise<Request> => {
         const sent = page.waitForRequest((r) => isContentReq(r, key, id), { timeout: T.action });
         await row.locator('.apply-row-btn').click({ timeout: T.action });
         return sent;
       };
-      /** Ждёт полного ответа на запрос: статус и тело дошли до страницы. */
       const answered = async (req: Request, status: number, what: string): Promise<void> => {
-        // response() отдаёт и уже пришедший ответ; ожидание ограничено
         const res = await Promise.race([
           req.response(),
           new Promise<null>((r) => setTimeout(() => r(null), T.action))
@@ -978,10 +1011,8 @@ test(
         if (res === null) throw new Error(`${what}: ответа нет`);
         expect(res.status(), what).toBe(status);
         await res.finished();
-        // обработка ответа компонентом успевает отрисоваться
         await page.evaluate(() => new Promise<void>((r) => setTimeout(r, 300)));
       };
-      /** Раскрыта только строка B, её сравнение — содержимое B, строк A нигде нет. */
       const expectShowsB = async (message: string): Promise<void> => {
         await expect(expanded, message).toHaveCount(1);
         await expect(rowB.locator('.apply-row-btn'), message).toHaveAttribute(
@@ -990,6 +1021,17 @@ test(
         );
         await expect(rowB.locator('.apply-diff-container .diff-line').first(), message).toBeVisible(
           { timeout: T.action }
+        );
+        const diffBody = rowB.locator(
+          '.apply-diff-container [data-testid="config-diff"] .diff-body'
+        );
+        await expect(diffBody, `${message}: единый DiffView role="region"`).toHaveAttribute(
+          'role',
+          'region'
+        );
+        await expect(diffBody, `${message}: единый DiffView tabindex="0"`).toHaveAttribute(
+          'tabindex',
+          '0'
         );
         await expect(rowB.locator('.diff-loading'), message).toHaveCount(0);
         await expect(rowB.getByRole('alert'), message).toHaveCount(0);
@@ -1010,7 +1052,6 @@ test(
           `${message}: строк копии A нет`
         ).toEqual([]);
       };
-      /** Ни раскрытой строки, ни сравнения, ни ошибки, ни спиннера прошлого выбора. */
       const expectNothingSelected = async (scope: Locator, message: string): Promise<void> => {
         await expect(scope.locator('.apply-row-btn[aria-expanded="true"]'), message).toHaveCount(0);
         await expect(scope.locator('.apply-diff-container'), message).toHaveCount(0);
@@ -1088,15 +1129,12 @@ test(
       await answered(reqA5, 200, 'позднее содержимое A');
       await expectNothingSelected(tab, 'G149-02 file switch drops late A');
 
-      // файл пользователя: рядом с «Сохранить» пометка ImmediateMark
       await expect(tab.locator('.eph-right').getByTestId('immediate-mark').first()).toBeVisible({
         timeout: T.page
       });
 
-      // обратно к файлу панели: история новая, прошлый выбор не вернулся
       await panelRow.click({ timeout: T.action });
       await expect(tab.getByTestId('managed-file-banner')).toBeVisible({ timeout: T.page });
-      // лист остался открытым: файл панели показывает историю сам, без повторного нажатия
       await expect(list.locator('.apply-row').first()).toBeVisible({ timeout: T.page });
       await expectNothingSelected(list, 'G149-02 file switch drops late A');
 
@@ -1104,24 +1142,7 @@ test(
     } catch (err) {
       primary = err;
     } finally {
-      // копии возвращаются первыми: применение уборки пишет новые наборы и чистит старые
-      try {
-        await restoreCopies(LOG_KEY);
-      } catch (err) {
-        primary ??= err;
-      }
-      const before = logBefore;
-      if (before !== null) {
-        try {
-          await restoreLog(page, before);
-          logBefore = null;
-        } catch (err) {
-          primary ??= err;
-        }
-      }
-      // невозвращённые копии остаются в списке сценария для afterEach
-      if (touchedSets.size === 0) createdSets.clear();
+      await cleanupLogPanelApplies(page, primary);
     }
-    if (primary !== undefined) throw primary;
   }
 );

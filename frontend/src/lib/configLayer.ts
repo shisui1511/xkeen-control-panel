@@ -248,6 +248,14 @@ export const applyRunning: Readable<boolean> = derived(
   layerSnapshot,
   (s) => s?.apply.running ?? false
 );
+/** Последнее применение завершилось с ошибкой (оставляет DraftBar на экране). */
+export const applyFailed: Readable<boolean> = derived(layerSnapshot, (s) => {
+  const a = s?.apply;
+  if (!a || a.running) return false;
+  if (a.result && a.result.ok === false) return true;
+  if (a.steps.some((st) => st.state === 'failed')) return true;
+  return (a.restart ?? []).some((r) => r.outcome.startsWith('failed_'));
+});
 
 /** Подпись бейджа меню: '' (скрыт) | '1'…'99' | '99+'. */
 export function formatBadgeCount(n: number): string {
@@ -344,30 +352,42 @@ function normalizedCabinetUrl(raw: string | undefined): string {
   }
 }
 
+function twinRejectedSignature(
+  prefix: string,
+  sourceId: string,
+  name: string,
+  day: string,
+  p: Record<string, string | undefined>
+): string {
+  const code = p.code ?? '';
+  const isDeviceRejected = (DEVICE_REJECTED_CODES as readonly string[]).includes(code);
+  return JSON.stringify([
+    prefix,
+    sourceId,
+    name,
+    isDeviceRejected ? 'device_rejected' : 'code',
+    isDeviceRejected ? '' : code,
+    day,
+    normalizedCabinetUrl(p.web_url)
+  ]);
+}
+
 function twinSignature(prefix: (typeof TWIN_PREFIXES)[number], n: LayerNotice): string {
   const sourceId = n.id.split(':')[1] ?? '';
   const p = n.params ?? {};
   const name = p.name ?? '';
   const day = p.date ? formatNoticeDay(p.date) || p.date : '';
   if (prefix === 'source_rejected:') {
-    const code = p.code ?? '';
-    const isDeviceRejected = (DEVICE_REJECTED_CODES as readonly string[]).includes(code);
-    return JSON.stringify([
-      prefix,
-      sourceId,
-      name,
-      isDeviceRejected ? 'device_rejected' : 'code',
-      isDeviceRejected ? '' : code,
-      day,
-      normalizedCabinetUrl(p.web_url)
-    ]);
+    return twinRejectedSignature(prefix, sourceId, name, day, p);
   }
-  const retryKey =
-    p.retry_at && Number.isFinite(Date.parse(p.retry_at)) ? p.retry_at : (p.in ?? '');
+  const networkKind = p.code === 'server_error' ? 'server_error' : 'network';
+  const hasValidRetryAt = Boolean(p.retry_at && Number.isFinite(Date.parse(p.retry_at)));
+  const retryKey = hasValidRetryAt ? p.retry_at : (p.in ?? '');
   return JSON.stringify([
     prefix,
     sourceId,
     name,
+    networkKind,
     day,
     p.no_retry ? 'no_retry' : 'retry',
     p.no_retry ? '' : retryKey

@@ -3,10 +3,10 @@
   import { t, tp } from '../../i18n';
   import { showConfirm } from '../../stores';
   import Button from '../Button.svelte';
-  import Skeleton from '../Skeleton.svelte';
   import Spinner from '../Spinner.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import {
+    applyFailed,
     draftChanges,
     driftCount,
     layerStatus,
@@ -34,14 +34,12 @@
   // Причины блокировки считает общий стор applyGate: полоса и шаг 5 мастера читают один
   // источник, а не свои копии (149 D-08, D-15)
   const ready = $derived($applyGate.ready);
-  const hasSnapshot = $derived($applyGate.hasSnapshot);
-  // Первая загрузка: снимка ещё нет — скелетон строки статуса с резервом высоты. Обновление
-  // поверх снимка: счётчик и кнопки из снимка, рядом спиннер, полоса не пустеет
   const firstLoad = $derived($applyGate.firstLoad);
   const refreshing = $derived($applyGate.refreshing);
   const shown = $derived(ready || refreshing);
   const dirty = $derived($applyGate.dirty);
   const lost = $derived($applyGate.lost);
+  const failed = $derived($applyFailed);
   // Применение идёт из этой вкладки (флаг ставится до ответа сервера) или из другой (D-16)
   const applyingHere = $derived($applyGate.applyingHere);
   const applyingOther = $derived($applyGate.applyingOther);
@@ -50,8 +48,10 @@
   const holderHint = $derived(applyHolderHint($applyGate, $t));
   // Локальный «идёт сброс» складывается только в занятость полосы, не в общий стор
   const busy = $derived($applyGate.busy || resetting);
-  // Пустой черновик: две неактивные кнопки ничего не предлагают, а на телефоне занимают
-  // две строки по 44 px. Кнопки появляются вместе с первой правкой или идущим применением
+  // В чистом состоянии без правок, активного хода, потери связи, занятости замка и ошибки
+  // применения полоса не рендерится и занимает 0px sticky-высоты (CFG2-01, D097)
+  const showDraftBar = $derived(!bare && (dirty || busy || lost || holderHint !== '' || failed));
+  // Кнопки появляются вместе с первой правкой или идущим применением
   const showActions = $derived(!firstLoad && (dirty || busy));
   const blockedByDrift = $derived($applyGate.blockedByDrift);
   // Проблемы проверки черновика (пустая группа, нет списка, цикл): «Применить» отказывает,
@@ -64,7 +64,8 @@
   const applyHint = $derived(applyGateHint($applyGate, $t));
   const checkHint = $derived(applyCheckHint($applyGate, $t));
   const showReasons = $derived(
-    shown && dirty && ($applyGate.blockedByConflict || blockedByDrift || checkCount > 0)
+    (shown && dirty && ($applyGate.blockedByConflict || blockedByDrift || checkCount > 0)) ||
+      (failed && dirty && !busy)
   );
 
   // «Применить» при группах или правилах в черновике, пока маршрутизацией управляет XKeen:
@@ -121,19 +122,15 @@
   }
 </script>
 
-{#if !bare && (hasSnapshot || $layerStatus !== 'error')}
+{#if showDraftBar}
   <section
-    class={['draft-bar card', { 'draft-bar-idle': !showActions }]}
+    class="draft-bar"
     data-testid="config-draftbar"
     aria-label={$t('cfg.draftbar_label')}
-    aria-busy={firstLoad || refreshing}
+    aria-busy={refreshing || $layerStatus === 'loading'}
   >
     <div class="draft-bar-status" aria-live="polite">
-      {#if firstLoad}
-        <span class="status-skeleton" data-testid="config-draftbar-loading">
-          <Skeleton type="text-line" width="160px" />
-        </span>
-      {:else if lost}
+      {#if lost}
         <span class="status-line status-muted">
           <span class="spinner" aria-hidden="true"></span>
           <span class="status-text">{$t('cfg.sse_lost')}</span>
@@ -157,9 +154,14 @@
           </span>
           {#if refreshing}<Spinner size={16} />{/if}
         </span>
+      {:else if failed}
+        <span class="status-line" data-testid="config-apply-failed">
+          <span class="status-icon status-icon-danger"><Icon name="warning" size={14} /></span>
+          <span class="status-text">{$t('cfg.apply_failed_bar')}</span>
+        </span>
       {:else if shown}
         <span class="status-line">
-          <span class="status-icon status-icon-success"><Icon name="check" size={14} /></span>
+          <span class="status-icon status-icon-info"><Icon name="info" size={14} /></span>
           <span class="status-text">{$t('cfg.draft_clean')}</span>
           {#if refreshing}<Spinner size={16} />{/if}
         </span>
@@ -193,6 +195,11 @@
     {/if}
     {#if showReasons || holderHint !== ''}
       <div class="draft-bar-reasons">
+        {#if failed && dirty && !busy}
+          <span class="status-sub status-sub-danger" data-testid="config-apply-failed">
+            {$t('cfg.apply_failed_bar')}
+          </span>
+        {/if}
         {#if $applyGate.blockedByConflict}
           <span class="status-sub" data-testid="config-apply-blocked-conflict">{conflictText}</span>
         {/if}
@@ -238,6 +245,7 @@
     min-height: 44px;
     padding: var(--spacing-3) calc(var(--spacing-4) + var(--safe-right)) var(--spacing-3)
       calc(var(--spacing-4) + var(--safe-left));
+    border-radius: var(--radius-lg);
     background: var(--bg-card);
     border: 1px solid var(--border);
     box-shadow: var(--shadow-sm);
@@ -245,12 +253,34 @@
     line-height: 1.5;
   }
 
-  /* Пустой черновик — спокойная непрозрачная строка состояния без тени и лишней высоты */
-  .draft-bar.draft-bar-idle {
-    padding-top: var(--spacing-2);
-    padding-bottom: var(--spacing-2);
-    box-shadow: none;
-    background: var(--bg-elevated);
+  @supports (backdrop-filter: blur(1px)) {
+    .draft-bar {
+      background: color-mix(in srgb, var(--bg-card) 88%, var(--bg-elevated));
+      backdrop-filter: blur(var(--blur-chrome)) saturate(1.2);
+      -webkit-backdrop-filter: blur(var(--blur-chrome)) saturate(1.2);
+    }
+  }
+
+  @media (forced-colors: active) {
+    .draft-bar {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      background: var(--bg-card);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .draft-bar {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      background: var(--bg-card);
+    }
+  }
+
+  :global(:root[data-motion='reduced']) .draft-bar {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--bg-card);
   }
 
   .draft-bar-status {
@@ -260,19 +290,13 @@
     min-width: 0;
   }
 
-  .status-skeleton {
-    display: flex;
-    align-items: center;
-    width: 160px;
-    max-width: 100%;
-  }
-
   .status-line {
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-2);
     min-width: 0;
     color: var(--fg-primary);
+    font-variant-numeric: tabular-nums;
   }
 
   .status-text {
@@ -294,12 +318,12 @@
     flex-shrink: 0;
   }
 
-  .status-icon-success {
-    color: var(--success);
-  }
-
   .status-icon-accent {
     color: var(--accent);
+  }
+
+  .status-icon-danger {
+    color: var(--danger);
   }
 
   .status-icon-info {
@@ -318,7 +342,12 @@
   .status-sub {
     color: var(--warning);
     font-size: var(--font-size-base);
+    font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
+  }
+
+  .status-sub-danger {
+    color: var(--danger);
   }
 
   .status-holder {

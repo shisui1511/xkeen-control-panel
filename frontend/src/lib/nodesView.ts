@@ -154,15 +154,21 @@ function statusErrorParams(st: KernelStateView['status']): Record<string, string
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function retryMinutesUntil(st: KernelStateView['status'], now: Date): number {
+  if (!st.retry_at) return 0;
+  const ms = new Date(st.retry_at).getTime() - now.getTime();
+  return Number.isFinite(ms) && ms > 0 ? Math.ceil(ms / 60000) : 0;
+}
+
 function networkStatusView(st: KernelStateView['status'], now: Date): KernelStatusView {
+  if (st.error_code === 'server_error') {
+    if (st.retry_off) return view('warning', 'server_error_no_retry');
+    if (st.retry_after_apply) return view('warning', 'server_error_after_apply');
+    return view('warning', 'server_error', { in: String(retryMinutesUntil(st, now)) });
+  }
   if (st.retry_off) return view('warning', 'network_no_retry');
   if (st.retry_after_apply) return view('warning', 'network_after_apply');
-  let minutes = 0;
-  if (st.retry_at) {
-    const ms = new Date(st.retry_at).getTime() - now.getTime();
-    if (Number.isFinite(ms) && ms > 0) minutes = Math.ceil(ms / 60000);
-  }
-  return view('warning', 'network', { in: String(minutes) });
+  return view('warning', 'network', { in: String(retryMinutesUntil(st, now)) });
 }
 
 function kernelStatusErrorView(k: KernelStateView, now: Date): KernelStatusView | null {

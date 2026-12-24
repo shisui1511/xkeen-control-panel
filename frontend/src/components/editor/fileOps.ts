@@ -36,7 +36,7 @@ export class ConfigOpError extends Error {
 }
 
 /** Разбирает тело ошибки `{error, code}`; для не-JSON ответа берёт сырой текст. */
-export async function readConfigOpError(res: Response): Promise<ConfigOpError> {
+async function readConfigOpError(res: Response): Promise<ConfigOpError> {
   const text = await res.text().catch(() => '');
   let message = text;
   let code: string | undefined;
@@ -157,17 +157,52 @@ export function nextDuplicateName(name: string, existingNames: string[]): string
   return `${base}-${n}${ext}`;
 }
 
+const MAX_DUPLICATE_ATTEMPTS = 5;
+
+function isFileExistsConflict(err: unknown): boolean {
+  if (!(err instanceof ConfigOpError) || err.status !== 409) return false;
+  return err.code !== 'xkeen_stoplist_name' && err.code !== 'file_managed';
+}
+
 export async function duplicateConfigFile(
   file: ConfigFileInfo,
   existingNames: string[],
   opts: ConfigOpOptions = {}
 ): Promise<string> {
   const dir = file.path.substring(0, file.path.lastIndexOf('/') + 1);
-  const newPath = `${dir}${nextDuplicateName(file.name, existingNames)}`;
-
   const content = await readConfigFile(file.path);
-  await saveConfigFile(newPath, content, opts);
-  return newPath;
+  const tried = [...existingNames];
+
+  for (let attempt = 0; attempt < MAX_DUPLICATE_ATTEMPTS; attempt++) {
+    const candidate = nextDuplicateName(file.name, tried);
+    const newPath = `${dir}${candidate}`;
+    try {
+      await createConfigFile(newPath, opts);
+    } catch (err) {
+      if (isFileExistsConflict(err)) {
+        tried.push(candidate);
+        if (attempt + 1 === MAX_DUPLICATE_ATTEMPTS) {
+          throw new ConfigOpError(
+            (err as ConfigOpError).message,
+            409,
+            (err as ConfigOpError).code ?? 'file_exists'
+          );
+        }
+        continue;
+      }
+      throw err;
+    }
+
+    try {
+      await saveConfigFile(newPath, content, opts);
+      return newPath;
+    } catch (err) {
+      await deleteConfigFile(newPath).catch(() => {});
+      throw err;
+    }
+  }
+
+  throw new ConfigOpError('File already exists', 409, 'file_exists');
 }
 
 export async function downloadConfigFile(file: ConfigFileInfo): Promise<void> {

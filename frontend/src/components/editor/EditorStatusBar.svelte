@@ -40,7 +40,10 @@
 
 <div class="editor-statusbar">
   <div class="sb-left">
-    <span>{$t('editor.cursor_pos', { line: cursorLine, col: cursorCol })}</span>
+    <span class="sb-pos sb-pos-full">
+      {$t('editor.cursor_pos', { line: cursorLine, col: cursorCol })}
+    </span>
+    <span class="sb-pos sb-pos-short" aria-hidden="true">{cursorLine}:{cursorCol}</span>
     <span class="status-tip status-shortcut-tip">
       <kbd>{isMac ? '⌘' : 'Ctrl'}</kbd>+<kbd>S</kbd>
       {$t('editor.to_save')}
@@ -49,31 +52,41 @@
 
   <div class="sb-right">
     <button
-      class={['chip-toggle', { active: schemaEnabled }]}
+      class={['chip-toggle sb-mode-toggle', { active: schemaEnabled }]}
       onclick={onToggleSchema}
       type="button"
       aria-pressed={schemaEnabled}
       title={$t(schemaEnabled ? 'editor.schema_on' : 'editor.schema_off')}
       aria-label={$t(schemaEnabled ? 'editor.schema_on' : 'editor.schema_off')}
     >
-      <span class="chip-dot"></span>
-      <span class="chip-text">{$t(schemaEnabled ? 'editor.schema_on' : 'editor.schema_off')}</span>
+      <span class="sb-mode-dot" aria-hidden="true"></span>
+      <span class="sb-mode-text sb-text-full">
+        {$t(schemaEnabled ? 'editor.schema_on' : 'editor.schema_off')}
+      </span>
+      <span class="sb-mode-text sb-text-short" aria-hidden="true">
+        {$t('editor.schema_short')}
+      </span>
     </button>
     <button
-      class={['chip-toggle', { active: expertMode }]}
+      class={['chip-toggle sb-mode-toggle', { active: expertMode }]}
       onclick={onToggleExpertMode}
       type="button"
       aria-pressed={expertMode}
       title={$t(expertMode ? 'editor.expert_on' : 'editor.expert_off')}
       aria-label={$t(expertMode ? 'editor.expert_on' : 'editor.expert_off')}
     >
-      <span class="chip-dot"></span>
-      <span class="chip-text">{$t(expertMode ? 'editor.expert_on' : 'editor.expert_off')}</span>
+      <span class="sb-mode-dot" aria-hidden="true"></span>
+      <span class="sb-mode-text sb-text-full">
+        {$t(expertMode ? 'editor.expert_on' : 'editor.expert_off')}
+      </span>
+      <span class="sb-mode-text sb-text-short" aria-hidden="true">
+        {$t('editor.expert_short')}
+      </span>
     </button>
 
     {#if applyLoading && backgroundStatusText}
       <div class="status-apply-indicator">
-        <span class="ks-dot-spin">
+        <span class="ks-dot-spin" aria-hidden="true">
           <span class="ks-dot"></span><span class="ks-dot"></span><span class="ks-dot"></span>
         </span>
         <span>{backgroundStatusText}</span>
@@ -98,19 +111,12 @@
         aria-expanded={drawerOpen}
         onclick={() => onToggleDrawer?.()}
       >
-        <svg
-          width="10"
-          height="10"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.5"
-          class={['chevron-icon', { rotated: drawerOpen }]}
-          aria-hidden="true"
-        >
-          <polyline points="18 15 12 9 6 15"></polyline>
-        </svg>
-        {hasApplies ? $t('cfg.files.applies_title') : `${$t('editor.backups')} (${backupCount})`}
+        <span class={['sb-chevron', { rotated: drawerOpen }]} aria-hidden="true">
+          <Icon name="chevron-up" size={12} />
+        </span>
+        <span class="sb-backups-label">
+          {hasApplies ? $t('cfg.files.applies_title') : `${$t('editor.backups')} (${backupCount})`}
+        </span>
       </button>
     {/if}
   </div>
@@ -143,12 +149,21 @@
     flex-shrink: 0;
   }
 
+  .sb-pos {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sb-pos-short {
+    display: none;
+  }
+
   .sb-right {
     margin-left: auto;
     display: flex;
     align-items: center;
     gap: var(--spacing-2);
     flex-shrink: 0;
+    min-width: 0;
   }
 
   .status-shortcut-tip kbd {
@@ -161,7 +176,7 @@
     color: var(--fg-secondary);
   }
 
-  .chip-toggle {
+  .sb-mode-toggle {
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-1);
@@ -174,6 +189,7 @@
     background: var(--surface-tint);
     color: var(--fg-dim);
     cursor: pointer;
+    touch-action: manipulation;
     transition:
       color var(--transition-fast),
       background var(--transition-fast),
@@ -182,23 +198,28 @@
   }
 
   @media (hover: hover) {
-    .chip-toggle:hover {
+    .sb-mode-toggle:hover {
       background: var(--hover);
       color: var(--fg-primary);
     }
   }
 
-  .chip-toggle.active {
+  .sb-mode-toggle.active {
     background: var(--accent-soft);
     border-color: var(--accent);
     color: var(--accent);
   }
 
-  .chip-dot {
+  .sb-mode-dot {
     width: 5px;
     height: 5px;
     border-radius: 50%;
     background: currentColor;
+    flex-shrink: 0;
+  }
+
+  .sb-text-short {
+    display: none;
   }
 
   .ks-dot-spin {
@@ -245,15 +266,17 @@
   .backups-toggle-btn {
     display: inline-flex;
     align-items: center;
-    gap: var(--spacing-1-5);
+    gap: var(--spacing-1);
     background: var(--surface-tint);
     border: 1px solid var(--border-control);
     border-radius: var(--radius);
     color: var(--fg-secondary);
     font-size: var(--font-size-xs);
+    font-variant-numeric: tabular-nums;
     padding: var(--spacing-0-5) var(--spacing-2);
     cursor: pointer;
     font-family: var(--font-family-mono);
+    touch-action: manipulation;
     transition:
       color var(--transition-fast),
       background var(--transition-fast);
@@ -271,49 +294,69 @@
     }
   }
 
-  .chevron-icon {
+  .sb-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     transition: transform var(--transition-move);
   }
 
-  .chevron-icon.rotated {
+  .sb-chevron.rotated {
     transform: rotate(180deg);
   }
 
   @media (max-width: 768px) {
     .editor-statusbar {
-      padding: 0 var(--spacing-2);
+      padding: 0 var(--spacing-1-5);
+      gap: var(--spacing-1);
     }
 
-    .status-shortcut-tip {
+    .sb-pos-full,
+    .status-shortcut-tip,
+    .status-apply-indicator,
+    .sb-text-full {
       display: none !important;
     }
 
-    .chip-toggle .chip-text {
-      display: none;
+    .sb-pos-short {
+      display: inline;
+      font-size: var(--font-size-2xs);
     }
 
-    .status-apply-indicator {
-      display: none;
-    }
-  }
-
-  /* Сенсорные метрики: строка 48px (--spacing-12) и физические цели >= 44px с зазором 8px */
-  @media (max-width: 768px), (pointer: coarse) {
-    .editor-statusbar {
-      height: var(--spacing-12);
-      min-height: var(--spacing-12);
-      padding: 0 var(--spacing-2);
-      overflow: visible;
+    .sb-text-short {
+      display: inline;
+      font-size: var(--font-size-2xs);
     }
 
     .sb-right {
-      gap: var(--spacing-2);
+      gap: var(--spacing-1);
     }
 
-    .chip-toggle {
+    .backups-toggle-btn {
+      font-size: var(--font-size-2xs);
+      max-width: 170px;
+    }
+
+    .sb-backups-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  /* Сенсорные метрики: однострочный статус-бар <= 48px (46px) и физические цели >= 44px */
+  @media (max-width: 768px), (pointer: coarse) {
+    .editor-statusbar {
+      height: 46px;
+      min-height: 46px;
+      padding: 0 var(--spacing-1-5);
+      overflow: hidden;
+    }
+
+    .sb-mode-toggle {
       min-width: 44px;
       min-height: 44px;
-      padding: var(--spacing-1) var(--spacing-2);
+      padding: 0 var(--spacing-1-5);
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -324,7 +367,7 @@
     .backups-toggle-btn {
       min-width: 44px;
       min-height: 44px;
-      padding: var(--spacing-1) var(--spacing-2);
+      padding: 0 var(--spacing-1-5);
       display: inline-flex;
       align-items: center;
       justify-content: center;

@@ -4,7 +4,7 @@
   import FormField from '../FormField.svelte';
   import Input from '../Input.svelte';
   import { t } from '../../i18n';
-  import { isXrayRootPath, matchXKeenStoplist } from '../../lib/xkeenStoplist';
+  import { isXrayRootPath, matchXKeenStoplist, XKEEN_PAREN_WORD } from '../../lib/xkeenStoplist';
 
   interface Props {
     createOpen: boolean;
@@ -54,6 +54,11 @@
   let createWord = $derived(stoplistWord(createDir, newFileName));
   let renameWord = $derived(stoplistWord(renameDir, renameTarget));
 
+  function stoplistHint(word: string | null): string | undefined {
+    if (!word) return undefined;
+    return word === XKEEN_PAREN_WORD ? $t('stoplist.hint_parens') : $t('stoplist.hint', { word });
+  }
+
   function handleCreate() {
     if (!newFileName.trim()) return;
     onCreate(newFileName.trim());
@@ -71,7 +76,7 @@
     name="new_file_name"
     label={$t('editor.file_name')}
     srOnlyLabel
-    warning={createWord ? $t('stoplist.hint', { word: createWord }) : undefined}
+    warning={stoplistHint(createWord)}
   >
     {#snippet children({ id, name, describedBy, warned })}
       <Input
@@ -106,7 +111,7 @@
     name="rename_target"
     label={$t('editor.new_name')}
     srOnlyLabel
-    warning={renameWord ? $t('stoplist.hint', { word: renameWord }) : undefined}
+    warning={stoplistHint(renameWord)}
   >
     {#snippet children({ id, name, describedBy, warned })}
       <Input

@@ -37,11 +37,73 @@
     { value: 'xray', label: 'Xray' },
     { value: 'mihomo', label: 'Mihomo' }
   ];
+  let addField = $state<AddSourceField | undefined>();
+  let tabEl = $state<HTMLElement | null>(null);
+  let tabDragging = $state(false);
+
+  function registerTab(node: HTMLElement) {
+    tabEl = node;
+    return () => {
+      tabEl = null;
+    };
+  }
+
+  function hasDragFiles(e: DragEvent): boolean {
+    return Array.from(e.dataTransfer?.types ?? []).includes('Files');
+  }
+
+  function onTabDragOver(e: DragEvent) {
+    if (!hasDragFiles(e)) return;
+    e.preventDefault();
+    tabDragging = true;
+  }
+
+  function onTabDragLeave(e: DragEvent) {
+    if (e.relatedTarget instanceof Node && tabEl?.contains(e.relatedTarget)) return;
+    tabDragging = false;
+  }
+
+  function onTabDrop(e: DragEvent) {
+    if (!hasDragFiles(e)) return;
+    e.preventDefault();
+    tabDragging = false;
+    addField?.acceptFiles(Array.from(e.dataTransfer?.files ?? []));
+  }
+
+  $effect(() => {
+    if (!tabDragging) return;
+    const clear = () => {
+      tabDragging = false;
+    };
+    window.addEventListener('dragend', clear);
+    window.addEventListener('drop', clear);
+    window.addEventListener('blur', clear);
+    return () => {
+      window.removeEventListener('dragend', clear);
+      window.removeEventListener('drop', clear);
+      window.removeEventListener('blur', clear);
+    };
+  });
+
   const showList = $derived(!loading && !failed && !empty && $sourcesView !== null);
 </script>
 
-<div class="nodes-tab" data-testid="nodes-tab">
-  <AddSourceField />
+<!-- Перетаскивание файла в любое место вкладки передаёт его в AddSourceField -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  class="nodes-tab"
+  data-testid="nodes-tab"
+  {@attach registerTab}
+  ondragenter={onTabDragOver}
+  ondragover={onTabDragOver}
+  ondragleave={onTabDragLeave}
+  ondrop={onTabDrop}
+>
+  <AddSourceField
+    bind:this={addField}
+    externalDragging={tabDragging}
+    ondropcomplete={() => (tabDragging = false)}
+  />
   {#if loading}
     <div class="nodes-skeleton" aria-hidden="true">
       <Skeleton type="card" height="120px" />
@@ -124,14 +186,22 @@
   .nodes-count {
     margin-left: auto;
     font-size: var(--font-size-base);
+    font-variant-numeric: tabular-nums;
     color: var(--fg-secondary);
   }
 
   .nodes-list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--grid-gap);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--spacing-3);
+    align-items: start;
     min-width: 0;
+  }
+
+  @media (min-width: 1440px) {
+    .nodes-list {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr));
+    }
   }
 
   .nodes-error {

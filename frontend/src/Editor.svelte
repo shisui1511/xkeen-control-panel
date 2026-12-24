@@ -1,11 +1,9 @@
 <script lang="ts">
-  import { onMount, onDestroy, tick, untrack, type Snippet } from 'svelte';
-  import { MediaQuery, SvelteSet } from 'svelte/reactivity';
-  import { t, currentLang } from './i18n';
-  import { showToast, activeKernelName, showConfirm, editorOpenRequest } from './stores';
-  import { filesByPath, handleLayerError, layerSnapshot } from './lib/configLayer';
-  import { apiFetch } from './lib/api';
-  import { parseValidationError } from './lib/errorParser';
+  import { onMount, onDestroy, untrack, type Snippet } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
+  import { t } from './i18n';
+  import { showToast, activeKernelName, editorOpenRequest } from './stores';
+  import { filesByPath, layerSnapshot } from './lib/configLayer';
   import Icon from './lib/components/Icon.svelte';
   import EmptyState from './components/EmptyState.svelte';
   import Button from './components/Button.svelte';
@@ -13,12 +11,10 @@
   import EditorIcon from './lib/components/icons/Editor.svelte';
   import { EditorView } from '@codemirror/view';
 
-  import { buildPathAtCursor, type PathSegment } from './lib/editor-utils';
-
   // Subcomponents
   import ResponsiveSidebarPanel from './components/ResponsiveSidebarPanel.svelte';
   import FileTree from './components/editor/FileTree.svelte';
-  import EditorHeaderActions from './components/editor/EditorHeaderActions.svelte';
+  import type { SaveStatusState } from './components/editor/EditorHeaderActions.svelte';
   import CodeMirrorEditor from './components/editor/CodeMirrorEditor.svelte';
   import BackupSidebar from './components/editor/BackupSidebar.svelte';
   import FileActionModals from './components/editor/FileActionModals.svelte';
@@ -29,44 +25,20 @@
   import EditorBreadcrumbs from './components/editor/EditorBreadcrumbs.svelte';
   import ManagedFileBanner from './components/editor/ManagedFileBanner.svelte';
   import DraftRestoreBanner from './components/DraftRestoreBanner.svelte';
-  import { registerDirtySource, getDraft, clearDraft, type DraftRecord } from './lib/dirtyRegistry';
-  import { applyToKernel, notifyApplyOutcome, type ApplyResult } from './lib/serviceApply';
-  import { KERNEL_GATE_CODES } from './lib/kernelGateError';
-  import PreflightWarnings, {
-    type PreflightWarning
-  } from './components/editor/PreflightWarnings.svelte';
-  import { getDiff, getDiffGroups, type DiffGroup } from './components/editor/diff';
-  import { computeQuickFixes } from './components/editor/quickFixes';
-  import { startServiceStatusPolling } from './components/editor/serviceChecker';
+  import PreflightWarnings from './components/editor/PreflightWarnings.svelte';
   import {
-    duplicateConfigFile,
-    downloadConfigFile,
-    downloadContent,
-    fetchBackupsList,
-    fetchBackupContent,
-    readConfigFile,
-    createConfigFile,
-    deleteConfigFile,
-    renameConfigFile,
     listConfigFilesScoped,
     ConfigOpError,
-    nextDuplicateName,
     type ConfigFileInfo,
-    type FileListStatus,
-    type ConfigOpOptions
+    type FileListStatus
   } from './components/editor/fileOps';
-  import { isXrayRootPath, matchXKeenStoplist } from './lib/xkeenStoplist';
-
-  interface EditorTab {
-    path: string;
-    name: string;
-    isDirty: boolean;
-    isPreview: boolean;
-    scrollState?: { top: number; left: number };
-    cursorPos?: number;
-    originalContent: string;
-    currentContent: string;
-  }
+  import { createEditorTabsStore } from './lib/editorTabsStore.svelte';
+  import { createEditorBackupsController } from './lib/editorBackupsController.svelte';
+  import {
+    createEditorSaveController,
+    MIHOMO_DIR,
+    XKEEN_DIR
+  } from './lib/editorSaveController.svelte';
 
   // Содержимое вкладки «Конфигурация → Файлы» (149 D-01, 151 D-11): единственный вход к файлам
   // ядер и XKeen. Отдельной страницы Редактора и режима конструктора нет.
@@ -89,105 +61,104 @@
     appliesFor?: Snippet<[string, string?]>;
   } = $props();
 
-  let ru = $derived($currentLang === 'ru');
-
   let editorView = $state<EditorView | null>(null);
 
-  // States using runes
-  let selectedFile = $state('');
+  // До 768 px панель файлов — выезжающий лист поверх редактора, а не колонка рядом
+  const narrowQuery = new MediaQuery('(max-width: 768px)');
+  const isNarrow = $derived(narrowQuery.current);
+  // Следует за запросом при каждом его изменении; переключатель пользователя действует между ними
+  let showSidebar = $derived(!narrowQuery.current);
 
-  // Слой «Конфигурация» (D-12): файл панели под управлением правится только после
-  // «Отпустить управление». Статус берётся из стора слоя — отдельного запроса нет.
-  const managedFile = $derived($filesByPath.get(selectedFile));
-  // pending — файла ещё нет в манифесте: сервер его не защищает, а «Отпустить» ответил бы 404
+  const touchLayoutQuery = new MediaQuery(
+    '(max-width: 768px), (hover: none) and (pointer: coarse)'
+  );
+  const isTouchLayout = $derived(touchLayoutQuery.current);
+
+  const isMac = $derived(
+    typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform)
+  );
+
+  // Schema assist mode
+  let schemaEnabled = $state(true);
+  let expertMode = $state(false);
+
+  // CRUD modal state
+  let showCreateModal = $state(false);
+  let showRenameModal = $state(false);
+  let showGeneratorModal = $state(false);
+  let renameTarget = $state('');
+  let menuTarget = $state('');
+
+  // Dual-panel sidebar file lists
+  let xrayFiles = $state<ConfigFileInfo[]>([]);
+  let mihomoFiles = $state<ConfigFileInfo[]>([]);
+  let xkeenFiles = $state<ConfigFileInfo[]>([]);
+  let filesStatus = $state<FileListStatus>('loading');
+
+  const tabsStore = createEditorTabsStore({
+    getEditorView: () => editorView,
+    isMissingPath: (path) => missingPaths.has(path),
+    isNarrow: () => isNarrow,
+    setShowSidebar: (open) => {
+      showSidebar = open;
+    },
+    getPendingBackupsFor: () => backupsCtrl.pendingBackupsFor,
+    onFileOpened: (path) => backupsCtrl.onFileOpened(path),
+    onTabRenamed: (oldPath, newPath) => backupsCtrl.onTabRenamed(oldPath, newPath),
+    onTabSwitched: () => saveCtrl.dismissWarnings(),
+    onSaveForDirtyRegistry: async () => {
+      if (tabsStore.selectedFile && editorView) {
+        await saveCtrl.confirmSave();
+        return !tabsStore.isDirty;
+      }
+      return true;
+    }
+  });
+
+  // Слой «Конфигурация» (D-12): файл панели под управлением правится только после «Отпустить».
+  const managedFile = $derived($filesByPath.get(tabsStore.selectedFile));
   const isManagedReadOnly = $derived(
     managedFile !== undefined &&
       (!managedFile.owner || managedFile.owner === 'panel') &&
       managedFile.state !== 'released' &&
       managedFile.state !== 'pending'
   );
-  let loading = $state(false);
-  let loadingPath = $state<string | null>(null);
-  // Выбор файла, сделанный во время чтения другого: последний выбор перекрывает предыдущий
-  // и открывается по окончании чтения (G-142-4-WR02)
-  let queuedPick = $state<{ path: string; isPreviewClick: boolean } | null>(null);
-  // Дерево показывает занятость у последнего выбранного файла
-  const treeBusyPath = $derived(queuedPick?.path ?? loadingPath);
-  const pendingPins = new SvelteSet<string>();
-  let saving = $state(false);
-  let backups = $state<string[]>([]);
-  // Путь файла, которому принадлежит список backups
-  let backupsPath = $state('');
-  // Копии показываются только для файла в редакторе: до ответа фонового запроса
-  // список пуст, копии прежнего файла не видны (WR-01)
-  const visibleBackups = $derived(backupsPath === selectedFile ? backups : []);
-  // Исход последнего запроса списка копий: «копий нет» (ready с пустым списком) и «список
-  // не получен» (error) различаются (todo editor-backups-list-error-states). Состояние
-  // помечено путём файла, как и сам список: для другого файла оно не действует.
-  type BackupsStatus = 'idle' | 'loading' | 'ready' | 'error';
-  let backupsStatus = $state<BackupsStatus>('idle');
-  let backupsStatusPath = $state('');
-  const visibleBackupsStatus = $derived<BackupsStatus>(
-    backupsStatusPath === selectedFile ? backupsStatus : 'idle'
-  );
-  // Строка состояния: счётчик — при полученном списке (в том числе пока идёт фоновое
-  // обновление уже загруженного), ошибка — вместо счётчика
-  const statusBarBackups = $derived<BackupsStatus>(
-    visibleBackupsStatus === 'error'
-      ? 'error'
-      : visibleBackups.length > 0
-        ? 'ready'
-        : visibleBackupsStatus
-  );
-  let tabs = $state<EditorTab[]>([]);
-  let activeTabPath = $state('');
-  let breadcrumbs = $state<PathSegment[]>([]);
-  let applyLoading = $state(false);
-  let backgroundStatusText = $state('');
-  let stopPollingStatus: (() => void) | null = null;
 
-  // Drawer states
-  let drawerOpen = $state(false);
-  // Файл, для которого лист открыли явно: только для него лист показывает загрузку, ошибку
-  // и пустой список. При смене файла открытый лист виден, пока у нового файла есть копии.
-  let drawerPath = $state('');
-  const drawerVisible = $derived(
-    drawerOpen &&
-      (visibleBackups.length > 0 ||
-        (drawerPath !== '' && drawerPath === selectedFile) ||
-        managedFile?.owner === 'panel')
-  );
-  // Смена файла в редакторе сбрасывает выбор копии и сравнение в том же обновлении:
-  // сравнение с копией другого файла недействительно (WR-01). Присваивания в
-  // selectBackup и restoreBackup перезаписывают значение до следующей смены файла.
-  let selectedBackup = $derived.by<string>(() => {
-    void selectedFile;
-    return '';
+  const saveCtrl = createEditorSaveController({
+    getEditorView: () => editorView,
+    getSelectedFile: () => tabsStore.selectedFile,
+    getOriginalContent: () => tabsStore.originalContent,
+    isReadOnly: () => isReadOnly,
+    setSaveError: (v) => {
+      tabsStore.saveError = v;
+    },
+    markSaved: (path, content) => {
+      tabsStore.markSaved(path, content);
+      backupsCtrl.clearSelection();
+    },
+    loadBackups: (path) => backupsCtrl.loadBackups(path),
+    loadFiles: () => loadScopedFiles(),
+    reloadFile: (path, opts) => tabsStore.reloadFile(path, opts),
+    closeTab: (path, force) => tabsStore.closeTab(path, force),
+    moveTabAfterRename: (oldPath, newPath, name) =>
+      tabsStore.moveTabAfterRename(oldPath, newPath, name),
+    getSiblingNames: (dir) => {
+      const list = dir === MIHOMO_DIR ? mihomoFiles : dir === XKEEN_DIR ? xkeenFiles : xrayFiles;
+      return list.map((f) => f.name);
+    }
   });
-  let diffGroups = $derived.by<DiffGroup[]>(() => {
-    void selectedFile;
-    return [];
+
+  const backupsCtrl = createEditorBackupsController({
+    getSelectedFile: () => tabsStore.selectedFile,
+    getQueuedPickPath: () => tabsStore.queuedPickPath,
+    getCurrentContent: () => (editorView ? editorView.state.doc.toString() : ''),
+    isReadOnly: () => isReadOnly,
+    isPanelOwned: () => managedFile?.owner === 'panel',
+    isRestrictedPath: (path) => Boolean(allFiles.find((f) => f.path === path)?.restricted),
+    loadFile: (path) => tabsStore.loadFile(path),
+    applyRestoredContent: (path, content) => tabsStore.applyRestoredContent(path, content)
   });
-  let backupLoading = $state(false);
-  let saveWarnings = $state<PreflightWarning[]>([]);
 
-  // Directory management
-  const xrayDir = '/opt/etc/xray/configs';
-  const mihomoDir = '/opt/etc/mihomo';
-
-  // Dual-panel sidebar file lists
-  let xrayFiles = $state<ConfigFileInfo[]>([]);
-  let mihomoFiles = $state<ConfigFileInfo[]>([]);
-  // Вкладка «Файлы» (D-04): третий каталог — XKeen; список берётся с scope=files
-  const xkeenDir = '/opt/etc/xkeen';
-  let xkeenFiles = $state<ConfigFileInfo[]>([]);
-  let filesStatus = $state<FileListStatus>('loading');
-
-  /**
-   * Список ядра вместе с файлами манифеста слоя, которых нет в ответе каталога (D-07): файл
-   * пропал с диска, ещё не записан или лежит в подкаталоге Mihomo (список каталога не
-   * рекурсивный). Такой файл стоит в группе своего ядра со своим состоянием.
-   */
   function withManifest(
     listed: ConfigFileInfo[],
     kernel: 'xray' | 'mihomo',
@@ -213,102 +184,79 @@
     return [...listed, ...extra].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
 
-  const xrayList = $derived(withManifest(xrayFiles, 'xray', xrayDir));
-  const mihomoList = $derived(withManifest(mihomoFiles, 'mihomo', mihomoDir));
+  const xrayList = $derived(withManifest(xrayFiles, 'xray', saveCtrl.xrayDir));
+  const mihomoList = $derived(withManifest(mihomoFiles, 'mihomo', MIHOMO_DIR));
   const missingPaths = $derived(
     new Set([...xrayList, ...mihomoList].filter((f) => f.missing).map((f) => f.path))
   );
-  // Файл манифеста, которого нет на диске (пропал или ещё не записан): вкладка «Файлы»
-  // показывает его пустой вкладкой только для чтения, диск не читается
-  const selectedMissing = $derived(selectedFile !== '' && missingPaths.has(selectedFile));
+  const selectedMissing = $derived(
+    tabsStore.selectedFile !== '' && missingPaths.has(tabsStore.selectedFile)
+  );
 
   const allFiles = $derived([...xrayList, ...mihomoList, ...xkeenFiles]);
-  const activeFileInfo = $derived(allFiles.find((f) => f.path === (activeTabPath || selectedFile)));
+  const activeFileInfo = $derived(
+    allFiles.find((f) => f.path === (tabsStore.activeTabPath || tabsStore.selectedFile))
+  );
 
-  // Вкладка «Файлы» (D-07): файл с дрейфом только для чтения до принятия решения
   const isDrift = $derived(
-    selectedFile !== '' && ($filesByPath.get(selectedFile)?.state?.startsWith('drift_') ?? false)
+    tabsStore.selectedFile !== '' &&
+      ($filesByPath.get(tabsStore.selectedFile)?.state?.startsWith('drift_') ?? false)
   );
   const isRestricted = $derived(Boolean(activeFileInfo?.restricted));
   const isReadOnly = $derived(isManagedReadOnly || selectedMissing || isDrift || isRestricted);
+  const actionTarget = $derived(menuTarget || tabsStore.selectedFile);
+
+  const saveStatusState = $derived.by<SaveStatusState>(() => {
+    if (saveCtrl.saving || saveCtrl.applyLoading) {
+      return { kind: 'live', label: saveCtrl.backgroundStatusText || $t('editor.saving') };
+    }
+    if (tabsStore.saveError) {
+      return { kind: 'badge', variant: 'stopped', label: $t('editor.save_error') };
+    }
+    if (tabsStore.isDirty) {
+      return { kind: 'badge', variant: 'warning', label: $t('editor.unsaved') };
+    }
+    return { kind: 'badge', variant: 'running', label: $t('editor.saved') };
+  });
 
   $effect(() => {
-    const cur = activeTabPath || selectedFile || null;
+    const cur = tabsStore.activeTabPath || tabsStore.selectedFile || null;
     const info = cur ? activeFileInfo : undefined;
     untrack(() => {
       onactivefile?.(cur, info);
     });
   });
-  // До 768 px панель файлов — выезжающий лист поверх редактора, а не колонка рядом
-  const NARROW_QUERY = '(max-width: 768px)';
-  const narrowQuery = new MediaQuery(NARROW_QUERY);
-  const isNarrow = $derived(narrowQuery.current);
-  // Следует за запросом при каждом его изменении; переключатель пользователя действует между ними
-  let showSidebar = $derived(!narrowQuery.current);
 
-  // Узкое окно или устройство без ховера с грубым указателем: подсказки клавиатуры не нужны
-  // (широкоэкранные ноутбуки с тачскрином и мышью сохраняют десктопные подсказки).
-  const TOUCH_LAYOUT_QUERY = '(max-width: 768px), (hover: none) and (pointer: coarse)';
-  const touchLayoutQuery = new MediaQuery(TOUCH_LAYOUT_QUERY);
-  const isTouchLayout = $derived(touchLayoutQuery.current);
-
-  let isMac = $derived(
-    typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform)
-  );
-
-  // Status bar cursor position
-  let cursorLine = $state(1);
-  let cursorCol = $state(1);
-
-  // Schema assist mode
-  let schemaEnabled = $state(true);
-  let expertMode = $state(false);
-
-  // CRUD modals
-  let showCreateModal = $state(false);
-  let showRenameModal = $state(false);
-  let showGeneratorModal = $state(false);
-  let newFileName = $state('');
-  let renameTarget = $state('');
-  // Файл, над которым открыто действие меню (переименование, удаление): файл редактора
-  // selectedFile от него не меняется, поэтому «Сохранить» пишет открытую вкладку в её файл (CR-01)
-  let menuTarget = $state('');
-  // Цель модалок переименования и удаления: файл меню, без него — файл редактора
-  const actionTarget = $derived(menuTarget || selectedFile);
-
-  // Dirty state tracking
-  let originalContent = $state('');
-  let isDirty = $state(false);
-  let saveError = $state(false);
-
-  type SaveBadgeVariant = 'running' | 'warning' | 'stopped';
-
-  const saveStatusState = $derived.by(() => {
-    if (saving || applyLoading) {
-      return { kind: 'live' as const, label: backgroundStatusText || $t('editor.saving') };
+  async function listScopedDir(dir: string): Promise<ConfigFileInfo[]> {
+    try {
+      return await listConfigFilesScoped(dir);
+    } catch (e) {
+      if (e instanceof ConfigOpError && (e.status === 403 || e.status === 404)) return [];
+      throw e;
     }
-    if (saveError) {
-      return {
-        kind: 'badge' as const,
-        variant: 'stopped' as SaveBadgeVariant,
-        label: $t('editor.save_error')
-      };
-    }
-    if (isDirty) {
-      return {
-        kind: 'badge' as const,
-        variant: 'warning' as SaveBadgeVariant,
-        label: $t('editor.unsaved')
-      };
-    }
-    return {
-      kind: 'badge' as const,
-      variant: 'running' as SaveBadgeVariant,
-      label: $t('editor.saved')
-    };
-  });
+  }
 
-  function jumpToSegment(pos: number) {
+  async function loadScopedFiles(): Promise<void> {
+    const shown = filesStatus === 'ready';
+    if (!shown) filesStatus = 'loading';
+    try {
+      const [x, m, k] = await Promise.all([
+        listScopedDir(saveCtrl.xrayDir),
+        listScopedDir(MIHOMO_DIR),
+        listScopedDir(XKEEN_DIR)
+      ]);
+      xrayFiles = x;
+      mihomoFiles = m;
+      xkeenFiles = k;
+      filesStatus = 'ready';
+    } catch (e: unknown) {
+      if (e && typeof e === 'object' && 'status' in e && e.status === 401) return;
+      if (shown) showToast('error', $t('editor.load_error'));
+      else filesStatus = 'error';
+    }
+  }
+
+  function jumpToSegment(pos: number): void {
     if (!editorView) return;
     editorView.focus();
     editorView.dispatch({
@@ -326,1093 +274,52 @@
     }
   }
 
-  // Draft state tracking
-  let hasDraft = $state(false);
-  let draftContent = $state('');
-
-  function restoreDraft() {
-    if (!editorView || !draftContent) return;
-    editorView.dispatch({
-      changes: { from: 0, to: editorView.state.doc.length, insert: draftContent }
-    });
-    isDirty = true;
-    hasDraft = false;
-    showToast('success', $t('editor.draft_restored'));
-  }
-
-  function discardDraft() {
-    if (selectedFile) {
-      localStorage.removeItem('editor.draft.' + selectedFile);
-      hasDraft = false;
-      draftContent = '';
-      showToast('info', $t('editor.draft_discarded'));
-    }
-  }
-
-  async function confirmUnsaved(): Promise<boolean> {
-    return await showConfirm({
-      title: $t('editor.unsaved_changes_title'),
-      message: $t('editor.unsaved_warning'),
-      variant: 'warning',
-      confirmLabel: $t('editor.discard_changes')
-    });
-  }
-
-  /** Каталог для списка вкладки «Файлы»: отказ сервера из-за отсутствия каталога — пустая группа */
-  async function listScopedDir(dir: string): Promise<ConfigFileInfo[]> {
-    try {
-      return await listConfigFilesScoped(dir);
-    } catch (e) {
-      // Каталога нет (ядро не установлено): группа пуста, остальные показываются (partial)
-      if (e instanceof ConfigOpError && (e.status === 403 || e.status === 404)) return [];
-      throw e;
-    }
-  }
-
-  /**
-   * Список вкладки «Файлы» (D-04): три каталога. Первичная загрузка и «Повторить» показывают
-   * скелетон и, при сбое, ошибку вместо пустых групп; сбой обновления уже показанного списка
-   * не стирает его.
-   */
-  async function loadScopedFiles() {
-    const shown = filesStatus === 'ready';
-    if (!shown) filesStatus = 'loading';
-    try {
-      const [x, m, k] = await Promise.all([
-        listScopedDir(xrayDir),
-        listScopedDir(mihomoDir),
-        listScopedDir(xkeenDir)
-      ]);
-      xrayFiles = x;
-      mihomoFiles = m;
-      xkeenFiles = k;
-      filesStatus = 'ready';
-    } catch (e: any) {
-      if (e?.status === 401) return;
-      if (shown) showToast('error', $t('editor.load_error'));
-      else filesStatus = 'error';
-    }
-  }
-
-  async function loadFiles() {
-    await loadScopedFiles();
-  }
-
-  function pinTab(path: string) {
-    const tab = tabs.find((t) => t.path === path);
-    if (tab && tab.isPreview) {
-      tab.isPreview = false;
-      tabs = [...tabs];
-    }
-  }
-
-  function handleGlobalKeydown(e: KeyboardEvent) {
-    // Скрытая вкладка «Файлы» не перехватывает клавиши других вкладок раздела
+  function handleGlobalKeydown(e: KeyboardEvent): void {
     if (!active) return;
     if (e.ctrlKey && e.key === 'Tab') {
       e.preventDefault();
-      if (tabs.length <= 1) return;
-      const currentIndex = tabs.findIndex((t) => t.path === activeTabPath);
+      if (tabsStore.tabs.length <= 1) return;
+      const currentIndex = tabsStore.tabs.findIndex((tab) => tab.path === tabsStore.activeTabPath);
       if (currentIndex === -1) return;
-      let nextIndex = 0;
-      if (e.shiftKey) {
-        nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
-      } else {
-        nextIndex = (currentIndex + 1) % tabs.length;
-      }
-      switchTab(tabs[nextIndex].path);
+      const delta = e.shiftKey ? -1 : 1;
+      const nextIndex = (currentIndex + delta + tabsStore.tabs.length) % tabsStore.tabs.length;
+      void tabsStore.switchTab(tabsStore.tabs[nextIndex].path);
     }
 
     if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+      if (e.defaultPrevented) return;
       e.preventDefault();
-      if (selectedFile) {
-        checkBeforeSave();
-      }
+      if (tabsStore.selectedFile) saveCtrl.checkBeforeSave();
     }
   }
 
-  async function switchTab(path: string) {
-    if (activeTabPath === path) return;
-
-    // Save current tab state before leaving
-    if (activeTabPath && editorView) {
-      const currentTab = tabs.find((t) => t.path === activeTabPath);
-      if (currentTab) {
-        currentTab.scrollState = {
-          top: editorView.scrollDOM.scrollTop,
-          left: editorView.scrollDOM.scrollLeft
-        };
-        currentTab.cursorPos = editorView.state.selection.main.head;
-        currentTab.currentContent = editorView.state.doc.toString();
-        currentTab.isDirty = currentTab.currentContent !== currentTab.originalContent;
-      }
-    }
-
-    const targetTab = tabs.find((t) => t.path === path);
-    if (!targetTab) return;
-
-    activeTabPath = path;
-    selectedFile = path;
-    loading = true;
-
-    try {
-      originalContent = targetTab.originalContent;
-      isDirty = targetTab.isDirty;
-
-      // Check draft in localStorage
-      const draft = localStorage.getItem(`editor.draft.${path}`);
-      if (draft && draft !== targetTab.originalContent) {
-        hasDraft = true;
-        draftContent = draft;
-      } else {
-        hasDraft = false;
-        draftContent = '';
-      }
-
-      loading = false;
-      await tick();
-
-      // Restore scroll and cursor position
-      if (editorView) {
-        if (targetTab.cursorPos !== undefined) {
-          editorView.dispatch({
-            selection: { anchor: targetTab.cursorPos, head: targetTab.cursorPos }
-          });
-        }
-        if (targetTab.scrollState) {
-          editorView.scrollDOM.scrollTop = targetTab.scrollState.top;
-          editorView.scrollDOM.scrollLeft = targetTab.scrollState.left;
-        }
-      }
-
-      // Вкладка уже показана: список копий догружается отдельно и не задерживает
-      // закрытие шторки (D-16, G-142-4-WR02).
-      tabs = [...tabs];
-      void loadBackups(path);
-    } catch (e: any) {
-      showToast('error', $t('editor.file_load_error') + ': ' + (e?.message || e));
-      loading = false;
-    }
-  }
-
-  async function closeTab(path: string, force = false) {
-    const tabIndex = tabs.findIndex((t) => t.path === path);
-    if (tabIndex === -1) return;
-
-    const tabToClose = tabs[tabIndex];
-
-    if (tabToClose.isDirty && !force) {
-      if (activeTabPath !== path) {
-        await switchTab(path);
-      }
-      if (!(await confirmUnsaved())) return;
-    }
-    localStorage.removeItem('editor.draft.' + path);
-
-    tabs.splice(tabIndex, 1);
-
-    if (activeTabPath === path) {
-      if (tabs.length > 0) {
-        const nextActiveIndex = Math.min(tabIndex, tabs.length - 1);
-        const nextTab = tabs[nextActiveIndex];
-        activeTabPath = '';
-        switchTab(nextTab.path);
-      } else {
-        activeTabPath = '';
-        selectedFile = '';
-        originalContent = '';
-        isDirty = false;
-        showSidebar = !isNarrow;
-      }
-    }
-
-    tabs = [...tabs];
-    if (tabs.length === 0) {
-      showSidebar = !isNarrow;
-    }
-  }
-
-  /** Забирает запомненный выбор файла и сбрасывает очередь */
-  function takeQueuedPick(): { path: string; isPreviewClick: boolean } | null {
-    const next = queuedPick;
-    queuedPick = null;
-    return next;
-  }
-
-  /**
-   * Открывает файл во вкладке. Возвращает true, когда показан файл последнего выбора: если во время
-   * чтения выбрали другой файл, открывается он, и результат относится к нему. false — пустой путь,
-   * выбор запомнен до конца текущего чтения, отмена подтверждения, ошибка чтения без запомненного выбора.
-   */
-  async function loadFile(path: string, isPreviewClick = true): Promise<boolean> {
-    if (!path) return false;
-
-    // Идёт чтение другого файла: выбор запоминается, последний перекрывает предыдущий. Проверка
-    // стоит до ветки существующей вкладки, иначе завершившееся чтение перебило бы показанный файл.
-    // Двойное нажатие по запомненному файлу закрепляет его вкладку.
-    if (loadingPath !== null && loadingPath !== path) {
-      queuedPick = {
-        path,
-        isPreviewClick:
-          queuedPick?.path === path ? queuedPick.isPreviewClick && isPreviewClick : isPreviewClick
-      };
-      return false;
-    }
-    saveError = false;
-
-    const existingTab = tabs.find((t) => t.path === path);
-    if (existingTab) {
-      if (!isPreviewClick && existingTab.isPreview) {
-        existingTab.isPreview = false;
-        tabs = [...tabs];
-      }
-      await switchTab(path);
-      return true;
-    }
-
-    if (loading && loadingPath === path) {
-      if (!isPreviewClick) {
-        pendingPins.add(path);
-      }
-      // последний выбор снова этот файл
-      queuedPick = null;
-      return false;
-    }
-
-    if (loading) return false;
-
-    loading = true;
-    loadingPath = path;
-    if (!isPreviewClick) {
-      pendingPins.add(path);
-    }
-
-    try {
-      const content = missingPaths.has(path) ? '' : await readConfigFile(path);
-
-      // Пока читался этот файл, выбрали другой: ответ отбрасывается до любых изменений вкладок
-      let next = takeQueuedPick();
-      if (next) {
-        loading = false;
-        loadingPath = null;
-        pendingPins.delete(path);
-        return loadFile(next.path, next.isPreviewClick);
-      }
-
-      // Save active tab state before leaving
-      if (activeTabPath && editorView) {
-        const currentTab = tabs.find((t) => t.path === activeTabPath);
-        if (currentTab) {
-          currentTab.scrollState = {
-            top: editorView.scrollDOM.scrollTop,
-            left: editorView.scrollDOM.scrollLeft
-          };
-          currentTab.cursorPos = editorView.state.selection.main.head;
-          currentTab.currentContent = editorView.state.doc.toString();
-          currentTab.isDirty = currentTab.currentContent !== currentTab.originalContent;
-        }
-      }
-
-      const previewTab = tabs.find((t) => t.isPreview);
-      const isPreview = isPreviewClick && !pendingPins.has(path);
-      pendingPins.delete(path);
-
-      if (isPreview) {
-        if (previewTab) {
-          if (previewTab.isDirty) {
-            if (!(await confirmUnsaved())) {
-              loading = false;
-              loadingPath = null;
-              // пользователь отменил выбор
-              queuedPick = null;
-              return false;
-            }
-            localStorage.removeItem('editor.draft.' + previewTab.path);
-          }
-          previewTab.path = path;
-          previewTab.name = path.split('/').pop() || '';
-          previewTab.originalContent = content;
-          previewTab.currentContent = content;
-          previewTab.isDirty = false;
-          previewTab.isPreview = true;
-          previewTab.scrollState = undefined;
-          previewTab.cursorPos = undefined;
-          activeTabPath = path;
-          selectedFile = path;
-        } else {
-          const newTab: EditorTab = {
-            path,
-            name: path.split('/').pop() || '',
-            originalContent: content,
-            currentContent: content,
-            isDirty: false,
-            isPreview: true
-          };
-          tabs.push(newTab);
-          activeTabPath = path;
-          selectedFile = path;
-        }
-      } else {
-        const newTab: EditorTab = {
-          path,
-          name: path.split('/').pop() || '',
-          originalContent: content,
-          currentContent: content,
-          isDirty: false,
-          isPreview: false
-        };
-        tabs.push(newTab);
-        activeTabPath = path;
-        selectedFile = path;
-      }
-      tabs = [...tabs];
-
-      originalContent = content;
-      isDirty = false;
-
-      const draft = localStorage.getItem(`editor.draft.${path}`);
-      if (draft && draft !== content) {
-        hasDraft = true;
-        draftContent = draft;
-      } else {
-        hasDraft = false;
-        draftContent = '';
-      }
-
-      loading = false;
-      loadingPath = null;
-      await tick();
-
-      // Restore scroll and cursor
-      if (editorView) {
-        if (previewTab && previewTab.cursorPos !== undefined) {
-          editorView.dispatch({
-            selection: { anchor: previewTab.cursorPos, head: previewTab.cursorPos }
-          });
-        }
-      }
-
-      // D-16, G-142-4-WR02: файл уже показан во вкладке; список копий догружается
-      // отдельно и не задерживает закрытие шторки.
-      tabs = [...tabs];
-      void loadBackups(path);
-      // выбор мог появиться, пока было открыто подтверждение
-      next = takeQueuedPick();
-      if (next) return loadFile(next.path, next.isPreviewClick);
-      return true;
-    } catch (e: any) {
-      console.error('loadFile error:', e);
-      showToast('error', $t('editor.file_load_error') + ': ' + (e?.message || e));
-      loading = false;
-      loadingPath = null;
-      const next = takeQueuedPick();
-      if (next) return loadFile(next.path, next.isPreviewClick);
-      return false;
-    }
-  }
-
-  /** Исход запроса списка копий: `ok` и `stale` — список получен, `error` — нет. */
-  type BackupsLoadResult =
-    | { kind: 'ok' }
-    | { kind: 'stale' }
-    | { kind: 'unauthorized' }
-    | { kind: 'error'; message: string };
-
-  async function loadBackups(path: string): Promise<BackupsLoadResult> {
-    if (path === selectedFile) {
-      backupsStatus = 'loading';
-      backupsStatusPath = path;
-    }
-    // Файл с именем не латиницей сохранять нельзя, копий у него не бывает, а сервер
-    // список копий для такого имени отклоняет (403): запрос не делаем, список пуст.
-    if (allFiles.find((f) => f.path === path)?.restricted) {
-      if (path !== selectedFile) return { kind: 'stale' };
-      backups = [];
-      backupsPath = path;
-      backupsStatus = 'ready';
-      backupsStatusPath = path;
-      return { kind: 'ok' };
-    }
-    try {
-      const list = await fetchBackupsList(path);
-      // Список копий грузится в фоне: ответ для уже не выбранного файла
-      // не перетирает список текущего (G-142-4-WR02). Список помечается путём файла:
-      // его видно только при совпадении с файлом в редакторе (WR-01).
-      if (path !== selectedFile) return { kind: 'stale' };
-      backups = list;
-      backupsPath = path;
-      backupsStatus = 'ready';
-      backupsStatusPath = path;
-      return { kind: 'ok' };
-    } catch (e: any) {
-      if (e?.status === 401) return { kind: 'unauthorized' };
-      // «Копий нет» и «список не получен» различаются (WR-03). Поздний сбой
-      // фонового запроса не обнуляет уже показанный список и не закрывает
-      // открытый лист (IN-02 ревью): меняется только состояние.
-      if (path === selectedFile) {
-        backupsStatus = 'error';
-        backupsStatusPath = path;
-      }
-      return { kind: 'error', message: e?.message || String(e) };
-    }
-  }
-
-  /** «Повторить» в листе копий: заново запрашивает список для файла в редакторе. */
-  async function retryBackups() {
-    if (!selectedFile) return;
-    await loadBackups(selectedFile);
-  }
-
-  async function selectBackup(backupPath: string) {
-    if (selectedBackup === backupPath) return;
-    const forPath = selectedFile;
-    selectedBackup = backupPath;
-    backupLoading = true;
-    diffGroups = [];
-    try {
-      const backupContent = await fetchBackupContent(backupPath);
-      // Ответ для другого файла или другой копии отбрасывается (WR-01)
-      if (selectedFile !== forPath || selectedBackup !== backupPath) return;
-      const currentContent = editorView ? editorView.state.doc.toString() : '';
-      diffGroups = getDiffGroups(backupContent, currentContent);
-    } catch (e: any) {
-      showToast('error', $t('editor.restore_error') + ': ' + e.message);
-    } finally {
-      backupLoading = false;
-    }
-  }
-
-  let showSaveConfirmModal = $state(false);
-  let diffChanges = $state<any[]>([]);
-
-  function downloadFile() {
-    if (!selectedFile || !editorView) return;
-    downloadContent(selectedFile.split('/').pop() || 'config', editorView.state.doc.toString());
-  }
-
-  async function checkBeforeSave() {
-    if (!selectedFile || !editorView || isReadOnly) return;
-    const content = editorView.state.doc.toString();
-
-    diffChanges = getDiff(originalContent, content);
-
-    if (diffChanges.filter((c) => c.type !== 'unchanged').length === 0) {
-      showToast('info', $t('editor.no_changes'));
-      return;
-    }
-
-    showSaveConfirmModal = true;
-  }
-
-  async function confirmSave() {
-    if (!selectedFile || !editorView || isReadOnly) return;
-
-    saving = true;
-    saveError = false;
-    saveWarnings = [];
-
-    try {
-      const content = editorView.state.doc.toString();
-
-      const res = await apiFetch(`/api/config/save?path=${encodeURIComponent(selectedFile)}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: content,
-        timeoutMs: 90_000
-      });
-
-      if (!res.ok) {
-        const text = await res.text();
-        const parsedErr = parseValidationError(text, ru ? 'ru' : 'en');
-        throw new Error(parsedErr || $t('editor.file_save_error'));
-      }
-
-      const saveJson = await res.json().catch(() => null);
-      const data = saveJson?.data ?? saveJson;
-      saveWarnings = Array.isArray(data?.warnings) ? data.warnings : [];
-
-      showSaveConfirmModal = false;
-      showToast('success', $t('editor.file_saved'));
-      originalContent = content;
-      isDirty = false;
-      saveError = false;
-
-      // Update tab state
-      const activeT = tabs.find((t) => t.path === selectedFile);
-      if (activeT) {
-        activeT.isDirty = false;
-        activeT.originalContent = content;
-        tabs = [...tabs];
-      }
-
-      localStorage.removeItem(`editor.draft.${selectedFile}`);
-      hasDraft = false;
-      draftContent = '';
-      await loadBackups(selectedFile);
-    } catch (e: any) {
-      if (e?.status === 401) return;
-      saveError = true;
-      // 409 file_managed: файл под управлением слоя, вкладка об этом не знала
-      if (e?.code === 'file_managed') handleLayerError(e);
-      else
-        showToast(
-          'error',
-          e.message === $t('editor.file_save_error')
-            ? e.message
-            : $t('editor.save_error') + ': ' + e.message
-        );
-    } finally {
-      saving = false;
-    }
-  }
-
-  async function handleSaveAndApply() {
-    if (!selectedFile || !editorView || isReadOnly) return;
-    applyLoading = true;
-    saveError = false;
-    saveWarnings = [];
-    await tick();
-    backgroundStatusText = $t('editor.saving');
-
-    try {
-      const content = editorView.state.doc.toString();
-
-      // 1. POST /api/config/save
-      const saveRes = await apiFetch(`/api/config/save?path=${encodeURIComponent(selectedFile)}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: content,
-        timeoutMs: 90_000
-      });
-
-      if (!saveRes.ok) {
-        const text = await saveRes.text();
-        const parsedErr = parseValidationError(text, ru ? 'ru' : 'en');
-        throw new Error(parsedErr || $t('editor.file_save_error'));
-      }
-
-      const saveJson = await saveRes.json().catch(() => null);
-      const data = saveJson?.data ?? saveJson;
-      saveWarnings = Array.isArray(data?.warnings) ? data.warnings : [];
-
-      originalContent = content;
-      isDirty = false;
-      saveError = false;
-      localStorage.removeItem(`editor.draft.${selectedFile}`);
-      hasDraft = false;
-      draftContent = '';
-
-      // Update tab state
-      const activeT = tabs.find((t) => t.path === selectedFile);
-      if (activeT) {
-        activeT.isDirty = false;
-        activeT.originalContent = content;
-        tabs = [...tabs];
-      }
-
-      await loadBackups(selectedFile);
-
-      // 2. Применение к ядру каталога файла: сервер сам решает, нужен ли рестарт
-      backgroundStatusText = $t('editor.restarting');
-      let result: ApplyResult;
-      try {
-        result = await applyToKernel({ path: selectedFile });
-      } catch (applyErr: any) {
-        if (applyErr?.status === 401) {
-          applyLoading = false;
-          backgroundStatusText = '';
-          return;
-        }
-        // Файл уже записан: это не ошибка сохранения
-        console.error('handleSaveAndApply apply error:', applyErr);
-        // Ответ гейта ядра ('kernel_conflict', 'kernel_inactive', 'kernel_op_in_progress'):
-        // текст уже переведён apiFetchJSON, это не сбой рестарта
-        if ((KERNEL_GATE_CODES as readonly string[]).includes(applyErr?.code)) {
-          showToast('error', applyErr.message);
-          applyLoading = false;
-          backgroundStatusText = '';
-          return;
-        }
-        const reason =
-          parseValidationError(applyErr?.message || '', $currentLang) || applyErr?.message;
-        showToast('error', $t('apply.restart_failed', { reason }), 10000, {
-          label: $t('apply.open_logs'),
-          onClick: () => {
-            window.location.hash = '#/logs';
-          }
-        });
-        applyLoading = false;
-        backgroundStatusText = '';
-        return;
-      }
-
-      if (result.outcome === 'restarted') {
-        // 3. Опрос статуса — только после реального рестарта
-        startBackgroundStatusCheck();
-      } else {
-        notifyApplyOutcome(result);
-        applyLoading = false;
-        backgroundStatusText = '';
-      }
-    } catch (e: any) {
-      applyLoading = false;
-      backgroundStatusText = '';
-      if (e?.status === 401) return;
-      console.error('handleSaveAndApply error:', e);
-      saveError = true;
-      if (e?.code === 'file_managed') handleLayerError(e);
-      else
-        showToast(
-          'error',
-          e.message === $t('editor.file_save_error')
-            ? e.message
-            : $t('editor.save_error') + ': ' + e.message
-        );
-    }
-  }
-
-  function startBackgroundStatusCheck() {
-    if (stopPollingStatus) {
-      stopPollingStatus();
-      stopPollingStatus = null;
-    }
-
-    stopPollingStatus = startServiceStatusPolling({
-      onStatusChange: (text) => {
-        backgroundStatusText = text;
-      },
-      onSuccess: () => {
-        applyLoading = false;
-        backgroundStatusText = '';
-        stopPollingStatus = null;
-      },
-      onError: () => {
-        applyLoading = false;
-        backgroundStatusText = '';
-        stopPollingStatus = null;
-      }
-    });
-  }
-
-  async function restoreBackup(backupPath: string) {
-    // Файл панели только для чтения (D-03): readOnly CodeMirror не останавливает
-    // программный dispatch, поэтому отказ здесь, как в handleInsertIntoEditor.
-    if (isReadOnly) {
-      showToast('warning', $t('editor.managed_readonly_hint'));
-      return;
-    }
-    // «Восстановить» подставляет копию только в файл, для которого её нажали.
-    // Пока открыто подтверждение или читается копия, на ПК можно открыть другой
-    // файл из колонки (лист копий при этом жив). Без сверки после каждого
-    // ожидания копия прежнего файла попала бы в новый (WR-01 ревью 19.10,
-    // T-142-36). Копия, которой уже нет в списке (ротация после «Сохранить»),
-    // тоже не восстанавливается молча.
-    const forPath = selectedFile;
-    const stillValid = () => selectedFile === forPath && visibleBackups.includes(backupPath);
-    const abortStale = () => showToast('info', $t('editor.restore_stale'));
-    if (!stillValid()) {
-      abortStale();
-      return;
-    }
-    const filename = backupPath.split('/').pop() || backupPath;
-    if (
-      !(await showConfirm({
-        title: $t('editor.restore_backup_title'),
-        objectName: filename,
-        consequence: $t('editor.restore_confirm'),
-        variant: 'warning',
-        confirmLabel: $t('editor.restore')
-      }))
-    )
-      return;
-    if (!stillValid()) {
-      abortStale();
-      return;
-    }
-
-    try {
-      const content = await fetchBackupContent(backupPath);
-      if (!stillValid()) {
-        abortStale();
-        return;
-      }
-      // Файл мог перейти под управление панели, пока шло подтверждение и чтение копии
-      if (isReadOnly) {
-        showToast('warning', $t('editor.managed_readonly_hint'));
-        return;
-      }
-
-      if (editorView) {
-        editorView.dispatch({
-          changes: {
-            from: 0,
-            to: editorView.state.doc.length,
-            insert: content
-          }
-        });
-
-        // Update active tab state
-        const activeT = tabs.find((t) => t.path === selectedFile);
-        if (activeT) {
-          activeT.currentContent = content;
-          activeT.isDirty = content !== activeT.originalContent;
-          isDirty = activeT.isDirty;
-          tabs = [...tabs];
-        }
-      }
-
-      // Close bottom backup drawer
-      drawerOpen = false;
-      selectedBackup = '';
-      diffGroups = [];
-
-      showToast('success', $t('editor.backup_restored'));
-    } catch (e: any) {
-      showToast('error', $t('editor.restore_error') + ': ' + e.message);
-    }
-  }
-
-  /**
-   * Подтверждение имени из стоп-списка XKeen: пока такой файл лежит в корне
-   * каталога Xray, XKeen отменяет запуск Xray. `serverMessage` — текст ответа
-   * сервера, если имя предсказала не клиентская проверка, а 409.
-   */
-  async function confirmStoplistName(
-    name: string,
-    word: string,
-    confirmLabelKey: string,
-    serverMessage?: string
-  ): Promise<boolean> {
-    return await showConfirm({
-      title: $t('stoplist.confirm_title'),
-      objectName: name,
-      consequence: serverMessage || $t('stoplist.confirm_consequence', { word }),
-      variant: 'warning',
-      confirmLabel: $t(confirmLabelKey),
-      cancelLabel: $t('app.cancel')
-    });
-  }
-
-  const STOPLIST_CANCELLED = Symbol('stoplist-cancelled');
-
-  /**
-   * Выполняет операцию с файлом в каталоге: имя из стоп-списка в корне Xray
-   * подтверждается до запроса; 409 xkeen_stoplist_name, которого не предсказало
-   * зеркало, приводит к тому же диалогу и повтору с флагом.
-   */
-  async function withStoplistConfirm<T>(
-    name: string,
-    targetPath: string,
-    confirmLabelKey: string,
-    run: (opts: ConfigOpOptions) => Promise<T>
-  ): Promise<T | typeof STOPLIST_CANCELLED> {
-    const word = isXrayRootPath(targetPath, xrayDir) ? matchXKeenStoplist(name) : null;
-    if (word) {
-      if (!(await confirmStoplistName(name, word, confirmLabelKey))) return STOPLIST_CANCELLED;
-      return await run({ confirmStoplist: true });
-    }
-    try {
-      return await run({});
-    } catch (e) {
-      if (e instanceof ConfigOpError && e.code === 'xkeen_stoplist_name') {
-        if (!(await confirmStoplistName(name, '', confirmLabelKey, e.message))) {
-          return STOPLIST_CANCELLED;
-        }
-        return await run({ confirmStoplist: true });
-      }
-      throw e;
-    }
-  }
-
-  async function createFile(fileName?: string) {
-    const name = fileName || newFileName;
-    if (!name) return;
-
-    const path = selectedFile
-      ? selectedFile.substring(0, selectedFile.lastIndexOf('/') + 1) + name
-      : xrayDir + '/' + name;
-
-    try {
-      const outcome = await withStoplistConfirm(name, path, 'stoplist.confirm_create', (opts) =>
-        createConfigFile(path, opts)
-      );
-      if (outcome === STOPLIST_CANCELLED) return;
-      showToast('success', $t('editor.create_file'));
-      showCreateModal = false;
-      newFileName = '';
-      await loadFiles();
-      await loadFile(path);
-    } catch (e: any) {
-      if (e?.status === 401) return;
-      showToast('error', $t('editor.create_error') + ': ' + (e as any)?.message);
-    }
-  }
-
-  function deleteFile() {
-    if (!selectedFile) return;
-    menuTarget = '';
-    void confirmDeleteFile();
-  }
-
-  /**
-   * Подтверждение удаления через общий ConfirmDialog (variant danger: 44 px кнопки на
-   * мобильных). В «Файлах» текст контракта говорит, что файл удаляется сразу, мимо черновика.
-   */
-  async function confirmDeleteFile() {
-    // цель берётся до любых await: файл меню либо файл редактора
-    const fileToDelete = actionTarget;
-    if (!fileToDelete) return;
-    const fileName = fileToDelete.split('/').pop() || fileToDelete;
-    const confirmed = await showConfirm({
-      variant: 'danger',
-      title: $t('editor.delete_file'),
-      message: $t('cfg.files.delete_message', { filename: fileName }),
-      confirmLabel: $t('editor.delete_file'),
-      cancelLabel: $t('app.cancel')
-    });
-    menuTarget = '';
-    if (!confirmed) return;
-
-    try {
-      await deleteConfigFile(fileToDelete);
-      showToast('success', $t('editor.file_deleted'));
-      await closeTab(fileToDelete, true);
-      await loadFiles();
-    } catch (e: any) {
-      if (e?.status === 401) return;
-      showToast('error', $t('editor.delete_error') + ': ' + (e as any)?.message);
-    }
-  }
-
-  async function renameFile(newName?: string) {
-    const target = newName || renameTarget;
-    const oldPath = actionTarget;
-    if (!target || !oldPath) return;
-
-    const newPath = oldPath.substring(0, oldPath.lastIndexOf('/') + 1) + target;
-
-    try {
-      const outcome = await withStoplistConfirm(
-        target,
-        newPath,
-        'stoplist.confirm_rename',
-        (opts) => renameConfigFile(oldPath, newPath, opts)
-      );
-      if (outcome === STOPLIST_CANCELLED) return;
-      showToast('success', $t('app.rename'));
-      showRenameModal = false;
-      renameTarget = '';
-      menuTarget = '';
-      // Вкладка старого пути переезжает на новый путь вместе с правками, признаком «изменено»,
-      // местом в списке и черновиком: иначе её «Сохранить» создало бы старый файл заново
-      // (todo editor-rename-keeps-old-tab, T-149-12)
-      const oldTab = tabs.find((tab) => tab.path === oldPath);
-      const movedActive = oldTab !== undefined && activeTabPath === oldPath;
-      if (oldTab) {
-        if (movedActive && editorView) {
-          // Вкладка ключуется путём: редактор пересоздаётся, позиция берётся из вкладки
-          oldTab.scrollState = {
-            top: editorView.scrollDOM.scrollTop,
-            left: editorView.scrollDOM.scrollLeft
-          };
-          oldTab.cursorPos = editorView.state.selection.main.head;
-          oldTab.currentContent = editorView.state.doc.toString();
-          oldTab.isDirty = oldTab.currentContent !== oldTab.originalContent;
-        }
-        // Вкладка с новым путём могла остаться от удалённого файла: два ключа пути недопустимы
-        const staleIndex = tabs.findIndex((tab) => tab.path === newPath);
-        if (staleIndex !== -1) tabs.splice(staleIndex, 1);
-        oldTab.path = newPath;
-        oldTab.name = newPath.split('/').pop() || target;
-        const draft = localStorage.getItem(`editor.draft.${oldPath}`);
-        if (draft !== null) localStorage.setItem(`editor.draft.${newPath}`, draft);
-        localStorage.removeItem(`editor.draft.${oldPath}`);
-        if (movedActive) {
-          activeTabPath = newPath;
-          selectedFile = newPath;
-        }
-        if (drawerPath === oldPath) drawerPath = newPath;
-        tabs = [...tabs];
-      }
-      await loadFiles();
-      if (movedActive && oldTab) {
-        // Вкладка уже показана на новом пути: файл не перечитывается, копии — нового пути
-        await tick();
-        if (editorView) {
-          if (oldTab.cursorPos !== undefined) {
-            editorView.dispatch({
-              selection: { anchor: oldTab.cursorPos, head: oldTab.cursorPos }
-            });
-          }
-          if (oldTab.scrollState) {
-            editorView.scrollDOM.scrollTop = oldTab.scrollState.top;
-            editorView.scrollDOM.scrollLeft = oldTab.scrollState.left;
-          }
-        }
-        void loadBackups(newPath);
-      } else {
-        await loadFile(newPath);
-      }
-    } catch (e: any) {
-      if (e?.status === 401) return;
-      showToast('error', $t('editor.rename_error') + ': ' + (e as any)?.message);
-    }
-  }
-
-  async function duplicateFile(file: ConfigFileInfo) {
-    const dir = file.path.substring(0, file.path.lastIndexOf('/'));
-    const siblings = (
-      dir === mihomoDir ? mihomoFiles : dir === xkeenDir ? xkeenFiles : xrayFiles
-    ).map((f) => f.name);
-    const copyName = nextDuplicateName(file.name, siblings);
-    const copyPath = `${dir}/${copyName}`;
-    try {
-      const outcome = await withStoplistConfirm(
-        copyName,
-        copyPath,
-        'stoplist.confirm_duplicate',
-        (opts) => duplicateConfigFile(file, siblings, opts)
-      );
-      if (outcome === STOPLIST_CANCELLED) return;
-      showToast('success', $t('editor.duplicate_file'));
-      await loadFiles();
-      await loadFile(outcome);
-    } catch (e: any) {
-      if (e?.status === 401) return;
-      showToast('error', e?.message || $t('editor.duplicate_error'));
-    }
-  }
-
-  async function downloadFileByName(file: ConfigFileInfo) {
-    if (file.path === selectedFile && editorView) {
-      downloadFile();
-      return;
-    }
-    try {
-      await downloadConfigFile(file);
-    } catch (err: any) {
-      showToast('error', err?.message || $t('editor.download_error'));
-    }
-  }
-
-  function deleteFileByInfo(file: ConfigFileInfo) {
-    menuTarget = file.path;
-    void confirmDeleteFile();
-  }
-
-  /**
-   * Открывает файл и лист его копий. true — файл показан во вкладке (шторку можно закрыть),
-   * false — файл не открыт. Лист относится к файлу в редакторе (CR-01, WR-03) и показывает
-   * исход запроса сам: загрузку, список, «Копий пока нет» при успешном пустом списке или
-   * ошибку с «Повторить», если список не получен. Ошибка не закрывает лист (IN-02 ревью).
-   * Возврат true по-прежнему значит «файл показан» (D-16, шторку можно закрыть).
-   */
-  async function openBackupsForFile(file: ConfigFileInfo): Promise<boolean> {
-    if (!(await loadFile(file.path))) return false;
-    // loadFile открыл запомненный выбор другого файла («последний выбор побеждает»)
-    if (selectedFile !== file.path) return true;
-    drawerPath = file.path;
-    drawerOpen = true;
-    await loadBackups(file.path);
-    return true;
-  }
-
-  function toggleSchema() {
-    schemaEnabled = !schemaEnabled;
-  }
-
-  function toggleExpertMode() {
-    expertMode = !expertMode;
-  }
-
-  function applyQuickFixes() {
-    if (!editorView || !selectedFile || isReadOnly) return;
-
-    try {
-      const content = editorView.state.doc.toString();
-      const { fixed, fixesApplied } = computeQuickFixes(content, selectedFile);
-
-      if (fixesApplied > 0) {
-        editorView.dispatch({
-          changes: { from: 0, to: editorView.state.doc.length, insert: fixed }
-        });
-        showToast('success', $t('editor.quick_fixes_applied', { count: fixesApplied }));
-      } else {
-        showToast('info', $t('editor.no_quick_fixes_needed'));
-      }
-    } catch (e) {
-      showToast('error', $t('editor.quick_fix_error', { message: (e as any)?.message ?? '' }));
-    }
-  }
-
-  function handleGeneratedOutbound(content: string) {
+  function handleGeneratedOutbound(content: string): void {
     if (!editorView) return;
     const cursor = editorView.state.selection.main.head;
-    editorView.dispatch({
-      changes: { from: cursor, insert: content }
-    });
+    editorView.dispatch({ changes: { from: cursor, insert: content } });
     showGeneratorModal = false;
   }
 
-  // Reactive file info using $derived
-  let fileType = $derived(
-    selectedFile
-      ? selectedFile.endsWith('.yaml') || selectedFile.endsWith('.yml')
-        ? 'YAML'
-        : 'JSON'
-      : ''
-  );
-
-  let detectedDraft = $state<DraftRecord | null>(null);
-  let unregisterDirty: (() => void) | null = null;
-
-  function handleRestoreSessionDraft() {
-    if (!detectedDraft?.data) return;
-    const draftData = detectedDraft.data;
-    if (Array.isArray(draftData.tabs) && draftData.tabs.length > 0) {
-      tabs = draftData.tabs.map((t: any) => ({
-        path: t.path,
-        name: t.name || t.path.split('/').pop() || '',
-        isDirty: t.isDirty !== undefined ? t.isDirty : true,
-        isPreview: false,
-        originalContent: t.originalContent || '',
-        currentContent: t.currentContent || ''
-      }));
-      if (draftData.selectedFile) {
-        selectedFile = draftData.selectedFile;
-        activeTabPath = draftData.activeTabPath || draftData.selectedFile;
-        const cur = tabs.find((t) => t.path === selectedFile);
-        if (cur && editorView) {
-          editorView.dispatch({
-            changes: { from: 0, to: editorView.state.doc.length, insert: cur.currentContent }
-          });
-        }
-      }
-      isDirty = tabs.some((t) => t.isDirty);
+  async function handleCreateSubmit(fileName: string): Promise<void> {
+    if (await saveCtrl.createFile(fileName)) {
+      showCreateModal = false;
     }
-    clearDraft('editor');
-    detectedDraft = null;
-    showToast('success', $t('draft.restored_toast'));
   }
 
-  function handleDiscardSessionDraft() {
-    clearDraft('editor');
-    detectedDraft = null;
-    showToast('info', $t('draft.discarded_toast'));
+  async function handleRenameSubmit(newName: string): Promise<void> {
+    const oldPath = actionTarget;
+    if (await saveCtrl.renameFile(oldPath, newName)) {
+      showRenameModal = false;
+      renameTarget = '';
+      menuTarget = '';
+    }
   }
 
-  /** Открывает файл, который попросила другая страница, и сбрасывает запрос. */
-  function consumeOpenRequest(requested: string) {
+  function consumeOpenRequest(requested: string): void {
     editorOpenRequest.set(null);
-    void loadFile(requested, false);
+    void tabsStore.loadFile(requested, false);
   }
 
-  // «Файлы» живут, пока открыт раздел: запрос открытия файла приходит и после монтирования.
-  // Он берётся, только когда вкладка показана, — иначе его перехватила бы скрытая вкладка.
   $effect(() => {
     if (!active) return;
     const requested = $editorOpenRequest;
@@ -1420,110 +327,59 @@
     untrack(() => consumeOpenRequest(requested));
   });
 
-  onMount(() => {
-    loadFiles();
-
-    const draft = getDraft('editor');
-    if (draft) {
-      detectedDraft = draft;
+  function trackMobileWorkspaceTop(node: HTMLDivElement) {
+    if (!active || !isNarrow || tabsStore.tabs.length === 0) {
+      node.style.removeProperty('--editor-mobile-top');
+      return () => {
+        node.style.removeProperty('--editor-mobile-top');
+      };
     }
-
-    unregisterDirty = registerDirtySource('editor', {
-      name: $t('cfg.tab.files'),
-      isDirty: () => isDirty || tabs.some((t) => t.isDirty),
-      onSave: async () => {
-        if (selectedFile && editorView) {
-          await confirmSave();
-          return !isDirty;
-        }
-        return true;
-      },
-      getDraft: () => ({
-        selectedFile,
-        activeTabPath,
-        tabs: tabs.map((t) => ({
-          path: t.path,
-          name: t.name,
-          currentContent:
-            t.path === selectedFile && editorView
-              ? editorView.state.doc.toString()
-              : t.currentContent,
-          originalContent: t.originalContent,
-          isDirty: t.isDirty
-        }))
-      }),
-      restoreDraft: (draftRecord) => {
-        if (draftRecord?.data) {
-          detectedDraft = draftRecord;
-          handleRestoreSessionDraft();
-        }
+    const updateTop = () => {
+      const top = Math.round(node.getBoundingClientRect().top + window.scrollY);
+      if (top > 0) {
+        node.style.setProperty('--editor-mobile-top', `${top}px`);
       }
-    });
+    };
+    updateTop();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateTop) : null;
+    const container = node.closest('.container') ?? node.parentElement;
+    if (ro && container) ro.observe(container);
+    window.addEventListener('resize', updateTop, { passive: true });
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateTop);
+      node.style.removeProperty('--editor-mobile-top');
+    };
+  }
+
+  onMount(() => {
+    void loadScopedFiles();
+    tabsStore.initDirtyRegistry();
   });
 
   onDestroy(() => {
-    if (unregisterDirty) {
-      unregisterDirty();
-      unregisterDirty = null;
-    }
-    if (stopPollingStatus) {
-      stopPollingStatus();
-      stopPollingStatus = null;
-    }
+    tabsStore.dispose();
+    backupsCtrl.dispose();
+    saveCtrl.dispose();
   });
 </script>
 
 <svelte:window onkeydown={handleGlobalKeydown} />
 
-{#snippet headerActions()}
-  <EditorHeaderActions
-    {saveStatusState}
-    {selectedFile}
-    {loading}
-    {saving}
-    {applyLoading}
-    onReloadFile={() => loadFile(selectedFile)}
-    onSaveFile={checkBeforeSave}
-    onSaveAndApply={handleSaveAndApply}
-    managedReadOnly={isReadOnly}
-    immediate={Boolean(
-      activeFileInfo && (activeFileInfo.owner === 'xkeen' || activeFileInfo.owner === 'user')
-    )}
-    saveDisabledReason={isRestricted ? $t('cfg.files.restricted_title') : undefined}
-    embedded
-  />
-{/snippet}
-
 <div class="editor-embedded">
-  <!-- Шапка «Файлов»: на ≤768 px при открытых вкладках кнопка «Файлы» открывает лист списка слева (EDT-02);
-       на пустом экране остаётся единственная CTA «Показать файлы» в .editor-empty-actions -->
-  <div class="editor-embedded-head">
-    {#if isNarrow && tabs.length > 0}
-      <Button
-        variant="secondary"
-        size="sm"
-        class="files-sheet-toggle"
-        aria-expanded={showSidebar}
-        onclick={() => (showSidebar = !showSidebar)}
-      >
-        <Icon name="folder" size={16} />
-        {$t('editor.tab_files')}
-      </Button>
-    {/if}
-    {@render headerActions()}
-  </div>
-
-  {#if detectedDraft}
+  {#if tabsStore.detectedDraft}
     <DraftRestoreBanner
-      timestamp={detectedDraft.timestamp}
-      onRestore={handleRestoreSessionDraft}
-      onDiscard={handleDiscardSessionDraft}
+      timestamp={tabsStore.detectedDraft.timestamp}
+      onRestore={tabsStore.handleRestoreSessionDraft}
+      onDiscard={tabsStore.handleDiscardSessionDraft}
     />
   {/if}
 
-  <!-- Workspace with Resizable Splitter (EDIT-02) -->
-  <div class="editor-workspace">
-    <!-- Панель списка: колонка рядом с кодом, до 768 px — лист поверх редактора -->
+  <!-- Workspace with Resizable Splitter (EDIT-02, CFG2-04): единая внешняя карточка -->
+  <div
+    {@attach trackMobileWorkspaceTop}
+    class={['card card-flush editor-workspace', { 'has-tabs': tabsStore.tabs.length > 0 }]}
+  >
     <ResponsiveSidebarPanel
       open={showSidebar && active}
       overlay={isNarrow}
@@ -1538,41 +394,38 @@
         xrayFiles={xrayList}
         mihomoFiles={mihomoList}
         {xkeenFiles}
+        xrayDir={saveCtrl.xrayDir}
         status={filesStatus}
         onRetry={() => void loadScopedFiles()}
-        {selectedFile}
+        selectedFile={tabsStore.selectedFile}
         activeKernel={$activeKernelName}
-        loadingPath={treeBusyPath}
+        loadingPath={tabsStore.treeBusyPath}
         onLoadFile={async (path, isPreviewClick) => {
-          const opened = await loadFile(path, isPreviewClick);
-          // D-16: шторка закрывается только после того, как файл показан во вкладке; при отмене
-          // подтверждения и ошибке чтения она остаётся открытой. Выбор во время чтения запоминается
-          // и откроется по окончании: шторку закроет обработчик первого нажатия, когда покажет
-          // последний выбранный файл
+          const opened = await tabsStore.loadFile(path, isPreviewClick);
           if (opened && isNarrow) showSidebar = false;
         }}
         onCreateFile={() => {
           showCreateModal = true;
-          newFileName = '';
         }}
         onRenameFile={(f) => {
           menuTarget = f.path;
           renameTarget = f.name;
           showRenameModal = true;
         }}
-        onDuplicateFile={duplicateFile}
-        onDownloadFile={downloadFileByName}
-        onDeleteFile={deleteFileByInfo}
+        onDuplicateFile={(f) => void saveCtrl.duplicateFile(f)}
+        onDownloadFile={(f) => void saveCtrl.downloadFileByName(f)}
+        onDeleteFile={(f) => {
+          menuTarget = '';
+          void saveCtrl.confirmDeleteFile(f.path);
+        }}
         onViewBackups={async (file) => {
-          // D-16: шторка закрывается только после того, как файл показан, как у onLoadFile
-          const opened = await openBackupsForFile(file);
+          const opened = await backupsCtrl.openBackupsForFile(file);
           if (opened && isNarrow) showSidebar = false;
         }}
       />
     </ResponsiveSidebarPanel>
 
-    <!-- Main Editor Card -->
-    {#if tabs.length === 0}
+    {#if tabsStore.tabs.length === 0}
       <div class="editor-empty-card">
         <div class="editor-empty-content">
           <EmptyState
@@ -1585,28 +438,26 @@
           />
           <div class="editor-empty-actions">
             <!-- На ≤768 px кнопка остаётся под бэкдропом: overlayLock возвращает фокус
-                 после Escape, «Закрыть» и фона только на элемент в разметке (G149-07, WR-05).
-                 На ПК при видимой колонке кнопки нет. -->
+                 после Escape, «Закрыть» и фона только на элемент в разметке (G149-07, WR-05). -->
             {#if !showSidebar || isNarrow}
-              <button
-                class="btn btn-secondary"
+              <Button
+                variant="secondary"
                 aria-expanded={showSidebar}
                 onclick={() => (showSidebar = true)}
               >
                 <Icon name="folder" size={16} />
                 {$t('editor.show_files')}
-              </button>
+              </Button>
             {/if}
-            <button
-              class="btn btn-primary"
+            <Button
+              variant="primary"
               onclick={() => {
                 showCreateModal = true;
-                newFileName = '';
               }}
             >
               <Icon name="add" size={16} />
               {$t('editor.create_file')}
-            </button>
+            </Button>
           </div>
 
           {#if !isTouchLayout}
@@ -1614,12 +465,12 @@
               <span class="shortcut-item">
                 <kbd>{isMac ? '⌘' : 'Ctrl'}+S</kbd> <span>{$t('editor.to_save')}</span>
               </span>
-              <span class="shortcut-dot">•</span>
+              <span class="shortcut-dot" aria-hidden="true">•</span>
               <span class="shortcut-item">
                 <kbd>{isMac ? '⌘' : 'Ctrl'}+F</kbd>
                 <span>{$t('editor.shortcut_search')}</span>
               </span>
-              <span class="shortcut-dot">•</span>
+              <span class="shortcut-dot" aria-hidden="true">•</span>
               <span class="shortcut-item">
                 <kbd>{isMac ? '⌘' : 'Ctrl'}+Z</kbd>
                 <span>{$t('editor.shortcut_undo')}</span>
@@ -1630,137 +481,125 @@
       </div>
     {:else}
       <div class="editor-main-card">
-        <!-- Level 2 Subhead Bar (EDIT-01) -->
         <EditorToolbar
           {showSidebar}
-          {tabs}
-          {activeTabPath}
-          {selectedFile}
-          {hasDraft}
-          {fileType}
+          tabs={tabsStore.tabs}
+          activeTabPath={tabsStore.activeTabPath}
+          selectedFile={tabsStore.selectedFile}
+          hasDraft={tabsStore.hasDraft}
+          fileType={tabsStore.fileType}
           activeKernel={$activeKernelName}
+          {saveStatusState}
+          loading={tabsStore.loading}
+          saving={saveCtrl.saving}
+          applyLoading={saveCtrl.applyLoading}
+          immediate={Boolean(
+            activeFileInfo && (activeFileInfo.owner === 'xkeen' || activeFileInfo.owner === 'user')
+          )}
+          saveDisabledReason={isRestricted ? $t('cfg.files.restricted_title') : undefined}
+          embedded
           onToggleSidebar={() => (showSidebar = !showSidebar)}
-          onSwitchTab={switchTab}
-          onPinTab={pinTab}
-          onCloseTab={closeTab}
-          onRestoreDraft={restoreDraft}
-          onDiscardDraft={discardDraft}
-          onDownloadFile={downloadFile}
+          onSwitchTab={(path) => void tabsStore.switchTab(path)}
+          onPinTab={tabsStore.pinTab}
+          onCloseTab={(path) => void tabsStore.closeTab(path)}
+          onRestoreDraft={tabsStore.restoreDraft}
+          onDiscardDraft={tabsStore.discardDraft}
+          onDownloadFile={saveCtrl.downloadFile}
           onRenameFile={() => {
             menuTarget = '';
             showRenameModal = true;
-            renameTarget = selectedFile.split('/').pop() || '';
+            renameTarget = tabsStore.selectedFile.split('/').pop() || '';
           }}
           onOpenGenerator={() => (showGeneratorModal = true)}
-          onApplyQuickFixes={applyQuickFixes}
-          onDeleteFile={deleteFile}
+          onApplyQuickFixes={saveCtrl.applyQuickFixes}
+          onDeleteFile={() => {
+            menuTarget = '';
+            void saveCtrl.confirmDeleteFile(tabsStore.selectedFile);
+          }}
+          onReloadFile={() => void tabsStore.reloadFile(tabsStore.selectedFile)}
+          onSaveFile={saveCtrl.checkBeforeSave}
+          onSaveAndApply={() => void saveCtrl.handleSaveAndApply()}
           managedReadOnly={isReadOnly}
         />
 
-        <EditorBreadcrumbs {breadcrumbs} onJump={jumpToSegment} />
+        <EditorBreadcrumbs breadcrumbs={tabsStore.breadcrumbs} onJump={jumpToSegment} />
 
-        <PreflightWarnings
-          warnings={saveWarnings}
-          onDismiss={() => {
-            saveWarnings = [];
-          }}
-        />
+        <PreflightWarnings warnings={saveCtrl.saveWarnings} onDismiss={saveCtrl.dismissWarnings} />
 
         {#if managedFile && isManagedReadOnly && !managedFile.state?.startsWith('drift_')}
           <ManagedFileBanner file={managedFile} />
         {/if}
 
-        {#if aboveCode && (activeTabPath || selectedFile)}
-          {@render aboveCode(activeTabPath || selectedFile, activeFileInfo)}
+        {#if aboveCode && (tabsStore.activeTabPath || tabsStore.selectedFile)}
+          {@render aboveCode(tabsStore.activeTabPath || tabsStore.selectedFile, activeFileInfo)}
         {/if}
 
-        <!-- CodeMirror editor component -->
         <div class="editor-cm-host">
-          {#if loading}
+          {#if tabsStore.loading}
             <div class="editor-loading-overlay">
               <Spinner size={24} />
             </div>
           {/if}
-          {#each tabs as tab (tab.path)}
-            {#if tab.path === activeTabPath}
+          {#each tabsStore.tabs as tab (tab.path)}
+            {#if tab.path === tabsStore.activeTabPath}
               <CodeMirrorEditor
                 content={tab.currentContent}
                 path={tab.path}
                 {expertMode}
                 {schemaEnabled}
                 readOnly={isReadOnly}
+                dirty={tabsStore.isDirty}
+                saving={saveCtrl.saving || saveCtrl.applyLoading}
                 bind:view={editorView}
-                onContentChange={(newContent) => {
-                  tab.currentContent = newContent;
-                  tab.isDirty = newContent !== tab.originalContent;
-                  isDirty = tab.isDirty;
-                  saveError = false;
-
-                  if (tab.isPreview) {
-                    tab.isPreview = false;
-                    tabs = [...tabs];
-                  }
-
-                  if (isDirty) {
-                    localStorage.setItem(`editor.draft.${tab.path}`, newContent);
-                  } else {
-                    localStorage.removeItem(`editor.draft.${tab.path}`);
-                  }
-                }}
-                onCursorChange={(line, col, pos, state) => {
-                  cursorLine = line;
-                  cursorCol = col;
-                  const isYaml = tab.path.endsWith('.yaml') || tab.path.endsWith('.yml');
-                  breadcrumbs = buildPathAtCursor(state, pos, isYaml);
-                }}
-                onSave={checkBeforeSave}
+                onContentChange={(newContent) => tabsStore.updateContent(tab, newContent)}
+                onCursorChange={(line, col, pos, state) =>
+                  tabsStore.updateCursor(tab.path, line, col, pos, state)}
+                onSave={saveCtrl.checkBeforeSave}
               />
             {/if}
           {/each}
         </div>
 
-        <!-- Status Bar (EDIT-05, EDIT-06) -->
         <EditorStatusBar
-          {cursorLine}
-          {cursorCol}
+          cursorLine={tabsStore.cursorLine}
+          cursorCol={tabsStore.cursorCol}
           {isMac}
           {schemaEnabled}
           {expertMode}
-          {applyLoading}
-          {backgroundStatusText}
-          backupCount={visibleBackups.length}
-          backupsStatus={statusBarBackups}
-          drawerOpen={drawerVisible}
+          applyLoading={saveCtrl.applyLoading}
+          backgroundStatusText={saveCtrl.backgroundStatusText}
+          backupCount={backupsCtrl.visibleBackups.length}
+          backupsStatus={backupsCtrl.statusBarBackups}
+          drawerOpen={backupsCtrl.drawerVisible}
           hasApplies={Boolean(managedFile?.owner === 'panel' && appliesFor)}
-          onToggleSchema={toggleSchema}
-          onToggleExpertMode={toggleExpertMode}
-          onToggleDrawer={() => {
-            drawerPath = selectedFile;
-            drawerOpen = !drawerVisible;
-          }}
+          onToggleSchema={() => (schemaEnabled = !schemaEnabled)}
+          onToggleExpertMode={() => (expertMode = !expertMode)}
+          onToggleDrawer={backupsCtrl.toggleDrawer}
         />
 
-        <!-- Bottom Drawer -->
-        {#if drawerVisible}
+        {#if backupsCtrl.drawerVisible}
           {#snippet panelAppliesSnippet()}
-            {#if appliesFor && selectedFile}
-              {@render appliesFor(selectedFile, editorView ? editorView.state.doc.toString() : '')}
+            {#if appliesFor && tabsStore.selectedFile}
+              {@render appliesFor(
+                tabsStore.selectedFile,
+                editorView ? editorView.state.doc.toString() : ''
+              )}
             {/if}
           {/snippet}
           <BackupSidebar
-            backups={visibleBackups}
-            status={visibleBackupsStatus}
-            onRetry={retryBackups}
-            {selectedBackup}
-            {diffGroups}
-            {backupLoading}
+            backups={backupsCtrl.visibleBackups}
+            status={backupsCtrl.visibleBackupsStatus}
+            onRetry={() => void backupsCtrl.retryBackups()}
+            selectedBackup={backupsCtrl.selectedBackup}
+            diffGroups={backupsCtrl.diffGroups}
+            backupLoading={backupsCtrl.backupLoading}
             restoreDisabled={isReadOnly}
             panelApplies={managedFile?.owner === 'panel' && appliesFor
               ? panelAppliesSnippet
               : undefined}
-            onSelectBackup={selectBackup}
-            onRestoreBackup={restoreBackup}
-            onclose={() => (drawerOpen = false)}
+            onSelectBackup={(b) => void backupsCtrl.selectBackup(b)}
+            onRestoreBackup={(b) => void backupsCtrl.restoreBackup(b)}
+            onclose={backupsCtrl.closeDrawer}
           />
         {/if}
       </div>
@@ -1773,11 +612,13 @@
   createOpen={showCreateModal}
   renameOpen={showRenameModal}
   initialRenameValue={renameTarget}
-  {xrayDir}
-  createDir={selectedFile ? selectedFile.substring(0, selectedFile.lastIndexOf('/')) : xrayDir}
+  xrayDir={saveCtrl.xrayDir}
+  createDir={tabsStore.selectedFile
+    ? tabsStore.selectedFile.substring(0, tabsStore.selectedFile.lastIndexOf('/'))
+    : saveCtrl.xrayDir}
   renameDir={actionTarget ? actionTarget.substring(0, actionTarget.lastIndexOf('/')) : ''}
-  onCreate={createFile}
-  onRename={renameFile}
+  onCreate={(name) => void handleCreateSubmit(name)}
+  onRename={(name) => void handleRenameSubmit(name)}
   onCloseCreate={() => (showCreateModal = false)}
   onCloseRename={() => {
     showRenameModal = false;
@@ -1792,17 +633,15 @@
 />
 
 <SaveConfirmModal
-  open={showSaveConfirmModal}
-  {originalContent}
+  open={saveCtrl.showSaveConfirmModal}
+  originalContent={tabsStore.originalContent}
   currentContent={editorView ? editorView.state.doc.toString() : ''}
-  {saving}
-  onConfirm={confirmSave}
-  onclose={() => (showSaveConfirmModal = false)}
+  saving={saveCtrl.saving}
+  onConfirm={() => void saveCtrl.confirmSave()}
+  onclose={() => (saveCtrl.showSaveConfirmModal = false)}
 />
 
 <style>
-  /* Вкладка «Файлы»: страница прокручивается обычным образом,
-     список и код прокручиваются внутри области заданной высоты */
   .editor-embedded {
     display: flex;
     flex-direction: column;
@@ -1810,34 +649,9 @@
     min-width: 0;
   }
 
-  .editor-embedded-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: var(--spacing-2);
-    min-width: 0;
-  }
-
-  .editor-embedded-head > :global(:last-child) {
-    margin-left: auto;
-  }
-
   .editor-embedded .editor-workspace {
     flex: none;
-    height: clamp(420px, calc(100dvh - 340px), 860px);
-  }
-
-  .editor-embedded-head :global(.files-sheet-toggle) {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-2);
-    min-height: 44px;
-  }
-
-  :global(.page-header-actions .tabs) {
-    margin-bottom: 0;
-    border-bottom: none;
+    height: clamp(420px, calc(100dvh - 300px), 860px);
   }
 
   .editor-workspace {
@@ -1858,8 +672,6 @@
     height: 100%;
     min-height: 0;
     background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
     overflow: hidden;
     position: relative;
   }
@@ -1899,8 +711,6 @@
     height: 100%;
     min-height: 0;
     background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
     overflow: hidden;
     position: relative;
     padding: var(--spacing-8) var(--spacing-6);
@@ -1933,14 +743,6 @@
     gap: var(--spacing-3);
     margin-top: var(--spacing-5);
     flex-wrap: wrap;
-  }
-
-  .editor-empty-actions .btn {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-2);
-    padding: var(--spacing-2) var(--spacing-4);
-    font-size: var(--font-size-sm);
   }
 
   .editor-empty-shortcuts {
@@ -1979,13 +781,26 @@
   }
 
   @media (max-width: 768px) {
-    .editor-embedded .editor-workspace {
+    .editor-embedded .editor-workspace:not(.has-tabs) {
       height: auto;
-      min-height: max(420px, 70dvh);
+      min-height: max(360px, 58dvh);
     }
 
-    .editor-embedded .editor-main-card {
-      height: auto;
+    .editor-embedded .editor-workspace.has-tabs {
+      height: clamp(
+        320px,
+        calc(
+          100dvh - var(--editor-mobile-top, calc(var(--mhdr-total) + 208px)) - var(--dock-space) -
+            var(--spacing-3)
+        ),
+        780px
+      );
+    }
+
+    .editor-embedded .editor-workspace.has-tabs .editor-main-card {
+      height: 100%;
+      min-height: 0;
+      overflow: hidden;
     }
 
     .editor-empty-card {

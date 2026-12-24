@@ -259,7 +259,7 @@ test(
         `ядро остановлено: вкладка ${tab} раздела`
       ).toBeVisible({ timeout: T.page });
     }
-    await expect(page.getByTestId('config-draftbar')).toBeVisible();
+    await expect(page.getByTestId('config-draftbar')).toHaveCount(0);
     await expect(page.locator('.api-offline')).toHaveCount(0);
     await expect(page.getByTestId('kernel-conflict-gate')).toHaveCount(0);
     await page.goto('/#/services');

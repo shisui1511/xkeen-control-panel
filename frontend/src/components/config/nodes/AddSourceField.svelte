@@ -35,9 +35,19 @@
     );
   }
 
+  interface Props {
+    /** Перетаскивание файла над всей вкладкой «Узлы» раскрывает и подсвечивает поле. */
+    externalDragging?: boolean;
+    /** Уведомление родителя о сбросе файлов прямо на карточку. */
+    ondropcomplete?: () => void;
+  }
+
+  let { externalDragging = false, ondropcomplete }: Props = $props();
+
   let text = $state('');
   let files = $state<PreviewFile[]>([]);
   let dragging = $state(false);
+  let focused = $state(false);
   let isTouch = $state(false);
   const uid = $props.id();
 
@@ -65,6 +75,8 @@
   const hasInput = $derived(text.trim() !== '' || files.length > 0);
   // Ошибка без ввода (слишком большой файл) тоже показывается в области предпросмотра
   const showPreview = $derived(hasInput || error !== null);
+  const isDragging = $derived(!adding && (dragging || externalDragging));
+  const isExpanded = $derived(focused || hasInput || isDragging || showPreview || announce !== '');
   const nothingRecognized = $derived(
     !loading &&
       preview !== null &&
@@ -79,6 +91,12 @@
   /** В поле есть ввод или идёт добавление: мастер не сворачивает шаг под пользователем. */
   export function isBusy(): boolean {
     return hasInput || adding;
+  }
+
+  /** Принять файлы из перетаскивания на всей вкладке «Узлы». */
+  export function acceptFiles(list: File[]): void {
+    if (adding || list.length === 0) return;
+    void addFiles(list);
   }
 
   function cancel() {
@@ -153,9 +171,22 @@
       return;
     }
     cancel();
+    const mine = seq;
     loading = true;
     const read: PreviewFile[] = [];
-    for (const f of list) read.push({ name: f.name, content: await f.text() });
+    try {
+      for (const f of list) {
+        const content = await f.text();
+        if (mine !== seq) return;
+        read.push({ name: f.name, content });
+      }
+    } catch (e) {
+      if (mine !== seq) return;
+      loading = false;
+      error = errorFromThrown(e);
+      return;
+    }
+    if (mine !== seq) return;
     files = [...files, ...read];
     void run();
   }
@@ -208,8 +239,19 @@
   function onDrop(e: DragEvent) {
     if (adding || !hasFiles(e)) return;
     e.preventDefault();
+    e.stopPropagation();
     dragging = false;
+    ondropcomplete?.();
     void addFiles(Array.from(e.dataTransfer?.files ?? []));
+  }
+
+  function onFocusIn() {
+    focused = true;
+  }
+
+  function onFocusOut(e: FocusEvent) {
+    if (e.relatedTarget instanceof Node && cardEl?.contains(e.relatedTarget)) return;
+    focused = false;
   }
 
   function onPaste() {
@@ -291,11 +333,16 @@
     };
   }
 
-  // Высота поля растёт с содержимым от 3 до 8 строк, дальше — внутренняя прокрутка
+  // В свёрнутой полосе поле однострочное; в раскрытом состоянии растёт от 3 до 8 строк
   $effect(() => {
     void text;
+    const expanded = isExpanded;
     const el = inputEl;
     if (!el) return;
+    if (!expanded) {
+      el.style.height = '';
+      return;
+    }
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight}px`;
   });
@@ -306,104 +353,124 @@
 <!-- Вся карточка — зона перетаскивания файла; клавиатурная замена — кнопка «Выбрать файл» -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <section
-  class={['card add-card', { 'add-dragging': dragging }]}
+  class={['card add-card', { 'add-compact': !isExpanded, 'add-dragging': isDragging }]}
   data-testid="nodes-add"
   {@attach registerCard}
+  onfocusin={onFocusIn}
+  onfocusout={onFocusOut}
   ondragenter={onDragOver}
   ondragover={onDragOver}
   ondragleave={onDragLeave}
   ondrop={onDrop}
 >
-  <label class="add-label" for="nodes-add-input">{$t('cfg.nodes.add_title')}</label>
-  <textarea
-    id="nodes-add-input"
-    name="nodes-add-input"
-    class="input add-input"
-    rows="3"
-    readonly={adding}
-    spellcheck="false"
-    autocomplete="off"
-    autocapitalize="off"
-    aria-describedby="nodes-add-hint"
-    aria-invalid={hasTextError ? 'true' : undefined}
-    placeholder={$t(isTouch ? 'cfg.nodes.add_placeholder_touch' : 'cfg.nodes.add_placeholder')}
-    value={text}
-    {@attach registerInput}
-    oninput={onInput}
-    onpaste={onPaste}></textarea>
+  <label class={['add-label', { 'sr-only': !isExpanded }]} for="nodes-add-input">
+    {$t('cfg.nodes.add_title')}
+  </label>
 
-  <div class="add-files-row">
-    <input
-      {@attach registerFile}
-      id="{uid}-file"
-      name="nodes-add-file"
-      type="file"
-      class="add-file-input"
-      accept=".conf,.vpn,.yaml,.yml,.json,.txt"
-      multiple
-      disabled={adding}
-      tabindex="-1"
-      aria-hidden="true"
-      data-testid="nodes-add-file"
-      onchange={onPickFiles}
-    />
-    <Button
-      variant="secondary"
-      disabled={adding}
-      testid="nodes-add-pick"
-      onclick={() => fileEl?.click()}
-    >
-      <Icon name="upload" size={14} />
-      {$t('cfg.nodes.btn_choose_file')}
-    </Button>
-    <span id="nodes-add-hint" class="add-formats" data-testid="nodes-add-hint">
-      {dragging ? $t('cfg.nodes.drop_hint') : $t('cfg.nodes.add_formats')}
-    </span>
+  <input
+    {@attach registerFile}
+    id="{uid}-file"
+    name="nodes-add-file"
+    type="file"
+    class="add-file-input"
+    accept=".conf,.vpn,.yaml,.yml,.json,.txt"
+    multiple
+    disabled={adding}
+    tabindex="-1"
+    aria-hidden="true"
+    data-testid="nodes-add-file"
+    onchange={onPickFiles}
+  />
+
+  <div class={['add-input-row', { 'add-input-row-compact': !isExpanded }]}>
+    <textarea
+      id="nodes-add-input"
+      name="nodes-add-input"
+      class={['input add-input', { 'add-input-compact': !isExpanded }]}
+      rows={isExpanded ? 3 : 1}
+      readonly={adding}
+      spellcheck="false"
+      autocomplete="off"
+      autocapitalize="off"
+      aria-describedby="nodes-add-hint"
+      aria-invalid={hasTextError ? 'true' : undefined}
+      placeholder={$t(isTouch ? 'cfg.nodes.add_placeholder_touch' : 'cfg.nodes.add_placeholder')}
+      value={text}
+      {@attach registerInput}
+      oninput={onInput}
+      onpaste={onPaste}></textarea>
+
+    <div class={['add-files-row', { 'add-files-row-compact': !isExpanded }]}>
+      <Button
+        variant="secondary"
+        size={isExpanded ? 'md' : 'sm'}
+        class={isExpanded ? undefined : 'add-pick-compact'}
+        disabled={adding}
+        testid="nodes-add-pick"
+        onclick={() => fileEl?.click()}
+      >
+        <Icon name="upload" size={14} />
+        {$t('cfg.nodes.btn_choose_file')}
+      </Button>
+      <span
+        id="nodes-add-hint"
+        class={isExpanded ? 'add-formats' : 'sr-only'}
+        data-testid="nodes-add-hint"
+      >
+        {isDragging ? $t('cfg.nodes.drop_hint') : $t('cfg.nodes.add_formats')}
+      </span>
+    </div>
   </div>
 
-  {#if files.length > 0}
-    <ul class="add-files" data-testid="nodes-add-files" {@attach registerFilesList}>
-      {#each files as f, i (i)}
-        <li class="badge badge-neutral add-file">
-          <span class="add-file-name">{f.name}</span>
-          <button
-            type="button"
-            class="add-file-remove"
-            disabled={adding}
-            aria-label={$t('cfg.nodes.file_remove', { name: f.name })}
-            onclick={() => void removeFile(i)}
-          >
-            <Icon name="close" size={12} />
-          </button>
-        </li>
-      {/each}
-    </ul>
-  {/if}
+  {#if isExpanded}
+    <p class="add-amnezia-hint" data-testid="nodes-add-amnezia-hint">
+      {$t('cfg.nodes.add_amnezia_hint')}
+    </p>
 
-  {#if showPreview}
-    <AddPreview {preview} {loading} {error} />
-  {/if}
+    {#if files.length > 0}
+      <ul class="add-files" data-testid="nodes-add-files" {@attach registerFilesList}>
+        {#each files as f, i (i)}
+          <li class="badge badge-neutral add-file">
+            <span class="add-file-name">{f.name}</span>
+            <button
+              type="button"
+              class="add-file-remove"
+              disabled={adding}
+              aria-label={$t('cfg.nodes.file_remove', { name: f.name })}
+              onclick={() => void removeFile(i)}
+            >
+              <Icon name="close" size={12} />
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
 
-  <div class="add-actions">
-    <Button
-      variant="primary"
-      disabled={!canAdd}
-      loading={adding}
-      title={$applyRunning ? $t('cfg.nodes.apply_running') : undefined}
-      testid="nodes-add-submit"
-      onclick={() => void add()}
-    >
-      {$t('cfg.nodes.add_btn')}
-    </Button>
-    <Button
-      variant="secondary"
-      disabled={!showPreview || adding}
-      testid="nodes-add-clear"
-      onclick={onClear}
-    >
-      {$t('cfg.nodes.btn_clear')}
-    </Button>
-  </div>
+    {#if showPreview}
+      <AddPreview {preview} {loading} {error} />
+    {/if}
+
+    <div class="add-actions">
+      <Button
+        variant="primary"
+        disabled={!canAdd}
+        loading={adding}
+        title={$applyRunning ? $t('cfg.nodes.apply_running') : undefined}
+        testid="nodes-add-submit"
+        onclick={() => void add()}
+      >
+        {$t('cfg.nodes.add_btn')}
+      </Button>
+      <Button
+        variant="secondary"
+        disabled={!showPreview || adding}
+        testid="nodes-add-clear"
+        onclick={onClear}
+      >
+        {$t('cfg.nodes.btn_clear')}
+      </Button>
+    </div>
+  {/if}
 
   <p
     class={['add-done', { 'sr-only': !announce }]}
@@ -430,9 +497,32 @@
       background-color var(--transition-fast);
   }
 
+  .add-card.add-compact {
+    gap: 0;
+    padding: var(--spacing-2) var(--spacing-3);
+  }
+
   .add-card.add-dragging {
     border-color: var(--accent);
     background: var(--accent-soft);
+  }
+
+  .add-input-row {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-2);
+    min-width: 0;
+  }
+
+  .add-input-row.add-input-row-compact {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--spacing-2);
+  }
+
+  .add-input-row :global(.add-pick-compact) {
+    flex-shrink: 0;
+    white-space: nowrap;
   }
 
   .add-files-row {
@@ -440,6 +530,19 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--spacing-2) var(--spacing-3);
+  }
+
+  .add-files-row.add-files-row-compact {
+    flex-shrink: 0;
+    flex-wrap: nowrap;
+  }
+
+  .add-amnezia-hint {
+    margin: 0;
+    font-size: var(--font-size-xs);
+    line-height: var(--leading-normal);
+    color: var(--fg-dim);
+    overflow-wrap: anywhere;
   }
 
   .add-file-input {
@@ -534,6 +637,16 @@
     overflow-y: auto;
   }
 
+  .add-input.add-input-compact {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: var(--input-h);
+    max-height: var(--input-h);
+    padding: var(--spacing-1-5) var(--spacing-3);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
   .add-actions {
     display: flex;
     flex-wrap: wrap;
@@ -561,6 +674,11 @@
       max-height: calc(8lh + var(--spacing-4));
     }
 
+    .add-input.add-input-compact {
+      min-height: var(--input-h);
+      max-height: var(--input-h);
+    }
+
     .add-files {
       gap: var(--spacing-1-5);
     }
@@ -568,6 +686,16 @@
     .add-file-remove {
       width: 44px;
       height: 44px;
+    }
+  }
+
+  @media (max-width: 480px) {
+    .add-input-row.add-input-row-compact {
+      flex-wrap: wrap;
+    }
+
+    .add-input-row :global(.add-pick-compact) {
+      width: 100%;
     }
   }
 

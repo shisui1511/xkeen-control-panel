@@ -160,6 +160,25 @@ test(
       const { autoId, targetId, ruleId } = await seedReferenced(page, 'A');
 
       await openGroups(page);
+      // CFG2-02: на 1440×900 свёрнутые карточки групп раскладываются в 2 колонки
+      const groupCards = page.locator('[data-testid="groups-list"] > [data-testid^="group-card-"]');
+      const card0 = await groupCards.nth(0).boundingBox();
+      const card1 = await groupCards.nth(1).boundingBox();
+      if (card0 && card1) {
+        expect(card1.x, 'на 1440px вторая карточка группы во второй колонке').toBeGreaterThan(
+          card0.x + 100
+        );
+      }
+      // Проверка декомпозированного GroupEditModal (GroupFilterFields + GroupPreviewPane)
+      await page.getByTestId(`group-edit-${autoId}`).click();
+      const editModal = page.getByTestId('group-modal');
+      await expect(editModal).toBeVisible({ timeout: T.action });
+      await expect(editModal.getByTestId('group-sources-all')).toBeVisible();
+      await expect(editModal.getByTestId('group-include')).toBeVisible();
+      await expect(editModal.getByTestId('group-preview')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(editModal).toHaveCount(0, { timeout: T.action });
+
       await page.getByTestId(`group-delete-${autoId}`).click();
       const modal = page.getByTestId('group-delete-modal');
       await expect(modal).toBeVisible({ timeout: T.action });

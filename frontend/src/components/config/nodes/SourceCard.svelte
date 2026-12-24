@@ -3,7 +3,9 @@
   import { t, tp } from '../../../i18n';
   import { showConfirm, showToast } from '../../../stores';
   import { formatBytes } from '../../../lib/format';
+  import ActionMenu, { type ActionMenuItem } from '../../ActionMenu.svelte';
   import Button from '../../Button.svelte';
+  import Input from '../../Input.svelte';
   import StatusBadge from '../../StatusBadge.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import { slide, easeOut, DURATION } from '../../../lib/motion.svelte';
@@ -19,6 +21,7 @@
     type KernelName,
     type SourceView
   } from '../../../lib/configSources';
+  import { writeErrorText } from '../../../lib/sourceErrors';
   import { fetchImpact } from '../../../lib/configRouting';
   import {
     PAGE_FIRST,
@@ -36,7 +39,8 @@
     statusLabel,
     trafficLevel,
     trafficPercent,
-    type NodeItem
+    type NodeItem,
+    type StatusVariant
   } from '../../../lib/nodesView';
   import DependentProfilesNote from '../profiles/DependentProfilesNote.svelte';
   import ImmediateMark from '../ImmediateMark.svelte';
@@ -120,6 +124,27 @@
   const supportUrl = $derived(safeHttpUrl(meta?.support_url));
   const webUrl = $derived(safeHttpUrl(meta?.web_url));
 
+  // Слоевые конфликты разбирает общий обработчик слоя; ошибки источников и валидации
+  // переводятся через writeErrorText вместо показа сырого err.message (CFG2-02)
+  const LAYER_ERROR_CODES = new Set(['draft_conflict', 'apply_busy', 'file_managed']);
+  const STATUS_SEVERITY: Record<StatusVariant, number> = {
+    stopped: 4,
+    warning: 3,
+    info: 2,
+    running: 1,
+    idle: 0
+  };
+
+  function reportSourceError(err: unknown): void {
+    const code =
+      typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : undefined;
+    if (typeof code === 'string' && LAYER_ERROR_CODES.has(code)) {
+      handleLayerError(err);
+      return;
+    }
+    showToast('error', writeErrorText(err, $t));
+  }
+
   // --- Статусы по установленным ядрам ---
   const statusRows = $derived(
     KERNELS.filter((k) => installed[k.id]).map((k) => {
@@ -134,6 +159,65 @@
       };
     })
   );
+
+  // Живой сводный статус для свёрнутого ряда: при двух ядрах побеждает более строгий
+  // вариант (ошибка/предупреждение/черновик), при равенстве — выбранное вкладкой ядро
+  const summaryStatus = $derived.by(() => {
+    if (statusRows.length === 0) return null;
+    let best = statusRows[0];
+    let bestScore = STATUS_SEVERITY[best.view.variant];
+    for (let i = 1; i < statusRows.length; i++) {
+      const row = statusRows[i];
+      const score = STATUS_SEVERITY[row.view.variant];
+      if (score > bestScore || (score === bestScore && row.id === kernel)) {
+        best = row;
+        bestScore = score;
+      }
+    }
+    return best;
+  });
+
+  // Порталируемое меню действий подписки (CFG2-02)
+  const menuItems = $derived.by<ActionMenuItem[]>(() => {
+    if (isMy) return [];
+    const out: ActionMenuItem[] = [];
+    if (source.enabled) {
+      out.push({
+        id: 'refresh',
+        label: $t('cfg.nodes.btn_refresh'),
+        icon: 'refresh',
+        disabled: refreshing,
+        testid: `nodes-refresh-${source.id}`,
+        onclick: () => void refresh()
+      });
+    }
+    out.push(
+      {
+        id: 'settings',
+        label: $t('cfg.nodes.btn_settings'),
+        icon: 'edit',
+        testid: `nodes-settings-${source.id}`,
+        onclick: () => (settingsOpen = true)
+      },
+      {
+        id: 'diag',
+        label: $t('cfg.nodes.btn_diag'),
+        icon: 'info',
+        testid: `nodes-diag-${source.id}`,
+        onclick: () => (diagOpen = true)
+      },
+      { id: 'divider', divider: true },
+      {
+        id: 'delete',
+        label: $t('cfg.nodes.btn_delete_source'),
+        icon: 'delete',
+        danger: true,
+        testid: `nodes-delete-${source.id}`,
+        onclick: () => void removeSource()
+      }
+    );
+    return out;
+  });
 
   // --- Узлы ---
   const items = $derived(nodesForKernel(source, kernel));
@@ -153,7 +237,7 @@
       await updateSource(source.id, { enabled: want });
     } catch (err) {
       input.checked = source.enabled;
-      handleLayerError(err);
+      reportSourceError(err);
     } finally {
       toggling = false;
     }
@@ -170,7 +254,7 @@
       showToast(toast.kind, message);
       void loadSources();
     } catch (err) {
-      handleLayerError(err);
+      reportSourceError(err);
     } finally {
       refreshing = false;
     }
@@ -185,7 +269,7 @@
     try {
       revealedUrl = await revealUrl(source.id);
     } catch (err) {
-      handleLayerError(err);
+      reportSourceError(err);
     } finally {
       urlBusy = false;
     }
@@ -198,7 +282,7 @@
       await navigator.clipboard.writeText(url);
       showToast('success', $t('cfg.nodes.copied'));
     } catch (err) {
-      handleLayerError(err);
+      reportSourceError(err);
     } finally {
       urlBusy = false;
     }
@@ -236,9 +320,7 @@
     try {
       await deleteSource(source.id);
     } catch (err) {
-      // Запись в черновик не удалась: диалог уже закрыт, источник остаётся на месте; конфликт ревизии и
-      // занятость применения разбирает общий обработчик
-      handleLayerError(err);
+      reportSourceError(err);
     }
   }
 
@@ -263,19 +345,19 @@
     try {
       await deleteNode(entryId);
     } catch (err) {
-      // Запись в черновик не удалась: диалог уже закрыт, узел остаётся на месте; конфликт ревизии и
-      // занятость применения разбирает общий обработчик
-      handleLayerError(err);
+      reportSourceError(err);
     }
   }
 
-  function onQuery(e: Event) {
-    query = (e.currentTarget as HTMLInputElement).value;
+  function onQuery() {
     limit = PAGE_FIRST;
   }
 </script>
 
-<article class="card card-rows source-card" class:off data-testid="nodes-source-{source.id}">
+<article
+  class={['card card-rows source-card', { off, expanded }]}
+  data-testid="nodes-source-{source.id}"
+>
   <div class="sc-top">
     <div class="sc-head">
       <button
@@ -303,252 +385,242 @@
           {$t('cfg.nodes.expired')}
         </span>
       {/if}
-      <Toggle
-        class="sc-switch"
-        checked={source.enabled}
-        disabled={toggling || $applyRunning}
-        aria-label={$t('cfg.nodes.source_enabled')}
-        data-testid="nodes-enabled-{source.id}"
-        onchange={toggleEnabled}
-      />
+      <span class="sc-summary" data-testid="nodes-source-counts-{source.id}">{summary}</span>
+      {#if !off && summaryStatus}
+        <span class="sc-status" data-testid="nodes-source-status-{source.id}">
+          <StatusBadge variant={summaryStatus.view.variant} label={summaryStatus.label} />
+        </span>
+      {/if}
+      <div class="sc-controls">
+        <Toggle
+          class="sc-switch"
+          checked={source.enabled}
+          disabled={toggling || $applyRunning}
+          aria-label={$t('cfg.nodes.source_enabled')}
+          data-testid="nodes-enabled-{source.id}"
+          onchange={toggleEnabled}
+        />
+        {#if !isMy}
+          <ActionMenu
+            testid="nodes-source-menu-{source.id}"
+            ariaLabel={$t('cfg.nodes.source_menu_aria', { name: source.name })}
+            items={menuItems}
+          />
+        {/if}
+      </div>
     </div>
-
-    <p class="sc-summary" data-testid="nodes-source-counts-{source.id}">{summary}</p>
-
-    {#if !isMy && meta}
-      <div class="sc-meta">
-        {#if hasTraffic}
-          <div class="sc-traffic" data-testid="nodes-traffic-{source.id}">
-            <span class="sc-meta-text">
-              {$t('cfg.nodes.traffic_used', { used: formatBytes(used), total: formatBytes(total) })}
-            </span>
-            <div
-              class="sc-bar"
-              role="progressbar"
-              aria-label={$t('cfg.nodes.traffic_aria')}
-              aria-valuemin={0}
-              aria-valuemax={total}
-              aria-valuenow={Math.min(used, total)}
-              data-level={level}
-            >
-              <div class="sc-bar-fill level-{level}" style:width="{percent}%"></div>
-            </div>
-          </div>
-        {/if}
-        {#if expireAt}
-          <span
-            class="sc-meta-text"
-            class:sc-expired={expired}
-            data-testid="nodes-expire-{source.id}"
-          >
-            {$t('cfg.nodes.expires_on', { date: formatDate(expireAt) })}
-          </span>
-        {/if}
-        {#if supportUrl || webUrl}
-          <div class="sc-links">
-            {#if supportUrl}
-              <a
-                class="sc-link"
-                href={supportUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="nodes-support-{source.id}"
-              >
-                {$t('cfg.nodes.support')}
-              </a>
-            {/if}
-            {#if webUrl}
-              <a
-                class="sc-link"
-                href={webUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="nodes-cabinet-{source.id}"
-              >
-                {$t('cfg.nodes.cabinet')}
-              </a>
-            {/if}
-          </div>
-        {/if}
-      </div>
-    {/if}
-
-    {#if !isMy && source.url_masked}
-      <div class="sc-url-row">
-        <code class="sc-url" data-testid="nodes-url-{source.id}">
-          {revealedUrl ?? source.url_masked}
-        </code>
-        <div class="sc-url-actions">
-          <button
-            type="button"
-            class="btn btn-secondary btn-sm"
-            disabled={urlBusy}
-            aria-pressed={revealedUrl !== null}
-            data-testid="nodes-url-reveal-{source.id}"
-            onclick={toggleReveal}
-          >
-            <Icon name={revealedUrl !== null ? 'eye-off' : 'eye'} size={14} />
-            {revealedUrl !== null ? $t('cfg.nodes.hide') : $t('cfg.nodes.reveal')}
-          </button>
-          <button
-            type="button"
-            class="btn btn-secondary btn-sm"
-            disabled={urlBusy}
-            data-testid="nodes-url-copy-{source.id}"
-            onclick={copyUrl}
-          >
-            <Icon name="copy" size={14} />
-            {$t('cfg.nodes.copy')}
-          </button>
-        </div>
-      </div>
-    {/if}
-
-    {#if statusRows.length > 0}
-      <ul class="sc-kernels" aria-label={$t('cfg.nodes.status_aria')}>
-        {#each statusRows as row (row.id)}
-          <li class="sc-kernel" data-testid="nodes-status-{source.id}-{row.id}">
-            <span class="sc-kernel-name">{row.name}</span>
-            <StatusBadge variant={row.view.variant} label={row.label} />
-            <span class="sc-kernel-count" class:sc-dim={off}>
-              · {$tp('cfg.nodes.nodes_count', row.count)}
-            </span>
-            {#if row.cabinet}
-              <a
-                class="sc-link"
-                href={row.cabinet}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="source-status-cabinet"
-              >
-                {$t('cfg.nodes.cabinet')}
-              </a>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-    {/if}
   </div>
-
-  {#if !isMy && announce}
-    <div class="sc-announce" data-testid="nodes-announce-{source.id}">
-      <Icon name="info" size={16} class="sc-announce-icon" />
-      <div class="sc-announce-body">
-        <p class="sc-announce-text" class:clamped={announceLong && !announceOpen}>
-          {announce}
-        </p>
-        {#if announceLong}
-          <button type="button" class="sc-link-btn" onclick={() => (announceOpen = !announceOpen)}>
-            {announceOpen ? $t('cfg.nodes.show_less') : $t('cfg.nodes.show_full')}
-          </button>
-        {/if}
-      </div>
-    </div>
-  {/if}
 
   {#if expanded}
     <div
-      class="sc-list"
+      class="sc-expanded"
       transition:slide={{ duration: DURATION.move, easing: easeOut }}
       id="{uid}-list"
-      data-testid="nodes-list-{source.id}"
     >
-      {#if source.nodes.length === 0}
-        <p class="sc-empty" data-testid="nodes-empty-{source.id}">
-          {#if isMy}
-            {$t('cfg.nodes.my_empty')}
-          {:else}
-            {$t('cfg.nodes.no_nodes')}{emptyReason ? ` · ${emptyReason}` : ''}
-          {/if}
-        </p>
-      {:else}
-        {#if searchable}
-          <input
-            class="input sc-search"
-            type="search"
-            value={query}
-            placeholder={$t('cfg.nodes.search_placeholder')}
-            aria-label={$t('cfg.nodes.search_placeholder')}
-            data-testid="nodes-search-{source.id}"
-            oninput={onQuery}
-          />
-        {/if}
-        {#if filtered.length === 0}
-          <p class="sc-empty" data-testid="nodes-search-empty-{source.id}">
-            {$t('cfg.nodes.search_empty')}
-          </p>
-        {:else}
-          <ul class="sc-nodes">
-            {#each shown as item (item.node.key)}
-              <NodeRow
-                {item}
-                onedit={isMy ? editNode : undefined}
-                ondelete={isMy ? removeNode : undefined}
-              />
-            {/each}
-          </ul>
-          {#if filtered.length > limit}
-            <div class="sc-more">
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                data-testid="nodes-more-{source.id}"
-                onclick={() => (limit += PAGE_STEP)}
-              >
-                {$t('cfg.nodes.show_more', { n: PAGE_STEP })}
-              </button>
+      {#if (!isMy && (meta || source.url_masked)) || statusRows.length > 0}
+        <div class="sc-details">
+          {#if !isMy && meta}
+            <div class="sc-meta">
+              {#if hasTraffic}
+                <div class="sc-traffic" data-testid="nodes-traffic-{source.id}">
+                  <span class="sc-meta-text">
+                    {$t('cfg.nodes.traffic_used', {
+                      used: formatBytes(used),
+                      total: formatBytes(total)
+                    })}
+                  </span>
+                  <div
+                    class="sc-bar"
+                    role="progressbar"
+                    aria-label={$t('cfg.nodes.traffic_aria')}
+                    aria-valuemin={0}
+                    aria-valuemax={total}
+                    aria-valuenow={Math.min(used, total)}
+                    data-level={level}
+                  >
+                    <div class="sc-bar-fill level-{level}" style:width="{percent}%"></div>
+                  </div>
+                </div>
+              {/if}
+              {#if expireAt}
+                <span
+                  class={['sc-meta-text', { 'sc-expired': expired }]}
+                  data-testid="nodes-expire-{source.id}"
+                >
+                  {$t('cfg.nodes.expires_on', { date: formatDate(expireAt) })}
+                </span>
+              {/if}
+              {#if supportUrl || webUrl}
+                <div class="sc-links">
+                  {#if supportUrl}
+                    <a
+                      class="sc-link"
+                      href={supportUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="nodes-support-{source.id}"
+                    >
+                      {$t('cfg.nodes.support')}
+                    </a>
+                  {/if}
+                  {#if webUrl}
+                    <a
+                      class="sc-link"
+                      href={webUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="nodes-cabinet-{source.id}"
+                    >
+                      {$t('cfg.nodes.cabinet')}
+                    </a>
+                  {/if}
+                </div>
+              {/if}
             </div>
           {/if}
-        {/if}
-        {#if source.stubs > 0}
-          <p class="sc-stubs">{$tp('cfg.nodes.stubs_unused', source.stubs)}</p>
-        {/if}
-      {/if}
-    </div>
-  {/if}
 
-  {#if !isMy}
-    <div class="card-footer sc-actions">
-      {#if source.enabled}
-        <ImmediateMark />
-        <Button
-          variant="secondary"
-          class="btn-sm"
-          loading={refreshing}
-          data-testid="nodes-refresh-{source.id}"
-          onclick={refresh}
-        >
-          <Icon name="refresh" size={14} />
-          {$t('cfg.nodes.btn_refresh')}
-        </Button>
+          {#if !isMy && source.url_masked}
+            <div class="sc-url-row">
+              <code class="sc-url" data-testid="nodes-url-{source.id}">
+                {revealedUrl ?? source.url_masked}
+              </code>
+              <div class="sc-url-actions">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={urlBusy}
+                  aria-pressed={revealedUrl !== null}
+                  testid="nodes-url-reveal-{source.id}"
+                  onclick={toggleReveal}
+                >
+                  <Icon name={revealedUrl !== null ? 'eye-off' : 'eye'} size={14} />
+                  {revealedUrl !== null ? $t('cfg.nodes.hide') : $t('cfg.nodes.reveal')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={urlBusy}
+                  testid="nodes-url-copy-{source.id}"
+                  onclick={copyUrl}
+                >
+                  <Icon name="copy" size={14} />
+                  {$t('cfg.nodes.copy')}
+                </Button>
+              </div>
+            </div>
+          {/if}
+
+          {#if statusRows.length > 0}
+            <ul class="sc-kernels" aria-label={$t('cfg.nodes.status_aria')}>
+              {#each statusRows as row (row.id)}
+                <li class="sc-kernel" data-testid="nodes-status-{source.id}-{row.id}">
+                  <span class="sc-kernel-name">{row.name}</span>
+                  <StatusBadge variant={row.view.variant} label={row.label} />
+                  <span class={['sc-kernel-count', { 'sc-dim': off }]}>
+                    · {$tp('cfg.nodes.nodes_count', row.count)}
+                  </span>
+                  {#if row.cabinet}
+                    <a
+                      class="sc-link"
+                      href={row.cabinet}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="source-status-cabinet"
+                    >
+                      {$t('cfg.nodes.cabinet')}
+                    </a>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+
+          {#if !isMy && source.enabled}
+            <div class="sc-immediate">
+              <ImmediateMark />
+            </div>
+          {/if}
+        </div>
       {/if}
-      <Button
-        variant="secondary"
-        class="btn-sm"
-        data-testid="nodes-settings-{source.id}"
-        onclick={() => (settingsOpen = true)}
-      >
-        <Icon name="edit" size={14} />
-        {$t('cfg.nodes.btn_settings')}
-      </Button>
-      <Button
-        variant="secondary"
-        class="btn-sm"
-        data-testid="nodes-diag-{source.id}"
-        onclick={() => (diagOpen = true)}
-      >
-        <Icon name="info" size={14} />
-        {$t('cfg.nodes.btn_diag')}
-      </Button>
-      <Button
-        variant="danger-soft"
-        class="btn-sm"
-        data-testid="nodes-delete-{source.id}"
-        onclick={removeSource}
-      >
-        <Icon name="delete" size={14} />
-        {$t('cfg.nodes.btn_delete_source')}
-      </Button>
+
+      {#if !isMy && announce}
+        <div class="sc-announce" data-testid="nodes-announce-{source.id}">
+          <Icon name="info" size={16} class="sc-announce-icon" />
+          <div class="sc-announce-body">
+            <p class={['sc-announce-text', { clamped: announceLong && !announceOpen }]}>
+              {announce}
+            </p>
+            {#if announceLong}
+              <button
+                type="button"
+                class="sc-link-btn"
+                onclick={() => (announceOpen = !announceOpen)}
+              >
+                {announceOpen ? $t('cfg.nodes.show_less') : $t('cfg.nodes.show_full')}
+              </button>
+            {/if}
+          </div>
+        </div>
+      {/if}
+
+      <div class="sc-list" data-testid="nodes-list-{source.id}">
+        {#if source.nodes.length === 0}
+          <p class="sc-empty" data-testid="nodes-empty-{source.id}">
+            {#if isMy}
+              {$t('cfg.nodes.my_empty')}
+            {:else}
+              {$t('cfg.nodes.no_nodes')}{emptyReason ? ` · ${emptyReason}` : ''}
+            {/if}
+          </p>
+        {:else}
+          {#if searchable}
+            <Input
+              type="search"
+              bare
+              clearable
+              size="sm"
+              class="sc-search"
+              wrapperClass="sc-search-wrap"
+              bind:value={query}
+              placeholder={$t('cfg.nodes.search_placeholder')}
+              ariaLabel={$t('cfg.nodes.search_placeholder')}
+              testid="nodes-search-{source.id}"
+              oninput={onQuery}
+              onclear={onQuery}
+            />
+          {/if}
+          {#if filtered.length === 0}
+            <p class="sc-empty" data-testid="nodes-search-empty-{source.id}">
+              {$t('cfg.nodes.search_empty')}
+            </p>
+          {:else}
+            <ul class="sc-nodes">
+              {#each shown as item (item.node.key)}
+                <NodeRow
+                  {item}
+                  onedit={isMy ? editNode : undefined}
+                  ondelete={isMy ? removeNode : undefined}
+                />
+              {/each}
+            </ul>
+            {#if filtered.length > limit}
+              <div class="sc-more">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  testid="nodes-more-{source.id}"
+                  onclick={() => (limit += PAGE_STEP)}
+                >
+                  {$t('cfg.nodes.show_more', { n: PAGE_STEP })}
+                </Button>
+              </div>
+            {/if}
+          {/if}
+          {#if source.stubs > 0}
+            <p class="sc-stubs">{$tp('cfg.nodes.stubs_unused', source.stubs)}</p>
+          {/if}
+        {/if}
+      </div>
     </div>
   {/if}
 </article>
@@ -572,12 +644,16 @@
     min-width: 0;
   }
 
+  .source-card.expanded {
+    grid-column: 1 / -1;
+  }
+
   .sc-top {
     display: flex;
-    flex-direction: column;
-    gap: var(--spacing-3);
+    align-items: center;
     min-width: 0;
-    padding: var(--spacing-4) var(--card-pad);
+    min-height: 56px;
+    padding: var(--spacing-2-5) var(--card-pad);
   }
 
   .sc-head {
@@ -585,6 +661,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--spacing-2);
+    flex: 1 1 auto;
     min-width: 0;
   }
 
@@ -592,7 +669,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-2);
-    flex: 1 1 auto;
+    flex: 1 1 160px;
     min-width: 0;
     min-height: 32px;
     padding: 0;
@@ -600,11 +677,12 @@
     background: transparent;
     color: var(--fg-primary);
     font: inherit;
-    font-size: var(--font-size-lg);
+    font-size: var(--font-size-base);
     font-weight: 600;
-    line-height: 1.2;
+    line-height: 1.25;
     text-align: left;
     cursor: pointer;
+    touch-action: manipulation;
   }
 
   .sc-expand :global(svg) {
@@ -620,22 +698,56 @@
     color: var(--fg-dim);
   }
 
-  :global(.sc-switch) {
+  .sc-summary {
+    font-size: var(--font-size-xs);
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-secondary);
+    overflow-wrap: anywhere;
+  }
+
+  .sc-status {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .sc-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-2);
     flex-shrink: 0;
     margin-left: auto;
   }
 
-  .sc-summary {
-    margin: 0;
-    font-size: var(--font-size-base);
-    line-height: 1.5;
-    color: var(--fg-secondary);
-    overflow-wrap: anywhere;
+  :global(.sc-switch) {
+    flex-shrink: 0;
   }
 
   .source-card.off .sc-summary,
   .sc-dim {
     color: var(--fg-dim);
+  }
+
+  .sc-expanded {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .sc-details {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-3);
+    min-width: 0;
+    padding: var(--spacing-3) var(--card-pad);
+    border-top: 1px solid var(--border);
+  }
+
+  .sc-immediate {
+    display: flex;
+    align-items: center;
+    min-width: 0;
   }
 
   .sc-meta {
@@ -647,6 +759,7 @@
 
   .sc-meta-text {
     font-size: var(--font-size-base);
+    font-variant-numeric: tabular-nums;
     color: var(--fg-secondary);
   }
 
@@ -685,7 +798,7 @@
     background: var(--danger);
   }
 
-  /* Объявление провайдера — полоса между шапкой и списком, а не рамка внутри карточки */
+  /* Объявление провайдера — полоса между деталями и списком, а не рамка внутри карточки */
   .sc-announce {
     display: flex;
     gap: var(--spacing-2);
@@ -737,9 +850,11 @@
     text-decoration: none;
   }
 
-  .sc-link:hover,
-  .sc-link-btn:hover {
-    text-decoration: underline;
+  @media (hover: hover) {
+    .sc-link:hover,
+    .sc-link-btn:hover {
+      text-decoration: underline;
+    }
   }
 
   .sc-link-btn {
@@ -750,6 +865,7 @@
     font-size: var(--font-size-xs);
     font-weight: 600;
     cursor: pointer;
+    touch-action: manipulation;
   }
 
   .sc-url-row {
@@ -802,6 +918,10 @@
     min-width: 56px;
   }
 
+  .sc-kernel-count {
+    font-variant-numeric: tabular-nums;
+  }
+
   /* Узлы — строки на всю ширину карточки, отделены от шапки линией */
   .sc-list {
     display: flex;
@@ -810,7 +930,7 @@
     border-top: 1px solid var(--border);
   }
 
-  .sc-search {
+  .sc-list :global(.sc-search-wrap) {
     width: calc(100% - 2 * var(--card-pad));
     max-width: 360px;
     margin: var(--spacing-3) var(--card-pad) var(--spacing-1);
@@ -838,6 +958,7 @@
 
   .sc-stubs {
     border-top: 1px solid var(--border);
+    font-variant-numeric: tabular-nums;
   }
 
   .sc-more {

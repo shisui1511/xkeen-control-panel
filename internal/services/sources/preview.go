@@ -288,7 +288,7 @@ func previewNode(n nodes.Node, caps nodes.Caps) PreviewNode {
 	return PreviewNode{
 		Key:      n.Key(MySourceID),
 		Name:     n.Name,
-		Protocol: n.Protocol,
+		Protocol: n.DisplayProtocol(),
 		Address:  net.JoinHostPort(n.Host, strconv.Itoa(n.Port)),
 		CredMask: mask,
 		Support: SupportPair{

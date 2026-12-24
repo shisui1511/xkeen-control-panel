@@ -11,56 +11,80 @@ export interface DiffGroup {
   lines: string[];
 }
 
-export function getDiff(oldStr: string, newStr: string): DiffChange[] {
-  const oldLines = oldStr.split('\n');
-  const newLines = newStr.split('\n');
-
-  const m = oldLines.length;
-  const n = newLines.length;
-
-  if (m + n > 2000) {
-    const $t = get(t);
-    return [
-      {
-        type: 'removed',
-        value: $t('editor.diff_large_old')
-      },
-      {
-        type: 'added',
-        value: $t('editor.diff_large_new')
-      }
-    ];
-  }
-
-  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
-
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      if (oldLines[i - 1] === newLines[j - 1]) {
-        dp[i][j] = dp[i - 1][j - 1] + 1;
-      } else {
-        dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
-      }
-    }
-  }
-
-  const diff: DiffChange[] = [];
-  let i = m,
-    j = n;
+function backtrackLcs(dp: number[][], oldMid: string[], newMid: string[]): DiffChange[] {
+  const rev: DiffChange[] = [];
+  let i = oldMid.length;
+  let j = newMid.length;
   while (i > 0 || j > 0) {
-    if (i > 0 && j > 0 && oldLines[i - 1] === newLines[j - 1]) {
-      diff.unshift({ type: 'unchanged', value: oldLines[i - 1] });
+    if (i > 0 && j > 0 && oldMid[i - 1] === newMid[j - 1]) {
+      rev.push({ type: 'unchanged', value: oldMid[i - 1] });
       i--;
       j--;
     } else if (j > 0 && (i === 0 || dp[i][j - 1] >= dp[i - 1][j])) {
-      diff.unshift({ type: 'added', value: newLines[j - 1] });
+      rev.push({ type: 'added', value: newMid[j - 1] });
       j--;
-    } else if (i > 0 && (j === 0 || dp[i - 1][j] > dp[i][j - 1])) {
-      diff.unshift({ type: 'removed', value: oldLines[i - 1] });
+    } else {
+      rev.push({ type: 'removed', value: oldMid[i - 1] });
       i--;
     }
   }
-  return diff;
+  rev.reverse();
+  return rev;
+}
+
+function buildLcsDiff(oldMid: string[], newMid: string[]): DiffChange[] {
+  const m = oldMid.length;
+  const n = newMid.length;
+  if (m === 0) return newMid.map((value) => ({ type: 'added', value }));
+  if (n === 0) return oldMid.map((value) => ({ type: 'removed', value }));
+
+  if (m + n > 2000 || m * n > 400_000) {
+    const $t = get(t);
+    return [
+      { type: 'removed', value: $t('editor.diff_large_old') },
+      { type: 'added', value: $t('editor.diff_large_new') }
+    ];
+  }
+
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      dp[i][j] =
+        oldMid[i - 1] === newMid[j - 1]
+          ? dp[i - 1][j - 1] + 1
+          : Math.max(dp[i - 1][j], dp[i][j - 1]);
+    }
+  }
+
+  return backtrackLcs(dp, oldMid, newMid);
+}
+
+export function getDiff(oldStr: string, newStr: string): DiffChange[] {
+  if (oldStr === newStr) {
+    return oldStr.split('\n').map((value) => ({ type: 'unchanged', value }));
+  }
+  const oldLines = oldStr.split('\n');
+  const newLines = newStr.split('\n');
+
+  let prefix = 0;
+  const minLen = Math.min(oldLines.length, newLines.length);
+  while (prefix < minLen && oldLines[prefix] === newLines[prefix]) {
+    prefix++;
+  }
+
+  let oldEnd = oldLines.length;
+  let newEnd = newLines.length;
+  while (oldEnd > prefix && newEnd > prefix && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
+    oldEnd--;
+    newEnd--;
+  }
+
+  const head: DiffChange[] = oldLines
+    .slice(0, prefix)
+    .map((value) => ({ type: 'unchanged', value }));
+  const mid = buildLcsDiff(oldLines.slice(prefix, oldEnd), newLines.slice(prefix, newEnd));
+  const tail: DiffChange[] = oldLines.slice(oldEnd).map((value) => ({ type: 'unchanged', value }));
+  return [...head, ...mid, ...tail];
 }
 
 function getHiddenLinesText(count: number): string {

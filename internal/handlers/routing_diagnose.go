@@ -981,7 +981,7 @@ func (a *API) diagnoseNodeXray(
 
 	step.NodeRef = target.Ref
 	step.NodeName = firstNonEmpty(target.Node.Name, step.NodeName, target.Ref)
-	step.Protocol = firstNonEmpty(target.Node.Protocol, step.Protocol)
+	step.Protocol = firstNonEmpty(target.Node.DisplayProtocol(), step.Protocol)
 
 	// Пробуем полную туннельную пробу через proxyping.Runner.Probe.
 	if a.ping != nil {
@@ -1004,7 +1004,7 @@ func (a *API) diagnoseNodeXray(
 
 	// Фоллбек: прямая TLS/TCP-проба хоста узла, если раннер занят или не подключён.
 	// Для UDP-протоколов (WireGuard/AmneziaWG/Hysteria2/TUIC) TCP/TLS-рукопожатие неприменимо.
-	if diagnoseNodeOverUDP(target.Node.Protocol) {
+	if diagnoseNodeOverUDP(target.Node.DisplayProtocol()) {
 		step.Status = "skipped"
 		step.Method = "none"
 		step.ReasonCode = "udp_direct_unsupported"
@@ -1073,28 +1073,7 @@ func (a *API) resolveDiagnoseXrayTarget(groupID, nodeRef, outboundTag, probeURL 
 	return matched, req, true
 }
 
-func probeDiagnoseNodeDirect(ctx context.Context, n nodes.Node) (latencyMs int, method string, reason string, err error) {
-	if n.Host == "" || n.Port <= 0 || n.Port > 65535 {
-		return 0, "tls", "invalid_node_endpoint", fmt.Errorf("node endpoint is empty")
-	}
-
-	dest := net.JoinHostPort(n.Host, strconv.Itoa(n.Port))
-	if n.TLS == nil && n.Reality == nil && !diagnoseNodeOverUDP(n.Protocol) {
-		start := time.Now()
-		var d net.Dialer
-		conn, dialErr := d.DialContext(ctx, "tcp", dest)
-		elapsed := int(time.Since(start).Milliseconds())
-		if dialErr != nil {
-			return 0, "tcp", classifyDiagnoseProbeError(dialErr), dialErr
-		}
-		_ = conn.Close()
-		return elapsed, "tcp", "", nil
-	}
-
-	sni := ""
-	if n.TLS != nil {
-		sni = n.TLS.SNI
-	}
+func probeDiagnoseNodeTLS(ctx context.Context, dest, sni string) (int, string, string, error) {
 	type tlsOut struct {
 		res *services.TLSPingResult
 		err error
@@ -1122,9 +1101,34 @@ func probeDiagnoseNodeDirect(ctx context.Context, n nodes.Node) (latencyMs int, 
 	}
 }
 
+func probeDiagnoseNodeDirect(ctx context.Context, n nodes.Node) (latencyMs int, method string, reason string, err error) {
+	if n.Host == "" || n.Port <= 0 || n.Port > 65535 {
+		return 0, "tls", "invalid_node_endpoint", fmt.Errorf("node endpoint is empty")
+	}
+
+	dest := net.JoinHostPort(n.Host, strconv.Itoa(n.Port))
+	if n.TLS == nil && n.Reality == nil && !diagnoseNodeOverUDP(n.DisplayProtocol()) {
+		start := time.Now()
+		var d net.Dialer
+		conn, dialErr := d.DialContext(ctx, "tcp", dest)
+		elapsed := int(time.Since(start).Milliseconds())
+		if dialErr != nil {
+			return 0, "tcp", classifyDiagnoseProbeError(dialErr), dialErr
+		}
+		_ = conn.Close()
+		return elapsed, "tcp", "", nil
+	}
+
+	sni := ""
+	if n.TLS != nil {
+		sni = n.TLS.SNI
+	}
+	return probeDiagnoseNodeTLS(ctx, dest, sni)
+}
+
 func diagnoseNodeOverUDP(protocol string) bool {
 	switch strings.ToLower(protocol) {
-	case "hysteria2", "hysteria", "tuic", "wireguard", "awg":
+	case "hysteria2", "hysteria", "tuic", "wireguard", "awg", "amneziawg":
 		return true
 	}
 	return false

@@ -792,7 +792,7 @@ var awgQueryKeys = []string{
 	"h1", "h2", "h3", "h4",
 	"i1", "i2", "i3", "i4", "i5",
 	"j1", "j2", "j3", "itime",
-	"version",
+	"version", "protocolversion",
 	"contentpaddingaddition", "cpa",
 	"randomtrailers", "disablecookies",
 	"rekeyaftertime", "rekey",
@@ -800,15 +800,7 @@ var awgQueryKeys = []string{
 	"keepalivetimeout", "maxhandshakeattempts",
 }
 
-func parseWireGuard(line string) (Node, error) {
-	body, name := splitFragment(line)
-	u, host, port, err := linkURL(body)
-	if err != nil {
-		return Node{}, err
-	}
-	// Имена параметров приводятся к виду publickey, presharedkey, allowedips;
-	// исходные ключи сортируются для детерминированного выбора при дубликатах.
-	rawQ := u.Query()
+func normalizeWGLinkQuery(rawQ url.Values) map[string]string {
 	keys := make([]string, 0, len(rawQ))
 	for k := range rawQ {
 		keys = append(keys, k)
@@ -820,12 +812,16 @@ func parseWireGuard(line string) (Node, error) {
 		if len(v) == 0 {
 			continue
 		}
-		k := strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(strings.TrimSpace(rawKey)))
+		k := normAWGKey(rawKey)
 		val := strings.TrimSpace(v[0])
 		if cur, dup := q[k]; !dup || (cur == "" && val != "") {
 			q[k] = val
 		}
 	}
+	return q
+}
+
+func parseWGLinkKeys(u *url.URL, q map[string]string) (privNorm, pubNorm, pskNorm string, err error) {
 	priv := ""
 	if u.User != nil {
 		priv = u.User.Username()
@@ -835,21 +831,106 @@ func parseWireGuard(line string) (Node, error) {
 	}
 	pub := pick(q, "publickey", "peerpublickey")
 	if priv == "" || pub == "" {
-		return Node{}, NewError(CodeWGMissingKey)
+		return "", "", "", NewError(CodeWGMissingKey)
 	}
-	privNorm, okPriv := parseWGKey(priv)
-	pubNorm, okPub := parseWGKey(pub)
+	var okPriv, okPub bool
+	privNorm, okPriv = parseWGKey(priv)
+	pubNorm, okPub = parseWGKey(pub)
 	if !okPriv || !okPub {
-		return Node{}, NewError(CodeUnrecognized)
+		return "", "", "", NewError(CodeUnrecognized)
 	}
-	psk := pick(q, "presharedkey", "psk")
-	pskNorm := ""
-	if psk != "" {
+	if psk := pick(q, "presharedkey", "psk"); psk != "" {
 		var okPSK bool
 		pskNorm, okPSK = parseWGKey(psk)
 		if !okPSK {
-			return Node{}, NewError(CodeUnrecognized)
+			return "", "", "", NewError(CodeUnrecognized)
 		}
+	}
+	return privNorm, pubNorm, pskNorm, nil
+}
+
+func parseNonNegWGInt(raw string) (int, bool) {
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 0 {
+		return 0, false
+	}
+	return v, true
+}
+
+func applyWGLinkOptions(wg *WireGuard, q map[string]string) error {
+	if mtu := q["mtu"]; mtu != "" {
+		v, ok := parseNonNegWGInt(mtu)
+		if !ok {
+			return NewError(CodeUnrecognized)
+		}
+		wg.MTU = v
+	}
+	if ka := pick(q, "persistentkeepalive", "keepalive"); ka != "" {
+		v, ok := parseWGKeepAlive(ka)
+		if !ok {
+			return NewError(CodeUnrecognized)
+		}
+		wg.KeepAlive = v
+	}
+	if v := q["remotednsresolve"]; v != "" {
+		b, err := parseBoolValue(v)
+		if err != nil {
+			return NewError(CodeUnrecognized)
+		}
+		wg.RemoteDNSResolve = b
+	}
+	if v := q["refreshserveripinterval"]; v != "" {
+		n, ok := parseNonNegWGInt(v)
+		if !ok {
+			return NewError(CodeUnrecognized)
+		}
+		wg.RefreshServerIPInterval = n
+	}
+	for _, r := range splitList(q["reserved"]) {
+		v, err := strconv.Atoi(r)
+		if err != nil || v < 0 || v > 255 {
+			return NewError(CodeUnrecognized)
+		}
+		wg.Reserved = append(wg.Reserved, v)
+	}
+	return nil
+}
+
+func applyWGLinkAWG(wg *WireGuard, q map[string]string) error {
+	awg := &AWGOptions{RawOptions: map[string]any{}}
+	if hpk := q["headerprotectionkey"]; hpk != "" {
+		hpkNorm, ok := parseWGKey(hpk)
+		if !ok {
+			return NewError(CodeUnrecognized)
+		}
+		awg.HeaderProtectionKey = hpkNorm
+	}
+	for _, k := range awgQueryKeys {
+		if val := q[k]; val != "" && !awg.Set(k, val) {
+			return NewError(CodeUnrecognized)
+		}
+	}
+	if !awg.IsEmpty() {
+		wg.AWGVersion = InferAWGVersion(awg)
+		opt := awgOptionsMap(awg, wg.AWGVersion)
+		if conflict := ValidateAWGConflict(opt, awg.Version); conflict != nil {
+			return conflict
+		}
+		wg.AWG = opt
+	}
+	return nil
+}
+
+func parseWireGuard(line string) (Node, error) {
+	body, name := splitFragment(line)
+	u, host, port, err := linkURL(body)
+	if err != nil {
+		return Node{}, err
+	}
+	q := normalizeWGLinkQuery(u.Query())
+	privNorm, pubNorm, pskNorm, err := parseWGLinkKeys(u, q)
+	if err != nil {
+		return Node{}, err
 	}
 	wg := &WireGuard{
 		PrivateKey:           privNorm,
@@ -861,71 +942,16 @@ func parseWireGuard(line string) (Node, error) {
 		IPStack:              q["ipstack"],
 		CongestionController: q["congestioncontroller"],
 	}
-	if mtu := q["mtu"]; mtu != "" {
-		v, err := strconv.Atoi(mtu)
-		if err != nil || v < 0 {
-			return Node{}, NewError(CodeUnrecognized)
-		}
-		wg.MTU = v
+	if err := applyWGLinkOptions(wg, q); err != nil {
+		return Node{}, err
 	}
-	if ka := pick(q, "persistentkeepalive", "keepalive"); ka != "" {
-		v, err := strconv.Atoi(ka)
-		if err != nil || v < 0 {
-			return Node{}, NewError(CodeUnrecognized)
-		}
-		wg.KeepAlive = v
-	}
-	if v := q["remotednsresolve"]; v != "" {
-		b, err := parseBoolValue(v)
-		if err != nil {
-			return Node{}, NewError(CodeUnrecognized)
-		}
-		wg.RemoteDNSResolve = b
-	}
-	if v := q["refreshserveripinterval"]; v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 {
-			return Node{}, NewError(CodeUnrecognized)
-		}
-		wg.RefreshServerIPInterval = n
-	}
-	for _, r := range splitList(q["reserved"]) {
-		v, err := strconv.Atoi(r)
-		if err != nil || v < 0 || v > 255 {
-			return Node{}, NewError(CodeUnrecognized)
-		}
-		wg.Reserved = append(wg.Reserved, v)
-	}
-
-	awg := &AWGOptions{RawOptions: map[string]any{}}
-	if hpk := q["headerprotectionkey"]; hpk != "" {
-		hpkNorm, ok := parseWGKey(hpk)
-		if !ok {
-			return Node{}, NewError(CodeUnrecognized)
-		}
-		awg.HeaderProtectionKey = hpkNorm
-	}
-	for _, k := range awgQueryKeys {
-		val := q[k]
-		if val == "" {
-			continue
-		}
-		if !awg.Set(k, val) {
-			return Node{}, NewError(CodeUnrecognized)
-		}
-	}
-	if !awg.IsEmpty() {
-		wg.AWGVersion = InferAWGVersion(awg)
-		opt := awgOptionsMap(awg, wg.AWGVersion)
-		if conflict := ValidateAWGConflict(opt, awg.Version); conflict != nil {
-			return Node{}, conflict
-		}
-		wg.AWG = opt
+	if err := applyWGLinkAWG(wg, q); err != nil {
+		return Node{}, err
 	}
 
 	n := Node{Name: name, Protocol: "wireguard", Host: host, Port: port, WG: wg}
 	if n.Name == "" {
-		n.Name = defaultName(host, port)
+		n.Name = TunnelPeerName(host, 0, 1, n.IsAWG())
 	}
 	return n, nil
 }

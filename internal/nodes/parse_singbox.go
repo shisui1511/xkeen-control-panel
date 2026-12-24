@@ -395,13 +395,67 @@ var awgKeys = map[string]string{
 	"s1": "s1", "s2": "s2", "s3": "s3", "s4": "s4",
 	"h1": "h1", "h2": "h2", "h3": "h3", "h4": "h4",
 	"i1": "i1", "i2": "i2", "i3": "i3", "i4": "i4", "i5": "i5",
-	"j1": "j1", "j2": "j2", "j3": "j3", "itime": "itime", "version": "version",
+	"j1": "j1", "j2": "j2", "j3": "j3", "itime": "itime",
+	"version": "version", "protocol_version": "version",
 	"header_protection_key": "header-protection-key", "content_padding_addition": "content-padding-addition",
 	"cpa":             "content-padding-addition",
 	"random_trailers": "random-trailers", "disable_cookies": "disable-cookies",
 	"rekey_after_time": "rekey-after-time", "rekey": "rekey-after-time", "rekey_timeout": "rekey-timeout",
 	"reject_after_time": "reject-after-time", "keepalive_timeout": "keepalive-timeout",
 	"max_handshake_attempts": "max-handshake-attempts",
+}
+
+func pickWGKeepAlive(primary, fallback map[string]any, keys ...string) int {
+	for _, m := range []map[string]any{primary, fallback} {
+		if rawKA := pickAny(m, keys...); rawKA != nil {
+			if ka, ok := parseWGKeepAlive(rawKA); ok && ka > 0 {
+				return ka
+			}
+		}
+	}
+	return 0
+}
+
+func applySingboxWGStack(wg *WireGuard, ob map[string]any) {
+	rawStack := pickAny(ob, "ip_stack", "ip-stack")
+	if sm := mapOf(rawStack); sm != nil {
+		wg.IPStack = strOf(sm["mode"])
+		wg.CongestionController = pickStr(sm, "congestion_controller", "congestion-controller")
+	} else if s := strOf(rawStack); s != "" {
+		wg.IPStack = s
+	}
+	if wg.CongestionController == "" {
+		wg.CongestionController = pickStr(ob, "congestion_controller", "congestion-controller")
+	}
+}
+
+func parseSingboxWGReserved(raw any) []int {
+	var out []int
+	switch r := raw.(type) {
+	case []any:
+		for _, e := range r {
+			out = append(out, intOf(e))
+		}
+	case string:
+		if data, err := base64.StdEncoding.DecodeString(r); err == nil {
+			for _, b := range data {
+				out = append(out, int(b))
+			}
+		}
+	}
+	return out
+}
+
+func collectSingboxAWG(ob map[string]any) map[string]any {
+	awg := map[string]any{}
+	for _, m := range []map[string]any{ob, mapOf(ob["amnezia_wg"]), mapOf(ob["awg"]), mapOf(ob["amnezia-wg-option"])} {
+		for k, v := range m {
+			if name, ok := awgKeys[strings.ToLower(strings.ReplaceAll(k, "-", "_"))]; ok {
+				awg[name] = v
+			}
+		}
+	}
+	return awg
 }
 
 func singboxWireGuardIR(ob map[string]any) (wg *WireGuard, host string, port int, err *SourceError) {
@@ -420,50 +474,15 @@ func singboxWireGuardIR(ob map[string]any) (wg *WireGuard, host string, port int
 		PeerPublicKey:           normWGKeyStdBase64(pickStr(src, "peer_public_key", "public_key")),
 		PreSharedKey:            normWGKeyStdBase64(pickStr(src, "pre_shared_key")),
 		MTU:                     intOf(ob["mtu"]),
+		KeepAlive:               pickWGKeepAlive(src, ob, "persistent_keepalive_interval", "persistent_keepalive", "keepalive"),
 		Address:                 strListOf(pickAny(ob, "local_address", "address")),
 		AllowedIPs:              strListOf(src["allowed_ips"]),
-		KeepAlive:               intOf(pickAny(src, "persistent_keepalive_interval", "persistent_keepalive", "keepalive")),
+		Reserved:                parseSingboxWGReserved(src["reserved"]),
 		RemoteDNSResolve:        truthyOf(pickAny(ob, "remote_dns_resolve", "remote-dns-resolve")),
 		RefreshServerIPInterval: intOf(pickAny(ob, "refresh_server_ip_interval", "refresh-server-ip-interval")),
 	}
-	if wg.KeepAlive == 0 {
-		wg.KeepAlive = intOf(pickAny(ob, "persistent_keepalive_interval", "persistent_keepalive", "keepalive"))
-	}
-	rawStack := pickAny(ob, "ip_stack", "ip-stack")
-	if sm := mapOf(rawStack); sm != nil {
-		wg.IPStack = strOf(sm["mode"])
-		wg.CongestionController = pickStr(sm, "congestion_controller", "congestion-controller")
-	} else if s := strOf(rawStack); s != "" {
-		wg.IPStack = s
-	}
-	if wg.CongestionController == "" {
-		wg.CongestionController = pickStr(ob, "congestion_controller", "congestion-controller")
-	}
-	switch r := src["reserved"].(type) {
-	case []any:
-		for _, e := range r {
-			wg.Reserved = append(wg.Reserved, intOf(e))
-		}
-	case string:
-		if data, err := base64.StdEncoding.DecodeString(r); err == nil {
-			for _, b := range data {
-				wg.Reserved = append(wg.Reserved, int(b))
-			}
-		}
-	}
-	awg := map[string]any{}
-	collect := func(m map[string]any) {
-		for k, v := range m {
-			if name, ok := awgKeys[strings.ToLower(strings.ReplaceAll(k, "-", "_"))]; ok {
-				awg[name] = v
-			}
-		}
-	}
-	collect(ob)
-	collect(mapOf(ob["amnezia_wg"]))
-	collect(mapOf(ob["awg"]))
-	collect(mapOf(ob["amnezia-wg-option"]))
-	if len(awg) > 0 {
+	applySingboxWGStack(wg, ob)
+	if awg := collectSingboxAWG(ob); len(awg) > 0 {
 		if conflict := ValidateAWGConflict(awg, ""); conflict != nil {
 			return nil, "", 0, conflict
 		}

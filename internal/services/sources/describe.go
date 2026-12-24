@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 )
 
@@ -81,6 +82,19 @@ func subscriptionLabel(id string, raw json.RawMessage) string {
 	return id
 }
 
+func myEntryLabel(e MyEntry) string {
+	label := e.Name
+	if strings.HasPrefix(strings.TrimSpace(label), "WireGuard-") && e.Raw != "" {
+		if n, serr := singleNode(nodes.RecognizeNode(e.Raw)); serr == nil {
+			label = normalizeMyEntryName(label, n)
+		}
+	}
+	if strings.TrimSpace(label) == "" {
+		return e.ID
+	}
+	return label
+}
+
 // describeMy — строка на каждый элемент entries[] «Моих узлов», который
 // добавлен, удалён или изменён, по его id. Если узлы те же, а секция изменилась
 // (включение источника), — одна строка источника «Мои узлы». Секция не
@@ -97,13 +111,9 @@ func describeMy(appliedRaw, draftRaw json.RawMessage) []configlayer.ChangeRow {
 	}
 	var out []configlayer.ChangeRow
 	row := func(kind string, e MyEntry) {
-		label := e.Name
-		if strings.TrimSpace(label) == "" {
-			label = e.ID
-		}
 		out = append(out, configlayer.ChangeRow{
 			Tab: configlayer.TabNodes, Kind: kind, Entity: configlayer.EntityMyNode,
-			ID: e.ID, Label: label, Section: MySection,
+			ID: e.ID, Label: myEntryLabel(e), Section: MySection,
 		})
 	}
 	seen := make(map[string]bool, len(d.Entries))

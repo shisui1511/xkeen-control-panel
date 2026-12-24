@@ -57,6 +57,7 @@
  *    dnsContract.json (DNS*); configLayer.ts слушает событие dns в одном SSE-потоке, знает
  *    префикс уведомлений dns_ и не импортирует configDns.ts; клиент подписан на dns и draft
  *    с дебаунсом 300 мс и подключается только из components/config/**,
+ *    lib/dnsTakeoverController.svelte.ts (импортируемого только в components/config/dns/),
  *    components/DnsConfirmBanner.svelte, components/shell/AppShell.svelte,
  *    components/shell/SystemBannersSlot.svelte и Settings.svelte; у каждого кода
  *    из dnsErrorCodes.json (codes) есть cfg.dns.err.<код>, у каждой проблемы (issues) —
@@ -556,6 +557,35 @@ for (const lang of ["ru", "en"]) {
     checked === CODES.length + 1,
     `${lang}.json: проверены не все коды (${checked} из ${CODES.length + 1})`,
   );
+  // AWG2-06: явное разделение Amnezia Self-hosted и Amnezia Premium / Free с указанием .conf и ядер
+  for (const key of ["cfg.nodes.add_placeholder", "cfg.nodes.add_placeholder_touch"]) {
+    const val = String(dict[key] ?? "");
+    expect(
+      val.includes("Amnezia Self-hosted") &&
+        val.includes("Amnezia Premium") &&
+        val.includes(".conf"),
+      `${lang}.json: ${key} должен явно называть vpn:// (Amnezia Self-hosted) и .conf (Amnezia Premium)`,
+    );
+  }
+  const amnHint = String(dict["cfg.nodes.add_amnezia_hint"] ?? "");
+  expect(
+    amnHint.includes("Amnezia Self-hosted") &&
+      amnHint.includes("Amnezia Premium") &&
+      amnHint.includes(".conf") &&
+      amnHint.includes("Mihomo") &&
+      amnHint.includes("Xray"),
+    `${lang}.json: cfg.nodes.add_amnezia_hint должен разделять Amnezia Self-hosted и Amnezia Premium / Free по ядрам`,
+  );
+  const cloudTitle = String(dict["cfg.nodes.err.vpn_cloud_activation_required.title"] ?? "");
+  const cloudHint = String(dict["cfg.nodes.err.vpn_cloud_activation_required.hint"] ?? "");
+  expect(
+    cloudTitle.includes("Amnezia Premium") &&
+      cloudHint.includes("Amnezia Self-hosted") &&
+      cloudHint.includes("AmneziaVPN") &&
+      cloudHint.includes(".conf") &&
+      cloudHint.includes("Mihomo"),
+    `${lang}.json: cfg.nodes.err.vpn_cloud_activation_required должен объяснять отличие от Amnezia Self-hosted и скачивание .conf в AmneziaVPN`,
+  );
   // счётчики через $tp: все три формы в словаре
   for (const base of [
     "cfg.nodes.preview_my",
@@ -691,6 +721,9 @@ const STATUS_VARIANT = {
   network: "warning",
   network_no_retry: "warning",
   network_after_apply: "warning",
+  server_error: "warning",
+  server_error_no_retry: "warning",
+  server_error_after_apply: "warning",
   draft: "info",
   stopped: "idle",
   ready: "running",
@@ -1727,9 +1760,11 @@ expect(
   `${DNS_TS}: параметры перехвата пишутся не в секцию черновика dns_takeover`,
 );
 
-// Клиент перехвата подключают только раздел «Конфигурация», баннер окна, оболочка и
-// настройки: запросы /api/configlayer/dns идут только из этих мест
+// Клиент перехвата подключают только раздел «Конфигурация», его контроллер перехвата,
+// баннер окна, оболочка и настройки: запросы /api/configlayer/dns идут только из этих мест
+const DNS_CTRL_TS = `${SRC}/lib/dnsTakeoverController.svelte.ts`;
 const DNS_CLIENT_EXTRA = new Set([
+  DNS_CTRL_TS,
   `${SRC}/components/DnsConfirmBanner.svelte`,
   `${SRC}/components/shell/AppShell.svelte`,
   `${SRC}/components/shell/SystemBannersSlot.svelte`,
@@ -1742,8 +1777,32 @@ for (const file of walk(SRC, [])) {
     /^\s*import(?!\s+type\b)[^;]*?from '[^']*\/configDns'/m.test(read(file))
   ) {
     errors.push(
-      `${file}: импортирует configDns вне components/config/, DnsConfirmBanner, AppShell, SystemBannersSlot и Settings (запросы перехвата вне допустимых мест)`,
+      `${file}: импортирует configDns вне components/config/, dnsTakeoverController.svelte.ts, DnsConfirmBanner, AppShell, SystemBannersSlot и Settings (запросы перехвата вне допустимых мест)`,
     );
+  }
+}
+
+// Симметричная защита границы контроллера перехвата DNS (аналогично 15а для runtimePingController):
+// не-type импорт dnsTakeoverController.svelte допустим строго внутри components/config/dns/
+for (const file of walk(SRC, [])) {
+  if (file === DNS_CTRL_TS) continue;
+  if (file.startsWith(`${DNS_DIR}/`)) continue;
+  const text = read(file);
+  for (const mod of [
+    "dnsTakeoverController.svelte",
+    "dnsTakeoverController",
+  ]) {
+    const escapedMod = mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (
+      new RegExp(
+        `^\\s*import(?!\\s+type\\b)[^;]*?from\\s+['"][^'"]*\\/${escapedMod}['"]`,
+        "m",
+      ).test(text)
+    ) {
+      errors.push(
+        `${file}: импортирует ${mod} вне components/config/dns/ (контроллер перехвата DNS вне его компонентов, 11. Перехват DNS)`,
+      );
+    }
   }
 }
 

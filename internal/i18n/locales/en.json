@@ -27,7 +27,8 @@
   "config.validation_timeout": "Configuration check did not finish within %d s — changes were not saved",
   "config.invalid_path": "Invalid path",
   "config.file_exists": "File already exists",
-  "config.xkeen_stoplist_name": "XKeen will refuse to start Xray: the file name \"%s\" contains \"%s\". Change the extension to .bak or move the file into a subfolder.",
+  "config.xkeen_stoplist_name": "XKeen will refuse to start Xray: the file name \"%s\" contains \"%s\". Rename the file without the blocked word or move it into a subfolder.",
+  "config.xkeen_stoplist_parens": "XKeen will refuse to start Xray: the file name \"%s\" contains parentheses. Rename the file without parentheses or move it into a subfolder.",
   "config.backup_restored": "Backup restored",
 
   "service.start_success": "Service started",

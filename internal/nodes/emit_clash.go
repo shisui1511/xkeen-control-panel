@@ -570,11 +570,35 @@ func normMapWGKeys(m map[string]any, keys ...string) {
 	}
 }
 
+func normalizeRawClashKeepAlive(m map[string]any) {
+	for _, key := range []string{"persistent-keepalive", "keepalive"} {
+		rawVal, exists := m[key]
+		if !exists {
+			continue
+		}
+		ka, ok := parseWGKeepAlive(rawVal)
+		if !ok || ka <= 0 {
+			delete(m, key)
+			continue
+		}
+		if key == "keepalive" {
+			delete(m, key)
+			if _, hasPK := m["persistent-keepalive"]; !hasPK {
+				m["persistent-keepalive"] = ka
+			}
+			continue
+		}
+		m[key] = ka
+	}
+}
+
 func normalizeRawClashWG(n Node, m map[string]any) error {
 	normMapWGKeys(m, "private-key", "public-key", "pre-shared-key")
+	normalizeRawClashKeepAlive(m)
 	for _, item := range listOf(m["peers"]) {
 		if pm := mapOf(item); pm != nil {
 			normMapWGKeys(pm, "public-key", "pre-shared-key")
+			normalizeRawClashKeepAlive(pm)
 		}
 	}
 	if opt := mapOf(m["amnezia-wg-option"]); len(opt) > 0 {

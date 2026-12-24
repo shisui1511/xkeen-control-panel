@@ -469,6 +469,32 @@ func TestRouterRecognizeFragments(t *testing.T) {
 	rtCheckFragments(t, rec, "topsecretpass", "abcdef123456", "hunter2hunter2", "eyJhZGQi", "AnyNoAt", "Secret11", "Hy2NoAt", "Secret22")
 }
 
+func rtVerifyRecognizeNodeRoundTrip(t *testing.T, i int, n Node) {
+	t.Helper()
+	if n.Text == "" || n.Format == "" {
+		t.Errorf("узел %d (%s/%s): пустые Text или Format", i, n.Protocol, n.Origin)
+		return
+	}
+	// Ссылка http-прокси неотличима от URL подписки (D-11: каждый http(s) URL
+	// — элемент подписки), поэтому в общем вводе она URL; правка узла по
+	// одному узлу идёт отдельным путём (edit_single_node).
+	if n.Origin == OriginLink && n.Protocol == "http" {
+		rec := Recognize(Input{Text: n.Text})
+		if len(rec.URLs) != 1 || len(rec.Nodes) != 0 {
+			t.Errorf("ссылка http-прокси: URL %d, узлов %d", len(rec.URLs), len(rec.Nodes))
+		}
+		return
+	}
+	rec := Recognize(Input{Text: n.Text})
+	if len(rec.Nodes) != 1 || len(rec.Errors) != 0 || len(rec.URLs) != 0 {
+		t.Errorf("узел %d (%s, %s): повторное распознавание Text: узлов %d, ошибки %+v", i, n.Protocol, n.Format, len(rec.Nodes), rec.Errors)
+		return
+	}
+	if rec.Nodes[0].Identity() != n.Identity() {
+		t.Errorf("узел %d (%s, %s): идентичность изменилась", i, n.Protocol, n.Format)
+	}
+}
+
 // Исходный текст узла (D-13): повторное распознавание Text даёт один узел с той
 // же идентичностью, а Format — один из link, json, yaml, wg.
 func TestRouterRecognizeTextAndFormat(t *testing.T) {
@@ -493,32 +519,49 @@ func TestRouterRecognizeTextAndFormat(t *testing.T) {
 	formats := map[string]bool{}
 	for i, n := range all {
 		formats[n.Format] = true
-		if n.Text == "" || n.Format == "" {
-			t.Errorf("узел %d (%s/%s): пустые Text или Format", i, n.Protocol, n.Origin)
-			continue
-		}
-		// Ссылка http-прокси неотличима от URL подписки (D-11: каждый http(s) URL
-		// — элемент подписки), поэтому в общем вводе она URL; правка узла по
-		// одному узлу идёт отдельным путём (edit_single_node).
-		if n.Origin == OriginLink && n.Protocol == "http" {
-			rec := Recognize(Input{Text: n.Text})
-			if len(rec.URLs) != 1 || len(rec.Nodes) != 0 {
-				t.Errorf("ссылка http-прокси: URL %d, узлов %d", len(rec.URLs), len(rec.Nodes))
-			}
-			continue
-		}
-		rec := Recognize(Input{Text: n.Text})
-		if len(rec.Nodes) != 1 || len(rec.Errors) != 0 || len(rec.URLs) != 0 {
-			t.Errorf("узел %d (%s, %s): повторное распознавание Text: узлов %d, ошибки %+v", i, n.Protocol, n.Format, len(rec.Nodes), rec.Errors)
-			continue
-		}
-		if rec.Nodes[0].Identity() != n.Identity() {
-			t.Errorf("узел %d (%s, %s): идентичность изменилась", i, n.Protocol, n.Format)
-		}
+		rtVerifyRecognizeNodeRoundTrip(t, i, n)
 	}
 	for _, want := range []string{"link", "json", "yaml", "wg"} {
 		if !formats[want] {
 			t.Errorf("формат %s не встретился в данных", want)
 		}
+	}
+
+	t.Run("file_stem_naming_awg2_06", func(t *testing.T) {
+		rtTestRecognizeFileStemNaming(t)
+	})
+}
+
+func rtTestRecognizeFileStemNaming(t *testing.T) {
+	t.Helper()
+	const privKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	const pubKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+	awgConf := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.8.1.2/32\nJc = 4\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = 198.51.100.10:51820\n"
+	wgConf := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.8.1.2/32\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = 198.51.100.11:51820\n"
+	cases := []struct {
+		file, content, wantName, wantProto string
+	}{
+		{"nl.conf", awgConf, "NL — AmneziaWG", "amneziawg"},
+		{"de-1.conf", awgConf, "DE-1 — AmneziaWG", "amneziawg"},
+		{"us_east.vpn", "vpn://" + base64.RawURLEncoding.EncodeToString([]byte(wgConf)), "US-EAST — WireGuard", "wireguard"},
+		{"Frankfurt.conf", awgConf, "Frankfurt — AmneziaWG", "amneziawg"},
+		{"wg0.conf", awgConf, "AmneziaWG-198.51.100.10", "amneziawg"},
+		{"client.conf", wgConf, "WireGuard-198.51.100.11", "wireguard"},
+		{"nl.conf", "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.8.1.2/32\nJc = 4\n[Peer]\n# My Custom\nPublicKey = " + pubKey + "\nEndpoint = 198.51.100.12:51820\n", "My Custom", "amneziawg"},
+	}
+	for _, tc := range cases {
+		rec := Recognize(Input{Files: []File{{Name: tc.file, Content: tc.content}}})
+		if len(rec.Nodes) != 1 || len(rec.Errors) != 0 {
+			t.Fatalf("%s: nodes=%d errs=%+v", tc.file, len(rec.Nodes), rec.Errors)
+		}
+		if rec.Nodes[0].Name != tc.wantName || rec.Nodes[0].DisplayProtocol() != tc.wantProto {
+			t.Errorf("%s: got name=%q proto=%q, want name=%q proto=%q",
+				tc.file, rec.Nodes[0].Name, rec.Nodes[0].DisplayProtocol(), tc.wantName, tc.wantProto)
+		}
+	}
+	multiConf := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.8.1.2/32\nJc = 4\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = 198.51.100.20:51820\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = 198.51.100.21:51820\n"
+	recMulti := Recognize(Input{Files: []File{{Name: "Frankfurt.conf", Content: multiConf}}})
+	if len(recMulti.Nodes) != 2 || recMulti.Nodes[0].Name != "Frankfurt — AmneziaWG" || recMulti.Nodes[1].Name != "Frankfurt — AmneziaWG #2" {
+		t.Errorf("multi unnamed peers: got %+v", recMulti.Nodes)
 	}
 }
