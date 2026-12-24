@@ -56,7 +56,7 @@ func (a *API) ConsoleExecute(w http.ResponseWriter, r *http.Request) {
 				a.xkeenSvc.MarkRestartWindowFor("mihomo")
 			case "-xray":
 				a.xkeenSvc.MarkRestartWindowFor("xray")
-			case "-restart", "-start", "-dns", "-ipv6", "-tp":
+			case "-restart", "-start", "-dns", "-ipv6", "-tp", "-ux auto", "-um auto", "-ug":
 				a.xkeenSvc.MarkRestartWindow()
 			}
 			defer a.xkeenSvc.NotifyLifecycle()

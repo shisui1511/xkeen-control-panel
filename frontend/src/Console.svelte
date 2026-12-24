@@ -59,9 +59,28 @@
     if (cmd.dangerous || c === '-stop' || c === '-xray' || c === '-mihomo' || c.endsWith('br')) {
       return 'cmd-tile--danger';
     }
-    if (c === '-start' || c === '-status' || c === '-auto') return 'cmd-tile--success';
+    if (
+      c === '-start' ||
+      c === '-status' ||
+      c === '-auto' ||
+      c === '-pbr status' ||
+      c === '-killswitch status' ||
+      c === '-sb status'
+    ) {
+      return 'cmd-tile--success';
+    }
     if (c === '-restart' || c.startsWith('-u')) return 'cmd-tile--warning';
-    if (c === '-diag' || c === '-tp' || c.startsWith('__diag:') || c.endsWith('b')) {
+    if (
+      c === '-diag' ||
+      c === '-tp' ||
+      c === '-xtest' ||
+      c === '-mtest' ||
+      c === '-health' ||
+      c === '-cfd' ||
+      c === '-pbr codes' ||
+      c.startsWith('__diag:') ||
+      c.endsWith('b')
+    ) {
       return 'cmd-tile--accent';
     }
     return '';

@@ -38,6 +38,8 @@ var maskExtraKeys = map[string]bool{
 	"decryption":          true,
 	"mldsa65seed":         true,
 	"mldsa65verify":       true,
+	"rcitoken":            true,
+	"xndmatkn":            true,
 }
 
 var maskKeyReplacer = strings.NewReplacer("-", "", "_", "")

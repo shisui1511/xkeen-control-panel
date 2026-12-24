@@ -159,6 +159,92 @@ func (s *XKeenService) GetVersion() string {
 	return s.GetVersionContext(context.Background())
 }
 
+// envWithXKeenForeground возвращает копию окружения с XKEEN_FOREGROUND=1.
+// Если base == nil, используется os.Environ(). Существующие записи
+// XKEEN_FOREGROUND=... заменяются без дублирования, чтобы XKeen 2.1/2.2 без TTY
+// выполнял -start/-stop/-restart синхронно, без self-detach через start-stop-daemon -b.
+func envWithXKeenForeground(base []string) []string {
+	if base == nil {
+		base = os.Environ()
+	}
+	out := make([]string, 0, len(base)+1)
+	replaced := false
+	for _, entry := range base {
+		if strings.HasPrefix(entry, "XKEEN_FOREGROUND=") {
+			if !replaced {
+				out = append(out, "XKEEN_FOREGROUND=1")
+				replaced = true
+			}
+			continue
+		}
+		out = append(out, entry)
+	}
+	if !replaced {
+		out = append(out, "XKEEN_FOREGROUND=1")
+	}
+	return out
+}
+
+func trimRunePrefix(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[i:]
+		}
+		n--
+	}
+	return ""
+}
+
+// parseXKeenVersion извлекает короткий номер версии из вывода `xkeen -v`,
+// поддерживая формат XKeen 2.0 ("  Версия XKeen 2.0 Beta (время сборки: ...)")
+// и XKeen 2.1/2.2 с ANSI-последовательностями ("\n  XKeen 2.2 (время сборки: ...)").
+func parseXKeenVersion(raw string) string {
+	cleaned := utils.StripANSI(raw)
+	var firstLine string
+	for _, line := range strings.Split(cleaned, "\n") {
+		trimmed := strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		if trimmed != "" {
+			firstLine = trimmed
+			break
+		}
+	}
+	if firstLine == "" {
+		return "unknown"
+	}
+	prefixes := []struct {
+		lower string
+		runes int
+	}{
+		{"версия xkeen ", len([]rune("версия xkeen "))},
+		{"version xkeen ", len([]rune("version xkeen "))},
+		{"версия ", len([]rune("версия "))},
+		{"version ", len([]rune("version "))},
+		{"xkeen ", len([]rune("xkeen "))},
+	}
+	for {
+		lower := strings.ToLower(firstLine)
+		matched := false
+		for _, p := range prefixes {
+			if strings.HasPrefix(lower, p.lower) {
+				firstLine = strings.TrimSpace(trimRunePrefix(firstLine, p.runes))
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			break
+		}
+	}
+	if idx := strings.Index(firstLine, " ("); idx != -1 {
+		firstLine = firstLine[:idx]
+	}
+	firstLine = strings.TrimSpace(firstLine)
+	if firstLine == "" || strings.HasPrefix(firstLine, "(") {
+		return "unknown"
+	}
+	return firstLine
+}
+
 // GetVersionContext — GetVersion с отменой: отмена ctx убивает `xkeen -v` и
 // возвращает "unknown", не дожидаясь выхода процесса (остановка панели).
 func (s *XKeenService) GetVersionContext(ctx context.Context) string {
@@ -166,19 +252,7 @@ func (s *XKeenService) GetVersionContext(ctx context.Context) string {
 	if err != nil {
 		return "unknown"
 	}
-	output := strings.TrimSpace(out)
-	if output == "" {
-		return "unknown"
-	}
-	// "  Версия XKeen 2.0 Beta (время сборки: ...)\nЯдро ..."
-	// Take only first line, then extract short version after "Версия XKeen "
-	firstLine := strings.TrimSpace(strings.SplitN(output, "\n", 2)[0])
-	firstLine = strings.TrimPrefix(firstLine, "Версия XKeen ")
-	firstLine = strings.TrimPrefix(firstLine, "Версия ")
-	if idx := strings.Index(firstLine, " ("); idx != -1 {
-		firstLine = firstLine[:idx]
-	}
-	return strings.TrimSpace(firstLine)
+	return parseXKeenVersion(out)
 }
 
 // Status запускает `xkeen -status` с таймаутом 5 с (сторожевой таймер и
@@ -500,6 +574,10 @@ func (s *XKeenService) ValidateXrayConfig(configDir string) (PreflightResult, er
 		"trojan":      true,
 		"shadowsocks": true,
 		"socks":       true,
+		"hysteria":    true,
+		"http":        true,
+		"wireguard":   true,
+		"masque":      true,
 	}
 
 	pattern := filepath.Join(configDir, "04_outbounds*.json")
@@ -520,8 +598,9 @@ func (s *XKeenService) ValidateXrayConfig(configDir string) (PreflightResult, er
 		if err != nil {
 			continue // skip unreadable files silently
 		}
+		stripped := StripJSONComments(string(data))
 		var obj map[string]interface{}
-		if err := json.Unmarshal(data, &obj); err != nil {
+		if err := json.Unmarshal([]byte(stripped), &obj); err != nil {
 			continue // skip unparseable files silently
 		}
 		outbounds, ok := obj["outbounds"].([]interface{})
@@ -785,6 +864,7 @@ func (s *XKeenService) runArgs(ctx context.Context, timeout time.Duration, args 
 	// INVARIANT: no shell interpreter — exec.Command receives the binary path directly,
 	// never via "sh -c", so action cannot trigger shell injection.
 	cmd := exec.Command(s.BinaryPath, args...)
+	cmd.Env = envWithXKeenForeground(nil)
 	// Вывод идёт через собственный пайп: Wait не ждёт фоновое ядро,
 	// унаследовавшее stdout, а ядро не получает SIGPIPE после выхода скрипта
 	out, err := attachScriptOutput(cmd)

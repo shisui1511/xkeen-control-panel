@@ -349,7 +349,7 @@ func (w *WatchdogService) reportRoutingIssues(issues []string) {
 // running", which contains the substring "running" and would otherwise be
 // misread as healthy.
 func IsKernelStatusHealthy(status string) bool {
-	lower := strings.ToLower(status)
+	lower := strings.ToLower(utils.StripANSI(status))
 	negativeMarkers := []string{"not running", "не запущен", "незапущен", "не актив", "неактив", "не работает", "неработает", "остановлен", "stopped"}
 	for _, m := range negativeMarkers {
 		if strings.Contains(lower, m) {

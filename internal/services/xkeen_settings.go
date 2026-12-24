@@ -1,11 +1,15 @@
 package services
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -323,9 +327,10 @@ func parseAddrOrPrefix(s string) (netip.Prefix, error) {
 	return netip.PrefixFrom(addr, addr.BitLen()), nil
 }
 
-// ValidateXKeenJSON checks xkeen.json (JSON with comments) against the
-// structure XKeen's init script expects. XKeen refuses to start the proxy on
-// syntax errors or a malformed policy list, so both are errors.
+// ValidateXKeenJSON checks xkeen.json (JSON with comments) against the full
+// XKeen 2.1/2.2 schema. Unknown future keys are tolerated, and null or empty
+// strings "" on optional scalar fields are treated as unset per the official
+// XKeen template.
 func ValidateXKeenJSON(content string) (int, []XKeenSettingsIssue) {
 	stripped := strings.TrimSpace(StripJSONComments(content))
 	if stripped == "" {
@@ -341,47 +346,484 @@ func ValidateXKeenJSON(content string) (int, []XKeenSettingsIssue) {
 		return 0, []XKeenSettingsIssue{issue}
 	}
 
-	var issues []XKeenSettingsIssue
 	raw, ok := root["xkeen"]
-	if !ok || string(raw) == "null" {
+	if !ok || isJSONNull(raw) {
 		return len(root), nil
 	}
-	var xk struct {
-		Policy     json.RawMessage `json:"policy"`
-		Killswitch *string         `json:"killswitch"`
-		Mihomo     *struct {
-			GomemlimitPercent *float64 `json:"gomemlimit_percent"`
-			GomemlimitMB      *float64 `json:"gomemlimit_mb"`
-		} `json:"mihomo"`
+	var xk map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &xk); err != nil || xk == nil {
+		val := "xkeen"
+		if err != nil {
+			val = err.Error()
+		}
+		return len(root), []XKeenSettingsIssue{{Severity: "error", Code: "invalid_structure", Value: val}}
 	}
-	if err := json.Unmarshal(raw, &xk); err != nil {
-		return len(root), []XKeenSettingsIssue{{Severity: "error", Code: "invalid_structure", Value: err.Error()}}
+
+	var issues []XKeenSettingsIssue
+	issues = append(issues, validateXKeenTopScalars(xk)...)
+	issues = append(issues, validateXKeenPolicyNames(xk)...)
+	issues = append(issues, validateXKeenPolicies(xk["policy"])...)
+	issues = append(issues, validateXKeenXray(xk["xray"])...)
+	issues = append(issues, validateXKeenMihomo(xk["mihomo"])...)
+	return len(root), issues
+}
+
+func isJSONNull(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
+}
+
+func parseJSONString(raw json.RawMessage) (string, bool) {
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", false
 	}
-	if len(xk.Policy) > 0 && string(xk.Policy) != "null" {
-		var policies []map[string]json.RawMessage
-		if err := json.Unmarshal(xk.Policy, &policies); err != nil {
-			issues = append(issues, XKeenSettingsIssue{Severity: "error", Code: "policy_not_array"})
-		} else {
-			for i, p := range policies {
-				var name string
-				if err := json.Unmarshal(p["name"], &name); err != nil || strings.TrimSpace(name) == "" {
-					issues = append(issues, XKeenSettingsIssue{Severity: "error", Code: "policy_without_name", Value: strconv.Itoa(i + 1)})
+	return s, true
+}
+
+func parseJSONBoolOrEmpty(raw json.RawMessage) (val, set, ok bool) {
+	if isJSONNull(raw) {
+		return false, false, true
+	}
+	var b bool
+	if err := json.Unmarshal(raw, &b); err == nil {
+		return b, true, true
+	}
+	if s, isStr := parseJSONString(raw); isStr && s == "" {
+		return false, false, true
+	}
+	return false, false, false
+}
+
+func parseJSONIntOrStr(raw json.RawMessage) (val int, set bool, rawVal string, ok bool) {
+	if isJSONNull(raw) {
+		return 0, false, "", true
+	}
+	if s, isStr := parseJSONString(raw); isStr {
+		if s == "" {
+			return 0, false, "", true
+		}
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return 0, true, s, false
+		}
+		return n, true, s, true
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var num json.Number
+	if err := dec.Decode(&num); err == nil {
+		numStr := num.String()
+		n, err := strconv.Atoi(numStr)
+		if err != nil {
+			return 0, true, numStr, false
+		}
+		return n, true, numStr, true
+	}
+	return 0, true, strings.TrimSpace(string(raw)), false
+}
+
+func parseJSONFloatOrStr(raw json.RawMessage) (val float64, set bool, rawVal string, ok bool) {
+	if isJSONNull(raw) {
+		return 0, false, "", true
+	}
+	if s, isStr := parseJSONString(raw); isStr {
+		if s == "" {
+			return 0, false, "", true
+		}
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, true, s, false
+		}
+		return f, true, s, true
+	}
+	var f float64
+	if err := json.Unmarshal(raw, &f); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+		return f, true, strconv.FormatFloat(f, 'f', -1, 64), true
+	}
+	return 0, true, strings.TrimSpace(string(raw)), false
+}
+
+func isValidRCIToken(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isAlphaNum := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		isPunct := c == '.' || c == '_' || c == '~' || c == '+' || c == '/' || c == '=' || c == '-'
+		if !isAlphaNum && !isPunct {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidHTTPURL(s string) bool {
+	for _, r := range s {
+		if r <= 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+var forbiddenBackupsDirs = map[string]bool{
+	"/":         true,
+	"/opt":      true,
+	"/opt/etc":  true,
+	"/opt/sbin": true,
+	"/opt/tmp":  true,
+	"/opt/var":  true,
+}
+
+func isValidBackupsDir(s string) bool {
+	if s == "" {
+		return true
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isAlphaNum := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '.' && c != '_' && c != '/' && c != '-' {
+			return false
+		}
+	}
+	for _, seg := range strings.Split(s, "/") {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return !forbiddenBackupsDirs[path.Clean(s)]
+}
+
+func hasPolicyNameInvalidChars(s string) bool {
+	for _, r := range s {
+		if r == '|' || r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func isSafeBaseFileName(s string) bool {
+	if s == "" || s == "." || s == ".." || strings.TrimSpace(s) != s {
+		return false
+	}
+	if strings.ContainsAny(s, `/\`) || strings.Contains(s, "..") {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func validPolicyPortList(portStr string) bool {
+	s := strings.TrimSpace(portStr)
+	if s == "" || strings.HasPrefix(s, "!!") {
+		return false
+	}
+	s = strings.TrimPrefix(s, "!")
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	parts := strings.Split(s, ",")
+	for _, rawTok := range parts {
+		tok := strings.TrimSpace(rawTok)
+		if tok == "" || strings.HasPrefix(tok, "!!") {
+			return false
+		}
+		tok = strings.TrimPrefix(tok, "!")
+		tok = strings.Join(strings.Fields(tok), "")
+		if tok == "" || !validPortToken(tok) {
+			return false
+		}
+	}
+	return true
+}
+
+func validateXKeenTopScalars(xk map[string]json.RawMessage) []XKeenSettingsIssue {
+	var issues []XKeenSettingsIssue
+
+	// rci_token: строго не эхоируем секретное значение в Issue.Value!
+	if raw, ok := xk["rci_token"]; ok && !isJSONNull(raw) {
+		s, isStr := parseJSONString(raw)
+		if !isStr || !isValidRCIToken(s) {
+			issues = append(issues, XKeenSettingsIssue{Severity: "error", Code: "rci_token_invalid"})
+		}
+	}
+
+	if raw, ok := xk["verify_downloads"]; ok && !isJSONNull(raw) {
+		s, isStr := parseJSONString(raw)
+		if !isStr {
+			issues = append(issues, XKeenSettingsIssue{Severity: "error", Code: "invalid_structure", Value: "verify_downloads"})
+		} else if s != "" && s != "strict" && s != "warn" && s != "off" {
+			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "verify_downloads_value", Value: s})
+		}
+	}
+
+	if raw, ok := xk["retries_download"]; ok && !isJSONNull(raw) {
+		if n, set, rawVal, valid := parseJSONIntOrStr(raw); !valid || (set && n < 1) {
+			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "retries_download_range", Value: rawVal})
+		}
+	}
+
+	if raw, ok := xk["retry_delay_download"]; ok && !isJSONNull(raw) {
+		if n, set, rawVal, valid := parseJSONIntOrStr(raw); !valid || (set && n < 1) {
+			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "retry_delay_download_range", Value: rawVal})
+		}
+	}
+
+	if raw, ok := xk["gh_proxy"]; ok && !isJSONNull(raw) {
+		s, isStr := parseJSONString(raw)
+		if !isStr {
+			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "gh_proxy_invalid", Value: strings.TrimSpace(string(raw))})
+		} else if s != "" && !isValidHTTPURL(s) {
+			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "gh_proxy_invalid", Value: s})
+		}
+	}
+
+	if raw, ok := xk["backups_dir"]; ok && !isJSONNull(raw) {
+		s, isStr := parseJSONString(raw)
+		if !isStr {
+			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "backups_dir_invalid", Value: strings.TrimSpace(string(raw))})
+		} else if !isValidBackupsDir(s) {
+			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "backups_dir_invalid", Value: s})
+		}
+	}
+
+	if raw, ok := xk["killswitch"]; ok && !isJSONNull(raw) {
+		if _, _, isBoolOrEmpty := parseJSONBoolOrEmpty(raw); !isBoolOrEmpty {
+			s, isStr := parseJSONString(raw)
+			if !isStr || (s != "on" && s != "off") {
+				val := s
+				if !isStr {
+					val = strings.TrimSpace(string(raw))
 				}
+				issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "killswitch_value", Value: val})
 			}
 		}
 	}
-	if xk.Killswitch != nil && *xk.Killswitch != "on" && *xk.Killswitch != "off" {
-		issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "killswitch_value", Value: *xk.Killswitch})
-	}
-	if xk.Mihomo != nil {
-		if p := xk.Mihomo.GomemlimitPercent; p != nil && (*p < 1 || *p > 90) {
-			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "gomemlimit_percent_range", Value: strconv.FormatFloat(*p, 'f', -1, 64)})
+
+	return issues
+}
+
+func validateXKeenPolicyNames(xk map[string]json.RawMessage) []XKeenSettingsIssue {
+	var issues []XKeenSettingsIssue
+	effName := "xkeen"
+	effFullName := "xkeen_full"
+
+	if raw, ok := xk["policy_name"]; ok && !isJSONNull(raw) {
+		s, isStr := parseJSONString(raw)
+		if !isStr || hasPolicyNameInvalidChars(s) {
+			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "policy_name_invalid", Value: "policy_name"})
+		} else if trimmed := strings.TrimSpace(s); trimmed != "" {
+			effName = trimmed
 		}
-		if mb := xk.Mihomo.GomemlimitMB; mb != nil && *mb < 64 {
-			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "gomemlimit_mb_range", Value: strconv.FormatFloat(*mb, 'f', -1, 64)})
+	}
+
+	if raw, ok := xk["policy_full_name"]; ok && !isJSONNull(raw) {
+		s, isStr := parseJSONString(raw)
+		if !isStr || hasPolicyNameInvalidChars(s) {
+			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "policy_name_invalid", Value: "policy_full_name"})
+		} else if trimmed := strings.TrimSpace(s); trimmed != "" {
+			effFullName = trimmed
 		}
 	}
-	return len(root), issues
+
+	if strings.EqualFold(effName, effFullName) {
+		issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "policy_names_duplicate", Value: effName})
+	}
+	return issues
+}
+
+func parsePolicyPBR(raw json.RawMessage) bool {
+	if isJSONNull(raw) {
+		return false
+	}
+	var b bool
+	if err := json.Unmarshal(raw, &b); err == nil {
+		return b
+	}
+	if s, isStr := parseJSONString(raw); isStr {
+		return strings.EqualFold(strings.TrimSpace(s), "true")
+	}
+	return false
+}
+
+func validateXKeenPolicies(raw json.RawMessage) []XKeenSettingsIssue {
+	if isJSONNull(raw) {
+		return nil
+	}
+	var policies []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &policies); err != nil {
+		return []XKeenSettingsIssue{{Severity: "error", Code: "policy_not_array"}}
+	}
+	var issues []XKeenSettingsIssue
+	for i, p := range policies {
+		if p == nil {
+			return []XKeenSettingsIssue{{Severity: "error", Code: "policy_not_array"}}
+		}
+		idxLabel := strconv.Itoa(i + 1)
+		name, nameOK := parseJSONString(p["name"])
+		if !nameOK || strings.TrimSpace(name) == "" || hasPolicyNameInvalidChars(name) {
+			issues = append(issues, XKeenSettingsIssue{Severity: "error", Code: "policy_without_name", Value: idxLabel})
+		}
+
+		pbrEnabled := parsePolicyPBR(p["pbr"])
+		rawPort, hasPort := p["port"]
+		if !hasPort || isJSONNull(rawPort) {
+			continue
+		}
+
+		portStr, portIsStr := parseJSONString(rawPort)
+		if !portIsStr {
+			if n, set, numStr, isNum := parseJSONIntOrStr(rawPort); isNum && set && n >= 1 && n <= 65535 {
+				portStr = numStr
+			} else {
+				portStr = strings.TrimSpace(string(rawPort))
+			}
+		}
+		portStr = strings.TrimSpace(portStr)
+		if portStr == "" {
+			continue
+		}
+
+		if pbrEnabled {
+			label := strings.TrimSpace(name)
+			if label == "" {
+				label = idxLabel
+			}
+			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "policy_pbr_ports_ignored", Value: label})
+		} else if !validPolicyPortList(portStr) {
+			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "policy_port_invalid", Value: portStr})
+		}
+	}
+	return issues
+}
+
+func validateXKeenXray(raw json.RawMessage) []XKeenSettingsIssue {
+	if isJSONNull(raw) {
+		return nil
+	}
+	var xobj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &xobj); err != nil || xobj == nil {
+		return []XKeenSettingsIssue{{Severity: "error", Code: "invalid_structure", Value: "xray"}}
+	}
+
+	var issues []XKeenSettingsIssue
+	for _, boolKey := range []string{"geofile_update", "geofile_symlinks"} {
+		if v, exists := xobj[boolKey]; exists && !isJSONNull(v) {
+			if _, _, ok := parseJSONBoolOrEmpty(v); !ok {
+				issues = append(issues, XKeenSettingsIssue{Severity: "error", Code: "invalid_structure", Value: "xray." + boolKey})
+			}
+		}
+	}
+
+	if rawGeo, hasGeo := xobj["geodata"]; hasGeo {
+		issues = append(issues, validateXKeenGeodata(rawGeo)...)
+	}
+	if rawSB, hasSB := xobj["speed_balancer"]; hasSB && !isJSONNull(rawSB) {
+		issues = append(issues, validateXKeenSpeedBalancer(rawSB)...)
+	}
+	return issues
+}
+
+func validateXKeenGeodata(raw json.RawMessage) []XKeenSettingsIssue {
+	if isJSONNull(raw) {
+		return []XKeenSettingsIssue{{Severity: "error", Code: "geodata_invalid"}}
+	}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return []XKeenSettingsIssue{{Severity: "error", Code: "geodata_invalid"}}
+	}
+	var issues []XKeenSettingsIssue
+	for i, itemRaw := range entries {
+		var item map[string]json.RawMessage
+		if err := json.Unmarshal(itemRaw, &item); err != nil || item == nil {
+			issues = append(issues, XKeenSettingsIssue{Severity: "error", Code: "geodata_entry_invalid", Value: strconv.Itoa(i + 1)})
+			continue
+		}
+		fileStr, fileOK := parseJSONString(item["file"])
+		urlStr, urlOK := parseJSONString(item["url"])
+		if !fileOK || !isSafeBaseFileName(fileStr) || !urlOK || !isValidHTTPURL(urlStr) {
+			issues = append(issues, XKeenSettingsIssue{Severity: "error", Code: "geodata_entry_invalid", Value: strconv.Itoa(i + 1)})
+		}
+	}
+	return issues
+}
+
+func validateXKeenSpeedBalancer(raw json.RawMessage) []XKeenSettingsIssue {
+	var sb map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &sb); err != nil || sb == nil {
+		return []XKeenSettingsIssue{{Severity: "error", Code: "speed_balancer_invalid"}}
+	}
+	var issues []XKeenSettingsIssue
+	for _, k := range []string{"enabled", "log"} {
+		if v, exists := sb[k]; exists && !isJSONNull(v) {
+			if _, _, ok := parseJSONBoolOrEmpty(v); !ok {
+				issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "speed_balancer_value", Value: k})
+			}
+		}
+	}
+	for _, k := range []string{"interval", "max_time"} {
+		if v, exists := sb[k]; exists && !isJSONNull(v) {
+			if n, set, _, ok := parseJSONIntOrStr(v); !ok || (set && n <= 0) {
+				issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "speed_balancer_value", Value: k})
+			}
+		}
+	}
+	if v, exists := sb["hysteresis"]; exists && !isJSONNull(v) {
+		if n, set, _, ok := parseJSONIntOrStr(v); !ok || (set && n < 0) {
+			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "speed_balancer_value", Value: "hysteresis"})
+		}
+	}
+	if v, exists := sb["balancer"]; exists && !isJSONNull(v) {
+		if _, ok := parseJSONString(v); !ok {
+			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "speed_balancer_value", Value: "balancer"})
+		}
+	}
+	if v, exists := sb["test_url"]; exists && !isJSONNull(v) {
+		s, ok := parseJSONString(v)
+		if !ok || (s != "" && !isValidHTTPURL(s)) {
+			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "speed_balancer_value", Value: "test_url"})
+		}
+	}
+	for _, k := range []string{"routing_file", "outbounds_file"} {
+		if v, exists := sb[k]; exists && !isJSONNull(v) {
+			s, ok := parseJSONString(v)
+			if !ok || (s != "" && !isSafeBaseFileName(s)) {
+				issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "speed_balancer_value", Value: k})
+			}
+		}
+	}
+	return issues
+}
+
+func validateXKeenMihomo(raw json.RawMessage) []XKeenSettingsIssue {
+	if isJSONNull(raw) {
+		return nil
+	}
+	var mobj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &mobj); err != nil || mobj == nil {
+		return []XKeenSettingsIssue{{Severity: "error", Code: "invalid_structure", Value: "mihomo"}}
+	}
+	var issues []XKeenSettingsIssue
+	if v, exists := mobj["gomemlimit_percent"]; exists && !isJSONNull(v) {
+		if f, set, rawVal, ok := parseJSONFloatOrStr(v); !ok || (set && (f < 1 || f > 90)) {
+			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "gomemlimit_percent_range", Value: rawVal})
+		}
+	}
+	if v, exists := mobj["gomemlimit_mb"]; exists && !isJSONNull(v) {
+		if f, set, rawVal, ok := parseJSONFloatOrStr(v); !ok || (set && f < 64) {
+			issues = append(issues, XKeenSettingsIssue{Severity: "warning", Code: "gomemlimit_mb_range", Value: rawVal})
+		}
+	}
+	return issues
 }
 
 // StripJSONComments removes // and /* */ comments outside of string literals,
