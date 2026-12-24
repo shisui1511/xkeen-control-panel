@@ -3022,6 +3022,13 @@ func TestRouterRoutingProtected(t *testing.T) {
 				code: "invalid_dashboard_layout",
 			},
 			{
+				name: "oversized-hidden",
+				body: map[string]any{"dashboard_layout": map[string]any{"hidden": []string{
+					"resources", "traffic", "quick_actions", "system_info", "traffic", "resources", "system_info",
+				}}},
+				code: "invalid_dashboard_layout",
+			},
+			{
 				name: "hide-problems",
 				body: map[string]any{"dashboard_layout": map[string]any{"hidden": []string{"problems"}}},
 				code: "dashboard_critical_widget",
@@ -3036,6 +3043,18 @@ func TestRouterRoutingProtected(t *testing.T) {
 			r := c.call(http.MethodPost, settingsPath, tc.body)
 			c.rtRtExpect("settings "+tc.name, r, http.StatusBadRequest, tc.code)
 		}
+
+		// Верхний предел 8 КиБ (http.MaxBytesReader) на POST /api/settings и POST /api/configlayer/proxies/ping.
+		oversizedPad := strings.Repeat("x", 9<<10)
+		overSettings := c.call(http.MethodPost, settingsPath, map[string]any{"pad": oversizedPad})
+		if overSettings.Status != http.StatusBadRequest && overSettings.Status != http.StatusRequestEntityTooLarge {
+			t.Errorf("POST %s (>8 КиБ): статус %d, ожидался 400 или 413", settingsPath, overSettings.Status)
+		}
+		overPing := c.call(http.MethodPost, "/api/configlayer/proxies/ping", map[string]any{
+			"scope": "all",
+			"group": oversizedPad,
+		})
+		c.rtRtExpect("proxies ping oversized body", overPing, http.StatusBadRequest, "invalid_request")
 
 		wantOrder := []string{"problems", "services", "traffic", "resources", "quick_actions", "system_info"}
 		wantHidden := []string{"system_info"}

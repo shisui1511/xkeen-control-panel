@@ -288,8 +288,10 @@ passive: true }`, `resize` с `{ passive: true }`, не чаще 1 `requestAnima
     сценариями обоих ядер и кнопочным режимом настройки раскладки: полосы управления
     `.dash-customize-bar` и `.dash-edit-strip` строятся без вложенных `.card`, кнопки перемещения
     карточек `.dash-move-btn` удерживают `--btn-h` (`44px`) и сенсорный пол `44×44px` во всех
-    режимах плотности, в `SystemAboutModal.svelte` перенесена полная диагностика (включая
-    локализованный `Go Runtime`) со sticky-футером `.modal-footer`, а все файлы
+    режимах плотности, выход из режима настройки поддерживает `Escape` с возвратом фокуса на триггер
+    `dash-customize-btn`, в `SystemAboutModal.svelte` перенесена полная диагностика (включая
+    локализованный `Go Runtime`, секции `.diag-section` разделены чистой линией без вложенной
+    обводки) со sticky-футером `.modal-footer`, а `DashboardPage.svelte` и все файлы
     `components/dashboard/*` имеют `0` отступлений в `scripts/*-baseline.json`.
   - `SystemBannersSlot.svelte` — единый приоритетный слот глобальных баннеров (`<= 1` видимого
     баннера одновременно, шкала `1..6`):

@@ -814,17 +814,33 @@ test(
         expect(box!.height, `${testId}: высота >= 44px`).toBeGreaterThanOrEqual(43.5);
       }
 
-      // Критичные problems и services не имеют чекбокса скрытия; остальные 4 — имеют
+      // Критичные problems и services не имеют чекбокса скрытия; остальные 4 — имеют уникальные aria-label
       await expect(page.getByTestId('dash-widget-visible-problems')).toHaveCount(0);
       await expect(page.getByTestId('dash-widget-visible-services')).toHaveCount(0);
+      const checkboxAriaLabels = new Set<string>();
       for (const id of ['quick_actions', 'system_info', 'resources', 'traffic']) {
         const cb = page.getByTestId(`dash-widget-visible-${id}`);
         await expect(cb, `чекбокс видимости ${id}`).toHaveCount(1);
         await expect(cb, `чекбокс ${id} включён по умолчанию`).toBeChecked();
+        const aria = (await cb.getAttribute('aria-label'))?.trim() ?? '';
+        expect(aria.length, `чекбокс ${id}: непустой aria-label`).toBeGreaterThan(0);
+        checkboxAriaLabels.add(aria);
       }
+      expect(checkboxAriaLabels.size, 'уникальные aria-label у 4 чекбоксов видимости').toBe(4);
 
-      // Перемещаем resources выше services, скрываем system_info и сохраняем
+      // Отмена по Escape откатывает черновик и возвращает клавиатурный фокус на триггер настройки
+      await page.getByTestId('dash-widget-visible-system_info').uncheck();
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('dash-customize-bar')).toHaveCount(0, { timeout: T.action });
+      await expect(page.getByTestId('dash-customize-btn')).toBeFocused();
+      await expect(page.getByTestId('system-info-widget')).toBeVisible();
+
+      // Повторно открываем режим настройки, перемещаем resources выше services (с проверкой фокуса и role="status"), скрываем system_info и сохраняем
+      await page.getByTestId('dash-customize-btn').click();
+      await expect(page.getByTestId('dash-customize-bar')).toBeVisible({ timeout: T.action });
       await page.getByTestId('dash-widget-up-resources').click();
+      await expect(page.getByTestId('dash-widget-up-resources')).toBeFocused();
+      await expect(page.locator('p.sr-only[role="status"]')).not.toHaveText('');
       await page.getByTestId('dash-widget-visible-system_info').uncheck();
       await expect(page.getByTestId('dash-widget-visible-system_info')).not.toBeChecked();
       await page.getByTestId('dash-layout-save').click();
@@ -897,6 +913,22 @@ test(
 
       const cachedAfterReset = await page.evaluate((key) => localStorage.getItem(key), LAYOUT_KEY);
       expect(cachedAfterReset, 'xcp_dashboard_layout удалён из localStorage').toBeNull();
+
+      // Клиентская нормализация повреждённого кэша localStorage: критичный services не скрывается
+      await page.evaluate((key) => {
+        localStorage.setItem(
+          key,
+          JSON.stringify({
+            order: ['unknown_widget', 'services'],
+            hidden: ['problems', 'services', 'unknown_widget']
+          })
+        );
+      }, LAYOUT_KEY);
+      guard = await loadFresh(page, '#/dashboard');
+      await expect(page.getByTestId('dashboard-page')).toBeVisible({ timeout: T.page });
+      await expect(
+        page.locator('.dashboard-layout-grid .dash-section[data-widget-id="services"]')
+      ).toBeVisible();
       await guard.assertClean();
     } finally {
       guard.detach();
