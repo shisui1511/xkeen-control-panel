@@ -28,6 +28,7 @@ type Deps struct {
 	Mihomo       DelayAPI
 	TLSPing      func(ctx context.Context, n nodes.Node) error
 	XrayBin      func() string
+	XrayCaps     func() nodes.Caps
 	Fingerprints func() (map[string]string, error)
 	Limits       func() Limits
 	Profile      func() routerprofile.Profile
@@ -95,6 +96,9 @@ func New(d Deps) (*Runner, error) {
 	}
 	if d.Now == nil {
 		d.Now = time.Now
+	}
+	if d.XrayCaps == nil {
+		d.XrayCaps = nodes.CapsLatest
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Runner{d: d, ctx: ctx, cancel: cancel, results: make(map[string]cachedResult)}, nil
@@ -340,19 +344,20 @@ func (r *Runner) run(b *batchRun, req Request, l Limits, bin string, release fun
 			r.workDirect(b, req, targets, l.Parallel, method)
 			continue
 		}
+		caps := r.xrayCaps()
 		var xrayTargets, tlsTargets, badTargets []Target
 		for _, target := range targets {
 			switch {
 			case !target.Xray:
 				tlsTargets = append(tlsTargets, target)
-			case !xrayEmits(target):
+			case !xrayEmitsWithCaps(target, caps):
 				// Исходящее узла не собрать: узел не валит кусок, у него свой отказ.
 				badTargets = append(badTargets, target)
 			default:
 				xrayTargets = append(xrayTargets, target)
 			}
 		}
-		p, err := r.startChunk(b, bin, xrayTargets, releaseHelper)
+		p, err := r.startChunk(b, bin, xrayTargets, caps, releaseHelper)
 		if p != nil {
 			r.workXray(b, req, p, xrayTargets, l.Parallel)
 		}
@@ -389,12 +394,19 @@ func (r *Runner) tryHelper() (func(), bool) {
 	return r.d.KernelHelper()
 }
 
-func (r *Runner) startChunk(b *batchRun, bin string, targets []Target, release func()) (*tempXray, error) {
+func (r *Runner) xrayCaps() nodes.Caps {
+	if r.d.XrayCaps != nil {
+		return r.d.XrayCaps()
+	}
+	return nodes.CapsLatest()
+}
+
+func (r *Runner) startChunk(b *batchRun, bin string, targets []Target, caps nodes.Caps, release func()) (*tempXray, error) {
 	defer release()
 	if len(targets) == 0 || b.ctx.Err() != nil {
 		return nil, b.ctx.Err()
 	}
-	return startTempXray(b.ctx, bin, r.d.TmpRoot, targets)
+	return startTempXrayWithCaps(b.ctx, bin, r.d.TmpRoot, targets, caps)
 }
 
 func (r *Runner) workXray(b *batchRun, req Request, p *tempXray, targets []Target, parallel int) {

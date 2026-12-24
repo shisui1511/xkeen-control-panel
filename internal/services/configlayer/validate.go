@@ -289,12 +289,30 @@ func sanitizeOutput(out, tmp, workRoot string) string {
 // logTimestamp — метка времени в начале строки журнала Xray.
 var logTimestamp = regexp.MustCompile(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(\.\d+)? `)
 
+// xrayBannerLine — стартовый баннер Xray (`Xray 26.12.22 ...`).
+var xrayBannerLine = regexp.MustCompile(`^Xray \d+\.\d+(?:\.\d+)?\b`)
+
+// isXrayPrologLine сообщает, что строка (после снятия метки времени) относится
+// к стартовому баннеру или служебному прологу запуска Xray без сути ошибки.
+func isXrayPrologLine(line string) bool {
+	s := strings.TrimSpace(line)
+	if s == "" {
+		return false
+	}
+	if xrayBannerLine.MatchString(s) {
+		return true
+	}
+	return strings.HasPrefix(s, "A unified platform for anti-censorship.") ||
+		strings.HasPrefix(s, "Using confdir from arg:") ||
+		strings.HasPrefix(s, "Reading config:")
+}
+
 // condenseOutput убирает из вывода ядра шум, за которым не видно причины отказа:
 // строки журнала уровней Info и Debug (перед отказом Xray пишет по строке на
-// каждый узел пользователя) и повторы одной и той же строки (предупреждение
-// о gRPC выводится для каждого узла). Причина стоит в конце, а блок вывода
-// показывается с начала, с ограничением высоты. Если кроме Info и Debug в
-// выводе ничего нет, он остаётся целым.
+// каждый узел пользователя), стартовый баннер/пролог Xray и повторы одной и
+// той же строки (предупреждение о gRPC выводится для каждого узла). Причина
+// стоит в конце, а блок вывода показывается с начала, с ограничением высоты.
+// Если после фильтрации непустых строк не осталось, вывод возвращается целым.
 func condenseOutput(out string) string {
 	lines := strings.Split(out, "\n")
 	kept := make([]string, 0, len(lines))
@@ -303,7 +321,11 @@ func condenseOutput(out string) string {
 		if strings.Contains(l, " [Info] ") || strings.Contains(l, " [Debug] ") {
 			continue
 		}
-		if key := logTimestamp.ReplaceAllString(l, ""); strings.TrimSpace(key) != "" {
+		key := logTimestamp.ReplaceAllString(l, "")
+		if isXrayPrologLine(key) {
+			continue
+		}
+		if strings.TrimSpace(key) != "" {
 			if seen[key] {
 				continue
 			}

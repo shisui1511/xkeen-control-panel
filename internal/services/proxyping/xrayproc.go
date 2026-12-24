@@ -97,10 +97,16 @@ func checkTmpRoot(root string) error {
 	return nil
 }
 
-// xrayEmits — исходящее Xray узла собирается: узел без него не попадает в
-// конфиг временного процесса и не валит запуск всего куска.
+// xrayEmits — исходящее Xray узла собирается для CapsLatest: узел без него не
+// попадает в конфиг временного процесса и не валит запуск всего куска.
 func xrayEmits(target Target) bool {
-	_, err := nodes.XrayOutbound(target.Node, "pout-check")
+	return xrayEmitsWithCaps(target, nodes.CapsLatest())
+}
+
+// xrayEmitsWithCaps проверяет сборку исходящего Xray с версионными воротами
+// установленного ядра.
+func xrayEmitsWithCaps(target Target, caps nodes.Caps) bool {
+	_, err := nodes.XrayOutboundWithCaps(target.Node, "pout-check", caps)
 	return err == nil
 }
 
@@ -118,9 +124,13 @@ var errXrayRejected = errors.New("ping_xray_rejected")
 // errXrayRejected — процесс выходил при старте во всех попытках, иначе
 // ReasonStart (каталог, бинарник, запуск процесса).
 func startTempXray(ctx context.Context, bin, root string, targets []Target) (*tempXray, error) {
+	return startTempXrayWithCaps(ctx, bin, root, targets, nodes.CapsLatest())
+}
+
+func startTempXrayWithCaps(ctx context.Context, bin, root string, targets []Target, caps nodes.Caps) (*tempXray, error) {
 	exited := true
 	for attempt := 0; attempt < 3; attempt++ {
-		p, err := startTempAttempt(ctx, bin, root, targets)
+		p, err := startTempAttempt(ctx, bin, root, targets, caps)
 		if err == nil {
 			return p, nil
 		}
@@ -135,7 +145,7 @@ func startTempXray(ctx context.Context, bin, root string, targets []Target) (*te
 	return nil, errors.New(ReasonStart)
 }
 
-func startTempAttempt(ctx context.Context, bin, root string, targets []Target) (_ *tempXray, err error) {
+func startTempAttempt(ctx context.Context, bin, root string, targets []Target, caps nodes.Caps) (_ *tempXray, err error) {
 	id, err := randomID()
 	if err != nil {
 		return nil, err
@@ -176,7 +186,7 @@ func startTempAttempt(ctx context.Context, bin, root string, targets []Target) (
 		port := l.Addr().(*net.TCPAddr).Port
 		p.ports = append(p.ports, port)
 		in, out := "pin-"+strconv.Itoa(i), "pout-"+strconv.Itoa(i)
-		ob, e := nodes.XrayOutbound(target.Node, out)
+		ob, e := nodes.XrayOutboundWithCaps(target.Node, out, caps)
 		if e != nil {
 			return nil, errors.New(ReasonStart)
 		}

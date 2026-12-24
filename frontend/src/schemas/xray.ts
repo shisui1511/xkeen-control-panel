@@ -30,11 +30,18 @@ const sockoptSchema = {
         en: 'TCP Fast Open (TFO) — speeds up connection handshake by sending payload in the SYN packet.'
       }
     },
+    mptcp: {
+      type: 'boolean',
+      description: {
+        ru: 'Multipath TCP (MPTCP) — одновременная передача данных по нескольким сетевым интерфейсам (в актуальном Xray по умолчанию `false`; требует поддержки в ядре Linux роутера).',
+        en: 'Multipath TCP (MPTCP) — enables multiple network paths concurrently (defaults to `false` in current Xray; requires router Linux kernel support).'
+      }
+    },
     tcpMptcp: {
       type: 'boolean',
       description: {
-        ru: 'Multipath TCP (MPTCP) — одновременная передача данных по нескольким сетевым интерфейсам (требует поддержки в ядре роутера).',
-        en: 'Multipath TCP (MPTCP) — enables multiple network paths concurrently (requires router Linux kernel support).'
+        ru: 'Устаревший псевдоним `mptcp` для Multipath TCP (требует поддержки в ядре роутера).',
+        en: 'Legacy alias for `mptcp` Multipath TCP (requires router Linux kernel support).'
       }
     },
     tcpNoDelay: {
@@ -1216,27 +1223,14 @@ export const xraySchema = {
                   en: 'Hysteria protocol version (2).'
                 }
               },
-              // vmess/vless
-              vnext: vmessVlessOutboundSettingsSchema.properties.vnext,
-              // trojan
-              servers: {
-                oneOf: [
-                  { type: 'array', items: trojanServerEntrySchema },
-                  { type: 'array', items: shadowsocksServerEntrySchema }
-                ],
-                description: {
-                  ru: 'Список удалённых серверов (в формате Trojan или Shadowsocks).',
-                  en: 'Server list (Trojan or Shadowsocks form).'
-                }
-              },
-              // shadowsocks legacy single-server form (flattened, no servers[])
+              // плоский формат proxy outbounds (Xray >= 25.10.15; обязателен в >= 26.12.22)
               address: {
                 oneOf: [
                   {
                     type: 'string',
                     description: {
-                      ru: 'Адрес сервера Shadowsocks.',
-                      en: 'Shadowsocks server address.'
+                      ru: 'Доменное имя или IP-адрес удалённого сервера (VLESS, VMess, Trojan, Shadowsocks, SOCKS, HTTP, Hysteria2).',
+                      en: 'Remote server domain name or IP address (VLESS, VMess, Trojan, Shadowsocks, SOCKS, HTTP, Hysteria2).'
                     }
                   },
                   {
@@ -1254,23 +1248,141 @@ export const xraySchema = {
                 minimum: 1,
                 maximum: 65535,
                 description: {
-                  ru: 'Порт сервера Shadowsocks.',
-                  en: 'Shadowsocks server port.'
+                  ru: 'Порт удалённого сервера (1-65535).',
+                  en: 'Remote server port (1-65535).'
+                }
+              },
+              id: {
+                type: 'string',
+                pattern:
+                  '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+                description: {
+                  ru: 'UUID идентификатор пользователя для VLESS/VMess (36-символьный формат UUID).',
+                  en: 'User UUID for VLESS/VMess (36-character UUID format).'
+                }
+              },
+              encryption: {
+                type: 'string',
+                description: {
+                  ru: 'Шифрование протокола VLESS (обычно `"none"` или строка VLESS Encryption).',
+                  en: 'VLESS protocol encryption (typically `"none"` or a VLESS Encryption string).'
+                }
+              },
+              flow: {
+                type: 'string',
+                enum: ['xtls-rprx-vision', ''],
+                description: {
+                  ru: 'Управление потоком VLESS (`"xtls-rprx-vision"` для TLS/REALITY поверх TCP).',
+                  en: 'VLESS flow control (`"xtls-rprx-vision"` for TLS/REALITY over TCP).'
+                }
+              },
+              security: {
+                type: 'string',
+                enum: ['auto', 'aes-128-gcm', 'chacha20-poly1305', 'none', 'zero'],
+                description: {
+                  ru: 'Метод шифрования полезной нагрузки VMess (рекомендуется `"auto"` или `"aes-128-gcm"`).',
+                  en: 'VMess payload encryption method (recommended `"auto"` or `"aes-128-gcm"`).'
                 }
               },
               method: {
                 type: 'string',
                 enum: [...shadowsocksCiphers],
                 description: {
-                  ru: 'Метод шифрования Shadowsocks.',
-                  en: 'Shadowsocks encryption method.'
+                  ru: 'Метод шифрования Shadowsocks (AEAD или Shadowsocks 2022).',
+                  en: 'Shadowsocks encryption method (AEAD or Shadowsocks 2022).'
                 }
               },
               password: {
                 type: 'string',
                 description: {
-                  ru: 'Пароль подключения Shadowsocks.',
-                  en: 'Shadowsocks password.'
+                  ru: 'Пароль или ключ подключения (Trojan, Shadowsocks).',
+                  en: 'Connection password or key (Trojan, Shadowsocks).'
+                }
+              },
+              user: {
+                type: 'string',
+                description: {
+                  ru: 'Имя пользователя для авторизации SOCKS/HTTP outbound.',
+                  en: 'Username for SOCKS/HTTP outbound authentication.'
+                }
+              },
+              pass: {
+                type: 'string',
+                description: {
+                  ru: 'Пароль для авторизации SOCKS/HTTP outbound.',
+                  en: 'Password for SOCKS/HTTP outbound authentication.'
+                }
+              },
+              uot: {
+                type: 'boolean',
+                description: {
+                  ru: 'UDP-over-TCP (UoT) — туннелирование UDP через TCP для Shadowsocks.',
+                  en: 'UDP-over-TCP (UoT) — tunnels UDP packets over TCP for Shadowsocks.'
+                }
+              },
+              UoTVersion: {
+                type: 'integer',
+                enum: [1, 2],
+                description: {
+                  ru: 'Версия протокола UDP-over-TCP (1 или 2).',
+                  en: 'UDP-over-TCP protocol version (1 or 2).'
+                }
+              },
+              multiplex: {
+                type: 'object',
+                description: {
+                  ru: 'Настройки мультиплексирования соединений внутри `outbound.settings` (Xray >= 26.12.22, замена корневого `mux`).',
+                  en: 'Connection multiplexing settings inside `outbound.settings` (Xray >= 26.12.22, replacing top-level `mux`).'
+                },
+                properties: {
+                  maxInnerConns: {
+                    type: 'integer',
+                    description: {
+                      ru: 'Максимальное число мультиплексируемых TCP-потоков на одно внешнее соединение.',
+                      en: 'Maximum number of multiplexed TCP streams per outer connection.'
+                    }
+                  },
+                  xudpMaxInnerConns: {
+                    type: 'integer',
+                    description: {
+                      ru: 'Максимальное число мультиплексируемых xudp-потоков на одно внешнее соединение.',
+                      en: 'Maximum number of multiplexed xudp streams per outer connection.'
+                    }
+                  },
+                  xudpProxyUDP443: {
+                    type: 'string',
+                    enum: ['reject', 'allow', 'skip'],
+                    description: {
+                      ru: 'Обработка UDP-трафика на порт 443 (QUIC) внутри xudp: `reject`, `allow` или `skip`.',
+                      en: 'Handling of UDP/443 (QUIC) traffic inside xudp: `reject`, `allow`, or `skip`.'
+                    }
+                  },
+                  maxReuseTimes: {
+                    type: 'integer',
+                    description: {
+                      ru: 'Максимальное число переиспользований одного внешнего TCP-соединения.',
+                      en: 'Maximum reuse count for a single outer TCP connection.'
+                    }
+                  },
+                  xudpMaxReuseTimes: {
+                    type: 'integer',
+                    description: {
+                      ru: 'Максимальное число переиспользований одного внешнего xudp-соединения.',
+                      en: 'Maximum reuse count for a single outer xudp connection.'
+                    }
+                  }
+                }
+              },
+              // legacy vmess/vless/trojan/shadowsocks (удалены в Xray >= 26.12.22)
+              vnext: vmessVlessOutboundSettingsSchema.properties.vnext,
+              servers: {
+                oneOf: [
+                  { type: 'array', items: trojanServerEntrySchema },
+                  { type: 'array', items: shadowsocksServerEntrySchema }
+                ],
+                description: {
+                  ru: 'Устаревший список удалённых серверов (удалён в Xray >= 26.12.22; используйте плоские поля `address`, `port` и др.).',
+                  en: 'Legacy server list (removed in Xray >= 26.12.22; use flat `address`, `port`, etc. fields).'
                 }
               },
               // freedom
@@ -1280,6 +1392,34 @@ export const xraySchema = {
                 description: {
                   ru: 'Стратегия обработки доменов в outbound freedom:\n- **AsIs** — прямое подключение по имени домена (DNS разрешает удалённая сторона).\n- **UseIP** / **UseIPv4** / **UseIPv6** — предварительное разрешение через DNS Xray с фиксацией семейства IP.',
                   en: 'How freedom outbound handles domain destinations:\n- **AsIs** — connect by domain (upstream does DNS lookup).\n- **UseIP** / **UseIPv4** / **UseIPv6** — resolve via Xray DNS first to enforce specific IP family.'
+                }
+              },
+              firewall: {
+                type: 'array',
+                description: {
+                  ru: 'Правила фильтрации в outbound `freedom` (в Xray >= 26.12.22 заменяют устаревший `blackhole`).',
+                  en: 'Filtering rules in `freedom` outbound (replaces deprecated `blackhole` in Xray >= 26.12.22).'
+                },
+                items: {
+                  type: 'object',
+                  properties: {
+                    action: {
+                      type: 'string',
+                      enum: ['block', 'allow'],
+                      description: {
+                        ru: 'Действие правила фаервола (`block` — блокировать, `allow` — разрешить).',
+                        en: 'Firewall rule action (`block` or `allow`).'
+                      }
+                    },
+                    logLevel: {
+                      type: 'string',
+                      enum: ['none', 'debug', 'info', 'warning', 'error'],
+                      description: {
+                        ru: 'Уровень логирования срабатываний правила (для блокировки рекомендуется `"none"`, чтобы не переполнять журнал).',
+                        en: 'Logging level for rule matches (recommended `"none"` for blocking to avoid log flooding).'
+                      }
+                    }
+                  }
                 }
               },
               redirect: {

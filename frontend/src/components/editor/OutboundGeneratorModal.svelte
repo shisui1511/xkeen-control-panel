@@ -44,13 +44,11 @@
       config = {
         protocol: 'vless',
         settings: {
-          vnext: [
-            {
-              address: genAddress.trim(),
-              port: genPort,
-              users: [{ id: genUUID.trim(), encryption: 'none', ...(flow ? { flow } : {}) }]
-            }
-          ]
+          address: genAddress.trim(),
+          port: genPort,
+          id: genUUID.trim(),
+          encryption: 'none',
+          ...(flow ? { flow } : {})
         },
         streamSettings: {
           network: 'tcp',
@@ -71,14 +69,10 @@
       config = {
         protocol: 'shadowsocks',
         settings: {
-          servers: [
-            {
-              address: genAddress,
-              port: genPort,
-              method: 'aes-256-gcm',
-              password: genUUID
-            }
-          ]
+          address: genAddress.trim(),
+          port: genPort,
+          method: 'aes-256-gcm',
+          password: genUUID.trim()
         }
       };
     }

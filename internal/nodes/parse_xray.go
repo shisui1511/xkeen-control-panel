@@ -180,6 +180,12 @@ func xrayOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceError)
 			}
 			n.UUID = pickStr(user, "user", "username")
 			n.Password = pickStr(user, "pass", "password")
+			if n.UUID == "" {
+				n.UUID = pickStr(srv, "user", "username")
+			}
+			if n.Password == "" {
+				n.Password = pickStr(srv, "pass", "password")
+			}
 		}
 	case "wireguard":
 		n.Protocol = proto

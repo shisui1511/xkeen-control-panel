@@ -30,6 +30,7 @@ type Caps struct {
 	XrayMKCPLegacy   Gate
 	XraySessionID    Gate
 	XrayHysteria2    Gate
+	XrayFlatOutbound Gate
 	MihomoXHTTP      Gate
 	MihomoXHTTPReuse Gate
 	MihomoAWG        Gate
@@ -49,6 +50,7 @@ func CapsLatest() Caps {
 		XrayMKCPLegacy:   Gate{OK: true, Min: "26.6.22"},
 		XraySessionID:    Gate{OK: true, Min: "26.6.22"},
 		XrayHysteria2:    Gate{OK: true, Min: "26.11.9"},
+		XrayFlatOutbound: Gate{OK: true, Min: "25.10.15"},
 		MihomoXHTTP:      Gate{OK: true, Min: "1.19.22"},
 		MihomoXHTTPReuse: Gate{OK: true, Min: "1.19.23"},
 		MihomoAWG:        Gate{OK: true, Min: "1.18.9"},

@@ -9,15 +9,11 @@ const xrayOutboundSnippets: Completion[] = [
   "tag": "\${1:vless-reality-out}",
   "protocol": "vless",
   "settings": {
-    "vnext": [{
-      "address": "\${2:example.com}",
-      "port": \${3:443},
-      "users": [{
-        "id": "\${4:your-uuid}",
-        "flow": "xtls-rprx-vision",
-        "encryption": "none"
-      }]
-    }]
+    "address": "\${2:example.com}",
+    "port": \${3:443},
+    "id": "\${4:your-uuid}",
+    "flow": "xtls-rprx-vision",
+    "encryption": "none"
   },
   "streamSettings": {
     "network": "tcp",
@@ -38,14 +34,10 @@ const xrayOutboundSnippets: Completion[] = [
   "tag": "\${1:vless-ws-out}",
   "protocol": "vless",
   "settings": {
-    "vnext": [{
-      "address": "\${2:example.com}",
-      "port": \${3:443},
-      "users": [{
-        "id": "\${4:your-uuid}",
-        "encryption": "none"
-      }]
-    }]
+    "address": "\${2:example.com}",
+    "port": \${3:443},
+    "id": "\${4:your-uuid}",
+    "encryption": "none"
   },
   "streamSettings": {
     "network": "ws",
@@ -66,15 +58,10 @@ const xrayOutboundSnippets: Completion[] = [
   "tag": "\${1:vmess-ws-out}",
   "protocol": "vmess",
   "settings": {
-    "vnext": [{
-      "address": "\${2:example.com}",
-      "port": \${3:443},
-      "users": [{
-        "id": "\${4:your-uuid}",
-        "alterId": 0,
-        "security": "auto"
-      }]
-    }]
+    "address": "\${2:example.com}",
+    "port": \${3:443},
+    "id": "\${4:your-uuid}",
+    "security": "auto"
   },
   "streamSettings": {
     "network": "ws",
@@ -117,39 +104,13 @@ const xrayOutboundSnippets: Completion[] = [
 
   snippetCompletion(
     `{
-  "tag": "\${1:tuic-out}",
-  "protocol": "tuic",
-  "settings": {
-    "servers": [{
-      "address": "\${2:example.com}",
-      "port": \${3:443},
-      "uuid": "\${4:your-uuid}",
-      "password": "\${5:your-password}",
-      "congestionControl": "bbr"
-    }]
-  },
-  "streamSettings": {
-    "network": "tuic",
-    "security": "tls",
-    "tlsSettings": {
-      "serverName": "\${6:example.com}"
-    }
-  }
-}`,
-    { label: 'tuic', detail: 'TUIC outbound', type: 'keyword', boost: 8 }
-  ),
-
-  snippetCompletion(
-    `{
   "tag": "\${1:ss-out}",
   "protocol": "shadowsocks",
   "settings": {
-    "servers": [{
-      "address": "\${2:example.com}",
-      "port": \${3:443},
-      "method": "\${4:aes-256-gcm}",
-      "password": "\${5:your-password}"
-    }]
+    "address": "\${2:example.com}",
+    "port": \${3:443},
+    "method": "\${4:aes-256-gcm}",
+    "password": "\${5:your-password}"
   }
 }`,
     { label: 'shadowsocks', detail: 'Shadowsocks outbound', type: 'keyword', boost: 7 }
@@ -160,11 +121,9 @@ const xrayOutboundSnippets: Completion[] = [
   "tag": "\${1:trojan-out}",
   "protocol": "trojan",
   "settings": {
-    "servers": [{
-      "address": "\${2:example.com}",
-      "port": \${3:443},
-      "password": "\${4:your-password}"
-    }]
+    "address": "\${2:example.com}",
+    "port": \${3:443},
+    "password": "\${4:your-password}"
   },
   "streamSettings": {
     "network": "tcp",
