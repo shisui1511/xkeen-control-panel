@@ -205,13 +205,6 @@ func (n Node) DisplayProtocol() string {
 	return n.Protocol
 }
 
-// CollapseDuplicates схлопывает полные дубли по идентичности и отпечатку
-// транспорта (как Uniq и Recognize), сохраняя первые экземпляры в порядке ввода.
-func CollapseDuplicates(list []Node) []Node {
-	out, _ := dedupeNodes(list)
-	return out
-}
-
 // Identity — протокол|адрес|порт|Hash8(учётные данные) без источника.
 // Имя узла в идентичность не входит: переименование у провайдера её не меняет.
 func (n Node) Identity() string {

@@ -75,7 +75,7 @@
   const hasInput = $derived(text.trim() !== '' || files.length > 0);
   // Ошибка без ввода (слишком большой файл) тоже показывается в области предпросмотра
   const showPreview = $derived(hasInput || error !== null);
-  const isDragging = $derived(dragging || externalDragging);
+  const isDragging = $derived(!adding && (dragging || externalDragging));
   const isExpanded = $derived(focused || hasInput || isDragging || showPreview || announce !== '');
   const nothingRecognized = $derived(
     !loading &&
@@ -171,9 +171,22 @@
       return;
     }
     cancel();
+    const mine = seq;
     loading = true;
     const read: PreviewFile[] = [];
-    for (const f of list) read.push({ name: f.name, content: await f.text() });
+    try {
+      for (const f of list) {
+        const content = await f.text();
+        if (mine !== seq) return;
+        read.push({ name: f.name, content });
+      }
+    } catch (e) {
+      if (mine !== seq) return;
+      loading = false;
+      error = errorFromThrown(e);
+      return;
+    }
+    if (mine !== seq) return;
     files = [...files, ...read];
     void run();
   }
@@ -387,11 +400,11 @@
       oninput={onInput}
       onpaste={onPaste}></textarea>
 
-    {#if !isExpanded}
+    <div class={['add-files-row', { 'add-files-row-compact': !isExpanded }]}>
       <Button
         variant="secondary"
-        size="sm"
-        class="add-pick-compact"
+        size={isExpanded ? 'md' : 'sm'}
+        class={isExpanded ? undefined : 'add-pick-compact'}
         disabled={adding}
         testid="nodes-add-pick"
         onclick={() => fileEl?.click()}
@@ -399,28 +412,17 @@
         <Icon name="upload" size={14} />
         {$t('cfg.nodes.btn_choose_file')}
       </Button>
-      <span id="nodes-add-hint" class="sr-only" data-testid="nodes-add-hint">
-        {$t('cfg.nodes.add_formats')}
-      </span>
-    {/if}
-  </div>
-
-  {#if isExpanded}
-    <div class="add-files-row">
-      <Button
-        variant="secondary"
-        disabled={adding}
-        testid="nodes-add-pick"
-        onclick={() => fileEl?.click()}
+      <span
+        id="nodes-add-hint"
+        class={isExpanded ? 'add-formats' : 'sr-only'}
+        data-testid="nodes-add-hint"
       >
-        <Icon name="upload" size={14} />
-        {$t('cfg.nodes.btn_choose_file')}
-      </Button>
-      <span id="nodes-add-hint" class="add-formats" data-testid="nodes-add-hint">
         {isDragging ? $t('cfg.nodes.drop_hint') : $t('cfg.nodes.add_formats')}
       </span>
     </div>
+  </div>
 
+  {#if isExpanded}
     <p class="add-amnezia-hint" data-testid="nodes-add-amnezia-hint">
       {$t('cfg.nodes.add_amnezia_hint')}
     </p>
@@ -528,6 +530,11 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--spacing-2) var(--spacing-3);
+  }
+
+  .add-files-row.add-files-row-compact {
+    flex-shrink: 0;
+    flex-wrap: nowrap;
   }
 
   .add-amnezia-hint {

@@ -573,6 +573,29 @@ func TestRouterParseClashPassthrough(t *testing.T) {
 func TestRouterParseClashErrors(t *testing.T) {
 	routertest.OneCore(t, "разбор, маскирование и распознавание ссылок узлов не зависят от активного ядра", "TestRouterCapabilityTracer")
 
+	rtTestParseClashSyntaxAndLimits(t)
+	rtTestCore202MKCPFinalmask(t)
+	rtTestCore202FinalmaskParseAndSupport(t)
+	rtTestCore202TLSRealityAndXHTTP(t)
+	rtTestCore202TUICAndLowerQuery(t)
+
+	// --- AWG2-02 и офлайн-часть AWG2-03: контейнеры vpn:// / .vpn и ссылки awg:///wireguard:// ---
+	t.Run("awg2_02_vpn_containers_and_awg_links", func(t *testing.T) {
+		rtTestAWG202MultiAndBombs(t)
+		rtTestAWG202LinksAndRejections(t)
+		rtTestAWG202ThreatSurface(t)
+		rtTestAWG202RawZlibAndBudgets(t)
+	})
+
+	t.Run("awg2_06_identity_keepalive_wrappers", func(t *testing.T) {
+		rtTestAWG206IdentityAndDialects(t)
+		rtTestAWG206KeepAliveAllSix(t)
+		rtTestAWG206VPNWrappers51(t)
+	})
+}
+
+func rtTestParseClashSyntaxAndLimits(t *testing.T) {
+	t.Helper()
 	_, err := ParseClash([]byte("proxies:\n  - name: a\n    type: vless\n   server: [broken\n"))
 	rtMustCode(t, err, CodeYAMLError)
 	var se *SourceError
@@ -580,7 +603,6 @@ func TestRouterParseClashErrors(t *testing.T) {
 		t.Errorf("yaml_error без номера строки: %+v", se)
 	}
 
-	// Алиасы, раскрывающиеся экспоненциально.
 	var b strings.Builder
 	b.WriteString("a0: &a0 [x, x, x, x, x, x, x, x, x]\n")
 	for i := 1; i < 10; i++ {
@@ -603,12 +625,10 @@ func TestRouterParseClashErrors(t *testing.T) {
 
 	_, err = ParseClash([]byte("   \n"))
 	rtMustCode(t, err, CodeEmptyResponse)
+}
 
-	// --- CORE2-02: версионный mKCP finalmask, ложный TLS, пустой Reality publicKey,
-	// noSSEHeader, splithttpSettings.headers.Host, vmess.extra, tuic %3A/pinsha256,
-	// allow_insecure и детерминированный lowerQuery ---
-
-	// 1. Версионная эмиссия mKCP finalmask (< 26.2.6, 26.2.6..26.6.21, >= 26.6.22).
+func rtTestCore202MKCPFinalmask(t *testing.T) {
+	t.Helper()
 	kcpNode, err := ParseLink("vless://11111111-1111-4111-8111-111111111111@node1.example:443?security=none&type=kcp&headerType=wechat-video&seed=kcp-seed#KCP")
 	if err != nil {
 		t.Fatalf("ParseLink kcp: %v", err)
@@ -620,18 +640,29 @@ func TestRouterParseClashErrors(t *testing.T) {
 	if err != nil || kcpNone.Transport.HeaderType != "" {
 		t.Errorf("headerType=none должен нормализоваться в пустую строку: %q, err=%v", kcpNone.Transport.HeaderType, err)
 	}
+	rtVerifyMKCPVersions(t, kcpNode, kcpNone)
+}
+
+func rtVerifyMKCPVersions(t *testing.T, kcpNode, kcpNone Node) {
+	t.Helper()
 	latest := CapsLatest()
 	obLatest, err := EmitXrayWithCaps(kcpNode, latest)
 	if err != nil {
 		t.Fatalf("EmitXrayWithCaps latest kcp: %v", err)
 	}
 	udpLatest := listOf(rtDig(obLatest, "streamSettings", "finalmask", "udp"))
-	if len(udpLatest) != 1 || strOf(mapOf(udpLatest[0])["type"]) != "mkcp-legacy" ||
-		strOf(rtDig(mapOf(udpLatest[0]), "settings", "header")) != "wechat" ||
-		strOf(rtDig(mapOf(udpLatest[0]), "settings", "value")) != "kcp-seed" {
+	if len(udpLatest) != 1 || strOf(mapOf(udpLatest[0])["type"]) != "mkcp-legacy" {
 		t.Errorf("mKCP >= 26.6.22 ожидался mkcp-legacy: %#v", udpLatest)
 	}
+	if strOf(rtDig(mapOf(udpLatest[0]), "settings", "header")) != "wechat" ||
+		strOf(rtDig(mapOf(udpLatest[0]), "settings", "value")) != "kcp-seed" {
+		t.Errorf("mKCP >= 26.6.22 настройки mkcp-legacy: %#v", udpLatest)
+	}
+	rtVerifyMKCPMidAndOld(t, kcpNode, kcpNone, latest)
+}
 
+func rtVerifyMKCPMidAndOld(t *testing.T, kcpNode, kcpNone Node, latest Caps) {
+	t.Helper()
 	midCaps := latest
 	midCaps.XrayMKCPLegacy.OK = false
 	obMid, err := EmitXrayWithCaps(kcpNode, midCaps)
@@ -639,10 +670,11 @@ func TestRouterParseClashErrors(t *testing.T) {
 		t.Fatalf("EmitXrayWithCaps mid kcp: %v", err)
 	}
 	udpMid := listOf(rtDig(obMid, "streamSettings", "finalmask", "udp"))
-	if len(udpMid) != 2 || strOf(mapOf(udpMid[0])["type"]) != "header-wechat" ||
-		strOf(mapOf(udpMid[1])["type"]) != "mkcp-aes128gcm" ||
+	if len(udpMid) != 2 || strOf(mapOf(udpMid[0])["type"]) != "header-wechat" {
+		t.Errorf("mKCP 26.2.6..26.6.21 ожидался header-wechat: %#v", udpMid)
+	} else if strOf(mapOf(udpMid[1])["type"]) != "mkcp-aes128gcm" ||
 		strOf(rtDig(mapOf(udpMid[1]), "settings", "password")) != "kcp-seed" {
-		t.Errorf("mKCP 26.2.6..26.6.21 ожидались header-wechat + mkcp-aes128gcm: %#v", udpMid)
+		t.Errorf("mKCP 26.2.6..26.6.21 ожидался mkcp-aes128gcm: %#v", udpMid)
 	}
 	obMidNoSeed, err := EmitXrayWithCaps(kcpNone, midCaps)
 	if err != nil {
@@ -653,9 +685,8 @@ func TestRouterParseClashErrors(t *testing.T) {
 		t.Errorf("mKCP 26.2.6..26.6.21 без seed ожидался mkcp-original: %#v", udpMidNoSeed)
 	}
 
-	oldCaps := latest
+	oldCaps := midCaps
 	oldCaps.XrayFinalmask.OK = false
-	oldCaps.XrayMKCPLegacy.OK = false
 	obOld, err := EmitXrayWithCaps(kcpNode, oldCaps)
 	if err != nil {
 		t.Fatalf("EmitXrayWithCaps old kcp: %v", err)
@@ -665,13 +696,43 @@ func TestRouterParseClashErrors(t *testing.T) {
 		rtDig(obOld, "streamSettings", "finalmask") != nil {
 		t.Errorf("mKCP < 26.2.6 ожидался классический kcpSettings: %#v", obOld["streamSettings"])
 	}
+}
 
-	// 2. Разбор streamSettings.finalmask в ParseXray, отказ в Mihomo (finalmask_mihomo)
-	// и версионные проверки checkXrayRaw.
-	for _, tc := range []struct {
-		name string
-		raw  string
-	}{
+func rtVerifyOneFinalmaskCase(t *testing.T, name, raw string, latest, midCaps, oldCaps Caps) {
+	t.Helper()
+	pr, perr := ParseXray([]byte(raw))
+	if perr != nil || len(pr.Nodes) != 1 {
+		t.Fatalf("ParseXray(%s): %v", name, perr)
+	}
+	fn := pr.Nodes[0]
+	if !fn.Transport.Finalmask {
+		t.Errorf("%s: Transport.Finalmask не выставлен", name)
+	}
+	if name == "mkcp-legacy" && (fn.Transport.HeaderType != "wechat" || fn.Transport.Path != "s1") {
+		t.Errorf("mkcp-legacy IR: header=%q path=%q", fn.Transport.HeaderType, fn.Transport.Path)
+	}
+	if v := Support(fn, "mihomo", latest); v.OK || v.Code != CodeFinalmaskMihomo {
+		t.Errorf("%s: Support(mihomo) = %+v, ожидался %s", name, v, CodeFinalmaskMihomo)
+	}
+	if v := Support(fn, "xray", oldCaps); v.OK || v.Code != CodeNeedsXray {
+		t.Errorf("%s: Support(xray <26.2.6) = %+v, ожидался %s", name, v, CodeNeedsXray)
+	}
+	if name == "mkcp-legacy" {
+		if v := Support(fn, "xray", midCaps); v.OK || v.Code != CodeNeedsXray {
+			t.Errorf("mkcp-legacy: Support(xray 26.2.6) = %+v, ожидался %s", v, CodeNeedsXray)
+		}
+	}
+}
+
+func rtTestCore202FinalmaskParseAndSupport(t *testing.T) {
+	t.Helper()
+	latest := CapsLatest()
+	midCaps := latest
+	midCaps.XrayMKCPLegacy.OK = false
+	oldCaps := midCaps
+	oldCaps.XrayFinalmask.OK = false
+
+	for _, tc := range []struct{ name, raw string }{
 		{
 			name: "mkcp-legacy",
 			raw:  `{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"kcp","kcpSettings":{},"finalmask":{"udp":[{"type":"mkcp-legacy","settings":{"header":"wechat","value":"s1"}}]}}}`,
@@ -685,28 +746,7 @@ func TestRouterParseClashErrors(t *testing.T) {
 			raw:  `{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"tcp","finalmask":{"quicParams":{"congestion":"bbr"}}}}`,
 		},
 	} {
-		pr, perr := ParseXray([]byte(tc.raw))
-		if perr != nil || len(pr.Nodes) != 1 {
-			t.Fatalf("ParseXray(%s): %v", tc.name, perr)
-		}
-		fn := pr.Nodes[0]
-		if !fn.Transport.Finalmask {
-			t.Errorf("%s: Transport.Finalmask не выставлен", tc.name)
-		}
-		if tc.name == "mkcp-legacy" && (fn.Transport.HeaderType != "wechat" || fn.Transport.Path != "s1") {
-			t.Errorf("mkcp-legacy IR: header=%q path=%q", fn.Transport.HeaderType, fn.Transport.Path)
-		}
-		if v := Support(fn, "mihomo", latest); v.OK || v.Code != CodeFinalmaskMihomo {
-			t.Errorf("%s: Support(mihomo) = %+v, ожидался %s", tc.name, v, CodeFinalmaskMihomo)
-		}
-		if v := Support(fn, "xray", oldCaps); v.OK || v.Code != CodeNeedsXray {
-			t.Errorf("%s: Support(xray <26.2.6) = %+v, ожидался %s", tc.name, v, CodeNeedsXray)
-		}
-		if tc.name == "mkcp-legacy" {
-			if v := Support(fn, "xray", midCaps); v.OK || v.Code != CodeNeedsXray {
-				t.Errorf("mkcp-legacy: Support(xray 26.2.6) = %+v, ожидался %s", v, CodeNeedsXray)
-			}
-		}
+		rtVerifyOneFinalmaskCase(t, tc.name, tc.raw, latest, midCaps, oldCaps)
 	}
 	legacyKCPRaw := `{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"kcp","kcpSettings":{"seed":"s","header":{"type":"wechat-video"}}}}`
 	if pr, perr := ParseXray([]byte(legacyKCPRaw)); perr != nil || len(pr.Nodes) != 1 {
@@ -714,30 +754,19 @@ func TestRouterParseClashErrors(t *testing.T) {
 	} else if v := Support(pr.Nodes[0], "xray", midCaps); v.OK || v.Code != CodeXrayForbiddenKey {
 		t.Errorf("сырой kcpSettings на 26.2.6: %+v, ожидался %s", v, CodeXrayForbiddenKey)
 	}
+}
 
-	// 3. Ложный TLS при security: "none" и пустом tlsSettings: {}.
-	noTLSJSON := `{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":80,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"none","tlsSettings":{}}}`
-	if pr, perr := ParseXray([]byte(noTLSJSON)); perr != nil || len(pr.Nodes) != 1 {
-		t.Fatalf("ParseXray security=none: %v", perr)
-	} else if pr.Nodes[0].TLS != nil {
-		t.Errorf("security=none с tlsSettings:{} включил TLS: %+v", pr.Nodes[0].TLS)
-	}
-
-	// 4. Пустой Reality publicKey и пустой reality-opts: {}.
+func rtTestCore202EmptyRealityPBK(t *testing.T) {
+	t.Helper()
+	latest := CapsLatest()
 	emptyPBKLink, err := ParseLink("vless://11111111-1111-4111-8111-111111111111@node1.example:443?security=reality&sni=cdn.example&pbk=#NoPBK")
 	if err != nil {
 		t.Fatalf("ParseLink reality no pbk: %v", err)
 	}
-	if _, xerr := EmitXray(emptyPBKLink); xerr == nil {
-		t.Error("EmitXray пропустил пустой Reality publicKey")
-	} else {
-		rtMustCode(t, xerr, CodeRealityNoPublicKey)
-	}
-	if _, cerr := ClashProxy(emptyPBKLink, "NoPBK"); cerr == nil {
-		t.Error("ClashProxy пропустил пустой Reality publicKey")
-	} else {
-		rtMustCode(t, cerr, CodeRealityNoPublicKey)
-	}
+	_, xerr := EmitXray(emptyPBKLink)
+	rtMustCode(t, xerr, CodeRealityNoPublicKey)
+	_, cerr := ClashProxy(emptyPBKLink, "NoPBK")
+	rtMustCode(t, cerr, CodeRealityNoPublicKey)
 	if v := Support(emptyPBKLink, "xray", latest); v.OK || v.Code != CodeRealityNoPublicKey {
 		t.Errorf("Support(xray) пустой pbk: %+v", v)
 	}
@@ -754,8 +783,18 @@ func TestRouterParseClashErrors(t *testing.T) {
 	if v := Support(clashRealityCases.Nodes[1], "mihomo", latest); v.OK || v.Code != CodeRealityNoPublicKey {
 		t.Errorf("tls:true + reality-opts:{}: %+v, ожидался %s", v, CodeRealityNoPublicKey)
 	}
+}
 
-	// 5. noSSEHeader, splithttpSettings.headers.Host, vmess.extra и allow_insecure.
+func rtTestCore202TLSRealityAndXHTTP(t *testing.T) {
+	t.Helper()
+	noTLSJSON := `{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":80,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"none","tlsSettings":{}}}`
+	if pr, perr := ParseXray([]byte(noTLSJSON)); perr != nil || len(pr.Nodes) != 1 {
+		t.Fatalf("ParseXray security=none: %v", perr)
+	} else if pr.Nodes[0].TLS != nil {
+		t.Errorf("security=none с tlsSettings:{} включил TLS: %+v", pr.Nodes[0].TLS)
+	}
+	rtTestCore202EmptyRealityPBK(t)
+
 	xhttpSSE, err := xhttpSettings(Transport{Network: "xhttp", Path: "/x", XHTTP: map[string]any{"noSSEHeader": true}}, true)
 	if err != nil || xhttpSSE["no-sse-header"] != true {
 		t.Errorf("noSSEHeader → Mihomo: %#v, err=%v", xhttpSSE, err)
@@ -765,31 +804,32 @@ func TestRouterParseClashErrors(t *testing.T) {
 		t.Errorf("no-sse-header → Xray: %#v, err=%v", xhttpSSEBack, err)
 	}
 	splitHostJSON := `{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"splithttp","splithttpSettings":{"path":"/x","headers":{"Host":"cdn.example"}}}}`
-	if pr, perr := ParseXray([]byte(splitHostJSON)); perr != nil || len(pr.Nodes) != 1 {
+	prSplit, perr := ParseXray([]byte(splitHostJSON))
+	if perr != nil || len(prSplit.Nodes) != 1 {
 		t.Fatalf("ParseXray splithttp Host: %v", perr)
-	} else if _, xerr := XrayOutbound(pr.Nodes[0], "xcp-t"); xerr == nil {
-		t.Error("checkXrayRaw пропустил splithttpSettings.headers.Host")
-	} else {
-		rtMustCode(t, xerr, CodeXrayForbiddenKey)
 	}
+	_, xerr := XrayOutbound(prSplit.Nodes[0], "xcp-t")
+	rtMustCode(t, xerr, CodeXrayForbiddenKey)
+
 	vmPayload := base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"vm-xhttp","add":"node1.example","port":"443","id":"11111111-1111-4111-8111-111111111111","aid":"0","net":"xhttp","type":"stream-up","path":"/xh","tls":"tls","sni":"cdn.example","allow_insecure":"1","extra":{"noSSEHeader":true}}`))
 	vmNode, err := ParseLink("vmess://" + vmPayload)
-	if err != nil {
-		t.Fatalf("ParseLink vmess xhttp extra: %v", err)
+	if err != nil || vmNode.Transport.XHTTP["noSSEHeader"] != true || vmNode.TLS == nil || !vmNode.TLS.Insecure {
+		t.Errorf("vmess extra/allow_insecure: err=%v xhttp=%#v tls=%+v", err, vmNode.Transport.XHTTP, vmNode.TLS)
 	}
-	if vmNode.Transport.XHTTP["noSSEHeader"] != true || vmNode.TLS == nil || !vmNode.TLS.Insecure {
-		t.Errorf("vmess extra/allow_insecure: xhttp=%#v tls=%+v", vmNode.Transport.XHTTP, vmNode.TLS)
-	}
+}
 
-	// 6. TUIC с %3A, pinsha256, allow_insecure и детерминированный lowerQuery.
+func rtTestCore202TUICAndLowerQuery(t *testing.T) {
+	t.Helper()
 	pin := strings.Repeat("a", 64)
 	tuicNode, err := ParseLink("tuic://11111111-1111-4111-8111-111111111111%3Atuic-pw@node7.example:443?sni=cdn.example&pin_sha256=" + pin + "&allow_insecure=1#TUIC")
 	if err != nil {
 		t.Fatalf("ParseLink tuic %%3A: %v", err)
 	}
-	if tuicNode.UUID != "11111111-1111-4111-8111-111111111111" || tuicNode.Password != "tuic-pw" ||
-		tuicNode.TLS == nil || !tuicNode.TLS.Insecure || len(tuicNode.TLS.PinSHA256) != 1 || tuicNode.TLS.PinSHA256[0] != pin {
-		t.Errorf("parseTUIC %%3A/pin/insecure: uuid=%q pw=%q tls=%+v", tuicNode.UUID, tuicNode.Password, tuicNode.TLS)
+	if tuicNode.UUID != "11111111-1111-4111-8111-111111111111" || tuicNode.Password != "tuic-pw" {
+		t.Errorf("parseTUIC %%3A: uuid=%q pw=%q", tuicNode.UUID, tuicNode.Password)
+	}
+	if tuicNode.TLS == nil || !tuicNode.TLS.Insecure || len(tuicNode.TLS.PinSHA256) != 1 || tuicNode.TLS.PinSHA256[0] != pin {
+		t.Errorf("parseTUIC pin/insecure: tls=%+v", tuicNode.TLS)
 	}
 	for range 20 {
 		q := lowerQuery(url.Values{"sni": {"lower.example"}, "SNI": {"upper.example"}})
@@ -803,234 +843,213 @@ func TestRouterParseClashErrors(t *testing.T) {
 	midCapsCheck := CapsLatest()
 	midCapsCheck.XrayMKCPLegacy = Gate{OK: false, Min: "26.6.22"}
 	kcpNoneRaw := `{"protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"kcp","kcpSettings":{"header":{"type":"none"}}}}`
-	if pr, perr := ParseXray([]byte(kcpNoneRaw)); perr != nil || len(pr.Nodes) != 1 {
+	prKcp, perr := ParseXray([]byte(kcpNoneRaw))
+	if perr != nil || len(prKcp.Nodes) != 1 {
 		t.Fatalf("ParseXray kcp header none: %v", perr)
-	} else if _, xerr := XrayOutboundWithCaps(pr.Nodes[0], "xcp-kcp", midCapsCheck); xerr == nil {
-		t.Error("checkXrayRaw пропустил kcpSettings.header={type:none} на Xray 26.3.0")
-	} else {
-		rtMustCode(t, xerr, CodeXrayForbiddenKey)
+	}
+	_, xerr := XrayOutboundWithCaps(prKcp.Nodes[0], "xcp-kcp", midCapsCheck)
+	rtMustCode(t, xerr, CodeXrayForbiddenKey)
+}
+
+func rtTestAWG202MultiAndBombs(t *testing.T) {
+	t.Helper()
+	const (
+		privKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+		pubKey  = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+		hpk     = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="
+	)
+	wgINI := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.0.0.2/32\nDNS = $PRIMARY_DNS, $SECONDARY_DNS\nVersion = 3.1\nJc = 4\nJmin = 10\nJmax = 50\nS1 = 20\nS2 = 30\nH1 = 111\nH2 = 222\nH3 = 333\nH4 = 444\nHeaderProtectionKey = " + hpk + "\nContentPaddingAddition = 0-32\nRandomTrailers = on\n\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = node13.example:51820\nAllowedIPs = 0.0.0.0/0\n"
+	wgPlainINI := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.0.0.3/32\nDNS = $PRIMARY_DNS\n\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = node10.example:51820\nAllowedIPs = 0.0.0.0/0\n"
+	xrayLC := `{"outbounds":[{"protocol":"vless","tag":"proxy","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"cdn.example"}}}]}`
+	ssLC := `{"cipher":"aes-128-gcm","password":"ss-vpn-password-1","port":"8388","server":"node4.example"}`
+
+	multiJSON := `{"config_version":2,"description":"Cloud Profile","dns1":"192.0.2.53","dns2":"198.51.100.53","hostName":"node13.example",` +
+		`"api_config":{"service_type":"vpn","server_country_code":"NL","server_country_name":"Netherlands","subscription":{"end_date":"2027-01-15T00:00:00Z"}},` +
+		`"containers":[` +
+		`{"container":"amnezia-awg2","awg":{"last_config":` + rtJSONQuote(wgINI) + `}},` +
+		`{"container":"amnezia-wireguard","wireguard":{"last_config":` + rtJSONQuote(wgPlainINI) + `}},` +
+		`{"container":"amnezia-xray","xray":{"last_config":` + rtJSONQuote(xrayLC) + `}},` +
+		`{"container":"amnezia-ssxray","shadowsocks":{"last_config":` + rtJSONQuote(ssLC) + `}},` +
+		`{"container":"amnezia-dns","dns":{"port":"53"}}` +
+		`]}`
+	if len(multiJSON) <= 500 {
+		t.Fatalf("тестовый JSON должен быть > 500 байт, сейчас %d", len(multiJSON))
+	}
+	for name, hdr := range map[string]uint32{
+		"qCompress": uint32(len(multiJSON)),
+		"api_v2_ff": 0x000000ff,
+	} {
+		rtVerifyAWG202MultiPayload(t, name, rtPackVPN(t, hdr, []byte(multiJSON)))
 	}
 
-	// --- AWG2-02 и офлайн-часть AWG2-03: контейнеры vpn:// / .vpn и ссылки awg:///wireguard:// ---
-	t.Run("awg2_02_vpn_containers_and_awg_links", func(t *testing.T) {
-		const (
-			privKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-			pubKey  = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
-			hpk     = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="
-		)
-		// Многоконтейнерный JSON (> 500 байт) с config_version: 2, $PRIMARY_DNS/$SECONDARY_DNS
-		// и сопутствующим amnezia-dns.
-		wgINI := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.0.0.2/32\nDNS = $PRIMARY_DNS, $SECONDARY_DNS\nVersion = 3.1\nJc = 4\nJmin = 10\nJmax = 50\nS1 = 20\nS2 = 30\nH1 = 111\nH2 = 222\nH3 = 333\nH4 = 444\nHeaderProtectionKey = " + hpk + "\nContentPaddingAddition = 0-32\nRandomTrailers = on\n\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = node13.example:51820\nAllowedIPs = 0.0.0.0/0\n"
-		wgPlainINI := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.0.0.3/32\nDNS = $PRIMARY_DNS\n\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = node10.example:51820\nAllowedIPs = 0.0.0.0/0\n"
-		xrayLC := `{"outbounds":[{"protocol":"vless","tag":"proxy","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"cdn.example"}}}]}`
-		ssLC := `{"cipher":"aes-128-gcm","password":"ss-vpn-password-1","port":"8388","server":"node4.example"}`
+	bombHdr := rtPackVPN(t, uint32(MaxInputBytes+4096), []byte(`{"containers":[]}`))
+	if _, serr := UnpackVPNPayload(bombHdr, MaxInputBytes); serr == nil || serr.Code != CodeTooLarge {
+		t.Errorf("zip-bomb (header > limit): получено %v, ожидался %s", serr, CodeTooLarge)
+	}
+	const smallLimit = 4096
+	bombStream := rtPackVPN(t, 0x000000ff, bytes.Repeat([]byte("A"), smallLimit+1024))
+	if _, serr := UnpackVPNPayload(bombStream, smallLimit); serr == nil || serr.Code != CodeTooLarge {
+		t.Errorf("zip-bomb (stream > limit): получено %v, ожидался %s", serr, CodeTooLarge)
+	}
+}
 
-		multiJSON := `{"config_version":2,"description":"Cloud Profile","dns1":"192.0.2.53","dns2":"198.51.100.53","hostName":"node13.example",` +
-			`"api_config":{"service_type":"vpn","server_country_code":"NL","server_country_name":"Netherlands","subscription":{"end_date":"2027-01-15T00:00:00Z"}},` +
-			`"containers":[` +
-			`{"container":"amnezia-awg2","awg":{"last_config":` + rtJSONQuote(wgINI) + `}},` +
-			`{"container":"amnezia-wireguard","wireguard":{"last_config":` + rtJSONQuote(wgPlainINI) + `}},` +
-			`{"container":"amnezia-xray","xray":{"last_config":` + rtJSONQuote(xrayLC) + `}},` +
-			`{"container":"amnezia-ssxray","shadowsocks":{"last_config":` + rtJSONQuote(ssLC) + `}},` +
-			`{"container":"amnezia-dns","dns":{"port":"53"}}` +
-			`]}`
-		if len(multiJSON) <= 500 {
-			t.Fatalf("тестовый JSON должен быть > 500 байт, сейчас %d", len(multiJSON))
-		}
+func rtVerifyAWG202MultiPayload(t *testing.T, name, tok string) {
+	t.Helper()
+	res, cloudCfg, _, err := ParseVPN(tok, MaxInputBytes)
+	if err != nil || cloudCfg != nil || len(res.Nodes) != 4 || len(res.Skipped) != 0 {
+		t.Fatalf("%s: узлов %d, пропусков %d, cloudCfg %v, ошибка %v", name, len(res.Nodes), len(res.Skipped), cloudCfg != nil, err)
+	}
+	awgNode := res.Nodes[0]
+	if awgNode.WG == nil || awgNode.WG.AWGVersion != "3.1" {
+		t.Errorf("%s: первый узел должен быть AWG 3.1: %+v", name, awgNode.WG)
+	}
+	if !reflect.DeepEqual(awgNode.WG.DNS, []string{"192.0.2.53", "198.51.100.53"}) {
+		t.Errorf("%s: подстановка $PRIMARY_DNS/$SECONDARY_DNS: %v", name, awgNode.WG.DNS)
+	}
+	if awgNode.Cloud == nil || awgNode.Cloud.CountryCode != "NL" || awgNode.Cloud.SubscriptionEndDate != "2027-01-15T00:00:00Z" {
+		t.Errorf("%s: метаданные Cloud не сохранены: %+v", name, awgNode.Cloud)
+	}
+	if res.Nodes[1].Protocol != "wireguard" || res.Nodes[2].Protocol != "vless" || res.Nodes[3].Protocol != "shadowsocks" {
+		t.Errorf("%s: порядок/протоколы контейнеров: %s, %s, %s", name, res.Nodes[1].Protocol, res.Nodes[2].Protocol, res.Nodes[3].Protocol)
+	}
+}
 
-		// 1. Стандартный 4B qCompress и сигнатура API v2 0x000000ff при JSON > 500 байт.
-		for name, hdr := range map[string]uint32{
-			"qCompress": uint32(len(multiJSON)),
-			"api_v2_ff": 0x000000ff,
-		} {
-			tok := rtPackVPN(t, hdr, []byte(multiJSON))
-			res, cloudCfg, _, err := ParseVPN(tok, MaxInputBytes)
-			if err != nil || cloudCfg != nil || len(res.Nodes) != 4 || len(res.Skipped) != 0 {
-				t.Fatalf("%s: узлов %d, пропусков %d, cloudCfg %v, ошибка %v", name, len(res.Nodes), len(res.Skipped), cloudCfg != nil, err)
-			}
-			awgNode := res.Nodes[0]
-			if awgNode.WG == nil || awgNode.WG.AWGVersion != "3.1" {
-				t.Errorf("%s: первый узел должен быть AWG 3.1: %+v", name, awgNode.WG)
-			}
-			if !reflect.DeepEqual(awgNode.WG.DNS, []string{"192.0.2.53", "198.51.100.53"}) {
-				t.Errorf("%s: подстановка $PRIMARY_DNS/$SECONDARY_DNS: %v", name, awgNode.WG.DNS)
-			}
-			if awgNode.Cloud == nil || awgNode.Cloud.CountryCode != "NL" || awgNode.Cloud.SubscriptionEndDate != "2027-01-15T00:00:00Z" {
-				t.Errorf("%s: метаданные Cloud не сохранены: %+v", name, awgNode.Cloud)
-			}
-			if res.Nodes[1].Protocol != "wireguard" || res.Nodes[2].Protocol != "vless" || res.Nodes[3].Protocol != "shadowsocks" {
-				t.Errorf("%s: порядок/протоколы контейнеров: %s, %s, %s", name, res.Nodes[1].Protocol, res.Nodes[2].Protocol, res.Nodes[3].Protocol)
-			}
+func rtTestAWG202LinksAndRejections(t *testing.T) {
+	t.Helper()
+	urlPriv := strings.TrimRight(base64.URLEncoding.EncodeToString(bytes.Repeat([]byte{0xfb}, 32)), "=")
+	urlPub := strings.TrimRight(base64.URLEncoding.EncodeToString(bytes.Repeat([]byte{0xff}, 32)), "=")
+	urlHPK := strings.TrimRight(base64.URLEncoding.EncodeToString(bytes.Repeat([]byte{0xfe}, 32)), "=")
+	for _, scheme := range []string{"awg", "wireguard"} {
+		uri := scheme + "://" + urlPriv + "@node13.example:51820?publickey=" + urlPub +
+			"&address=10.0.0.2/32&version=3.1&header_protection_key=" + urlHPK +
+			"&cpa=0-32&random_trailers=on&rekey_after_time=100-140#AWGLink"
+		n, err := ParseLink(uri)
+		if err != nil {
+			t.Fatalf("ParseLink(%s://): %v", scheme, err)
 		}
+		if n.WG == nil || n.WG.AWGVersion != "3.1" || n.WG.AWG["content-padding-addition"] != "0-32" {
+			t.Errorf("%s:// AWG 3.1 поля: %+v", scheme, n.WG)
+		}
+		if n.WG.AWG["random-trailers"] != true || n.WG.AWG["rekey-after-time"] != "100-140" {
+			t.Errorf("%s:// AWG 3.1 trailers/rekey: %+v", scheme, n.WG)
+		}
+		if strings.ContainsAny(n.WG.PrivateKey, "-_") || len(n.WG.PrivateKey) != 44 {
+			t.Errorf("%s:// PrivateKey не нормализован в StdBase64: %q", scheme, n.WG.PrivateKey)
+		}
+	}
 
-		// 2. Обе формы zip-bomb -> CodeTooLarge.
-		// (a) 4-байтовый заголовок больше limit.
-		bombHdr := rtPackVPN(t, uint32(MaxInputBytes+4096), []byte(`{"containers":[]}`))
-		if _, serr := UnpackVPNPayload(bombHdr, MaxInputBytes); serr == nil || serr.Code != CodeTooLarge {
-			t.Errorf("zip-bomb (header > limit): получено %v, ожидался %s", serr, CodeTooLarge)
-		}
-		// (b) Заголовок 0x000000ff, но распакованный zlib-поток превышает limit.
-		const smallLimit = 4096
-		bombStream := rtPackVPN(t, 0x000000ff, bytes.Repeat([]byte("A"), smallLimit+1024))
-		if _, serr := UnpackVPNPayload(bombStream, smallLimit); serr == nil || serr.Code != CodeTooLarge {
-			t.Errorf("zip-bomb (stream > limit): получено %v, ожидался %s", serr, CodeTooLarge)
-		}
+	for _, nc := range []struct{ name, json, code string }{
+		{"api_v1_eol", `{"config_version":1,"api_endpoint":"https://gw.example/v1","auth_data":"legacy-secret-1"}`, CodeVPNLegacyAPIV1EOL},
+		{"cloud_activation_required", `{"config_version":2,"api_config":{"service_type":"vpn"}}`, CodeVPNCloudActivationRequired},
+		{"unsupported_openvpn", `{"containers":[{"container":"amnezia-openvpn","openvpn":{"last_config":"client\n"}}]}`, CodeVPNUnsupportedContainer},
+		{"missing_client_config", `{"hostName":"node13.example","userName":"root","password":"admin-secret-9","containers":[{"container":"amnezia-awg2","awg":{}}]}`, CodeVPNMissingClientConfig},
+	} {
+		tok := rtPackVPN(t, uint32(len(nc.json)), []byte(nc.json))
+		_, _, _, err := ParseVPN(tok, MaxInputBytes)
+		rtMustCode(t, err, nc.code)
+	}
+}
 
-		// 3. Разбор awg:// и wireguard:// с URL-safe base64 ключами и параметрами AWG 3.1.
-		urlPriv := strings.TrimRight(base64.URLEncoding.EncodeToString(bytes.Repeat([]byte{0xfb}, 32)), "=")
-		urlPub := strings.TrimRight(base64.URLEncoding.EncodeToString(bytes.Repeat([]byte{0xff}, 32)), "=")
-		urlHPK := strings.TrimRight(base64.URLEncoding.EncodeToString(bytes.Repeat([]byte{0xfe}, 32)), "=")
-		for _, scheme := range []string{"awg", "wireguard"} {
-			uri := scheme + "://" + urlPriv + "@node13.example:51820?publickey=" + urlPub +
-				"&address=10.0.0.2/32&version=3.1&header_protection_key=" + urlHPK +
-				"&cpa=0-32&random_trailers=on&rekey_after_time=100-140#AWGLink"
-			n, err := ParseLink(uri)
-			if err != nil {
-				t.Fatalf("ParseLink(%s://): %v", scheme, err)
-			}
-			if n.WG == nil || n.WG.AWGVersion != "3.1" || n.WG.AWG["content-padding-addition"] != "0-32" ||
-				n.WG.AWG["random-trailers"] != true || n.WG.AWG["rekey-after-time"] != "100-140" {
-				t.Errorf("%s:// AWG 3.1 поля: %+v", scheme, n.WG)
-			}
-			if strings.ContainsAny(n.WG.PrivateKey, "-_") || len(n.WG.PrivateKey) != 44 {
-				t.Errorf("%s:// PrivateKey не нормализован в StdBase64: %q", scheme, n.WG.PrivateKey)
-			}
-		}
+func rtTestAWG202ThreatSurface(t *testing.T) {
+	t.Helper()
+	const (
+		privKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+		pubKey  = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+		dynPriv = "AwgDynClientPrivKeySecretValue1234567890abM="
+		dynUUID = "22222222-2222-4222-8222-222222222222"
+	)
+	vars := map[string]string{
+		"$WIREGUARD_CLIENT_PRIVATE_KEY": dynPriv,
+		"$XRAY_CLIENT_UUID":             dynUUID,
+	}
+	injJSON := `{"config_version":2,"dns1":"1.1.1.1\nPostUp = /bin/sh","dns2":"1.0.0.1\",\"tag\":\"inj",` +
+		`"containers":[` +
+		`{"container":"amnezia-awg2","awg":{"last_config":"[Interface]\nPrivateKey = $WIREGUARD_CLIENT_PRIVATE_KEY\nAddress = 10.0.0.2/32\nDNS = $PRIMARY_DNS, $SECONDARY_DNS\n\n[Peer]\nPublicKey = ` + pubKey + `\nEndpoint = node13.example:51820\nAllowedIPs = 0.0.0.0/0\n"}},` +
+		`{"container":"amnezia-xray","xray":{"last_config":"{\"outbounds\":[{\"protocol\":\"vless\",\"tag\":\"proxy\",\"settings\":{\"vnext\":[{\"address\":\"node1.example\",\"port\":443,\"users\":[{\"id\":\"$XRAY_CLIENT_UUID\",\"encryption\":\"none\"}]}]}}]}"}}` +
+		`]}`
+	injRes, _, _, err := ParseVPNWithVars(rtPackVPN(t, 0x000000ff, []byte(injJSON)), MaxInputBytes, vars)
+	if err != nil || len(injRes.Nodes) != 2 {
+		t.Fatalf("ParseVPNWithVars (clean DNS + exact vars): узлов %d, ошибка %v", len(injRes.Nodes), err)
+	}
+	if !reflect.DeepEqual(injRes.Nodes[0].WG.DNS, []string{"1.1.1.1", "1.0.0.1"}) ||
+		strings.Contains(injRes.Nodes[0].Text, "PostUp") ||
+		injRes.Nodes[0].WG.PrivateKey != dynPriv {
+		t.Errorf("фильтрация DNS / подстановка WG ключа: dns=%v priv=%q", injRes.Nodes[0].WG.DNS, injRes.Nodes[0].WG.PrivateKey)
+	}
+	if injRes.Nodes[1].UUID != dynUUID {
+		t.Errorf("адресная подстановка XRAY UUID: got %q, want %q", injRes.Nodes[1].UUID, dynUUID)
+	}
 
-		// 4. Точные отказы vpn://.
-		negCases := []struct {
-			name string
-			json string
-			code string
-		}{
-			{"api_v1_eol", `{"config_version":1,"api_endpoint":"https://gw.example/v1","auth_data":"legacy-secret-1"}`, CodeVPNLegacyAPIV1EOL},
-			{"cloud_activation_required", `{"config_version":2,"api_config":{"service_type":"vpn"}}`, CodeVPNCloudActivationRequired},
-			{"unsupported_openvpn", `{"containers":[{"container":"amnezia-openvpn","openvpn":{"last_config":"client\n"}}]}`, CodeVPNUnsupportedContainer},
-			{"missing_client_config", `{"hostName":"node13.example","userName":"root","password":"admin-secret-9","containers":[{"container":"amnezia-awg2","awg":{}}]}`, CodeVPNMissingClientConfig},
-		}
-		for _, nc := range negCases {
-			tok := rtPackVPN(t, uint32(len(nc.json)), []byte(nc.json))
-			if _, _, _, err := ParseVPN(tok, MaxInputBytes); err == nil {
-				t.Errorf("%s: ожидался отказ %s", nc.name, nc.code)
-			} else {
-				rtMustCode(t, err, nc.code)
-			}
-		}
+	for _, badLeakJSON := range []string{
+		`{"containers":[{"container":"amnezia-awg2","awg":{"last_config":"[Interface]\nPrivateKey = ` + privKey + `\nAddress = 10.0.0.2/32\n\n[Peer]\n# $WIREGUARD_CLIENT_PRIVATE_KEY\nPublicKey = ` + pubKey + `\nEndpoint = node13.example:51820\nAllowedIPs = 0.0.0.0/0\n"}}]}`,
+		`{"containers":[{"container":"amnezia-awg2","awg":{"last_config":"[Interface]\nPrivateKey = ` + privKey + `\nAddress = 10.0.0.2/32\n\n[Peer]\nPrivateKey = $WIREGUARD_CLIENT_PRIVATE_KEY\nPublicKey = ` + pubKey + `\nEndpoint = node13.example:51820\nAllowedIPs = 0.0.0.0/0\n"}}]}`,
+		`{"containers":[{"container":"amnezia-xray","xray":{"last_config":"{\"outbounds\":[{\"protocol\":\"vless\",\"tag\":\"$XRAY_CLIENT_UUID\",\"settings\":{\"vnext\":[{\"address\":\"node1.example\",\"port\":443,\"users\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"encryption\":\"none\"}]}]}}]}"}}]}`,
+		`{"containers":[{"container":"amnezia-xray","xray":{"last_config":"{\"outbounds\":[{\"protocol\":\"vless\",\"tag\":\"p\",\"settings\":{\"vnext\":[{\"address\":\"node1.example\",\"port\":443,\"users\":[{\"id\":\"prefix-$XRAY_CLIENT_UUID\",\"encryption\":\"none\"}]}]}}]}"}}]}`,
+	} {
+		_, _, _, lerr := ParseVPNWithVars(badLeakJSON, MaxInputBytes, vars)
+		rtMustCode(t, lerr, CodeVPNMissingClientConfig)
+	}
 
-		// 5. Threat Surface: валидация dns1/dns2 (защита от INI/JSON-инъекций),
-		// адресная подстановка $WIREGUARD_CLIENT_PRIVATE_KEY / $XRAY_CLIENT_UUID
-		// и лимит мульти-payload vpn:// в ParseBody.
-		const (
-			dynPriv = "AwgDynClientPrivKeySecretValue1234567890abM=" // валидный 44-char StdBase64 (32B)
-			dynUUID = "22222222-2222-4222-8222-222222222222"
-		)
-		vars := map[string]string{
-			"$WIREGUARD_CLIENT_PRIVATE_KEY": dynPriv,
-			"$XRAY_CLIENT_UUID":             dynUUID,
-		}
-		injJSON := `{"config_version":2,"dns1":"1.1.1.1\nPostUp = /bin/sh","dns2":"1.0.0.1\",\"tag\":\"inj",` +
-			`"containers":[` +
-			`{"container":"amnezia-awg2","awg":{"last_config":"[Interface]\nPrivateKey = $WIREGUARD_CLIENT_PRIVATE_KEY\nAddress = 10.0.0.2/32\nDNS = $PRIMARY_DNS, $SECONDARY_DNS\n\n[Peer]\nPublicKey = ` + pubKey + `\nEndpoint = node13.example:51820\nAllowedIPs = 0.0.0.0/0\n"}},` +
-			`{"container":"amnezia-xray","xray":{"last_config":"{\"outbounds\":[{\"protocol\":\"vless\",\"tag\":\"proxy\",\"settings\":{\"vnext\":[{\"address\":\"node1.example\",\"port\":443,\"users\":[{\"id\":\"$XRAY_CLIENT_UUID\",\"encryption\":\"none\"}]}]}}]}"}}` +
-			`]}`
-		injRes, _, _, err := ParseVPNWithVars(rtPackVPN(t, 0x000000ff, []byte(injJSON)), MaxInputBytes, vars)
-		if err != nil || len(injRes.Nodes) != 2 {
-			t.Fatalf("ParseVPNWithVars (clean DNS + exact vars): узлов %d, ошибка %v", len(injRes.Nodes), err)
-		}
-		if !reflect.DeepEqual(injRes.Nodes[0].WG.DNS, []string{"1.1.1.1", "1.0.0.1"}) ||
-			strings.Contains(injRes.Nodes[0].Text, "PostUp") ||
-			injRes.Nodes[0].WG.PrivateKey != dynPriv {
-			t.Errorf("фильтрация DNS / подстановка WG ключа: dns=%v priv=%q", injRes.Nodes[0].WG.DNS, injRes.Nodes[0].WG.PrivateKey)
-		}
-		if injRes.Nodes[1].UUID != dynUUID {
-			t.Errorf("адресная подстановка XRAY UUID: got %q, want %q", injRes.Nodes[1].UUID, dynUUID)
-		}
+	deepJSON := `{"x":` + strings.Repeat("[", maxJSONDepth+8) + "1" + strings.Repeat("]", maxJSONDepth+8) + `}`
+	_, derr := ParseXray([]byte(deepJSON))
+	rtMustCode(t, derr, CodeJSONError)
+}
 
-		// Плейсхолдер секрета в нецелевом поле (комментарий/tag/PublicKey или PrivateKey в секции [Peer])
-		// не подставляется и даёт CodeVPNMissingClientConfig.
-		for _, badLeakJSON := range []string{
-			`{"containers":[{"container":"amnezia-awg2","awg":{"last_config":"[Interface]\nPrivateKey = ` + privKey + `\nAddress = 10.0.0.2/32\n\n[Peer]\n# $WIREGUARD_CLIENT_PRIVATE_KEY\nPublicKey = ` + pubKey + `\nEndpoint = node13.example:51820\nAllowedIPs = 0.0.0.0/0\n"}}]}`,
-			`{"containers":[{"container":"amnezia-awg2","awg":{"last_config":"[Interface]\nPrivateKey = ` + privKey + `\nAddress = 10.0.0.2/32\n\n[Peer]\nPrivateKey = $WIREGUARD_CLIENT_PRIVATE_KEY\nPublicKey = ` + pubKey + `\nEndpoint = node13.example:51820\nAllowedIPs = 0.0.0.0/0\n"}}]}`,
-			`{"containers":[{"container":"amnezia-xray","xray":{"last_config":"{\"outbounds\":[{\"protocol\":\"vless\",\"tag\":\"$XRAY_CLIENT_UUID\",\"settings\":{\"vnext\":[{\"address\":\"node1.example\",\"port\":443,\"users\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"encryption\":\"none\"}]}]}}]}"}}]}`,
-			`{"containers":[{"container":"amnezia-xray","xray":{"last_config":"{\"outbounds\":[{\"protocol\":\"vless\",\"tag\":\"p\",\"settings\":{\"vnext\":[{\"address\":\"node1.example\",\"port\":443,\"users\":[{\"id\":\"prefix-$XRAY_CLIENT_UUID\",\"encryption\":\"none\"}]}]}}]}"}}]}`,
-		} {
-			if _, _, _, lerr := ParseVPNWithVars(badLeakJSON, MaxInputBytes, vars); lerr == nil {
-				t.Errorf("ожидался отказ %s при секретном плейсхолдере в нецелевом поле", CodeVPNMissingClientConfig)
-			} else {
-				rtMustCode(t, lerr, CodeVPNMissingClientConfig)
-			}
-		}
+func rtTestAWG202RawZlibAndBudgets(t *testing.T) {
+	t.Helper()
+	const (
+		privKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+		pubKey  = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+	)
+	var rawZlibBuf bytes.Buffer
+	zwRaw := zlib.NewWriter(&rawZlibBuf)
+	_, _ = zwRaw.Write([]byte(`{"containers":[{"container":"amnezia-awg","awg":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"node13.example","port":51820,"address":["10.0.0.2/32"],"version":"2.0","Jc":4,"S1":20,"H1":"111"}}}]}`))
+	_ = zwRaw.Close()
+	rawZlibVPN := "vpn://" + base64.RawURLEncoding.EncodeToString(rawZlibBuf.Bytes())
+	rawZlibRes, _, _, err := ParseVPN(rawZlibVPN, MaxInputBytes)
+	if err != nil || len(rawZlibRes.Nodes) != 1 || rawZlibRes.Nodes[0].WG == nil || rawZlibRes.Nodes[0].WG.AWGVersion != "2.0" {
+		t.Fatalf("ParseVPN raw zlib + JSON address[] + version=2.0: узлов %d, err=%v", len(rawZlibRes.Nodes), err)
+	}
+	recRound := RecognizeNode(rawZlibRes.Nodes[0].Text)
+	if len(recRound.Nodes) != 1 || len(recRound.Errors) != 0 || recRound.Nodes[0].WG == nil || recRound.Nodes[0].WG.AWGVersion != "2.0" {
+		t.Errorf("round-trip RecognizeNode(n.Text) потерял узел или AWGVersion=2.0: nodes=%+v errs=%+v", recRound.Nodes, recRound.Errors)
+	}
 
-		// Глубоко вложенный JSON (> maxJSONDepth) отсекается json_error без аллокаций MarshalIndent.
-		deepJSON := `{"x":` + strings.Repeat("[", maxJSONDepth+8) + "1" + strings.Repeat("]", maxJSONDepth+8) + `}`
-		if _, derr := ParseXray([]byte(deepJSON)); derr == nil {
-			t.Errorf("ожидался отказ %s на глубоко вложенном JSON", CodeJSONError)
-		} else {
-			rtMustCode(t, derr, CodeJSONError)
-		}
+	noAddrJSON := `{"containers":[{"container":"amnezia-wireguard","wireguard":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"node10.example","port":51820}}}]}`
+	_, _, _, nerr := ParseVPN(noAddrJSON, MaxInputBytes)
+	rtMustCode(t, nerr, CodeWGMissingKey)
 
-		// 6. Фолбэк на сырой zlib без 4-байтового заголовка qCompress, round-trip узлов
-		// в «Моих узлах» (включая массив address и явный Version=2.0), защита от INI/CRLF
-		// инъекций в JSON-полях контейнера и разбор больших текстовых base64-подписок > 1 МиБ.
-		var rawZlibBuf bytes.Buffer
-		zwRaw := zlib.NewWriter(&rawZlibBuf)
-		_, _ = zwRaw.Write([]byte(`{"containers":[{"container":"amnezia-awg","awg":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"node13.example","port":51820,"address":["10.0.0.2/32"],"version":"2.0","Jc":4,"S1":20,"H1":"111"}}}]}`))
-		_ = zwRaw.Close()
-		rawZlibVPN := "vpn://" + base64.RawURLEncoding.EncodeToString(rawZlibBuf.Bytes())
-		rawZlibRes, _, _, err := ParseVPN(rawZlibVPN, MaxInputBytes)
-		if err != nil || len(rawZlibRes.Nodes) != 1 || rawZlibRes.Nodes[0].WG == nil || rawZlibRes.Nodes[0].WG.AWGVersion != "2.0" {
-			t.Fatalf("ParseVPN raw zlib + JSON address[] + version=2.0: узлов %d, err=%v", len(rawZlibRes.Nodes), err)
+	for _, crlfJSON := range []string{
+		`{"containers":[{"container":"amnezia-awg","awg":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"node13.example","port":51820,"client_ip":"10.0.0.2/32\nPostUp = /bin/sh"}}}]}`,
+		`{"containers":[{"container":"amnezia-awg","awg":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"node13.example","port":51820,"client_ip":"10.0.0.2/32","ip_stack":"gvisor\n[Peer]\nEndpoint = node10.example:1"}}}]}`,
+		`{"containers":[{"container":"amnezia-ssxray","shadowsocks":{"last_config":{"cipher":"aes-128-gcm","password":"pw","port":8388,"server":"node4.example\nvless://x"}}}]}`,
+	} {
+		if _, _, _, cerr := ParseVPN(crlfJSON, MaxInputBytes); cerr == nil {
+			t.Errorf("CRLF-инъекция в JSON контейнера не отклонена")
 		}
-		recRound := RecognizeNode(rawZlibRes.Nodes[0].Text)
-		if len(recRound.Nodes) != 1 || len(recRound.Errors) != 0 || recRound.Nodes[0].WG == nil || recRound.Nodes[0].WG.AWGVersion != "2.0" {
-			t.Errorf("round-trip RecognizeNode(n.Text) потерял узел или AWGVersion=2.0: nodes=%+v errs=%+v", recRound.Nodes, recRound.Errors)
-		}
+	}
 
-		// Отсутствие Address в WG-контейнере сразу отклоняется wg_missing_key, а CRLF-инъекции — unrecognized.
-		noAddrJSON := `{"containers":[{"container":"amnezia-wireguard","wireguard":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"node10.example","port":51820}}}]}`
-		if _, _, _, nerr := ParseVPN(noAddrJSON, MaxInputBytes); nerr == nil {
-			t.Errorf("ожидался отказ %s при отсутствии Address", CodeWGMissingKey)
-		} else {
-			rtMustCode(t, nerr, CodeWGMissingKey)
-		}
-		for _, crlfJSON := range []string{
-			`{"containers":[{"container":"amnezia-awg","awg":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"node13.example","port":51820,"client_ip":"10.0.0.2/32\nPostUp = /bin/sh"}}}]}`,
-			`{"containers":[{"container":"amnezia-awg","awg":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"node13.example","port":51820,"client_ip":"10.0.0.2/32","ip_stack":"gvisor\n[Peer]\nEndpoint = node10.example:1"}}}]}`,
-			`{"containers":[{"container":"amnezia-ssxray","shadowsocks":{"last_config":{"cipher":"aes-128-gcm","password":"pw","port":8388,"server":"node4.example\nvless://x"}}}]}`,
-		} {
-			if _, _, _, cerr := ParseVPN(crlfJSON, MaxInputBytes); cerr == nil {
-				t.Errorf("CRLF-инъекция в JSON контейнера не отклонена")
-			}
-		}
+	rtTestAWG202LargeBase64AndPayloads(t)
+}
 
-		// Обычная текстовая base64-подписка размером > 1 МиБ не отклоняется ложным vpn too_large.
-		oneLine := "vless://11111111-1111-4111-8111-111111111111@node1.example:443?security=tls&sni=cdn.example#Node\n"
-		padComment := "# " + strings.Repeat("x", 200) + "\n"
-		bigSubPlain := oneLine + strings.Repeat(padComment, (MaxInputBytes/len(padComment))+100)
-		bigSubB64 := base64.StdEncoding.EncodeToString([]byte(bigSubPlain))
-		if bigRes, berr := ParseBody([]byte(bigSubB64)); berr != nil || bigRes.Format != "base64" || len(bigRes.Nodes) != 1 {
-			t.Errorf("ParseBody текстовой base64-подписки >1 МиБ: format=%q nodes=%d err=%v", bigRes.Format, len(bigRes.Nodes), berr)
-		}
+func rtTestAWG202LargeBase64AndPayloads(t *testing.T) {
+	t.Helper()
+	oneLine := "vless://11111111-1111-4111-8111-111111111111@node1.example:443?security=tls&sni=cdn.example#Node\n"
+	padComment := "# " + strings.Repeat("x", 200) + "\n"
+	bigSubPlain := oneLine + strings.Repeat(padComment, (MaxInputBytes/len(padComment))+100)
+	bigSubB64 := base64.StdEncoding.EncodeToString([]byte(bigSubPlain))
+	if bigRes, berr := ParseBody([]byte(bigSubB64)); berr != nil || bigRes.Format != "base64" || len(bigRes.Nodes) != 1 {
+		t.Errorf("ParseBody текстовой base64-подписки >1 МиБ: format=%q nodes=%d err=%v", bigRes.Format, len(bigRes.Nodes), berr)
+	}
 
-		// Отсечение слишком длинного base64 до декодирования и мульти-payload бюджет vpn:// в ParseBody.
-		oversizeB64 := "vpn://" + strings.Repeat("A", 4096)
-		if _, serr := UnpackVPNPayload(oversizeB64, 512); serr == nil || serr.Code != CodeTooLarge {
-			t.Errorf("UnpackVPNPayload oversize base64: получено %v, ожидался %s", serr, CodeTooLarge)
-		}
-		smallTok := rtPackVPN(t, 0x000000ff, []byte(`{"containers":[{"container":"amnezia-ssxray","shadowsocks":{"last_config":"{\"cipher\":\"aes-128-gcm\",\"password\":\"pw\",\"port\":8388,\"server\":\"node4.example\"}"}}]}`))
-		manyLines := strings.Repeat(smallTok+"\n", maxVPNPayloads+2)
-		if _, merr := ParseBody([]byte(manyLines)); merr == nil {
-			t.Errorf("ParseBody с >%d vpn:// должен вернуть %s", maxVPNPayloads, CodeTooLarge)
-		} else {
-			rtMustCode(t, merr, CodeTooLarge)
-		}
-	})
-
-	t.Run("awg2_06_identity_keepalive_wrappers", func(t *testing.T) {
-		rtTestAWG206IdentityAndDialects(t)
-		rtTestAWG206KeepAliveAllSix(t)
-		rtTestAWG206VPNWrappers51(t)
-	})
+	oversizeB64 := "vpn://" + strings.Repeat("A", 4096)
+	if _, serr := UnpackVPNPayload(oversizeB64, 512); serr == nil || serr.Code != CodeTooLarge {
+		t.Errorf("UnpackVPNPayload oversize base64: получено %v, ожидался %s", serr, CodeTooLarge)
+	}
+	smallTok := rtPackVPN(t, 0x000000ff, []byte(`{"containers":[{"container":"amnezia-ssxray","shadowsocks":{"last_config":"{\"cipher\":\"aes-128-gcm\",\"password\":\"pw\",\"port\":8388,\"server\":\"node4.example\"}"}}]}`))
+	manyLines := strings.Repeat(smallTok+"\n", maxVPNPayloads+2)
+	_, merr := ParseBody([]byte(manyLines))
+	rtMustCode(t, merr, CodeTooLarge)
 }
 
 func rtTestAWG206IdentityAndDialects(t *testing.T) {
@@ -1099,19 +1118,21 @@ func rtTestAWG206KeepAliveParsers(t *testing.T) {
 	if ka, ok := parseWGKeepAlive("25-35"); !ok || ka != 25 {
 		t.Fatalf("parseWGKeepAlive(25-35): ka=%d ok=%v", ka, ok)
 	}
-	// 1. wgquick.go
-	conf := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.8.1.2/32\nJc = 4\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = 198.51.100.10:51820\nPersistentKeepalive = 25-35\n"
-	wgNodes, err := ParseWgQuickConf(conf)
-	if err != nil || len(wgNodes) != 1 || wgNodes[0].WG.KeepAlive != 25 || wgNodes[0].Name != "AmneziaWG-198.51.100.10" {
-		t.Fatalf("1) ParseWgQuickConf 25-35: nodes=%+v err=%v", wgNodes, err)
-	}
-	// 2. parse_vpn.go
+	rtTestAWG206KeepAliveWGAndLink(t, privKey, pubKey)
 	vpnJSON := `{"containers":[{"container":"amnezia-awg","awg":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"198.51.100.10","port":51820,"client_ip":"10.8.1.2/32","Jc":4,"persistent_keep_alive":"25-35"}}}]}`
 	vpnRes, _, _, err := ParseVPN(vpnJSON, MaxInputBytes)
 	if err != nil || len(vpnRes.Nodes) != 1 || vpnRes.Nodes[0].WG.KeepAlive != 25 {
 		t.Fatalf("2) ParseVPN 25-35: nodes=%+v err=%v", vpnRes.Nodes, err)
 	}
-	// 3. parse_link.go (+ negative)
+}
+
+func rtTestAWG206KeepAliveWGAndLink(t *testing.T, privKey, pubKey string) {
+	t.Helper()
+	conf := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.8.1.2/32\nJc = 4\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = 198.51.100.10:51820\nPersistentKeepalive = 25-35\n"
+	wgNodes, err := ParseWgQuickConf(conf)
+	if err != nil || len(wgNodes) != 1 || wgNodes[0].WG.KeepAlive != 25 || wgNodes[0].Name != "AmneziaWG-198.51.100.10" {
+		t.Fatalf("1) ParseWgQuickConf 25-35: nodes=%+v err=%v", wgNodes, err)
+	}
 	link := "awg://" + url.PathEscape(privKey) + "@198.51.100.10:51820?publickey=" + url.QueryEscape(pubKey) + "&jc=4&persistentkeepalive=25-35"
 	lnkNode, err := ParseLink(link)
 	if err != nil || lnkNode.WG.KeepAlive != 25 || lnkNode.Name != "AmneziaWG-198.51.100.10" {
@@ -1161,12 +1182,16 @@ func rtTestAWG206VPNWrappersPositive(t *testing.T) string {
 	const privKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 	const pubKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
 
-	// Несжатый Base64 vpn:// с INI и KeepAlive 25-35.
-	iniRaw := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.8.1.2/32\nJc = 4\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = 198.51.100.10:51820\nPersistentKeepalive = 25-35\n"
+	// Несжатый Base64 vpn:// с INI, protocol_version = 3.0 и KeepAlive 25-35 + сырой qCompress base64 без префикса vpn://.
+	iniRaw := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.8.1.2/32\nJc = 4\nprotocol_version = 3.0\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = 198.51.100.10:51820\nPersistentKeepalive = 25-35\n"
 	uncompVPN := "vpn://" + base64.RawURLEncoding.EncodeToString([]byte(iniRaw))
 	rINI, _, _, err := ParseVPN(uncompVPN, MaxInputBytes)
 	if err != nil || len(rINI.Nodes) != 1 || rINI.Nodes[0].WG.KeepAlive != 25 || rINI.Nodes[0].DisplayProtocol() != "amneziawg" {
 		t.Fatalf("uncompressed vpn:// INI: nodes=%+v err=%v", rINI.Nodes, err)
+	}
+	rawPackedNoPrefix := strings.TrimPrefix(rtPackVPN(t, uint32(len(iniRaw)), []byte(iniRaw)), "vpn://")
+	if bRes, bErr := ParseBody([]byte(rawPackedNoPrefix)); bErr != nil || len(bRes.Nodes) != 1 {
+		t.Fatalf("ParseBody сырого qCompress INI без vpn://: nodes=%d err=%v", len(bRes.Nodes), bErr)
 	}
 
 	// Обёртка {"serverConfig": {"outbounds": [...]}}.
@@ -1176,7 +1201,12 @@ func rtTestAWG206VPNWrappersPositive(t *testing.T) string {
 		t.Fatalf("vpn:// serverConfig Xray: nodes=%+v err=%v", rSC.Nodes, err)
 	}
 
-	// Многосерверный бэкап Servers/serversList (строковый JSON-массив).
+	rtTestAWG206ServersBackup(t, privKey, pubKey)
+	return uncompVPN
+}
+
+func rtTestAWG206ServersBackup(t *testing.T, privKey, pubKey string) {
+	t.Helper()
 	srvA := `{"description":"NL-Srv","containers":[{"container":"amnezia-awg","awg":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"198.51.100.20","port":51820,"client_ip":"10.8.1.2/32","Jc":4}}}]}`
 	srvB := `{"description":"DE-Srv","containers":[{"container":"amnezia-awg2","awg":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"198.51.100.21","port":51821,"client_ip":"10.8.1.3/32","protocol_version":"3.1","cascade_endpoint":"203.0.113.9","cascade_port":443,"Jc":4}}}]}`
 	backupDoc := `{"Servers/serversList":` + rtJSONQuote("["+srvA+","+srvB+"]") + `}`
@@ -1187,12 +1217,13 @@ func rtTestAWG206VPNWrappersPositive(t *testing.T) string {
 	if rBak.Nodes[1].Host != "203.0.113.9" || rBak.Nodes[1].Port != 443 || rBak.Nodes[1].WG.AWGVersion != "3.1" {
 		t.Errorf("protocol_version + cascade_endpoint: host=%s port=%d ver=%s", rBak.Nodes[1].Host, rBak.Nodes[1].Port, rBak.Nodes[1].WG.AWGVersion)
 	}
-	if px, perr := ClashProxy(rBak.Nodes[1], "DE-Srv"); perr != nil {
+	px, perr := ClashProxy(rBak.Nodes[1], "DE-Srv")
+	if perr != nil {
 		t.Fatalf("ClashProxy protocol_version 3.1: %v", perr)
-	} else if opt := mapOf(px["amnezia-wg-option"]); opt["version"] != 3 || opt["protocol_version"] != nil {
+	}
+	if opt := mapOf(px["amnezia-wg-option"]); opt["version"] != 3 || opt["protocol_version"] != nil {
 		t.Errorf("ClashProxy protocol_version leak: %+v", opt)
 	}
-	return uncompVPN
 }
 
 func rtTestAWG206VPNWrappersNegative(t *testing.T, uncompVPN string) {
@@ -1219,11 +1250,22 @@ func rtTestAWG206VPNWrappersNegative(t *testing.T, uncompVPN string) {
 
 	// Негативный тест: вложенный vpn:// в списке ссылок не рекурсируется.
 	nestedList := "vpn://" + base64.RawURLEncoding.EncodeToString([]byte(uncompVPN+"\n"))
-	if _, _, _, nerr := ParseVPN(nestedList, MaxInputBytes); nerr == nil {
-		t.Errorf("вложенный vpn:// внутри списка ссылок должен отклоняться без рекурсии")
-	} else {
-		rtMustCode(t, nerr, CodeUnrecognized)
+	_, _, _, nerr := ParseVPN(nestedList, MaxInputBytes)
+	rtMustCode(t, nerr, CodeUnrecognized)
+
+	// Шаблонные плейсхолдеры $JUNK_PACKET_COUNT / $INIT_PACKET_MAGIC_HEADER и глубокий serverConfig.
+	const privKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	const pubKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+	tmplINI := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.8.1.2/32\nJc = $JUNK_PACKET_COUNT\nH1 = $INIT_PACKET_MAGIC_HEADER\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = 198.51.100.10:51820\n"
+	_, _, _, terr := ParseVPN("vpn://"+base64.RawURLEncoding.EncodeToString([]byte(tmplINI)), MaxInputBytes)
+	rtMustCode(t, terr, CodeVPNMissingClientConfig)
+
+	deepSC := `{"containers":[]}`
+	for range maxVPNWrapDepth + 3 {
+		deepSC = `{"serverConfig":` + deepSC + `}`
 	}
+	_, _, _, derr := ParseVPN(rtPackVPN(t, uint32(len(deepSC)), []byte(deepSC)), MaxInputBytes)
+	rtMustCode(t, derr, CodeUnrecognized)
 }
 
 // rtPackVPN упаковывает payload в vpn://<raw-url-base64(4B header + zlib(payload))>.

@@ -400,6 +400,8 @@ async function verifyFilesAndSetupAt1080p(page: Page): Promise<void> {
   const firstFile = page.locator('.file-tree-pane .file-row').first();
   await expect(firstFile, 'первый файл в FileTree виден').toBeVisible({ timeout: T.page });
   await firstFile.click();
+  await expect(page.locator('.editor-loading-overlay')).toHaveCount(0, { timeout: T.page });
+  await expect(page.locator('.cm-content').first()).toBeVisible({ timeout: T.page });
 
   const statusBar = page.locator('.editor-statusbar').first();
   await expect(statusBar, 'EditorStatusBar виден после открытия файла').toBeVisible({
@@ -450,6 +452,7 @@ async function verifyFilesAndSetupAt1080p(page: Page): Promise<void> {
     Math.abs(setupMetrics.leftGap - setupMetrics.rightGap),
     'SetupWizard отцентрирован по горизонтали'
   ).toBeLessThanOrEqual(2);
+  await settleIpStep(page);
 }
 
 test(

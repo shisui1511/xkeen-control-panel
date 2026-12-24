@@ -23,9 +23,7 @@ import {
   dnsTakeover,
   dnsWindowSeconds,
   enableDns,
-  keepDns,
   loadDns,
-  rollbackDns,
   saveDnsParams,
   type DnsBlock,
   type DnsFailure,
@@ -74,14 +72,16 @@ function watchDisable(): { started: () => void; cancel: () => void } {
   const before = get(dnsTakeover);
   let atStart: typeof before | undefined = undefined;
   let sawApplying = false;
+  let unsub: (() => void) | null = null;
   const finish = (): void => {
     disableWatch.awaiting = false;
+    const target = unsub;
     queueMicrotask(() => {
-      offDisable?.();
-      offDisable = null;
+      target?.();
+      if (offDisable === target) offDisable = null;
     });
   };
-  offDisable = dnsTakeover.subscribe((v) => {
+  unsub = dnsTakeover.subscribe((v) => {
     if (!disableWatch.awaiting || v === before) return;
     if (v === null) {
       finish();
@@ -100,6 +100,7 @@ function watchDisable(): { started: () => void; cancel: () => void } {
       showToast('error', dnsFailureText(v.failure), 8000);
     }
   });
+  offDisable = unsub;
   return {
     started: () => {
       atStart = get(dnsTakeover);
@@ -240,18 +241,22 @@ function badgeToneFor(state: DnsState | null): BadgeTone {
   }
 }
 
-async function saveParamsWithConflictRetry(next: DnsParams): Promise<void> {
+async function saveParamsWithConflictRetry(
+  next: DnsParams,
+  isDisposed: () => boolean
+): Promise<void> {
   try {
     await saveDnsParams(currentRevision(), next);
   } catch (err) {
     if ((err as { code?: string })?.code === 'draft_conflict') {
       await refetchLayerState();
+      if (isDisposed()) return;
       await saveDnsParams(currentRevision(), next);
     } else {
       throw err;
     }
   }
-  await loadDns();
+  if (!isDisposed()) await loadDns();
 }
 
 export interface DnsTakeoverControllerOptions {
@@ -276,6 +281,7 @@ export class DnsTakeoverController {
   pending = $state(false);
   private disposed = false;
   private queuedParams: DnsParams | null = null;
+  private inFlightParams: DnsParams | null = null;
   private flushingParams = false;
 
   constructor(private readonly options: DnsTakeoverControllerOptions) {}
@@ -462,9 +468,6 @@ export class DnsTakeoverController {
 
   setParamsOpen(open: boolean): void {
     paramsOpenState.open = open;
-    if (open && this.options.getRoutingView() === null) {
-      this.options.onLoadRouting();
-    }
   }
 
   ensureRoutingLoaded(): void {
@@ -489,13 +492,16 @@ export class DnsTakeoverController {
       while (this.queuedParams !== null) {
         const next = this.queuedParams;
         this.queuedParams = null;
+        this.inFlightParams = next;
         try {
-          await saveParamsWithConflictRetry(next);
+          await saveParamsWithConflictRetry(next, () => this.disposed);
         } catch (err) {
           if (!this.disposed) {
             showToast('error', dnsRequestErrorText(err), 8000);
+            void loadDns();
           }
-          void loadDns();
+        } finally {
+          this.inFlightParams = null;
         }
       }
     } finally {
@@ -505,7 +511,8 @@ export class DnsTakeoverController {
 
   private enqueueParams(patch: Partial<DnsParams>): void {
     if (this.disposed || this.paramsLocked) return;
-    const base = this.queuedParams ?? { group: this.rawDraftGroup, zones: this.draftZones };
+    const base = this.queuedParams ??
+      this.inFlightParams ?? { group: this.rawDraftGroup, zones: this.draftZones };
     this.queuedParams = { ...base, ...patch };
     void this.drainParamsQueue();
   }
@@ -560,30 +567,6 @@ export class DnsTakeoverController {
         showToast('error', dnsRequestErrorText(err), 8000);
         void loadDns();
       }
-    } finally {
-      if (!this.disposed) this.pending = false;
-    }
-  }
-
-  async rollback(): Promise<void> {
-    if (this.disposed || this.pending) return;
-    this.pending = true;
-    try {
-      await rollbackDns();
-    } catch (err) {
-      if (!this.disposed) showToast('error', dnsRequestErrorText(err), 8000);
-    } finally {
-      if (!this.disposed) this.pending = false;
-    }
-  }
-
-  async keep(): Promise<void> {
-    if (this.disposed || this.pending) return;
-    this.pending = true;
-    try {
-      await keepDns();
-    } catch (err) {
-      if (!this.disposed) showToast('error', dnsRequestErrorText(err), 8000);
     } finally {
       if (!this.disposed) this.pending = false;
     }

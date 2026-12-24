@@ -469,6 +469,32 @@ func TestRouterRecognizeFragments(t *testing.T) {
 	rtCheckFragments(t, rec, "topsecretpass", "abcdef123456", "hunter2hunter2", "eyJhZGQi", "AnyNoAt", "Secret11", "Hy2NoAt", "Secret22")
 }
 
+func rtVerifyRecognizeNodeRoundTrip(t *testing.T, i int, n Node) {
+	t.Helper()
+	if n.Text == "" || n.Format == "" {
+		t.Errorf("узел %d (%s/%s): пустые Text или Format", i, n.Protocol, n.Origin)
+		return
+	}
+	// Ссылка http-прокси неотличима от URL подписки (D-11: каждый http(s) URL
+	// — элемент подписки), поэтому в общем вводе она URL; правка узла по
+	// одному узлу идёт отдельным путём (edit_single_node).
+	if n.Origin == OriginLink && n.Protocol == "http" {
+		rec := Recognize(Input{Text: n.Text})
+		if len(rec.URLs) != 1 || len(rec.Nodes) != 0 {
+			t.Errorf("ссылка http-прокси: URL %d, узлов %d", len(rec.URLs), len(rec.Nodes))
+		}
+		return
+	}
+	rec := Recognize(Input{Text: n.Text})
+	if len(rec.Nodes) != 1 || len(rec.Errors) != 0 || len(rec.URLs) != 0 {
+		t.Errorf("узел %d (%s, %s): повторное распознавание Text: узлов %d, ошибки %+v", i, n.Protocol, n.Format, len(rec.Nodes), rec.Errors)
+		return
+	}
+	if rec.Nodes[0].Identity() != n.Identity() {
+		t.Errorf("узел %d (%s, %s): идентичность изменилась", i, n.Protocol, n.Format)
+	}
+}
+
 // Исходный текст узла (D-13): повторное распознавание Text даёт один узел с той
 // же идентичностью, а Format — один из link, json, yaml, wg.
 func TestRouterRecognizeTextAndFormat(t *testing.T) {
@@ -493,28 +519,7 @@ func TestRouterRecognizeTextAndFormat(t *testing.T) {
 	formats := map[string]bool{}
 	for i, n := range all {
 		formats[n.Format] = true
-		if n.Text == "" || n.Format == "" {
-			t.Errorf("узел %d (%s/%s): пустые Text или Format", i, n.Protocol, n.Origin)
-			continue
-		}
-		// Ссылка http-прокси неотличима от URL подписки (D-11: каждый http(s) URL
-		// — элемент подписки), поэтому в общем вводе она URL; правка узла по
-		// одному узлу идёт отдельным путём (edit_single_node).
-		if n.Origin == OriginLink && n.Protocol == "http" {
-			rec := Recognize(Input{Text: n.Text})
-			if len(rec.URLs) != 1 || len(rec.Nodes) != 0 {
-				t.Errorf("ссылка http-прокси: URL %d, узлов %d", len(rec.URLs), len(rec.Nodes))
-			}
-			continue
-		}
-		rec := Recognize(Input{Text: n.Text})
-		if len(rec.Nodes) != 1 || len(rec.Errors) != 0 || len(rec.URLs) != 0 {
-			t.Errorf("узел %d (%s, %s): повторное распознавание Text: узлов %d, ошибки %+v", i, n.Protocol, n.Format, len(rec.Nodes), rec.Errors)
-			continue
-		}
-		if rec.Nodes[0].Identity() != n.Identity() {
-			t.Errorf("узел %d (%s, %s): идентичность изменилась", i, n.Protocol, n.Format)
-		}
+		rtVerifyRecognizeNodeRoundTrip(t, i, n)
 	}
 	for _, want := range []string{"link", "json", "yaml", "wg"} {
 		if !formats[want] {

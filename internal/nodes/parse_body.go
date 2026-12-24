@@ -67,6 +67,69 @@ func ParseBody(data []byte) (ParseResult, error) {
 	return parseBody(data, 0)
 }
 
+func rejectCloudOnlyVPN(res ParseResult, cloudCfg *CloudAPIConfig, err error) (ParseResult, error) {
+	if err == nil && cloudCfg != nil {
+		return res, NewError(CodeVPNCloudActivationRequired)
+	}
+	return res, err
+}
+
+func parseBodyJSON(trimmed []byte) (ParseResult, error) {
+	v, serr := decodeJSON(trimmed)
+	if serr != nil {
+		return ParseResult{}, serr
+	}
+	switch {
+	case looksVPNJSON(v):
+		res, cloudCfg, _, err := parseVPNValue(v, nil)
+		return rejectCloudOnlyVPN(res, cloudCfg, err)
+	case looksSingbox(v):
+		return parseSingboxValue(v)
+	default:
+		return parseXrayValue(v)
+	}
+}
+
+func parseBodyBase64(text string, depth int) (ParseResult, error) {
+	raw, derr := decodeBase64Any(strings.Join(strings.Fields(text), ""))
+	if derr != nil {
+		return ParseResult{}, NewError(CodeBadBase64)
+	}
+	if !isPrintableText(raw) && looksLikeZlibPayload(raw) {
+		unpacked, uerr := unpackVPNBinary(raw, MaxInputBytes, false)
+		if uerr != nil && uerr.Code == CodeTooLarge {
+			return ParseResult{Format: "vpn"}, uerr
+		}
+		if uerr == nil {
+			vRes, cloudCfg, _, vErr := parseVPNUnpacked(unpacked, nil)
+			if vErr == nil || asSourceError(vErr).Code != CodeUnrecognized {
+				return rejectCloudOnlyVPN(vRes, cloudCfg, vErr)
+			}
+		}
+	}
+	res, err := parseBody(raw, depth+1)
+	res.Format = "base64"
+	return res, err
+}
+
+func finalizeBodyResult(res ParseResult, err error) (ParseResult, error) {
+	if err != nil || len(res.Nodes) > 0 {
+		return res, err
+	}
+	if len(res.Skipped) == 0 {
+		return res, NewError(CodeEmptyResponse)
+	}
+	if res.Format == "links" || res.Format == "base64" {
+		for _, sk := range res.Skipped {
+			if sk.Code != CodeUnrecognized {
+				return res, nil
+			}
+		}
+		return res, NewError(CodeUnrecognized)
+	}
+	return res, nil
+}
+
 func parseBody(data []byte, depth int) (ParseResult, error) {
 	if len(data) > maxBodyBytes {
 		return ParseResult{}, NewError(CodeTooLarge)
@@ -85,88 +148,30 @@ func parseBody(data []byte, depth int) (ParseResult, error) {
 		res ParseResult
 		err error
 	)
+	if joined, ok := isWrappedVPNToken(text); ok || (hasPrefixFold(text, "vpn://") && !strings.ContainsAny(text, "\r\n")) {
+		tok := text
+		if ok {
+			tok = joined
+		}
+		var cloudCfg *CloudAPIConfig
+		res, cloudCfg, _, err = ParseVPN(tok, MaxInputBytes)
+		res, err = rejectCloudOnlyVPN(res, cloudCfg, err)
+		return finalizeBodyResult(res, err)
+	}
+
 	switch {
-	case hasPrefixFold(text, "vpn://") && !strings.ContainsAny(text, "\r\n"):
-		var cloudCfg *CloudAPIConfig
-		res, cloudCfg, _, err = ParseVPN(text, MaxInputBytes)
-		if err == nil && cloudCfg != nil {
-			err = NewError(CodeVPNCloudActivationRequired)
-		}
-	case func() bool { _, ok := isWrappedVPNToken(text); return ok }():
-		joined, _ := isWrappedVPNToken(text)
-		var cloudCfg *CloudAPIConfig
-		res, cloudCfg, _, err = ParseVPN(joined, MaxInputBytes)
-		if err == nil && cloudCfg != nil {
-			err = NewError(CodeVPNCloudActivationRequired)
-		}
 	case LooksLikeWgQuickConf(text):
 		res, err = ParseWG(text)
 	case trimmed[0] == '{' || trimmed[0] == '[':
-		var v any
-		var serr *SourceError
-		if v, serr = decodeJSON(trimmed); serr != nil {
-			return ParseResult{}, serr
-		}
-		switch {
-		case looksVPNJSON(v):
-			var cloudCfg *CloudAPIConfig
-			res, cloudCfg, _, err = parseVPNValue(v, nil)
-			if err == nil && cloudCfg != nil {
-				err = NewError(CodeVPNCloudActivationRequired)
-			}
-		case looksSingbox(v):
-			res, err = parseSingboxValue(v)
-		default:
-			res, err = parseXrayValue(v)
-		}
+		res, err = parseBodyJSON(trimmed)
 	case proxiesKeyRE.MatchString(text):
 		res, err = ParseClash(trimmed)
 	case depth == 0 && len(text) >= 16 && base64BodyRE.MatchString(text):
-		raw, derr := decodeBase64Any(strings.Join(strings.Fields(text), ""))
-		if derr != nil {
-			return ParseResult{}, NewError(CodeBadBase64)
-		}
-		if !isPrintableText(raw) && looksLikeZlibPayload(raw) {
-			if unpacked, uerr := unpackVPNBinary(raw, MaxInputBytes, false); uerr != nil && uerr.Code == CodeTooLarge {
-				return ParseResult{Format: "vpn"}, uerr
-			} else if uerr == nil {
-				if v, jerr := decodeJSON(unpacked); jerr == nil && looksVPNJSON(v) {
-					var cloudCfg *CloudAPIConfig
-					res, cloudCfg, _, err = parseVPNValue(v, nil)
-					if err == nil && cloudCfg != nil {
-						err = NewError(CodeVPNCloudActivationRequired)
-					}
-					break
-				}
-			}
-		}
-		res, err = parseBody(raw, depth+1)
-		res.Format = "base64"
+		res, err = parseBodyBase64(text, depth)
 	default:
 		res, err = parseLinks(string(body))
 	}
-	if err != nil {
-		return res, err
-	}
-	if len(res.Nodes) == 0 {
-		switch {
-		case len(res.Skipped) == 0:
-			return res, NewError(CodeEmptyResponse)
-		case res.Format == "links" || res.Format == "base64":
-			// Ни одной ссылки не распознано: это не подписка.
-			allBad := true
-			for _, sk := range res.Skipped {
-				if sk.Code != CodeUnrecognized {
-					allBad = false
-					break
-				}
-			}
-			if allBad {
-				return res, NewError(CodeUnrecognized)
-			}
-		}
-	}
-	return res, nil
+	return finalizeBodyResult(res, err)
 }
 
 func looksHTML(b []byte) bool {
@@ -265,6 +270,9 @@ func appendRegularLinkLine(line string, lineNo int, res *ParseResult) error {
 			fragment = strings.ToLower(scheme) + "://"
 		}
 		res.Skipped = append(res.Skipped, skippedFrom(se, lineNo, skippedLinkName(line), fragment))
+		if len(res.Skipped) > maxNodes {
+			return NewError(CodeTooLarge)
+		}
 		return nil
 	}
 	res.Nodes = append(res.Nodes, n)

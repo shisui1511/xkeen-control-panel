@@ -56,7 +56,8 @@ export function createEditorBackupsController(deps: EditorBackupsDeps) {
   let selectedBackupFor = $state('');
   let diffGroupsRaw = $state<DiffGroup[]>([]);
   let diffGroupsFor = $state('');
-  let backupLoading = $state(false);
+  let backupLoadingRaw = $state(false);
+  let backupLoadingFor = $state('');
   let pendingBackupsFor = $state<string | null>(null);
 
   const inflightBackups = new SvelteMap<string, Promise<BackupsLoadResult>>();
@@ -85,13 +86,15 @@ export function createEditorBackupsController(deps: EditorBackupsDeps) {
   const diffGroups = $derived<DiffGroup[]>(
     diffGroupsFor === deps.getSelectedFile() ? diffGroupsRaw : []
   );
+  const backupLoading = $derived(backupLoadingRaw && backupLoadingFor === deps.getSelectedFile());
 
   function clearSelection(): void {
     selectedBackupRaw = '';
     selectedBackupFor = '';
     diffGroupsRaw = [];
     diffGroupsFor = '';
-    backupLoading = false;
+    backupLoadingRaw = false;
+    backupLoadingFor = '';
   }
 
   async function runFetchBackups(path: string): Promise<BackupsLoadResult> {
@@ -161,7 +164,8 @@ export function createEditorBackupsController(deps: EditorBackupsDeps) {
     const forPath = deps.getSelectedFile();
     selectedBackupRaw = backupPath;
     selectedBackupFor = forPath;
-    backupLoading = true;
+    backupLoadingRaw = true;
+    backupLoadingFor = forPath;
     diffGroupsRaw = [];
     diffGroupsFor = forPath;
 
@@ -177,8 +181,8 @@ export function createEditorBackupsController(deps: EditorBackupsDeps) {
         showToast('error', `${translate('editor.restore_error')}: ${errorMessage(e)}`);
       }
     } finally {
-      if (deps.getSelectedFile() === forPath && selectedBackupRaw === backupPath) {
-        backupLoading = false;
+      if (backupLoadingFor === forPath && selectedBackupRaw === backupPath) {
+        backupLoadingRaw = false;
       }
     }
   }
@@ -267,6 +271,9 @@ export function createEditorBackupsController(deps: EditorBackupsDeps) {
 
   function onFileOpened(openedPath: string): void {
     if (disposed) return;
+    if (selectedBackupFor !== '' && selectedBackupFor !== openedPath) {
+      clearSelection();
+    }
     if (pendingBackupsFor === openedPath) {
       pendingBackupsFor = null;
       drawerPath = openedPath;
@@ -280,6 +287,7 @@ export function createEditorBackupsController(deps: EditorBackupsDeps) {
   function onTabRenamed(oldPath: string, newPath: string): void {
     if (drawerPath === oldPath) drawerPath = newPath;
     if (pendingBackupsFor === oldPath) pendingBackupsFor = newPath;
+    if (selectedBackupFor === oldPath) clearSelection();
   }
 
   function toggleDrawer(): void {
@@ -325,6 +333,7 @@ export function createEditorBackupsController(deps: EditorBackupsDeps) {
       return pendingBackupsFor;
     },
     loadBackups,
+    clearSelection,
     retryBackups,
     selectBackup,
     restoreBackup,

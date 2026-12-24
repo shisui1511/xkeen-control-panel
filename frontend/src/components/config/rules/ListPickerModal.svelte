@@ -179,15 +179,19 @@
     step = 'enable-set';
   }
 
-  async function backToBrowse() {
-    if (enableBusy) return;
+  async function backToBrowse(force = false) {
+    if (!force && enableBusy) return;
     const triggerId = enableTriggerTestId;
     step = 'browse';
     enableTarget = null;
     enableTriggerTestId = null;
+    enableBusy = false;
+    enableWritten = false;
+    enableLoading = false;
+    enableHasPreview = false;
     if (!triggerId) return;
     await tick();
-    const btn = document.querySelector<HTMLElement>(`[data-testid="${triggerId}"]`);
+    const btn = document.querySelector<HTMLElement>(`[data-testid="${CSS.escape(triggerId)}"]`);
     btn?.focus();
   }
 
@@ -328,7 +332,7 @@
         bind:loading={enableLoading}
         bind:hasPreview={enableHasPreview}
         onadded={() => void load()}
-        ondone={() => void backToBrowse()}
+        ondone={() => void backToBrowse(true)}
       />
     </div>
   {:else}

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +26,8 @@ const (
 	maxRecognizeVPNBytes int64 = 2 * MaxInputBytes
 	// maxParseBodyVPNBytes — кумулятивный бюджет распакованных байт vpn:// на один вызов ParseBody.
 	maxParseBodyVPNBytes int64 = 4 * MaxInputBytes
+	// maxVPNWrapDepth — предел вложенности обёрток serverConfig внутри .vpn/vpn://.
+	maxVPNWrapDepth = 4
 )
 
 // UnpackVPNPayload безопасно декодирует контейнер vpn:// или содержимое .vpn:
@@ -348,6 +351,9 @@ func looksLikeOpenVPN(text string) bool {
 }
 
 func parseVPNRawWgQuick(text string, vars map[string]string, dns1, dns2 string) (ParseResult, []string, error) {
+	if strings.Count(text, "\n")+1 > MaxInputLines {
+		return ParseResult{Format: "vpn"}, nil, NewError(CodeTooLarge, "unit", "lines", "limit", itoa(MaxInputLines))
+	}
 	iniText := substituteVPNDNS(text, dns1, dns2)
 	iniText = substituteWGQuickPrivateKey(iniText, lookupVPNVar(vars, "WIREGUARD_CLIENT_PRIVATE_KEY"))
 	secrets := extractWgQuickSecrets(iniText)
@@ -388,6 +394,9 @@ func parseVPNRawClash(text string) (ParseResult, []string, error) {
 }
 
 func parseVPNLinkListNoRecurse(text string) (ParseResult, []string, error) {
+	if strings.Count(text, "\n")+1 > MaxInputLines {
+		return ParseResult{Format: "vpn"}, nil, NewError(CodeTooLarge, "unit", "lines", "limit", itoa(MaxInputLines))
+	}
 	res := ParseResult{Format: "vpn"}
 	for i, raw := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(raw)
@@ -397,6 +406,9 @@ func parseVPNLinkListNoRecurse(text string) (ParseResult, []string, error) {
 		if scheme, _, ok := strings.Cut(line, "://"); ok && strings.EqualFold(scheme, "vpn") {
 			// Защита от рекурсивного входа во вложенные vpn://.
 			res.Skipped = append(res.Skipped, skippedFrom(NewError(CodeUnrecognized), i+1, "", "vpn://"))
+			if len(res.Skipped) > maxNodes {
+				return res, nil, NewError(CodeTooLarge)
+			}
 			continue
 		}
 		if err := appendRegularLinkLine(line, i+1, &res); err != nil {
@@ -449,7 +461,10 @@ func parseVPNUnpacked(unpacked []byte, vars map[string]string) (ParseResult, *Cl
 		return ParseResult{Format: "vpn"}, nil, nil, NewError(CodeEmptyResponse)
 	}
 	switch {
-	case text[0] == '{' || (text[0] == '[' && !hasPrefixFold(text, "[interface]")):
+	case LooksLikeWgQuickConf(text):
+		res, secrets, err := parseVPNRawWgQuick(text, vars, "1.1.1.1", "1.0.0.1")
+		return res, nil, secrets, err
+	case text[0] == '{' || text[0] == '[':
 		v, jerr := decodeJSON([]byte(text))
 		if jerr != nil {
 			return ParseResult{Format: "vpn"}, nil, nil, jerr
@@ -458,9 +473,6 @@ func parseVPNUnpacked(unpacked []byte, vars map[string]string) (ParseResult, *Cl
 			return parseVPNValue(v, vars)
 		}
 		res, secrets, err := parseVPNPlainJSONConfig(v, vars, "1.1.1.1", "1.0.0.1")
-		return res, nil, secrets, err
-	case LooksLikeWgQuickConf(text):
-		res, secrets, err := parseVPNRawWgQuick(text, vars, "1.1.1.1", "1.0.0.1")
 		return res, nil, secrets, err
 	case looksLikeOpenVPN(text):
 		return ParseResult{Format: "vpn"}, nil, nil, NewError(CodeVPNUnsupportedContainer, "type", "openvpn")
@@ -824,9 +836,14 @@ func parseVPNServersBackup(doc map[string]any, rawList any, vars map[string]stri
 		if srvDoc == nil {
 			continue
 		}
-		subRes, _, subSec, err := parseVPNValueNoBackup(srvDoc, vars)
+		subRes, _, subSec, err := parseVPNValueNoBackup(srvDoc, vars, 0)
 		allSecrets = append(allSecrets, subSec...)
 		res.Skipped = append(res.Skipped, subRes.Skipped...)
+		if len(res.Skipped) > maxNodes {
+			secrets := collectVPNSecrets(doc, res.Nodes, allSecrets...)
+			res.SkippedSecrets = secrets
+			return res, secrets, NewError(CodeTooLarge)
+		}
 		if err != nil {
 			if firstErr == nil {
 				firstErr = asSourceError(err)
@@ -866,45 +883,48 @@ func applyVPNMetaToNodes(meta vpnDocMeta, list []Node) {
 	}
 }
 
-func parseVPNServerConfigField(doc map[string]any, meta vpnDocMeta, rawSC any, vars map[string]string) (ParseResult, *CloudAPIConfig, []string, error) {
+func parseVPNServerConfigString(raw string, meta vpnDocMeta, vars map[string]string, depth int) (ParseResult, *CloudAPIConfig, []string, error) {
+	s := strings.TrimSpace(raw)
+	switch {
+	case s == "":
+		return ParseResult{Format: "vpn"}, nil, nil, NewError(CodeVPNMissingClientConfig)
+	case LooksLikeWgQuickConf(s):
+		res, secrets, err := parseVPNRawWgQuick(s, vars, meta.dns1, meta.dns2)
+		return res, nil, secrets, err
+	case looksLikeOpenVPN(s):
+		return ParseResult{Format: "vpn"}, nil, nil, NewError(CodeVPNUnsupportedContainer, "type", "openvpn")
+	case s[0] == '{' || s[0] == '[':
+		v, jerr := decodeJSON([]byte(s))
+		if jerr != nil {
+			return ParseResult{Format: "vpn"}, nil, nil, jerr
+		}
+		if looksVPNJSON(v) {
+			return parseVPNValueNoBackup(mapOf(v), vars, depth)
+		}
+		res, secrets, err := parseVPNPlainJSONConfig(v, vars, meta.dns1, meta.dns2)
+		return res, nil, secrets, err
+	default:
+		return ParseResult{Format: "vpn"}, nil, nil, NewError(CodeUnrecognized)
+	}
+}
+
+func parseVPNServerConfigField(doc map[string]any, meta vpnDocMeta, rawSC any, vars map[string]string, depth int) (ParseResult, *CloudAPIConfig, []string, error) {
+	res := ParseResult{Format: "vpn"}
 	var (
-		res      ParseResult
 		cloudCfg *CloudAPIConfig
 		secrets  []string
 		err      error
 	)
 	switch sc := rawSC.(type) {
 	case string:
-		s := strings.TrimSpace(sc)
-		if s == "" {
-			err = NewError(CodeVPNMissingClientConfig)
-		} else if LooksLikeWgQuickConf(s) {
-			res, secrets, err = parseVPNRawWgQuick(s, vars, meta.dns1, meta.dns2)
-		} else if looksLikeOpenVPN(s) {
-			res = ParseResult{Format: "vpn"}
-			err = NewError(CodeVPNUnsupportedContainer, "type", "openvpn")
-		} else if s[0] == '{' || s[0] == '[' {
-			v, jerr := decodeJSON([]byte(s))
-			if jerr != nil {
-				res = ParseResult{Format: "vpn"}
-				err = jerr
-			} else if looksVPNJSON(v) {
-				res, cloudCfg, secrets, err = parseVPNValueNoBackup(mapOf(v), vars)
-			} else {
-				res, secrets, err = parseVPNPlainJSONConfig(v, vars, meta.dns1, meta.dns2)
-			}
-		} else {
-			res = ParseResult{Format: "vpn"}
-			err = NewError(CodeUnrecognized)
-		}
+		res, cloudCfg, secrets, err = parseVPNServerConfigString(sc, meta, vars, depth)
 	case map[string]any:
 		if looksVPNJSON(sc) {
-			res, cloudCfg, secrets, err = parseVPNValueNoBackup(sc, vars)
+			res, cloudCfg, secrets, err = parseVPNValueNoBackup(sc, vars, depth)
 		} else {
 			res, secrets, err = parseVPNPlainJSONConfig(sc, vars, meta.dns1, meta.dns2)
 		}
 	default:
-		res = ParseResult{Format: "vpn"}
 		err = NewError(CodeUnrecognized)
 	}
 	if err == nil && len(res.Nodes) > 0 {
@@ -915,8 +935,8 @@ func parseVPNServerConfigField(doc map[string]any, meta vpnDocMeta, rawSC any, v
 	return res, cloudCfg, allSecrets, err
 }
 
-func parseVPNValueNoBackup(doc map[string]any, vars map[string]string) (ParseResult, *CloudAPIConfig, []string, error) {
-	if doc == nil {
+func parseVPNValueNoBackup(doc map[string]any, vars map[string]string, depth int) (ParseResult, *CloudAPIConfig, []string, error) {
+	if doc == nil || depth > maxVPNWrapDepth {
 		return ParseResult{Format: "vpn"}, nil, nil, NewError(CodeUnrecognized)
 	}
 	meta := parseVPNDocMeta(doc)
@@ -925,7 +945,7 @@ func parseVPNValueNoBackup(doc map[string]any, vars map[string]string) (ParseRes
 		return res, nil, secrets, err
 	}
 	if doc["serverConfig"] != nil {
-		return parseVPNServerConfigField(doc, meta, doc["serverConfig"], vars)
+		return parseVPNServerConfigField(doc, meta, doc["serverConfig"], vars, depth+1)
 	}
 	return parseVPNCloudOrAdminBranch(doc, meta)
 }
@@ -939,7 +959,7 @@ func parseVPNValue(v any, vars map[string]string) (ParseResult, *CloudAPIConfig,
 		res, secrets, err := parseVPNServersBackup(doc, rawList, vars)
 		return res, nil, secrets, err
 	}
-	return parseVPNValueNoBackup(doc, vars)
+	return parseVPNValueNoBackup(doc, vars, 0)
 }
 
 func isOpenHTTPSURL(raw string) bool {
@@ -1110,7 +1130,8 @@ func extractWgQuickExplicitVersion(iniText string) string {
 		if !ok {
 			continue
 		}
-		if normAWGKey(k) == "version" {
+		nk := normAWGKey(k)
+		if nk == "version" || nk == "protocolversion" {
 			if clean := strings.TrimSpace(stripWgInlineComment(strings.TrimSpace(v))); clean != "" {
 				ver = clean
 			}
@@ -1239,9 +1260,12 @@ func substituteXrayClientUUID(v any, clientUUID string, depth int) {
 	}
 }
 
+var unresolvedVPNPlaceholderRE = regexp.MustCompile(
+	`\$(?:WIREGUARD_|XRAY_|AWG_|JUNK_|INIT_PACKET_|RESPONSE_PACKET_|UNDERLOAD_PACKET_|TRANSPORT_PACKET_|SERVER_IP_ADDRESS|PRIMARY_DNS|SECONDARY_DNS)[A-Z0-9_]*`,
+)
+
 func hasUnresolvedVPNPlaceholder(s string) bool {
-	return strings.Contains(s, "$WIREGUARD_CLIENT_PRIVATE_KEY") ||
-		strings.Contains(s, "$XRAY_CLIENT_UUID")
+	return unresolvedVPNPlaceholderRE.MatchString(s)
 }
 
 func hasUnresolvedVPNPlaceholderInValue(v any, depth int) bool {
@@ -1464,6 +1488,18 @@ func buildVPNAWGFromMap(lcMap, sub map[string]any, rootHost, dns1, dns2, wgPrivV
 	priv, pub, psk, host, port, missing, serr := extractVPNAWGCredsAndEndpoint(lcMap, sub, rootHost, wgPrivVar)
 	if missing || serr != nil {
 		return nil, missing, serr
+	}
+	if wgPrivVar == "" && hasUnresolvedVPNPlaceholderInValue(lcMap, 0) {
+		return nil, true, nil
+	}
+	if wgPrivVar != "" {
+		cp := deepCopyMap(lcMap)
+		for _, k := range []string{"client_priv_key", "client_private_key", "private_key", "privateKey"} {
+			delete(cp, k)
+		}
+		if hasUnresolvedVPNPlaceholderInValue(cp, 0) {
+			return nil, true, nil
+		}
 	}
 	addrs, okAddrs := pickVPNAWGPrefixes(lcMap, sub, "client_ip", "client_address", "address", "addresses")
 	if !okAddrs {

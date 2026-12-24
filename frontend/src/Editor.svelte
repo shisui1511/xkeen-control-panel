@@ -105,6 +105,7 @@
     getPendingBackupsFor: () => backupsCtrl.pendingBackupsFor,
     onFileOpened: (path) => backupsCtrl.onFileOpened(path),
     onTabRenamed: (oldPath, newPath) => backupsCtrl.onTabRenamed(oldPath, newPath),
+    onTabSwitched: () => saveCtrl.dismissWarnings(),
     onSaveForDirtyRegistry: async () => {
       if (tabsStore.selectedFile && editorView) {
         await saveCtrl.confirmSave();
@@ -131,7 +132,10 @@
     setSaveError: (v) => {
       tabsStore.saveError = v;
     },
-    markSaved: (path, content) => tabsStore.markSaved(path, content),
+    markSaved: (path, content) => {
+      tabsStore.markSaved(path, content);
+      backupsCtrl.clearSelection();
+    },
     loadBackups: (path) => backupsCtrl.loadBackups(path),
     loadFiles: () => loadScopedFiles(),
     reloadFile: (path, opts) => tabsStore.reloadFile(path, opts),
@@ -283,6 +287,7 @@
     }
 
     if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+      if (e.defaultPrevented) return;
       e.preventDefault();
       if (tabsStore.selectedFile) saveCtrl.checkBeforeSave();
     }
@@ -322,6 +327,31 @@
     untrack(() => consumeOpenRequest(requested));
   });
 
+  function trackMobileWorkspaceTop(node: HTMLDivElement) {
+    if (!active || !isNarrow || tabsStore.tabs.length === 0) {
+      node.style.removeProperty('--editor-mobile-top');
+      return () => {
+        node.style.removeProperty('--editor-mobile-top');
+      };
+    }
+    const updateTop = () => {
+      const top = Math.round(node.getBoundingClientRect().top + window.scrollY);
+      if (top > 0) {
+        node.style.setProperty('--editor-mobile-top', `${top}px`);
+      }
+    };
+    updateTop();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateTop) : null;
+    const container = node.closest('.container') ?? node.parentElement;
+    if (ro && container) ro.observe(container);
+    window.addEventListener('resize', updateTop, { passive: true });
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateTop);
+      node.style.removeProperty('--editor-mobile-top');
+    };
+  }
+
   onMount(() => {
     void loadScopedFiles();
     tabsStore.initDirtyRegistry();
@@ -346,7 +376,10 @@
   {/if}
 
   <!-- Workspace with Resizable Splitter (EDIT-02, CFG2-04): единая внешняя карточка -->
-  <div class={['card card-flush editor-workspace', { 'has-tabs': tabsStore.tabs.length > 0 }]}>
+  <div
+    {@attach trackMobileWorkspaceTop}
+    class={['card card-flush editor-workspace', { 'has-tabs': tabsStore.tabs.length > 0 }]}
+  >
     <ResponsiveSidebarPanel
       open={showSidebar && active}
       overlay={isNarrow}
@@ -515,6 +548,7 @@
                 {expertMode}
                 {schemaEnabled}
                 readOnly={isReadOnly}
+                dirty={tabsStore.isDirty}
                 saving={saveCtrl.saving || saveCtrl.applyLoading}
                 bind:view={editorView}
                 onContentChange={(newContent) => tabsStore.updateContent(tab, newContent)}
@@ -754,8 +788,11 @@
 
     .editor-embedded .editor-workspace.has-tabs {
       height: clamp(
-        420px,
-        calc(100dvh - var(--mhdr-total) - var(--dock-space) - var(--dns-banner-h, 0px) - 72px),
+        320px,
+        calc(
+          100dvh - var(--editor-mobile-top, calc(var(--mhdr-total) + 208px)) - var(--dock-space) -
+            var(--spacing-3)
+        ),
         780px
       );
     }

@@ -93,6 +93,7 @@
     expertMode = false,
     schemaEnabled = true,
     readOnly = false,
+    dirty = false,
     saving = false,
     view = $bindable(null),
     onContentChange,
@@ -105,6 +106,8 @@
     schemaEnabled: boolean;
     /** Файл панели: ввод с клавиатуры, вставка и перетаскивание не меняют документ */
     readOnly?: boolean;
+    /** Есть ли несохранённые правки для кнопки во fullscreen-панели */
+    dirty?: boolean;
     /** Индикатор сохранения для кнопки во fullscreen-панели */
     saving?: boolean;
     view: EditorView | null;
@@ -436,6 +439,7 @@
         variant="primary"
         size="xs"
         loading={saving}
+        disabled={!dirty}
         testid="cm-fullscreen-save"
         class="cm-fullscreen-save-btn"
         onclick={() => onSave?.()}

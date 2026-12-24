@@ -2052,7 +2052,7 @@ test(
       await expect(page.locator('.diff-viewer-container')).toBeVisible({ timeout: T.action });
       await expect(page.locator('.diff-body .spinner')).toHaveCount(0, { timeout: T.page });
       await expect(
-        page.locator('.editor-bottom-drawer .backup-select-btn').nth(1),
+        page.locator('.editor-bottom-drawer .backup-item').nth(1),
         'phase142 IN-01: после гонки двух копий активна вторая выбранная копия'
       ).toHaveClass(/\bactive\b/);
       const diffBody = page.locator(

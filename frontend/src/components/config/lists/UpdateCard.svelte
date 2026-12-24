@@ -253,52 +253,50 @@
           <label class="toggle-label" for="{uid}-sched-enabled">{$t('cfg.geo.sched_enable')}</label>
         </div>
 
-        {#if enabled || dirty}
-          <div class="geo-sched-fields">
-            {#if enabled}
-              <div class="geo-field geo-field-day">
-                <label class="form-label" for="{uid}-day">{$t('cfg.geo.sched_day')}</label>
-                <Select
-                  id="{uid}-day"
-                  bind:value={day}
-                  options={dayOptions}
-                  disabled={saving}
-                  data-testid="geo-sched-day"
-                />
-              </div>
-              <div class="geo-field geo-field-num" data-testid="geo-sched-hour">
-                <Input
-                  id="{uid}-hour"
-                  type="number"
-                  label={$t('cfg.geo.sched_hour')}
-                  bind:value={hour}
-                  disabled={saving}
-                />
-              </div>
-              <div class="geo-field geo-field-num" data-testid="geo-sched-minute">
-                <Input
-                  id="{uid}-minute"
-                  type="number"
-                  label={$t('cfg.geo.sched_minute')}
-                  bind:value={minute}
-                  disabled={saving}
-                />
-              </div>
-            {/if}
-            <div class="geo-sched-save">
-              <Button
-                variant="primary"
-                loading={saving}
-                disabled={!canSaveSched}
-                title={busyReason !== '' ? busyReason : undefined}
-                data-testid="geo-sched-save"
-                onclick={saveSched}
-              >
-                {$t('cfg.geo.sched_save')}
-              </Button>
+        <div class="geo-sched-fields">
+          {#if enabled}
+            <div class="geo-field geo-field-day">
+              <label class="form-label" for="{uid}-day">{$t('cfg.geo.sched_day')}</label>
+              <Select
+                id="{uid}-day"
+                bind:value={day}
+                options={dayOptions}
+                disabled={saving}
+                data-testid="geo-sched-day"
+              />
             </div>
+            <div class="geo-field geo-field-num" data-testid="geo-sched-hour">
+              <Input
+                id="{uid}-hour"
+                type="number"
+                label={$t('cfg.geo.sched_hour')}
+                bind:value={hour}
+                disabled={saving}
+              />
+            </div>
+            <div class="geo-field geo-field-num" data-testid="geo-sched-minute">
+              <Input
+                id="{uid}-minute"
+                type="number"
+                label={$t('cfg.geo.sched_minute')}
+                bind:value={minute}
+                disabled={saving}
+              />
+            </div>
+          {/if}
+          <div class="geo-sched-save">
+            <Button
+              variant="primary"
+              loading={saving}
+              disabled={!canSaveSched}
+              title={busyReason !== '' ? busyReason : undefined}
+              data-testid="geo-sched-save"
+              onclick={saveSched}
+            >
+              {$t('cfg.geo.sched_save')}
+            </Button>
           </div>
-        {/if}
+        </div>
 
         {#if enabled && !valid}
           <p class="geo-hint geo-hint-error" role="alert">{$t('cfg.geo.err.schedule_invalid')}</p>

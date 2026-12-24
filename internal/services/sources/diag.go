@@ -90,17 +90,13 @@ func (s *Service) writeDiag(id, kernel string, fr fetchResult, pr nodes.ParseRes
 	}
 	secrets := append([]string(nil), fr.Secrets...)
 	secrets = append(secrets, pr.SkippedSecrets...)
-	stubs := 0
 	for _, n := range pr.Nodes {
 		secrets = append(secrets, nodes.Secrets(n)...)
-		if nodes.IsStub(n) {
-			stubs++
-		}
 	}
 
-	deduped := nodes.CollapseDuplicates(pr.Nodes)
-	unique := len(deduped)
-	collapsed := len(pr.Nodes) - unique
+	working, stubs := nodes.SplitStubs(pr.Nodes)
+	keyed, collapsed := nodes.Uniq("", working)
+	unique := len(keyed)
 
 	rec := diagRecord{
 		Kernel:     kernel,

@@ -173,7 +173,7 @@ test(
       await page.getByTestId(`group-edit-${autoId}`).click();
       const editModal = page.getByTestId('group-modal');
       await expect(editModal).toBeVisible({ timeout: T.action });
-      await expect(editModal.getByTestId('group-sources')).toBeVisible();
+      await expect(editModal.getByTestId('group-sources-all')).toBeVisible();
       await expect(editModal.getByTestId('group-include')).toBeVisible();
       await expect(editModal.getByTestId('group-preview')).toBeVisible();
       await page.keyboard.press('Escape');

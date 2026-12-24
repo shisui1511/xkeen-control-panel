@@ -611,8 +611,9 @@ func (r *recognizer) tryBase64ZlibVPN(file, block string, raw []byte, lineNo int
 		return true
 	}
 	if uerr == nil {
-		if v, jerr := decodeJSON(unpacked); jerr == nil && looksVPNJSON(v) {
-			r.vpnValue(file, v, lineNo)
+		res, cloudCfg, _, err := parseVPNUnpacked(unpacked, nil)
+		if err == nil || asSourceError(err).Code != CodeUnrecognized {
+			r.takeVPN(file, res, cloudCfg, err, lineNo, MaskSecret(block))
 			return true
 		}
 	}
@@ -677,33 +678,7 @@ func (r *recognizer) wrappedBase64(file, trimmed string, depth int) bool {
 		return false
 	}
 	if !isPrintableText(raw) {
-		if !looksLikeZlibPayload(raw) {
-			return false
-		}
-		perLimit, berr := r.reserveVPNBudget()
-		if berr != nil {
-			r.addSourceError(file, 1, MaskSecret(joined), berr)
-			return true
-		}
-		unpacked, spent, uerr := unpackVPNBinaryCounted(raw, perLimit, false)
-		r.vpnBytes += spent
-		if uerr != nil && uerr.Code == CodeTooLarge {
-			if spent < perLimit {
-				r.vpnBytes += perLimit - spent
-			}
-			if perLimit < int64(MaxInputBytes) {
-				uerr = NewError(CodeTooLarge, "unit", "bytes", "limit", itoa(int(maxRecognizeVPNBytes)))
-			}
-			r.addSourceError(file, 1, MaskSecret(joined), uerr)
-			return true
-		}
-		if uerr == nil {
-			if v, jerr := decodeJSON(unpacked); jerr == nil && looksVPNJSON(v) {
-				r.vpnValue(file, v, 1)
-				return true
-			}
-		}
-		return false
+		return r.tryBase64ZlibVPN(file, joined, raw, 1)
 	}
 	if !looksRecognizableBase64Payload(string(raw)) {
 		return false

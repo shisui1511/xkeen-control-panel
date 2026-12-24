@@ -98,49 +98,55 @@
 
   type Described = Omit<Shown, 'ids'>;
 
+  function describeSourceRejected(
+    n: LayerNotice,
+    p: Record<string, string>,
+    name: string,
+    day: string
+  ): Described {
+    const snapshot = p.date ? $t('cfg.notice.snapshot_from', { date: day }) : '';
+    const code = p.code ?? '';
+    const text = DEVICE_REJECTED_CODES.includes(code)
+      ? $t('cfg.notice.source_rejected', { name, snapshot })
+      : $t('cfg.notice.source_provider_error', { name, reason: providerReason(code), snapshot });
+    return { notice: n, tone: 'warning', text, cabinet: cabinetUrl(p.web_url) };
+  }
+
+  function describeSourceNetwork(
+    n: LayerNotice,
+    p: Record<string, string>,
+    name: string,
+    day: string
+  ): Described {
+    // Рабочий снимок упоминается, только если он был (у нового источника его нет)
+    const snapshot = p.date ? ' ' + $t('cfg.notice.network_snapshot', { date: day }) : '';
+    const isServerError = p.code === 'server_error';
+    if (p.no_retry) {
+      const key = isServerError
+        ? 'cfg.notice.source_server_error_no_retry'
+        : 'cfg.notice.source_network_no_retry';
+      return { notice: n, tone: 'warning', text: $t(key, { name }) + snapshot };
+    }
+    const key = isServerError ? 'cfg.notice.source_server_error' : 'cfg.notice.source_network';
+    return {
+      notice: n,
+      tone: 'warning',
+      text: $t(key, { name, in: inText(retryMinutes(p)) }) + snapshot
+    };
+  }
+
   function describeSource(n: LayerNotice): Described | null {
     const p = n.params ?? {};
     const name = p.name ?? '';
-    // Дата снимка в том же виде, что и в карточке источника
     const day = formatDate(p.date) || (p.date ?? '');
     if (n.id.startsWith('source_rejected:')) {
-      const snapshot = p.date ? $t('cfg.notice.snapshot_from', { date: day }) : '';
-      const code = p.code ?? '';
-      const text = DEVICE_REJECTED_CODES.includes(code)
-        ? $t('cfg.notice.source_rejected', { name, snapshot })
-        : $t('cfg.notice.source_provider_error', { name, reason: providerReason(code), snapshot });
-      return { notice: n, tone: 'warning', text, cabinet: cabinetUrl(p.web_url) };
+      return describeSourceRejected(n, p, name, day);
     }
     if (n.id.startsWith('source_deferred:')) {
       return { notice: n, tone: 'warning', text: $t('cfg.notice.source_deferred', { name }) };
     }
     if (n.id.startsWith('source_network:')) {
-      // Рабочий снимок упоминается, только если он был (у нового источника его нет)
-      const snapshot = p.date ? ' ' + $t('cfg.notice.network_snapshot', { date: day }) : '';
-      const isServerError = p.code === 'server_error';
-      // Обновление выключено: повтора не будет, срок не обещается
-      if (p.no_retry) {
-        return {
-          notice: n,
-          tone: 'warning',
-          text:
-            $t(
-              isServerError
-                ? 'cfg.notice.source_server_error_no_retry'
-                : 'cfg.notice.source_network_no_retry',
-              { name }
-            ) + snapshot
-        };
-      }
-      return {
-        notice: n,
-        tone: 'warning',
-        text:
-          $t(isServerError ? 'cfg.notice.source_server_error' : 'cfg.notice.source_network', {
-            name,
-            in: inText(retryMinutes(p))
-          }) + snapshot
-      };
+      return describeSourceNetwork(n, p, name, day);
     }
     if (n.id.startsWith('source_kernel_refused:')) {
       return {

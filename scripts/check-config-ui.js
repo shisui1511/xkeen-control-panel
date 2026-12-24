@@ -57,6 +57,7 @@
  *    dnsContract.json (DNS*); configLayer.ts слушает событие dns в одном SSE-потоке, знает
  *    префикс уведомлений dns_ и не импортирует configDns.ts; клиент подписан на dns и draft
  *    с дебаунсом 300 мс и подключается только из components/config/**,
+ *    lib/dnsTakeoverController.svelte.ts (импортируемого только в components/config/dns/),
  *    components/DnsConfirmBanner.svelte, components/shell/AppShell.svelte,
  *    components/shell/SystemBannersSlot.svelte и Settings.svelte; у каждого кода
  *    из dnsErrorCodes.json (codes) есть cfg.dns.err.<код>, у каждой проблемы (issues) —

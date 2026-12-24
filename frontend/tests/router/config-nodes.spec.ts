@@ -865,9 +865,9 @@ async function verifyAmneziaFileAndCloudToken(page: Page): Promise<void> {
   const nlResp = await nlRespPromise;
   expect(nlResp.status(), 'предпросмотр nl.conf').toBe(200);
   const nlPayload = (await nlResp.json()) as {
-    data?: { my?: { nodes?: { name?: string; protocol?: string }[] } };
+    data?: { my_nodes?: { nodes?: { name?: string; protocol?: string }[] } };
   };
-  const firstNode = nlPayload.data?.my?.nodes?.[0];
+  const firstNode = nlPayload.data?.my_nodes?.nodes?.[0];
   expect(firstNode?.protocol, 'nl.conf распознан как amneziawg').toBe('amneziawg');
   expect(firstNode?.name, 'nl.conf получил имя NL — AmneziaWG').toBe('NL — AmneziaWG');
   await expect(page.getByTestId('nodes-preview-my')).toBeVisible({ timeout: T.action });

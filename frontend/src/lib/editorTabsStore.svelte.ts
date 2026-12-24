@@ -33,6 +33,7 @@ export interface EditorTabsDeps {
   getPendingBackupsFor: () => string | null;
   onFileOpened: (path: string) => void;
   onTabRenamed?: (oldPath: string, newPath: string) => void;
+  onTabSwitched?: () => void;
   onSaveForDirtyRegistry: () => Promise<boolean>;
 }
 
@@ -180,6 +181,9 @@ export function createEditorTabsStore(deps: EditorTabsDeps) {
     selectedFile = path;
     originalContent = targetTab.originalContent;
     isDirty = targetTab.isDirty;
+    saveError = false;
+    breadcrumbs = [];
+    deps.onTabSwitched?.();
     applyDraftBanner(path, targetTab.originalContent);
     tabs = [...tabs];
 
@@ -189,17 +193,31 @@ export function createEditorTabsStore(deps: EditorTabsDeps) {
     deps.onFileOpened(path);
   }
 
-  async function closeTab(path: string, force = false): Promise<void> {
-    const tabIndex = tabs.findIndex((tab) => tab.path === path);
-    if (tabIndex === -1) return;
+  function abortInFlightReadFor(path: string): void {
+    if (queuedPick?.path === path) queuedPick = null;
+    if (loadingPath === path) {
+      readSeq += 1;
+      loading = false;
+      loadingPath = null;
+      pendingPins.delete(path);
+    }
+  }
 
-    const tabToClose = tabs[tabIndex];
-    if (tabToClose.isDirty && !force) {
+  async function closeTab(path: string, force = false): Promise<void> {
+    abortInFlightReadFor(path);
+    const initialTab = tabs.find((tab) => tab.path === path);
+    if (!initialTab) return;
+
+    if (initialTab.isDirty && !force) {
       if (activeTabPath !== path) {
         await switchTab(path);
       }
       if (!(await confirmUnsaved()) || disposed) return;
     }
+
+    const tabIndex = tabs.findIndex((tab) => tab.path === path);
+    if (tabIndex === -1) return;
+
     removeLocalDraft(path);
     tabs.splice(tabIndex, 1);
 
@@ -213,9 +231,11 @@ export function createEditorTabsStore(deps: EditorTabsDeps) {
         selectedFile = '';
         originalContent = '';
         isDirty = false;
+        saveError = false;
         hasDraft = false;
         draftContent = '';
         breadcrumbs = [];
+        deps.onTabSwitched?.();
         deps.setShowSidebar(!deps.isNarrow());
       }
     }
@@ -308,53 +328,45 @@ export function createEditorTabsStore(deps: EditorTabsDeps) {
     return true;
   }
 
-  /**
-   * Открывает файл во вкладке (phase142 IN-01 р.1): уже открытая вкладка
-   * переключается мгновенно ДО проверки loading/queuedPick, чтобы клик по
-   * открытому файлу не ждал долгого чтения другого файла.
-   */
-  async function loadFile(path: string, isPreviewClick = true): Promise<boolean> {
-    if (!path || disposed) return false;
+  async function activateExistingTab(
+    existingTab: EditorTab,
+    path: string,
+    isPreviewClick: boolean
+  ): Promise<boolean> {
+    saveError = false;
+    queuedPick = null;
+    readSeq += 1;
+    loading = false;
+    loadingPath = null;
+    pendingPins.clear();
+    if (!isPreviewClick && existingTab.isPreview) {
+      existingTab.isPreview = false;
+      tabs = [...tabs];
+    }
+    await switchTab(path);
+    return true;
+  }
 
-    const existingTab = tabs.find((tab) => tab.path === path);
-    if (existingTab) {
-      saveError = false;
-      queuedPick = null;
-      readSeq += 1;
-      loading = false;
-      loadingPath = null;
-      pendingPins.clear();
-      if (!isPreviewClick && existingTab.isPreview) {
-        existingTab.isPreview = false;
-        tabs = [...tabs];
-      }
-      await switchTab(path);
+  function tryEnqueueLoad(path: string, isPreviewClick: boolean): boolean {
+    if (loadingPath !== null && loadingPath !== path) {
+      const keepPreview =
+        queuedPick?.path === path ? queuedPick.isPreviewClick && isPreviewClick : isPreviewClick;
+      queuedPick = { path, isPreviewClick: keepPreview };
       return true;
     }
-
-    if (loadingPath !== null && loadingPath !== path) {
-      queuedPick = {
-        path,
-        isPreviewClick:
-          queuedPick?.path === path ? queuedPick.isPreviewClick && isPreviewClick : isPreviewClick
-      };
-      return false;
-    }
-
     if (loading && loadingPath === path) {
       if (!isPreviewClick) pendingPins.add(path);
       queuedPick = null;
-      return false;
+      return true;
     }
+    return loading;
+  }
 
-    if (loading) return false;
-
-    saveError = false;
-    loading = true;
-    loadingPath = path;
-    if (!isPreviewClick) pendingPins.add(path);
-    const reqSeq = ++readSeq;
-
+  async function fetchAndCommitLoad(
+    path: string,
+    isPreviewClick: boolean,
+    reqSeq: number
+  ): Promise<boolean> {
     try {
       const content = deps.isMissingPath(path) ? '' : await readConfigFile(path);
       if (disposed || reqSeq !== readSeq) return false;
@@ -366,7 +378,6 @@ export function createEditorTabsStore(deps: EditorTabsDeps) {
         pendingPins.delete(path);
         return loadFile(next.path, next.isPreviewClick);
       }
-
       return await commitLoadedContent(path, content, isPreviewClick, reqSeq);
     } catch (e: unknown) {
       if (disposed || reqSeq !== readSeq) return false;
@@ -377,6 +388,77 @@ export function createEditorTabsStore(deps: EditorTabsDeps) {
       pendingPins.delete(path);
       const next = takeQueuedPick();
       if (next) return loadFile(next.path, next.isPreviewClick);
+      return false;
+    }
+  }
+
+  /**
+   * Открывает файл во вкладке (phase142 IN-01 р.1): уже открытая вкладка
+   * переключается мгновенно ДО проверки loading/queuedPick, чтобы клик по
+   * открытому файлу не ждал долгого чтения другого файла.
+   */
+  async function loadFile(path: string, isPreviewClick = true): Promise<boolean> {
+    if (!path || disposed) return false;
+
+    const existingTab = tabs.find((tab) => tab.path === path);
+    if (existingTab) {
+      return activateExistingTab(existingTab, path, isPreviewClick);
+    }
+    if (tryEnqueueLoad(path, isPreviewClick)) {
+      return false;
+    }
+
+    saveError = false;
+    loading = true;
+    loadingPath = path;
+    if (!isPreviewClick) pendingPins.add(path);
+    const reqSeq = ++readSeq;
+    return fetchAndCommitLoad(path, isPreviewClick, reqSeq);
+  }
+
+  async function applyReloadedExistingTab(
+    existingTab: EditorTab,
+    path: string,
+    content: string,
+    reqSeq: number
+  ): Promise<boolean> {
+    existingTab.originalContent = content;
+    existingTab.currentContent = content;
+    existingTab.isDirty = false;
+    activeTabPath = path;
+    selectedFile = path;
+    originalContent = content;
+    isDirty = false;
+    removeLocalDraft(path);
+    hasDraft = false;
+    draftContent = '';
+    tabs = [...tabs];
+    loading = false;
+    loadingPath = null;
+    await tick();
+    if (disposed || reqSeq !== readSeq) return false;
+    deps.onFileOpened(path);
+    return true;
+  }
+
+  async function fetchAndCommitReload(
+    existingTab: EditorTab | undefined,
+    path: string,
+    reqSeq: number
+  ): Promise<boolean> {
+    try {
+      const content = deps.isMissingPath(path) ? '' : await readConfigFile(path);
+      if (disposed || reqSeq !== readSeq) return false;
+      if (existingTab) {
+        return await applyReloadedExistingTab(existingTab, path, content, reqSeq);
+      }
+      return await commitLoadedContent(path, content, false, reqSeq);
+    } catch (e: unknown) {
+      if (disposed || reqSeq !== readSeq) return false;
+      console.error('reloadFile error:', e);
+      showToast('error', `${translate('editor.file_load_error')}: ${errorMessage(e)}`);
+      loading = false;
+      loadingPath = null;
       return false;
     }
   }
@@ -399,40 +481,7 @@ export function createEditorTabsStore(deps: EditorTabsDeps) {
     loading = true;
     loadingPath = path;
     const reqSeq = ++readSeq;
-
-    try {
-      const content = deps.isMissingPath(path) ? '' : await readConfigFile(path);
-      if (disposed || reqSeq !== readSeq) return false;
-
-      if (existingTab) {
-        existingTab.originalContent = content;
-        existingTab.currentContent = content;
-        existingTab.isDirty = false;
-        activeTabPath = path;
-        selectedFile = path;
-        originalContent = content;
-        isDirty = false;
-        removeLocalDraft(path);
-        hasDraft = false;
-        draftContent = '';
-        tabs = [...tabs];
-        loading = false;
-        loadingPath = null;
-        await tick();
-        if (disposed || reqSeq !== readSeq) return false;
-        deps.onFileOpened(path);
-        return true;
-      }
-
-      return await commitLoadedContent(path, content, false, reqSeq);
-    } catch (e: unknown) {
-      if (disposed || reqSeq !== readSeq) return false;
-      console.error('reloadFile error:', e);
-      showToast('error', `${translate('editor.file_load_error')}: ${errorMessage(e)}`);
-      loading = false;
-      loadingPath = null;
-      return false;
-    }
+    return fetchAndCommitReload(existingTab, path, reqSeq);
   }
 
   async function moveTabAfterRename(
@@ -475,19 +524,31 @@ export function createEditorTabsStore(deps: EditorTabsDeps) {
     return movedActive;
   }
 
-  function markSaved(path: string, content: string): void {
-    originalContent = content;
-    isDirty = false;
-    saveError = false;
-    removeLocalDraft(path);
-    hasDraft = false;
-    draftContent = '';
-    const activeTab = tabs.find((tab) => tab.path === path);
-    if (activeTab) {
-      activeTab.isDirty = false;
-      activeTab.originalContent = content;
-      activeTab.currentContent = content;
+  function markSaved(path: string, savedContent: string): void {
+    const tab = tabs.find((item) => item.path === path);
+    const view = deps.getEditorView();
+    const isActive = path === activeTabPath;
+    const liveContent =
+      isActive && view ? view.state.doc.toString() : (tab?.currentContent ?? savedContent);
+    const stillDirty = liveContent !== savedContent;
+
+    if (!stillDirty) {
+      removeLocalDraft(path);
+    }
+    if (tab) {
+      tab.originalContent = savedContent;
+      tab.currentContent = liveContent;
+      tab.isDirty = stillDirty;
       tabs = [...tabs];
+    }
+    if (isActive) {
+      originalContent = savedContent;
+      isDirty = stillDirty;
+      saveError = false;
+      if (!stillDirty) {
+        hasDraft = false;
+        draftContent = '';
+      }
     }
   }
 
@@ -572,20 +633,24 @@ export function createEditorTabsStore(deps: EditorTabsDeps) {
         };
       });
       if (typeof draftData.selectedFile === 'string' && draftData.selectedFile) {
-        selectedFile = draftData.selectedFile;
         activeTabPath =
           typeof draftData.activeTabPath === 'string' && draftData.activeTabPath
             ? draftData.activeTabPath
             : draftData.selectedFile;
-        const cur = tabs.find((tab) => tab.path === selectedFile);
+        selectedFile = activeTabPath;
+        const cur = tabs.find((tab) => tab.path === activeTabPath);
+        originalContent = cur?.originalContent ?? '';
+        isDirty = cur?.isDirty ?? false;
         const view = deps.getEditorView();
         if (cur && view) {
           view.dispatch({
             changes: { from: 0, to: view.state.doc.length, insert: cur.currentContent }
           });
         }
+        deps.onFileOpened(selectedFile);
+      } else {
+        isDirty = false;
       }
-      isDirty = tabs.some((tab) => tab.isDirty);
     }
     clearDraft('editor');
     detectedDraft = null;

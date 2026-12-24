@@ -7,8 +7,8 @@ import (
 )
 
 var (
-	// pemPrivateKeyRegex matches PEM private keys and OpenVPN static keys (including truncated blocks).
-	pemPrivateKeyRegex = regexp.MustCompile(`(?is)-----BEGIN\s+(?:[A-Z0-9 ]*PRIVATE KEY|OpenVPN Static key V1)-----[\s\S]*?(?:-----END\s+(?:[A-Z0-9 ]*PRIVATE KEY|OpenVPN Static key V1)-----|$)`)
+	// pemPrivateKeyRegex matches PEM private keys and OpenVPN static/tls-crypt-v2 keys (including truncated blocks).
+	pemPrivateKeyRegex = regexp.MustCompile(`(?is)-----BEGIN\s+(?:[A-Z0-9 ]*PRIVATE KEY|OpenVPN Static key V1|OpenVPN tls-crypt-v2 (?:client|server) key)-----[\s\S]*?(?:-----END\s+(?:[A-Z0-9 ]*PRIVATE KEY|OpenVPN Static key V1|OpenVPN tls-crypt-v2 (?:client|server) key)-----|$)`)
 
 	// openvpnXMLTagOpenRegex matches opening OpenVPN XML secret tags (<key>, <tls-auth>, <tls-crypt>, <tls-crypt-v2>).
 	openvpnXMLTagOpenRegex = regexp.MustCompile(`(?i)<(key|tls-auth|tls-crypt|tls-crypt-v2)\b[^>]*>`)
@@ -745,10 +745,45 @@ func redactSensitiveUnquotedKV(s string) string {
 	return b.String()
 }
 
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		ca, cb := a[i], b[i]
+		if ca == cb {
+			continue
+		}
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
+}
+
+// findClosingTagCaseFold ищет закрывающий ASCII-тег closeTag (в нижнем регистре)
+// напрямую по байтам s[from:] за O(N) без аллокаций и без сдвига UTF-8 индексов.
 func findClosingTagCaseFold(s string, from int, closeTag string) int {
-	lower := strings.ToLower(s[from:])
-	if rel := strings.Index(lower, closeTag); rel >= 0 {
-		return from + rel
+	n := len(closeTag)
+	if n == 0 || from+n > len(s) {
+		return -1
+	}
+	for i := from; i <= len(s)-n; {
+		rel := strings.IndexByte(s[i:len(s)-n+1], '<')
+		if rel < 0 {
+			return -1
+		}
+		pos := i + rel
+		if asciiEqualFold(s[pos:pos+n], closeTag) {
+			return pos
+		}
+		i = pos + 1
 	}
 	return -1
 }

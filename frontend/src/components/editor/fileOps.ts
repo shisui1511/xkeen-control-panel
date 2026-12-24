@@ -36,7 +36,7 @@ export class ConfigOpError extends Error {
 }
 
 /** Разбирает тело ошибки `{error, code}`; для не-JSON ответа берёт сырой текст. */
-export async function readConfigOpError(res: Response): Promise<ConfigOpError> {
+async function readConfigOpError(res: Response): Promise<ConfigOpError> {
   const text = await res.text().catch(() => '');
   let message = text;
   let code: string | undefined;

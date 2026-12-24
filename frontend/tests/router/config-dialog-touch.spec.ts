@@ -76,6 +76,13 @@ async function footerProblems(page: Page, width: number, height: number): Promis
   const density = await page.evaluate(() => document.documentElement.dataset.density);
   expect(density, 'на этой ширине авто-плотность compact').toBe('compact');
 
+  const FOOTER_MODALS = new Set([
+    'настройки подписки',
+    'группа',
+    'правило',
+    'выбор списка',
+    'пресет'
+  ]);
   const problems: string[] = [];
   const check = async (name: string, modal: Locator, footer: string) => {
     await expect(modal, name).toBeVisible({ timeout: T.action });
@@ -111,14 +118,7 @@ async function footerProblems(page: Page, width: number, height: number): Promis
         `${name}: на >768px диалог должен сохранять центрированную десктопную раскладку (${Math.round(layout.width)}/${layout.vw})`
       );
     }
-    if (
-      (name === 'настройки подписки' ||
-        name === 'группа' ||
-        name === 'правило' ||
-        name === 'выбор списка' ||
-        name === 'пресет') &&
-      !layout.hasModalFooter
-    ) {
+    if (FOOTER_MODALS.has(name) && !layout.hasModalFooter) {
       problems.push(`${name}: отсутствует штатный <footer class="modal-footer">`);
     }
     if (layout.hasModalFooter && layout.modalFooterPosition !== 'sticky') {

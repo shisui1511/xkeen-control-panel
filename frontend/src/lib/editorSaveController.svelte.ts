@@ -15,7 +15,6 @@ import { parseValidationError } from './errorParser';
 import { applyToKernel, notifyApplyOutcome, type ApplyResult } from './serviceApply';
 import { KERNEL_GATE_CODES } from './kernelGateError';
 import { isXrayRootPath, matchXKeenStoplist, XKEEN_PAREN_WORD } from './xkeenStoplist';
-import { getDiff } from '../components/editor/diff';
 import { computeQuickFixes } from '../components/editor/quickFixes';
 import { startServiceStatusPolling } from '../components/editor/serviceChecker';
 import type { PreflightWarning } from '../components/editor/PreflightWarnings.svelte';
@@ -33,7 +32,7 @@ import {
   type ConfigOpOptions
 } from '../components/editor/fileOps';
 
-export const DEFAULT_XRAY_DIR = '/opt/etc/xray/configs';
+const DEFAULT_XRAY_DIR = '/opt/etc/xray/configs';
 export const MIHOMO_DIR = '/opt/etc/mihomo';
 export const XKEEN_DIR = '/opt/etc/xkeen';
 
@@ -177,13 +176,13 @@ export function createEditorSaveController(deps: EditorSaveDeps) {
   }
 
   function checkBeforeSave(): void {
+    if (saving || applyLoading) return;
     const selectedFile = deps.getSelectedFile();
     const view = deps.getEditorView();
     if (!selectedFile || !view || deps.isReadOnly()) return;
 
     const content = view.state.doc.toString();
-    const diffChanges = getDiff(deps.getOriginalContent(), content);
-    if (diffChanges.filter((c) => c.type !== 'unchanged').length === 0) {
+    if (content === deps.getOriginalContent()) {
       showToast('info', translate('editor.no_changes'));
       return;
     }
@@ -191,6 +190,7 @@ export function createEditorSaveController(deps: EditorSaveDeps) {
   }
 
   async function confirmSave(): Promise<void> {
+    if (saving || applyLoading) return;
     const selectedFile = deps.getSelectedFile();
     const view = deps.getEditorView();
     if (!selectedFile || !view || deps.isReadOnly() || disposed) return;
@@ -286,6 +286,7 @@ export function createEditorSaveController(deps: EditorSaveDeps) {
   }
 
   async function handleSaveAndApply(): Promise<void> {
+    if (saving || applyLoading) return;
     const selectedFile = deps.getSelectedFile();
     const view = deps.getEditorView();
     if (!selectedFile || !view || deps.isReadOnly() || disposed) return;

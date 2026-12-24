@@ -154,8 +154,20 @@
 
   function isActiveRunningConfig(file: ConfigFileInfo): boolean {
     if (activeKernel === 'mihomo' && file.name === 'config.yaml') return true;
-    if (activeKernel === 'xray' && file.path.includes('/opt/etc/xray')) return true;
+    if (activeKernel === 'xray' && file.path.startsWith(`${xrayDir}/`)) return true;
     return false;
+  }
+
+  function isFileReadOnly(file: ConfigFileInfo): boolean {
+    const owner = ownerOf(file);
+    const state = stateOf(file);
+    const managedLocked = owner === 'panel' && state !== 'released' && state !== 'pending';
+    return (
+      managedLocked ||
+      Boolean(file.missing) ||
+      (state?.startsWith('drift_') ?? false) ||
+      Boolean(file.restricted)
+    );
   }
 
   function stoplistMarkTitle(word: string): string {
@@ -187,6 +199,10 @@
 
   function openContextMenuFromButton(e: MouseEvent, file: ConfigFileInfo) {
     e.stopPropagation();
+    if (ctxMenu.visible && ctxMenu.file?.path === file.path) {
+      closeContextMenu();
+      return;
+    }
     const btn = e.currentTarget instanceof HTMLElement ? e.currentTarget : null;
     ctxTriggerEl = btn;
     const rect = btn?.getBoundingClientRect();
@@ -398,6 +414,8 @@
       type="button"
       class="file-row-menu-btn"
       data-testid="file-row-menu"
+      aria-haspopup="menu"
+      aria-expanded={ctxMenu.visible && ctxMenu.file?.path === file.path}
       aria-label={$t('editor.file_row_actions', { name: file.name })}
       title={$t('editor.file_actions')}
       onclick={(e) => openContextMenuFromButton(e, file)}
@@ -410,6 +428,7 @@
 <!-- Context Menu (EDIT-03). Обработчик вызывается до closeContextMenu(): после закрытия f обнуляется. -->
 {#if ctxMenu.visible && ctxMenu.file}
   {@const f = ctxMenu.file}
+  {@const fLocked = isFileReadOnly(f)}
   <div
     {@attach portalToBody}
     {@attach positionContextMenu}
@@ -428,6 +447,7 @@
       type="button"
       class="ctx-item"
       role="menuitem"
+      disabled={fLocked}
       onclick={() => {
         onRenameFile(f);
         closeContextMenu();
@@ -477,6 +497,7 @@
       type="button"
       class="ctx-item ctx-danger"
       role="menuitem"
+      disabled={fLocked}
       onclick={() => {
         onDeleteFile(f);
         closeContextMenu();
@@ -907,12 +928,17 @@
     transition: background-color var(--transition-fast);
   }
 
+  .ctx-item:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
   @media (hover: hover) {
-    .ctx-item:hover {
+    .ctx-item:hover:not(:disabled) {
       background: var(--hover);
     }
 
-    .ctx-danger:hover {
+    .ctx-danger:hover:not(:disabled) {
       background: color-mix(in srgb, var(--danger) 15%, transparent);
     }
   }

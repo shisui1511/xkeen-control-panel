@@ -551,11 +551,11 @@ test(
           const text = (await row.innerText()).trim();
           if (st!.status.error_code === 'server_error') {
             expect(text, 'статус server_error (5xx) отличается от нет связи').toMatch(
-              /Ошибка сервера подписки|Subscription server error/
+              /Сервер провайдера ответил ошибкой|The provider server returned an error/
             );
           } else {
             expect(text, 'статус network показывает отсутствие связи').toMatch(
-              /Нет связи|No connection/
+              /Нет связи с провайдером|The provider is unreachable/
             );
           }
         }

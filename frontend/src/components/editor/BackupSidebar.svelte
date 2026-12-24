@@ -39,7 +39,8 @@
   } = $props();
 
   // Мобильный лист — два экрана: список копий → сравнение на весь лист
-  let mobileScreen = $state<'list' | 'diff'>('list');
+  let mobileDiffBackup = $state('');
+  const showDiff = $derived(Boolean(selectedBackup) && mobileDiffBackup === selectedBackup);
 
   function restore(backup: string) {
     if (restoreDisabled) return;
@@ -73,12 +74,12 @@
 
 <div class="editor-bottom-drawer" transition:fade={{ duration: DURATION.fast }}>
   <div class="drawer-topbar">
-    {#if mobileScreen === 'diff'}
+    {#if showDiff}
       <Button
         variant="secondary"
         size="sm"
         class="drawer-back-btn"
-        onclick={() => (mobileScreen = 'list')}
+        onclick={() => (mobileDiffBackup = '')}
       >
         <Icon name="chevron-left" size={14} />
         {$t('app.back')}
@@ -96,7 +97,7 @@
       {@render panelApplies()}
     </div>
   {:else}
-    <div class={['drawer-layout', { 'show-diff': mobileScreen === 'diff' }]}>
+    <div class={['drawer-layout', { 'show-diff': showDiff }]}>
       <!-- Список бэкапов слева -->
       <div class="drawer-sidebar">
         {#if status === 'error'}
@@ -130,7 +131,7 @@
               class="backup-select-btn"
               onclick={() => {
                 onSelectBackup(backup);
-                mobileScreen = 'diff';
+                mobileDiffBackup = backup;
               }}
             >
               <span class="backup-time">{formatBackupDate(backup)}</span>
@@ -404,6 +405,12 @@
       flex: 1;
       min-height: 0;
       flex-direction: column;
+    }
+
+    .drawer-applies {
+      flex: 1;
+      min-height: 0;
+      height: auto;
     }
 
     .drawer-layout:not(.show-diff) .drawer-main {

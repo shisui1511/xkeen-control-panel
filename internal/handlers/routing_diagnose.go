@@ -1073,28 +1073,7 @@ func (a *API) resolveDiagnoseXrayTarget(groupID, nodeRef, outboundTag, probeURL 
 	return matched, req, true
 }
 
-func probeDiagnoseNodeDirect(ctx context.Context, n nodes.Node) (latencyMs int, method string, reason string, err error) {
-	if n.Host == "" || n.Port <= 0 || n.Port > 65535 {
-		return 0, "tls", "invalid_node_endpoint", fmt.Errorf("node endpoint is empty")
-	}
-
-	dest := net.JoinHostPort(n.Host, strconv.Itoa(n.Port))
-	if n.TLS == nil && n.Reality == nil && !diagnoseNodeOverUDP(n.DisplayProtocol()) {
-		start := time.Now()
-		var d net.Dialer
-		conn, dialErr := d.DialContext(ctx, "tcp", dest)
-		elapsed := int(time.Since(start).Milliseconds())
-		if dialErr != nil {
-			return 0, "tcp", classifyDiagnoseProbeError(dialErr), dialErr
-		}
-		_ = conn.Close()
-		return elapsed, "tcp", "", nil
-	}
-
-	sni := ""
-	if n.TLS != nil {
-		sni = n.TLS.SNI
-	}
+func probeDiagnoseNodeTLS(ctx context.Context, dest, sni string) (int, string, string, error) {
 	type tlsOut struct {
 		res *services.TLSPingResult
 		err error
@@ -1120,6 +1099,31 @@ func probeDiagnoseNodeDirect(ctx context.Context, n nodes.Node) (latencyMs int, 
 		}
 		return int(out.res.HandshakeMs), "tls", "", nil
 	}
+}
+
+func probeDiagnoseNodeDirect(ctx context.Context, n nodes.Node) (latencyMs int, method string, reason string, err error) {
+	if n.Host == "" || n.Port <= 0 || n.Port > 65535 {
+		return 0, "tls", "invalid_node_endpoint", fmt.Errorf("node endpoint is empty")
+	}
+
+	dest := net.JoinHostPort(n.Host, strconv.Itoa(n.Port))
+	if n.TLS == nil && n.Reality == nil && !diagnoseNodeOverUDP(n.DisplayProtocol()) {
+		start := time.Now()
+		var d net.Dialer
+		conn, dialErr := d.DialContext(ctx, "tcp", dest)
+		elapsed := int(time.Since(start).Milliseconds())
+		if dialErr != nil {
+			return 0, "tcp", classifyDiagnoseProbeError(dialErr), dialErr
+		}
+		_ = conn.Close()
+		return elapsed, "tcp", "", nil
+	}
+
+	sni := ""
+	if n.TLS != nil {
+		sni = n.TLS.SNI
+	}
+	return probeDiagnoseNodeTLS(ctx, dest, sni)
 }
 
 func diagnoseNodeOverUDP(protocol string) bool {

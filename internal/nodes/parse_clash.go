@@ -487,38 +487,7 @@ func clashSubTLS(raw map[string]any) string {
 	return ""
 }
 
-func clashWireGuardIR(raw map[string]any) (*WireGuard, *SourceError) {
-	src := raw
-	if peers := listOf(raw["peers"]); len(peers) > 0 {
-		if p := mapOf(peers[0]); p != nil {
-			src = p
-		}
-	}
-	wg := &WireGuard{
-		PrivateKey:              normWGKeyStdBase64(strOf(raw["private-key"])),
-		PeerPublicKey:           normWGKeyStdBase64(pickStr(src, "public-key")),
-		PreSharedKey:            normWGKeyStdBase64(pickStr(src, "pre-shared-key")),
-		DNS:                     strListOf(raw["dns"]),
-		MTU:                     intOf(raw["mtu"]),
-		AllowedIPs:              strListOf(src["allowed-ips"]),
-		RemoteDNSResolve:        truthyOf(raw["remote-dns-resolve"]),
-		RefreshServerIPInterval: intOf(raw["refresh-server-ip-interval"]),
-	}
-	if rawKA := pickAny(src, "persistent-keepalive", "keepalive"); rawKA != nil {
-		if ka, ok := parseWGKeepAlive(rawKA); ok && ka > 0 {
-			wg.KeepAlive = ka
-		}
-	}
-	if wg.KeepAlive == 0 {
-		if rawKA := pickAny(raw, "persistent-keepalive", "keepalive"); rawKA != nil {
-			if ka, ok := parseWGKeepAlive(rawKA); ok && ka > 0 {
-				wg.KeepAlive = ka
-			}
-		}
-	}
-	if wg.PeerPublicKey == "" {
-		wg.PeerPublicKey = normWGKeyStdBase64(strOf(raw["public-key"]))
-	}
+func applyClashWGStack(wg *WireGuard, raw map[string]any) {
 	if stack := mapOf(raw["ip-stack"]); stack != nil {
 		wg.IPStack = strOf(stack["mode"])
 		wg.CongestionController = strOf(stack["congestion-controller"])
@@ -528,6 +497,27 @@ func clashWireGuardIR(raw map[string]any) (*WireGuard, *SourceError) {
 	if wg.CongestionController == "" {
 		wg.CongestionController = strOf(raw["congestion-controller"])
 	}
+}
+
+func clashWireGuardIR(raw map[string]any) (*WireGuard, *SourceError) {
+	src := raw
+	if peers := listOf(raw["peers"]); len(peers) > 0 {
+		if p := mapOf(peers[0]); p != nil {
+			src = p
+		}
+	}
+	wg := &WireGuard{
+		PrivateKey:              normWGKeyStdBase64(strOf(raw["private-key"])),
+		PeerPublicKey:           normWGKeyStdBase64(orDefault(pickStr(src, "public-key"), strOf(raw["public-key"]))),
+		PreSharedKey:            normWGKeyStdBase64(pickStr(src, "pre-shared-key")),
+		DNS:                     strListOf(raw["dns"]),
+		MTU:                     intOf(raw["mtu"]),
+		KeepAlive:               pickWGKeepAlive(src, raw, "persistent-keepalive", "keepalive"),
+		AllowedIPs:              strListOf(src["allowed-ips"]),
+		RemoteDNSResolve:        truthyOf(raw["remote-dns-resolve"]),
+		RefreshServerIPInterval: intOf(raw["refresh-server-ip-interval"]),
+	}
+	applyClashWGStack(wg, raw)
 	for _, k := range []string{"ip", "ipv6"} {
 		if a := strOf(raw[k]); a != "" {
 			wg.Address = append(wg.Address, a)
@@ -546,6 +536,31 @@ func clashWireGuardIR(raw map[string]any) (*WireGuard, *SourceError) {
 	return wg, nil
 }
 
+func hasNonEmptyAWGMapKey(norm map[string]any, keys ...string) bool {
+	for _, k := range keys {
+		v, ok := norm[k]
+		if !ok || v == nil {
+			continue
+		}
+		if _, isBool := v.(bool); isBool {
+			return true
+		}
+		if strings.TrimSpace(strOf(v)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasAWGHRangeInMap(norm map[string]any) bool {
+	for _, k := range []string{"h1", "h2", "h3", "h4"} {
+		if isAWGHRange(strOf(norm[k])) {
+			return true
+		}
+	}
+	return false
+}
+
 // awgVersionOf определяет версию AmneziaWG по ключам карты опций в соответствии
 // со схемой MetaCubeX/mihomo v1.19.35 (явная версия → v3-поля → 2.0 → 1.5 → 1.0).
 // Ключи сравниваются в нормализованном виде (без учёта регистра, '-' и '_').
@@ -557,49 +572,24 @@ func awgVersionOf(opt map[string]any) string {
 			norm[nk] = v
 		}
 	}
-	if v := strings.TrimSpace(strOf(norm["version"])); v != "" {
+	if v := strings.TrimSpace(orDefault(strOf(norm["version"]), strOf(norm["protocolversion"]))); v != "" {
 		return v
-	}
-	if v := strings.TrimSpace(strOf(norm["protocolversion"])); v != "" {
-		return v
-	}
-	hasNonEmpty := func(keys ...string) bool {
-		for _, k := range keys {
-			v, ok := norm[k]
-			if !ok || v == nil {
-				continue
-			}
-			if _, isBool := v.(bool); isBool {
-				return true
-			}
-			if strings.TrimSpace(strOf(v)) != "" {
-				return true
-			}
-		}
-		return false
-	}
-	hasHRange := func() bool {
-		for _, k := range []string{"h1", "h2", "h3", "h4"} {
-			if isAWGHRange(strOf(norm[k])) {
-				return true
-			}
-		}
-		return false
 	}
 	switch {
-	case hasNonEmpty("headerprotectionkey", "contentpaddingaddition", "cpa",
+	case hasNonEmptyAWGMapKey(norm, "headerprotectionkey", "contentpaddingaddition", "cpa",
 		"randomtrailers", "disablecookies", "rekeyaftertime", "rekey", "rekeytimeout",
 		"rejectaftertime", "keepalivetimeout", "maxhandshakeattempts"):
 		return "3.1"
-	case hasNonEmpty("s3", "s4") || hasHRange():
+	case hasNonEmptyAWGMapKey(norm, "s3", "s4") || hasAWGHRangeInMap(norm):
 		return "2.0"
-	case hasNonEmpty("i1", "i2", "i3", "i4", "i5", "j1", "j2", "j3") ||
+	case hasNonEmptyAWGMapKey(norm, "i1", "i2", "i3", "i4", "i5", "j1", "j2", "j3") ||
 		(norm["itime"] != nil && intOf(norm["itime"]) != 0):
 		return "1.5"
-	case hasNonEmpty("jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4", "itime"):
+	case hasNonEmptyAWGMapKey(norm, "jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4", "itime"):
 		return "1.0"
+	default:
+		return ""
 	}
-	return ""
 }
 
 // clashStreamIR переносит транспорт, TLS и Reality прокси vless/vmess/trojan в узел.

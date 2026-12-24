@@ -133,6 +133,9 @@ func ParseWG(text string) (ParseResult, error) {
 				first = err
 			}
 			res.Skipped = append(res.Skipped, skippedFrom(err, b.line, "", "wireguard"))
+			if len(res.Skipped) > maxNodes {
+				return res, NewError(CodeTooLarge)
+			}
 			continue
 		}
 		res.Nodes = append(res.Nodes, nodes...)

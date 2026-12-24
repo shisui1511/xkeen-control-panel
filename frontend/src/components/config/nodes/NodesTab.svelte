@@ -70,6 +70,21 @@
     addField?.acceptFiles(Array.from(e.dataTransfer?.files ?? []));
   }
 
+  $effect(() => {
+    if (!tabDragging) return;
+    const clear = () => {
+      tabDragging = false;
+    };
+    window.addEventListener('dragend', clear);
+    window.addEventListener('drop', clear);
+    window.addEventListener('blur', clear);
+    return () => {
+      window.removeEventListener('dragend', clear);
+      window.removeEventListener('drop', clear);
+      window.removeEventListener('blur', clear);
+    };
+  });
+
   const showList = $derived(!loading && !failed && !empty && $sourcesView !== null);
 </script>
 

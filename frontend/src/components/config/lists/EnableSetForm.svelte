@@ -125,6 +125,22 @@
     return [before, after];
   });
 
+  async function handleSubmitError(e: unknown): Promise<void> {
+    if (disposed) return;
+    const err = e as { code?: string } | null;
+    writeFailure = geodataErrorText(e);
+    if (err?.code === 'update_failed') {
+      // Запись выполнена, не удался только xkeen -ug: файл уже изменён
+      written = true;
+      onadded();
+      return;
+    }
+    if (err?.code === 'geodata_changed') {
+      // Файл изменился после показанного предпросмотра: показывается новый diff
+      await load(op);
+    }
+  }
+
   export async function submit(): Promise<void> {
     if (disposed || !target || !preview || written || busy || loading) return;
     writeFailure = '';
@@ -143,21 +159,12 @@
     try {
       await writeOp(op, preview.base, acceptCommentLoss, updateMode === 'now');
       if (disposed) return;
+      busy = false;
       showToast('success', get(t)('cfg.geo.enable_done'));
       onadded();
       ondone();
     } catch (e) {
-      if (disposed) return;
-      const err = e as { code?: string } | null;
-      writeFailure = geodataErrorText(e);
-      if (err?.code === 'update_failed') {
-        // Запись выполнена, не удался только xkeen -ug: файл уже изменён
-        written = true;
-        onadded();
-      } else if (err?.code === 'geodata_changed') {
-        // Файл изменился после показанного предпросмотра: показывается новый diff
-        await load(op);
-      }
+      await handleSubmitError(e);
     } finally {
       if (!disposed) busy = false;
     }

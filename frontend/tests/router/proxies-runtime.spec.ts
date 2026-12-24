@@ -200,7 +200,7 @@ async function prepare(browser: Browser): Promise<void> {
     // AWG2-06: AmneziaWG .conf-узел для проверки метки AWG (PROTO_LABELS.amneziawg) на плитке
     const awgConf = readFileSync(
       fileURLToPath(
-        new URL('../../../../internal/nodes/testdata/inputs/wg_awg20.conf', import.meta.url)
+        new URL('../../../internal/nodes/testdata/inputs/wg_awg20.conf', import.meta.url)
       ),
       'utf8'
     ).replace(/Endpoint\s*=\s*([^\n:]+):\d+/, `Endpoint = $1:${port + 3}`);
