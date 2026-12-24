@@ -282,7 +282,15 @@ passive: true }`, `resize` с `{ passive: true }`, не чаще 1 `requestAnima
   - `src/lib/shellTelemetry.svelte.ts` — реактивный контроллер фоновой телеметрии и действий каркаса
     (`/api/service/status`, `/api/kernels`, `/api/system/stats`, `/api/version`,
     `/api/config/preflight` для `AppShell`, `DashboardPage`, `SystemStatusCapsule` и
-    `SystemAboutModal`).
+    `SystemAboutModal`, включая проброс `version`, `panelVersion`, `xkeenState` и
+    `statsLastFetched` в `SystemAboutModal.svelte`).
+  - `src/DashboardPage.svelte` и `src/components/dashboard/*` — спокойный Дашборд с общими
+    сценариями обоих ядер и кнопочным режимом настройки раскладки: полосы управления
+    `.dash-customize-bar` и `.dash-edit-strip` строятся без вложенных `.card`, кнопки перемещения
+    карточек `.dash-move-btn` удерживают `--btn-h` (`44px`) и сенсорный пол `44×44px` во всех
+    режимах плотности, в `SystemAboutModal.svelte` перенесена полная диагностика (включая
+    локализованный `Go Runtime`) со sticky-футером `.modal-footer`, а все файлы
+    `components/dashboard/*` имеют `0` отступлений в `scripts/*-baseline.json`.
   - `SystemBannersSlot.svelte` — единый приоритетный слот глобальных баннеров (`<= 1` видимого
     баннера одновременно, шкала `1..6`):
     1. `panel-unreachable` (связь с панелью потеряна);
