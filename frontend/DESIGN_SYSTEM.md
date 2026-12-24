@@ -366,6 +366,56 @@ passive: true }`, `resize` с `{ passive: true }`, не чаще 1 `requestAnima
   `GroupNodeFilterChips`, `ClashGroupCard`, `ProxiesToolbar`, `ObservatoryPanel`, `SpeedRanking`,
   `SpeedRankingRow` и `QuickSelectPopover`) имеют `0` отступлений в `scripts/*-baseline.json`.
 
+### Раздел «Конфигурация» и «Редактор / Файлы» (Фаза 164)
+
+- **Скрываемый glass-баннер без `.card` (`DraftBar.svelte`):**
+  - В чистом состоянии (нет правок, активного применения, потери связи, занятого замка geodata и
+    ошибки `applyFailed`) `DraftBar` не рендерится и занимает `0px` sticky-высоты; при этом
+    `TakeRoutingModal` и `ApplyPreviewModal` остаются смонтированными вне условного блока.
+  - В активном состоянии полоса рисуется поверх контента на ступени `--z-sticky-banner` с
+    glass-поверхностью (`color-mix(in srgb, var(--bg-card) 88%, var(--bg-elevated))` +
+    `backdrop-filter: blur(var(--blur-chrome)) saturate(1.2)`), непрозрачным fallback
+    `var(--bg-card)` и симметричным сбросом размытия при `forced-colors: active`,
+    `prefers-reduced-motion: reduce` и `:root[data-motion='reduced']` — без класса `.card`.
+- **Компактные карточки и 2-колоночные сетки `>= 1440px` (`NodesTab.svelte`, `GroupsTab.svelte`):**
+  - `AddSourceField.svelte` в покое свёрнут в однострочную полосу (`<= 68px`) с авто-раскрытием по
+    фокусу, вводу, файлу или drag-and-drop по вкладке и явной подсказкой по форматам Amnezia
+    Self-hosted / Amnezia Premium / Free.
+  - Свёрнутая `SourceCard.svelte` сжата до одного ряда (`<= 72px`) с реактивным сводным
+    `StatusBadge` и порталируемым `ActionMenu` (`nodes-source-menu-*`); подробные статусы ядер,
+    маскированный URL и трафик перенесены в раскрытое тело.
+  - На `@media (min-width: 1440px)` свёрнутые карточки источников и групп выстраиваются в две
+    колонки (`repeat(auto-fit, minmax(min(100%, 520px), 1fr))`), а раскрытая карточка занимает всю
+    ширину (`grid-column: 1 / -1`).
+- **Ограничение ширины форм, Progressive Disclosure и отказ от 3-этажного стека модалок:**
+  - `RulesTab.svelte`, `ListsTab.svelte` и `DnsTakeoverCard.svelte` ограничены по ширине
+    `max-width: var(--form-max-w)` (`880px`), `SetupWizard.svelte` отцентрирован на `720px`.
+  - В `UpdateCard.svelte` поля расписания (`geo-sched-day`/`hour`/`minute`) скрыты при выключенном
+    тумблере расписания, сохраняя доступность кнопки сохранения.
+  - В `ListPickerModal.svelte` включение набора geodata переведено на встроенный шаг
+    (`'browse' | 'enable-set'`) через общий `EnableSetForm.svelte` вместо 3-й модалки поверх
+    `RuleEditModal` + `ListPickerModal` (`role="dialog"` <= 2).
+- **Компонентная карта Конфигурации и Редактора:**
+  - _Конфигурация:_ `lists/EnableSetForm.svelte` (переиспользуется в `EnableSetModal` и
+    `ListPickerModal`), `rules/RuleConditionRow.svelte` (выделена из `RuleEditModal`),
+    `groups/GroupFilterFields.svelte` и `groups/GroupPreviewPane.svelte` (выделены из
+    `GroupEditModal`), `dns/DnsStatusRows.svelte`, `dns/DnsParamsSection.svelte` и контроллер
+    `src/lib/dnsTakeoverController.svelte.ts` (выделены из `DnsTakeoverCard`).
+  - _Редактор / Файлы (`src/Editor.svelte`, `src/components/editor/*`, `src/components/config/DiffView.svelte`):_
+    единая внешняя карточка `.editor-workspace.card.card-flush` без тройной рамки; на `<= 768px`
+    фиксированный `100dvh`-каркас `.editor-workspace.has-tabs` с видимым `EditorStatusBar` без
+    прокрутки страницы; три реализации diff сведены в единый `DiffView.svelte` (пропсы `groups`,
+    `loading`, `hideCaption`, `horizontalMobileScroll`, `fill`, текстовые узлы без `{@html}`,
+    `role="region"`, `tabindex="0"`); логика вынесена в контроллеры Svelte 5 runes
+    `src/lib/editorTabsStore.svelte.ts`, `src/lib/editorBackupsController.svelte.ts` и
+    `src/lib/editorSaveController.svelte.ts` с явным `dispose()` и защитой от гонок; в
+    `FileTree.svelte` добавлена сенсорная кнопка меню `⋯` (`file-row-menu`, `>= 44×44px`), в
+    полноэкранном `CodeMirrorEditor.svelte` (`100dvh`) — кнопка сохранения `cm-fullscreen-save`.
+- **Снижение baseline-долга (фаза 164):** `badges-baseline.json` (`-10`, осталось `73`),
+  `controls-baseline.json` (`-70`, осталось `183`), `scales-baseline.json` (`-1`, осталось `3`
+  spacing при `0` radius/z-index/shadow); все затронутые файлы Конфигурации и Редактора сведены к
+  `0` отступлений в `scripts/*-baseline.json`.
+
 ## 12 стражей (`frontend/scripts/check-*.cjs`)
 
 | Скрипт                   | Что проверяет                                                                                                                                                                                                                                                                                                                                                                                                                                               |

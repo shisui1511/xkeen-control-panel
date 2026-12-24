@@ -27,7 +27,7 @@ const FIXTURE_PREFIX = 'zz_e2e_files_';
 const VP_DESKTOP = { width: 1280, height: 800 };
 const VP_PHONE = { width: 390, height: 844 };
 const SHEET = '.file-tree-pane.overlay';
-const SHEET_TOGGLE = '.files-sheet-toggle';
+const TOOLBAR_TOGGLE = '.btn-sidebar-toggle';
 const SHOW_FILES = '.editor-empty-actions .btn-secondary';
 
 let fixtureName = '';
@@ -207,6 +207,19 @@ test(
     // на ПК список — колонка рядом с редактором, заголовка страницы Редактора нет (D-01)
     await expect(tab.locator('.page-header')).toHaveCount(0);
     await expect(tab.locator('[data-testid="tab-constructor"]')).toHaveCount(0);
+    // CFG2-04: единая карточка .editor-workspace.card.card-flush без тройной рамки
+    const workspace = tab.locator('.editor-workspace.card.card-flush').first();
+    await expect(workspace).toBeVisible({ timeout: T.page });
+    const mainCardChrome = await workspace
+      .locator('.editor-main-card')
+      .first()
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { borderTopWidth: cs.borderTopWidth, boxShadow: cs.boxShadow };
+      });
+    expect(mainCardChrome.borderTopWidth, 'у .editor-main-card нет вложенной рамки').toBe('0px');
+    expect(mainCardChrome.boxShadow, 'у .editor-main-card нет вложенной тени').toBe('none');
+
     const row = fileRow(tab, fixtureName);
     await expect(row).toBeVisible({ timeout: T.page });
     await row.click({ timeout: T.action });
@@ -293,10 +306,8 @@ test(
     const guard = attachConsoleGuard(page);
     const tab = await openFilesTab(page, VP_PHONE);
 
-    // кнопка «Файлы» в шапке редактора открывает лист слева шириной не больше min(85vw, 320px)
-    const toggle = tab.locator(SHEET_TOGGLE);
-    await expect(toggle).toBeVisible({ timeout: T.page });
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    // CFG2-04: на пустом мобильном экране .files-sheet-toggle удалена; список открывается через SHOW_FILES
+    await expect(tab.locator('.files-sheet-toggle')).toHaveCount(0);
     const sheet = page.locator(SHEET);
     const settled = async (): Promise<void> => {
       await expect
@@ -314,9 +325,16 @@ test(
       sheet.evaluate((el) => el.contains(document.activeElement));
     const showFiles = tab.locator(SHOW_FILES).first();
     await expect(showFiles).toBeVisible({ timeout: T.page });
+    await expect(showFiles).toHaveAttribute('aria-expanded', 'false');
     await showFiles.click();
     await expect(sheet).toBeVisible({ timeout: T.action });
     await settled();
+    const box = await sheet.boundingBox();
+    expect(box, 'лист: нет рамки').not.toBeNull();
+    const limit = Math.min(0.85 * VP_PHONE.width, 320);
+    expect(box!.width, `лист: ширина ${box!.width} при пределе ${limit}`).toBeLessThanOrEqual(
+      limit + 1
+    );
     await expect
       .poll(focusInSheet, {
         message: 'G149-04 initial focus из пустого состояния',
@@ -347,30 +365,6 @@ test(
     await expect(sheet).toBeVisible();
     await expect(newFile, 'G149-10: первый Escape возвращает фокус в лист').toBeFocused();
 
-    await page.keyboard.press('Escape');
-    await expect(sheet).toHaveCount(0, { timeout: T.action });
-    await expect(
-      showFiles,
-      'WR-05: фокус после закрытия листа, открытого из пустого состояния'
-    ).toBeFocused();
-    await expect(showFiles).toHaveAttribute('aria-expanded', 'false');
-
-    await toggle.click({ timeout: T.action });
-    await expect(sheet).toBeVisible({ timeout: T.action });
-    await settled();
-    const box = await sheet.boundingBox();
-    expect(box, 'лист: нет рамки').not.toBeNull();
-    const limit = Math.min(0.85 * VP_PHONE.width, 320);
-    expect(box!.width, `лист: ширина ${box!.width} при пределе ${limit}`).toBeLessThanOrEqual(
-      limit + 1
-    );
-
-    // G149-04: лист — модальный диалог. Обычный клик переносит фокус внутрь листа
-    await expect
-      .poll(focusInSheet, { message: 'G149-04 initial focus', timeout: T.action })
-      .toBe(true);
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-
     // Tab с последнего элемента и Shift+Tab с первого не выводят фокус на страницу под листом
     const edges = await focusEdge(sheet, 'last');
     expect(edges.count, 'G149-04: в листе меньше двух доступных элементов').toBeGreaterThan(1);
@@ -386,7 +380,7 @@ test(
     );
 
     // фон не удерживает фокус: фокус, поставленный на кнопку под листом, возвращается в лист
-    await toggle.evaluate((el) => (el as HTMLElement).focus());
+    await showFiles.evaluate((el) => (el as HTMLElement).focus());
     await expect
       .poll(focusInSheet, {
         message: 'G149-04: фокус остался на кнопке под листом',
@@ -394,26 +388,38 @@ test(
       })
       .toBe(true);
 
-    // Escape закрывает лист и возвращает фокус на кнопку «Файлы»
+    // Escape закрывает лист и возвращает фокус на «Показать файлы»
     await page.keyboard.press('Escape');
-    await expect(page.locator(SHEET)).toHaveCount(0, { timeout: T.action });
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(toggle).toBeFocused();
+    await expect(sheet).toHaveCount(0, { timeout: T.action });
+    await expect(
+      showFiles,
+      'WR-05: фокус после закрытия листа, открытого из пустого состояния'
+    ).toBeFocused();
+    await expect(showFiles).toHaveAttribute('aria-expanded', 'false');
 
-    // повторное открытие с клавиатуры: Enter по кнопке, фокус снова внутри листа
+    // повторное открытие с клавиатуры: Enter по кнопке «Показать файлы», выбор файла
     await page.keyboard.press('Enter');
     await expect(sheet).toBeVisible({ timeout: T.action });
     await settled();
     await expect
       .poll(focusInSheet, { message: 'G149-04 initial focus после Enter', timeout: T.action })
       .toBe(true);
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-
-    // выбор файла закрывает лист и показывает файл во вкладке
     await fileRow(sheet, fixtureName).click({ timeout: T.action });
     await expect(page.locator(SHEET)).toHaveCount(0, { timeout: T.action });
     await expectFileOpened(page, fixtureName);
+
+    // При открытой вкладке список файлов открывается через .btn-sidebar-toggle в EditorToolbar
+    const toggle = tab.locator(TOOLBAR_TOGGLE).first();
+    await expect(toggle).toBeVisible({ timeout: T.action });
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click({ timeout: T.action });
+    await expect(sheet).toBeVisible({ timeout: T.action });
+    await settled();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(page.locator(SHEET)).toHaveCount(0, { timeout: T.action });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toBeFocused();
 
     await guard.assertClean();
   }
@@ -990,6 +996,18 @@ test(
         );
         await expect(rowB.locator('.apply-diff-container .diff-line').first(), message).toBeVisible(
           { timeout: T.action }
+        );
+        // CFG2-04: единый DiffView (role="region", tabindex="0")
+        const diffBody = rowB.locator(
+          '.apply-diff-container [data-testid="config-diff"] .diff-body'
+        );
+        await expect(diffBody, `${message}: единый DiffView role="region"`).toHaveAttribute(
+          'role',
+          'region'
+        );
+        await expect(diffBody, `${message}: единый DiffView tabindex="0"`).toHaveAttribute(
+          'tabindex',
+          '0'
         );
         await expect(rowB.locator('.diff-loading'), message).toHaveCount(0);
         await expect(rowB.getByRole('alert'), message).toHaveCount(0);

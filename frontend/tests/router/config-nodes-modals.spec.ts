@@ -79,6 +79,53 @@ async function expandCard(page: Page, id: string): Promise<void> {
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 }
 
+async function openSourceMenuAction(
+  page: Page,
+  id: string,
+  action: 'settings' | 'diag' | 'delete' | 'refresh'
+): Promise<void> {
+  const trigger = page.getByTestId(`nodes-source-menu-${id}`);
+  await expect(trigger).toBeVisible({ timeout: T.action });
+  await trigger.click();
+  const item = page.getByTestId(`nodes-${action}-${id}`);
+  await expect(item).toBeVisible({ timeout: T.action });
+  await item.click();
+}
+
+async function verifyDiagnosticsCollapsedCounts(
+  page: Page,
+  id: string,
+  kernel: string
+): Promise<void> {
+  const res = await api(
+    page,
+    'GET',
+    `/api/configlayer/sources/diagnostics?id=${encodeURIComponent(id)}&kernel=${encodeURIComponent(kernel)}`
+  );
+  expect(res.status, 'GET /api/configlayer/sources/diagnostics').toBe(200);
+  const report = (res.data?.report ?? null) as {
+    parsed?: number;
+    unique?: number;
+    collapsed?: number;
+  } | null;
+  if (!report || res.data?.empty) return;
+  expect(typeof report.parsed, 'report.parsed — число').toBe('number');
+  expect(typeof report.unique, 'report.unique — число').toBe('number');
+  expect(typeof report.collapsed, 'report.collapsed — число').toBe('number');
+  expect(report.parsed!, 'report.parsed >= report.unique').toBeGreaterThanOrEqual(report.unique!);
+  expect(report.collapsed, 'report.collapsed === parsed - unique').toBe(
+    report.parsed! - report.unique!
+  );
+  const note = page.getByTestId('nodes-diag-collapsed');
+  if (report.collapsed! > 0) {
+    await expect(note).toBeVisible({ timeout: T.action });
+    await expect(note).toContainText(String(report.unique));
+    await expect(note).toContainText(String(report.collapsed));
+  } else {
+    await expect(note).toHaveCount(0);
+  }
+}
+
 // Адрес в зарезервированной зоне .invalid: имя не разрешается нигде
 const BAD_SUB = 'https://sub.invalid/feed';
 const LONG_SUB = `https://sub.invalid/${'a'.repeat(180)}`;
@@ -250,7 +297,7 @@ test(
     const id = await subId(page);
 
     await openNodes(page);
-    await page.getByTestId(`nodes-settings-${id}`).click();
+    await openSourceMenuAction(page, id, 'settings');
     const modal = page.getByTestId('nodes-settings-modal');
     await expect(modal).toBeVisible({ timeout: T.action });
     // без изменений записывать нечего
@@ -322,7 +369,7 @@ test(
     expect(saved?.settings?.hwid_custom).toBe(true);
 
     // повторное открытие показывает сохранённое, поле HWID пустое; смена одного поля — один ключ
-    await page.getByTestId(`nodes-settings-${id}`).click();
+    await openSourceMenuAction(page, id, 'settings');
     await expect(modal).toBeVisible({ timeout: T.action });
     await expect(modal.locator('input.input').first()).toHaveValue('Renamed sub');
     await expect(page.getByTestId('nodes-settings-exclude')).toHaveValue('alpha\nbeta');
@@ -359,7 +406,7 @@ test(
     const id = await subId(page);
 
     await openNodes(page);
-    await page.getByTestId(`nodes-settings-${id}`).click();
+    await openSourceMenuAction(page, id, 'settings');
     const modal = page.getByTestId('nodes-settings-modal');
     await expect(modal).toBeVisible({ timeout: T.action });
     // до «Показать» ссылка замаскирована, поля правки нет
@@ -405,7 +452,7 @@ test(
     const id = await subId(page);
 
     await openNodes(page);
-    await page.getByTestId(`nodes-settings-${id}`).click();
+    await openSourceMenuAction(page, id, 'settings');
     const modal = page.getByTestId('nodes-settings-modal');
     await expect(modal).toBeVisible({ timeout: T.action });
     await modal.locator('input.input').first().fill('KeepMe');
@@ -453,7 +500,7 @@ test(
     expect(found.length, 'подписка из черновика одна').toBe(1);
 
     await openNodes(page);
-    await page.getByTestId(`nodes-diag-${found[0].id}`).click();
+    await openSourceMenuAction(page, found[0].id, 'diag');
     await expect(page.getByTestId('nodes-diag-modal')).toBeVisible({ timeout: T.action });
     await diagSettled(page);
     await expect(page.getByTestId('nodes-diag-meta')).toContainText(/HTTP 4\d\d/);
@@ -486,7 +533,7 @@ test(
     const first = page.waitForRequest(
       (r) => r.url().includes('/sources/diagnostics') && r.url().includes(`id=${id}`)
     );
-    await page.getByTestId(`nodes-diag-${id}`).click();
+    await openSourceMenuAction(page, id, 'diag');
     const modal = page.getByTestId('nodes-diag-modal');
     await expect(modal).toBeVisible({ timeout: T.action });
     await first;
@@ -494,6 +541,7 @@ test(
     // (без ответа) или пуста; вкладки показывают разделы либо пустое состояние
     await diagSettled(page);
     await checkTabs(page);
+    await verifyDiagnosticsCollapsedCounts(page, id, inst.xray ? 'xray' : 'mihomo');
 
     const segment = page.getByTestId('nodes-diag-kernel');
     if (inst.xray && inst.mihomo) {
@@ -547,10 +595,10 @@ test(
     const id = await subId(page);
 
     await openNodes(page);
-    await expect(page.getByTestId(`nodes-diag-${id}`)).toBeVisible({ timeout: T.action });
+    await expect(page.getByTestId(`nodes-source-menu-${id}`)).toBeVisible({ timeout: T.action });
     await page.context().setOffline(true);
     try {
-      await page.getByTestId(`nodes-diag-${id}`).click();
+      await openSourceMenuAction(page, id, 'diag');
       const modal = page.getByTestId('nodes-diag-modal');
       await expect(modal).toBeVisible({ timeout: T.action });
       await expect(page.getByTestId('nodes-diag-error')).toBeVisible({ timeout: T.action });
@@ -697,19 +745,19 @@ test(
       if (r.method() === 'POST' && r.url().endsWith('/api/configlayer/sources/delete')) deletes++;
     };
     page.on('request', onRequest);
-    await page.getByTestId(`nodes-delete-${id}`).click();
+    await openSourceMenuAction(page, id, 'delete');
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible({ timeout: T.action });
     await expect(dialog.getByRole('heading')).toContainText('sub.invalid');
     await expect(dialog).toContainText('0');
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByTestId(`nodes-delete-${id}`)).toBeFocused();
+    await expect(page.getByTestId(`nodes-source-menu-${id}`)).toBeFocused();
     expect(deletes, 'после отмены запросов delete нет').toBe(0);
     await expect(card).toBeVisible();
 
     // подтверждение: запрос с ревизией, источник исчезает после ответа сервера
-    await page.getByTestId(`nodes-delete-${id}`).click();
+    await openSourceMenuAction(page, id, 'delete');
     await expect(dialog).toBeVisible({ timeout: T.action });
     const req = page.waitForRequest(
       (r) => r.method() === 'POST' && r.url().endsWith('/api/configlayer/sources/delete')
@@ -746,7 +794,7 @@ test(
     await openNodes(page);
     const card = page.getByTestId(`nodes-source-${id}`);
     await expect(card).toBeVisible({ timeout: T.action });
-    await page.getByTestId(`nodes-delete-${id}`).click();
+    await openSourceMenuAction(page, id, 'delete');
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible({ timeout: T.action });
 
@@ -1061,6 +1109,7 @@ async function verifyRejectedCabinetLinks(
   const want = new URL(meta?.web_url ?? '').href;
   const noticeHref = await notice.getByTestId('notice-cabinet-link').getAttribute('href');
   expect(noticeHref === want, 'ссылка кабинета в уведомлении совпадает с метаданными').toBe(true);
+  await expandCard(page, id);
   const cabinet = page.getByTestId(`nodes-cabinet-${id}`);
   await expect(cabinet).toBeVisible({ timeout: T.action });
   expect(
@@ -1260,22 +1309,32 @@ test(
       .first();
     const editBtn = row.locator('[data-testid^="nodes-edit-"]');
 
-    const cases: { name: string; opener: Locator; modal: string; ready: Locator }[] = [
+    const menuTrigger = page.getByTestId(`nodes-source-menu-${id}`);
+    const cases: {
+      name: string;
+      trigger: Locator;
+      open: () => Promise<void>;
+      modal: string;
+      ready: Locator;
+    }[] = [
       {
         name: 'настройки',
-        opener: page.getByTestId(`nodes-settings-${id}`),
+        trigger: menuTrigger,
+        open: () => openSourceMenuAction(page, id, 'settings'),
         modal: 'nodes-settings-modal',
         ready: page.getByTestId('nodes-settings-exclude')
       },
       {
         name: 'диагностика',
-        opener: page.getByTestId(`nodes-diag-${id}`),
+        trigger: menuTrigger,
+        open: () => openSourceMenuAction(page, id, 'diag'),
         modal: 'nodes-diag-modal',
         ready: page.getByTestId('nodes-diag-kernel')
       },
       {
         name: 'правка узла',
-        opener: editBtn,
+        trigger: editBtn,
+        open: () => editBtn.click(),
         modal: 'nodes-edit-modal',
         ready: page.getByTestId('nodes-edit-text')
       }
@@ -1283,8 +1342,8 @@ test(
 
     const problems: string[] = [];
     for (const c of cases) {
-      await c.opener.focus();
-      await c.opener.click();
+      await c.trigger.focus();
+      await c.open();
       const modal = page.getByTestId(c.modal);
       await expect(modal, c.name).toBeVisible({ timeout: T.action });
       await expect(c.ready, c.name).toBeVisible({ timeout: T.action });
@@ -1301,7 +1360,7 @@ test(
       // фокуса), не должен уводить его на страницу под модалью: фокус уводится наружу
       // намеренно, чтобы окно гонки воспроизводилось детерминированно.
       for (const key of ['Tab', 'Shift+Tab']) {
-        await c.opener.focus();
+        await c.trigger.focus();
         const before = await focusState(page, c.modal);
         if (!before.dialog) {
           problems.push(`${c.name}: диалог закрылся при возврате фокуса на кнопку`);
@@ -1333,8 +1392,8 @@ test(
 
       await page.keyboard.press('Escape');
       await expect(modal, c.name).toHaveCount(0, { timeout: T.action });
-      // фокус вернулся на вызвавшую кнопку (если её строка не пересоздана)
-      if (c.name !== 'правка узла') await expect(c.opener, c.name).toBeFocused();
+      // фокус вернулся на постоянный триггер (если его строка не пересоздана)
+      if (c.name !== 'правка узла') await expect(c.trigger, c.name).toBeFocused();
     }
     expect(problems, problems.join('\n')).toEqual([]);
 
@@ -1396,7 +1455,7 @@ test(
     };
 
     // настройки: полный длинный адрес и длинный HWID переносятся
-    await page.getByTestId(`nodes-settings-${id}`).click();
+    await openSourceMenuAction(page, id, 'settings');
     const settings = page.getByTestId('nodes-settings-modal');
     await expect(settings).toBeVisible({ timeout: T.action });
     await page.getByTestId('nodes-settings-url-reveal').click();
@@ -1408,7 +1467,7 @@ test(
     await expect(settings).toHaveCount(0);
 
     // диагностика
-    await page.getByTestId(`nodes-diag-${id}`).click();
+    await openSourceMenuAction(page, id, 'diag');
     await expect(page.getByTestId('nodes-diag-modal')).toBeVisible({ timeout: T.action });
     await diagSettled(page);
     await fitsBothThemes('диагностика');
@@ -1929,6 +1988,12 @@ test(
 
       await openNodes(page);
       await expect(page.getByTestId(`nodes-source-${subId}`)).toBeVisible({ timeout: T.action });
+      await openSourceMenuAction(page, subId, 'diag');
+      await expect(page.getByTestId('nodes-diag-modal')).toBeVisible({ timeout: T.action });
+      await diagSettled(page);
+      await verifyDiagnosticsCollapsedCounts(page, subId, core);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('nodes-diag-modal')).toHaveCount(0);
 
       // b) Ручная группа и правило маршрутизации на неё
       const { groupId, ruleId } = await createLiveAuditGroupAndRule(page, subId);

@@ -142,6 +142,9 @@ test(
     try {
       await page.goto('/#/config/nodes', { timeout: T.page, waitUntil: 'domcontentloaded' });
       await expect(page.getByTestId('nodes-tab')).toBeVisible({ timeout: T.page });
+      const menu = page.getByTestId(`nodes-source-menu-${id}`);
+      await expect(menu).toBeVisible({ timeout: T.action });
+      await menu.click();
       const del = page.getByTestId(`nodes-delete-${id}`);
       await expect(del).toBeVisible({ timeout: T.action });
       await del.click();

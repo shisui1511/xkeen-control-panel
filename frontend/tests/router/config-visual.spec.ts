@@ -386,6 +386,72 @@ async function verifyClientIpPopoverClamped(page: Page): Promise<void> {
   }
 }
 
+async function verifyFilesAndSetupAt1080p(page: Page): Promise<void> {
+  // 1. 1920×1080 на #/config/files: скрытый DraftBar при чистом состоянии (CFG2-01),
+  // вписывание EditorStatusBar, квадратная кнопка .btn-new-file в FileTree с непустым aria-label
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto('/#/config/files', { timeout: T.page });
+  await expect(page.getByTestId('files-tab')).toBeVisible({ timeout: T.page });
+  await expect(
+    page.getByTestId('config-draftbar'),
+    'чистый DraftBar скрыт на #/config/files (0px sticky-высоты)'
+  ).toHaveCount(0);
+
+  const firstFile = page.locator('.file-tree-pane .file-row').first();
+  await expect(firstFile, 'первый файл в FileTree виден').toBeVisible({ timeout: T.page });
+  await firstFile.click();
+
+  const statusBar = page.locator('.editor-statusbar').first();
+  await expect(statusBar, 'EditorStatusBar виден после открытия файла').toBeVisible({
+    timeout: T.page
+  });
+  const sbBox = await statusBar.boundingBox();
+  expect(sbBox, 'EditorStatusBar boundingBox').not.toBeNull();
+  expect(
+    sbBox!.y + sbBox!.height,
+    'EditorStatusBar целиком помещается в высоту 1080p'
+  ).toBeLessThanOrEqual(1080);
+
+  const newFileBtn = page.locator('.btn-new-file:visible').first();
+  await expect(newFileBtn, 'FileTree .btn-new-file видна').toBeVisible({ timeout: T.action });
+  const nfBox = await newFileBtn.boundingBox();
+  expect(nfBox, 'FileTree .btn-new-file boundingBox').not.toBeNull();
+  expect(
+    Math.abs(nfBox!.width - nfBox!.height),
+    `FileTree .btn-new-file квадратная (${nfBox!.width}×${nfBox!.height})`
+  ).toBeLessThanOrEqual(2);
+  const nfAria = (await newFileBtn.getAttribute('aria-label'))?.trim() ?? '';
+  expect(nfAria, 'FileTree .btn-new-file имеет непустой aria-label').not.toBe('');
+
+  // 1б. 1920×1080 на #/config/setup: SetupWizard ограничен max-width: 720px и отцентрирован
+  await page.goto('/#/config/setup', { timeout: T.page });
+  const setupPage = page.getByTestId('config-setup');
+  await expect(setupPage, 'страница мастера #/config/setup видна').toBeVisible({ timeout: T.page });
+  const setupMetrics = await setupPage.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    const parent = el.parentElement;
+    const parentRect = parent ? parent.getBoundingClientRect() : null;
+    const parentStyle = parent ? getComputedStyle(parent) : null;
+    const padLeft = parentStyle ? parseFloat(parentStyle.paddingLeft) || 0 : 0;
+    const padRight = parentStyle ? parseFloat(parentStyle.paddingRight) || 0 : 0;
+    const contentLeft = parentRect ? parentRect.left + padLeft : 0;
+    const contentRight = parentRect ? parentRect.right - padRight : window.innerWidth;
+    return {
+      maxWidth: style.maxWidth,
+      width: rect.width,
+      leftGap: rect.left - contentLeft,
+      rightGap: contentRight - rect.right
+    };
+  });
+  expect(setupMetrics.maxWidth, 'SetupWizard max-width на десктопе').toBe('720px');
+  expect(setupMetrics.width, 'SetupWizard ширина <= 720px').toBeLessThanOrEqual(721);
+  expect(
+    Math.abs(setupMetrics.leftGap - setupMetrics.rightGap),
+    'SetupWizard отцентрирован по горизонтали'
+  ).toBeLessThanOrEqual(2);
+}
+
 test(
   'config-visual ds3-geometry-and-mobile-393',
   {
@@ -393,53 +459,13 @@ test(
     annotation: {
       type: ONE_CORE_ANNOTATION,
       description:
-        'непрозрачный DraftBar, вписывание EditorStatusBar в 1080p, кнопка FileTree и 393px тулбары не зависят от активного ядра; covered-by: editor-mobile sheet-close vp:390'
+        'скрытый чистый DraftBar, центрирование SetupWizard, вписывание EditorStatusBar в 1080p, кнопка FileTree и 393px тулбары не зависят от активного ядра; covered-by: editor-mobile sheet-close vp:390'
     }
   },
   async ({ page }) => {
     const guard = attachConsoleGuard(page);
     try {
-      // 1. 1920×1080 на #/config/files: непрозрачный DraftBar, вписывание EditorStatusBar,
-      // квадратная кнопка .btn-new-file в FileTree с непустым aria-label
-      await page.setViewportSize({ width: 1920, height: 1080 });
-      await page.goto('/#/config/files', { timeout: T.page });
-      await expect(page.getByTestId('files-tab')).toBeVisible({ timeout: T.page });
-
-      const draftBg = await page
-        .locator('.draft-bar')
-        .first()
-        .evaluate((el) => {
-          return getComputedStyle(el).backgroundColor;
-        });
-      const rgbaMatch = /^rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([0-9.]+)\s*\)$/.exec(draftBg);
-      const alpha = rgbaMatch ? Number(rgbaMatch[1]) : 1;
-      expect(alpha, `DraftBar фон должен быть непрозрачным (backgroundColor=${draftBg})`).toBe(1);
-
-      const firstFile = page.locator('.file-tree-pane .file-row').first();
-      await expect(firstFile, 'первый файл в FileTree виден').toBeVisible({ timeout: T.page });
-      await firstFile.click();
-
-      const statusBar = page.locator('.editor-statusbar').first();
-      await expect(statusBar, 'EditorStatusBar виден после открытия файла').toBeVisible({
-        timeout: T.page
-      });
-      const sbBox = await statusBar.boundingBox();
-      expect(sbBox, 'EditorStatusBar boundingBox').not.toBeNull();
-      expect(
-        sbBox!.y + sbBox!.height,
-        'EditorStatusBar целиком помещается в высоту 1080p'
-      ).toBeLessThanOrEqual(1080);
-
-      const newFileBtn = page.locator('.btn-new-file:visible').first();
-      await expect(newFileBtn, 'FileTree .btn-new-file видна').toBeVisible({ timeout: T.action });
-      const nfBox = await newFileBtn.boundingBox();
-      expect(nfBox, 'FileTree .btn-new-file boundingBox').not.toBeNull();
-      expect(
-        Math.abs(nfBox!.width - nfBox!.height),
-        `FileTree .btn-new-file квадратная (${nfBox!.width}×${nfBox!.height})`
-      ).toBeLessThanOrEqual(2);
-      const nfAria = (await newFileBtn.getAttribute('aria-label'))?.trim() ?? '';
-      expect(nfAria, 'FileTree .btn-new-file имеет непустой aria-label').not.toBe('');
+      await verifyFilesAndSetupAt1080p(page);
 
       // 2. 393px: отсутствие горизонтального вылета в #/logs и #/connections
       await page.setViewportSize({ width: 393, height: 852 });

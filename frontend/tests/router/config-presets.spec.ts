@@ -216,8 +216,9 @@ test(
     await expect(block.getByTestId(`list-ext-${target.id}`)).toBeVisible();
     await block.getByTestId(`list-ext-add-${target.id}`).click();
 
-    // диалог: запись geodata с набором в diff, по умолчанию «дождаться ночного обновления»
-    const modal = page.getByTestId('geodata-add-modal');
+    // CFG2-03 / D097: встроенный шаг EnableSetForm внутри ListPickerModal без 3-й модалки
+    await expect(page.locator('[role="dialog"]')).toHaveCount(2);
+    const modal = picker.getByTestId('geodata-add-modal');
     await expect(modal).toBeVisible({ timeout: T.action });
     await expect(modal.getByTestId('geodata-add-loading')).toHaveCount(0, { timeout: T.page });
     const diff = modal.getByTestId('geodata-add-diff');
@@ -228,10 +229,11 @@ test(
     // адрес набора в интерфейсе не вводится
     await expect(modal.locator('input[type="url"], input[type="text"], textarea')).toHaveCount(0);
 
-    // «Отмена»: диалог закрыт, xkeen.json не менялся (запись в сценарии не выполняется)
-    await modal.getByTestId('geodata-add-cancel').click();
-    await expect(modal).toBeHidden({ timeout: T.action });
+    // «Назад»: возврат на шаг списка внутри того же диалога, xkeen.json не менялся
+    await picker.getByTestId('geodata-add-cancel').click();
+    await expect(modal).toHaveCount(0, { timeout: T.action });
     await expect(picker).toBeVisible();
+    await expect(picker.getByTestId('list-picker-area')).toBeVisible({ timeout: T.action });
     expect(await xkeenJsonNow(page, target.id), 'xkeen.json стенда не изменён').toBe(before);
 
     await picker.getByTestId('list-picker-cancel').click();
@@ -694,20 +696,22 @@ test(
         }
       }
 
-      // «Добавить в XKeen» у набора, которого нет в xkeen.json; запись не выполняется
+      // «Добавить в XKeen» встроенным шагом внутри ListPickerModal (2 диалога, не 3)
       if (free.length > 0) {
         await picker.getByTestId(`list-ext-add-${free[0].id}`).click();
-        const add = page.getByTestId('geodata-add-modal');
+        await expect(page.locator('[role="dialog"]')).toHaveCount(2);
+        const add = picker.getByTestId('geodata-add-modal');
         await expect(add).toBeVisible({ timeout: T.action });
         await expect(add.getByTestId('geodata-add-diff')).toBeVisible({ timeout: T.page });
         for (const theme of ['dark', 'light'] as const) {
           await switchThemeInPlace(page, theme);
-          for (const v of await axeSevere(page, ['[data-testid="geodata-add-modal"]'])) {
+          for (const v of await axeSevere(page, ['[data-testid="list-picker"]'])) {
             problems.push(`добавить в XKeen ${width}px ${theme}: axe ${v}`);
           }
         }
-        await add.getByTestId('geodata-add-cancel').click();
-        await expect(add).toBeHidden({ timeout: T.action });
+        await picker.getByTestId('geodata-add-cancel').click();
+        await expect(add).toHaveCount(0, { timeout: T.action });
+        await expect(picker.getByTestId('list-picker-area')).toBeVisible({ timeout: T.action });
       }
 
       await picker.getByTestId('list-picker-cancel').click();

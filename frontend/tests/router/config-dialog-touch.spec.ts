@@ -111,7 +111,14 @@ async function footerProblems(page: Page, width: number, height: number): Promis
         `${name}: на >768px диалог должен сохранять центрированную десктопную раскладку (${Math.round(layout.width)}/${layout.vw})`
       );
     }
-    if ((name === 'настройки подписки' || name === 'группа') && !layout.hasModalFooter) {
+    if (
+      (name === 'настройки подписки' ||
+        name === 'группа' ||
+        name === 'правило' ||
+        name === 'выбор списка' ||
+        name === 'пресет') &&
+      !layout.hasModalFooter
+    ) {
       problems.push(`${name}: отсутствует штатный <footer class="modal-footer">`);
     }
     if (layout.hasModalFooter && layout.modalFooterPosition !== 'sticky') {
@@ -162,8 +169,9 @@ async function footerProblems(page: Page, width: number, height: number): Promis
     test.info().annotations.push({ type: 'note', description: 'групп нет: удаление не проверено' });
   }
 
-  // узлы: настройки подписки и правка узла
+  // узлы: настройки подписки (через порталируемое меню) и правка узла
   await openTab(page, 'nodes', 'nodes-tab');
+  await page.getByTestId(`nodes-source-menu-${sub!.id}`).click();
   await page.getByTestId(`nodes-settings-${sub!.id}`).click();
   const settings = page.getByTestId('nodes-settings-modal');
   await check('настройки подписки', settings, '.ss-footer');
@@ -287,11 +295,12 @@ test.describe('касание', () => {
         expect(sub, 'подписка из черновика').toBeTruthy();
 
         await openTab(page, 'nodes', 'nodes-tab');
-        const trigger = page.getByTestId(`nodes-settings-${sub!.id}`);
+        const trigger = page.getByTestId(`nodes-source-menu-${sub!.id}`);
         const modal = page.getByTestId('nodes-settings-modal');
 
         const openSettingsSheet = async () => {
           await trigger.click();
+          await page.getByTestId(`nodes-settings-${sub!.id}`).click();
           await expect(modal).toBeVisible({ timeout: T.action });
           await settleMotion(page);
         };

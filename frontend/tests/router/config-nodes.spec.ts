@@ -660,8 +660,20 @@ test(
     await expect(card).toBeVisible({ timeout: T.action });
     const input = page.locator('#nodes-add-input');
     const submit = page.getByTestId('nodes-add-submit');
-    // пустое поле: предпросмотра нет, «Добавить» неактивна
+    // CFG2-02: в покое AddSourceField свёрнут в однострочную полосу <= 68px без кнопок действий
+    const idleBox = await card.boundingBox();
+    expect(idleBox, 'AddSourceField boundingBox в покое').not.toBeNull();
+    expect(idleBox!.height, 'свёрнутая высота AddSourceField <= 68px').toBeLessThanOrEqual(68);
     await expect(page.getByTestId('nodes-preview')).toHaveCount(0);
+    await expect(page.getByTestId('nodes-add-amnezia-hint')).toHaveCount(0);
+    await expect(submit).toHaveCount(0);
+
+    // Фокус автоматически раскрывает форму и показывает подсказку Amnezia Self-hosted / Premium
+    await input.focus();
+    const amneziaHint = page.getByTestId('nodes-add-amnezia-hint');
+    await expect(amneziaHint).toBeVisible({ timeout: T.action });
+    await expect(amneziaHint).toContainText('Amnezia Self-hosted');
+    await expect(amneziaHint).toContainText('Amnezia Premium');
     await expect(submit).toBeDisabled();
 
     await input.fill(uniqueLink());
@@ -838,6 +850,60 @@ test(
   }
 );
 
+async function verifyAmneziaFileAndCloudToken(page: Page): Promise<void> {
+  // AWG2-06: импорт nl.conf с AWG-параметрами и диапазоном PersistentKeepalive = 25-35
+  const nlConf =
+    '[Interface]\nPrivateKey = aGVsbG93b3JsZHRoaXNpc2EzdHdvYnl0ZWtleTAwMDE=\nAddress = 10.66.66.2/32\nJc = 4\nJmin = 10\nJmax = 50\nS1 = 20\nS2 = 30\nS3 = 17\nS4 = 9\nH1 = 101\nH2 = 201\nH3 = 301\nH4 = 401\n\n[Peer]\nPublicKey = cGVlcnB1YmxpY2tleXRoaXNpc2EzdHdvYnl0ZWtleTA=\nEndpoint = node12.example:51820\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25-35\n';
+  const nlRespPromise = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && r.url().endsWith('/api/configlayer/sources/preview')
+  );
+  await page.getByTestId('nodes-add-file').setInputFiles({
+    name: 'nl.conf',
+    mimeType: 'text/plain',
+    buffer: Buffer.from(nlConf, 'utf8')
+  });
+  const nlResp = await nlRespPromise;
+  expect(nlResp.status(), 'предпросмотр nl.conf').toBe(200);
+  const nlPayload = (await nlResp.json()) as {
+    data?: { my?: { nodes?: { name?: string; protocol?: string }[] } };
+  };
+  const firstNode = nlPayload.data?.my?.nodes?.[0];
+  expect(firstNode?.protocol, 'nl.conf распознан как amneziawg').toBe('amneziawg');
+  expect(firstNode?.name, 'nl.conf получил имя NL — AmneziaWG').toBe('NL — AmneziaWG');
+  await expect(page.getByTestId('nodes-preview-my')).toBeVisible({ timeout: T.action });
+  await expect(page.getByTestId('nodes-add-submit')).toBeEnabled();
+  await page.getByTestId('nodes-add-files').getByRole('button').click();
+  await expect(page.getByTestId('nodes-add-files')).toHaveCount(0);
+
+  // AWG2-06: закрытый токен 0x000000ff (Amnezia Premium / Free без открытого API) → vpn_cloud_activation_required
+  const cloudJson = Buffer.from(
+    JSON.stringify({
+      config_version: 2,
+      service_type: 'amnezia-premium',
+      service_protocol: 'amneziawg',
+      auth_data: 'x'.repeat(300)
+    }),
+    'utf8'
+  );
+  const cloudToken =
+    'vpn://' +
+    Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0xff]), deflateSync(cloudJson)]).toString(
+      'base64url'
+    );
+  const input = page.locator('#nodes-add-input');
+  await input.fill(cloudToken);
+  const err = page.getByTestId('nodes-preview-error');
+  await expect(err).toBeVisible({ timeout: T.action });
+  await expect(err.locator('strong')).toContainText(
+    /Ключ Amnezia Premium \/ Free ещё не активирован|Amnezia Premium \/ Free key is not activated yet/
+  );
+  await err.locator('details summary').click();
+  await expect(err.locator('details')).toContainText('vpn_cloud_activation_required');
+  await expect(page.getByTestId('nodes-add-submit')).toBeDisabled();
+  await page.getByTestId('nodes-add-clear').click();
+  await expect(page.getByTestId('nodes-preview')).toHaveCount(0);
+}
+
 test(
   'config-add: выбор файла — предпросмотр получает файл с именем и содержимым',
   {
@@ -897,6 +963,8 @@ test(
     await expect(page.getByTestId('nodes-add-submit')).toBeEnabled();
     await page.getByTestId('nodes-add-files').getByRole('button').click();
     await expect(page.getByTestId('nodes-add-files')).toHaveCount(0);
+
+    await verifyAmneziaFileAndCloudToken(page);
 
     await guard.assertClean();
   }

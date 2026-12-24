@@ -261,16 +261,32 @@ test.describe('расписание и cron', () => {
       const minute = 10;
 
       const card = page.getByTestId('geo-update-card');
+      // CFG2-03: ограничение ширины чтения ListsTab (<= 880px) и progressive disclosure расписания
+      const listsWidth = await page
+        .getByTestId('lists-tab')
+        .evaluate((el) => el.getBoundingClientRect().width);
+      expect(listsWidth, 'ListsTab ограничен --form-max-w (<= 880px)').toBeLessThanOrEqual(881);
+
       const toggle = card.getByTestId('geo-sched-enabled');
-      if (!(await toggle.isChecked())) {
+      const save = card.getByTestId('geo-sched-save');
+      if (await toggle.isChecked()) {
         await card.locator('label.toggle-label').click();
       }
+      await expect(toggle).not.toBeChecked();
+      await expect(card.getByTestId('geo-sched-day')).toHaveCount(0);
+      await expect(card.getByTestId('geo-sched-hour')).toHaveCount(0);
+      await expect(card.getByTestId('geo-sched-minute')).toHaveCount(0);
+      await expect(save).toBeVisible();
+      if (before.schedule.enabled) {
+        await expect(save).toBeEnabled();
+      }
+
+      await card.locator('label.toggle-label').click();
       await expect(toggle).toBeChecked();
       await card.getByTestId('geo-sched-day').selectOption('-1');
       await card.getByTestId('geo-sched-hour').locator('input').fill(String(hour));
       await card.getByTestId('geo-sched-minute').locator('input').fill(String(minute));
 
-      const save = card.getByTestId('geo-sched-save');
       await expect(save).toBeEnabled({ timeout: T.action });
       await save.click();
       await expect(page.locator('.toast--success').first()).toBeVisible({ timeout: T.save });

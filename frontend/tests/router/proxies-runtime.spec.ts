@@ -61,6 +61,7 @@ interface RtMember {
   member: string;
   kind: 'group' | 'node' | 'direct' | 'reject';
   ref?: string;
+  proto?: string;
   xray: boolean;
   mihomo: boolean;
 }
@@ -196,6 +197,24 @@ async function prepare(browser: Browser): Promise<void> {
         nodeLink('tuic.txt', port + 2, `${PREFIX}t`)
       ].join('\n')
     );
+    // AWG2-06: AmneziaWG .conf-узел для проверки метки AWG (PROTO_LABELS.amneziawg) на плитке
+    const awgConf = readFileSync(
+      fileURLToPath(
+        new URL('../../../../internal/nodes/testdata/inputs/wg_awg20.conf', import.meta.url)
+      ),
+      'utf8'
+    ).replace(/Endpoint\s*=\s*([^\n:]+):\d+/, `Endpoint = $1:${port + 3}`);
+    const awgPrev = await api(page, 'POST', '/api/configlayer/sources/preview', {
+      text: '',
+      files: [{ name: `${PREFIX}awg.conf`, content: awgConf }]
+    });
+    expect(awgPrev.status, 'предпросмотр AWG-конфига').toBe(200);
+    const awgSrc = await api(page, 'GET', '/api/configlayer/sources');
+    const awgAdd = await api(page, 'POST', '/api/configlayer/sources/add', {
+      revision: Number(awgSrc.data?.draft_revision ?? 0),
+      token: awgPrev.data?.token
+    });
+    expect(awgAdd.status, 'добавление AWG-конфига в черновик').toBe(200);
     const save = async (group: Record<string, unknown>): Promise<string> => {
       const res = await api(page, 'POST', '/api/configlayer/routing/groups/save', {
         revision: (await routingInfo(page)).revision,
@@ -462,6 +481,12 @@ test(
       await expect(page.getByTestId(`proxy-node-${proxyId}-${tuic}`)).toHaveCount(0);
     } else if (RT.core === 'mihomo') {
       await expect(hidden).toHaveCount(0);
+      // AWG2-06: на плитке узла AmneziaWG отображается метка AWG (PROTO_LABELS.amneziawg)
+      const g = await runtimeGroup(page, proxyId);
+      const awgIdx = indexOf(g, (m) => m.kind === 'node' && m.proto === 'amneziawg');
+      expect(awgIdx, 'узел AmneziaWG в составе группы на Mihomo').toBeGreaterThanOrEqual(0);
+      const awgTile = page.getByTestId(`proxy-node-${proxyId}-${awgIdx}`);
+      await expect(awgTile.locator('.p-type')).toHaveText('AWG', { timeout: T.action });
     }
     await guard.assertClean();
   }
@@ -2070,16 +2095,16 @@ function noClientsCmd(port: number): string {
   );
 }
 
-/** Заголовок «Профили» после перехода из подсказки: ниже липкой полосы черновика, но не далеко. */
+/** Заголовок «Профили» после перехода из подсказки: ниже липкой полосы черновика (или config-tabs при скрытом DraftBar), но не далеко. */
 async function expectProfilesTitleBelowDraftBar(page: Page, where: string): Promise<void> {
   const titleTop = await page
     .getByTestId('profiles-card')
     .locator('.pc-title')
     .evaluate((el) => el.getBoundingClientRect().top);
-  const barBottom = await page
-    .getByTestId('config-draftbar')
-    .evaluate((el) => el.getBoundingClientRect().bottom);
-  expect(titleTop, `${where}: заголовок «Профили» ниже полосы черновика`).toBeGreaterThanOrEqual(
+  const draftBar = page.getByTestId('config-draftbar');
+  const anchor = (await draftBar.count()) > 0 ? draftBar : page.getByTestId('config-tabs');
+  const barBottom = await anchor.evaluate((el) => el.getBoundingClientRect().bottom);
+  expect(titleTop, `${where}: заголовок «Профили» ниже верхней полосы`).toBeGreaterThanOrEqual(
     barBottom
   );
   expect(

@@ -139,6 +139,13 @@ async function expandCard(card: Locator): Promise<void> {
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 }
 
+async function openSourceMenu(page: Page, id: string): Promise<void> {
+  const trigger = page.getByTestId(`nodes-source-menu-${id}`);
+  await expect(trigger).toBeVisible({ timeout: T.action });
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true', { timeout: T.action });
+}
+
 test(
   'nodes-list: «Мои узлы» последней карточкой, сводка по установленным ядрам, раскрытие со строками',
   {
@@ -179,13 +186,23 @@ test(
     if (inst.mihomo) await expect(summary).toContainText('Mihomo');
     else await expect(summary).not.toContainText('Mihomo');
 
-    // строки статуса: по одной на установленное ядро, неустановленному строки нет
-    await expect(page.getByTestId('nodes-status-my-xray')).toHaveCount(inst.xray ? 1 : 0);
-    await expect(page.getByTestId('nodes-status-my-mihomo')).toHaveCount(inst.mihomo ? 1 : 0);
+    // CFG2-02: свёрнутая карточка компактна (1 ряд <= 72px на десктопе) и несёт сводный StatusBadge;
+    // подробные строки статусов по ядрам перенесены в раскрытое тело
+    const collapsedBox = await my.boundingBox();
+    expect(collapsedBox, 'свёрнутая SourceCard boundingBox').not.toBeNull();
+    expect(collapsedBox!.height, 'высота свёрнутой SourceCard <= 72px').toBeLessThanOrEqual(72);
+    if (inst.xray || inst.mihomo) {
+      await expect(page.getByTestId('nodes-source-status-my')).toBeVisible();
+    }
+    await expect(page.getByTestId('nodes-status-my-xray')).toHaveCount(0);
+    await expect(page.getByTestId('nodes-status-my-mihomo')).toHaveCount(0);
 
     // список свёрнут и раскрывается кнопкой с aria-expanded
     await expect(page.getByTestId('nodes-list-my')).toHaveCount(0);
     await expandCard(my);
+    // строки статуса в раскрытом теле: по одной на установленное ядро, неустановленному строки нет
+    await expect(page.getByTestId('nodes-status-my-xray')).toHaveCount(inst.xray ? 1 : 0);
+    await expect(page.getByTestId('nodes-status-my-mihomo')).toHaveCount(inst.mihomo ? 1 : 0);
     await expect(page.getByTestId('nodes-list-my')).toBeVisible();
     await expect(page.getByTestId('nodes-list-my').locator('.node-row').first()).toBeVisible();
     // учётные данные в строках не показываются: адрес без логина и пароля
@@ -447,7 +464,7 @@ test(
       await page.locator('.main-content').first().waitFor({ state: 'visible', timeout: T.page });
       await resetDraft(page);
       const inst = await installedKernels(page);
-      await addToDraft(page, BAD_SUB);
+      await addToDraft(page, `${BAD_SUB}\n${nodeLink('vless_ws.txt', randomPort(), 'GridPair')}`);
 
       await openNodes(page);
       // подписка из черновика находится по домену; на стенде могут быть и другие подписки
@@ -456,13 +473,43 @@ test(
         id: string;
         host?: string;
         draft_state?: string;
-        kernels?: Record<string, { status: { code: string }; pending: boolean; stopped: boolean }>;
+        kernels?: Record<
+          string,
+          { status: { code: string; error_code?: string }; pending: boolean; stopped: boolean }
+        >;
       }[];
       const found = list.filter((s) => s.host === 'sub.invalid');
       expect(found.length, 'подписка из черновика одна').toBe(1);
       const id = found[0].id;
       const sub = page.getByTestId(`nodes-source-${id}`);
       await expect(sub).toBeVisible({ timeout: T.action });
+
+      // CFG2-02: 2-колоночная раскладка на 1440×900 при >= 2 свёрнутых источниках
+      const subCollapsed = await sub.boundingBox();
+      const firstBox = await cards(page).nth(0).boundingBox();
+      const secondBox = await cards(page).nth(1).boundingBox();
+      expect(subCollapsed, 'свёрнутая карточка подписки').not.toBeNull();
+      expect(subCollapsed!.height, 'высота свёрнутой подписки <= 72px').toBeLessThanOrEqual(72);
+      if (firstBox && secondBox) {
+        expect(secondBox.x, 'на 1440px вторая карточка во второй колонке').toBeGreaterThan(
+          firstBox.x + 100
+        );
+      }
+
+      // До раскрытия URL, трафик и построчные статусы скрыты внутри тела
+      await expect(page.getByTestId(`nodes-url-${id}`)).toHaveCount(0);
+      await expect(page.getByTestId(`nodes-traffic-${id}`)).toHaveCount(0);
+      await expect(page.getByTestId(`nodes-status-${id}-xray`)).toHaveCount(0);
+      await expect(page.getByTestId(`nodes-status-${id}-mihomo`)).toHaveCount(0);
+
+      // Раскрытая карточка занимает всю ширину (grid-column: 1 / -1)
+      await expandCard(sub);
+      const subExpanded = await sub.boundingBox();
+      expect(subExpanded, 'раскрытая карточка подписки').not.toBeNull();
+      expect(
+        subExpanded!.width,
+        'раскрытая карточка занимает полную ширину 2-колоночной сетки'
+      ).toBeGreaterThan(subCollapsed!.width * 1.5);
 
       const url = page.getByTestId(`nodes-url-${id}`);
       const hasFull = async () => (await url.innerText()).includes('/feed');
@@ -483,7 +530,7 @@ test(
       expect(clip === BAD_SUB, 'в буфере полный адрес подписки').toBe(true);
 
       // строки статуса: по одной на установленное ядро, вариант StatusBadge — по таблице UI-SPEC
-      // из состояния, которое отдал сервер
+      // из состояния, которое отдал сервер (включая различение server_error и network)
       const variantOf = (code: string, pending: boolean, stopped: boolean): string => {
         if (code === 'refused') return 'stopped';
         if (['deferred', 'rejected', 'provider_error', 'network'].includes(code)) return 'warning';
@@ -500,9 +547,23 @@ test(
         const want = variantOf(st!.status.code, st!.pending, st!.stopped);
         const got = await row.locator('[data-status]').getAttribute('data-status');
         expect(got, `вариант статуса ${k} при коде ${st!.status.code}`).toBe(want);
+        if (st!.status.code === 'network') {
+          const text = (await row.innerText()).trim();
+          if (st!.status.error_code === 'server_error') {
+            expect(text, 'статус server_error (5xx) отличается от нет связи').toMatch(
+              /Ошибка сервера подписки|Subscription server error/
+            );
+          } else {
+            expect(text, 'статус network показывает отсутствие связи').toMatch(
+              /Нет связи|No connection/
+            );
+          }
+        }
       }
 
-      // «Обновить» доходит до сервера, после ответа кнопка снова доступна, итог — уведомление
+      // «Обновить» открывается через порталируемое меню nodes-source-menu-{id}; после ответа
+      // выводится локализованный тост без сырого кода ошибки (writeErrorText / refreshToast)
+      await openSourceMenu(page, id);
       const refreshBtn = page.getByTestId(`nodes-refresh-${id}`);
       await expect(refreshBtn).toBeEnabled();
       const done = page.waitForResponse(
@@ -512,12 +573,20 @@ test(
       );
       await refreshBtn.click();
       await done;
-      await expect(refreshBtn).toBeEnabled({ timeout: T.save });
+      const refreshToastEl = page.locator('.toast').last();
+      await expect(refreshToastEl).toBeVisible({ timeout: T.save });
+      await expect(refreshToastEl).not.toContainText(
+        /\b(server_error|network_failed|dns_failed)\b/
+      );
 
-      // выключение: чип «Выключен», кнопки «Обновить» нет, статусы — «Выключен»
+      // Живое обновление сводного статуса: при выключении сводный бейдж исчезает,
+      // появляется «Выключен», а из меню пропадает пункт «Обновить»
       await sub.locator('.toggle-slider').click();
       await expect(page.getByTestId(`nodes-source-off-${id}`)).toBeVisible({ timeout: T.action });
+      await expect(page.getByTestId(`nodes-source-status-${id}`)).toHaveCount(0);
+      await openSourceMenu(page, id);
       await expect(page.getByTestId(`nodes-refresh-${id}`)).toHaveCount(0);
+      await page.keyboard.press('Escape');
       for (const k of ['xray', 'mihomo'] as const) {
         if (inst[k]) {
           await expect(

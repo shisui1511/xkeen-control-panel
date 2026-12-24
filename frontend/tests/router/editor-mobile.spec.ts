@@ -451,6 +451,32 @@ async function expectSheetGeometry(page: Page, vp: Viewport): Promise<void> {
   expect(Math.abs(bd.height - vp.height), `бэкдроп: высота ${bd.height}`).toBeLessThanOrEqual(1);
 }
 
+async function verifyFileRowTouchMenu(page: Page): Promise<void> {
+  const menuBtn = page.locator(`${SHEET} [data-testid="file-row-menu"]`).first();
+  await expect(menuBtn, 'touch-кнопка ⋯ в строке FileTree видна на 390px').toBeVisible({
+    timeout: T.action
+  });
+  const btnBox = await boxOf(menuBtn, 'touch-кнопка ⋯ FileTree');
+  expect(btnBox.width, 'ширина touch-кнопки ⋯ >= 44px').toBeGreaterThanOrEqual(43.5);
+  expect(btnBox.height, 'высота touch-кнопки ⋯ >= 44px').toBeGreaterThanOrEqual(43.5);
+  await menuBtn.click();
+  const ctxMenu = page.locator('.file-context-menu');
+  await expect(ctxMenu, 'контекстное меню строки FileTree открыто по ⋯').toBeVisible({
+    timeout: T.action
+  });
+  const ctxItems = ctxMenu.locator('.ctx-item');
+  const count = await ctxItems.count();
+  expect(count, 'в меню строки FileTree есть пункты').toBeGreaterThan(0);
+  for (let i = 0; i < count; i++) {
+    const itemBox = await boxOf(ctxItems.nth(i), `пункт меню FileTree №${i + 1}`);
+    expect(itemBox.height, `высота пункта меню FileTree №${i + 1} >= 44px`).toBeGreaterThanOrEqual(
+      43.5
+    );
+  }
+  await page.keyboard.press('Escape');
+  await expect(ctxMenu).toHaveCount(0, { timeout: T.action });
+}
+
 for (const theme of THEMES) {
   test(
     `editor-mobile sheet-open-file theme:${theme} vp:390`,
@@ -473,6 +499,7 @@ for (const theme of THEMES) {
 
       await openSheetFromEmpty(page);
       await expectSheetGeometry(page, VP_PHONE);
+      await verifyFileRowTouchMenu(page);
       await expectNoHorizontalScroll(page, 'шторка открыта');
 
       // D-16: выбор файла закрывает шторку и открывает вкладку с кодом
@@ -776,6 +803,30 @@ test(
     ).toBeLessThanOrEqual(r.closedSeq!);
 
     await expectNoHorizontalScroll(page, 'второй файл открыт');
+
+    // phase142 IN-01: мгновенное переключение обратно на уже открытую вкладку altFx() во время
+    // чтения неактивного fx() в одной задаче — поздний ответ fx() не перебивает активную вкладку
+    await page.locator(TOGGLE).first().click();
+    await expect(page.locator(SHEET)).toBeVisible({ timeout: T.action });
+    await page.evaluate(
+      ({ first, second }) => {
+        const findRow = (name: string) =>
+          document
+            .querySelector(`.file-tree-pane.overlay .fr-name[title="${name}"]`)
+            ?.closest('button.file-row') as HTMLElement | null;
+        findRow(first)?.click();
+        findRow(second)?.click();
+      },
+      { first: fx().name, second: altFx().name }
+    );
+    await expect(page.locator(SHEET)).toHaveCount(0, { timeout: T.action });
+    await expect(
+      page.locator('.editor-tab.active', {
+        has: page.locator(`.tab-name[title="${altFx().name}"]`)
+      }),
+      'phase142 IN-01: мгновенное переключение на уже открытую вкладку сохранилось'
+    ).toHaveCount(1, { timeout: T.action });
+
     await guard.assertClean();
   }
 );
@@ -1536,11 +1587,25 @@ for (const theme of THEMES) {
       await expect(page.locator('.kebab-dropdown')).toHaveCount(0, { timeout: T.action });
       await expect(kebab, 'после Escape фокус возвращён на кнопку «⋮»').toBeFocused();
 
-      // статус-бар (D-22, §7 D-23): одна строка, чипы с подписью, «Backups (N)» с числом из API
+      // CFG2-05: фиксированная dvh-высота .editor-workspace.has-tabs на 390×844 и статус-бар в viewport без прокрутки
+      const workspaceBox = await boxOf(
+        page.locator('.editor-workspace.has-tabs').first(),
+        'карточка .editor-workspace.has-tabs'
+      );
+      expect(
+        workspaceBox.height,
+        `высота .editor-workspace.has-tabs (${workspaceBox.height}) <= ${VP_PHONE.height}`
+      ).toBeLessThanOrEqual(VP_PHONE.height + 1);
+
+      // статус-бар (D-22, §7 D-23, CFG2-05): одна строка <= 48px, целиком в viewport, у обоих чипов видна текстовая подпись
       const bar = page.locator('.editor-statusbar').first();
       await expect(bar).toBeVisible({ timeout: T.page });
       await expectInside(page, bar, 'статус-бар');
       const barBox = await boxOf(bar, 'статус-бар');
+      expect(
+        barBox.y + barBox.height,
+        `EditorStatusBar целиком в viewport 844px без прокрутки (bottom=${barBox.y + barBox.height})`
+      ).toBeLessThanOrEqual(VP_PHONE.height + 1);
       expect(
         barBox.height,
         `статус-бар не в одну строку: высота ${barBox.height}`
@@ -1552,8 +1617,31 @@ for (const theme of THEMES) {
         await expect(chip).toBeVisible();
         const label = (await chip.getAttribute('aria-label')) ?? '';
         expect(label, `у чипа №${i + 1} нет aria-label`).not.toBe('');
+        const visibleText = (await chip.innerText()).trim();
+        expect(visibleText, `у чипа №${i + 1} видна текстовая подпись`).not.toBe('');
         await expectInside(page, chip, `чип статус-бара №${i + 1}`);
       }
+
+      // CFG2-05: 100dvh fullscreen CodeMirrorEditor и кнопка cm-fullscreen-save
+      const fsToggle = page.locator('.editor-cm-tool-btn').first();
+      await expect(fsToggle).toBeVisible({ timeout: T.action });
+      await fsToggle.click();
+      const fsWrap = page.locator('.editor-cm-wrapper.is-fullscreen');
+      await expect(fsWrap, 'fullscreen режим CodeMirrorEditor активен').toBeVisible({
+        timeout: T.action
+      });
+      const fsBox = await boxOf(fsWrap, 'fullscreen CodeMirrorEditor');
+      expect(fsBox.height, 'высота 100dvh fullscreen <= viewport').toBeLessThanOrEqual(
+        VP_PHONE.height + 1
+      );
+      const fsSave = page.getByTestId('cm-fullscreen-save');
+      await expect(fsSave, 'кнопка cm-fullscreen-save видна в fullscreen').toBeVisible({
+        timeout: T.action
+      });
+      await expectInside(page, fsSave, 'кнопка cm-fullscreen-save');
+      await fsToggle.click();
+      await expect(fsWrap).toHaveCount(0, { timeout: T.action });
+      await expect(fsSave).toHaveCount(0);
       const res = await rawRequest(
         page,
         'GET',
@@ -1670,6 +1758,10 @@ for (const theme of THEMES) {
         height: inner.height
       };
       const drawerBox = await boxOf(drawer, 'лист Backups');
+      expect(
+        drawerBox.y + drawerBox.height,
+        `лист Backups целиком в пределах viewport на 390px (bottom=${drawerBox.y + drawerBox.height})`
+      ).toBeLessThanOrEqual(VP_PHONE.height + 1);
       for (const k of ['x', 'y', 'width', 'height'] as const) {
         expect(
           Math.abs(drawerBox[k] - cardBox[k]),
@@ -1933,7 +2025,41 @@ test(
         page.locator('.diff-viewer-container'),
         'WR-01: выбор копии и сравнение не сброшены после смены файла'
       ).toHaveCount(0);
-      await expect(page.locator('.drawer-empty-state')).toBeVisible({ timeout: T.action });
+      const emptyState = page.locator('.drawer-empty-state');
+      await expect(emptyState).toBeVisible({ timeout: T.action });
+      // CFG2-05: контрастный плейсхолдер BackupSidebar (var(--fg-secondary), не var(--fg-dim))
+      const placeholderMatchesSecondary = await emptyState.evaluate((el) => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--fg-secondary)';
+        document.body.appendChild(probe);
+        const want = getComputedStyle(probe).color;
+        probe.remove();
+        return getComputedStyle(el).color === want;
+      });
+      expect(
+        placeholderMatchesSecondary,
+        'плейсхолдер BackupSidebar использует --fg-secondary'
+      ).toBe(true);
+
+      // phase142 IN-01: гонка двух копий в selectBackup на 1280 — клик 0 → 1 в одном такте
+      await page.evaluate(() => {
+        const btns = document.querySelectorAll<HTMLButtonElement>(
+          '.editor-bottom-drawer .backup-select-btn'
+        );
+        btns[0]?.click();
+        btns[1]?.click();
+      });
+      await expect(page.locator('.diff-viewer-container')).toBeVisible({ timeout: T.action });
+      await expect(page.locator('.diff-body .spinner')).toHaveCount(0, { timeout: T.page });
+      await expect(
+        page.locator('.editor-bottom-drawer .backup-select-btn').nth(1),
+        'phase142 IN-01: после гонки двух копий активна вторая выбранная копия'
+      ).toHaveClass(/\bactive\b/);
+      const diffBody = page.locator(
+        '.diff-viewer-container [data-testid="config-diff"] .diff-body'
+      );
+      await expect(diffBody).toHaveAttribute('role', 'region');
+      await expect(diffBody).toHaveAttribute('tabindex', '0');
 
       await toggle.click();
       await expect(drawer).toHaveCount(0, { timeout: T.action });
