@@ -1,22 +1,48 @@
 <script lang="ts">
-  import { t } from '../../i18n';
+  import { t, currentLang, pluralize } from '../../i18n';
   import Icon from '../../lib/components/Icon.svelte';
   import Modal from '../Modal.svelte';
   import Button from '../Button.svelte';
   import Badge from '../Badge.svelte';
   import type { SystemStats } from './SystemResourcesWidget.svelte';
+  import { xkeenVersionLabel, type XKeenState } from '../../lib/xkeenState';
 
   let {
     open: isOpen = false,
     onclose: onClose,
-    systemStats
+    systemStats,
+    version = '',
+    panelVersion = '',
+    xkeenState = 'unknown',
+    statsLastFetched = ''
   }: {
     open: boolean;
     onclose: () => void;
     systemStats: SystemStats | null;
+    version?: string;
+    panelVersion?: string;
+    xkeenState?: XKeenState;
+    statsLastFetched?: string;
   } = $props();
 
   const goRuntime = $derived(systemStats?.go_runtime);
+
+  const versionText = $derived.by(() => {
+    const label = xkeenVersionLabel(xkeenState, version);
+    return label.key ? $t(label.key) : (label.text ?? '—');
+  });
+
+  const configLinesLabel = $derived(
+    systemStats?.config_lines && systemStats.config_lines > 0
+      ? pluralize(
+          systemStats.config_lines,
+          $t('dash.info_lines_one', { count: String(systemStats.config_lines) }),
+          $t('dash.info_lines_few', { count: String(systemStats.config_lines) }),
+          $t('dash.info_lines_many', { count: String(systemStats.config_lines) }),
+          $currentLang
+        )
+      : ''
+  );
 </script>
 
 <Modal
@@ -37,35 +63,39 @@
 
       <div class="diag-grid">
         <div class="diag-item">
-          <span class="diag-label">Goroutines</span>
+          <span class="diag-label">{$t('dash.go_goroutines')}</span>
           <span class="diag-val mono">{goRuntime?.goroutines ?? '—'}</span>
         </div>
         <div class="diag-item">
-          <span class="diag-label">Heap Alloc</span>
+          <span class="diag-label">{$t('dash.go_heap_alloc')}</span>
           <span class="diag-val mono">
-            {goRuntime ? `${(goRuntime.heap_alloc / 1024 / 1024).toFixed(2)} MB` : '—'}
+            {goRuntime
+              ? `${(goRuntime.heap_alloc / 1024 / 1024).toFixed(2)} ${$t('dash.unit_mb')}`
+              : '—'}
           </span>
         </div>
         <div class="diag-item">
-          <span class="diag-label">Heap Sys</span>
+          <span class="diag-label">{$t('dash.go_heap_sys')}</span>
           <span class="diag-val mono">
-            {goRuntime ? `${(goRuntime.heap_sys / 1024 / 1024).toFixed(2)} MB` : '—'}
+            {goRuntime
+              ? `${(goRuntime.heap_sys / 1024 / 1024).toFixed(2)} ${$t('dash.unit_mb')}`
+              : '—'}
           </span>
         </div>
         <div class="diag-item">
-          <span class="diag-label">Num GC</span>
+          <span class="diag-label">{$t('dash.go_num_gc')}</span>
           <span class="diag-val mono">{goRuntime?.num_gc ?? '—'}</span>
         </div>
         <div class="diag-item">
-          <span class="diag-label">GOMAXPROCS</span>
+          <span class="diag-label">{$t('dash.go_gomaxprocs')}</span>
           <span class="diag-val mono">{goRuntime?.gomaxprocs ?? '—'}</span>
         </div>
         <div class="diag-item">
-          <span class="diag-label">Go Version</span>
+          <span class="diag-label">{$t('dash.go_version')}</span>
           <span class="diag-val mono">{goRuntime?.go_version || '—'}</span>
         </div>
         <div class="diag-item diag-item-full">
-          <span class="diag-label">Architecture</span>
+          <span class="diag-label">{$t('dash.go_arch')}</span>
           <span class="diag-val mono">{goRuntime?.goarch || '—'}</span>
         </div>
       </div>
@@ -80,6 +110,14 @@
       <p class="section-desc">{$t('dash.entware_diag_desc')}</p>
 
       <div class="diag-grid">
+        <div class="diag-item">
+          <span class="diag-label">{$t('dash.info_version')}</span>
+          <span class="diag-val mono">{versionText}</span>
+        </div>
+        <div class="diag-item">
+          <span class="diag-label">{$t('dash.info_version_panel')}</span>
+          <span class="diag-val mono">{panelVersion || '—'}</span>
+        </div>
         <div class="diag-item">
           <span class="diag-label">{$t('dash.router_model')}</span>
           <span class="diag-val">{systemStats?.router_model || '—'}</span>
@@ -99,14 +137,25 @@
         <div class="diag-item">
           <span class="diag-label">{$t('dash.wan_status')}</span>
           <span class="diag-val">
-            <Badge tone={systemStats?.wan_status === 'online' ? 'success' : 'neutral'}>
+            <Badge
+              variant="tag"
+              tone={systemStats?.wan_status === 'online' ? 'success' : 'neutral'}
+            >
               {systemStats?.wan_status || '—'}
             </Badge>
           </span>
         </div>
         <div class="diag-item">
+          <span class="diag-label">{$t('dash.info_ip')}</span>
+          <span class="diag-val mono">{systemStats?.ip_interface || '—'}</span>
+        </div>
+        <div class="diag-item">
           <span class="diag-label">{$t('dash.default_gateway')}</span>
           <span class="diag-val mono">{systemStats?.default_gateway || '—'}</span>
+        </div>
+        <div class="diag-item">
+          <span class="diag-label">{$t('dash.info_timezone')}</span>
+          <span class="diag-val mono">{systemStats?.timezone || '—'}</span>
         </div>
         <div class="diag-item diag-item-full">
           <span class="diag-label">{$t('dash.dns_servers')}</span>
@@ -119,7 +168,9 @@
         <div class="diag-item">
           <span class="diag-label">{$t('dash.dns_resolving')}</span>
           <span class="diag-val">
-            {#if systemStats?.dns_resolving}
+            {#if !systemStats}
+              —
+            {:else if systemStats.dns_resolving}
               <span class="text-success">{$t('dash.dns_resolving_ok')}</span>
             {:else}
               <span class="text-error">{$t('dash.dns_resolving_fail')}</span>
@@ -130,15 +181,30 @@
           <span class="diag-label">{$t('dash.info_boot_time')}</span>
           <span class="diag-val mono">{systemStats?.boot_time || '—'}</span>
         </div>
+        <div class="diag-item diag-item-full">
+          <span class="diag-label">{$t('dash.info_config')}</span>
+          <span class="diag-val diag-config-val">
+            <span class="mono">{systemStats?.config_path || '/opt/etc/xkeen/'}</span>
+            {#if configLinesLabel}
+              <Badge variant="tag" tone="neutral" title={configLinesLabel}>
+                {configLinesLabel}
+              </Badge>
+            {/if}
+          </span>
+        </div>
+        <div class="diag-item diag-item-full">
+          <span class="diag-label">{$t('dash.info_updated')}</span>
+          <span class="diag-val mono">{statsLastFetched || '—'}</span>
+        </div>
       </div>
     </section>
-
-    <div class="modal-actions-footer">
-      <Button variant="secondary" onclick={onClose}>
-        {$t('app.close')}
-      </Button>
-    </div>
   </div>
+
+  {#snippet footer()}
+    <Button variant="secondary" testid="system-about-close" onclick={onClose}>
+      {$t('app.close')}
+    </Button>
+  {/snippet}
 </Modal>
 
 <style>
@@ -146,12 +212,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-5);
-    max-height: 75vh;
-    max-height: 75dvh;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding-right: var(--spacing-1);
-    scrollbar-width: thin;
   }
 
   .diag-section {
@@ -223,6 +283,13 @@
     overflow-wrap: anywhere;
   }
 
+  .diag-config-val {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--spacing-2);
+  }
+
   .mono {
     font-family: var(--font-family-mono);
   }
@@ -233,11 +300,5 @@
 
   .text-error {
     color: var(--danger);
-  }
-
-  .modal-actions-footer {
-    display: flex;
-    justify-content: flex-end;
-    padding-top: var(--spacing-1);
   }
 </style>
