@@ -985,3 +985,217 @@ test(
     }
   }
 );
+
+// ── Регрессионные проверки DASH2-03 и DASH2-04 (read-only) ──────────────────
+
+async function assertDashboardTelemetryAndAbout(
+  page: Page,
+  vpLabel: string,
+  checkTouchHeight: boolean
+): Promise<void> {
+  const resWidget = page.getByTestId('system-resources-widget');
+  await expect(resWidget).toBeVisible({ timeout: T.page });
+  await expect(resWidget.locator('.res-cell[data-metric]')).toHaveCount(4, { timeout: T.page });
+
+  const textProblems = await resWidget.evaluate((root) => {
+    const problems: string[] = [];
+    const cells = Array.from(root.querySelectorAll<HTMLElement>('.res-cell[data-metric]'));
+    const order = cells.map((c) => c.getAttribute('data-metric') ?? '');
+    const expected = ['cpu', 'ram', 'disk', 'uptime'];
+    if (order.join(',') !== expected.join(',')) {
+      problems.push(
+        `порядок data-metric: [${order.join(', ')}], ожидался [${expected.join(', ')}]`
+      );
+    }
+
+    const notes = Array.from(root.querySelectorAll<HTMLElement>('.res-note'));
+    const values = Array.from(root.querySelectorAll<HTMLElement>('.res-value'));
+    if (notes.length < 3) {
+      problems.push(`найдено .res-note: ${notes.length}, ожидалось >= 3`);
+    }
+    if (values.length < 4) {
+      problems.push(`найдено .res-value: ${values.length}, ожидалось 4`);
+    }
+    for (const note of notes) {
+      if (getComputedStyle(note).textOverflow === 'ellipsis') {
+        problems.push(`.res-note использует text-overflow: ellipsis (${note.textContent?.trim()})`);
+      }
+      if (note.scrollWidth > note.clientWidth + 1) {
+        problems.push(
+          `.res-note обрезан по горизонтали: scrollWidth ${note.scrollWidth} > clientWidth ${note.clientWidth}`
+        );
+      }
+    }
+    for (const val of values) {
+      if (val.scrollWidth > val.clientWidth + 1) {
+        problems.push(
+          `.res-value обрезан по горизонтали: scrollWidth ${val.scrollWidth} > clientWidth ${val.clientWidth}`
+        );
+      }
+    }
+    return problems;
+  });
+
+  const footProblems = await resWidget.evaluate((root) => {
+    const problems: string[] = [];
+    const cells = Array.from(root.querySelectorAll<HTMLElement>('.res-cell[data-metric]'));
+    const rows = cells.map((cell) => {
+      const foot = cell.querySelector<HTMLElement>('.res-foot');
+      return {
+        metric: cell.getAttribute('data-metric') ?? '?',
+        cellRect: cell.getBoundingClientRect(),
+        footRect: foot ? foot.getBoundingClientRect() : null
+      };
+    });
+    for (const item of rows) {
+      if (!item.footRect || item.footRect.height <= 0) {
+        problems.push(`${item.metric}: отсутствует видимый .res-foot`);
+      }
+    }
+    let alignedPairs = 0;
+    for (let i = 0; i < rows.length; i++) {
+      for (let j = i + 1; j < rows.length; j++) {
+        const a = rows[i];
+        const b = rows[j];
+        if (Math.abs(a.cellRect.top - b.cellRect.top) > 4) continue;
+        if (!a.footRect || !b.footRect) continue;
+        alignedPairs++;
+        const delta = Math.abs(a.footRect.bottom - b.footRect.bottom);
+        if (delta > 2) {
+          problems.push(
+            `.res-foot ряда (${a.metric}, ${b.metric}) разъехались по bottom на ${delta.toFixed(1)}px`
+          );
+        }
+      }
+    }
+    if (alignedPairs === 0) {
+      problems.push('не найдено ни одной пары соседних ячеек в одном ряду для сверки .res-foot');
+    }
+    return problems;
+  });
+
+  expect([...textProblems, ...footProblems], `${vpLabel}: SystemResourcesWidget DASH2-03`).toEqual(
+    []
+  );
+
+  const infoWidget = page.getByTestId('system-info-widget');
+  await expect(infoWidget).toBeVisible({ timeout: T.page });
+  const infoKeys = await infoWidget
+    .locator('.info-row')
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-info-key') ?? ''));
+  expect(infoKeys, `${vpLabel}: SystemInfoWidget ровно 4 строки DASH2-04`).toEqual([
+    'device',
+    'wan',
+    'xkeen',
+    'panel'
+  ]);
+
+  const aboutBtn = infoWidget.locator('.about-link');
+  await expect(aboutBtn).toBeVisible({ timeout: T.action });
+  if (checkTouchHeight) {
+    const box = await aboutBtn.boundingBox();
+    expect(box, `${vpLabel}: рамка .about-link`).not.toBeNull();
+    expect(box!.height, `${vpLabel}: высота .about-link >= 44px`).toBeGreaterThanOrEqual(43.5);
+  }
+
+  await aboutBtn.click();
+  const modal = page.getByTestId('system-about-modal');
+  await expect(modal).toBeVisible({ timeout: T.action });
+
+  const modalProblems = await modal.evaluate((root) => {
+    const problems: string[] = [];
+    const sections = Array.from(root.querySelectorAll<HTMLElement>('.diag-section'));
+    if (sections.length !== 2) {
+      problems.push(`SystemAboutModal .diag-section: найдено ${sections.length}, ожидалось 2`);
+    } else {
+      const goTitle = sections[0].querySelector('.section-title')?.textContent?.trim() ?? '';
+      if (!goTitle) {
+        problems.push('SystemAboutModal: отсутствует заголовок секции Go Runtime');
+      }
+      const goItems = sections[0].querySelectorAll('.diag-item').length;
+      if (goItems < 7) {
+        problems.push(`SystemAboutModal Go Runtime .diag-item: ${goItems}, ожидалось >= 7`);
+      }
+
+      const envItems = sections[1].querySelectorAll('.diag-item').length;
+      if (envItems < 14) {
+        problems.push(`SystemAboutModal Entware/System .diag-item: ${envItems}, ожидалось >= 14`);
+      }
+      const cfgPath =
+        sections[1].querySelector('.diag-config-val .mono')?.textContent?.trim() ?? '';
+      if (!cfgPath) {
+        problems.push('SystemAboutModal: отсутствует путь конфига в .diag-config-val .mono');
+      }
+    }
+
+    const footer = root.querySelector<HTMLElement>('.modal-footer');
+    if (!footer) {
+      problems.push('SystemAboutModal: отсутствует .modal-footer');
+    } else {
+      const pos = getComputedStyle(footer).position;
+      if (pos !== 'sticky') {
+        problems.push(`SystemAboutModal .modal-footer position=${pos}, ожидался sticky`);
+      }
+      if (!footer.querySelector('[data-testid="system-about-close"]')) {
+        problems.push(
+          'SystemAboutModal: кнопка [data-testid="system-about-close"] отсутствует в .modal-footer'
+        );
+      }
+    }
+    return problems;
+  });
+  expect(modalProblems, `${vpLabel}: SystemAboutModal DASH2-04`).toEqual([]);
+
+  await modal.locator('.modal-footer').getByTestId('system-about-close').click();
+  await expect(modal).toHaveCount(0, { timeout: T.action });
+}
+
+test(
+  'page:dashboard resources-and-about vp:900-393',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'геометрия SystemResourcesWidget, 4 строки SystemInfoWidget и модалка SystemAboutModal не зависят от активного ядра; covered-by: editor-mobile sheet-close vp:390'
+    }
+  },
+  async ({ page, browser, baseURL }) => {
+    // 1. Промежуточная ширина 900x800 (диапазон 820–1100px)
+    const initialViewport = page.viewportSize() ?? { width: 1280, height: 800 };
+    const guard = attachConsoleGuard(page);
+    try {
+      await page.setViewportSize({ width: 900, height: 800 });
+      await page.goto('/#/dashboard', { timeout: T.page });
+      await expect(page.locator(HEADING).first()).toBeVisible({ timeout: T.page });
+      await assertDashboardTelemetryAndAbout(page, 'vp:900x800', false);
+      await guard.assertClean();
+    } finally {
+      guard.detach();
+      await page.setViewportSize(initialViewport).catch(() => {});
+      await page.goto('about:blank').catch(() => {});
+    }
+
+    // 2. Мобильная ширина 393x852 с сенсорным вводом
+    const storageState = await page.context().storageState();
+    const ctx = await browser.newContext({
+      baseURL: baseURL ?? RT.url,
+      storageState,
+      viewport: { width: 393, height: 852 },
+      hasTouch: true,
+      ignoreHTTPSErrors: true
+    });
+    const mPage = await ctx.newPage();
+    const mGuard = attachConsoleGuard(mPage);
+    try {
+      await mPage.goto('/#/dashboard', { timeout: T.page });
+      await expect(mPage.locator(HEADING).first()).toBeVisible({ timeout: T.page });
+      await assertDashboardTelemetryAndAbout(mPage, 'vp:393x852', true);
+      await mGuard.assertClean();
+    } finally {
+      mGuard.detach();
+      await mPage.goto('about:blank').catch(() => {});
+      await ctx.close();
+    }
+  }
+);

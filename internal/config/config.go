@@ -140,6 +140,12 @@ func ValidateDashboardLayout(layout *DashboardLayout) error {
 	if layout == nil {
 		return nil
 	}
+	if len(layout.Order) > len(DashboardWidgetIDs) {
+		return fmt.Errorf("%w: too many entries in order", ErrInvalidDashboardLayout)
+	}
+	if len(layout.Hidden) > len(DashboardWidgetIDs) {
+		return fmt.Errorf("%w: too many entries in hidden", ErrInvalidDashboardLayout)
+	}
 
 	seenOrder := make(map[string]struct{}, len(layout.Order))
 	for _, id := range layout.Order {

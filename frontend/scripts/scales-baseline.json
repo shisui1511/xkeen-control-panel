@@ -3,9 +3,7 @@
     "Setup.svelte": 1,
     "components/config/groups/GroupDeleteModal.svelte": 1,
     "components/config/nodes/NodeEditModal.svelte": 1,
-    "components/config/rules/RuleEditModal.svelte": 1,
-    "components/dashboard/ServiceCard.svelte": 1,
-    "components/dashboard/ServiceStatusGroup.svelte": 1
+    "components/config/rules/RuleEditModal.svelte": 1
   },
   "radius": {},
   "z-index": {},

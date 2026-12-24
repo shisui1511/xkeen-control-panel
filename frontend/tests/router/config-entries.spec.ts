@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { test, expect, type Page } from '@playwright/test';
 import { attachConsoleGuard, type ConsoleGuard } from './lib/console';
-import { T } from './lib/env';
+import { RT, T } from './lib/env';
 import { hasDnsFamilyMarker } from './lib/families';
 import { api, waitApplyIdle, withPanel } from './lib/nodes-api';
 
@@ -17,7 +17,7 @@ import { api, waitApplyIdle, withPanel } from './lib/nodes-api';
 // «Правилах» — вкладки «Исключения». Сценарии только читают: файлы открываются без правки,
 // черновик не трогается. Ответы сети не подменяются.
 
-import { ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
+import { CORE_TAG, ONE_CORE_ANNOTATION, ONE_CORE_TAG, SLOW_ANNOTATION } from './lib/known';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -619,3 +619,335 @@ test.describe('config-entries legacy-reset', () => {
     }
   );
 });
+
+// --- Дашборд: сценарии обоих ядер (DASH2-01, DASH2-02) и настройка раскладки (DASH2-05) ---
+
+test('dashboard core-scenarios pulse-and-latency', { tag: [CORE_TAG] }, async ({ page }) => {
+  test.setTimeout(T.save * 3 + T.action * 2);
+  const activeCore = RT.core;
+  expect(activeCore === 'mihomo' || activeCore === 'xray', 'активное ядро определено').toBe(true);
+
+  // 1. DASH2-01: на 390x844 при запущенном ядре пульс ведёт в #/proxies под обоими ядрами
+  await page.setViewportSize(VP_PHONE);
+  let guard = await loadFresh(page, '#/dashboard');
+  let pingInFlight = false;
+  try {
+    await expect(page.getByTestId('dashboard-page')).toBeVisible({ timeout: T.page });
+    const statusRes = await api(page, 'GET', '/api/service/status');
+    expect(statusRes.status, 'GET /api/service/status').toBe(200);
+    const runningKernels = Array.isArray(statusRes.data?.running_kernels)
+      ? (statusRes.data.running_kernels as string[])
+      : [];
+    const coreRunning =
+      statusRes.data?.is_running === true &&
+      (statusRes.data?.active_kernel === activeCore || runningKernels.includes(activeCore));
+    if (coreRunning) {
+      await expect(page.locator('.pulse .pulse-metrics')).toBeVisible({ timeout: T.page });
+      const pulseAction = page.getByTestId('pulse-primary-action');
+      await expect(pulseAction).toBeVisible({ timeout: T.action });
+      await pulseAction.click();
+      await page.waitForURL((url) => url.hash === '#/proxies', { timeout: T.action });
+      expect(
+        await page.evaluate(() => window.location.hash),
+        `${activeCore}: пульс открывает #/proxies без перехода в #/editor`
+      ).toBe('#/proxies');
+      await expect(page.getByTestId('proxies-layer-page')).toBeVisible({ timeout: T.page });
+    }
+    await guard.assertClean();
+
+    // 2. DASH2-02: на 1280x800 «Тест задержки» активен на обоих ядрах и вызывает
+    //    POST /api/configlayer/proxies/ping (не /api/mihomo/...)
+    await page.setViewportSize(VP_DESKTOP);
+    guard = await loadFresh(page, '#/dashboard');
+    await expect(page.getByTestId('dashboard-page')).toBeVisible({ timeout: T.page });
+    const latencyBtn = page.getByTestId('qa-latency-test');
+    await expect(latencyBtn).toBeVisible({ timeout: T.page });
+    await expect(latencyBtn, `${activeCore}: кнопка qa-latency-test не заблокирована`).toBeEnabled({
+      timeout: T.page
+    });
+
+    const mihomoDelayCalls: string[] = [];
+    const onRequest = (req: { url(): string; method(): string }) => {
+      try {
+        const p = new URL(req.url()).pathname;
+        if (p.startsWith('/api/mihomo/') && (p.includes('delay') || p.includes('/proxies'))) {
+          mihomoDelayCalls.push(`${req.method()} ${p}`);
+        }
+      } catch {
+        // не-HTTP URL игнорируется
+      }
+    };
+    page.on('request', onRequest);
+    try {
+      const waitPingResponse = () =>
+        page.waitForResponse(
+          (res) =>
+            res.request().method() === 'POST' &&
+            new URL(res.url()).pathname === '/api/configlayer/proxies/ping',
+          { timeout: T.save }
+        );
+
+      const firstRespPromise = waitPingResponse();
+      await latencyBtn.click();
+      let pingResp = await firstRespPromise;
+      let pingBody: { code?: string } | null = null;
+      try {
+        pingBody = (await pingResp.json()) as { code?: string };
+      } catch {
+        pingBody = null;
+      }
+
+      if (pingResp.status() === 409 && pingBody?.code === 'confirmation_required') {
+        const dialog = page.locator('[role="dialog"]:has(.confirm-actions)');
+        await expect(dialog).toBeVisible({ timeout: T.action });
+        const secondRespPromise = waitPingResponse();
+        await dialog.locator('.confirm-actions button').last().click();
+        pingResp = await secondRespPromise;
+        try {
+          pingBody = (await pingResp.json()) as { code?: string };
+        } catch {
+          pingBody = null;
+        }
+      }
+
+      const status = pingResp.status();
+      expect(
+        status < 500,
+        `${activeCore}: POST /api/configlayer/proxies/ping без 5xx (status=${status})`
+      ).toBe(true);
+      if (status === 200) {
+        pingInFlight = true;
+      } else {
+        const allowed409 = [
+          'ping_no_targets',
+          'heavy_busy',
+          'ping_busy',
+          'low_memory',
+          'kernel_restarting',
+          'kernel_op_in_progress',
+          'ping_unavailable'
+        ];
+        expect(
+          status === 409 && allowed409.includes(pingBody?.code ?? ''),
+          `${activeCore}: ожидаемый статус 200 или штатный 409, получено ${status} (${pingBody?.code ?? '-'})`
+        ).toBe(true);
+      }
+
+      await expect(
+        latencyBtn,
+        `${activeCore}: кнопка qa-latency-test возвращается в доступное состояние`
+      ).toBeEnabled({ timeout: T.save * 2 + T.action });
+      pingInFlight = false;
+      expect(
+        mihomoDelayCalls,
+        `${activeCore}: тест задержки не обращается к /api/mihomo/...`
+      ).toEqual([]);
+    } finally {
+      page.off('request', onRequest);
+    }
+
+    await guard.assertClean();
+  } finally {
+    guard.detach();
+    if (pingInFlight) {
+      await api(page, 'POST', '/api/configlayer/proxies/ping/cancel', {}).catch(() => {});
+    }
+    await page.setViewportSize(VP_DESKTOP).catch(() => {});
+    await page.goto('about:blank').catch(() => {});
+  }
+});
+
+test(
+  'dashboard customize-layout persistence vp:1280',
+  {
+    tag: ONE_CORE_TAG,
+    annotation: {
+      type: ONE_CORE_ANNOTATION,
+      description:
+        'кнопочный режим настройки порядка и видимости карточек Дашборда не зависит от активного ядра; covered-by: dashboard core-scenarios pulse-and-latency'
+    }
+  },
+  async ({ page }) => {
+    const LAYOUT_KEY = 'xcp_dashboard_layout';
+    const ALL_WIDGETS = [
+      'problems',
+      'services',
+      'resources',
+      'traffic',
+      'quick_actions',
+      'system_info'
+    ] as const;
+    const EXPECTED_CUSTOM_ORDER = [
+      'problems',
+      'resources',
+      'services',
+      'traffic',
+      'quick_actions',
+      'system_info'
+    ];
+
+    await page.setViewportSize(VP_DESKTOP);
+    // Приводим исходную раскладку стенда к канонической до начала проверки
+    await openAt(page, '#/dashboard');
+    await api(page, 'POST', '/api/settings', { dashboard_layout: null });
+    await page.evaluate((key) => {
+      localStorage.removeItem(key);
+    }, LAYOUT_KEY);
+
+    let guard = await loadFresh(page, '#/dashboard');
+    try {
+      await expect(page.getByTestId('dashboard-page')).toBeVisible({ timeout: T.page });
+      await page.getByTestId('dash-customize-btn').click();
+      await expect(page.getByTestId('dash-customize-bar')).toBeVisible({ timeout: T.action });
+      await expect(page.locator('[data-testid^="dash-widget-controls-"]')).toHaveCount(
+        ALL_WIDGETS.length
+      );
+      for (const id of ALL_WIDGETS) {
+        await expect(page.getByTestId(`dash-widget-controls-${id}`)).toBeVisible();
+      }
+
+      // Сенсорные кнопки перемещения >= 44x44px
+      for (const testId of ['dash-widget-up-resources', 'dash-widget-down-resources']) {
+        const box = await page.getByTestId(testId).boundingBox();
+        expect(box, `${testId}: рамка кнопки`).not.toBeNull();
+        expect(box!.width, `${testId}: ширина >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(box!.height, `${testId}: высота >= 44px`).toBeGreaterThanOrEqual(43.5);
+      }
+
+      // Критичные problems и services не имеют чекбокса скрытия; остальные 4 — имеют уникальные aria-label
+      await expect(page.getByTestId('dash-widget-visible-problems')).toHaveCount(0);
+      await expect(page.getByTestId('dash-widget-visible-services')).toHaveCount(0);
+      const checkboxAriaLabels = new Set<string>();
+      for (const id of ['quick_actions', 'system_info', 'resources', 'traffic']) {
+        const cb = page.getByTestId(`dash-widget-visible-${id}`);
+        await expect(cb, `чекбокс видимости ${id}`).toHaveCount(1);
+        await expect(cb, `чекбокс ${id} включён по умолчанию`).toBeChecked();
+        const aria = (await cb.getAttribute('aria-label'))?.trim() ?? '';
+        expect(aria.length, `чекбокс ${id}: непустой aria-label`).toBeGreaterThan(0);
+        checkboxAriaLabels.add(aria);
+      }
+      expect(checkboxAriaLabels.size, 'уникальные aria-label у 4 чекбоксов видимости').toBe(4);
+
+      // Отмена по Escape откатывает черновик и возвращает клавиатурный фокус на триггер настройки
+      await page.getByTestId('dash-widget-visible-system_info').uncheck();
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('dash-customize-bar')).toHaveCount(0, { timeout: T.action });
+      await expect(page.getByTestId('dash-customize-btn')).toBeFocused();
+      await expect(page.getByTestId('system-info-widget')).toBeVisible();
+
+      // Повторно открываем режим настройки, перемещаем resources выше services (с проверкой фокуса и role="status"), скрываем system_info и сохраняем
+      await page.getByTestId('dash-customize-btn').click();
+      await expect(page.getByTestId('dash-customize-bar')).toBeVisible({ timeout: T.action });
+      await page.getByTestId('dash-widget-up-resources').click();
+      await expect(page.getByTestId('dash-widget-up-resources')).toBeFocused();
+      await expect(page.locator('p.sr-only[role="status"]')).not.toHaveText('');
+      await page.getByTestId('dash-widget-visible-system_info').uncheck();
+      await expect(page.getByTestId('dash-widget-visible-system_info')).not.toBeChecked();
+      await page.getByTestId('dash-layout-save').click();
+      await expect(page.getByTestId('dash-customize-bar')).toHaveCount(0, { timeout: T.action });
+
+      await expect(page.getByTestId('system-info-widget')).toHaveCount(0);
+      const gridOrderAfterSave = await page
+        .locator('.dashboard-layout-grid .dash-section[data-widget-id]')
+        .evaluateAll((els) => els.map((el) => el.getAttribute('data-widget-id') ?? ''));
+      expect(gridOrderAfterSave, 'порядок карточек в сетке после сохранения').toEqual([
+        'resources',
+        'services',
+        'traffic',
+        'quick_actions'
+      ]);
+
+      const settingsAfterSave = await api(page, 'GET', '/api/settings');
+      expect(settingsAfterSave.status, 'GET /api/settings после сохранения').toBe(200);
+      expect(settingsAfterSave.data?.dashboard_layout, 'dashboard_layout на сервере').toEqual({
+        order: EXPECTED_CUSTOM_ORDER,
+        hidden: ['system_info']
+      });
+
+      const cachedRaw = await page.evaluate((key) => localStorage.getItem(key), LAYOUT_KEY);
+      expect(cachedRaw, 'xcp_dashboard_layout сохранён в localStorage').not.toBeNull();
+      expect(JSON.parse(cachedRaw!), 'содержимое xcp_dashboard_layout').toEqual({
+        order: EXPECTED_CUSTOM_ORDER,
+        hidden: ['system_info']
+      });
+      await guard.assertClean();
+
+      // Перезагрузка: кастомная раскладка применяется с первого кадра без CLS
+      guard = await loadFresh(page, '#/dashboard');
+      await expect(page.getByTestId('dashboard-page')).toBeVisible({ timeout: T.page });
+      await expect(page.getByTestId('system-info-widget')).toHaveCount(0);
+      const gridOrderAfterReload = await page
+        .locator('.dashboard-layout-grid .dash-section[data-widget-id]')
+        .evaluateAll((els) => els.map((el) => el.getAttribute('data-widget-id') ?? ''));
+      expect(gridOrderAfterReload, 'порядок карточек после перезагрузки').toEqual([
+        'resources',
+        'services',
+        'traffic',
+        'quick_actions'
+      ]);
+
+      // Сброс по умолчанию
+      await page.getByTestId('dash-customize-btn').click();
+      await expect(page.getByTestId('dash-customize-bar')).toBeVisible({ timeout: T.action });
+      await page.getByTestId('dash-layout-reset').click();
+      await expect(page.getByTestId('dash-customize-bar')).toHaveCount(0, { timeout: T.action });
+
+      await expect(page.getByTestId('system-info-widget')).toBeVisible({ timeout: T.action });
+      const gridOrderAfterReset = await page
+        .locator('.dashboard-layout-grid .dash-section[data-widget-id]')
+        .evaluateAll((els) => els.map((el) => el.getAttribute('data-widget-id') ?? ''));
+      expect(gridOrderAfterReset, 'канонический порядок карточек после сброса').toEqual([
+        'services',
+        'resources',
+        'traffic',
+        'quick_actions',
+        'system_info'
+      ]);
+
+      const settingsAfterReset = await api(page, 'GET', '/api/settings');
+      expect(settingsAfterReset.status, 'GET /api/settings после сброса').toBe(200);
+      expect(
+        settingsAfterReset.data?.dashboard_layout ?? null,
+        'dashboard_layout сброшен на сервере'
+      ).toBeNull();
+
+      const cachedAfterReset = await page.evaluate((key) => localStorage.getItem(key), LAYOUT_KEY);
+      expect(cachedAfterReset, 'xcp_dashboard_layout удалён из localStorage').toBeNull();
+
+      // Клиентская нормализация повреждённого кэша localStorage: критичный services не скрывается
+      await page.evaluate((key) => {
+        localStorage.setItem(
+          key,
+          JSON.stringify({
+            order: ['unknown_widget', 'services'],
+            hidden: ['problems', 'services', 'unknown_widget']
+          })
+        );
+      }, LAYOUT_KEY);
+      guard = await loadFresh(page, '#/dashboard');
+      await expect(page.getByTestId('dashboard-page')).toBeVisible({ timeout: T.page });
+      await expect(
+        page.locator('.dashboard-layout-grid .dash-section[data-widget-id="services"]')
+      ).toBeVisible();
+      await guard.assertClean();
+    } finally {
+      guard.detach();
+      if (!page.url().startsWith('http')) {
+        await page
+          .goto('/#/dashboard', { timeout: T.page, waitUntil: 'domcontentloaded' })
+          .catch(() => {});
+      }
+      await api(page, 'POST', '/api/settings', { dashboard_layout: null }).catch(() => {});
+      await page
+        .evaluate((key) => {
+          try {
+            localStorage.removeItem(key);
+          } catch {
+            // origin недоступен
+          }
+        }, LAYOUT_KEY)
+        .catch(() => {});
+      await page.goto('about:blank').catch(() => {});
+    }
+  }
+);

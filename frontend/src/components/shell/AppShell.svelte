@@ -629,6 +629,10 @@
   open={showAboutModal}
   onclose={() => (showAboutModal = false)}
   systemStats={shellTelemetry.systemStats}
+  version={shellTelemetry.version}
+  panelVersion={shellTelemetry.panelVersion}
+  xkeenState={shellTelemetry.xkeenStateValue}
+  statsLastFetched={shellTelemetry.statsLastFetched}
 />
 
 <style>

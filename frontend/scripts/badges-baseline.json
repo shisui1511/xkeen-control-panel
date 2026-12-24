@@ -21,8 +21,6 @@
   "components/config/sections/PinnedValues.svelte": 1,
   "components/config/sections/SectionCard.svelte": 1,
   "components/config/sections/forms/XrayInboundsForm.svelte": 1,
-  "components/dashboard/ServiceCard.svelte": 2,
-  "components/dashboard/SystemInfoWidget.svelte": 2,
   "components/editor/CodeMirrorEditor.svelte": 8,
   "components/editor/EditorStatusBar.svelte": 6,
   "components/editor/FileTree.svelte": 1,

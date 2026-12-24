@@ -76,32 +76,32 @@
     showToast('info', $t('capsule.toast_restarting_xkeen'));
     await runAction(async () => {
       await serviceAction('restart');
-      showToast('success', $t('app.restart') + ' XKeen: OK');
+      showToast('success', $t('dash.svc_toast_xkeen_restarted'));
     }, 2500);
   }
 
   async function startXkeen() {
-    showToast('info', $t('capsule.start_service') + ' XKeen...');
+    showToast('info', $t('dash.svc_toast_xkeen_starting'));
     await runAction(async () => {
       await serviceAction('start');
-      showToast('success', $t('capsule.start_service') + ': OK');
+      showToast('success', $t('dash.svc_toast_xkeen_started'));
     }, 2000);
   }
 
   async function stopXkeen() {
     await runAction(async () => {
       await serviceAction('stop');
-      showToast('warning', $t('capsule.stop_service') + ' XKeen');
+      showToast('warning', $t('dash.svc_toast_xkeen_stopped'));
     }, 1500);
   }
 
   async function restartKernel(kernel: KernelName) {
     const label = kernelLabel(kernel);
-    showToast('info', `${$t('app.restart')} ${label}...`);
+    showToast('info', $t('capsule.toast_restarting_kernel', { kernel: label }));
     await runAction(async () => {
       if (kernel === $activeKernelName) {
         await serviceAction('restart');
-        showToast('success', `${label}: ${$t('app.restart')} OK`);
+        showToast('success', $t('dash.svc_toast_kernel_restarted', { kernel: label }));
       } else {
         notifySwitchOutcome(await switchKernel(kernel));
       }
@@ -110,11 +110,11 @@
 
   async function startKernel(kernel: KernelName) {
     const label = kernelLabel(kernel);
-    showToast('info', `${$t('app.start')} ${label}...`);
+    showToast('info', $t('dash.svc_toast_kernel_starting', { kernel: label }));
     await runAction(async () => {
       if (kernel === $activeKernelName) {
         await serviceAction('start');
-        showToast('success', `${label}: ${$t('app.start')} OK`);
+        showToast('success', $t('dash.svc_toast_kernel_started', { kernel: label }));
       } else {
         notifySwitchOutcome(await switchKernel(kernel));
       }
@@ -133,7 +133,7 @@
     const label = kernelLabel(kernel);
     await runAction(async () => {
       await serviceAction('stop');
-      showToast('warning', `${$t('app.stop')} ${label}`);
+      showToast('warning', $t('dash.svc_toast_kernel_stopped', { kernel: label }));
     }, 1500);
   }
 
@@ -287,7 +287,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: var(--spacing-3-5) 18px;
+    padding: var(--spacing-3-5) var(--spacing-4);
     background: color-mix(in srgb, var(--danger) 8%, transparent);
     border: 1px solid color-mix(in srgb, var(--danger) 25%, transparent);
     border-radius: var(--radius-lg);

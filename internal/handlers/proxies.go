@@ -68,7 +68,7 @@ func (a *API) ConfigProxiesPing(w http.ResponseWriter, r *http.Request) {
 		Group     string `json:"group"`
 		Confirmed bool   `json:"confirmed"`
 	}
-	if !a.decodeLayerBody(w, r, &body) {
+	if !a.decodeLayerBodyLimit(w, r, &body, 8<<10) {
 		return
 	}
 	req, err := a.routing.PingRequest(body.Scope, body.Group)
@@ -126,7 +126,7 @@ func (a *API) ConfigProxiesConfirm(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Group string `json:"group"`
 	}
-	if !a.decodeLayerBody(w, r, &body) {
+	if !a.decodeLayerBodyLimit(w, r, &body, 8<<10) {
 		return
 	}
 	res, err := a.routing.Confirm(context.WithoutCancel(r.Context()), body.Group)
