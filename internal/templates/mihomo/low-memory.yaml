@@ -4,7 +4,6 @@
 # Пользователь добавляет proxy-providers через страницу Subscriptions.
 # Требует Mihomo Meta >= 1.15 (поддержка include-all: true, format: mrs).
 # ==============================================================================
-mixed-port: 7890
 redir-port: 5000
 tproxy-port: 5001
 routing-mark: 255

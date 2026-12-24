@@ -219,6 +219,9 @@ type xrayBuild struct {
 	dnsOn    bool
 	nodeCaps nodes.Caps
 	hasCaps  bool
+	// freedomBlock включает блокирующий исходящий через freedom.firewall
+	// с logLevel: "none" (Xray >= 26.12.22, PR #7281) вместо blackhole.
+	freedomBlock bool
 
 	byID      map[string]*Group
 	nodeByRef map[string]sources.CatalogNode
@@ -348,13 +351,32 @@ func freedomOutbound(tag string) map[string]any {
 	}
 }
 
-// blackholeOutbound — обрыв соединения.
+// blackholeOutbound — обрыв соединения (для Xray < 26.12.22 и неопределённой версии).
 func blackholeOutbound(tag string) map[string]any {
 	return map[string]any{"tag": tag, "protocol": "blackhole"}
 }
 
+// blockOutbound возвращает блокирующий исходящий для указанного тега.
+// Для Xray >= 26.12.22 (freedomBlock == true, PR #7281) использует freedom с
+// settings.firewall и обязательным "logLevel": "none" (без спама в лог на
+// каждый заблокированный пакет), иначе — классический blackhole.
+func blockOutbound(tag string, freedomBlock bool) map[string]any {
+	if freedomBlock {
+		return map[string]any{
+			"tag":      tag,
+			"protocol": "freedom",
+			"settings": map[string]any{
+				"firewall": []map[string]any{
+					{"action": "block", "logLevel": "none"},
+				},
+			},
+		}
+	}
+	return blackholeOutbound(tag)
+}
+
 // groupOutbound строит исходящий ручной группы под её тегом: копия выбранного
-// узла, freedom для DIRECT, blackhole для REJECT и пустой группы, для
+// узла, freedom для DIRECT, blockOutbound для REJECT и пустой группы, для
 // вложенной ручной группы — её выбранный участник, для «авто»/«резерва» —
 // loopback и правило на balancer (D-08).
 func (b *xrayBuild) groupOutbound(top Group) map[string]any {
@@ -368,20 +390,20 @@ func (b *xrayBuild) groupOutbound(top Group) map[string]any {
 		case strings.HasPrefix(sel, memberNode):
 			n, ok := b.nodeByRef[strings.TrimPrefix(sel, memberNode)]
 			if !ok {
-				return blackholeOutbound(tag)
+				return blockOutbound(tag, b.freedomBlock)
 			}
 			ob, err := nodes.XrayOutboundWithCaps(n.Node, tag, b.nodeCaps)
 			if err != nil {
 				// Узел каталога прошёл пробную эмиссию; сюда не доходим. Закрытый
 				// выход надёжнее, чем исходящий по умолчанию.
 				log.Printf("[routing] узел %s не записан для Xray в группу %s", n.XrayTag, tag)
-				return blackholeOutbound(tag)
+				return blockOutbound(tag, b.freedomBlock)
 			}
 			return ob
 		case strings.HasPrefix(sel, memberGroup):
 			h := b.byID[strings.TrimPrefix(sel, memberGroup)]
 			if h == nil {
-				return blackholeOutbound(tag)
+				return blockOutbound(tag, b.freedomBlock)
 			}
 			if h.Mode == ModeManual {
 				cur = *h
@@ -389,7 +411,7 @@ func (b *xrayBuild) groupOutbound(top Group) map[string]any {
 			}
 			bal := b.balancers[h.ID]
 			if bal == nil {
-				return blackholeOutbound(tag)
+				return blockOutbound(tag, b.freedomBlock)
 			}
 			lb := loopbackTagPrefix + top.ID
 			b.loopRules = append(b.loopRules, map[string]any{
@@ -403,9 +425,9 @@ func (b *xrayBuild) groupOutbound(top Group) map[string]any {
 			}
 		}
 		// REJECT и пустая группа.
-		return blackholeOutbound(tag)
+		return blockOutbound(tag, b.freedomBlock)
 	}
-	return blackholeOutbound(tag)
+	return blockOutbound(tag, b.freedomBlock)
 }
 
 // build собирает файлы: исходящие панели, routing и, если есть balancer,
@@ -419,7 +441,7 @@ func (b *xrayBuild) build() ([]configlayer.GeneratedFile, error) {
 		return nil, err
 	}
 
-	outbounds := []map[string]any{freedomOutbound(TagDirect), blackholeOutbound(TagBlock)}
+	outbounds := []map[string]any{freedomOutbound(TagDirect), blockOutbound(TagBlock, b.freedomBlock)}
 	for _, g := range b.groups {
 		if g.Mode == ModeManual {
 			outbounds = append(outbounds, b.groupOutbound(g))
@@ -758,6 +780,7 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 	fallbackOK := s.xrayModeAvailable(configlayer.FeatureXrayFallbackGroup)
 	apiOK := s.xrayModeAvailable(configlayer.FeatureXrayHotSwapAPI)
 	nodeCaps := s.xrayNodeCaps()
+	freedomBlock := s.xrayFreedomBlock()
 	apiPort := s.xrayAPIPort()
 	apiInbound := xrayAPIInboundPresent(in)
 	forceTags := xrayForceProxyTags(in)
@@ -773,6 +796,9 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 		strconv.FormatBool(nodeCaps.XrayFinalmask.OK),
 		strconv.FormatBool(nodeCaps.XrayMKCPLegacy.OK),
 		strconv.FormatBool(nodeCaps.XraySessionID.OK),
+		strconv.FormatBool(nodeCaps.XrayHysteria2.OK),
+		strconv.FormatBool(nodeCaps.XrayFlatOutbound.OK),
+		strconv.FormatBool(freedomBlock),
 		strconv.FormatBool(apiInbound),
 		strconv.FormatBool(in.Routing.XrayForeignAPI), strconv.FormatBool(in.Routing.XrayObservatory),
 		strconv.FormatBool(apiOK), strconv.Itoa(apiPort),
@@ -788,7 +814,7 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 	for _, n := range cat.Xray {
 		parts = append(parts, n.Ref, n.XrayTag, n.Node.Name, n.Node.Text)
 	}
-	// Подготовка постоянного loopback-слота замера (xcp-spd-in -> xcp-spd-out blackhole).
+	// Подготовка постоянного loopback-слота замера (xcp-spd-in -> xcp-spd-out).
 	// Отказ подготовки (версия ниже порога, коллизия тегов) не валит «Применить»:
 	// путь просто не пишется.
 	var speedEmit speedXrayEmit
@@ -810,7 +836,7 @@ func (s *Service) generateXray(in configlayer.Input, installed configlayer.Insta
 		foreignAPI: in.Routing.XrayForeignAPI, foreignObservatory: in.Routing.XrayObservatory,
 		apiOK: apiOK, apiPort: apiPort,
 		sections: in.Sections, dnsLive: dnsLive, dnsOn: dnsOn,
-		nodeCaps: nodeCaps, hasCaps: true,
+		nodeCaps: nodeCaps, hasCaps: true, freedomBlock: freedomBlock,
 	})
 	if speedEmit.ready() {
 		b.speed = &speedEmit

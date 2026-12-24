@@ -207,6 +207,7 @@
   "configlayer.cores.foreign_mixed": "Файл содержит не только эту секцию: его решает только «Отпустить»",
   "configlayer.cores.group_not_found": "Такой группы нет среди групп маршрутизации",
   "configlayer.cores.inbound_duplicate": "Теги или порты входящих повторяются: у каждого входящего они должны быть своими",
+  "configlayer.cores.inbound_lan_no_auth": "Входящий прокси открыт в локальную сеть без авторизации: задайте пароль или ограничьте listen адресом 127.0.0.1",
   "configlayer.cores.inbound_port_invalid": "Порт входящего вне диапазона 1–65535",
   "configlayer.cores.inbounds_mixed": "В одном файле входящие смешаны с другими секциями: разделите файл или оставьте секцию у XKeen",
   "configlayer.cores.invalid_input": "Недопустимое значение в запросе",

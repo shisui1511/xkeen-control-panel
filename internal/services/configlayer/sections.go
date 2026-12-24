@@ -337,6 +337,8 @@ const (
 	IssueInboundPort = "inbound_port_invalid"
 	// IssueInboundDuplicate — два входящих с одним тегом или портом.
 	IssueInboundDuplicate = "inbound_duplicate"
+	// IssueInboundLANNoAuth — открытый в LAN прокси-входящий (socks/http/mixed) без парольной авторизации.
+	IssueInboundLANNoAuth = "inbound_lan_no_auth"
 	// IssueCoreSectionInvalid — секция ядра в черновике не разбирается.
 	IssueCoreSectionInvalid = "core_section_invalid"
 )

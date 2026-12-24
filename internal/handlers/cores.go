@@ -32,6 +32,7 @@ var coresErrorStatus = map[string]int{
 	"invalid_input":        http.StatusBadRequest,
 	"core_section_invalid": http.StatusBadRequest,
 	"inbound_duplicate":    http.StatusBadRequest,
+	"inbound_lan_no_auth":  http.StatusBadRequest,
 	"inbound_port_invalid": http.StatusBadRequest,
 	"raw_dup_key":          http.StatusBadRequest,
 	"raw_pinned":           http.StatusBadRequest,
