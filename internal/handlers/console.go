@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -41,11 +42,15 @@ func (a *API) ConsoleExecute(w http.ResponseWriter, r *http.Request) {
 	// Запуск, остановка, перезапуск и переключение ядра из консоли идут под тем же
 	// замком, что и «Сервисы»: занят — 409 kernel_op_in_progress, команда не
 	// запускается. Информационные команды замок не берут.
+	execCtx := r.Context()
 	if services.IsKernelLifecycleCommand(req.Command) {
 		if !a.tryLifecycleLock(w, r) {
 			return
 		}
 		defer a.lifecycleMu.Unlock()
+		// Отвязываем операцию жизненного цикла ядра от разрыва HTTP-соединения
+		// браузера во время перезапуска прокси (собственный таймаут команды сохраняется).
+		execCtx = context.WithoutCancel(r.Context())
 		// Помечаем намеренную остановку или окно планового рестарта до запуска
 		// команды, чтобы MihomoProxy и Watchdog не видели слепой зоны.
 		if a.xkeenSvc != nil {
@@ -56,7 +61,7 @@ func (a *API) ConsoleExecute(w http.ResponseWriter, r *http.Request) {
 				a.xkeenSvc.MarkRestartWindowFor("mihomo")
 			case "-xray":
 				a.xkeenSvc.MarkRestartWindowFor("xray")
-			case "-restart", "-start", "-dns", "-ipv6", "-tp", "-uk auto", "-ux auto", "-um auto", "-ug":
+			case "-restart", "-start", "-dns", "-ipv6", "-tp", "-uk auto", "-ux auto", "-um auto", "-ug", "-kbr", "-xbr", "-mbr":
 				a.xkeenSvc.MarkRestartWindow()
 			}
 			defer a.xkeenSvc.NotifyLifecycle()
@@ -66,7 +71,7 @@ func (a *API) ConsoleExecute(w http.ResponseWriter, r *http.Request) {
 		defer a.ClearCapabilitiesCache()
 	}
 
-	result, err := a.consoleSvc.ExecuteContext(r.Context(), req.Command)
+	result, err := a.consoleSvc.ExecuteContext(execCtx, req.Command)
 	// Команды XKeen (-xbr, -mbr, -uk auto и т. п.) делают манифест слоя недостоверным,
 	// в том числе при ненулевом коде выхода (частичное восстановление).
 	if !strings.HasPrefix(req.Command, "__diag:") {

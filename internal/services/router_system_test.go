@@ -621,6 +621,34 @@ func TestRouterKernelVersions(t *testing.T) {
 		if strings.Contains(res.Output, leakedTok) || strings.Contains(res.Output, "Secret55") {
 			t.Errorf("ExecuteContext оставил незамаскированный rci_token в выводе: %q", res.Output)
 		}
+
+		// Команда жизненного цикла (-restart) с фоновым потомком, унаследовавшим stdout/stderr
+		// (как S05xkeen с start_verbose="on" при XKEEN_FOREGROUND=1): ExecuteContext не ждёт
+		// закрытия дескриптора фоновым потомком, а потомок не гибнет от SIGPIPE после выхода.
+		childMarker := filepath.Join(fakeDir, "bg-child-ok")
+		fakeLifecycle := filepath.Join(fakeDir, "xkeen-lifecycle.sh")
+		lifecycleScript := "#!/bin/sh\n" +
+			"( sleep 1; printf 'bg-log\\n' && printf 'ok' > '" + childMarker + "' ) &\n" +
+			"printf 'lifecycle-done fg=%s\\n' \"$XKEEN_FOREGROUND\"\n"
+		if err := os.WriteFile(fakeLifecycle, []byte(lifecycleScript), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		lcCS := NewConsoleService(fakeLifecycle)
+		t0 := time.Now()
+		lcRes, lcErr := lcCS.ExecuteContext(ctx, "-restart")
+		if lcErr != nil || lcRes == nil || !lcRes.Success {
+			t.Fatalf("ExecuteContext(-restart) неуспешен: err=%v res=%+v", lcErr, lcRes)
+		}
+		if elapsed := time.Since(t0); elapsed >= 900*time.Millisecond {
+			t.Errorf("ExecuteContext(-restart) ждал закрытия stdout фоновым потомком (%s)", elapsed)
+		}
+		if !strings.Contains(lcRes.Output, "lifecycle-done fg=1") {
+			t.Errorf("ExecuteContext(-restart) вернул неожиданный вывод: %q", lcRes.Output)
+		}
+		time.Sleep(1500 * time.Millisecond)
+		if data, rErr := os.ReadFile(childMarker); rErr != nil || string(data) != "ok" {
+			t.Errorf("фоновый потомок не пережил запись в унаследованный stdout (SIGPIPE): err=%v data=%q", rErr, string(data))
+		}
 	})
 
 	t.Run("krn2_04_kernel_release_filter_and_sha256_parsers", func(t *testing.T) {

@@ -93,6 +93,9 @@ var kernelLifecycleCommands = map[string]bool{
 	"-uk auto": true,
 	"-ux auto": true,
 	"-um auto": true,
+	"-kbr":     true,
+	"-xbr":     true,
+	"-mbr":     true,
 	// -ug перезапускает ядро и правит dat-файлы: не должна идти параллельно с
 	// «Применить» и операциями ядра (в панели запуск из менеджера geodata идёт под
 	// замком применения; консольная команда мимо менеджера берёт замок ядра).
@@ -329,19 +332,54 @@ func (s *ConsoleService) ExecuteContext(ctx context.Context, command string) (*C
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := buildConsoleCommand(cmdCtx, spec)
-	stdout := &limitedConsoleBuffer{limit: maxConsoleOutputBytes}
-	stderr := &limitedConsoleBuffer{limit: maxConsoleOutputBytes}
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-
-	err := cmd.Run()
-	result := formatConsoleCommandResult(cmdCtx, command, timeout, stdout.String(), stderr.String(), err)
+	var outStr, errStr string
+	var err error
+	if spec.isXKeen && IsKernelLifecycleCommand(command) {
+		outStr, err = runConsoleLifecycleCommand(cmdCtx, spec)
+	} else {
+		cmd := buildConsoleCommand(cmdCtx, spec, false)
+		stdout := &limitedConsoleBuffer{limit: maxConsoleOutputBytes}
+		stderr := &limitedConsoleBuffer{limit: maxConsoleOutputBytes}
+		cmd.Stdout = stdout
+		cmd.Stderr = stderr
+		err = cmd.Run()
+		outStr = stdout.String()
+		errStr = stderr.String()
+	}
+	result := formatConsoleCommandResult(cmdCtx, command, timeout, outStr, errStr, err)
 	appendBusyboxTarHint(command, result)
 	return result, nil
 }
 
-func buildConsoleCommand(cmdCtx context.Context, spec resolvedConsoleExec) *exec.Cmd {
+func runConsoleLifecycleCommand(cmdCtx context.Context, spec resolvedConsoleExec) (string, error) {
+	unlock, lockErr := lockKernelLifecycleExec(cmdCtx)
+	if lockErr != nil {
+		return "", lockErr
+	}
+	defer unlock()
+
+	cmd := buildConsoleCommand(cmdCtx, spec, true)
+	out, attachErr := attachLifecycleOutput(cmd)
+	if attachErr != nil {
+		return "", attachErr
+	}
+	defer out.close()
+
+	if err := cmd.Start(); err != nil {
+		out.started()
+		return "", err
+	}
+	out.started()
+
+	waitErr := cmd.Wait()
+	rawOut, truncated := out.readHead(cmdCtx, maxConsoleOutputBytes)
+	if truncated {
+		rawOut = strings.TrimRight(rawOut, "\n") + "\n...[output truncated]"
+	}
+	return rawOut, waitErr
+}
+
+func buildConsoleCommand(cmdCtx context.Context, spec resolvedConsoleExec, isLifecycle bool) *exec.Cmd {
 	// INVARIANT: binary и args берутся исключительно из фиксированного белого списка
 	// diagnosticCommands / GetCommands(), без shell-интерполяции ("sh -c").
 	cmd := exec.CommandContext(cmdCtx, spec.binary, spec.args...)
@@ -354,13 +392,15 @@ func buildConsoleCommand(cmdCtx context.Context, spec resolvedConsoleExec) *exec
 		}
 		cmd.Env = envWithXKeenForeground(baseEnv)
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.WaitDelay = 2 * time.Second
-	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
+	if !isLifecycle {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.WaitDelay = 2 * time.Second
+		cmd.Cancel = func() error {
+			if cmd.Process == nil {
+				return nil
+			}
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		}
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	return cmd
 }
@@ -391,6 +431,9 @@ func formatConsoleExecError(ctxErr error, command string, timeout time.Duration,
 	case errors.Is(ctxErr, context.Canceled):
 		msg = fmt.Sprintf("command %q canceled", command)
 	default:
+		if stderr == "" {
+			return err.Error()
+		}
 		return fmt.Sprintf("%s\n%s", err.Error(), stderr)
 	}
 	if stderr != "" {

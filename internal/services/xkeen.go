@@ -259,6 +259,7 @@ func (s *XKeenService) StatusContext(ctx context.Context, d time.Duration) (stri
 		return "", ctx.Err()
 	}
 	defer func() { <-s.statusRun }()
+	trimLifecycleOutputFile()
 	out, err := s.runArgs(ctx, d, "-status")
 	output := utils.StripANSI(out)
 	if err != nil {
@@ -828,7 +829,8 @@ func (s *XKeenService) runArgs(ctx context.Context, timeout time.Duration, args 
 	// Команда жизненного цикла не начинается, пока работает вспомогательный запуск
 	// бинарника ядра (XKeen принял бы его за запущенное ядро) или предыдущая
 	// операция XKeen, ушедшая в фон (kernel_exec_gate.go).
-	if isXKeenLifecycleCmdline(append([]string{"xkeen"}, args...)) {
+	isLifecycle := isXKeenLifecycleCmdline(append([]string{"xkeen"}, args...))
+	if isLifecycle {
 		unlock, err := lockKernelLifecycleExec(ctx)
 		if err != nil {
 			return "", err
@@ -844,13 +846,14 @@ func (s *XKeenService) runArgs(ctx context.Context, timeout time.Duration, args 
 	// never via "sh -c", so action cannot trigger shell injection.
 	cmd := exec.Command(s.BinaryPath, args...)
 	cmd.Env = envWithXKeenForeground(nil)
-	// Вывод идёт через собственный пайп: Wait не ждёт фоновое ядро,
-	// унаследовавшее stdout, а ядро не получает SIGPIPE после выхода скрипта
-	out, err := attachScriptOutput(cmd)
+	// Для команд жизненного цикла вывод идёт через файл в tmpfs с O_APPEND:
+	// Wait не ждёт фоновое ядро, унаследовавшее stdout при start_verbose="on",
+	// и ядро не получает SIGPIPE после выхода вызывающего процесса или рестарта панели.
+	out, err := attachXKeenOutput(cmd, isLifecycle)
 	if err != nil {
 		return "", err
 	}
-	defer out.seal()
+	defer out.close()
 
 	err = cmd.Start()
 	out.started()
@@ -878,7 +881,8 @@ func (s *XKeenService) runArgs(ctx context.Context, timeout time.Duration, args 
 		case <-ctx.Done():
 			return "", ctx.Err()
 		}
-		output := utils.StripANSI(out.snapshot(ctx, scriptOutputGrace))
+		rawOut, _ := out.readHead(ctx, scriptOutputLimit)
+		output := utils.StripANSI(rawOut)
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
@@ -887,7 +891,8 @@ func (s *XKeenService) runArgs(ctx context.Context, timeout time.Duration, args 
 		}
 		return output, fmt.Errorf("timeout exceeded")
 	case err := <-done:
-		output := utils.StripANSI(out.snapshot(ctx, scriptOutputGrace))
+		rawOut, _ := out.readHead(ctx, scriptOutputLimit)
+		output := utils.StripANSI(rawOut)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return "", ctxErr
 		}

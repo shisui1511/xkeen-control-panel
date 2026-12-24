@@ -425,7 +425,9 @@ func (p *Pipeline) restartKernel(ctx context.Context, kernel string, plan Plan, 
 		}
 	}
 	hasPrevMihomoCtrl := prevMihomoCtrl != nil && (prevMihomoCtrl.Type == "unix" || prevMihomoCtrl.Type == "tcp") && prevMihomoCtrl.Target != ""
+	mihomoWasRunning := false
 	if kernel == KernelMihomo && fullNote == "" && p.d.Mihomo != nil && (p.d.Mihomo.HasController() || hasPrevMihomoCtrl) {
+		mihomoWasRunning = p.runningPID(KernelMihomo) > 0
 		var targeted bool
 		if targeted, hotErr = p.hotReloadMihomo(ctx, plan, set, prevMihomoCtrl); hotErr == nil {
 			p.d.Mihomo.NotifyControllerChanged()
@@ -462,9 +464,9 @@ func (p *Pipeline) restartKernel(ctx context.Context, kernel string, plan Plan, 
 		}
 	}
 	applied, err := p.restartAndConfirm(ctx, kernel)
-	if err == nil && applied == services.ApplySavedKernelStopped && hotPartial && kernel == KernelXray {
-		// Xray работал до замены (Preview дал рестарт), а остановила его сама
-		// частично неудавшаяся горячая замена: Applier по свежему статусу видит
+	if err == nil && shouldRecoverStoppedAfterHot(kernel, applied, hotPartial, mihomoWasRunning && hotErr != nil) {
+		// Ядро работало до замены (Preview дал рестарт), а остановила его сама
+		// неудавшаяся горячая замена/перезагрузка: Applier по свежему статусу видит
 		// «остановлен» и перезапуск откладывает, хотя выбор должен дойти до ядра
 		// (D-15). Доводим принудительным перезапуском, как при откате.
 		err = p.recoverKernel(ctx, kernel)
@@ -492,6 +494,16 @@ func (p *Pipeline) restartKernel(ctx context.Context, kernel string, plan Plan, 
 		return p.rollbackAndRestart(ctx, kernel, set, err)
 	}
 	return RestartView{Kernel: kernel, Outcome: outcome, NoteCode: note}, nil
+}
+
+// shouldRecoverStoppedAfterHot сообщает, что ядро остановилось из-за сбоя
+// горячей замены (Xray) или горячей перезагрузки (Mihomo) и требует
+// принудительного подъёма через recoverKernel.
+func shouldRecoverStoppedAfterHot(kernel string, applied services.ApplyOutcome, xrayHotPartial, mihomoHotFailed bool) bool {
+	if applied != services.ApplySavedKernelStopped {
+		return false
+	}
+	return (kernel == KernelXray && xrayHotPartial) || (kernel == KernelMihomo && mihomoHotFailed)
 }
 
 // fullRestartNote переводит причину полного перезапуска в код пояснения; пустая
