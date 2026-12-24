@@ -1,6 +1,6 @@
-// Адаптер вида работающих групп к карточке группы «Прокси» (режим «панель» у
-// ProxyGroupCard). Чистые функции без запросов и без состояния: данные приходят
-// из сторов configProxies.ts, карточка только показывает результат.
+// Адаптер вида работающих групп к карточке группы «Прокси» (PanelGroupCard).
+// Чистые функции без запросов и без состояния: данные приходят из сторов
+// configProxies.ts, карточка только показывает результат.
 import type {
   GroupNow,
   NowDelay,
@@ -217,8 +217,8 @@ export function resultView(
   ref: string | undefined,
   activeKernel: ActiveKernel
 ): ResultView {
-  if (!ref) return NONE;
-  const r = results?.[ref];
+  if (!ref || !results || !Object.prototype.hasOwnProperty.call(results, ref)) return NONE;
+  const r = results[ref];
   if (!r) return NONE;
   const view: ResultView = {
     state: r.status,

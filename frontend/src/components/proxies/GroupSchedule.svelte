@@ -1,10 +1,10 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import { t } from '../../i18n';
   import { showConfirm, showToast } from '../../stores';
   import Button from '../Button.svelte';
   import Toggle from '../Toggle.svelte';
-  import Skeleton from '../Skeleton.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import ScheduleWindowModal from './ScheduleWindowModal.svelte';
   import { errorCode, errorParams, isUnauthorized } from '../../lib/apiErrors';
@@ -38,7 +38,7 @@
 
   let showAll = $state(false);
   // Положение переключателя на время запроса: id окна → включено
-  let pendingEnabled = $state<Record<string, boolean>>({});
+  const pendingEnabled = new SvelteMap<string, boolean>();
   // Окно, удаление которого идёт сейчас
   let deleting = $state('');
   // Окно, которое правится в модалке: null — модалка закрыта, 'new' — новое окно
@@ -46,8 +46,6 @@
   // Кнопка, открывшая модалку: на неё возвращается фокус после закрытия
   let sourceEl: HTMLElement | null = null;
 
-  // До первого ответа вида (нет часов или окон) — скелетон, а не пустое состояние
-  const loaded = $derived(clock !== undefined && Array.isArray(group.schedule));
   const windows = $derived(group.schedule ?? []);
   const shown = $derived(showAll ? windows : windows.slice(0, VISIBLE));
 
@@ -70,12 +68,12 @@
   }
 
   function enabledOf(w: ScheduleWindowView): boolean {
-    return pendingEnabled[w.id] ?? w.enabled;
+    return pendingEnabled.get(w.id) ?? w.enabled;
   }
 
   async function toggle(w: ScheduleWindowView, enabled: boolean) {
-    if (pendingEnabled[w.id] !== undefined) return;
-    pendingEnabled[w.id] = enabled;
+    if (pendingEnabled.has(w.id)) return;
+    pendingEnabled.set(w.id, enabled);
     try {
       await setScheduleWindowEnabled(group.id, w.id, enabled);
       await loadRuntime();
@@ -84,7 +82,7 @@
         showToast('error', proxiesErrorText($t, errorCode(e), errorParams(e)));
     } finally {
       // Сбой — переключатель возвращается к значению вида; успех — вид уже перечитан
-      delete pendingEnabled[w.id];
+      pendingEnabled.delete(w.id);
     }
   }
 
@@ -118,7 +116,9 @@
       deleting = '';
       await tick();
       document
-        .querySelector<HTMLButtonElement>(`[data-testid="proxy-group-schedule-add-${group.id}"]`)
+        .querySelector<HTMLButtonElement>(
+          `[data-testid="proxy-group-schedule-add-${CSS.escape(group.id)}"]`
+        )
         ?.focus();
     } catch (e) {
       if (!isUnauthorized(e))
@@ -140,46 +140,32 @@
     if (sourceEl?.isConnected) sourceEl.focus();
     else
       document
-        .querySelector<HTMLButtonElement>(`[data-testid="proxy-group-schedule-add-${group.id}"]`)
+        .querySelector<HTMLButtonElement>(
+          `[data-testid="proxy-group-schedule-add-${CSS.escape(group.id)}"]`
+        )
         ?.focus();
     sourceEl = null;
   }
 </script>
 
-<section
-  class="gs"
-  data-testid="proxy-group-schedule-{group.id}"
-  aria-labelledby="proxy-group-schedule-title-{group.id}"
->
-  <div class="gs-head">
-    <h3 class="gs-title" id="proxy-group-schedule-title-{group.id}">
-      {$t('proxies.rt.sched.title')}
-    </h3>
-    {#if routerTime}
-      <span class="gs-meta" data-testid="proxy-group-schedule-clock-{group.id}">{routerTime}</span>
-    {/if}
-  </div>
+{#if windows.length > 0}
+  <section
+    class="gs"
+    data-testid="proxy-group-schedule-{group.id}"
+    aria-labelledby="proxy-group-schedule-title-{group.id}"
+  >
+    <div class="gs-head">
+      <h3 class="gs-title" id="proxy-group-schedule-title-{group.id}">
+        {$t('proxies.rt.sched.title')}
+      </h3>
+      {#if routerTime}
+        <span class="gs-meta" data-testid="proxy-group-schedule-clock-{group.id}">
+          {routerTime}
+        </span>
+      {/if}
+    </div>
 
-  {#if !loaded}
-    <div class="gs-skeleton">
-      <Skeleton type="text-line" width="100%" height="36px" />
-    </div>
-  {:else if windows.length === 0}
-    <p class="gs-empty">{$t('proxies.rt.sched.empty')}</p>
-    <div class="gs-add">
-      <Button
-        variant="secondary"
-        size="sm"
-        class="tap-zone-44"
-        testid="proxy-group-schedule-add-{group.id}"
-        onclick={(e) => openEditor('new', e)}
-      >
-        <Icon name="add" size={14} />
-        {$t('proxies.rt.sched.add')}
-      </Button>
-    </div>
-  {:else}
-    <ul class="gs-list" class:gs-list-all={showAll}>
+    <ul class={['gs-list', { 'gs-list-all': showAll }]}>
       {#each shown as w (w.id)}
         {@const summary = summaryOf(w)}
         {@const node = nodeLabel(w)}
@@ -193,14 +179,14 @@
             </span>
             <span class="gs-target">
               <span class="gs-arrow" aria-hidden="true"><Icon name="arrow-right" size={14} /></span>
-              <span class="gs-node" class:gs-node-missing={w.missing} title={node}>{node}</span>
+              <span class={['gs-node', { 'gs-node-missing': w.missing }]} title={node}>{node}</span>
             </span>
           </div>
           <div class="gs-controls">
             <Toggle
               checked={enabledOf(w)}
-              loading={pendingEnabled[w.id] !== undefined}
-              disabled={pendingEnabled[w.id] !== undefined || deleting === w.id}
+              loading={pendingEnabled.has(w.id)}
+              disabled={pendingEnabled.has(w.id) || deleting === w.id}
               ariaLabel={$t('proxies.rt.sched.toggle_aria', { window: summary })}
               testid="proxy-group-schedule-toggle-{w.id}"
               onchange={(e) => toggle(w, e.currentTarget.checked)}
@@ -261,8 +247,8 @@
         {$t('proxies.rt.sched.add')}
       </Button>
     </div>
-  {/if}
-</section>
+  </section>
+{/if}
 
 {#if editing !== null}
   <ScheduleWindowModal
@@ -278,11 +264,9 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-3);
-    margin-bottom: var(--spacing-4);
-    padding: var(--spacing-3);
-    background: var(--bg-elevated);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
+    padding: var(--spacing-3) var(--card-pad);
+    background: var(--surface-tint-faint);
+    border-bottom: 1px solid var(--border);
     min-width: 0;
   }
 
@@ -308,13 +292,6 @@
     line-height: 1.4;
     color: var(--fg-secondary);
     font-variant-numeric: tabular-nums;
-  }
-
-  .gs-empty {
-    margin: 0;
-    font-size: var(--font-size-base);
-    line-height: 1.5;
-    color: var(--fg-secondary);
   }
 
   .gs-list {
@@ -427,8 +404,10 @@
     cursor: pointer;
   }
 
-  .gs-more:hover {
-    text-decoration: underline;
+  @media (hover: hover) {
+    .gs-more:hover {
+      text-decoration: underline;
+    }
   }
 
   .gs-add {

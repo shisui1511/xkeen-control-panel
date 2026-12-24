@@ -4,12 +4,10 @@
   import { t, currentLang } from '../../i18n';
   import { showToast, capabilities } from '../../stores';
   import { clientExitIpStore, fetchClientExitIP, type ClientExitIPInfo } from '../../lib/clientIp';
-  import {
-    clampToViewport,
-    observeViewportReposition,
-    portalFocus,
-    portalToBody
-  } from '../../lib/portal';
+  import { observeViewportReposition, portalFocus, portalToBody } from '../../lib/portal';
+  import Icon from '../../lib/components/Icon.svelte';
+  import Badge from '../Badge.svelte';
+  import Button from '../Button.svelte';
 
   let isOpen = $state(false);
 
@@ -104,17 +102,29 @@
   const positionPopover: Attachment<HTMLElement> = (popover) => {
     const place = () => {
       if (!wrapperEl) return;
+      const margin = 12;
+      const vw = document.documentElement.clientWidth || window.innerWidth;
+      const vh = document.documentElement.clientHeight || window.innerHeight;
+      const maxW = Math.max(200, Math.min(320, vw - margin * 2));
+      popover.style.maxWidth = `${maxW}px`;
+
       const anchor = wrapperEl.getBoundingClientRect();
       const rect = popover.getBoundingClientRect();
-      const width = rect.width || 290;
+      const width = Math.min(rect.width || 290, maxW);
       const height = rect.height || 220;
+
       let desiredTop = anchor.bottom + 6;
-      if (desiredTop + height > window.innerHeight - 8 && anchor.top - height - 6 >= 8) {
+      if (desiredTop + height > vh - margin && anchor.top - height - 6 >= margin) {
         desiredTop = anchor.top - height - 6;
       }
-      const pos = clampToViewport(anchor.right - width, desiredTop, width, height, 8);
-      popover.style.left = `${pos.left}px`;
-      popover.style.top = `${pos.top}px`;
+
+      const left = Math.min(
+        Math.max(margin, anchor.right - width),
+        Math.max(margin, vw - width - margin)
+      );
+      const top = Math.min(Math.max(margin, desiredTop), Math.max(margin, vh - height - margin));
+      popover.style.left = `${left}px`;
+      popover.style.top = `${top}px`;
     };
 
     function handlePointerDown(event: PointerEvent) {
@@ -126,15 +136,35 @@
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
+        event.preventDefault();
         isOpen = false;
       }
     }
 
+    function handleFocusOut(event: FocusEvent) {
+      const next = event.relatedTarget as Node | null;
+      if (!next || popover.contains(next) || wrapperEl?.contains(next)) return;
+      isOpen = false;
+    }
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(() => {
+        place();
+      });
+      resizeObserver.observe(popover);
+      if (wrapperEl) resizeObserver.observe(wrapperEl);
+    }
+
     const stopReposition = observeViewportReposition(place);
+    popover.addEventListener('focusout', handleFocusOut);
     window.addEventListener('pointerdown', handlePointerDown, true);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
+      resizeObserver?.disconnect();
+      resizeObserver = null;
       stopReposition();
+      popover.removeEventListener('focusout', handleFocusOut);
       window.removeEventListener('pointerdown', handlePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown);
     };
@@ -149,11 +179,15 @@
 
 <div class="client-ip-wrapper" {@attach trackWrapper}>
   <div
-    class="client-ip-pill"
-    class:is-loading={isLoading}
-    class:is-open={isOpen}
-    class:is-proxied={route === 'proxy'}
-    class:is-direct={route === 'direct'}
+    class={[
+      'client-ip-pill',
+      {
+        'is-loading': isLoading,
+        'is-open': isOpen,
+        'is-proxied': route === 'proxy',
+        'is-direct': route === 'direct'
+      }
+    ]}
   >
     <button
       type="button"
@@ -189,10 +223,14 @@
         {/if}
         {#if route}
           <span
-            class="badge routing-badge"
-            class:badge-success={route === 'proxy'}
-            class:badge-info={route === 'direct'}
-            class:badge-neutral={route === 'other'}
+            class={[
+              'badge routing-badge',
+              {
+                'badge-success': route === 'proxy',
+                'badge-info': route === 'direct',
+                'badge-neutral': route === 'other'
+              }
+            ]}
           >
             <span class="dot" aria-hidden="true"></span>
             <span class="badge-text">{routeLabel}</span>
@@ -205,24 +243,12 @@
 
     <button
       type="button"
-      class="refresh-icon-btn"
-      class:spinning={isLoading}
+      class={['refresh-icon-btn', { spinning: isLoading }]}
       onclick={handleRefresh}
       title={$t('app.refresh')}
       aria-label={$t('app.refresh')}
     >
-      <svg
-        width="11"
-        height="11"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2.5"
-        aria-hidden="true"
-      >
-        <path d="M21.5 2v6h-6M2.5 22v-6h6" />
-        <path d="M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2" />
-      </svg>
+      <Icon name="refresh" size={11} />
     </button>
   </div>
 
@@ -240,14 +266,9 @@
         <div class="popover-title-row">
           <span class="popover-title">{$t('net.ip_diag_title')}</span>
           {#if route}
-            <span
-              class="badge popover-status-chip"
-              class:badge-success={route === 'proxy'}
-              class:badge-info={route === 'direct'}
-              class:badge-neutral={route === 'other'}
-            >
+            <Badge tone={route === 'proxy' ? 'success' : route === 'direct' ? 'info' : 'neutral'}>
               {routeLabel}
-            </span>
+            </Badge>
           {/if}
         </div>
         <p class="popover-subtitle">{$t('net.client_exit_ip_desc')}</p>
@@ -268,18 +289,7 @@
                   title={$t('app.copy')}
                   aria-label={$t('app.copy')}
                 >
-                  <svg
-                    width="11"
-                    height="11"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    aria-hidden="true"
-                  >
-                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                  </svg>
+                  <Icon name="copy" size={11} />
                 </button>
               {/if}
             </div>
@@ -291,7 +301,7 @@
           <div class="detail-row">
             <span class="detail-label">{$t('net.location')}</span>
             <span class="detail-value">
-              {#if info.flag}<span class="flag-icon">{info.flag}</span>{/if}
+              {#if info.flag}<span class="flag-icon" aria-hidden="true">{info.flag}</span>{/if}
               {[info.city, info.countryName || info.countryCode].filter(Boolean).join(', ')}
             </span>
           </div>
@@ -321,9 +331,10 @@
         <!-- Routing description box -->
         {#if route}
           <div
-            class="routing-explainer"
-            class:is-proxy={route === 'proxy'}
-            class:is-direct={route !== 'proxy'}
+            class={[
+              'routing-explainer',
+              { 'is-proxy': route === 'proxy', 'is-direct': route !== 'proxy' }
+            ]}
           >
             <div class="explainer-icon">
               {#if route === 'proxy'}
@@ -340,19 +351,7 @@
                   <path d="m9 12 2 2 4-4" />
                 </svg>
               {:else}
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  aria-hidden="true"
-                >
-                  <circle cx="12" cy="12" r="10" />
-                  <line x1="12" y1="8" x2="12" y2="12" />
-                  <line x1="12" y1="16" x2="12.01" y2="16" />
-                </svg>
+                <Icon name="info" size={14} />
               {/if}
             </div>
             <div class="explainer-text">
@@ -362,7 +361,7 @@
         {/if}
 
         {#if info.error || info.errorCode}
-          <div class="error-msg">
+          <div class="error-msg" role="alert">
             {info.errorCode === 'ip_detect_unavailable'
               ? $t('net.ip_detect_unavailable')
               : info.errorCode === 'ip_detect_failed'
@@ -373,27 +372,12 @@
       </div>
 
       <div class="popover-footer">
-        <button
-          type="button"
-          class="btn btn-secondary btn-sm popover-refresh-btn"
-          disabled={isLoading}
-          onclick={handleRefresh}
-        >
-          <svg
-            class:spinning={isLoading}
-            width="12"
-            height="12"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.5"
-            aria-hidden="true"
-          >
-            <path d="M21.5 2v6h-6M2.5 22v-6h6" />
-            <path d="M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2" />
-          </svg>
+        <Button variant="secondary" size="xs" loading={isLoading} onclick={handleRefresh}>
+          {#if !isLoading}
+            <Icon name="refresh" size={12} />
+          {/if}
           <span>{isLoading ? $t('net.checking_ip') : $t('app.refresh')}</span>
-        </button>
+        </Button>
       </div>
     </div>
   {/if}
@@ -459,9 +443,9 @@
 
   .pill-ip {
     font-family: var(--font-family-mono);
+    font-variant-numeric: tabular-nums;
     font-weight: 600;
     font-size: var(--font-size-xs);
-    letter-spacing: -0.2px;
   }
 
   .pill-label {
@@ -523,7 +507,7 @@
   .client-ip-popover {
     position: fixed;
     width: 290px;
-    max-width: calc(100vw - var(--spacing-4) - var(--safe-left) - var(--safe-right));
+    max-width: min(320px, calc(100% - var(--spacing-6)));
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -570,12 +554,6 @@
     line-height: 1.35;
   }
 
-  .popover-status-chip {
-    padding: var(--spacing-0-5) var(--spacing-2);
-    border-radius: var(--radius-full);
-    font-size: var(--font-size-2xs);
-  }
-
   .popover-body {
     padding: var(--spacing-2-5) var(--spacing-3-5);
     display: flex;
@@ -620,6 +598,7 @@
 
   .detail-value.mono {
     font-family: var(--font-family-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .detail-value.text-muted {
@@ -699,12 +678,6 @@
     background: var(--surface-tint);
   }
 
-  .popover-refresh-btn {
-    --btn-h: 28px;
-    padding: var(--spacing-1) var(--spacing-2-5);
-    gap: var(--spacing-1-5);
-  }
-
   @media (max-width: 768px), (pointer: coarse) {
     .client-ip-pill {
       --btn-h: 44px;
@@ -720,10 +693,6 @@
       width: 44px;
       height: 44px;
     }
-
-    .popover-refresh-btn {
-      --btn-h: max(var(--btn-h-base), 44px);
-    }
   }
 
   @media (max-width: 768px) {
@@ -732,8 +701,8 @@
     }
 
     .client-ip-popover {
-      width: calc(100vw - var(--spacing-4) - var(--safe-left) - var(--safe-right));
-      max-width: 320px;
+      width: min(320px, calc(100% - var(--spacing-6)));
+      max-width: min(320px, calc(100% - var(--spacing-6)));
     }
   }
 </style>

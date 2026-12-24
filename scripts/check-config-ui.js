@@ -2123,21 +2123,34 @@ for (const lang of ["ru", "en"]) {
 
 const PROXIES_TS = `${SRC}/lib/configProxies.ts`;
 const PROXY_ADAPTER_TS = `${SRC}/lib/proxyRuntimeAdapter.ts`;
+const RUNTIME_PING_CTRL_TS = `${SRC}/lib/runtimePingController.svelte.ts`;
 const PROXIES_PAGE = `${SRC}/ProxiesRuntime.svelte`;
+const PROXIES_CLASH_PAGE = `${SRC}/Proxies.svelte`;
 const PROXIES_DIR = `${SRC}/components/proxies`;
 
-// (а) Клиент «Прокси» и адаптер подключают только страница слоя и её компоненты:
+// (а) Клиент «Прокси», адаптер и контроллер пинга подключают только страница слоя и её компоненты:
 // запросы /api/configlayer/proxies идут только со страницы «Прокси»
 // (import type стирается при сборке и запросов не делает)
 for (const file of walk(SRC, [])) {
-  if (file === PROXIES_TS || file === PROXY_ADAPTER_TS || file === PROXIES_PAGE)
+  if (
+    file === PROXIES_TS ||
+    file === PROXY_ADAPTER_TS ||
+    file === RUNTIME_PING_CTRL_TS ||
+    file === PROXIES_PAGE
+  )
     continue;
   if (file.startsWith(`${PROXIES_DIR}/`)) continue;
   const text = read(file);
-  for (const mod of ["configProxies", "proxyRuntimeAdapter"]) {
+  for (const mod of [
+    "configProxies",
+    "proxyRuntimeAdapter",
+    "runtimePingController.svelte",
+    "runtimePingController",
+  ]) {
+    const escapedMod = mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     if (
       new RegExp(
-        `^\\s*import(?!\\s+type\\b)[^;]*?from '[^']*\\/${mod}'`,
+        `^\\s*import(?!\\s+type\\b)[^;]*?from\\s+['"][^'"]*\\/${escapedMod}['"]`,
         "m",
       ).test(text)
     ) {
@@ -2328,7 +2341,7 @@ for (const file of walk(SRC, [])) {
 
 // (д) XSS (T-150-27): имена групп, узлов и причины замеров — только интерполяцией;
 // (е) ключи $tp страницы и компонентов «Прокси» — во всех трёх формах
-const proxiesUiFiles = [PROXIES_PAGE];
+const proxiesUiFiles = [PROXIES_PAGE, PROXIES_CLASH_PAGE];
 for (const file of walk(PROXIES_DIR, [])) {
   if (file.endsWith(".svelte")) proxiesUiFiles.push(file);
 }
@@ -2398,13 +2411,13 @@ expect(
 );
 
 const proxiesPageText = stripCommentsForCalls(read(PROXIES_PAGE));
+const proxiesClashText = stripCommentsForCalls(read(PROXIES_CLASH_PAGE));
 for (const [file, src] of [
   [APP_SHELL, appShellText],
   [PROXIES_PAGE, proxiesPageText],
+  [PROXIES_CLASH_PAGE, proxiesClashText],
 ]) {
-  const dynImports = [
-    ...src.matchAll(/\bimport\s*\(\s*['"][^'"]+['"]\s*\)/g),
-  ];
+  const dynImports = [...src.matchAll(/\bimport\s*\(\s*['"][^'"]+['"]\s*\)/g)];
   const wrappedImports = [
     ...src.matchAll(
       /\bloadChunk\s*\(\s*\(\)\s*=>\s*import\s*\(\s*['"][^'"]+['"]\s*\)\s*\)/g,
@@ -2432,9 +2445,8 @@ for (const legacyGroup of [
     `${SIDEBAR}: осталась снятая однопунктовая группа ${legacyGroup} (SHELL-02)`,
   );
 }
-const navGroupCount = (
-  sidebarText.match(/<details\s+class="nav-group"/g) || []
-).length;
+const navGroupCount = (sidebarText.match(/<details\s+class="nav-group"/g) || [])
+  .length;
 expect(
   navGroupCount === 2,
   `${SIDEBAR}: должно быть ровно 2 блока <details class="nav-group">, найдено ${navGroupCount} (SHELL-02)`,
@@ -2451,9 +2463,11 @@ expect(
   (sidebarText.match(/href="#\/rules"/g) || []).length === 1,
   `${SIDEBAR}: ссылка href="#/rules" должна встречаться ровно один раз (SHELL-02)`,
 );
-const apiBadgeUses = sidebarText.match(/\{#if\s+showMihomoApiBadge\s*\}/g) || [];
-const connLinkMatch =
-  /<a\b[^>]*href="#\/connections"[\s\S]*?<\/a>/.exec(sidebarText);
+const apiBadgeUses =
+  sidebarText.match(/\{#if\s+showMihomoApiBadge\s*\}/g) || [];
+const connLinkMatch = /<a\b[^>]*href="#\/connections"[\s\S]*?<\/a>/.exec(
+  sidebarText,
+);
 expect(
   apiBadgeUses.length === 1 &&
     connLinkMatch !== null &&
@@ -2492,8 +2506,9 @@ expect(
 );
 const CAPSULE = `${SRC}/components/status/SystemStatusCapsule.svelte`;
 const capsuleText = stripCommentsForCalls(read(CAPSULE));
-const mobileBtnMatch =
-  /<button\b[^>]*class="capsule-mobile-btn"[\s\S]*?>/.exec(capsuleText);
+const mobileBtnMatch = /<button\b[^>]*class="capsule-mobile-btn"[\s\S]*?>/.exec(
+  capsuleText,
+);
 expect(
   mobileBtnMatch !== null &&
     /aria-haspopup="menu"/.test(mobileBtnMatch[0]) &&

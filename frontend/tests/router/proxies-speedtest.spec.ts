@@ -507,6 +507,57 @@ test(
   }
 );
 
+async function verifySpeedRowsMobile390(panel: ReturnType<Page['getByTestId']>): Promise<void> {
+  const problems = await panel.evaluate((root) => {
+    function checkRowGeometry(row: HTMLElement, label: string, issues: string[]): void {
+      const rect = row.getBoundingClientRect();
+      if (row.scrollWidth > row.clientWidth + 1 || rect.right > window.innerWidth + 1) {
+        issues.push(
+          `${label}: горизонтальный вылет (${Math.round(rect.right)} > ${window.innerWidth})`
+        );
+      }
+      const actions = row.querySelector<HTMLElement>('.speed-actions');
+      const metrics = row.querySelector<HTMLElement>('.speed-metrics-line');
+      if (!actions || !metrics) return;
+      const aRect = actions.getBoundingClientRect();
+      const mRect = metrics.getBoundingClientRect();
+      if (aRect.top >= mRect.top) {
+        issues.push(`${label}: действия не в 1-м ярусе над метриками`);
+      }
+      const extra = row.querySelector<HTMLElement>('.speed-extra');
+      const coreHeight = extra ? mRect.bottom - rect.top + 16 : rect.height;
+      if (coreHeight > 120) {
+        issues.push(`${label}: 2-ярусная высота ${Math.round(coreHeight)}px > 120px`);
+      }
+    }
+
+    function checkRowButtons(row: HTMLElement, label: string, issues: string[]): void {
+      for (const btn of row.querySelectorAll<HTMLElement>('button')) {
+        const b = btn.getBoundingClientRect();
+        if (b.width <= 0 || b.height <= 0) continue;
+        if (b.width < 43.5 || b.height < 43.5) {
+          issues.push(`${label}: кнопка ${Math.round(b.width)}x${Math.round(b.height)}px < 44px`);
+        }
+      }
+    }
+
+    const rows = Array.from(
+      root.querySelectorAll<HTMLElement>('[data-testid="speed-direct"], [data-testid="speed-row"]')
+    );
+    if (rows.length === 0) return ['не найдено строк speed-direct/speed-row'];
+    const issues: string[] = [];
+    for (const row of rows) {
+      const rect = row.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      const label = row.getAttribute('data-testid') ?? 'row';
+      checkRowGeometry(row, label, issues);
+      checkRowButtons(row, label, issues);
+    }
+    return issues;
+  });
+  expect(problems, '390px: компактная 2-ярусная вёрстка speed-row/speed-direct').toEqual([]);
+}
+
 test(
   'speed-viewport: адрес, клавиатура и ширина вкладки',
   {
@@ -587,6 +638,9 @@ test(
         expect(layout.overlap).toBe(false);
         expect(layout.shortButton).toBe(false);
         expect(layout.count).toBeGreaterThan(0);
+        if (width === 390) {
+          await verifySpeedRowsMobile390(panel);
+        }
       }
     }
     test.info().annotations.push(
@@ -1125,6 +1179,11 @@ async function verifyActiveCoreNodeAndQueue(
   await expect(activeRow.locator('.speed-mbps')).not.toHaveText('—');
   await expect(activeRow.locator('.speed-ms')).not.toHaveText('—');
   await expect(activeRow.locator('.speed-cpu')).not.toHaveText('—');
+  const nodeTraffic = activeRow.getByTestId('speed-node-traffic');
+  await expect(nodeTraffic, 'расход трафика в строке измеренного узла').toBeVisible({
+    timeout: T.page
+  });
+  await expect(nodeTraffic).toContainText(/\d/);
   await expect(directRow).not.toHaveAttribute('data-rank');
 
   await expect(page.getByTestId('speed-scope-run')).toBeVisible();
@@ -1142,15 +1201,74 @@ async function verifyActiveCoreNodeAndQueue(
   const gOthers = gRows.filter((row) => row.ref && row.ref !== 'direct' && row.ref !== activeRef);
   expect(gOthers.length).toBeGreaterThan(0);
   expect(
-    gOthers.every(
-      (row) =>
-        row.status === 'skipped' &&
-        (row.bytes ?? 0) === 0 &&
-        (row.reason ?? '') !== '' &&
-        row.quota_accounting !== 'excluded'
-    )
+    gOthers.every((row) => ['ok', 'failed', 'skipped'].includes(row.status ?? '')),
+    'статусы остальных узлов в групповом замере'
   ).toBe(true);
-  await expect(page.getByTestId('speed-skipped')).toBeVisible({ timeout: T.page });
+  const gSkipped = gOthers.filter((row) => row.status === 'skipped');
+  if (gSkipped.length > 0) {
+    expect(
+      gSkipped.every(
+        (row) =>
+          (row.bytes ?? 0) === 0 && (row.reason ?? '') !== '' && row.quota_accounting !== 'excluded'
+      )
+    ).toBe(true);
+    await expect(page.getByTestId('speed-skipped')).toBeVisible({ timeout: T.page });
+  }
+  const gMeasuredOthers = gOthers.filter((row) => row.status === 'ok');
+  expect(
+    gMeasuredOthers.every((row) => (row.bytes ?? 0) > 0 && row.quota_accounting === 'excluded'),
+    'измеренные совместимые неактивные узлы исключены из квоты и имеют байты'
+  ).toBe(true);
+}
+
+async function verifyInactiveCompatibleNode(
+  page: Page,
+  readySnap: SpeedSnap,
+  core: string,
+  manualId: string,
+  activeRef: string,
+  profileClass: string
+): Promise<void> {
+  const liveManual = (await proxyGroups(page)).find((group) => group.id === manualId);
+  if (!liveManual) return;
+  const beforeCurrent = liveManual.current;
+  const availByRef = new Map(
+    (readySnap.catalog?.nodes ?? []).map((node) => [node.ref ?? '', node])
+  );
+  const candidates = liveManual.members.filter((member) => {
+    if (member.kind !== 'node' || !member.ref) return false;
+    if (member.ref === activeRef || member.member === beforeCurrent) return false;
+    return availByRef.get(member.ref)?.availability?.available === true;
+  });
+  const target =
+    candidates.find((m) => !(availByRef.get(m.ref ?? '')?.display ?? '').startsWith(PREFIX)) ??
+    candidates[0];
+  if (!target?.ref) return;
+
+  const targetRow = page.locator(`[data-speed-row="${target.ref}"]`);
+  await expect(targetRow).toBeVisible({ timeout: T.page });
+  await expect(targetRow).not.toHaveAttribute('data-unavailable', 'true');
+  const finalState = await launchSpeedOnce(
+    page,
+    () => targetRow.locator('[data-speed-measure]').click(),
+    profileClass
+  );
+  expect(['completed', 'failed']).toContain(finalState);
+  const afterSnap = await snapshot(page);
+  expect(afterSnap.batch?.scope).toBe('node');
+  if (finalState === 'completed') {
+    const measured = (afterSnap.results ?? []).find((row) => row.ref === target.ref);
+    expect(measured?.status).toBe('ok');
+    expect(measured?.kernel).toBe(core);
+    expect(measured?.bytes ?? 0).toBeGreaterThan(0);
+    expect(measured?.quota_accounting).toBe('excluded');
+    await expect(targetRow.getByTestId('speed-node-traffic')).toBeVisible({ timeout: T.page });
+  }
+  const afterCurrent = (await proxyGroups(page)).find((group) => group.id === manualId)?.current;
+  expect(
+    afterCurrent,
+    'CORE2-06: замер совместимого неактивного узла не меняет текущий маршрут группы'
+  ).toBe(beforeCurrent);
 }
 
 async function verifyCancelAndReopen(
@@ -1283,10 +1401,6 @@ test(
 
     const adapter = initial.adapters?.[core];
     expect(adapter, `статус адаптера ${core}`).toBeTruthy();
-    if (core === 'mihomo') {
-      expect(adapter?.state, 'mihomo должен быть unavailable').toBe('unavailable');
-      expect(adapter?.reason, 'причина закрытия mihomo').toBe('adapter_unverified');
-    }
 
     try {
       const directRow = await verifyDirectMeasure(page, urls.direct);
@@ -1314,6 +1428,14 @@ test(
         profileClass,
         activeRow,
         directRow
+      );
+      await verifyInactiveCompatibleNode(
+        page,
+        prepared.readySnap,
+        core,
+        manual.id,
+        prepared.activeRef,
+        profileClass
       );
       await verifyCancelAndReopen(
         page,

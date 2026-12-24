@@ -25,8 +25,7 @@
     "components/config/sections/forms/MihomoInboundsForm.svelte": 2,
     "components/config/sections/forms/XrayDnsForm.svelte": 2,
     "components/config/sections/forms/XrayInboundsForm.svelte": 2,
-    "components/editor/BackupSidebar.svelte": 2,
-    "components/network/ClientExitIpBadge.svelte": 1
+    "components/editor/BackupSidebar.svelte": 2
   },
   "input": {
     "Connections.svelte": 1,
@@ -52,7 +51,6 @@
     "components/config/sections/forms/XrayPolicyForm.svelte": 1,
     "components/editor/FileTree.svelte": 1,
     "components/logs/XrayDevicesPanel.svelte": 1,
-    "components/proxies/QuickSelectPopover.svelte": 1,
     "components/rules/AllKernelRulesTab.svelte": 1,
     "components/rules/RouteDiagnosticTab.svelte": 1,
     "components/rules/RuleProviderContentModal.svelte": 1
@@ -112,9 +110,7 @@
     "components/editor/CodeMirrorEditor.svelte": 2,
     "components/editor/EditorTabs.svelte": 1,
     "components/editor/FileTree.svelte": 6,
-    "components/network/ClientExitIpBadge.svelte": 5,
-    "components/proxies/ProxyGroupCard.svelte": 8,
-    "components/proxies/QuickSelectPopover.svelte": 1,
+    "components/network/ClientExitIpBadge.svelte": 2,
     "components/rules/RouteDiagnosticTab.svelte": 5
   },
   "field-id": {
@@ -128,7 +124,6 @@
     "components/config/rules/PresetModal.svelte": 5,
     "components/config/rules/RuleEditModal.svelte": 3,
     "components/editor/FileTree.svelte": 1,
-    "components/proxies/QuickSelectPopover.svelte": 1,
     "components/rules/AllKernelRulesTab.svelte": 1,
     "components/rules/RouteDiagnosticTab.svelte": 1
   }
