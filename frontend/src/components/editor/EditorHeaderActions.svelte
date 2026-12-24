@@ -8,14 +8,16 @@
   import LiveIndicator from '../LiveIndicator.svelte';
   import ImmediateMark from '../config/ImmediateMark.svelte';
 
-  type SaveBadgeVariant = 'running' | 'warning' | 'stopped';
+  export type SaveBadgeVariant = 'running' | 'warning' | 'stopped';
+
+  export interface SaveStatusState {
+    kind: 'live' | 'badge';
+    label: string;
+    variant?: SaveBadgeVariant;
+  }
 
   interface Props {
-    saveStatusState: {
-      kind: 'live' | 'badge';
-      label: string;
-      variant?: SaveBadgeVariant;
-    };
+    saveStatusState: SaveStatusState;
     selectedFile?: string;
     loading?: boolean;
     saving?: boolean;
@@ -164,7 +166,7 @@
     align-items: center;
     flex-wrap: wrap;
     max-width: 100%;
-    gap: var(--spacing-2);
+    gap: var(--spacing-1-5);
     position: relative;
   }
 
@@ -177,6 +179,8 @@
     padding: var(--spacing-1) var(--spacing-2-5);
     gap: var(--spacing-1);
     font-size: var(--font-size-xs);
+    height: 30px;
+    min-height: 30px;
   }
 
   .eph-right :global(.eph-compact) {
@@ -199,22 +203,38 @@
   }
 
   @media (max-width: 768px), (pointer: coarse) {
-    .eph-right :global(.eph-compact) {
+    .eph-right :global(.eph-compact),
+    .overflow-wrap :global(.btn-overflow-trigger) {
       height: var(--btn-h);
       min-height: 44px;
+      touch-action: manipulation;
+    }
+
+    .overflow-wrap :global(.btn-overflow-trigger) {
+      min-width: 44px;
     }
   }
 
   @media (max-width: 768px) {
+    .eph-right {
+      width: 100%;
+      gap: var(--spacing-1-5);
+      justify-content: flex-start;
+    }
+
     .eph-right :global(.btn-desktop-only) {
       display: none !important;
     }
+
     .overflow-wrap {
       display: inline-flex;
+      margin-left: auto;
     }
+
     .immediate-wrap {
       display: none !important;
     }
+
     .immediate-mobile-bar {
       display: flex !important;
     }

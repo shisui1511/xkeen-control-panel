@@ -8,11 +8,12 @@
     portalFocus,
     portalToBody
   } from '../../lib/portal';
-  import { matchXKeenStoplist } from '../../lib/xkeenStoplist';
+  import { matchXKeenStoplist, XKEEN_PAREN_WORD } from '../../lib/xkeenStoplist';
   import { filesByPath, type FileState } from '../../lib/configLayer';
   import Badge, { type BadgeTone } from '../Badge.svelte';
   import Button from '../Button.svelte';
   import EmptyState from '../EmptyState.svelte';
+  import Input from '../Input.svelte';
   import Skeleton from '../Skeleton.svelte';
   import OwnerBadge from './OwnerBadge.svelte';
   import type { ConfigFileInfo, FileListStatus, FileOwner } from './fileOps';
@@ -21,6 +22,7 @@
     xrayFiles = [],
     mihomoFiles = [],
     xkeenFiles,
+    xrayDir = '/opt/etc/xray/configs',
     status = 'ready',
     selectedFile = '',
     loadingPath = null,
@@ -41,6 +43,8 @@
      * список — прежние две группы Редактора
      */
     xkeenFiles?: ConfigFileInfo[];
+    /** Корневой каталог конфигов Xray из capabilities (с фолбэком). */
+    xrayDir?: string;
     /** Исход загрузки списка: скелетон, ошибка с «Повторить» или группы */
     status?: FileListStatus;
     selectedFile: string;
@@ -118,7 +122,6 @@
     }).length;
   }
 
-  const xrayDir = '/opt/etc/xray/configs';
   const mihomoDir = '/opt/etc/mihomo';
   const xkeenDir = '/opt/etc/xkeen';
 
@@ -135,7 +138,7 @@
     return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
   }
 
-  function getFormatBadge(name: string): { label: string; cls: string } {
+  function getFormatTag(name: string): { label: string; cls: string } {
     const lower = name.toLowerCase();
     if (lower.endsWith('.yaml') || lower.endsWith('.yml')) {
       return { label: 'YML', cls: 'fmt-yaml' };
@@ -155,6 +158,12 @@
     return false;
   }
 
+  function stoplistMarkTitle(word: string): string {
+    return word === XKEEN_PAREN_WORD
+      ? $t('stoplist.badge_title_parens')
+      : $t('stoplist.badge_title', { word });
+  }
+
   // Context Menu State
   interface ContextMenuState {
     visible: boolean;
@@ -172,6 +181,19 @@
       visible: true,
       x: e.clientX,
       y: e.clientY,
+      file
+    };
+  }
+
+  function openContextMenuFromButton(e: MouseEvent, file: ConfigFileInfo) {
+    e.stopPropagation();
+    const btn = e.currentTarget instanceof HTMLElement ? e.currentTarget : null;
+    ctxTriggerEl = btn;
+    const rect = btn?.getBoundingClientRect();
+    ctxMenu = {
+      visible: true,
+      x: rect ? rect.right : e.clientX,
+      y: rect ? rect.bottom + 4 : e.clientY,
       file
     };
   }
@@ -204,25 +226,17 @@
 <div class="file-tree-card">
   <!-- File Search & Actions Bar -->
   <div class="file-tree-search-bar">
-    <div class="search-input-wrapper">
-      <input
-        type="text"
-        class="input file-search-input"
-        placeholder={$t('editor.search_files')}
-        bind:value={fileSearchQuery}
-      />
-      {#if fileSearchQuery}
-        <button
-          type="button"
-          onclick={() => (fileSearchQuery = '')}
-          class="file-tree-search-clear"
-          title={$t('app.clear')}
-          aria-label={$t('app.clear')}
-        >
-          ×
-        </button>
-      {/if}
-    </div>
+    <Input
+      type="search"
+      size="sm"
+      bare
+      clearable
+      ariaLabel={$t('editor.search_files')}
+      placeholder={$t('editor.search_files')}
+      bind:value={fileSearchQuery}
+      class="file-search-input"
+      wrapperClass="search-input-wrapper"
+    />
     <button
       type="button"
       class="btn-new-file"
@@ -230,18 +244,7 @@
       title={$t('editor.new_file')}
       aria-label={$t('editor.new_file')}
     >
-      <svg
-        width="14"
-        height="14"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2.5"
-        aria-hidden="true"
-      >
-        <line x1="12" y1="5" x2="12" y2="19" />
-        <line x1="5" y1="12" x2="19" y2="12" />
-      </svg>
+      <Icon name="add" size={14} />
     </button>
   </div>
 
@@ -331,64 +334,77 @@
 {/snippet}
 
 {#snippet row(file: ConfigFileInfo, xrayRoot: boolean)}
-  {@const fmt = getFormatBadge(file.name)}
+  {@const fmt = getFormatTag(file.name)}
   {@const stopWord = xrayRoot ? file.stoplist_word || matchXKeenStoplist(file.name) : null}
   {@const activeConfig = isActiveRunningConfig(file)}
   {@const busy = file.path === loadingPath}
+  {@const isActive = loadingPath ? busy : file.path === selectedFile}
   {@const owner = ownerOf(file)}
   {@const fileStatus = statusOf(file)}
-  <button
-    type="button"
-    class={['file-row', { active: loadingPath ? busy : file.path === selectedFile, busy }]}
-    aria-busy={busy ? 'true' : undefined}
-    data-path={file.path}
-    onclick={() => onLoadFile(file.path, true)}
-    ondblclick={() => onLoadFile(file.path, false)}
-    oncontextmenu={(e) => handleContextMenu(e, file)}
-  >
-    <span class="fr-main">
-      <span class="fr-left">
-        <span class="fmt-badge {fmt.cls}">{fmt.label}</span>
-        {#if activeConfig}
-          <span class="active-dot" title={$t('editor.active_config')}></span>
-        {/if}
-        <span class="fr-name file-name" title={file.name}>
-          {#each breakableParts(file.name) as part, i (i)}{part}<wbr />{/each}
+  <div class={['file-row-wrap', { active: isActive, busy }]}>
+    <button
+      type="button"
+      class={['file-row', { active: isActive, busy }]}
+      aria-busy={busy ? 'true' : undefined}
+      data-path={file.path}
+      onclick={() => onLoadFile(file.path, true)}
+      ondblclick={() => onLoadFile(file.path, false)}
+      oncontextmenu={(e) => handleContextMenu(e, file)}
+    >
+      <span class="fr-main">
+        <span class="fr-left">
+          <span class="fr-fmt {fmt.cls}">{fmt.label}</span>
+          {#if activeConfig}
+            <span class="active-dot" title={$t('editor.active_config')}></span>
+          {/if}
+          <span class="fr-name file-name" title={file.name}>
+            {#each breakableParts(file.name) as part, i (i)}{part}<wbr />{/each}
+          </span>
+          {#if file.restricted}
+            {@const markTitle = $t('cfg.files.restricted_title')}
+            <span class="stoplist-mark" title={markTitle} aria-label={markTitle} role="img">
+              <Icon name="warning" size={12} />
+            </span>
+          {:else if stopWord}
+            {@const markTitle = stoplistMarkTitle(stopWord)}
+            <span class="stoplist-mark" title={markTitle} aria-label={markTitle} role="img">
+              <Icon name="warning" size={12} />
+            </span>
+          {/if}
         </span>
-        {#if file.restricted}
-          {@const markTitle = $t('cfg.files.restricted_title')}
-          <span class="stoplist-mark" title={markTitle} aria-label={markTitle} role="img">
-            <Icon name="warning" size={12} />
-          </span>
-        {:else if stopWord}
-          {@const markTitle = $t('stoplist.badge_title', { word: stopWord })}
-          <span class="stoplist-mark" title={markTitle} aria-label={markTitle} role="img">
-            <Icon name="warning" size={12} />
-          </span>
+        {#if !file.missing}
+          <span class="fr-meta">{formatBytes(file.size)}</span>
         {/if}
       </span>
-      {#if !file.missing}
-        <span class="fr-meta">{formatBytes(file.size)}</span>
+      {#if owner || fileStatus}
+        <span class="fr-labels">
+          {#if owner}
+            <OwnerBadge {owner} />
+          {/if}
+          {#if fileStatus}
+            <Badge
+              variant="status"
+              tone={fileStatus.tone}
+              testid="files-drift-badge"
+              data-state={fileStatus.state}
+            >
+              {fileStatus.label}
+            </Badge>
+          {/if}
+        </span>
       {/if}
-    </span>
-    {#if owner || fileStatus}
-      <span class="fr-labels">
-        {#if owner}
-          <OwnerBadge {owner} />
-        {/if}
-        {#if fileStatus}
-          <Badge
-            variant="status"
-            tone={fileStatus.tone}
-            testid="files-drift-badge"
-            data-state={fileStatus.state}
-          >
-            {fileStatus.label}
-          </Badge>
-        {/if}
-      </span>
-    {/if}
-  </button>
+    </button>
+    <button
+      type="button"
+      class="file-row-menu-btn"
+      data-testid="file-row-menu"
+      aria-label={$t('editor.file_row_actions', { name: file.name })}
+      title={$t('editor.file_actions')}
+      onclick={(e) => openContextMenuFromButton(e, file)}
+    >
+      <Icon name="more" size={14} />
+    </button>
+  </div>
 {/snippet}
 
 <!-- Context Menu (EDIT-03). Обработчик вызывается до closeContextMenu(): после закрытия f обнуляется. -->
@@ -417,17 +433,7 @@
         closeContextMenu();
       }}
     >
-      <svg
-        width="13"
-        height="13"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        aria-hidden="true"
-      >
-        <path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-      </svg>
+      <Icon name="edit" size={13} />
       <span>{$t('editor.rename_file')}</span>
     </button>
     <button
@@ -439,19 +445,7 @@
         closeContextMenu();
       }}
     >
-      <svg
-        width="13"
-        height="13"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        aria-hidden="true"
-      >
-        <rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path
-          d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
-        />
-      </svg>
+      <Icon name="copy" size={13} />
       <span>{$t('editor.duplicate_file')}</span>
     </button>
     <button
@@ -463,19 +457,7 @@
         closeContextMenu();
       }}
     >
-      <svg
-        width="13"
-        height="13"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        aria-hidden="true"
-      >
-        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline
-          points="7 10 12 15 17 10"
-        /><line x1="12" y1="15" x2="12" y2="3" />
-      </svg>
+      <Icon name="download" size={13} />
       <span>{$t('editor.download_file')}</span>
     </button>
     <button
@@ -487,17 +469,7 @@
         closeContextMenu();
       }}
     >
-      <svg
-        width="13"
-        height="13"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        aria-hidden="true"
-      >
-        <circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" />
-      </svg>
+      <Icon name="refresh" size={13} />
       <span>{$t('editor.compare_backup')}</span>
     </button>
     <div class="ctx-divider"></div>
@@ -510,19 +482,7 @@
         closeContextMenu();
       }}
     >
-      <svg
-        width="13"
-        height="13"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        aria-hidden="true"
-      >
-        <polyline points="3 6 5 6 21 6" /><path
-          d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
-        />
-      </svg>
+      <Icon name="trash" size={13} />
       <span>{$t('editor.delete_file')}</span>
     </button>
   </div>
@@ -531,8 +491,6 @@
 <style>
   .file-tree-card {
     background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -550,44 +508,14 @@
     background: var(--bg-group-head-from);
   }
 
-  .search-input-wrapper {
-    position: relative;
+  .file-tree-search-bar :global(.search-input-wrapper) {
     flex: 1;
     min-width: 0;
   }
 
-  .file-search-input {
-    width: 100%;
-    padding: var(--spacing-1) var(--spacing-6) var(--spacing-1) var(--spacing-2);
-    font-size: var(--font-size-xs);
+  .file-tree-search-bar :global(.file-search-input) {
     height: 28px;
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-control);
-    border-radius: var(--radius-sm);
-    color: var(--fg-primary);
-    transition:
-      border-color var(--transition-fast),
-      box-shadow var(--transition-fast);
-  }
-
-  .file-search-input:focus {
-    outline: 2px solid transparent;
-    border-color: var(--accent);
-    box-shadow: var(--shadow-focus);
-  }
-
-  .file-tree-search-clear {
-    position: absolute;
-    right: var(--spacing-2);
-    top: 50%;
-    transform: translateY(-50%);
-    background: none;
-    border: none;
-    color: var(--fg-dim);
-    cursor: pointer;
-    font-size: var(--font-size-base);
-    padding: 0;
-    line-height: 1;
+    font-size: var(--font-size-xs);
   }
 
   .btn-new-file {
@@ -602,6 +530,7 @@
     border-radius: var(--radius-sm);
     cursor: pointer;
     flex-shrink: 0;
+    touch-action: manipulation;
     transition: opacity var(--transition-fast);
   }
 
@@ -660,6 +589,7 @@
   .group-count {
     font-size: var(--font-size-xs);
     color: var(--fg-dim);
+    font-variant-numeric: tabular-nums;
   }
 
   .group-path-wrap {
@@ -690,10 +620,26 @@
     gap: var(--spacing-0-5);
   }
 
+  .file-row-wrap {
+    display: flex;
+    align-items: stretch;
+    gap: var(--spacing-0-5);
+    border-radius: var(--radius-sm);
+    min-width: 0;
+    transition: background-color var(--transition-fast);
+  }
+
+  .file-row-wrap.active {
+    background: var(--accent-soft);
+  }
+
   .file-row {
+    flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     align-items: stretch;
+    justify-content: center;
     gap: var(--spacing-1);
     padding: var(--spacing-1-5) var(--spacing-2);
     border-radius: var(--radius-sm);
@@ -709,17 +655,65 @@
       background-color var(--transition-fast);
   }
 
+  .file-row-menu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--fg-dim);
+    cursor: pointer;
+    flex-shrink: 0;
+    touch-action: manipulation;
+    opacity: 0;
+    transition:
+      opacity var(--transition-fast),
+      color var(--transition-fast),
+      background-color var(--transition-fast);
+  }
+
+  .file-row-wrap.active .file-row-menu-btn,
+  .file-row-wrap:focus-within .file-row-menu-btn,
+  .file-row-menu-btn:focus-visible {
+    opacity: 1;
+  }
+
   @media (hover: hover) {
-    .file-row:hover {
+    .file-row-wrap:hover {
+      background: var(--hover);
+    }
+
+    .file-row-wrap.active:hover {
+      background: var(--accent-soft);
+    }
+
+    .file-row-wrap:hover .file-row {
+      color: var(--fg-primary);
+    }
+
+    .file-row-wrap:hover .file-row-menu-btn {
+      opacity: 1;
+    }
+
+    .file-row-menu-btn:hover {
       background: var(--hover);
       color: var(--fg-primary);
     }
   }
 
   .file-row.active {
-    background: var(--accent-soft);
     color: var(--accent);
     font-weight: 600;
+  }
+
+  .file-row-menu-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 
   /* Файл открывается: подсветка и aria-busy ставятся сразу, пульс — после 150 мс, поэтому
@@ -776,11 +770,12 @@
     font-size: var(--font-size-xs);
     color: var(--fg-dim);
     font-family: var(--font-family-mono);
+    font-variant-numeric: tabular-nums;
     margin-left: var(--spacing-1-5);
     flex-shrink: 0;
   }
 
-  .fmt-badge {
+  .fr-fmt {
     font-size: var(--font-size-xs);
     font-weight: 600;
     padding: 1px var(--spacing-1);
@@ -937,35 +932,34 @@
       min-height: 44px;
     }
 
+    .file-row-menu-btn {
+      opacity: 1;
+      width: 44px;
+      min-width: 44px;
+      min-height: 44px;
+      align-self: center;
+      color: var(--fg-secondary);
+    }
+
     .ctx-item {
       min-height: 44px;
     }
 
-    .file-search-input {
+    .file-tree-search-bar :global(.file-search-input) {
       min-height: var(--input-h);
       height: var(--input-h);
       font-size: var(--font-size-lg);
-      padding-right: var(--spacing-10);
     }
 
     .btn-new-file {
       width: var(--btn-h);
       height: var(--btn-h);
     }
-
-    .file-tree-search-clear {
-      right: 0;
-      min-width: 44px;
-      min-height: 44px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
   }
 
   @media (max-width: 768px) {
     .file-row {
-      padding: var(--spacing-2-5) var(--spacing-3);
+      padding: var(--spacing-2-5) var(--spacing-2) var(--spacing-2-5) var(--spacing-3);
       gap: var(--spacing-2);
       font-size: var(--font-size-sm);
     }

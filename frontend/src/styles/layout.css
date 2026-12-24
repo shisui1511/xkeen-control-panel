@@ -699,8 +699,6 @@ body.drawer-locked {
 .editor-main-card,
 .editor-empty-card {
   background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
   display: flex;
   flex-direction: column;
   height: 100%;

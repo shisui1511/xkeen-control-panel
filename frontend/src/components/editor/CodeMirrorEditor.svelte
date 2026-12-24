@@ -15,6 +15,8 @@
   import { onMount, onDestroy, untrack } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import { t as translate, currentLang, type Lang } from '../../i18n';
+  import Icon from '../../lib/components/Icon.svelte';
+  import Button from '../Button.svelte';
   import {
     EditorView,
     keymap,
@@ -91,6 +93,7 @@
     expertMode = false,
     schemaEnabled = true,
     readOnly = false,
+    saving = false,
     view = $bindable(null),
     onContentChange,
     onCursorChange,
@@ -102,10 +105,12 @@
     schemaEnabled: boolean;
     /** Файл панели: ввод с клавиатуры, вставка и перетаскивание не меняют документ */
     readOnly?: boolean;
+    /** Индикатор сохранения для кнопки во fullscreen-панели */
+    saving?: boolean;
     view: EditorView | null;
     onContentChange: (newContent: string) => void;
     onCursorChange: (line: number, col: number, pos: number, state: EditorState) => void;
-    onSave: () => void;
+    onSave?: () => void;
   } = $props();
 
   const schemaCompartment = new Compartment();
@@ -288,7 +293,7 @@
             {
               key: 'Mod-s',
               run: () => {
-                onSave();
+                if (!readOnly) onSave?.();
                 return true;
               }
             },
@@ -426,6 +431,21 @@
   {@attach syncContent}
 >
   <div class={['editor-cm-toolbar', { 'is-fullscreen': isFullscreen }]}>
+    {#if isFullscreen && !readOnly && onSave}
+      <Button
+        variant="primary"
+        size="xs"
+        loading={saving}
+        testid="cm-fullscreen-save"
+        class="cm-fullscreen-save-btn"
+        onclick={() => onSave?.()}
+      >
+        {#if !saving}
+          <Icon name="save" size={14} />
+        {/if}
+        {$translate('app.save')}
+      </Button>
+    {/if}
     <button
       type="button"
       class="editor-cm-tool-btn tap-zone-44"
@@ -921,6 +941,12 @@
       display: inline-flex;
       align-items: center;
       gap: var(--spacing-2);
+    }
+
+    .editor-cm-toolbar :global(.cm-fullscreen-save-btn) {
+      min-height: 44px;
+      padding: 0 var(--spacing-3);
+      touch-action: manipulation;
     }
   }
 </style>

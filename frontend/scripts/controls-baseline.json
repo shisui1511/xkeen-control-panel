@@ -1,7 +1,6 @@
 {
   "button": {
     "Connections.svelte": 3,
-    "Editor.svelte": 2,
     "Login.svelte": 1,
     "Logs.svelte": 9,
     "Settings.svelte": 15,
@@ -18,8 +17,7 @@
     "components/config/sections/forms/MihomoDnsForm.svelte": 2,
     "components/config/sections/forms/MihomoInboundsForm.svelte": 2,
     "components/config/sections/forms/XrayDnsForm.svelte": 2,
-    "components/config/sections/forms/XrayInboundsForm.svelte": 2,
-    "components/editor/BackupSidebar.svelte": 2
+    "components/config/sections/forms/XrayInboundsForm.svelte": 2
   },
   "input": {
     "Connections.svelte": 1,
@@ -41,7 +39,6 @@
     "components/config/sections/forms/XrayInboundsForm.svelte": 4,
     "components/config/sections/forms/XrayLogForm.svelte": 3,
     "components/config/sections/forms/XrayPolicyForm.svelte": 1,
-    "components/editor/FileTree.svelte": 1,
     "components/logs/XrayDevicesPanel.svelte": 1,
     "components/rules/AllKernelRulesTab.svelte": 1,
     "components/rules/RouteDiagnosticTab.svelte": 1,
@@ -52,7 +49,6 @@
     "components/config/lists/StandardSetsGroup.svelte": 1
   },
   "override": {
-    "Editor.svelte": 1,
     "Logs.svelte": 2,
     "Settings.svelte": 1,
     "components/DnsConfirmBanner.svelte": 2,
@@ -88,10 +84,8 @@
     "components/PingTargetQuickMenu.svelte": 1,
     "components/ResponsiveSidebarPanel.svelte": 1,
     "components/Terminal.svelte": 2,
-    "components/editor/BackupSidebar.svelte": 1,
     "components/editor/CodeMirrorEditor.svelte": 2,
     "components/editor/EditorTabs.svelte": 1,
-    "components/editor/FileTree.svelte": 6,
     "components/network/ClientExitIpBadge.svelte": 2,
     "components/rules/RouteDiagnosticTab.svelte": 5
   },
@@ -100,7 +94,6 @@
     "components/config/groups/GroupCard.svelte": 1,
     "components/config/lists/SourceGroup.svelte": 1,
     "components/config/lists/StandardSetsGroup.svelte": 1,
-    "components/editor/FileTree.svelte": 1,
     "components/rules/AllKernelRulesTab.svelte": 1,
     "components/rules/RouteDiagnosticTab.svelte": 1
   }
