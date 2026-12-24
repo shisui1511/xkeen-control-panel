@@ -674,6 +674,7 @@ test(
     await expect(amneziaHint).toBeVisible({ timeout: T.action });
     await expect(amneziaHint).toContainText('Amnezia Self-hosted');
     await expect(amneziaHint).toContainText('Amnezia Premium');
+    await expect(amneziaHint).toContainText(/Файлы конфигурации|Configuration files/i);
     await expect(submit).toBeDisabled();
 
     await input.fill(uniqueLink());
@@ -895,8 +896,10 @@ async function verifyAmneziaFileAndCloudToken(page: Page): Promise<void> {
   const err = page.getByTestId('nodes-preview-error');
   await expect(err).toBeVisible({ timeout: T.action });
   await expect(err.locator('strong')).toContainText(
-    /Ключ Amnezia Premium \/ Free ещё не активирован|Amnezia Premium \/ Free key is not activated yet/
+    /Ключ подписки.*Amnezia Premium \/ Free|Amnezia Premium \/ Free.*Subscription Key/
   );
+  await expect(err).toContainText('Amnezia Self-hosted');
+  await expect(err).toContainText(/Файлы конфигурации|Configuration Files/i);
   await err.locator('details summary').click();
   await expect(err.locator('details')).toContainText('vpn_cloud_activation_required');
   await expect(page.getByTestId('nodes-add-submit')).toBeDisabled();

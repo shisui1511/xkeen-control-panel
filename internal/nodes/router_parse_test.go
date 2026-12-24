@@ -1202,7 +1202,24 @@ func rtTestAWG206VPNWrappersPositive(t *testing.T) string {
 	}
 
 	rtTestAWG206ServersBackup(t, privKey, pubKey)
+	rtTestAWG206VPNUnpackedFormats(t)
 	return uncompVPN
+}
+
+func rtTestAWG206VPNUnpackedFormats(t *testing.T) {
+	t.Helper()
+	sbDoc := `{"outbounds":[{"type":"vless","tag":"sb1","server":"node2.example","server_port":443,"uuid":"11111111-1111-4111-8111-111111111111"}]}`
+	if rSB, _, _, err := ParseVPN(rtPackVPN(t, uint32(len(sbDoc)), []byte(sbDoc)), MaxInputBytes); err != nil || len(rSB.Nodes) != 1 || rSB.Nodes[0].Protocol != "vless" {
+		t.Fatalf("vpn:// sing-box JSON: nodes=%+v err=%v", rSB.Nodes, err)
+	}
+	clashDoc := "proxies:\n  - name: C1\n    type: socks5\n    server: node3.example\n    port: 1080\n"
+	if rCL, _, _, err := ParseVPN("vpn://"+base64.RawURLEncoding.EncodeToString([]byte(clashDoc)), MaxInputBytes); err != nil || len(rCL.Nodes) != 1 || rCL.Nodes[0].Protocol != "socks" {
+		t.Fatalf("vpn:// Clash YAML: nodes=%+v err=%v", rCL.Nodes, err)
+	}
+	linksDoc := "vless://11111111-1111-4111-8111-111111111111@node4.example:443?security=none#L1\n"
+	if rLN, _, _, err := ParseVPN(rtPackVPN(t, uint32(len(linksDoc)), []byte(linksDoc)), MaxInputBytes); err != nil || len(rLN.Nodes) != 1 || rLN.Nodes[0].Name != "L1" {
+		t.Fatalf("vpn:// share links: nodes=%+v err=%v", rLN.Nodes, err)
+	}
 }
 
 func rtTestAWG206ServersBackup(t *testing.T, privKey, pubKey string) {

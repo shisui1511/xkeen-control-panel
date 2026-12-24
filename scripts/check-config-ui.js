@@ -557,6 +557,35 @@ for (const lang of ["ru", "en"]) {
     checked === CODES.length + 1,
     `${lang}.json: проверены не все коды (${checked} из ${CODES.length + 1})`,
   );
+  // AWG2-06: явное разделение Amnezia Self-hosted и Amnezia Premium / Free с указанием .conf и ядер
+  for (const key of ["cfg.nodes.add_placeholder", "cfg.nodes.add_placeholder_touch"]) {
+    const val = String(dict[key] ?? "");
+    expect(
+      val.includes("Amnezia Self-hosted") &&
+        val.includes("Amnezia Premium") &&
+        val.includes(".conf"),
+      `${lang}.json: ${key} должен явно называть vpn:// (Amnezia Self-hosted) и .conf (Amnezia Premium)`,
+    );
+  }
+  const amnHint = String(dict["cfg.nodes.add_amnezia_hint"] ?? "");
+  expect(
+    amnHint.includes("Amnezia Self-hosted") &&
+      amnHint.includes("Amnezia Premium") &&
+      amnHint.includes(".conf") &&
+      amnHint.includes("Mihomo") &&
+      amnHint.includes("Xray"),
+    `${lang}.json: cfg.nodes.add_amnezia_hint должен разделять Amnezia Self-hosted и Amnezia Premium / Free по ядрам`,
+  );
+  const cloudTitle = String(dict["cfg.nodes.err.vpn_cloud_activation_required.title"] ?? "");
+  const cloudHint = String(dict["cfg.nodes.err.vpn_cloud_activation_required.hint"] ?? "");
+  expect(
+    cloudTitle.includes("Amnezia Premium") &&
+      cloudHint.includes("Amnezia Self-hosted") &&
+      cloudHint.includes("AmneziaVPN") &&
+      cloudHint.includes(".conf") &&
+      cloudHint.includes("Mihomo"),
+    `${lang}.json: cfg.nodes.err.vpn_cloud_activation_required должен объяснять отличие от Amnezia Self-hosted и скачивание .conf в AmneziaVPN`,
+  );
   // счётчики через $tp: все три формы в словаре
   for (const base of [
     "cfg.nodes.preview_my",
