@@ -778,5 +778,42 @@ func TestRouterKernelVersions(t *testing.T) {
 			t.Errorf("selectPreviewKernelRelease(only draft): ver=%q tag=%q note=%q fallback=%v",
 				ver, tag, noteKind, needFallback)
 		}
+
+		// 5) Защита действия «Переустановить» на канале preview от скрытого даунгрейда и валидация тегов релиза.
+		for _, validTag := range []string{"v26.12.22", "v1.19.35", "Prerelease-Alpha"} {
+			if !isValidKernelReleaseTag(validTag) {
+				t.Errorf("isValidKernelReleaseTag(%q) = false, ожидалось true", validTag)
+			}
+		}
+		for _, badTag := range []string{"", "../v26.12.22", "v26.12.22/evil", "v26.12.22\\evil", "v26.12.22?x=1", "v26.12.22#f", "v26.12.22\n"} {
+			if isValidKernelReleaseTag(badTag) {
+				t.Errorf("isValidKernelReleaseTag(%q) = true, ожидалось false", badTag)
+			}
+		}
+
+		ks := NewKernelService(t.TempDir())
+		ks.mu.Lock()
+		xk := ks.kernels["xray"]
+		xk.Channel = "preview"
+		xk.CurrentVersion = "26.12.22"
+		xk.LatestVersion = "26.9.30"
+		xk.LatestTag = "v26.9.30"
+		xk.HasUpdate = false
+		xk.cachedReleaseTag = "v26.9.30"
+		xk.cachedReleaseAssets = []githubKernelAsset{{Name: "Xray-linux-64.zip"}}
+		ks.mu.Unlock()
+
+		if _, snap, _, _, rErr := ks.resolveInstallSnap("xray"); rErr != nil {
+			t.Fatalf("resolveInstallSnap(xray preview reinstall): %v", rErr)
+		} else if snap.LatestVersion != "26.12.22" || snap.LatestTag != "" || len(snap.cachedReleaseAssets) != 0 {
+			t.Errorf("resolveInstallSnap допустил откат на preview: ver=%q tag=%q assets=%d, ожидались 26.12.22/\"\"/0",
+				snap.LatestVersion, snap.LatestTag, len(snap.cachedReleaseAssets))
+		}
+		ks.mu.RLock()
+		stillLatest := ks.kernels["xray"].LatestVersion
+		ks.mu.RUnlock()
+		if stillLatest != "26.9.30" {
+			t.Errorf("resolveInstallSnap мутировал хранимый LatestVersion = %q, ожидалось 26.9.30", stillLatest)
+		}
 	})
 }

@@ -6,7 +6,10 @@ package handlers
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -829,6 +832,66 @@ func TestRouterUpdateChannels(t *testing.T) {
 		if err := checkUpdateDiskSpace(spaceDir, spaceDir, 1024, 512, 1024); err != nil {
 			t.Errorf("checkUpdateDiskSpace отклонил малый размер (1 KiB): %v", err)
 		}
+
+		// downloadAndVerifyUpdateBinary + writeLimitedStreamAtomic: constant-time сверка SHA-256
+		// по ExpectedSHA256 и гарантированная очистка временных файлов atomic-xcp-* на ветках ошибок.
+		dlDir := t.TempDir()
+		sampleBin := []byte("#!/bin/sh\necho xcp\n")
+		sum := sha256.Sum256(sampleBin)
+		realSHA := hex.EncodeToString(sum[:])
+
+		origDlFn := downloadBinaryFn
+		t.Cleanup(func() { downloadBinaryFn = origDlFn })
+		downloadBinaryFn = func(_ string, destPath string, _ progressFunc) error {
+			var gzBuf bytes.Buffer
+			zw := gzip.NewWriter(&gzBuf)
+			if _, wErr := zw.Write(sampleBin); wErr != nil {
+				return wErr
+			}
+			if cErr := zw.Close(); cErr != nil {
+				return cErr
+			}
+			zr, rErr := gzip.NewReader(&gzBuf)
+			if rErr != nil {
+				return rErr
+			}
+			zr.Multistream(false)
+			defer zr.Close()
+			return writeLimitedStreamAtomic(zr, destPath, 1024)
+		}
+
+		// Несовпадение SHA-256 -> checksum_failed и 0 оставшихся временных файлов.
+		_, badCode, _ := downloadAndVerifyUpdateBinary(dlDir, &UpdateInfo{
+			LatestVersion:  "0.34.0",
+			ExpectedSHA256: gzHash,
+		})
+		if badCode != "checksum_failed" {
+			t.Errorf("downloadAndVerifyUpdateBinary(mismatch): code=%q, ожидался checksum_failed", badCode)
+		}
+		if entries, rErr := os.ReadDir(dlDir); rErr != nil || len(entries) != 0 {
+			t.Errorf("после checksum_failed остались временные файлы в %s: %v (err=%v)", dlDir, entries, rErr)
+		}
+
+		// Превышение лимита потока в writeLimitedStreamAtomic -> ошибка и 0 оставшихся atomic-xcp-dl-*.
+		if wErr := writeLimitedStreamAtomic(bytes.NewReader(bytes.Repeat([]byte("a"), 64)), filepath.Join(dlDir, "over"), 32); wErr == nil {
+			t.Error("writeLimitedStreamAtomic не отклонил поток больше лимита")
+		}
+		if entries, rErr := os.ReadDir(dlDir); rErr != nil || len(entries) != 0 {
+			t.Errorf("после переполнения writeLimitedStreamAtomic остались файлы в %s: %v (err=%v)", dlDir, entries, rErr)
+		}
+
+		// Совпадение SHA-256 -> успешный возврат исполняемого файла 0755.
+		okPath, okCode, okMsg := downloadAndVerifyUpdateBinary(dlDir, &UpdateInfo{
+			LatestVersion:  "0.34.0",
+			ExpectedSHA256: realSHA,
+		})
+		if okCode != "" || okPath == "" {
+			t.Fatalf("downloadAndVerifyUpdateBinary(valid): code=%q msg=%q", okCode, okMsg)
+		}
+		if fi, sErr := os.Stat(okPath); sErr != nil || fi.Mode().Perm() != 0o755 {
+			t.Errorf("права проверенного бинарника = %v (err=%v), ожидались 0755", fi, sErr)
+		}
+		_ = os.Remove(okPath)
 	})
 
 	t.Run("upd2_02_03_04_scheduler_result_sse_and_backups", func(t *testing.T) {
@@ -892,10 +955,41 @@ func TestRouterUpdateChannels(t *testing.T) {
 			t.Errorf("FailedVersion не сбросился при current >= FailedVersion: %q", got)
 		}
 
-		// 3) rtenv.Active() при наличии переменной XCP_RT_*.
+		// 3) rtenv.Active() при наличии переменной XCP_RT_* блокирует запуск фоновой автоустановки в tick().
 		t.Setenv("XCP_RT_UPD2_CHECK", "1")
 		if !rtenv.Active() {
 			t.Error("rtenv.Active() вернул false при установленной XCP_RT_UPD2_CHECK=1")
+		}
+		rtDir := t.TempDir()
+		rtAPI, rtCfg, _ := newLocalUpdateAPI(t, rtDir, "0.33.0")
+		rtCfg.Lock()
+		rtCfg.UpdateAutoCheck = true
+		rtCfg.UpdateAutoInstall = true
+		rtCfg.UpdateInstallWindow = "03:00-05:00"
+		rtCfg.Unlock()
+		rtSched := NewUpdateScheduler(rtAPI)
+		rtSched.now = func() time.Time { return time.Date(2026, 10, 20, 3, 30, 0, 0, time.Local) }
+		var rtInstallCalls atomic.Int32
+		rtSched.check = func(ch, cur string) (*UpdateInfo, error) {
+			return &UpdateInfo{
+				CurrentVersion: cur,
+				LatestVersion:  "0.34.0",
+				Channel:        ch,
+				HasUpdate:      true,
+				PublishedAt:    oldPub,
+				AutoReleases:   []autoRelease{{Version: "0.34.0", PublishedAt: oldPub}},
+			}, nil
+		}
+		rtSched.install = func(_, _ string) bool {
+			rtInstallCalls.Add(1)
+			return true
+		}
+		rtSched.tick()
+		if got := rtInstallCalls.Load(); got != 0 {
+			t.Errorf("UpdateScheduler.tick() вызвал install %d раз при активном XCP_RT_*, ожидалось 0", got)
+		}
+		if !rtSched.State().HasUpdate {
+			t.Error("UpdateScheduler.tick() при XCP_RT_* не обновил состояние фоновой проверки")
 		}
 
 		// 4) update-last-result.json: одноразовое чтение auto_rollback_done в NewAPI и игнор просроченного (> 5 мин).
