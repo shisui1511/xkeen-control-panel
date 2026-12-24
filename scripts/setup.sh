@@ -236,13 +236,130 @@ latest_beta_tag() {
   '
 }
 
-# Получить версию канала Предварительный: последний тег -beta.N, а если после
+# extract_non_draft_release_tags — читает JSON-массив релизов GitHub со stdin
+# и печатает tag_name всех не-черновых релизов (игнорируя "draft": true, в том
+# числе вложенные объекты и упоминания в тексте body). Только POSIX/BusyBox awk.
+extract_non_draft_release_tags() {
+  awk '
+    BEGIN {
+      depth = 0
+      arr_depth = 0
+      obj_arr_depth = 0
+      in_str = 0
+      str_buf = ""
+      state = 0
+      cur_key = ""
+      tag = ""
+      draft = 0
+    }
+    {
+      s = $0
+      while (length(s) > 0) {
+        if (in_str) {
+          if (match(s, /\\.|"/)) {
+            if (RLENGTH == 1) {
+              str_buf = str_buf substr(s, 1, RSTART - 1)
+              s = substr(s, RSTART + 1)
+              in_str = 0
+              if (depth == 1 && arr_depth == obj_arr_depth) {
+                if (state == 0) {
+                  cur_key = str_buf
+                  state = 1
+                } else if (state == 2) {
+                  if (cur_key == "tag_name") tag = str_buf
+                  state = 0
+                  cur_key = ""
+                }
+              }
+            } else {
+              str_buf = str_buf substr(s, 1, RSTART + RLENGTH - 1)
+              s = substr(s, RSTART + RLENGTH)
+            }
+          } else {
+            str_buf = str_buf s
+            s = ""
+          }
+          continue
+        }
+
+        sub(/^[[:space:]]+/, "", s)
+        if (s == "") break
+        ch = substr(s, 1, 1)
+
+        if (ch == "\"") {
+          in_str = 1
+          str_buf = ""
+          s = substr(s, 2)
+        } else if (ch == "{") {
+          depth++
+          if (depth == 1) {
+            obj_arr_depth = arr_depth
+            tag = ""
+            draft = 0
+            state = 0
+            cur_key = ""
+          }
+          s = substr(s, 2)
+        } else if (ch == "}") {
+          if (depth == 1) {
+            if (tag != "" && !draft) print tag
+            tag = ""
+            draft = 0
+            state = 0
+            cur_key = ""
+          }
+          if (depth > 0) depth--
+          if (depth == 1 && arr_depth == obj_arr_depth && state == 2) {
+            state = 0
+            cur_key = ""
+          }
+          s = substr(s, 2)
+        } else if (ch == "[") {
+          arr_depth++
+          s = substr(s, 2)
+        } else if (ch == "]") {
+          if (arr_depth > 0) arr_depth--
+          if (depth == 1 && arr_depth == obj_arr_depth && state == 2) {
+            state = 0
+            cur_key = ""
+          }
+          s = substr(s, 2)
+        } else if (ch == ":") {
+          if (depth == 1 && arr_depth == obj_arr_depth && state == 1) {
+            state = 2
+          }
+          s = substr(s, 2)
+        } else if (ch == ",") {
+          if (depth == 1 && arr_depth == obj_arr_depth) {
+            state = 0
+            cur_key = ""
+          }
+          s = substr(s, 2)
+        } else {
+          if (match(s, /^[^[:space:],}\]]+/)) {
+            tok = substr(s, 1, RLENGTH)
+            s = substr(s, RLENGTH + 1)
+            if (depth == 1 && arr_depth == obj_arr_depth && state == 2) {
+              if (cur_key == "draft" && tok == "true") draft = 1
+              state = 0
+              cur_key = ""
+            }
+          } else {
+            s = substr(s, 2)
+          }
+        }
+      }
+    }
+  '
+}
+
+# Получить версию канала Предварительный: последний не-черновой тег -beta.N, а если после
 # него уже вышел stable той же или более новой версии — stable (как канал beta в панели)
 get_latest_beta_version() {
   local json beta stable
   json=$(curl -s --connect-timeout 5 --max-time 10 "https://api.github.com/repos/${REPO}/releases?per_page=30" || echo "")
   [ -n "$json" ] || { echo ""; return; }
-  beta=$(echo "$json" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/' \
+  beta=$(printf '%s\n' "$json" | extract_non_draft_release_tags \
     | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$' | latest_beta_tag)
   stable=$(get_latest_stable_version)
   pick_beta "$beta" "$stable"
@@ -428,6 +545,8 @@ EOF
 }
 
 # Синхронизация update_channel в существующем config.json с выбранным каналом.
+# Если ключа в старом config.json нет, он атомарно вставляется после первой «{»
+# (корректно обрабатывается и пустой объект «{}» без висячей запятой).
 # Вызывается только при установке, обновлении или переключении канала.
 sync_config_update_channel() {
   local config_file
@@ -438,16 +557,187 @@ sync_config_update_channel() {
     stable|beta) ;;
     *) return 0 ;;
   esac
-  grep -q '"update_channel"[[:space:]]*:' "$config_file" 2>/dev/null || return 0
 
   tmp_file="${config_file}.tmp.$$"
-  if sed 's/\("update_channel"[[:space:]]*:[[:space:]]*\)"[^"]*"/\1"'"$CHANNEL"'"/' "$config_file" > "$tmp_file"; then
-    chmod 600 "$tmp_file" 2>/dev/null || true
-    mv -f "$tmp_file" "$config_file"
-  else
+  if grep -q '"update_channel"[[:space:]]*:' "$config_file" 2>/dev/null; then
+    if sed 's/\("update_channel"[[:space:]]*:[[:space:]]*\)"[^"]*"/\1"'"$CHANNEL"'"/' "$config_file" > "$tmp_file"; then
+      chmod 600 "$tmp_file" 2>/dev/null || true
+      mv -f "$tmp_file" "$config_file"
+      return 0
+    fi
     rm -f "$tmp_file"
     return 1
   fi
+
+  if awk -v ch="$CHANNEL" '
+    {
+      buf = (NR == 1 ? $0 : buf "\n" $0)
+    }
+    END {
+      idx = index(buf, "{")
+      if (idx == 0) {
+        exit 1
+      }
+      before = substr(buf, 1, idx)
+      after = substr(buf, idx + 1)
+      rest = after
+      sub(/^[[:space:]]*/, "", rest)
+      if (substr(rest, 1, 1) == "}") {
+        printf "%s\n  \"update_channel\": \"%s\"\n%s\n", before, ch, rest
+      } else if (substr(after, 1, 1) == "\n" || substr(after, 1, 1) == "\r") {
+        printf "%s\n  \"update_channel\": \"%s\",%s\n", before, ch, after
+      } else {
+        printf "%s\"update_channel\": \"%s\", %s\n", before, ch, rest
+      }
+    }
+  ' "$config_file" > "$tmp_file"; then
+    chmod 600 "$tmp_file" 2>/dev/null || true
+    mv -f "$tmp_file" "$config_file"
+    return 0
+  fi
+
+  rm -f "$tmp_file"
+  return 1
+}
+
+# Сохранение резервной копии бинарника панели в $INSTALL_DIR/backup/ в формате
+# xcp.bak.<unix>[.<ver>], совместимом с internal/handlers/update_backups.go.
+save_panel_backup() {
+  local src_bin
+  local old_ver
+  local backup_dir
+  local clean_ver
+  local ts
+  local exists
+  local cand
+  local name
+  local dst
+  local tmp
+
+  src_bin="$1"
+  old_ver="$2"
+  [ -f "$src_bin" ] || return 0
+
+  backup_dir="$INSTALL_DIR/backup"
+  mkdir -p "$backup_dir" || return 1
+
+  clean_ver=$(printf '%s' "$old_ver" | tr -d '[:space:]')
+  clean_ver="${clean_ver#v}"
+  clean_ver="${clean_ver%%+*}"
+  case "$clean_ver" in
+    ""|"неизвестна"|"неустановлена")
+      clean_ver=""
+      ;;
+    *)
+      if ! printf '%s\n' "$clean_ver" | grep -Eq '^[0-9A-Za-z.-]+$'; then
+        clean_ver=""
+      fi
+      ;;
+  esac
+
+  ts=$(date +%s 2>/dev/null || echo 0)
+  while :; do
+    exists=0
+    for cand in "$backup_dir/xcp.bak.$ts" "$backup_dir/xcp.bak.${ts}".*; do
+      if [ -e "$cand" ]; then
+        exists=1
+        break
+      fi
+    done
+    [ "$exists" -eq 0 ] && break
+    ts=$((ts + 1))
+  done
+
+  if [ -n "$clean_ver" ]; then
+    name="xcp.bak.${ts}.${clean_ver}"
+  else
+    name="xcp.bak.${ts}"
+  fi
+  dst="$backup_dir/$name"
+  tmp="${dst}.tmp.$$"
+  if cp "$src_bin" "$tmp" && chmod 755 "$tmp" && mv -f "$tmp" "$dst"; then
+    log_install "Saved panel backup at $dst"
+    return 0
+  fi
+  rm -f "$tmp"
+  warn "Не удалось сохранить резервную копию в $dst"
+  return 1
+}
+
+# Ротация резервных копий панели в $INSTALL_DIR/backup/: оставляет не более
+# keep (по умолчанию 5) новейших по <unix> копий xcp.bak.* (POSIX/BusyBox).
+prune_panel_backups() {
+  local keep
+  local backup_dir
+  local f
+  local base
+  local old_name
+
+  keep="${1:-5}"
+  backup_dir="$INSTALL_DIR/backup"
+  [ -d "$backup_dir" ] || return 0
+
+  for f in "$backup_dir"/xcp.bak.*; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    base=${f##*/}
+    printf '%s\n' "$base"
+  done | awk -v keep="$keep" '
+    /^xcp\.bak\.[0-9]+(\.[0-9A-Za-z.-]+)?$/ {
+      s = substr($0, 9)
+      sub(/\..*$/, "", s)
+      n++
+      ts[n] = s + 0
+      name[n] = $0
+    }
+    END {
+      for (i = 1; i <= n; i++) {
+        for (j = i + 1; j <= n; j++) {
+          if (ts[j] > ts[i] || (ts[j] == ts[i] && name[j] > name[i])) {
+            t = ts[i]; ts[i] = ts[j]; ts[j] = t
+            nm = name[i]; name[i] = name[j]; name[j] = nm
+          }
+        }
+      }
+      for (i = keep + 1; i <= n; i++) {
+        print name[i]
+      }
+    }
+  ' | while IFS= read -r old_name; do
+    [ -n "$old_name" ] && rm -f -- "$backup_dir/$old_name"
+  done
+}
+
+# Восстановление прежнего состояния канала ($INSTALL_DIR/channel и config.json)
+# при ошибке обновления или провале проверки API.
+restore_channel_state() {
+  local had_file
+  local prev_file
+  local prev_cfg
+  had_file="$1"
+  prev_file="$2"
+  prev_cfg="$3"
+
+  if [ "$had_file" = "true" ]; then
+    mkdir -p "$INSTALL_DIR"
+    printf '%s\n' "$prev_file" > "$INSTALL_DIR/channel"
+  else
+    rm -f "$INSTALL_DIR/channel"
+  fi
+
+  case "$prev_cfg" in
+    stable|beta)
+      CHANNEL="$prev_cfg"
+      sync_config_update_channel
+      ;;
+    *)
+      case "$prev_file" in
+        stable|beta)
+          CHANNEL="$prev_file"
+          sync_config_update_channel
+          ;;
+      esac
+      ;;
+  esac
 }
 
 # Текст init-скрипта службы (в stdout). Остановка и перезапуск — свои, а не из
@@ -588,6 +878,7 @@ fetch_to() {
 try_download() {
   local url
   url="$1"
+  rm -f "$TEMP_BIN" "${TEMP_BIN}.gz"
   if command -v gunzip >/dev/null 2>&1 && fetch_to "${url}.gz" "${TEMP_BIN}.gz"; then
     if gunzip -c "${TEMP_BIN}.gz" >"$TEMP_BIN" 2>/dev/null; then
       rm -f "${TEMP_BIN}.gz"
@@ -596,7 +887,11 @@ try_download() {
     rm -f "$TEMP_BIN"
   fi
   rm -f "${TEMP_BIN}.gz"
-  fetch_to "$url" "$TEMP_BIN"
+  if fetch_to "$url" "$TEMP_BIN"; then
+    return 0
+  fi
+  rm -f "$TEMP_BIN" "${TEMP_BIN}.gz"
+  return 1
 }
 
 # download_from_sources URL — GitHub Releases, затем прокси GitHub. Источник
@@ -847,9 +1142,9 @@ offer_password_setup() {
 _apply_binary() {
   local source_label
   source_label="$1"
-  verify_checksum "$TEMP_BIN" "$LATEST_VER" || { rm -f "$TEMP_BIN"; return 1; }
-  chmod +x "$TEMP_BIN"
-  mv "$TEMP_BIN" "$BIN_PATH"
+  verify_checksum "$TEMP_BIN" "$LATEST_VER" || { rm -f "$TEMP_BIN" "${TEMP_BIN}.gz"; return 1; }
+  chmod +x "$TEMP_BIN" || { rm -f "$TEMP_BIN" "${TEMP_BIN}.gz"; return 1; }
+  mv -f "$TEMP_BIN" "$BIN_PATH" || { rm -f "$TEMP_BIN" "${TEMP_BIN}.gz"; return 1; }
   ok "Бинарник установлен (источник: $source_label)"
   log_install "Installed version $LATEST_VER from $source_label"
   return 0
@@ -859,7 +1154,9 @@ _apply_binary() {
 install_binary() {
   mkdir -p "$INSTALL_DIR"
   mkdir -p "$(dirname "$BIN_PATH")"
-  TEMP_BIN="/tmp/${BINARY}.new"
+  # Временный файл на той же ФС, что и $BIN_PATH: mv -f делает атомарный rename(2) без Text file busy.
+  TEMP_BIN="${BIN_PATH}.new.$$"
+  rm -f "$TEMP_BIN" "${TEMP_BIN}.gz"
 
   info "Определяем версию..."
   LATEST_VER=$(get_release_version)
@@ -869,21 +1166,28 @@ install_binary() {
     return 1
   fi
   info "Версия: $LATEST_VER"
-  
+
   local cur_ver
+  local cur_clean
+  local latest_clean
   cur_ver=$(get_version)
-  if [ "$cur_ver" = "$LATEST_VER" ]; then
+  cur_clean="${cur_ver#v}"
+  latest_clean="${LATEST_VER#v}"
+  if [ -n "$cur_clean" ] && [ "$cur_clean" = "$latest_clean" ]; then
     ok "Уже установлена последняя версия: $LATEST_VER"
     log_install "Already up to date: version $LATEST_VER"
     return 2
   fi
 
-  local url
+  if download_from_sources "$(get_github_releases_url "$LATEST_VER")"; then
+    if _apply_binary "$DOWNLOAD_SOURCE"; then
+      return 0
+    fi
+    rm -f "$TEMP_BIN" "${TEMP_BIN}.gz"
+    return 1
+  fi
 
-  download_from_sources "$(get_github_releases_url "$LATEST_VER")" && {
-    _apply_binary "$DOWNLOAD_SOURCE" && return 0 || return 1
-  }
-
+  rm -f "$TEMP_BIN" "${TEMP_BIN}.gz"
   error "Все источники недоступны. Проверьте интернет"
   log_install "Error: all download sources failed"
   return 1
@@ -940,13 +1244,29 @@ do_install() {
   create_config "$chosen_port"
   echo "$CHANNEL" > "$INSTALL_DIR/channel"
   sync_config_update_channel
-  
+
+  local prev_version
+  local prev_bin_tmp
+  prev_version=""
+  prev_bin_tmp=""
+  if [ -f "$BIN_PATH" ]; then
+    prev_version=$(get_version)
+    prev_bin_tmp="${BIN_PATH}.prev.$$"
+    cp "$BIN_PATH" "$prev_bin_tmp" 2>/dev/null || prev_bin_tmp=""
+  fi
+
   install_binary
   local install_status=$?
   if [ $install_status -eq 1 ]; then
+    rm -f "$prev_bin_tmp"
     error "Установка прервана из-за ошибки скачивания или проверки контрольной суммы"
     return 1
   fi
+
+  if [ $install_status -eq 0 ] && [ -n "$prev_bin_tmp" ] && [ -f "$prev_bin_tmp" ]; then
+    save_panel_backup "$prev_bin_tmp" "$prev_version" && prune_panel_backups
+  fi
+  rm -f "$prev_bin_tmp"
   
   create_init_script
   
@@ -998,15 +1318,25 @@ do_update() {
   log_install "Starting update from $old_version, channel: $CHANNEL"
 
   detect_arch
+  local had_channel_file
+  local prev_file_channel
   local prev_cfg_channel
+  had_channel_file="false"
+  prev_file_channel=""
+  if [ -f "$INSTALL_DIR/channel" ]; then
+    had_channel_file="true"
+    prev_file_channel=$(tr -d '[:space:]' < "$INSTALL_DIR/channel")
+  fi
   prev_cfg_channel=$(extract_config_json_string "$INSTALL_DIR/config.json" "update_channel")
+
+  mkdir -p "$INSTALL_DIR"
   echo "$CHANNEL" > "$INSTALL_DIR/channel"
   sync_config_update_channel
 
   # Init-скрипт — из этой версии setup.sh, в том числе когда бинарник актуален:
   # так существующая установка получает новую остановку и перезапуск службы
   create_init_script
-  
+
   cp "$BIN_PATH" "${BIN_PATH}.bak"
   log_install "Created backup of current binary at ${BIN_PATH}.bak"
 
@@ -1014,44 +1344,49 @@ do_update() {
   local install_status=$?
   if [ $install_status -eq 1 ]; then
     error "Обновление прервано: не удалось скачать бинарник"
-    mv "${BIN_PATH}.bak" "$BIN_PATH"
+    mv -f "${BIN_PATH}.bak" "$BIN_PATH"
+    restore_channel_state "$had_channel_file" "$prev_file_channel" "$prev_cfg_channel"
     return 1
   fi
-  
+
   if [ $install_status -eq 2 ]; then
     rm -f "${BIN_PATH}.bak"
-    if [ -f "$INSTALL_DIR/config.json" ] && [ "$prev_cfg_channel" != "$CHANNEL" ] && service_uses_install_dir; then
+    if [ -f "$INSTALL_DIR/config.json" ] && { [ "$prev_cfg_channel" != "$CHANNEL" ] || [ "${CHANNEL_RESTART_PENDING:-false}" = "true" ]; } && service_uses_install_dir; then
       stop_service && start_service
     fi
+    CHANNEL_RESTART_PENDING="false"
     return 0
   fi
 
   stop_service
   start_service
+  CHANNEL_RESTART_PENDING="false"
 
   local port
   port=$(grep -o '"port":[[:space:]]*[0-9]*' "$INSTALL_DIR/config.json" 2>/dev/null | grep -o '[0-9]*' || echo "$DEFAULT_PORT")
-  
+
   if poll_api "$port"; then
     local new_version
     new_version=$(get_version)
     ok "Обновлено успешно: ${old_version} → ${new_version}"
     log_install "Updated successfully: $old_version -> $new_version"
+    save_panel_backup "${BIN_PATH}.bak" "$old_version" && prune_panel_backups
     rm -f "${BIN_PATH}.bak"
     return 0
   else
     error "Критическая ошибка: Новая версия не отвечает на запросы API!"
     error "Выполняется автоматический откат к предыдущей рабочей версии..."
     log_install "API polling failed. Executing automatic rollback to backup version"
-    
+
     stop_service
-    mv "${BIN_PATH}.bak" "$BIN_PATH"
+    mv -f "${BIN_PATH}.bak" "$BIN_PATH"
     chmod +x "$BIN_PATH"
+    restore_channel_state "$had_channel_file" "$prev_file_channel" "$prev_cfg_channel"
     # init-скрипт не откатывается: он не зависит от версии бинарника, а его .bak
     # может остаться от давней установки
 
     start_service
-    
+
     if poll_api "$port"; then
       ok "Откат выполнен успешно. Восстановлена версия: ${old_version}"
       log_install "Rollback succeeded. Restored version: $old_version"
@@ -1468,17 +1803,29 @@ manage_service_menu() {
 }
 
 switch_channel() {
-  if [ "$CHANNEL" = "stable" ]; then
-    CHANNEL="beta"
+  local no_restart
+  no_restart="${1:-false}"
+
+  if [ "${CHANNEL_SET_BY_ARG:-false}" = "true" ]; then
+    check_channel
+  else
+    if [ "$CHANNEL" = "stable" ]; then
+      CHANNEL="beta"
+    else
+      CHANNEL="stable"
+    fi
+  fi
+
+  if [ "$CHANNEL" = "beta" ]; then
     ok "Канал переключен на Предварительный (новые версии до выхода в Основной)"
   else
-    CHANNEL="stable"
     ok "Канал переключен на Основной (проверенные версии)"
   fi
+
   mkdir -p "$INSTALL_DIR"
   echo "$CHANNEL" > "$INSTALL_DIR/channel"
   sync_config_update_channel
-  if service_uses_install_dir; then
+  if [ "$no_restart" != "true" ] && service_uses_install_dir; then
     stop_service && start_service
   fi
 }
@@ -1542,6 +1889,11 @@ parse_args() {
         ACTION="init-script"
         shift
         ;;
+      --switch-channel)
+        INTERACTIVE="false"
+        ACTION="switch_channel"
+        shift
+        ;;
       --purge)
         ARG_PURGE="true"
         shift
@@ -1549,6 +1901,7 @@ parse_args() {
       --channel|-c)
         if [ -n "$2" ]; then
           CHANNEL="$2"
+          CHANNEL_SET_BY_ARG="true"
           shift 2
         else
           error "Параметр --channel требует значение (stable/beta)"
@@ -1568,16 +1921,17 @@ parse_args() {
         print_banner
         printf "Использование: setup.sh [ОПЦИИ]\n\n"
         printf "Опции:\n"
-        printf "  -i, --install      Установка панели (неинтерактивно)\n"
-        printf "  -u, --update       Обновление панели\n"
-        printf "  -d, --uninstall    Удаление панели\n"
-        printf "      --purge        С --uninstall: удалить и данные панели (пароль, TLS, сессии)\n"
-        printf "  -r, --restart      Перезапуск службы панели\n"
-        printf "  -s, --status       Проверить статус службы\n"
-        printf "      --init-script  Пересоздать init-скрипт службы (без загрузки и перезапуска)\n"
-        printf "  -c, --channel CH   Канал обновления (stable/beta)\n"
-        printf "  -p, --port PORT    Порт для веб-интерфейса панели\n"
-        printf "  -h, --help         Показать эту справку\n\n"
+        printf "  -i, --install         Установка панели (неинтерактивно)\n"
+        printf "  -u, --update          Обновление панели\n"
+        printf "  -d, --uninstall       Удаление панели\n"
+        printf "      --purge           С --uninstall: удалить и данные панели (пароль, TLS, сессии)\n"
+        printf "  -r, --restart         Перезапуск службы панели\n"
+        printf "  -s, --status          Проверить статус службы\n"
+        printf "      --init-script     Пересоздать init-скрипт службы (без загрузки и перезапуска)\n"
+        printf "      --switch-channel  Переключить канал обновлений (без -c — на противоположный)\n"
+        printf "  -c, --channel CH      Канал обновления (stable/beta)\n"
+        printf "  -p, --port PORT       Порт для веб-интерфейса панели\n"
+        printf "  -h, --help            Показать эту справку\n\n"
         exit 0
         ;;
       *)
@@ -1600,6 +1954,8 @@ parse_args() {
 
 INTERACTIVE="true"
 CHANNEL="stable"
+CHANNEL_SET_BY_ARG="false"
+CHANNEL_RESTART_PENDING="false"
 ARG_PORT=""
 ARG_PURGE="false"
 
@@ -1661,6 +2017,10 @@ if [ "$INTERACTIVE" = "false" ]; then
       create_init_script
       exit $?
       ;;
+    switch_channel)
+      switch_channel
+      exit $?
+      ;;
     *)
       # По умолчанию ставим stable
       do_install
@@ -1688,8 +2048,28 @@ if [ -f "$BIN_PATH" ]; then
         continue
         ;;
       3)
-        switch_channel
-        continue
+        CHANNEL_SET_BY_ARG="false"
+        switch_channel "true"
+        CHANNEL_RESTART_PENDING="true"
+        if [ "$CHANNEL" = "beta" ]; then
+          _ch_label="Предварительный"
+        else
+          _ch_label="Основной"
+        fi
+        printf "\nУстановить актуальную версию канала «%s» сейчас? [Y/n]: " "$_ch_label"
+        read response < "$TTY_DEV" || response="n"
+        case "$response" in
+          [Nn]*)
+            if service_uses_install_dir; then
+              stop_service && start_service
+            fi
+            CHANNEL_RESTART_PENDING="false"
+            ;;
+          *)
+            do_update
+            CHANNEL_RESTART_PENDING="false"
+            ;;
+        esac
         ;;
       4)
         printf "\nПереустановить панель и сбросить конфиг? [y/N]: "
@@ -1720,7 +2100,7 @@ if [ -f "$BIN_PATH" ]; then
         ;;
     esac
     printf "\n${CYAN}Нажмите Enter для продолжения...${NC}"
-    read dummy < /dev/tty || true
+    read dummy < "$TTY_DEV" || true
   done
 else
   # Режим «Мастер установки»

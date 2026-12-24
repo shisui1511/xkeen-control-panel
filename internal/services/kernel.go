@@ -312,6 +312,10 @@ type KernelInfo struct {
 	// фронтенд подбирает перевод. Пусто вне failed и для сбоев без своего кода
 	// (скачивание, распаковка, замена) — их показывает текст Message.
 	ErrorKind string `json:"error_kind,omitempty"`
+	// NoteKind — код информационной заметки проверки канала (например,
+	// no_prerelease_yet на канале preview при отсутствии актуального пре-релиза).
+	// Фронтенд переводит его без сырого английского текста в Message.
+	NoteKind string `json:"note_kind,omitempty"`
 	// BackupVersion — версия последнего бэкапа («Откатить на vX»). Читается из
 	// имени файла в .backup, без запуска бинарников; пусто, если версия в имени
 	// не закодирована.
@@ -513,6 +517,13 @@ const (
 	KernelErrorNoRelease = "no_release"
 	// KernelErrorUnsupportedArch — версия известна, а сборки для архитектуры нет.
 	KernelErrorUnsupportedArch = "unsupported_arch"
+)
+
+// Информационные заметки проверки канала ядра (KernelInfo.NoteKind).
+const (
+	// KernelNoteNoPrereleaseYet — на канале preview нет пре-релиза новее
+	// последнего стабильного релиза (или пре-релизов в окне нет совсем).
+	KernelNoteNoPrereleaseYet = "no_prerelease_yet"
 )
 
 // ErrKernelBusy — над ядром уже идёт установка, откат или загрузка файла.
@@ -870,6 +881,7 @@ func (s *KernelService) SetChannel(name, channel string) error {
 	k.AheadOfLatest = false
 	k.Message = ""
 	k.ErrorKind = ""
+	k.NoteKind = ""
 	k.Status = "checking"
 	s.mu.Unlock()
 
@@ -1139,7 +1151,8 @@ func isRollingBuild(v string) bool {
 }
 
 // kernelHasUpdate — предлагать ли latest вместо current. У плавающей сборки нет
-// порядка версий: обновление — любой другой коммит.
+// порядка версий: обновление — любой другой коммит, а при переходе с alpha на
+// стабильный SemVer флаг HasUpdate выключен (работает AheadOfLatest).
 func kernelHasUpdate(latest, current string) bool {
 	switch {
 	case latest == "":
@@ -1152,20 +1165,20 @@ func kernelHasUpdate(latest, current string) bool {
 		return latest != current
 	case isValidSemver(current):
 		return compareSemver(latest, current) > 0
+	case isRollingBuild(current):
+		return false
 	default:
 		return true
 	}
 }
 
-// kernelAheadOfLatest — установленная сборка новее последнего stable-релиза.
-// Только для канала stable и только для semver: у плавающих alpha-сборок нет
-// порядка версий, а на preview «новее latest» — это просто другая ветка релизов.
+// kernelAheadOfLatest — установленная сборка новее последнего stable-релиза
+// (включая плавающую alpha-сборку, оставшуюся после переключения на канал stable).
 func kernelAheadOfLatest(channel, latest, current string) bool {
-	return channel == "stable" &&
-		latest != "" &&
-		!isRollingBuild(latest) &&
-		isValidSemver(current) &&
-		compareSemver(current, latest) > 0
+	if channel != "stable" || latest == "" || isRollingBuild(latest) {
+		return false
+	}
+	return isRollingBuild(current) || (isValidSemver(current) && compareSemver(current, latest) > 0)
 }
 
 // probeInstalledVersion определяет версию после замены бинарника (установка, откат,
@@ -1242,16 +1255,23 @@ func (s *KernelService) ClaimLatestCheck(name string, ttl time.Duration) bool {
 	return true
 }
 
-// CheckLatest queries GitHub API for latest release.
+// CheckLatest queries GitHub API for latest release (использует общий кеш freshTTL).
 // ctx is used to cancel the HTTP request (e.g. on service shutdown).
 func (s *KernelService) CheckLatest(ctx context.Context, name string) error {
-	return s.checkLatest(ctx, name, false)
+	return s.checkLatest(ctx, name, false, false)
+}
+
+// CheckLatestForce принудительно обновляет сведения о последнем релизе ядра
+// через условный запрос GitHub API (If-None-Match / ETag) в обход freshTTL.
+func (s *KernelService) CheckLatestForce(ctx context.Context, name string) error {
+	return s.checkLatest(ctx, name, false, true)
 }
 
 // checkLatest — проверка последнего релиза. При quiet=true Status и Message не
 // меняются ни при старте, ни при ошибке, ни при успехе (вызов из установки, где
-// статус ведёт сам установщик); Latest*, HasUpdate и AheadOfLatest пишутся как обычно.
-func (s *KernelService) checkLatest(ctx context.Context, name string, quiet bool) error {
+// статус ведёт сам установщик); Latest*, HasUpdate, AheadOfLatest и NoteKind
+// пишутся как обычно.
+func (s *KernelService) checkLatest(ctx context.Context, name string, quiet, forceRefresh bool) error {
 	s.mu.Lock()
 	k := s.kernels[name]
 	if k == nil {
@@ -1264,6 +1284,7 @@ func (s *KernelService) checkLatest(ctx context.Context, name string, quiet bool
 		k.Status = "checking"
 		k.Message = "Checking for updates..."
 		k.ErrorKind = ""
+		k.NoteKind = ""
 	}
 	// Snapshot fields needed for the HTTP call
 	repo := k.Repo
@@ -1284,6 +1305,7 @@ func (s *KernelService) checkLatest(ctx context.Context, name string, quiet bool
 			kk.Status = "failed"
 			kk.Message = message
 			kk.ErrorKind = ""
+			kk.NoteKind = ""
 		}
 		s.mu.Unlock()
 		return err
@@ -1301,23 +1323,23 @@ func (s *KernelService) checkLatest(ctx context.Context, name string, quiet bool
 	var (
 		latestVersion, latestTag string
 		releaseAssets            []githubKernelAsset
+		noteKind                 string
 		fetchMsg                 string
 		fetchErr                 error
 	)
 	if channel == "stable" {
-		latestVersion, latestTag, releaseAssets, fetchMsg, fetchErr = fetchStableKernelRelease(ctx, client, githubBase, repo, previewReleaseWindow)
+		latestVersion, latestTag, releaseAssets, fetchMsg, fetchErr = fetchStableKernelRelease(ctx, client, githubBase, repo, previewReleaseWindow, forceRefresh)
 	} else {
-		latestVersion, latestTag, releaseAssets, fetchMsg, fetchErr = fetchPreviewKernelRelease(ctx, client, githubBase, repo, name, channel, previewReleaseWindow)
+		latestVersion, latestTag, releaseAssets, noteKind, fetchMsg, fetchErr = fetchPreviewKernelRelease(ctx, client, githubBase, repo, name, channel, previewReleaseWindow, forceRefresh)
 	}
 	if fetchErr != nil {
 		return fail(fetchMsg, fetchErr)
 	}
 
-	// On the preview channel, an empty result only means no prerelease tag was
-	// found within the scanned window — not that the current build is confirmed
-	// up to date. Say so explicitly instead of silently reporting "actual".
+	// Когда на канале preview выставлен код noteKind == KernelNoteNoPrereleaseYet,
+	// фронтенд показывает локализованную подсказку без сырого английского текста.
 	resultMessage := ""
-	if channel != "stable" && latestVersion == "" {
+	if channel != "stable" && latestVersion == "" && noteKind != KernelNoteNoPrereleaseYet {
 		resultMessage = fmt.Sprintf("No prerelease found in the last %d releases of %s", previewReleaseWindow, repo)
 	}
 
@@ -1336,6 +1358,7 @@ func (s *KernelService) checkLatest(ctx context.Context, name string, quiet bool
 		}
 		kk.LatestVersion = latestVersion
 		kk.LatestTag = latestTag
+		kk.NoteKind = noteKind
 		if latestTag != "" && len(releaseAssets) > 0 {
 			kk.cachedReleaseTag = latestTag
 			kk.cachedReleaseAssets = append([]githubKernelAsset(nil), releaseAssets...)
@@ -1355,57 +1378,41 @@ func (s *KernelService) checkLatest(ctx context.Context, name string, quiet bool
 	return nil
 }
 
-func fetchKernelReleasesList(ctx context.Context, client *http.Client, listURL string) ([]githubKernelRelease, string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, listURL, nil)
+func fetchKernelReleasesList(ctx context.Context, client *http.Client, listURL string, forceRefresh bool) ([]githubKernelRelease, string, error) {
+	data, status, err := utils.DefaultGitHubCache.Get(ctx, client, listURL, forceRefresh, githubReleaseBodyLimit)
 	if err != nil {
-		return nil, "Request error: " + err.Error(), err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
+		if status != 0 && status != http.StatusOK {
+			return nil, fmt.Sprintf("GitHub API HTTP %d", status), fmt.Errorf("github api: HTTP %d", status)
+		}
 		return nil, "GitHub API error: " + err.Error(), err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Sprintf("GitHub API HTTP %d", resp.StatusCode), fmt.Errorf("github api: HTTP %d", resp.StatusCode)
-	}
 	var releases []githubKernelRelease
-	if err := json.NewDecoder(io.LimitReader(resp.Body, githubReleaseBodyLimit)).Decode(&releases); err != nil {
+	if err := json.Unmarshal(data, &releases); err != nil {
 		return nil, "Parse error: " + err.Error(), err
 	}
 	return releases, "", nil
 }
 
-func fetchStableKernelRelease(ctx context.Context, client *http.Client, githubBase, repo string, window int) (string, string, []githubKernelAsset, string, error) {
+func fetchStableKernelRelease(ctx context.Context, client *http.Client, githubBase, repo string, window int, forceRefresh bool) (string, string, []githubKernelAsset, string, error) {
 	latestURL := fmt.Sprintf("%s/repos/%s/releases/latest", githubBase, repo)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
-	if err != nil {
-		return "", "", nil, "Request error: " + err.Error(), err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", "", nil, "GitHub API error: " + err.Error(), err
-	}
-	switch resp.StatusCode {
-	case http.StatusOK:
+	data, status, err := utils.DefaultGitHubCache.Get(ctx, client, latestURL, forceRefresh, githubReleaseBodyLimit)
+	if err == nil {
 		var release githubKernelRelease
-		decErr := json.NewDecoder(io.LimitReader(resp.Body, githubReleaseBodyLimit)).Decode(&release)
-		_ = resp.Body.Close()
-		if decErr != nil {
+		if decErr := json.Unmarshal(data, &release); decErr != nil {
 			return "", "", nil, "Parse error: " + decErr.Error(), decErr
 		}
 		if isValidStableRelease(release) {
 			return strings.TrimPrefix(release.TagName, "v"), release.TagName, release.Assets, "", nil
 		}
-	case http.StatusNotFound:
-		_ = resp.Body.Close()
-	default:
-		statusCode := resp.StatusCode
-		_ = resp.Body.Close()
-		return "", "", nil, fmt.Sprintf("GitHub API HTTP %d", statusCode), fmt.Errorf("github api: HTTP %d", statusCode)
+	} else if status != http.StatusNotFound {
+		if status != 0 && status != http.StatusOK {
+			return "", "", nil, fmt.Sprintf("GitHub API HTTP %d", status), fmt.Errorf("github api: HTTP %d", status)
+		}
+		return "", "", nil, "GitHub API error: " + err.Error(), err
 	}
 
 	listURL := fmt.Sprintf("%s/repos/%s/releases?per_page=%d", githubBase, repo, window)
-	releases, msg, err := fetchKernelReleasesList(ctx, client, listURL)
+	releases, msg, err := fetchKernelReleasesList(ctx, client, listURL, forceRefresh)
 	if err != nil {
 		return "", "", nil, msg, err
 	}
@@ -1416,20 +1423,83 @@ func fetchStableKernelRelease(ctx context.Context, client *http.Client, githubBa
 	return strings.TrimPrefix(best.TagName, "v"), best.TagName, best.Assets, "", nil
 }
 
-func fetchPreviewKernelRelease(ctx context.Context, client *http.Client, githubBase, repo, name, channel string, window int) (string, string, []githubKernelAsset, string, error) {
-	listURL := fmt.Sprintf("%s/repos/%s/releases?per_page=%d", githubBase, repo, window)
-	releases, msg, err := fetchKernelReleasesList(ctx, client, listURL)
-	if err != nil {
-		return "", "", nil, msg, err
-	}
-	for _, rel := range releases {
-		if channel == "preview" && !rel.Draft && rel.Prerelease {
-			if v := previewVersion(name, rel); v != "" {
-				return v, rel.TagName, rel.Assets, "", nil
+// selectPreviewKernelRelease выбирает релиз канала preview из окна релизов GitHub:
+// для mihomo приоритетно берётся не-черновой плавающий релиз alpha-<sha>; для
+// SemVer-релизов выбирается максимальный по compareSemver пре-релиз строго новее
+// максимального стабильного, иначе — стабильный с кодом KernelNoteNoPrereleaseYet.
+func selectPreviewKernelRelease(name string, releases []githubKernelRelease) (ver, tag string, assets []githubKernelAsset, noteKind string, needStableFallback bool) {
+	if name == "mihomo" {
+		for _, rel := range releases {
+			if rel.Draft || !rel.Prerelease {
+				continue
+			}
+			if v := previewVersion(name, rel); isRollingBuild(v) {
+				return v, rel.TagName, rel.Assets, "", false
 			}
 		}
 	}
-	return "", "", nil, "", nil
+
+	var (
+		bestPre       *githubKernelRelease
+		bestPreVer    string
+		bestStable    *githubKernelRelease
+		bestStableVer string
+	)
+	for i := range releases {
+		rel := releases[i]
+		if rel.Draft {
+			continue
+		}
+		if rel.Prerelease {
+			v := previewVersion(name, rel)
+			if v != "" && isValidSemver(v) {
+				if bestPre == nil || compareSemver(v, bestPreVer) > 0 {
+					r := rel
+					bestPre = &r
+					bestPreVer = v
+				}
+			}
+			continue
+		}
+		if isValidStableRelease(rel) {
+			v := strings.TrimPrefix(rel.TagName, "v")
+			if bestStable == nil || compareSemver(v, bestStableVer) > 0 {
+				r := rel
+				bestStable = &r
+				bestStableVer = v
+			}
+		}
+	}
+
+	if bestPre != nil && (bestStable == nil || compareSemver(bestPreVer, bestStableVer) > 0) {
+		return bestPreVer, bestPre.TagName, bestPre.Assets, "", false
+	}
+	if bestStable != nil {
+		return bestStableVer, bestStable.TagName, bestStable.Assets, KernelNoteNoPrereleaseYet, false
+	}
+	return "", "", nil, KernelNoteNoPrereleaseYet, true
+}
+
+func fetchPreviewKernelRelease(ctx context.Context, client *http.Client, githubBase, repo, name, channel string, window int, forceRefresh bool) (string, string, []githubKernelAsset, string, string, error) {
+	listURL := fmt.Sprintf("%s/repos/%s/releases?per_page=%d", githubBase, repo, window)
+	releases, msg, err := fetchKernelReleasesList(ctx, client, listURL, forceRefresh)
+	if err != nil {
+		return "", "", nil, "", msg, err
+	}
+	if channel != "preview" {
+		return "", "", nil, "", "", nil
+	}
+
+	ver, tag, assets, noteKind, needStableFallback := selectPreviewKernelRelease(name, releases)
+	if !needStableFallback {
+		return ver, tag, assets, noteKind, "", nil
+	}
+
+	stableVer, stableTag, stableAssets, _, stableErr := fetchStableKernelRelease(ctx, client, githubBase, repo, window, forceRefresh)
+	if stableErr == nil && stableVer != "" {
+		return stableVer, stableTag, stableAssets, KernelNoteNoPrereleaseYet, "", nil
+	}
+	return "", "", nil, KernelNoteNoPrereleaseYet, "", nil
 }
 
 // lockKernel берёт замок операций над ядром (установка, откат, загрузка файла).
@@ -1514,6 +1584,7 @@ func (s *KernelService) beginInstallLocked(name string) error {
 	kk.ResultKind = ""
 	kk.ResultVersion = ""
 	kk.ErrorKind = ""
+	kk.NoteKind = ""
 	kk.Message = "Starting..."
 	return nil
 }
@@ -1698,21 +1769,28 @@ func (s *KernelService) runInstall(name string) error {
 	latestVersion := k.LatestVersion
 	s.mu.Unlock()
 
-	// If latestVersion is unknown, check latest or fallback to current version for reinstall
-	var checkErr error
+	// If latestVersion is unknown, check latest or fallback to current version
+	// locally for reinstall without mutating kk.LatestVersion.
+	var (
+		checkErr        error
+		overrideForSelf bool
+	)
 	if latestVersion == "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		checkErr = s.checkLatest(ctx, name, true)
+		checkErr = s.checkLatest(ctx, name, true, false)
 		cancel()
-		s.mu.Lock()
+		s.mu.RLock()
 		if kk := s.kernels[name]; kk != nil {
 			latestVersion = kk.LatestVersion
 			if latestVersion == "" && knownKernelVersion(kk.CurrentVersion) {
-				latestVersion = strings.TrimPrefix(kk.CurrentVersion, "v")
-				kk.LatestVersion = latestVersion
+				cur := strings.TrimPrefix(kk.CurrentVersion, "v")
+				if !isRollingBuild(cur) {
+					latestVersion = cur
+					overrideForSelf = true
+				}
 			}
 		}
-		s.mu.Unlock()
+		s.mu.RUnlock()
 	}
 	// Версии нет: причина — сбой проверки релиза или отсутствие релиза канала,
 	// а не архитектура (G5-WR02).
@@ -1732,8 +1810,32 @@ func (s *KernelService) runInstall(name string) error {
 	// Build a temporary KernelInfo for buildDownloadURL (only needs Name, Repo, LatestVersion, Channel)
 	s.mu.RLock()
 	snap := *s.kernels[name]
-	snap.LatestVersion = latestVersion
 	s.mu.RUnlock()
+
+	// На канале preview не допускаем скрытого отката при нажатии «Переустановить»,
+	// если установленный SemVer уже выше latestVersion и обновления нет.
+	if !overrideForSelf &&
+		snap.Channel == "preview" &&
+		!snap.HasUpdate &&
+		knownKernelVersion(snap.CurrentVersion) &&
+		isValidSemver(snap.CurrentVersion) &&
+		isValidSemver(latestVersion) &&
+		compareSemver(snap.CurrentVersion, latestVersion) > 0 {
+		latestVersion = strings.TrimPrefix(snap.CurrentVersion, "v")
+		overrideForSelf = true
+	}
+
+	snap.LatestVersion = latestVersion
+	if overrideForSelf {
+		snap.LatestTag = ""
+		snap.cachedReleaseTag = ""
+		snap.cachedReleaseAssets = nil
+	}
+
+	releaseTag := kernelReleaseTag(snap.Name, snap.LatestTag, snap.LatestVersion)
+	if !isValidKernelReleaseTag(releaseTag) {
+		return fail("Invalid release tag", fmt.Errorf("invalid release tag: %q", releaseTag))
+	}
 
 	downloadURL, filename := s.buildDownloadURL(&snap, arch)
 	if downloadURL == "" {
@@ -2155,6 +2257,26 @@ func kernelReleaseTag(name, latestTag, version string) string {
 	return "v" + version
 }
 
+// isValidKernelReleaseTag проверяет тег релиза перед подстановкой в URL загрузки
+// и GitHub API: запрещает пустую строку, обходы путей (/, \, ..), query/fragment
+// (?, #), пробелы и управляющие/не-ASCII символы.
+func isValidKernelReleaseTag(tag string) bool {
+	if tag == "" || strings.Contains(tag, "..") {
+		return false
+	}
+	for i := 0; i < len(tag); i++ {
+		c := tag[i]
+		if c <= 0x20 || c >= 0x7f {
+			return false
+		}
+		switch c {
+		case '/', '\\', '?', '#':
+			return false
+		}
+	}
+	return true
+}
+
 func (s *KernelService) buildDownloadURL(k *KernelInfo, arch string) (string, string) {
 	version := k.LatestVersion
 	if version == "" {
@@ -2162,7 +2284,11 @@ func (s *KernelService) buildDownloadURL(k *KernelInfo, arch string) (string, st
 	}
 
 	// Тег релиза: у плавающих pre-release он свой, иначе "v"+версия
-	escapedTag := url.PathEscape(kernelReleaseTag(k.Name, k.LatestTag, version))
+	releaseTag := kernelReleaseTag(k.Name, k.LatestTag, version)
+	if !isValidKernelReleaseTag(releaseTag) {
+		return "", ""
+	}
+	escapedTag := url.PathEscape(releaseTag)
 
 	switch k.Name {
 	case "xray":
@@ -2330,23 +2456,20 @@ func fetchLimitedBytes(ctx context.Context, rawURL string, limit int64) ([]byte,
 }
 
 func (s *KernelService) fetchReleaseByTag(ctx context.Context, repo, tag string) (*githubKernelRelease, error) {
+	if !isValidKernelReleaseTag(tag) {
+		return nil, fmt.Errorf("invalid release tag: %q", tag)
+	}
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/tags/%s", repo, url.PathEscape(tag))
 	client := safeHTTPSClient(15 * time.Second)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	data, status, err := utils.DefaultGitHubCache.Get(ctx, client, apiURL, false, githubReleaseBodyLimit)
 	if err != nil {
+		if status != 0 && status != http.StatusOK {
+			return nil, fmt.Errorf("github release %s: HTTP %d", tag, status)
+		}
 		return nil, err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("github release %s: HTTP %d", tag, resp.StatusCode)
 	}
 	var rel githubKernelRelease
-	if err := json.NewDecoder(io.LimitReader(resp.Body, githubReleaseBodyLimit)).Decode(&rel); err != nil {
+	if err := json.Unmarshal(data, &rel); err != nil {
 		return nil, fmt.Errorf("github release %s: %w", tag, err)
 	}
 	return &rel, nil
@@ -2388,6 +2511,9 @@ func fallbackChecksumFileSHA256(ctx context.Context, snap *KernelInfo, tag, file
 		return hash, nil
 	case "mihomo":
 		if checksumsURL == "" {
+			if !isValidKernelReleaseTag(tag) {
+				return "", fmt.Errorf("invalid release tag: %q", tag)
+			}
 			checksumsURL = fmt.Sprintf("https://github.com/%s/releases/download/%s/checksums.txt", snap.Repo, url.PathEscape(tag))
 		}
 		data, err := fetchLimitedBytes(ctx, checksumsURL, maxChecksumFileBytes)

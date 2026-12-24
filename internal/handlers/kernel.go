@@ -23,7 +23,8 @@ const kernelLatestAutoCheckTTL = 10 * time.Minute
 
 // runKernelCheck запускает проверку релиза в фоне: не больше двух одновременно
 // (kernelCheckSemaphore, без очереди), жёсткий таймаут 10 с (STAB-01).
-func (a *API) runKernelCheck(name string) {
+// force=true используется ручным POST /api/kernels/{name}/check (If-None-Match в обход freshTTL).
+func (a *API) runKernelCheck(name string, force bool) {
 	go func() {
 		select {
 		case kernelCheckSemaphore <- struct{}{}:
@@ -34,6 +35,10 @@ func (a *API) runKernelCheck(name string) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		if force {
+			_ = a.kernelSvc.CheckLatestForce(ctx, name)
+			return
+		}
 		_ = a.kernelSvc.CheckLatest(ctx, name)
 	}()
 }
@@ -59,7 +64,7 @@ func (a *API) KernelList(w http.ResponseWriter, r *http.Request) {
 		// Сведения о релизе без ручной «Проверить»: после старта latest пуст, и
 		// без него флаги обновления ничего не говорят (G2). Ответ не ждёт проверки.
 		if a.kernelSvc.ClaimLatestCheck(list[i].Name, kernelLatestAutoCheckTTL) {
-			a.runKernelCheck(list[i].Name)
+			a.runKernelCheck(list[i].Name, false)
 		}
 	}
 	JSONSuccess(w, list)
@@ -81,7 +86,7 @@ func (a *API) KernelCheck(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Проверка идёт в фоне, чтобы ответ был мгновенным.
-	a.runKernelCheck(name)
+	a.runKernelCheck(name, true)
 
 	JSONSuccess(w, map[string]string{"status": "checking"})
 }
