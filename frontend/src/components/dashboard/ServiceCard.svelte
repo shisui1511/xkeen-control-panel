@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from '../../i18n';
   import Icon from '../../lib/components/Icon.svelte';
+  import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import StatusBadge from '../StatusBadge.svelte';
   import Modal from '../Modal.svelte';
@@ -131,17 +132,18 @@
 </script>
 
 <div
-  class="service-row"
-  class:service-row-active={isActiveKernel}
-  class:service-row-disabled={isNotInstalled}
+  class={[
+    'service-row',
+    { 'service-row-active': isActiveKernel, 'service-row-disabled': isNotInstalled }
+  ]}
 >
   <div class="svc-ident">
     <div class="name-row">
       <span class="service-name">{name}</span>
       {#if isActiveKernel}
-        <span class="badge-active" title={$t('svc.active_kernel_label')}>
+        <Badge variant="tag" tone="info" title={$t('svc.active_kernel_label')}>
           {$t('svc.active_kernel_badge')}
-        </span>
+        </Badge>
       {/if}
       {#if formattedVersion}
         <span class="version-text" title={formattedVersion}>{formattedVersion}</span>
@@ -155,18 +157,18 @@
   <div class="svc-state">
     <StatusBadge variant={statusVariant} label={statusText} pulse={isLoading} />
     {#if !formattedVersion && isInsecureLan && onMigrate}
-      <button
-        type="button"
-        class="badge badge--tag badge-warning migrate-badge"
+      <Button
+        variant="warning-soft"
+        size="xs"
         onclick={onMigrate}
         title={$t('mihomo.migrate_banner_body')}
       >
         {$t('mihomo.controller_mode_insecure')}
-      </button>
+      </Button>
     {/if}
   </div>
 
-  <div class="svc-actions" class:has-touch-menu={!isNotInstalled && (onRestart || onStop)}>
+  <div class={['svc-actions', { 'has-touch-menu': !isNotInstalled && (onRestart || onStop) }]}>
     {#if isNotInstalled}
       {#if showInstallLink}
         <a href="#/services" class="install-link">
@@ -180,6 +182,7 @@
       {#if onRestart}
         <Button
           variant="secondary"
+          class="svc-action-btn"
           onclick={handleRestart}
           disabled={isBusy || !!mutationBlockedReason}
           loading={isRestarting}
@@ -196,6 +199,7 @@
       {#if isRunning && onStop}
         <Button
           variant="secondary"
+          class="svc-action-btn"
           onclick={handleStop}
           disabled={isBusy}
           loading={isStopping}
@@ -207,7 +211,7 @@
       {:else if !isRunning && onStart}
         <Button
           variant="secondary"
-          class="btn-start"
+          class="svc-action-btn svc-action-start"
           onclick={handleStart}
           disabled={isBusy || !!startBlocked}
           loading={isStarting}
@@ -228,13 +232,7 @@
           disabled={isBusy}
           onclick={() => (sheetOpen = true)}
         >
-          <svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-            <circle cx="4" cy="10" r="1.7" /><circle cx="10" cy="10" r="1.7" /><circle
-              cx="16"
-              cy="10"
-              r="1.7"
-            />
-          </svg>
+          <Icon name="more" size={18} />
         </button>
       {/if}
     {/if}
@@ -354,31 +352,11 @@
     line-height: 1.3;
   }
 
-  .badge-active {
-    flex-shrink: 0;
-    align-self: center;
-    padding: 1px 7px;
-    border-radius: var(--radius-full);
-    background: var(--accent-soft);
-    color: var(--accent-text);
-    font-size: var(--font-size-xs);
-    font-weight: 600;
-    line-height: 1.5;
-  }
-
   .svc-state {
     display: flex;
     align-items: center;
     gap: var(--spacing-2);
     justify-self: end;
-  }
-
-  .migrate-badge {
-    cursor: pointer;
-    border: none;
-    font-size: var(--font-size-xs);
-    padding: 1px var(--spacing-1-5);
-    border-radius: var(--radius-sm);
   }
 
   .svc-actions {
@@ -389,7 +367,7 @@
     min-width: 0;
   }
 
-  .service-row .svc-actions :global(.btn) {
+  .service-row .svc-actions :global(.svc-action-btn) {
     height: var(--btn-h);
     min-height: var(--btn-h);
     padding: 0 var(--spacing-3);
@@ -436,7 +414,7 @@
       justify-content: flex-start;
     }
 
-    .service-row .svc-actions :global(.btn) {
+    .service-row .svc-actions :global(.svc-action-btn) {
       flex: 1 1 0;
     }
   }
@@ -453,11 +431,11 @@
       justify-content: flex-end;
     }
 
-    .service-row .svc-actions.has-touch-menu :global(.btn:not(.btn-start)) {
+    .service-row .svc-actions.has-touch-menu :global(.svc-action-btn:not(.svc-action-start)) {
       display: none;
     }
 
-    .service-row .svc-actions.has-touch-menu :global(.btn) {
+    .service-row .svc-actions.has-touch-menu :global(.svc-action-btn) {
       flex: 0 0 auto;
     }
 

@@ -25,7 +25,6 @@
     "components/config/sections/forms/MihomoInboundsForm.svelte": 2,
     "components/config/sections/forms/XrayDnsForm.svelte": 2,
     "components/config/sections/forms/XrayInboundsForm.svelte": 2,
-    "components/dashboard/UpdateBanner.svelte": 1,
     "components/editor/BackupSidebar.svelte": 2,
     "components/network/ClientExitIpBadge.svelte": 1
   },
@@ -96,8 +95,6 @@
     "components/config/sections/forms/XrayInboundsForm.svelte": 1,
     "components/config/sections/forms/XrayLogForm.svelte": 1,
     "components/config/sections/forms/XrayPolicyForm.svelte": 1,
-    "components/dashboard/DashboardProblems.svelte": 2,
-    "components/dashboard/ServiceCard.svelte": 4,
     "components/logs/XrayDevicesPanel.svelte": 1,
     "components/rules/RuleProvidersTab.svelte": 1
   },
@@ -111,7 +108,6 @@
     "components/PingTargetQuickMenu.svelte": 1,
     "components/ResponsiveSidebarPanel.svelte": 1,
     "components/Terminal.svelte": 2,
-    "components/dashboard/ServiceCard.svelte": 1,
     "components/editor/BackupSidebar.svelte": 1,
     "components/editor/CodeMirrorEditor.svelte": 2,
     "components/editor/EditorTabs.svelte": 1,

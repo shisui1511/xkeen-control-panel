@@ -77,9 +77,7 @@
     if (pulse.tone === 'setup')
       return { label: $t('dash.problems.kernel_missing_cta'), tab: 'services' };
     if (!running) return { label: $t('dash.pulse.open_services'), tab: 'services' };
-    return kernel === 'mihomo'
-      ? { label: $t('dash.pulse.open_proxies'), tab: 'proxies' }
-      : { label: $t('dash.pulse.open_editor'), tab: 'editor' };
+    return { label: $t('dash.pulse.open_proxies'), tab: 'proxies' };
   });
 </script>
 
@@ -111,8 +109,8 @@
 
   <button
     type="button"
-    class="pulse-action"
-    class:is-primary={!running}
+    class={['pulse-action', { 'is-primary': !running }]}
+    data-testid="pulse-primary-action"
     onclick={() => onSwitchTab(action.tab)}
   >
     {action.label}
@@ -120,7 +118,12 @@
   </button>
 
   {#if problemCount > 0}
-    <button type="button" class="pulse-problems" onclick={() => onShowProblems?.()}>
+    <button
+      type="button"
+      class="pulse-problems"
+      data-testid="pulse-problems-btn"
+      onclick={() => onShowProblems?.()}
+    >
       <Icon name="warning" size={16} />
       <span>{$tp('dash.pulse.problems', problemCount)}</span>
       <Icon name="chevron-down" size={16} />

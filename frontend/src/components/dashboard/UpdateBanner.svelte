@@ -3,6 +3,8 @@
   import { updateState, isUpdateDismissed, dismissUpdate } from '../../lib/updateNotify';
   import { releaseKind } from '../../lib/releaseNotes';
   import { autoInstallView, autoStateOf } from '../../lib/autoInstallView';
+  import Badge from '../Badge.svelte';
+  import Button from '../Button.svelte';
 
   // Скрытие действует до выхода следующей версии
   let dismissed = $state('');
@@ -25,7 +27,7 @@
     <div class="update-banner-text">
       <strong>{$t('dash.update_banner_title', { version: latest })}</strong>
       {#if kind !== 'stable'}
-        <span class="badge badge--tag badge-info">{$t(`settings.update_kind_${kind}`)}</span>
+        <Badge variant="tag" tone="info">{$t(`settings.update_kind_${kind}`)}</Badge>
       {/if}
       <span
         class="update-banner-desc"
@@ -39,9 +41,9 @@
       <a class="btn btn-primary btn-sm" href="#/settings?tab=updates">
         {$t('dash.update_banner_open')}
       </a>
-      <button type="button" class="btn btn-secondary btn-sm" onclick={hide}>
+      <Button variant="secondary" size="sm" onclick={hide}>
         {$t('dash.update_banner_hide')}
-      </button>
+      </Button>
     </div>
   </div>
 {/if}
@@ -60,7 +62,7 @@
     border: 1px solid var(--accent-line);
   }
 
-  .update-banner .badge {
+  .update-banner :global(.badge) {
     background: var(--badge-surface);
   }
 

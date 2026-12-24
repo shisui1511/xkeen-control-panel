@@ -3,7 +3,6 @@
   import { t } from './i18n';
   import { activeKernelName, capabilities } from './stores';
   import { wizardView } from './lib/configWizard';
-  import { constructorHash } from './lib/editorRoute';
   import { pullToRefresh } from './lib/gestures';
   import { shellTelemetry } from './lib/shellTelemetry.svelte';
   import PageHeader from './PageHeader.svelte';
@@ -32,7 +31,7 @@
   // Сокет управления Mihomo настраивается в профиле ядра: карточка «Профили» вкладки
   // секций ядер раздела «Конфигурация»
   function openCoreProfiles() {
-    window.location.hash = constructorHash();
+    onSwitchTab('config/cores');
   }
 
   function scrollToProblems() {
@@ -100,6 +99,7 @@
     nextStep={shellTelemetry.currentNextStep}
     nextStepKernelName={shellTelemetry.nextStepKernelName}
     pulseCoversStep={shellTelemetry.pulseCoversStep}
+    setupActive={Boolean($wizardView?.card_visible || $wizardView?.auto_open)}
     onResetWatchdog={shellTelemetry.handleResetWatchdog}
     onRestartXkeen={shellTelemetry.restartXkeen}
     onMigrateMihomo={openCoreProfiles}

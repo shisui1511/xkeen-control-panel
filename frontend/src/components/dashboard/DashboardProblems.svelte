@@ -6,7 +6,6 @@
   import { kernelLabel } from '../../lib/kernelState';
   import { formatBytes } from '../../lib/format';
   import type { NextStep } from '../../lib/nextStep';
-  import { constructorHash } from '../../lib/editorRoute';
 
   // Замечания дашборда: сторожевой таймер, сбой ядра, место на диске, сертификат, ошибка
   // конфигурации, API Mihomo и следующий шаг настройки. Каждое — строка с тоном, текстом и
@@ -33,6 +32,8 @@
     nextStepKernelName: string;
     /** Шаг уже назван «пультом» (телефон): строка скрыта там и не дублируется. */
     pulseCoversStep: boolean;
+    /** Мастер первого запуска активен: CTA «Настроить» открывает config/setup вместо config. */
+    setupActive?: boolean;
     onResetWatchdog: () => void;
     onRestartXkeen: () => void;
     onMigrateMihomo: () => void;
@@ -53,15 +54,12 @@
     nextStep,
     nextStepKernelName,
     pulseCoversStep,
+    setupActive = false,
     onResetWatchdog,
     onRestartXkeen,
     onMigrateMihomo,
     onSwitchTab
   }: Props = $props();
-
-  function openConstructor() {
-    window.location.hash = constructorHash();
-  }
 
   const mihomoApiDown = $derived(
     $capabilities !== null &&
@@ -122,7 +120,11 @@
           tone: 'step',
           title: $t('dash.problems.configure_title'),
           desc: $t('dash.problems.configure_desc', { kernel: nextStepKernelName }),
-          cta: { label: $t('dash.problems.configure_cta'), primary: true, run: openConstructor }
+          cta: {
+            label: $t('dash.problems.configure_cta'),
+            primary: true,
+            run: () => onSwitchTab(setupActive ? 'config/setup' : 'config')
+          }
         };
       case 'start':
         return {
@@ -173,7 +175,10 @@
         tone: 'error',
         title: $t('dash.problems.invalid_config_title'),
         desc: $t('dash.problems.invalid_config_desc'),
-        cta: { label: $t('dash.problems.invalid_config_cta'), run: () => onSwitchTab('editor') }
+        cta: {
+          label: $t('dash.problems.invalid_config_cta'),
+          run: () => onSwitchTab('config/files')
+        }
       });
     }
     if (mihomoApiDown) {
@@ -182,7 +187,7 @@
         tone: 'warning',
         title: $t('dash.problems.mihomo_api_title'),
         desc: $t('dash.problems.mihomo_api_desc'),
-        cta: { label: $t('dash.problems.mihomo_api_cta'), run: openConstructor }
+        cta: { label: $t('dash.problems.mihomo_api_cta'), run: () => onSwitchTab('config/cores') }
       });
     }
     if (stepProblem) {
@@ -213,7 +218,7 @@
   <section class="dash-alerts" aria-label={$t('dash.problems_panel')}>
     <div class="problems-list">
       {#if watchdogShown && watchdogStatus}
-        <div class="problem-item" class:alert-error={watchdogDegraded}>
+        <div class={['problem-item', { 'alert-error': watchdogDegraded }]}>
           <div class="problem-content">
             <span class="problem-icon"><Icon name="warning" size={16} /></span>
             <div>
@@ -239,18 +244,29 @@
               {/if}
             </div>
           </div>
-          <Button variant="secondary" loading={isResettingWatchdog} onclick={onResetWatchdog}>
-            {$t(watchdogDegraded ? 'watchdog.cta_retry' : 'watchdog.cta_reset')}
-          </Button>
+          <div class="problem-cta">
+            <Button
+              variant="secondary"
+              class="problem-cta-btn"
+              loading={isResettingWatchdog}
+              onclick={onResetWatchdog}
+            >
+              {$t(watchdogDegraded ? 'watchdog.cta_retry' : 'watchdog.cta_reset')}
+            </Button>
+          </div>
         </div>
       {/if}
 
       {#each problems as p (p.key)}
         <div
-          class="problem-item"
-          class:alert-error={p.tone === 'error'}
-          class:alert-step={p.tone === 'step'}
-          class:in-pulse={p.inPulse}
+          class={[
+            'problem-item',
+            {
+              'alert-error': p.tone === 'error',
+              'alert-step': p.tone === 'step',
+              'in-pulse': p.inPulse
+            }
+          ]}
           data-testid={p.testid}
           data-step={p.dataStep}
         >
@@ -267,9 +283,15 @@
             </div>
           </div>
           {#if p.cta}
-            <Button variant={p.cta.primary ? 'primary' : 'secondary'} onclick={p.cta.run}>
-              {p.cta.label}
-            </Button>
+            <div class="problem-cta">
+              <Button
+                variant={p.cta.primary ? 'primary' : 'secondary'}
+                class="problem-cta-btn"
+                onclick={p.cta.run}
+              >
+                {p.cta.label}
+              </Button>
+            </div>
           {/if}
         </div>
       {/each}
@@ -363,7 +385,7 @@
     color: var(--fg-secondary);
   }
 
-  .problem-item > :global(.btn) {
+  .problem-cta {
     flex-shrink: 0;
   }
 
@@ -424,7 +446,11 @@
       scroll-margin-top: calc(var(--mhdr-h) + env(safe-area-inset-top) + 12px);
     }
 
-    .problem-item > :global(.btn) {
+    .problem-cta {
+      width: 100%;
+    }
+
+    .problem-cta :global(.problem-cta-btn) {
       width: 100%;
     }
   }

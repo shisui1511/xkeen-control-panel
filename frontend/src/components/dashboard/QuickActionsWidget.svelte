@@ -1,42 +1,93 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { t } from '../../i18n';
   import { apiFetch, apiFetchJSON } from '../../lib/api';
   import {
     showToast,
     showConfirm,
+    activeKernelName,
     mihomoApiReady,
     mihomoOfflineReason,
     isConflict,
     isXray,
     kernelKnown
   } from '../../stores';
+  import { kernelLabel } from '../../lib/kernelState';
   import Icon from '../../lib/components/Icon.svelte';
   import Card from '../Card.svelte';
   import Section from '../Section.svelte';
   import Spinner from '../Spinner.svelte';
-  import { summarizeGroupDelay } from '../../lib/groupDelay';
-  import { handleLayerError, post } from '../../lib/configLayer';
-  // Только типы: клиент источников с его сторами подключает раздел «Конфигурация»
+  import { handleLayerError, onLayerEvent, post } from '../../lib/configLayer';
+  // Только типы: клиенты источников и «Прокси» со сторами подключаются только своими разделами
   import type { RefreshOutcome, SourcesView } from '../../lib/configSources';
+  import type {
+    PingBatch,
+    PingMemory,
+    PingProfile,
+    PingResult,
+    PingSnapshot,
+    PingStart
+  } from '../../lib/configProxies';
   import { refreshToast } from '../../lib/nodesView';
 
   let isRefreshingSubs = $state(false);
   let isTestingLatency = $state(false);
+  let latencyProgress = $state<{ done: number; total: number } | null>(null);
   let isResettingSessions = $state(false);
   let isCreatingBackup = $state(false);
 
-  // Тест задержки и сброс сессий ходят в API Mihomo: пока он не отвечает, кнопки неактивны,
-  // а title объясняет причину. Подписки и резервная копия от API ядра не зависят.
+  // Ресурсы отслеживания текущей пачки пинга вне реактивности
+  let pingOff: (() => void) | null = null;
+  let pingPollTimer: ReturnType<typeof setInterval> | null = null;
+  let pingGuardTimer: ReturnType<typeof setTimeout> | null = null;
+  let pingDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let trackedBatchId = '';
+  let pingPollInFlight = false;
+  let destroyed = false;
+
+  const PING_POLL_MS = 1500;
+  const PING_DEBOUNCE_MS = 250;
+  const PING_GUARD_MS = 120_000;
+
+  // «Тест задержки» работает для обоих ядер (Xray и Mihomo) через общий сервис пинга панели:
+  // блокируется только при конфликте ядер или до определения ядра.
+  const latencyUnavailableReason = $derived($isConflict ? $t('kernel.conflict_blocked') : null);
+
+  // «Сбросить сессии» ходит в Clash API Mihomo: при Xray или недоступном API объясняем причину.
   const offlineTitle = $derived(
     $mihomoOfflineReason ? $t(`dash.mihomo_offline_${$mihomoOfflineReason}`) : null
   );
-  // Причина видна прямо в подписи строки, а не только во всплывающей подсказке:
-  // серая кнопка без объяснения выглядит сломанной.
-  const unavailableReason = $derived.by(() => {
+  const sessionsUnavailableReason = $derived.by(() => {
     if ($mihomoApiReady || !$kernelKnown) return null;
     if ($isConflict) return $t('kernel.conflict_blocked');
     if ($isXray) return $t('dash.mihomo_offline_xray_active');
     return offlineTitle ?? $t('dash.mihomo_offline_not_running');
+  });
+
+  function stopLatencyTracking() {
+    pingOff?.();
+    pingOff = null;
+    if (pingPollTimer !== null) {
+      clearInterval(pingPollTimer);
+      pingPollTimer = null;
+    }
+    if (pingGuardTimer !== null) {
+      clearTimeout(pingGuardTimer);
+      pingGuardTimer = null;
+    }
+    if (pingDebounceTimer !== null) {
+      clearTimeout(pingDebounceTimer);
+      pingDebounceTimer = null;
+    }
+    trackedBatchId = '';
+    pingPollInFlight = false;
+    latencyProgress = null;
+    isTestingLatency = false;
+  }
+
+  onDestroy(() => {
+    destroyed = true;
+    stopLatencyTracking();
   });
 
   // Итоги, после которых набор узлов ядер новый или прежний без ошибки
@@ -111,59 +162,265 @@
     }
   }
 
-  async function handleLatencyTest() {
-    if (isTestingLatency) return;
-    isTestingLatency = true;
-    showToast('info', $t('dash.qa_latency_test_progress'));
+  function summarizePingResults(
+    batch: PingBatch,
+    results: Record<string, PingResult>
+  ): { alive: number; total: number; best: number | null } {
+    const all = Object.values(results ?? {});
+    const byKernel = batch.kernel ? all.filter((r) => r.kernel === batch.kernel) : all;
+    const startedMs = batch.started_at ? Date.parse(batch.started_at) : Number.NaN;
+    const fresh = Number.isNaN(startedMs)
+      ? byKernel
+      : byKernel.filter((r) => {
+          const at = Date.parse(r.at);
+          return !Number.isNaN(at) && at >= startedMs - 2000;
+        });
+    const sample = fresh.length > 0 ? fresh : byKernel;
+
+    let alive = 0;
+    let best: number | null = null;
+    for (const r of sample) {
+      if (r.status === 'ok' && r.ms > 0) {
+        alive++;
+        if (best === null || r.ms < best) best = r.ms;
+      }
+    }
+    const total = batch.total > 0 ? batch.total : sample.length;
+    return { alive, total, best };
+  }
+
+  function finishLatencyBatch(batch: PingBatch, results: Record<string, PingResult>) {
+    stopLatencyTracking();
+    if (destroyed) return;
+    if (batch.state === 'done') {
+      const s = summarizePingResults(batch, results);
+      if (s.best !== null) {
+        showToast(
+          'success',
+          $t('dash.qa_latency_test_summary', {
+            alive: String(s.alive),
+            total: String(s.total),
+            best: String(s.best)
+          })
+        );
+      } else if (s.total === 0) {
+        showToast('info', $t('dash.qa_latency_test_no_nodes'));
+      } else {
+        showToast('error', $t('dash.qa_latency_test_none_alive'));
+      }
+      return;
+    }
+    if (batch.state === 'cancelled') {
+      showToast(
+        'warning',
+        $t('proxies.rt.ping.cancelled', {
+          done: String(batch.done),
+          total: String(batch.total)
+        })
+      );
+      return;
+    }
+    if (batch.state === 'kernel_changed') {
+      const k = kernelLabel($activeKernelName || batch.kernel) || batch.kernel;
+      showToast('warning', $t('proxies.rt.ping.kernel_changed', { kernel: k }));
+      return;
+    }
+    if (batch.reason_code === 'low_memory' && batch.memory_error) {
+      showToast(
+        'error',
+        $t('proxies.rt.ping.low_memory', {
+          need: String(batch.memory_error.need_mb),
+          free: String(batch.memory_error.free_mb)
+        })
+      );
+      return;
+    }
+    showToast('error', $t('dash.qa_latency_test_err'));
+  }
+
+  async function pollLatencyResults() {
+    if (!trackedBatchId || pingPollInFlight || destroyed) return;
+    const expectedId = trackedBatchId;
+    pingPollInFlight = true;
     try {
-      const targetUrl = encodeURIComponent('http://www.gstatic.com/generate_204');
-      const global = await apiFetchJSON<{ all?: string[]; now?: string }>(
-        '/api/mihomo/proxy/proxies/GLOBAL'
-      );
-      const res = await apiFetch(
-        `/api/mihomo/proxy/group/GLOBAL/delay?url=${targetUrl}&timeout=5000`
-      );
-      if (res.ok) {
-        // The group endpoint returns { member: delayMs } for every member.
-        const s = summarizeGroupDelay(await res.json(), global.all ?? [], global.now);
-        if (s.current !== null && global.now) {
-          showToast(
-            'success',
-            $t('dash.qa_latency_test_current', {
-              name: global.now,
-              delay: String(s.current),
-              alive: String(s.alive),
-              total: String(s.total)
-            })
-          );
-        } else if (s.best !== null) {
-          showToast(
-            'success',
-            $t('dash.qa_latency_test_summary', {
-              alive: String(s.alive),
-              total: String(s.total),
-              best: String(s.best)
-            })
-          );
+      const snap = await apiFetchJSON<PingSnapshot>('/api/configlayer/proxies/results');
+      if (destroyed || trackedBatchId !== expectedId) return;
+      const b = snap?.batch;
+      if (!b) {
+        stopLatencyTracking();
+        showToast('error', $t('dash.qa_latency_test_err'));
+        return;
+      }
+      if (b.id !== expectedId) {
+        if (b.state !== 'running') {
+          finishLatencyBatch(b, snap.results ?? {});
         } else {
-          showToast('error', $t('dash.qa_latency_test_none_alive'));
+          trackedBatchId = b.id;
+          latencyProgress = { done: b.done, total: b.total };
         }
         return;
       }
-      // Older cores without group delay: measure GLOBAL itself.
-      const data = await apiFetchJSON<{ delay?: number }>(
-        `/api/mihomo/proxy/proxies/GLOBAL/delay?url=${targetUrl}&timeout=5000`
-      );
-      if (data?.delay) {
-        showToast('success', $t('dash.qa_latency_test_success', { delay: String(data.delay) }));
-      } else {
-        showToast('error', $t('dash.qa_latency_test_err'));
+      latencyProgress = { done: b.done, total: b.total };
+      if (b.state !== 'running') {
+        finishLatencyBatch(b, snap.results ?? {});
       }
-    } catch (e: any) {
-      if (e?.status === 401) return;
-      showToast('error', e?.message || $t('dash.qa_latency_test_err'));
+    } catch (e: unknown) {
+      if ((e as { status?: number } | null)?.status === 401) {
+        stopLatencyTracking();
+      }
     } finally {
-      isTestingLatency = false;
+      pingPollInFlight = false;
+    }
+  }
+
+  function scheduleLatencyPoll() {
+    if (!trackedBatchId || destroyed || pingDebounceTimer !== null) return;
+    pingDebounceTimer = setTimeout(() => {
+      pingDebounceTimer = null;
+      void pollLatencyResults();
+    }, PING_DEBOUNCE_MS);
+  }
+
+  function startLatencyTracking(batchId: string) {
+    trackedBatchId = batchId;
+    pingOff = onLayerEvent('proxies', (data) => {
+      if (!trackedBatchId || destroyed) return;
+      const kind = (data as { kind?: unknown } | null | undefined)?.kind;
+      if (
+        kind === undefined ||
+        kind === 'ping' ||
+        kind === 'batch' ||
+        kind === 'heavy' ||
+        kind === 'speedtest'
+      ) {
+        scheduleLatencyPoll();
+      }
+    });
+    pingPollTimer = setInterval(() => {
+      void pollLatencyResults();
+    }, PING_POLL_MS);
+    pingGuardTimer = setTimeout(() => {
+      if (!trackedBatchId || destroyed) return;
+      stopLatencyTracking();
+      showToast('warning', $t('dash.qa_latency_test_timeout'));
+    }, PING_GUARD_MS);
+  }
+
+  function handleLatencyStartError(err: unknown) {
+    const e = err as {
+      status?: number;
+      code?: string;
+      message?: string;
+      params?: PingMemory & { operation?: string };
+    } | null;
+    if (e?.status === 401) return;
+    switch (e?.code) {
+      case 'ping_no_targets':
+        showToast('info', $t('dash.qa_latency_test_no_nodes'));
+        return;
+      case 'low_memory':
+        if (e.params && e.params.need_mb !== undefined && e.params.free_mb !== undefined) {
+          showToast(
+            'error',
+            $t('proxies.rt.ping.low_memory', {
+              need: String(e.params.need_mb),
+              free: String(e.params.free_mb)
+            })
+          );
+          return;
+        }
+        break;
+      case 'heavy_busy':
+        showToast(
+          'warning',
+          e.params?.operation === 'speedtest'
+            ? $t('proxies.rt.ping.busy_speed')
+            : $t('proxies.rt.ping.busy')
+        );
+        return;
+      case 'ping_busy':
+        showToast('warning', $t('proxies.rt.ping.busy'));
+        return;
+      case 'kernel_restarting':
+      case 'kernel_op_in_progress':
+        showToast('warning', $t('proxies.rt.ping.restarting'));
+        return;
+      case 'ping_unavailable':
+        showToast('error', $t('cfg.routing.err.ping_unavailable'));
+        return;
+    }
+    showToast('error', e?.message || $t('dash.qa_latency_test_err'));
+  }
+
+  async function requestPingStart(confirmed?: true): Promise<PingStart> {
+    const body: { scope: 'all'; confirmed?: true } = confirmed
+      ? { scope: 'all', confirmed: true }
+      : { scope: 'all' };
+    return post<PingStart>('/api/configlayer/proxies/ping', body);
+  }
+
+  async function handleLatencyTest() {
+    if (isTestingLatency) return;
+    isTestingLatency = true;
+    latencyProgress = null;
+    try {
+      let start: PingStart;
+      try {
+        start = await requestPingStart();
+      } catch (err: unknown) {
+        const e = err as { status?: number; code?: string; data?: PingProfile } | null;
+        if (e?.status === 401) {
+          stopLatencyTracking();
+          return;
+        }
+        if (e?.status === 409 && e?.code === 'confirmation_required' && e?.data?.limits?.ping) {
+          const fresh = e.data;
+          const confirmed = await showConfirm({
+            variant: 'warning',
+            title: $t('proxies.rt.ping.confirm_title'),
+            message: $t('proxies.rt.ping.confirm_message', {
+              parallel: fresh.limits.ping.parallel,
+              mem: fresh.limits.ping.mem_need_mb
+            }),
+            consequence: $t('speed.confirm.consequence'),
+            confirmLabel: $t('speed.confirm.confirm')
+          });
+          if (!confirmed || destroyed) {
+            stopLatencyTracking();
+            return;
+          }
+          start = await requestPingStart(true);
+        } else {
+          throw err;
+        }
+      }
+      if (destroyed) return;
+      const batch = start.batch;
+      if (!batch) {
+        stopLatencyTracking();
+        showToast('error', $t('dash.qa_latency_test_err'));
+        return;
+      }
+      latencyProgress = { done: batch.done, total: batch.total };
+      if (batch.state !== 'running') {
+        let results: Record<string, PingResult> = {};
+        try {
+          const snap = await apiFetchJSON<PingSnapshot>('/api/configlayer/proxies/results');
+          results = snap?.results ?? {};
+        } catch {
+          // Если снимок не прочитался — покажем итог по данным пачки
+        }
+        finishLatencyBatch(batch, results);
+        return;
+      }
+      showToast(
+        'info',
+        start.joined ? $t('proxies.rt.ping.joined') : $t('dash.qa_latency_test_progress')
+      );
+      startLatencyTracking(batch.id);
+    } catch (err: unknown) {
+      stopLatencyTracking();
+      handleLatencyStartError(err);
     }
   }
 
@@ -229,6 +486,7 @@
         <button
           type="button"
           class="qa-btn"
+          data-testid="qa-refresh-subs"
           onclick={handleRefreshSubs}
           disabled={isRefreshingSubs}
           aria-busy={isRefreshingSubs || undefined}
@@ -252,10 +510,11 @@
         <button
           type="button"
           class="qa-btn"
+          data-testid="qa-latency-test"
           onclick={handleLatencyTest}
-          disabled={isTestingLatency || !$mihomoApiReady}
+          disabled={isTestingLatency || !$kernelKnown || $isConflict}
           aria-busy={isTestingLatency || undefined}
-          title={unavailableReason ?? $t('dash.qa_latency_test_sub')}
+          title={latencyUnavailableReason ?? $t('dash.qa_latency_test_sub')}
         >
           <div class={['qa-icon-wrap', { 'is-loading': isTestingLatency }]}>
             {#if isTestingLatency}
@@ -266,8 +525,17 @@
           </div>
           <div class="qa-content">
             <div class="qa-title">{$t('dash.qa_latency_test_title')}</div>
-            {#if unavailableReason}
-              <div class="qa-sub qa-reason">{unavailableReason}</div>
+            {#if isTestingLatency && latencyProgress && latencyProgress.total > 0}
+              <div class="qa-sub">
+                {$t('proxies.rt.ping.progress', {
+                  done: String(latencyProgress.done),
+                  total: String(latencyProgress.total)
+                })}
+              </div>
+            {:else if isTestingLatency}
+              <div class="qa-sub">{$t('dash.qa_latency_test_progress')}</div>
+            {:else if latencyUnavailableReason}
+              <div class="qa-sub qa-reason">{latencyUnavailableReason}</div>
             {:else}
               <div class="qa-sub">{$t('dash.qa_latency_test_sub')}</div>
             {/if}
@@ -279,10 +547,11 @@
         <button
           type="button"
           class="qa-btn qa-btn-destructive"
+          data-testid="qa-reset-sessions"
           onclick={handleResetSessions}
           disabled={isResettingSessions || !$mihomoApiReady}
           aria-busy={isResettingSessions || undefined}
-          title={unavailableReason ?? $t('dash.qa_reset_sessions_sub')}
+          title={sessionsUnavailableReason ?? $t('dash.qa_reset_sessions_sub')}
         >
           <div class={['qa-icon-wrap', 'icon-wrap-danger', { 'is-loading': isResettingSessions }]}>
             {#if isResettingSessions}
@@ -293,8 +562,8 @@
           </div>
           <div class="qa-content">
             <div class="qa-title title-danger">{$t('dash.qa_reset_sessions_title')}</div>
-            {#if unavailableReason}
-              <div class="qa-sub qa-reason">{unavailableReason}</div>
+            {#if sessionsUnavailableReason}
+              <div class="qa-sub qa-reason">{sessionsUnavailableReason}</div>
             {:else}
               <div class="qa-sub">{$t('dash.qa_reset_sessions_sub')}</div>
             {/if}
@@ -306,6 +575,7 @@
         <button
           type="button"
           class="qa-btn"
+          data-testid="qa-download-backup"
           onclick={handleDownloadBackup}
           disabled={isCreatingBackup}
           aria-busy={isCreatingBackup || undefined}
