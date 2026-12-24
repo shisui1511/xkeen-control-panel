@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/shisui1511/xkeen-control-panel/internal/config"
+	"github.com/shisui1511/xkeen-control-panel/internal/rtenv"
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
@@ -245,15 +246,17 @@ func NewUpdateScheduler(api *API) *UpdateScheduler {
 			}
 			return strings.TrimPrefix(api.srv.GetVersion(), "v")
 		},
-		check:   checkLatestRelease,
-		install: api.startUpdate,
-		stop:    make(chan struct{}),
-		done:    make(chan struct{}),
+		check: checkLatestRelease,
+		install: func(ch, ver string) bool {
+			return api.startUpdate(ch, ver, false)
+		},
+		stop: make(chan struct{}),
+		done: make(chan struct{}),
 	}
 }
 
 func checkLatestRelease(channel, current string) (*UpdateInfo, error) {
-	releases, err := releasesFetcher()
+	releases, err := loadReleases(false)
 	if err != nil {
 		return nil, err
 	}
@@ -272,9 +275,11 @@ func (s *UpdateScheduler) journalPath() string {
 
 // Start подводит итог автоустановки, прерванной перезапуском, и запускает цикл.
 func (s *UpdateScheduler) Start() {
+	cur := s.version()
 	s.mu.Lock()
 	s.loadJournal()
-	s.resolvePending(s.version())
+	s.resolvePending(cur)
+	s.clearFailedIfReachedLocked(cur)
 	s.mu.Unlock()
 
 	go s.loop()
@@ -325,6 +330,7 @@ func (s *UpdateScheduler) tick() {
 	if s.journal.Pending != nil && getUpdateState().Status == "failed" {
 		s.finishPending(false, now)
 	}
+	s.clearFailedIfReachedLocked(current)
 	stale := s.state.CheckedAt == 0 ||
 		s.state.Channel != channel ||
 		now.Sub(time.Unix(s.state.CheckedAt, 0)) >= updateCheckInterval
@@ -335,8 +341,9 @@ func (s *UpdateScheduler) tick() {
 		s.Record(channel, current, info, err)
 	}
 
-	// Сборка разработки не обновляется фоном: проверка для уведомлений остаётся.
-	if isAlphaBuild(current) || !autoInstall || !inInstallWindow(now, installWindow) {
+	// Сборка разработки и стендовое окружение (XCP_RT_*) не обновляются фоном:
+	// проверка для уведомлений и расчёт состояния в GET /api/update/state остаются.
+	if isAlphaBuild(current) || !autoInstall || !inInstallWindow(now, installWindow) || rtenv.Active() {
 		return
 	}
 	decide := func() (res autoDecisionResult, ready bool) {
@@ -393,6 +400,40 @@ func (s *UpdateScheduler) tick() {
 	log.Printf("Update: auto-install %s → %s started (window %s)", current, target, installWindow)
 }
 
+// InvalidateChannel немедленно очищает снимок чужого канала после смены
+// update_channel, чтобы /api/update/state не возвращал факты предыдущей ветки.
+func (s *UpdateScheduler) InvalidateChannel(channel string) {
+	ch := normalizeChannel(channel)
+	cur := s.version()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.Channel != ch {
+		s.state = UpdateCheckState{
+			Channel:        ch,
+			CurrentVersion: cur,
+		}
+	}
+}
+
+// clearFailedIfReachedLocked сбрасывает FailedVersion, если панель уже
+// работает на этой версии или новее (например, после ручного обновления).
+// Вызывается под s.mu.
+func (s *UpdateScheduler) clearFailedIfReachedLocked(current string) {
+	if s.journal.FailedVersion == "" || current == "" {
+		return
+	}
+	cur := strings.TrimPrefix(current, "v")
+	if isAlphaBuild(cur) {
+		return
+	}
+	failed := strings.TrimPrefix(s.journal.FailedVersion, "v")
+	if compareSemver(cur, failed) >= 0 {
+		log.Printf("Update: clearing failed auto-install version %s (running %s)", s.journal.FailedVersion, cur)
+		s.journal.FailedVersion = ""
+		s.saveJournal()
+	}
+}
+
 // Record сохраняет результат проверки — фоновой или ручной (/api/update/check).
 func (s *UpdateScheduler) Record(channel, current string, info *UpdateInfo, err error) {
 	s.mu.Lock()
@@ -433,6 +474,7 @@ func (s *UpdateScheduler) State() UpdateCheckState {
 	if st.CurrentVersion == "" {
 		st.CurrentVersion = s.version()
 	}
+	s.clearFailedIfReachedLocked(st.CurrentVersion)
 	// Результат другого канала не показываем как доступное обновление
 	if st.Channel != channel {
 		st.HasUpdate = false

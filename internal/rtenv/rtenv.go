@@ -87,4 +87,19 @@ func Notes() []string {
 	return append([]string(nil), notes...)
 }
 
+// Active сообщает, запущен ли процесс в стендовом окружении с хотя бы одной
+// непустой переменной с префиксом XCP_RT_. Используется для блокировки фоновой
+// автоустановки во время стендовых прогонов без искажения расчёта состояния.
+func Active() bool {
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "XCP_RT_") {
+			continue
+		}
+		if _, val, ok := strings.Cut(kv, "="); ok && strings.TrimSpace(val) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func secs(d time.Duration) int { return int(d / time.Second) }

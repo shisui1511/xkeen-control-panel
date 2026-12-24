@@ -120,6 +120,7 @@ type API struct {
 }
 
 func NewAPI(cfg *config.Config, srv *server.Server) *API {
+	loadLastUpdateResult(cfg.DataDir)
 	assetsSvc := assets.NewService(cfg.DataDir)
 	pathVal := utils.NewPathValidator(cfg.AllowedRoots)
 	return &API{
