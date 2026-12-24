@@ -4,12 +4,7 @@
   import { t, currentLang } from '../../i18n';
   import { showToast, capabilities } from '../../stores';
   import { clientExitIpStore, fetchClientExitIP, type ClientExitIPInfo } from '../../lib/clientIp';
-  import {
-    clampToViewport,
-    observeViewportReposition,
-    portalFocus,
-    portalToBody
-  } from '../../lib/portal';
+  import { observeViewportReposition, portalFocus, portalToBody } from '../../lib/portal';
 
   let isOpen = $state(false);
 
@@ -104,17 +99,29 @@
   const positionPopover: Attachment<HTMLElement> = (popover) => {
     const place = () => {
       if (!wrapperEl) return;
+      const margin = 12;
+      const vw = document.documentElement.clientWidth || window.innerWidth;
+      const vh = document.documentElement.clientHeight || window.innerHeight;
+      const maxW = Math.max(200, Math.min(320, vw - margin * 2));
+      popover.style.maxWidth = `${maxW}px`;
+
       const anchor = wrapperEl.getBoundingClientRect();
       const rect = popover.getBoundingClientRect();
-      const width = rect.width || 290;
+      const width = Math.min(rect.width || 290, maxW);
       const height = rect.height || 220;
+
       let desiredTop = anchor.bottom + 6;
-      if (desiredTop + height > window.innerHeight - 8 && anchor.top - height - 6 >= 8) {
+      if (desiredTop + height > vh - margin && anchor.top - height - 6 >= margin) {
         desiredTop = anchor.top - height - 6;
       }
-      const pos = clampToViewport(anchor.right - width, desiredTop, width, height, 8);
-      popover.style.left = `${pos.left}px`;
-      popover.style.top = `${pos.top}px`;
+
+      const left = Math.min(
+        Math.max(margin, anchor.right - width),
+        Math.max(margin, vw - width - margin)
+      );
+      const top = Math.min(Math.max(margin, desiredTop), Math.max(margin, vh - height - margin));
+      popover.style.left = `${left}px`;
+      popover.style.top = `${top}px`;
     };
 
     function handlePointerDown(event: PointerEvent) {
@@ -130,10 +137,21 @@
       }
     }
 
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(() => {
+        place();
+      });
+      resizeObserver.observe(popover);
+      if (wrapperEl) resizeObserver.observe(wrapperEl);
+    }
+
     const stopReposition = observeViewportReposition(place);
     window.addEventListener('pointerdown', handlePointerDown, true);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
+      resizeObserver?.disconnect();
+      resizeObserver = null;
       stopReposition();
       window.removeEventListener('pointerdown', handlePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown);
@@ -149,11 +167,15 @@
 
 <div class="client-ip-wrapper" {@attach trackWrapper}>
   <div
-    class="client-ip-pill"
-    class:is-loading={isLoading}
-    class:is-open={isOpen}
-    class:is-proxied={route === 'proxy'}
-    class:is-direct={route === 'direct'}
+    class={[
+      'client-ip-pill',
+      {
+        'is-loading': isLoading,
+        'is-open': isOpen,
+        'is-proxied': route === 'proxy',
+        'is-direct': route === 'direct'
+      }
+    ]}
   >
     <button
       type="button"
@@ -189,10 +211,14 @@
         {/if}
         {#if route}
           <span
-            class="badge routing-badge"
-            class:badge-success={route === 'proxy'}
-            class:badge-info={route === 'direct'}
-            class:badge-neutral={route === 'other'}
+            class={[
+              'badge routing-badge',
+              {
+                'badge-success': route === 'proxy',
+                'badge-info': route === 'direct',
+                'badge-neutral': route === 'other'
+              }
+            ]}
           >
             <span class="dot" aria-hidden="true"></span>
             <span class="badge-text">{routeLabel}</span>
@@ -205,8 +231,7 @@
 
     <button
       type="button"
-      class="refresh-icon-btn"
-      class:spinning={isLoading}
+      class={['refresh-icon-btn', { spinning: isLoading }]}
       onclick={handleRefresh}
       title={$t('app.refresh')}
       aria-label={$t('app.refresh')}
@@ -241,10 +266,14 @@
           <span class="popover-title">{$t('net.ip_diag_title')}</span>
           {#if route}
             <span
-              class="badge popover-status-chip"
-              class:badge-success={route === 'proxy'}
-              class:badge-info={route === 'direct'}
-              class:badge-neutral={route === 'other'}
+              class={[
+                'badge popover-status-chip',
+                {
+                  'badge-success': route === 'proxy',
+                  'badge-info': route === 'direct',
+                  'badge-neutral': route === 'other'
+                }
+              ]}
             >
               {routeLabel}
             </span>
@@ -321,9 +350,10 @@
         <!-- Routing description box -->
         {#if route}
           <div
-            class="routing-explainer"
-            class:is-proxy={route === 'proxy'}
-            class:is-direct={route !== 'proxy'}
+            class={[
+              'routing-explainer',
+              { 'is-proxy': route === 'proxy', 'is-direct': route !== 'proxy' }
+            ]}
           >
             <div class="explainer-icon">
               {#if route === 'proxy'}
@@ -380,7 +410,7 @@
           onclick={handleRefresh}
         >
           <svg
-            class:spinning={isLoading}
+            class={{ spinning: isLoading }}
             width="12"
             height="12"
             viewBox="0 0 24 24"
@@ -459,6 +489,7 @@
 
   .pill-ip {
     font-family: var(--font-family-mono);
+    font-variant-numeric: tabular-nums;
     font-weight: 600;
     font-size: var(--font-size-xs);
     letter-spacing: -0.2px;
@@ -523,7 +554,7 @@
   .client-ip-popover {
     position: fixed;
     width: 290px;
-    max-width: calc(100vw - var(--spacing-4) - var(--safe-left) - var(--safe-right));
+    max-width: min(320px, calc(100% - var(--spacing-6)));
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -620,6 +651,7 @@
 
   .detail-value.mono {
     font-family: var(--font-family-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .detail-value.text-muted {
@@ -732,8 +764,8 @@
     }
 
     .client-ip-popover {
-      width: calc(100vw - var(--spacing-4) - var(--safe-left) - var(--safe-right));
-      max-width: 320px;
+      width: min(320px, calc(100% - var(--spacing-6)));
+      max-width: min(320px, calc(100% - var(--spacing-6)));
     }
   }
 </style>

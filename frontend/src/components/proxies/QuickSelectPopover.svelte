@@ -3,9 +3,18 @@
   import type { Attachment } from 'svelte/attachments';
   import { t } from '../../i18n';
   import { getMissingCountryFlag } from '../../lib/countryFlags';
-  import { observeViewportReposition, portalFocus, portalToBody } from '../../lib/portal';
+  import {
+    acquireBodyScrollLock,
+    getFocusableElements,
+    observeViewportReposition,
+    portalFocus,
+    portalToBody,
+    releaseBodyScrollLock
+  } from '../../lib/portal';
   import { swipeToDismiss } from '../../lib/gestures';
   import type { LatencyBucket } from '../../lib/proxyClassification';
+  import Input from '../Input.svelte';
+  import Icon from '../../lib/components/Icon.svelte';
 
   export interface QuickSelectNode {
     name: string;
@@ -41,10 +50,9 @@
     testing = false
   }: Props = $props();
 
-  // popoverEl — обычная переменная: заполняется вложением popoverPosition, читается из
-  // оконных обработчиков. listEl остаётся bind:this: читается только из обработчика клавиш.
+  // popoverEl и listEl — обычные переменные: заполняются вложениями, читаются из обработчиков.
   let popoverEl: HTMLElement | null = null;
-  let listEl: HTMLElement | null = $state(null);
+  let listEl: HTMLElement | null = null;
   let query = $state('');
   let highlightIndex = $state(0);
   let top = $state(0);
@@ -123,6 +131,8 @@
     if (!anchorEl || !popoverEl || isBottomSheet) return;
     const anchorRect = anchorEl.getBoundingClientRect();
     const popoverRect = popoverEl.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const vh = document.documentElement.clientHeight || window.innerHeight;
 
     let newTop = anchorRect.bottom + 8;
     let newLeft = anchorRect.left + anchorRect.width / 2 - popoverRect.width / 2;
@@ -130,11 +140,11 @@
     const padding = 12;
     if (newLeft < padding) {
       newLeft = padding;
-    } else if (newLeft + popoverRect.width > window.innerWidth - padding) {
-      newLeft = window.innerWidth - popoverRect.width - padding;
+    } else if (newLeft + popoverRect.width > vw - padding) {
+      newLeft = Math.max(padding, vw - popoverRect.width - padding);
     }
 
-    if (newTop + popoverRect.height > window.innerHeight - padding) {
+    if (newTop + popoverRect.height > vh - padding) {
       newTop = anchorRect.top - popoverRect.height - 8;
       if (newTop < padding) {
         newTop = padding;
@@ -143,6 +153,28 @@
 
     top = newTop;
     left = newLeft;
+  }
+
+  function trapBottomSheetTab(e: KeyboardEvent) {
+    if (!popoverEl) return;
+    const focusable = getFocusableElements(popoverEl);
+    if (focusable.length === 0) {
+      e.preventDefault();
+      popoverEl.focus({ preventScroll: true });
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement as HTMLElement | null;
+    if (e.shiftKey) {
+      if (!active || active === first || !popoverEl.contains(active)) {
+        e.preventDefault();
+        last.focus({ preventScroll: true });
+      }
+    } else if (!active || active === last || !popoverEl.contains(active)) {
+      e.preventDefault();
+      first.focus({ preventScroll: true });
+    }
   }
 
   function scrollToHighlighted() {
@@ -165,6 +197,11 @@
     if (e.key === 'Escape') {
       e.preventDefault();
       onClose();
+      return;
+    }
+
+    if (e.key === 'Tab' && isBottomSheet && popoverEl) {
+      trapBottomSheetTab(e);
       return;
     }
 
@@ -219,6 +256,14 @@
     }
   });
 
+  $effect(() => {
+    if (!isBottomSheet) return;
+    acquireBodyScrollLock();
+    return () => {
+      releaseBodyScrollLock();
+    };
+  });
+
   // Привязка к элементу: пересчёт позиции при смене якоря и режима bottom-sheet
   // (updatePosition читает anchorEl и isBottomSheet, вложение перезапускается по ним).
   const popoverPosition: Attachment<HTMLElement> = (node) => {
@@ -229,10 +274,11 @@
     };
   };
 
-  // На телефоне поиск не фокусируется сам: клавиатура закрыла бы половину
-  // списка, а чаще узел выбирают пальцем, не печатая
-  const focusOnMount: Attachment<HTMLInputElement> = (node) => {
-    if (!isBottomSheet) node.focus();
+  const trackList: Attachment<HTMLElement> = (node) => {
+    listEl = node;
+    return () => {
+      listEl = null;
+    };
   };
 </script>
 
@@ -245,11 +291,10 @@
   {@attach portalToBody}
   {@attach portalFocus(() => anchorEl, { initialFocus: isBottomSheet ? 'container' : 'first' })}
   {@attach popoverPosition}
-  class="qs-popover"
-  class:qs-bottom-sheet={isBottomSheet}
+  class={['qs-popover', { 'qs-bottom-sheet': isBottomSheet }]}
   style={isBottomSheet ? undefined : `top: ${top}px; left: ${left}px;`}
   role="dialog"
-  aria-modal="false"
+  aria-modal={isBottomSheet ? 'true' : 'false'}
   aria-label={$t('proxies.quick_select_title')}
   tabindex="-1"
 >
@@ -261,17 +306,7 @@
       <span class="qs-sheet-title">{groupName}</span>
       {#if onTestAll}
         <button type="button" class="qs-test-all" disabled={testing} onclick={() => onTestAll?.()}>
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            aria-hidden="true"
-          >
-            <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />
-          </svg>
+          <Icon name="activity" size={14} />
           {testing ? $t('proxies.quick_select_testing') : $t('proxies.quick_select_test_all')}
         </button>
       {/if}
@@ -279,12 +314,13 @@
   {/if}
 
   <div class="qs-header" {@attach sheetSwipe}>
-    <input
-      {@attach focusOnMount}
+    <Input
+      bare
+      size="sm"
       type="search"
       class="qs-search"
       role="combobox"
-      aria-label={$t('proxies.quick_select_search')}
+      ariaLabel={$t('proxies.quick_select_search')}
       aria-expanded="true"
       aria-controls="qs-listbox"
       aria-activedescendant={activeOptionId}
@@ -302,7 +338,7 @@
   {/if}
 
   <div
-    bind:this={listEl}
+    {@attach trackList}
     id="qs-listbox"
     class="qs-list"
     role="listbox"
@@ -322,9 +358,10 @@
         <button
           type="button"
           id={`qs-opt-${index}`}
-          class="qs-item"
-          class:qs-item-active={isHighlighted}
-          class:qs-item-dim={node.bucket === 'bad'}
+          class={[
+            'qs-item',
+            { 'qs-item-active': isHighlighted, 'qs-item-dim': node.bucket === 'bad' }
+          ]}
           role="option"
           tabindex="-1"
           aria-selected={isSelected}
@@ -468,22 +505,6 @@
     background: var(--bg-card);
   }
 
-  .qs-search {
-    width: 100%;
-    padding: var(--spacing-1-5) var(--spacing-2-5);
-    font-size: var(--font-size-sm);
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    background: var(--bg-elevated);
-    color: var(--fg-primary);
-    box-sizing: border-box;
-  }
-
-  .qs-search:focus {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent);
-  }
-
   .qs-auto-note {
     padding: var(--spacing-1-5) var(--spacing-2-5);
     font-size: var(--font-size-xs);
@@ -535,9 +556,14 @@
     }
   }
 
-  .qs-item:hover,
   .qs-item.qs-item-active {
     background: var(--hover);
+  }
+
+  @media (hover: hover) {
+    .qs-item:hover {
+      background: var(--hover);
+    }
   }
 
   .qs-item[aria-selected='true'] {
