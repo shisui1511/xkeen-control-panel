@@ -340,7 +340,7 @@ func (s *XKeenFlagsService) runFlagCommand(ctx context.Context, flag, action str
 		timeout = xkeenFlagStatusTimeout
 	}
 
-	out, runErr := s.execXKeenArgs(ctx, timeout, args...)
+	out, runErr := s.execXKeenArgs(ctx, timeout, affectsKernel, args...)
 	if unlock != nil {
 		// ВАЖНО: освобождаем kernelExecGate строго до вызова s.Status(ctx),
 		// иначе вложенное чтение статуса с RLock вызовет self-deadlock RWMutex.
@@ -376,12 +376,16 @@ func (s *XKeenFlagsService) readSingleFlagState(ctx context.Context, flag string
 	}
 }
 
-func (s *XKeenFlagsService) execXKeenArgs(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
+func (s *XKeenFlagsService) execXKeenArgs(ctx context.Context, timeout time.Duration, affectsKernel bool, args ...string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+
+	if affectsKernel {
+		return execXKeenLifecycleFlagArgs(cmdCtx, s.binaryPath, args...)
+	}
 
 	// INVARIANT: аргументы приходят исключительно из жёсткого белого списка
 	// resolveXKeenFlagArgs / readSpeedBalancerState, без shell ("sh -c").
@@ -415,6 +419,31 @@ func (s *XKeenFlagsService) execXKeenArgs(ctx context.Context, timeout time.Dura
 		}
 	}
 	return combined, err
+}
+
+func execXKeenLifecycleFlagArgs(cmdCtx context.Context, binaryPath string, args ...string) (string, error) {
+	// INVARIANT: аргументы приходят исключительно из белого списка resolveXKeenFlagArgs, без shell.
+	// Группу процессов не создаём и не убиваем по -pgid, чтобы не завершить перезапущенное ядро.
+	cmd := exec.CommandContext(cmdCtx, binaryPath, args...)
+	cmd.Env = envWithXKeenForeground(nil)
+	out, err := attachLifecycleOutput(cmd)
+	if err != nil {
+		return "", err
+	}
+	defer out.close()
+
+	if err := cmd.Start(); err != nil {
+		out.started()
+		return "", err
+	}
+	out.started()
+
+	waitErr := cmd.Wait()
+	if errors.Is(cmdCtx.Err(), context.DeadlineExceeded) && waitErr != nil {
+		waitErr = fmt.Errorf("%w: %v", context.DeadlineExceeded, waitErr)
+	}
+	raw := out.readTail(cmdCtx, xkeenFlagOutputBufLimit)
+	return strings.TrimSpace(utils.StripANSI(raw)), waitErr
 }
 
 func cmdErrCause(ctx context.Context, err error) error {
@@ -663,7 +692,7 @@ func (s *XKeenFlagsService) readSpeedBalancerState(ctx context.Context) XKeenFla
 	}
 	defer release()
 
-	out, err := s.execXKeenArgs(ctx, xkeenFlagStatusTimeout, "-sb", "status")
+	out, err := s.execXKeenArgs(ctx, xkeenFlagStatusTimeout, false, "-sb", "status")
 	return parseSpeedBalancerStateOutput(out, err)
 }
 
