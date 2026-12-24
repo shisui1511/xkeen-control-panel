@@ -123,15 +123,20 @@ type autoDecisionResult struct {
 // published_at или срочный; свежий невыдержанный stable не блокирует более
 // старый выдержанный. Нет такого — срок от самого раннего невыдержанного
 // (при равных сроках — более новый); он и станет кандидатом в этот срок.
+func newerAutoCandidate(best, cand *autoRelease) *autoRelease {
+	if best == nil || compareSemver(cand.Version, best.Version) > 0 {
+		return cand
+	}
+	return best
+}
+
 func autoTarget(releases []autoRelease, channel string, now time.Time) (target autoRelease, ready bool, notBefore time.Time, ok bool) {
 	var best, next *autoRelease
 	var nextDue time.Time
 	for i := range releases {
 		r := &releases[i]
 		if channel == "beta" || r.Urgent {
-			if best == nil || compareSemver(r.Version, best.Version) > 0 {
-				best = r
-			}
+			best = newerAutoCandidate(best, r)
 			continue
 		}
 		published, err := time.Parse(time.RFC3339, r.PublishedAt)
@@ -141,9 +146,7 @@ func autoTarget(releases []autoRelease, channel string, now time.Time) (target a
 		}
 		due := published.Add(mainChannelDelay)
 		if !due.After(now) {
-			if best == nil || compareSemver(r.Version, best.Version) > 0 {
-				best = r
-			}
+			best = newerAutoCandidate(best, r)
 			continue
 		}
 		if next == nil || due.Before(nextDue) || (due.Equal(nextDue) && compareSemver(r.Version, next.Version) > 0) {
@@ -325,17 +328,7 @@ func (s *UpdateScheduler) tick() {
 	channel, autoCheck, autoInstall, installWindow := normalizeChannel(cfg.UpdateChannel), cfg.UpdateAutoCheck, cfg.UpdateAutoInstall, cfg.UpdateInstallWindow
 	cfg.RUnlock()
 
-	s.mu.Lock()
-	// Автоустановка упала до перезапуска (скачивание, контрольная сумма)
-	if s.journal.Pending != nil && getUpdateState().Status == "failed" {
-		s.finishPending(false, now)
-	}
-	s.clearFailedIfReachedLocked(current)
-	stale := s.state.CheckedAt == 0 ||
-		s.state.Channel != channel ||
-		now.Sub(time.Unix(s.state.CheckedAt, 0)) >= updateCheckInterval
-	s.mu.Unlock()
-
+	stale := s.prepareTickState(current, channel, now)
 	if (autoCheck || autoInstall) && stale {
 		info, err := s.check(channel, current)
 		s.Record(channel, current, info, err)
@@ -346,25 +339,7 @@ func (s *UpdateScheduler) tick() {
 	if isAlphaBuild(current) || !autoInstall || !inInstallWindow(now, installWindow) || rtenv.Active() {
 		return
 	}
-	decide := func() (res autoDecisionResult, ready bool) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		res = autoDecision(autoDecisionInput{
-			Current:       current,
-			Channel:       channel,
-			AutoInstall:   autoInstall,
-			Window:        installWindow,
-			HasUpdate:     s.state.HasUpdate,
-			Releases:      s.state.autoReleases,
-			FailedVersion: s.journal.FailedVersion,
-			Hold:          s.state.LatestHold,
-			Now:           now,
-		})
-		ready = s.state.Channel == channel && s.journal.Pending == nil && res.Version != "" &&
-			(res.State == autoStateScheduled || res.State == autoStateUrgent)
-		return res, ready
-	}
-	if _, ready := decide(); !ready {
+	if _, ready := s.autoInstallCandidate(current, channel, installWindow, autoInstall, now); !ready {
 		return
 	}
 
@@ -376,13 +351,47 @@ func (s *UpdateScheduler) tick() {
 		log.Printf("Update: auto-install postponed: release check failed: %v", err)
 		return
 	}
-	res, ready := decide()
+	res, ready := s.autoInstallCandidate(current, channel, installWindow, autoInstall, now)
 	if !ready {
-		log.Printf("Update: auto-install skipped: %s (candidate %q)", res.State, res.Version)
+		log.Printf("Update: auto-install skipped: %s (candidate %q)", res.State, utils.SanitizeLogInput(res.Version))
 		return
 	}
-	target := res.Version
+	s.startPendingAutoInstall(channel, current, res.Version, installWindow, now)
+}
 
+func (s *UpdateScheduler) prepareTickState(current, channel string, now time.Time) (stale bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Автоустановка упала до перезапуска (скачивание, контрольная сумма)
+	if s.journal.Pending != nil && getUpdateState().Status == "failed" {
+		s.finishPending(false, now)
+	}
+	s.clearFailedIfReachedLocked(current)
+	return s.state.CheckedAt == 0 ||
+		s.state.Channel != channel ||
+		now.Sub(time.Unix(s.state.CheckedAt, 0)) >= updateCheckInterval
+}
+
+func (s *UpdateScheduler) autoInstallCandidate(current, channel, installWindow string, autoInstall bool, now time.Time) (autoDecisionResult, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res := autoDecision(autoDecisionInput{
+		Current:       current,
+		Channel:       channel,
+		AutoInstall:   autoInstall,
+		Window:        installWindow,
+		HasUpdate:     s.state.HasUpdate,
+		Releases:      s.state.autoReleases,
+		FailedVersion: s.journal.FailedVersion,
+		Hold:          s.state.LatestHold,
+		Now:           now,
+	})
+	ready := s.state.Channel == channel && s.journal.Pending == nil && res.Version != "" &&
+		(res.State == autoStateScheduled || res.State == autoStateUrgent)
+	return res, ready
+}
+
+func (s *UpdateScheduler) startPendingAutoInstall(channel, current, target, installWindow string, now time.Time) {
 	s.mu.Lock()
 	s.journal.Pending = &AutoInstallRecord{Version: target, From: current, StartedAt: now.Unix()}
 	s.saveJournal()
@@ -397,7 +406,8 @@ func (s *UpdateScheduler) tick() {
 		s.mu.Unlock()
 		return
 	}
-	log.Printf("Update: auto-install %s → %s started (window %s)", current, target, installWindow)
+	log.Printf("Update: auto-install %s → %s started (window %s)",
+		utils.SanitizeLogInput(current), utils.SanitizeLogInput(target), utils.SanitizeLogInput(installWindow))
 }
 
 // InvalidateChannel немедленно очищает снимок чужого канала после смены

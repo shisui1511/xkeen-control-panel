@@ -376,25 +376,37 @@
 
   function pollVersion() {
     reconnectTimer = setTimeout(async () => {
+      if (!reconnecting) return;
       reconnectAttempt++;
       try {
         const res = await apiFetch('/api/version', { cache: 'no-store', timeoutMs: 4000 });
+        if (!reconnecting) return;
         if (!res.ok) {
           sawServerDown = true;
         } else {
           const body = await res.json();
+          if (!reconnecting) return;
           const data = (body?.data ?? body) as { panel_version?: string } | null;
           const liveVersion = normalizePanelVersion(data?.panel_version);
           const st = await apiFetchJSON<UpdateStatusPayload>('/api/update/status', {
             cache: 'no-store',
             timeoutMs: 4000
           });
+          if (!reconnecting) return;
           if (st.status === 'failed') {
             stopReconnectPolling();
             installing = false;
             expectedTargetVersion = '';
             status = st;
             fetchBackups();
+            return;
+          }
+          if (st.status === 'done' && st.message_code === 'up_to_date') {
+            stopReconnectPolling();
+            installing = false;
+            expectedTargetVersion = '';
+            status = st;
+            checkUpdate(false);
             return;
           }
           if (!ACTIVE_UPDATE_STATUSES.includes(st.status)) {
@@ -410,6 +422,7 @@
           }
         }
       } catch (e: any) {
+        if (!reconnecting) return;
         if (e?.status === 401) {
           stopReconnectPolling();
           installing = false;
@@ -419,6 +432,7 @@
         // сервер ещё не поднялся или оборвал соединение во время перезапуска
         sawServerDown = true;
       }
+      if (!reconnecting) return;
       if (reconnectAttempt < RECONNECT_MAX_ATTEMPTS) {
         pollVersion();
       } else {

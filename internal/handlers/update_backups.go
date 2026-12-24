@@ -30,13 +30,35 @@ type UpdateBackup struct {
 	Size      int64  `json:"size"`
 }
 
+const maxBackupNameLen = 96
+
+func isValidBackupName(name string) bool {
+	return len(name) > 0 && len(name) <= maxBackupNameLen && !strings.Contains(name, "..") && backupNameRe.MatchString(name)
+}
+
 func backupFileName(now time.Time, version string) string {
 	version, _, _ = strings.Cut(strings.TrimPrefix(version, "v"), "+")
 	name := fmt.Sprintf("xcp.bak.%d", now.Unix())
-	if version != "" && backupNameRe.MatchString(name+"."+version) {
+	if version != "" && isValidBackupName(name+"."+version) {
 		name += "." + version
 	}
 	return name
+}
+
+// lookupBackupEntry ищет запись с именем want среди элементов каталога dir и
+// возвращает имя из os.ReadDir (разрывая пользовательский taint) и признак
+// обычного файла (без следования симлинкам).
+func lookupBackupEntry(dir, want string) (entryName string, isRegular bool, err error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", false, err
+	}
+	for _, e := range entries {
+		if e.Name() == want {
+			return e.Name(), e.Type().IsRegular(), nil
+		}
+	}
+	return "", false, os.ErrNotExist
 }
 
 // listBackups возвращает копии от новых к старым.
@@ -72,6 +94,7 @@ func listBackups(dir string) ([]UpdateBackup, error) {
 
 // resolveBackup возвращает путь к копии name в dir, пустое name — самая новая.
 func resolveBackup(dir, name string) (string, error) {
+	var cleanName string
 	if name == "" {
 		backups, err := listBackups(dir)
 		if err != nil {
@@ -80,16 +103,25 @@ func resolveBackup(dir, name string) (string, error) {
 		if len(backups) == 0 {
 			return "", os.ErrNotExist
 		}
-		name = backups[0].Name
+		cleanName = backups[0].Name
+	} else {
+		if !isValidBackupName(name) {
+			return "", fmt.Errorf("invalid backup name")
+		}
+		matched, isRegular, err := lookupBackupEntry(dir, name)
+		if err != nil {
+			return "", err
+		}
+		if !isRegular {
+			return "", os.ErrNotExist
+		}
+		cleanName = matched
 	}
-	if !backupNameRe.MatchString(name) {
-		return "", fmt.Errorf("invalid backup name")
-	}
-	path, err := utils.NewPathValidator([]string{dir}).Validate(filepath.Join(dir, name))
+	path, err := utils.NewPathValidator([]string{dir}).Validate(filepath.Join(dir, cleanName))
 	if err != nil {
 		return "", err
 	}
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return "", err
 	}
@@ -141,6 +173,51 @@ func parseBackupDeleteName(r *http.Request) (string, error) {
 	return strings.TrimSpace(req.Backup), nil
 }
 
+func isUpdateStateBusy() bool {
+	updateStateMu.RLock()
+	defer updateStateMu.RUnlock()
+	return updateState.Status != "idle" && updateState.Status != "failed" && updateState.Status != "done"
+}
+
+func classifyBackupFSError(err error) (status int, code, key, detail string) {
+	if errors.Is(err, os.ErrNotExist) {
+		return http.StatusNotFound, "update_no_backup", "update.no_backup", ""
+	}
+	return http.StatusInternalServerError, "update_backup_delete_failed", "update.backup_delete_failed", err.Error()
+}
+
+func removeValidatedBackup(backupDir, name string) (deleted string, status int, code, key, detail string) {
+	if !isValidBackupName(name) {
+		return "", http.StatusBadRequest, "update_backup_invalid", "update.backup_invalid", ""
+	}
+	cleanName, isRegular, err := lookupBackupEntry(backupDir, name)
+	if err != nil {
+		status, code, key, detail = classifyBackupFSError(err)
+		return "", status, code, key, detail
+	}
+	if !isRegular {
+		return "", http.StatusBadRequest, "update_backup_invalid", "update.backup_invalid", ""
+	}
+
+	path, err := utils.NewPathValidator([]string{backupDir}).Validate(filepath.Join(backupDir, cleanName))
+	if err != nil {
+		return "", http.StatusBadRequest, "update_backup_invalid", "update.backup_invalid", ""
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		status, code, key, detail = classifyBackupFSError(err)
+		return "", status, code, key, detail
+	}
+	if !info.Mode().IsRegular() {
+		return "", http.StatusBadRequest, "update_backup_invalid", "update.backup_invalid", ""
+	}
+	if err := os.Remove(path); err != nil {
+		status, code, key, detail = classifyBackupFSError(err)
+		return "", status, code, key, detail
+	}
+	return cleanName, 0, "", "", ""
+}
+
 // UpdateBackupDelete — DELETE /api/update/backups: удаление указанной резервной
 // копии под PathValidator и Lstat (пустое имя запрещено — новейшая копия по
 // умолчанию не удаляется).
@@ -150,49 +227,21 @@ func (a *API) UpdateBackupDelete(w http.ResponseWriter, r *http.Request) {
 		JSONErrorCode(w, http.StatusBadRequest, "invalid_request_body", a.t(r, "error.invalid_request"))
 		return
 	}
-
-	updateStateMu.RLock()
-	busy := updateState.Status != "idle" && updateState.Status != "failed" && updateState.Status != "done"
-	updateStateMu.RUnlock()
-	if busy {
+	if isUpdateStateBusy() {
 		JSONErrorCode(w, http.StatusConflict, "update_in_progress", a.t(r, "update.in_progress"))
 		return
 	}
 
-	if !backupNameRe.MatchString(name) {
-		JSONErrorCode(w, http.StatusBadRequest, "update_backup_invalid", a.t(r, "update.backup_invalid"))
-		return
-	}
-
 	backupDir := filepath.Join(a.cfg.DataDir, "backup")
-	path, err := utils.NewPathValidator([]string{backupDir}).Validate(filepath.Join(backupDir, name))
-	if err != nil {
-		JSONErrorCode(w, http.StatusBadRequest, "update_backup_invalid", a.t(r, "update.backup_invalid"))
-		return
-	}
-
-	info, err := os.Lstat(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			JSONErrorCode(w, http.StatusNotFound, "update_no_backup", a.t(r, "update.no_backup"))
-			return
+	deleted, status, code, key, detail := removeValidatedBackup(backupDir, name)
+	if status != 0 {
+		if detail != "" {
+			JSONErrorCodeDetail(w, status, code, a.t(r, key), detail)
+		} else {
+			JSONErrorCode(w, status, code, a.t(r, key))
 		}
-		JSONErrorCodeDetail(w, http.StatusInternalServerError, "update_backup_delete_failed", a.t(r, "update.backup_delete_failed"), err.Error())
-		return
-	}
-	if !info.Mode().IsRegular() {
-		JSONErrorCode(w, http.StatusBadRequest, "update_backup_invalid", a.t(r, "update.backup_invalid"))
 		return
 	}
 
-	if err := os.Remove(path); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			JSONErrorCode(w, http.StatusNotFound, "update_no_backup", a.t(r, "update.no_backup"))
-			return
-		}
-		JSONErrorCodeDetail(w, http.StatusInternalServerError, "update_backup_delete_failed", a.t(r, "update.backup_delete_failed"), err.Error())
-		return
-	}
-
-	JSONSuccess(w, map[string]string{"deleted": name})
+	JSONSuccess(w, map[string]string{"deleted": deleted})
 }

@@ -14,6 +14,8 @@ import (
 	"io"
 	"log"
 	"maps"
+	"math"
+	"math/bits"
 	"net/http"
 	"os"
 	"os/exec"
@@ -44,6 +46,10 @@ const (
 )
 
 var strictSemverRe = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
+
+func isValidPanelSemver(v string) bool {
+	return v != "" && len(v) <= 64 && !strings.Contains(v, "..") && strictSemverRe.MatchString(v)
+}
 
 type UpdateInfo struct {
 	CurrentVersion  string        `json:"current_version"`
@@ -249,14 +255,7 @@ func (a *API) UpdateCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cmp := compareSemver(info.LatestVersion, currentVersion)
-	info.CurrentVersion = currentVersion
-	info.Channel = channel
-	info.HasUpdate = cmp > 0
-	info.AheadOfChannel = cmp < 0
-	info.ChannelSwitch = cmp < 0
-	info.NoPrereleaseYet = channel == "beta" && !info.Prerelease && cmp == 0 && !isAlphaBuild(currentVersion)
-	info.AutoReleases = channelReleasesAbove(releases, channel, currentVersion)
+	populateUpdateCheckInfo(releases, info, channel, currentVersion)
 	a.cfg.RLock()
 	sameChannel := channel == normalizeChannel(a.cfg.UpdateChannel)
 	a.cfg.RUnlock()
@@ -265,27 +264,34 @@ func (a *API) UpdateCheck(w http.ResponseWriter, r *http.Request) {
 		a.updateScheduler.Record(channel, currentVersion, info, nil)
 	}
 
-	if info.HasUpdate || info.ChannelSwitch {
-		binaryName := fmt.Sprintf("xcp_v%s_%s", info.LatestVersion, releaseArch())
-		info.DownloadURL = fmt.Sprintf("%s/v%s/%s", githubDownloadURL, info.LatestVersion, binaryName)
-		info.DownloadSize, info.PlainSize, info.ExpectedSHA256 = releaseAssetMeta(releases, info.LatestVersion, binaryName)
-		if info.HasUpdate {
-			info.Releases = releaseNotesBetween(releases, channel, currentVersion, info.LatestVersion)
-		} else {
-			info.Releases = releaseNoteForVersion(releases, channel, info.LatestVersion)
-		}
-	}
-
 	JSONSuccess(w, info)
 }
 
-func (a *API) UpdateInstall(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		a.errorResponse(w, a.t(r, "error.method_not_allowed"), http.StatusMethodNotAllowed)
+func populateUpdateCheckInfo(releases []githubRelease, info *UpdateInfo, channel, currentVersion string) {
+	cmp := compareSemver(info.LatestVersion, currentVersion)
+	info.CurrentVersion = currentVersion
+	info.Channel = channel
+	info.HasUpdate = cmp > 0
+	info.AheadOfChannel = cmp < 0
+	info.ChannelSwitch = cmp < 0
+	info.NoPrereleaseYet = channel == "beta" && !info.Prerelease && cmp == 0 && !isAlphaBuild(currentVersion)
+	info.AutoReleases = channelReleasesAbove(releases, channel, currentVersion)
+
+	if !info.HasUpdate && !info.ChannelSwitch {
 		return
 	}
+	binaryName := fmt.Sprintf("xcp_v%s_%s", info.LatestVersion, releaseArch())
+	info.DownloadURL = fmt.Sprintf("%s/v%s/%s", githubDownloadURL, info.LatestVersion, binaryName)
+	info.DownloadSize, info.PlainSize, info.ExpectedSHA256 = releaseAssetMeta(releases, info.LatestVersion, binaryName)
+	if info.HasUpdate {
+		info.Releases = releaseNotesBetween(releases, channel, currentVersion, info.LatestVersion)
+	} else {
+		info.Releases = releaseNoteForVersion(releases, channel, info.LatestVersion)
+	}
+}
 
-	channel := strings.TrimSpace(r.URL.Query().Get("channel"))
+func parseUpdateInstallRequest(r *http.Request) (channel, want string, allowSwitch bool, errCode, errKey string) {
+	channel = strings.TrimSpace(r.URL.Query().Get("channel"))
 	var req struct {
 		Channel        string `json:"channel"`
 		Version        string `json:"version"`
@@ -294,8 +300,7 @@ func (a *API) UpdateInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Body != nil && r.ContentLength != 0 {
 		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
-			JSONErrorCode(w, http.StatusBadRequest, "invalid_request_body", a.t(r, "error.invalid_request"))
-			return
+			return "", "", false, "invalid_request_body", "error.invalid_request"
 		}
 	}
 	if ch := strings.TrimSpace(req.Channel); ch != "" {
@@ -305,18 +310,29 @@ func (a *API) UpdateInstall(w http.ResponseWriter, r *http.Request) {
 		channel = "stable"
 	}
 	if channel != "stable" && channel != "beta" {
-		JSONErrorCode(w, http.StatusBadRequest, "update_channel_invalid", a.t(r, "update.channel_invalid"))
+		return "", "", false, "update_channel_invalid", "update.channel_invalid"
+	}
+
+	want = strings.TrimPrefix(strings.TrimSpace(req.Version), "v")
+	if want != "" && !isValidPanelSemver(want) {
+		return "", "", false, "invalid_request_body", "error.invalid_request"
+	}
+	allowSwitch = req.SwitchChannel || req.AllowDowngrade
+	if allowSwitch && want == "" {
+		return "", "", false, "update_version_required", "update.version_required"
+	}
+	return channel, want, allowSwitch, "", ""
+}
+
+func (a *API) UpdateInstall(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		a.errorResponse(w, a.t(r, "error.method_not_allowed"), http.StatusMethodNotAllowed)
 		return
 	}
 
-	want := strings.TrimPrefix(strings.TrimSpace(req.Version), "v")
-	if want != "" && !strictSemverRe.MatchString(want) {
-		JSONErrorCode(w, http.StatusBadRequest, "invalid_request_body", a.t(r, "error.invalid_request"))
-		return
-	}
-	allowSwitch := req.SwitchChannel || req.AllowDowngrade
-	if allowSwitch && want == "" {
-		JSONErrorCode(w, http.StatusBadRequest, "update_version_required", a.t(r, "update.version_required"))
+	channel, want, allowSwitch, errCode, errKey := parseUpdateInstallRequest(r)
+	if errCode != "" {
+		JSONErrorCode(w, http.StatusBadRequest, errCode, a.t(r, errKey))
 		return
 	}
 
@@ -347,28 +363,11 @@ func (a *API) startUpdate(channel, want string, allowSwitch bool) bool {
 }
 
 // restoreBinaryAtomic атомарно восстанавливает бинарник binPath из резервной
-// копии srcPath через временный файл binPath+".rollback" с правами 0755.
-// При ошибке временный файл гарантированно удаляется в defer, а резервная копия
-// srcPath сохраняется.
+// копии srcPath через уникальный временный файл atomic-xcp-copy-* с правами 0755.
+// При ошибке временный файл гарантированно удаляется, а резервная копия srcPath
+// сохраняется.
 func restoreBinaryAtomic(srcPath, binPath string) error {
-	tempBinPath := binPath + ".rollback"
-	keepTemp := false
-	defer func() {
-		if !keepTemp {
-			_ = os.Remove(tempBinPath)
-		}
-	}()
-	if err := copyFile(srcPath, tempBinPath); err != nil {
-		return err
-	}
-	if err := os.Chmod(tempBinPath, 0o755); err != nil {
-		return err
-	}
-	if err := os.Rename(tempBinPath, binPath); err != nil {
-		return err
-	}
-	keepTemp = true
-	return nil
+	return copyFileAtomic(srcPath, binPath, 0o755)
 }
 
 func (a *API) UpdateRollback(w http.ResponseWriter, r *http.Request) {
@@ -531,7 +530,7 @@ func (a *API) UpdateChannelSet(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Channel string `json:"channel"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
 		JSONErrorCode(w, http.StatusBadRequest, "invalid_request_body", a.t(r, "error.invalid_request"))
 		return
 	}
@@ -569,6 +568,40 @@ func (a *API) UpdateChannelSet(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	JSONSuccess(w, map[string]string{"channel": body.Channel})
+}
+
+// downloadAndVerifyUpdateBinary скачивает целевой бинарник в уникальный временный
+// файл внутри binDir (os.CreateTemp без следования симлинкам), проверяет SHA-256
+// и выставляет права 0755. При ошибке временный файл удаляется до возврата.
+func downloadAndVerifyUpdateBinary(binDir string, info *UpdateInfo) (tempFile, errCode, errMsg string) {
+	binaryName := fmt.Sprintf("xcp_v%s_%s", info.LatestVersion, releaseArch())
+	downloadURL := fmt.Sprintf("%s/v%s/%s", githubDownloadURL, info.LatestVersion, binaryName)
+
+	tmpF, err := os.CreateTemp(binDir, "atomic-xcp-new-*")
+	if err != nil {
+		return "", "download_failed", "Download failed: " + err.Error()
+	}
+	tempPath := tmpF.Name()
+	_ = tmpF.Close()
+
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.Remove(tempPath)
+		}
+	}()
+
+	if err := downloadBinaryFn(downloadURL, tempPath, reportDownloadProgress); err != nil {
+		return "", "download_failed", "Download failed: " + err.Error()
+	}
+	if err := verifyDownloadedChecksum(tempPath, binaryName, info.ExpectedSHA256, downloadURL+".sha256"); err != nil {
+		return "", "checksum_failed", "Checksum verification failed: " + err.Error()
+	}
+	if err := os.Chmod(tempPath, 0o755); err != nil {
+		return "", "chmod_failed", "Failed to set permissions: " + err.Error()
+	}
+	ok = true
+	return tempPath, "", ""
 }
 
 // performUpdate ставит want (фоновая установка или явная смена ветки) либо
@@ -614,17 +647,18 @@ func (a *API) performUpdate(channel, want string, allowSwitch bool) {
 		return
 	}
 
-	// Step 2: Download
+	// Step 2: Download & verify SHA-256
 	setUpdateStep("downloading", 30, "downloading", map[string]string{"version": info.LatestVersion}, "Downloading update...")
 
-	arch := releaseArch()
-	binaryName := fmt.Sprintf("xcp_v%s_%s", info.LatestVersion, arch)
-	downloadURL := fmt.Sprintf("%s/v%s/%s",
-		githubDownloadURL, info.LatestVersion, binaryName)
-
-	// Download to the same directory as the binary to avoid cross-device rename.
-	// Страховочный defer гарантирует уборку xcp.new на любой ветке отказа и при панике.
-	tempFile := filepath.Join(filepath.Dir(binPath), "xcp.new")
+	tempFile, dlCode, dlMsg := downloadAndVerifyUpdateBinary(filepath.Dir(binPath), info)
+	if dlCode != "" {
+		detail := dlMsg
+		if _, after, ok := strings.Cut(dlMsg, ": "); ok {
+			detail = after
+		}
+		setUpdateStep("failed", 0, dlCode, map[string]string{"detail": detail}, dlMsg)
+		return
+	}
 	keepTemp := false
 	defer func() {
 		if !keepTemp {
@@ -632,28 +666,11 @@ func (a *API) performUpdate(channel, want string, allowSwitch bool) {
 		}
 	}()
 
-	if err := downloadBinaryFn(downloadURL, tempFile, reportDownloadProgress); err != nil {
-		setUpdateStep("failed", 0, "download_failed", map[string]string{"detail": err.Error()}, "Download failed: "+err.Error())
-		return
-	}
-
-	// Step 2b: Verify SHA-256 against uncompressed asset digest (or .sha256 fallback).
-	// Без подтверждённой контрольной суммы бинарник не устанавливается.
-	if err := verifyDownloadedChecksum(tempFile, binaryName, info.ExpectedSHA256, downloadURL+".sha256"); err != nil {
-		setUpdateStep("failed", 0, "checksum_failed", map[string]string{"detail": err.Error()}, "Checksum verification failed: "+err.Error())
-		return
-	}
-
-	if err := os.Chmod(tempFile, 0o755); err != nil {
-		setUpdateStep("failed", 0, "chmod_failed", map[string]string{"detail": err.Error()}, "Failed to set permissions: "+err.Error())
-		return
-	}
-
-	// Step 3: Backup current binary (обязателен, включая ручную смену ветки)
+	// Step 3: Backup current binary (атомарно, без обрезанных файлов при ENOSPC)
 	setUpdateStep("installing", 60, "backup_creating", map[string]string{"version": currentVersion}, "Creating backup...")
 
 	backupPath := filepath.Join(backupDir, backupFileName(time.Now(), currentVersion))
-	if err := copyFile(binPath, backupPath); err != nil {
+	if err := copyFileAtomic(binPath, backupPath, 0o755); err != nil {
 		setUpdateStep("failed", 0, "backup_failed", map[string]string{"detail": err.Error()}, "Backup failed: "+err.Error())
 		return
 	}
@@ -662,7 +679,6 @@ func (a *API) performUpdate(channel, want string, allowSwitch bool) {
 	setUpdateStep("installing", 75, "installing", map[string]string{"version": info.LatestVersion}, "Installing update...")
 
 	if err := os.Rename(tempFile, binPath); err != nil {
-		// Восстанавливаем резервную копию атомарно (без удаления самого backupPath)
 		_ = restoreBinaryAtomic(backupPath, binPath)
 		setUpdateStep("failed", 0, "install_failed", map[string]string{"detail": err.Error()}, "Install failed: "+err.Error())
 		return
@@ -677,7 +693,6 @@ func (a *API) performUpdate(channel, want string, allowSwitch bool) {
 	// Step 5: Restart
 	setUpdateStep("restarting", 90, "restarting", map[string]string{"version": info.LatestVersion}, "Restarting...")
 
-	// Give time for response to be sent
 	time.Sleep(500 * time.Millisecond)
 
 	go a.restartProcess(binPath, backupPath, a.cfg.DataDir, info.LatestVersion)
@@ -730,51 +745,58 @@ func (a *API) restartProcess(binPath string, backupPath string, dataDir string, 
 
 	// Health check
 	time.Sleep(2 * time.Second)
-
-	port := a.cfg.Port
-	var healthURL string
-	var client *http.Client
-	if a.cfg.HTTPS.Enabled {
-		healthURL = fmt.Sprintf("https://localhost:%d/api/version", port)
-		client = &http.Client{
-			Timeout: 5 * time.Second,
-			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // localhost-only health check
-			},
+	if waitNewProcessHealthy(a.cfg.Port, a.cfg.HTTPS.Enabled, expectedVersion) {
+		var doneParams map[string]string
+		if expectedVersion != "" {
+			doneParams = map[string]string{"version": expectedVersion}
 		}
-	} else {
-		healthURL = fmt.Sprintf("http://localhost:%d/api/version", port)
-		client = &http.Client{Timeout: 5 * time.Second}
-	}
-	for i := 0; i < 10; i++ {
-		resp, err := client.Get(healthURL)
-		if err == nil && resp.StatusCode == http.StatusOK {
-			ok := true
-			if expectedVersion != "" {
-				var versionResp struct {
-					PanelVersion string `json:"panel_version"`
-				}
-				_ = json.NewDecoder(resp.Body).Decode(&versionResp)
-				ok = strings.TrimPrefix(expectedVersion, "v") == strings.TrimPrefix(versionResp.PanelVersion, "v")
-			}
-			resp.Body.Close()
-			if ok {
-				var doneParams map[string]string
-				if expectedVersion != "" {
-					doneParams = map[string]string{"version": expectedVersion}
-				}
-				setUpdateStep("done", 100, "complete", doneParams, "Update complete")
-				time.Sleep(1 * time.Second)
-				a.flushLogs()
-				os.Exit(0)
-			}
-		} else if resp != nil {
-			resp.Body.Close()
-		}
+		setUpdateStep("done", 100, "complete", doneParams, "Update complete")
 		time.Sleep(1 * time.Second)
+		a.flushLogs()
+		os.Exit(0)
 	}
 
 	a.rollbackAfterHealthFailure(cmd, binPath, backupPath, configPath, dataDir)
+}
+
+func waitNewProcessHealthy(port int, httpsEnabled bool, expectedVersion string) bool {
+	scheme := "http"
+	client := &http.Client{Timeout: 5 * time.Second}
+	if httpsEnabled {
+		scheme = "https"
+		client.Transport = &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // localhost-only health check
+		}
+	}
+	healthURL := fmt.Sprintf("%s://localhost:%d/api/version", scheme, port)
+	wantVer := strings.TrimPrefix(expectedVersion, "v")
+
+	for i := 0; i < 10; i++ {
+		if checkLocalPanelVersion(client, healthURL, wantVer) {
+			return true
+		}
+		time.Sleep(1 * time.Second)
+	}
+	return false
+}
+
+func checkLocalPanelVersion(client *http.Client, healthURL, wantVer string) bool {
+	resp, err := client.Get(healthURL)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	if wantVer == "" {
+		return true
+	}
+	var versionResp struct {
+		PanelVersion string `json:"panel_version"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&versionResp)
+	return wantVer == strings.TrimPrefix(versionResp.PanelVersion, "v")
 }
 
 // rollbackAfterStartFailure атомарно откатывает бинарник при сбое cmd.Start(),
@@ -888,6 +910,23 @@ func compareSemver(a, b string) int {
 	aCore, aPre, aHasPre := strings.Cut(a, "-")
 	bCore, bPre, bHasPre := strings.Cut(b, "-")
 
+	if c := compareSemverCore(aCore, bCore); c != 0 {
+		return c
+	}
+
+	switch {
+	case aHasPre && !bHasPre:
+		return -1
+	case !aHasPre && bHasPre:
+		return 1
+	case !aHasPre && !bHasPre:
+		return 0
+	default:
+		return compareSemverPre(aPre, bPre)
+	}
+}
+
+func compareSemverCore(aCore, bCore string) int {
 	aNums := strings.Split(aCore, ".")
 	bNums := strings.Split(bCore, ".")
 	for i := 0; i < max(len(aNums), len(bNums)); i++ {
@@ -898,44 +937,22 @@ func compareSemver(a, b string) int {
 		if i < len(bNums) {
 			bn, _ = strconv.Atoi(bNums[i])
 		}
-		if an != bn {
-			if an < bn {
-				return -1
-			}
+		if an < bn {
+			return -1
+		}
+		if an > bn {
 			return 1
 		}
 	}
+	return 0
+}
 
-	switch {
-	case aHasPre && !bHasPre:
-		return -1
-	case !aHasPre && bHasPre:
-		return 1
-	case !aHasPre && !bHasPre:
-		return 0
-	}
-
+func compareSemverPre(aPre, bPre string) int {
 	aIDs := strings.Split(aPre, ".")
 	bIDs := strings.Split(bPre, ".")
 	for i := 0; i < min(len(aIDs), len(bIDs)); i++ {
-		an, aErr := strconv.Atoi(aIDs[i])
-		bn, bErr := strconv.Atoi(bIDs[i])
-		switch {
-		case aErr == nil && bErr == nil:
-			if an != bn {
-				if an < bn {
-					return -1
-				}
-				return 1
-			}
-		case aErr == nil:
-			return -1 // numeric identifiers rank below alphanumeric ones
-		case bErr == nil:
-			return 1
-		default:
-			if c := strings.Compare(aIDs[i], bIDs[i]); c != 0 {
-				return c
-			}
+		if c := compareSemverPreID(aIDs[i], bIDs[i]); c != 0 {
+			return c
 		}
 	}
 	switch {
@@ -943,8 +960,31 @@ func compareSemver(a, b string) int {
 		return -1
 	case len(aIDs) > len(bIDs):
 		return 1
+	default:
+		return 0
 	}
-	return 0
+}
+
+func compareSemverPreID(aID, bID string) int {
+	an, aErr := strconv.Atoi(aID)
+	bn, bErr := strconv.Atoi(bID)
+	switch {
+	case aErr == nil && bErr == nil:
+		switch {
+		case an < bn:
+			return -1
+		case an > bn:
+			return 1
+		default:
+			return 0
+		}
+	case aErr == nil:
+		return -1 // numeric identifiers rank below alphanumeric ones
+	case bErr == nil:
+		return 1
+	default:
+		return strings.Compare(aID, bID)
+	}
 }
 
 type githubReleaseAsset struct {
@@ -994,9 +1034,10 @@ func fetchUpdateTarget(channel, want string) (*UpdateInfo, error) {
 			if rel.Prerelease && channel != "beta" {
 				continue
 			}
-			if strings.TrimPrefix(rel.TagName, "v") == want {
+			relVer := strings.TrimPrefix(rel.TagName, "v")
+			if relVer == want {
 				info = &UpdateInfo{
-					LatestVersion: want,
+					LatestVersion: relVer,
 					Prerelease:    rel.Prerelease,
 					PublishedAt:   rel.PublishedAt,
 				}
@@ -1007,7 +1048,7 @@ func fetchUpdateTarget(channel, want string) (*UpdateInfo, error) {
 			return nil, fmt.Errorf("release v%s not found for channel %s", want, channel)
 		}
 	}
-	if !strictSemverRe.MatchString(info.LatestVersion) {
+	if !isValidPanelSemver(info.LatestVersion) {
 		return nil, fmt.Errorf("invalid release version %q", info.LatestVersion)
 	}
 	binaryName := fmt.Sprintf("xcp_v%s_%s", info.LatestVersion, releaseArch())
@@ -1021,7 +1062,7 @@ func fetchUpdateTarget(channel, want string) (*UpdateInfo, error) {
 func fetchReleasesWithForce(force bool) ([]githubRelease, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	client := utils.SafeHTTPClient(15 * time.Second)
+	client := utils.SafeHTTPSClient(15 * time.Second)
 	data, _, err := utils.DefaultGitHubCache.Get(ctx, client, githubAPIReleases+"?per_page=50", force, 16<<20)
 	if err != nil {
 		return nil, err
@@ -1326,13 +1367,13 @@ var errDownloadNotFound = errors.New("not found")
 // downloadBinary скачивает сжатый ассет url+".gz" и распаковывает его в destPath.
 // Релизы, опубликованные до появления .gz, отдают только несжатый бинарник.
 func downloadBinary(url, destPath string, progress progressFunc) error {
-	return downloadBinaryWithClient(utils.SafeHTTPClient(300*time.Second), url, destPath, progress)
+	return downloadBinaryWithClient(utils.SafeHTTPSClient(300*time.Second), url, destPath, progress)
 }
 
 func downloadBinaryWithClient(client *http.Client, url, destPath string, progress progressFunc) error {
 	err := downloadTo(client, url+".gz", destPath, true, progress)
 	if errors.Is(err, errDownloadNotFound) {
-		log.Printf("Update: %s.gz not found, downloading uncompressed binary", url)
+		log.Printf("Update: %s.gz not found, downloading uncompressed binary", utils.SanitizeLogInput(url))
 		err = downloadTo(client, url, destPath, false, progress)
 	}
 	return err
@@ -1390,79 +1431,162 @@ func downloadTo(client *http.Client, url, destPath string, gzipped bool, progres
 		return fmt.Errorf("download failed: %s", resp.Status)
 	}
 
-	var body io.Reader = resp.Body
+	// Ограничиваем и сжатый сетевой поток до gzip.NewReader (защита от OOM на
+	// неограниченных заголовках gzip и бесконечных multistream-секциях).
+	var body io.Reader = io.LimitReader(resp.Body, maxBinarySize+(64<<10))
 	if progress != nil {
-		body = &progressReader{r: resp.Body, total: max(resp.ContentLength, 0), fn: progress}
+		body = &progressReader{r: body, total: max(resp.ContentLength, 0), fn: progress}
 	}
 	if gzipped {
 		zr, err := gzip.NewReader(body)
 		if err != nil {
 			return fmt.Errorf("gzip: %w", err)
 		}
+		zr.Multistream(false)
 		defer zr.Close()
 		body = zr
 	}
 
-	out, err := os.Create(destPath)
+	return writeLimitedStreamAtomic(body, destPath, maxBinarySize)
+}
+
+func writeLimitedStreamAtomic(r io.Reader, destPath string, limit int64) error {
+	out, err := os.CreateTemp(filepath.Dir(destPath), "atomic-xcp-dl-*")
 	if err != nil {
 		return err
 	}
-	n, copyErr := io.Copy(out, io.LimitReader(body, maxBinarySize+1))
-	if copyErr == nil && n > maxBinarySize {
-		copyErr = fmt.Errorf("binary exceeds %d MB", maxBinarySize>>20)
+	tmpPath := out.Name()
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	n, copyErr := io.Copy(out, io.LimitReader(r, limit+1))
+	if copyErr == nil && n > limit {
+		copyErr = fmt.Errorf("binary exceeds %d MB", limit>>20)
 	}
-	// Always close before possible removal
+	syncErr := out.Sync()
 	closeErr := out.Close()
 	if copyErr != nil {
-		_ = os.Remove(destPath) // cleanup on copy error
 		return copyErr
 	}
+	if syncErr != nil {
+		return syncErr
+	}
 	if closeErr != nil {
-		_ = os.Remove(destPath) // cleanup on close error
 		return closeErr
 	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		return err
+	}
+	keep = true
 	return nil
 }
 
-func copyFile(src, dst string) error {
+func copyFileAtomic(src, dst string, perm os.FileMode) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
 
-	out, err := os.Create(dst)
+	out, err := os.CreateTemp(filepath.Dir(dst), "atomic-xcp-copy-*")
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	tmpPath := out.Name()
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.Remove(tmpPath)
+		}
+	}()
 
-	if _, err = io.Copy(out, in); err != nil {
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
 		return err
 	}
-	// Sync before Close — ensure data is flushed to disk (power-loss safety on router)
 	if err := out.Sync(); err != nil {
+		_ = out.Close()
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, perm); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, dst); err != nil {
+		return err
+	}
+	keep = true
+	return nil
+}
+
+func satAdd64(a, b uint64) uint64 {
+	sum, carry := bits.Add64(a, b, 0)
+	if carry != 0 {
+		return math.MaxUint64
+	}
+	return sum
+}
+
+func satMul64(a, b uint64) uint64 {
+	hi, lo := bits.Mul64(a, b)
+	if hi != 0 {
+		return math.MaxUint64
+	}
+	return lo
+}
+
+func bytesToMiBCeil(b uint64) uint64 {
+	const mib = uint64(1 << 20)
+	q := b / mib
+	if b%mib != 0 {
+		return satAdd64(q, 1)
+	}
+	return q
+}
+
+func sameFilesystem(dirA, dirB string, stA, stB syscall.Statfs_t) bool {
+	if fiA, errA := os.Stat(dirA); errA == nil {
+		if fiB, errB := os.Stat(dirB); errB == nil {
+			if sysA, okA := fiA.Sys().(*syscall.Stat_t); okA {
+				if sysB, okB := fiB.Sys().(*syscall.Stat_t); okB {
+					return sysA.Dev == sysB.Dev
+				}
+			}
+		}
+	}
+	return stA.Fsid != (syscall.Fsid{}) && stA.Fsid == stB.Fsid
+}
+
+func estimateNewBinaryBytes(plainSize, downloadSize int64) (uint64, error) {
+	if plainSize > maxBinarySize || downloadSize > maxBinarySize {
+		return 0, fmt.Errorf("release asset exceeds %d MiB limit", maxBinarySize>>20)
+	}
+	if plainSize > 0 {
+		return uint64(plainSize), nil
+	}
+	var est uint64
+	if downloadSize > 0 {
+		est = satMul64(uint64(downloadSize), 3)
+	}
+	if est < minEstimatedBinarySize {
+		est = minEstimatedBinarySize
+	}
+	return est, nil
 }
 
 // checkUpdateDiskSpace проверяет наличие свободного места под новый бинарник
 // и резервную копию с запасом безопасности до старта скачивания. При совпадении
-// файловых систем (Fsid) требования binDir и backupDir суммируются.
+// файловых систем требования binDir и backupDir суммируются.
 func checkUpdateDiskSpace(binDir, backupDir string, plainSize, downloadSize, curBinSize int64) error {
-	var needNew uint64
-	if plainSize > 0 {
-		needNew = uint64(plainSize)
-	} else {
-		var est uint64
-		if downloadSize > 0 {
-			est = uint64(downloadSize) * 3
-		}
-		if est < minEstimatedBinarySize {
-			est = minEstimatedBinarySize
-		}
-		needNew = est
+	needNew, err := estimateNewBinaryBytes(plainSize, downloadSize)
+	if err != nil {
+		return err
 	}
 	var needBak uint64
 	if curBinSize > 0 {
@@ -1479,26 +1603,24 @@ func checkUpdateDiskSpace(binDir, backupDir string, plainSize, downloadSize, cur
 	if stBin.Bsize <= 0 || stBak.Bsize <= 0 {
 		return nil
 	}
-	availBin := uint64(stBin.Bavail) * uint64(stBin.Bsize)
-	availBak := uint64(stBak.Bavail) * uint64(stBak.Bsize)
+	availBin := satMul64(uint64(stBin.Bavail), uint64(stBin.Bsize))
+	availBak := satMul64(uint64(stBak.Bavail), uint64(stBak.Bsize))
 
-	if stBin.Fsid == stBak.Fsid {
-		need := needNew + needBak + updateDiskSafetyReserve
+	if sameFilesystem(binDir, backupDir, stBin, stBak) {
+		need := satAdd64(satAdd64(needNew, needBak), updateDiskSafetyReserve)
 		if availBin < need {
 			return fmt.Errorf("insufficient space on %s: available %d MiB, required %d MiB",
-				binDir, availBin>>20, (need+(1<<20)-1)>>20)
+				binDir, availBin>>20, bytesToMiBCeil(need))
 		}
 		return nil
 	}
-	if availBin < needNew+updateDiskSafetyReserve {
-		need := needNew + updateDiskSafetyReserve
+	if need := satAdd64(needNew, updateDiskSafetyReserve); availBin < need {
 		return fmt.Errorf("insufficient space on %s: available %d MiB, required %d MiB",
-			binDir, availBin>>20, (need+(1<<20)-1)>>20)
+			binDir, availBin>>20, bytesToMiBCeil(need))
 	}
-	if availBak < needBak+updateDiskSafetyReserve {
-		need := needBak + updateDiskSafetyReserve
+	if need := satAdd64(needBak, updateDiskSafetyReserve); availBak < need {
 		return fmt.Errorf("insufficient space on %s: available %d MiB, required %d MiB",
-			backupDir, availBak>>20, (need+(1<<20)-1)>>20)
+			backupDir, availBak>>20, bytesToMiBCeil(need))
 	}
 	return nil
 }
@@ -1543,7 +1665,7 @@ func verifyFileSHA256(filePath, binaryName, expectedHash string) error {
 		return fmt.Errorf("SHA-256 mismatch: expected %s, got %s", expectedHash, actualHash)
 	}
 
-	log.Printf("Update: SHA-256 checksum verified OK for %s", binaryName)
+	log.Printf("Update: SHA-256 checksum verified OK for %s", utils.SanitizeLogInput(binaryName))
 	return nil
 }
 
@@ -1552,7 +1674,7 @@ func verifyFileSHA256(filePath, binaryName, expectedHash string) error {
 // binaryName. Любая невозможность проверить (сеть, HTTP-ошибка, нет записи)
 // — ошибка: неподтверждённый бинарник не устанавливается.
 func verifyFileChecksum(filePath, binaryName, checksumURL string) error {
-	return verifyFileChecksumWithClient(filePath, binaryName, checksumURL, utils.SafeHTTPClient(30*time.Second))
+	return verifyFileChecksumWithClient(filePath, binaryName, checksumURL, utils.SafeHTTPSClient(30*time.Second))
 }
 
 // verifyFileChecksumWithClient is the testable variant that accepts an explicit *http.Client.

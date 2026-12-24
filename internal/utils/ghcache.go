@@ -88,58 +88,55 @@ func (c *GitHubCache) Get(ctx context.Context, client *http.Client, url string, 
 		ctx = context.Background()
 	}
 	if client == nil {
-		client = SafeHTTPClient(15 * time.Second)
+		client = SafeHTTPSClient(15 * time.Second)
 	}
 	if maxReadBytes <= 0 {
 		maxReadBytes = defaultGHCacheMaxReadBytes
 	}
 
-	fresh, call, existing, hasEntry, waitOnly, flightKey := c.acquireFlight(url, forceRefresh)
-	if fresh != nil {
+	fresh, hit, call, existing, hasEntry, leader := c.acquireFlight(url, forceRefresh)
+	if hit {
 		return fresh, http.StatusOK, nil
 	}
-	if waitOnly {
-		return waitGHFlight(ctx, call)
+	if leader {
+		flightTimeout := 30 * time.Second
+		if client.Timeout > flightTimeout {
+			flightTimeout = client.Timeout
+		}
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flightTimeout)
+		go func() {
+			defer cancel()
+			defer func() {
+				c.mu.Lock()
+				delete(c.inflight, url)
+				close(call.done)
+				c.mu.Unlock()
+			}()
+			call.body, call.status, call.err = c.fetchAndCache(fetchCtx, client, url, existing, hasEntry, maxReadBytes)
+		}()
 	}
-
-	defer func() {
-		c.mu.Lock()
-		delete(c.inflight, flightKey)
-		close(call.done)
-		c.mu.Unlock()
-	}()
-
-	body, status, err := c.fetchAndCache(ctx, client, url, existing, hasEntry, maxReadBytes)
-	call.body = body
-	call.status = status
-	call.err = err
-	if err != nil {
-		return nil, status, err
-	}
-	return append([]byte(nil), body...), status, nil
+	return waitGHFlight(ctx, call)
 }
 
-func (c *GitHubCache) acquireFlight(url string, forceRefresh bool) (fresh []byte, call *ghInflightCall, entry ghCacheEntry, hasEntry bool, waitOnly bool, flightKey string) {
+func (c *GitHubCache) acquireFlight(url string, forceRefresh bool) (fresh []byte, hit bool, call *ghInflightCall, entry ghCacheEntry, hasEntry, leader bool) {
 	now := c.now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	entry, hasEntry = c.entries[url]
 	if !forceRefresh && hasEntry && c.freshTTL > 0 && now.Sub(entry.fetchedAt) < c.freshTTL {
-		return append([]byte(nil), entry.body...), nil, entry, hasEntry, false, ""
+		cp := make([]byte, len(entry.body))
+		copy(cp, entry.body)
+		return cp, true, nil, entry, hasEntry, false
 	}
 
-	flightKey = url
-	if forceRefresh {
-		flightKey = "force:" + url
-	}
-	if busyCall, busy := c.inflight[flightKey]; busy {
-		return nil, busyCall, entry, hasEntry, true, flightKey
+	if busyCall, busy := c.inflight[url]; busy {
+		return nil, false, busyCall, entry, hasEntry, false
 	}
 
 	call = &ghInflightCall{done: make(chan struct{})}
-	c.inflight[flightKey] = call
-	return nil, call, entry, hasEntry, false, flightKey
+	c.inflight[url] = call
+	return nil, false, call, entry, hasEntry, true
 }
 
 func waitGHFlight(ctx context.Context, call *ghInflightCall) ([]byte, int, error) {
@@ -153,7 +150,9 @@ func waitGHFlight(ctx context.Context, call *ghInflightCall) ([]byte, int, error
 		if call.status == 0 {
 			return nil, 0, errors.New("GitHub API request aborted")
 		}
-		return append([]byte(nil), call.body...), call.status, nil
+		cp := make([]byte, len(call.body))
+		copy(cp, call.body)
+		return cp, call.status, nil
 	}
 }
 

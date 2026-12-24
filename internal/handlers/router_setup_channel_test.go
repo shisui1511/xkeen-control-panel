@@ -358,6 +358,46 @@ func TestRouterSetupChannel(t *testing.T) {
 				t.Errorf("backups[%d].Name содержит build-метаданные '+': %q", i, backups[i].Name)
 			}
 		}
+
+		// Проверка extract_non_draft_release_tags на роутерном BusyBox awk и
+		// отката restore_channel_state при изначально отсутствующем update_channel.
+		sampleJSON := `[{"tag_name":"v0.35.0-beta.2","draft":true,"body":"draft"},{"tag_name":"v0.35.0-beta.1","draft":false,"author":{"draft":true},"body":"text with \"draft\": true"},{"tag_name":"v0.34.0","draft":false}]`
+		draftCtx, draftCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer draftCancel()
+		draftCmd := `. "$1"; printf '%s\n' "$2" | extract_non_draft_release_tags`
+		dOut, dErr, dCode := routertest.Exec(draftCtx, "env",
+			"SETUP_TEST_MODE=1",
+			"XCP_INSTALL_DIR="+dir,
+			"sh", "-c", draftCmd, "--", script, sampleJSON,
+		)
+		if dCode != 0 {
+			t.Fatalf("extract_non_draft_release_tags: код %d, вывод: %s%s", dCode, dOut, dErr)
+		}
+		gotTags := strings.Fields(strings.TrimSpace(dOut))
+		if len(gotTags) != 2 || gotTags[0] != "v0.35.0-beta.1" || gotTags[1] != "v0.34.0" {
+			t.Errorf("extract_non_draft_release_tags = %v, ожидались [v0.35.0-beta.1 v0.34.0]", gotTags)
+		}
+
+		restoreDir := t.TempDir()
+		restoreCfgPath := filepath.Join(restoreDir, "config.json")
+		if err := os.WriteFile(restoreCfgPath, []byte("{\"port\":8090}\n"), 0o600); err != nil {
+			t.Fatalf("запись config.json для restore_channel_state: %v", err)
+		}
+		restoreCmd := `. "$1"; CHANNEL="beta"; sync_config_update_channel || exit 1; restore_channel_state "false" "" ""`
+		rOut, rErr, rCode := routertest.Exec(draftCtx, "env",
+			"SETUP_TEST_MODE=1",
+			"XCP_INSTALL_DIR="+restoreDir,
+			"sh", "-c", restoreCmd, "--", script,
+		)
+		if rCode != 0 {
+			t.Fatalf("restore_channel_state: код %d, вывод: %s%s", rCode, rOut, rErr)
+		}
+		if fi, err := os.Stat(restoreCfgPath); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("права config.json после sync/restore = %v (err=%v), ожидались 0600", fi, err)
+		}
+		if loaded, err := config.Load(restoreCfgPath); err != nil || loaded.UpdateChannel != "stable" {
+			t.Errorf("UpdateChannel после restore_channel_state(false, \"\", \"\") = %q (err=%v), ожидался stable", loaded.UpdateChannel, err)
+		}
 	})
 
 	t.Run("config-load-channel-migration", func(t *testing.T) {

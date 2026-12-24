@@ -704,6 +704,13 @@ func TestRouterUpdateChannels(t *testing.T) {
 		const payload = `[{"tag_name":"v0.34.0"}]`
 		httpSrv := &http.Server{
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/slow-releases" {
+					time.Sleep(60 * time.Millisecond)
+					w.Header().Set("ETag", etag)
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(payload))
+					return
+				}
 				n := totalCalls.Add(1)
 				if r.Header.Get("If-None-Match") == etag {
 					notModifiedCalls.Add(1)
@@ -774,6 +781,27 @@ func TestRouterUpdateChannels(t *testing.T) {
 				totalCalls.Load(), notModifiedCalls.Load())
 		}
 
+		// Отмена контекста лидера singleflight не должна обрывать параллельных ведомых с живым контекстом.
+		slowURL := "http://" + ln.Addr().String() + "/slow-releases"
+		leaderCtx, leaderCancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+		defer leaderCancel()
+		followerDone := make(chan error, 1)
+		go func() {
+			time.Sleep(3 * time.Millisecond)
+			fBody, fStatus, fErr := cache.Get(context.Background(), client, slowURL, false, 1<<20)
+			if fErr != nil || fStatus != http.StatusOK || string(fBody) != payload {
+				followerDone <- fmt.Errorf("follower status=%d err=%v body=%q", fStatus, fErr, string(fBody))
+				return
+			}
+			followerDone <- nil
+		}()
+		if _, _, lErr := cache.Get(leaderCtx, client, slowURL, false, 1<<20); lErr == nil {
+			t.Error("лидер с отменённым контекстом 10ms не вернул ошибку контекста")
+		}
+		if fErr := <-followerDone; fErr != nil {
+			t.Errorf("ведомый вызов сорвался после отмены лидера: %v", fErr)
+		}
+
 		// Извлечение ExpectedSHA256 строго из несжатого ассета (не .gz).
 		binName := fmt.Sprintf("xcp_v0.34.0_%s", releaseArch())
 		const gzHash = "1111111111111111111111111111111111111111111111111111111111111111"
@@ -790,10 +818,13 @@ func TestRouterUpdateChannels(t *testing.T) {
 				dlSize, plainSize, gotSHA, plainHash)
 		}
 
-		// syscall.Statfs: отказ при запросе размера заведомо больше доступного места на ФС.
+		// syscall.Statfs: отказ при запросе размера заведомо больше доступного места на ФС и при переполнении downloadSize.
 		spaceDir := t.TempDir()
 		if err := checkUpdateDiskSpace(spaceDir, spaceDir, 1<<60, 0, 1024); err == nil {
 			t.Error("checkUpdateDiskSpace не вернул ошибку при запросе 1 EiB")
+		}
+		if err := checkUpdateDiskSpace(spaceDir, spaceDir, 0, 1<<60, 1024); err == nil {
+			t.Error("checkUpdateDiskSpace не отклонил downloadSize > maxBinarySize")
 		}
 		if err := checkUpdateDiskSpace(spaceDir, spaceDir, 1024, 512, 1024); err != nil {
 			t.Errorf("checkUpdateDiskSpace отклонил малый размер (1 KiB): %v", err)

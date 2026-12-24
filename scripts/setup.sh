@@ -258,7 +258,9 @@ extract_non_draft_release_tags() {
         if (in_str) {
           if (match(s, /\\.|"/)) {
             if (RLENGTH == 1) {
-              str_buf = str_buf substr(s, 1, RSTART - 1)
+              if (depth == 1 && arr_depth == obj_arr_depth && (state == 0 || (state == 2 && cur_key == "tag_name"))) {
+                str_buf = str_buf substr(s, 1, RSTART - 1)
+              }
               s = substr(s, RSTART + 1)
               in_str = 0
               if (depth == 1 && arr_depth == obj_arr_depth) {
@@ -272,11 +274,15 @@ extract_non_draft_release_tags() {
                 }
               }
             } else {
-              str_buf = str_buf substr(s, 1, RSTART + RLENGTH - 1)
+              if (depth == 1 && arr_depth == obj_arr_depth && (state == 0 || (state == 2 && cur_key == "tag_name"))) {
+                str_buf = str_buf substr(s, 1, RSTART + RLENGTH - 1)
+              }
               s = substr(s, RSTART + RLENGTH)
             }
           } else {
-            str_buf = str_buf s
+            if (depth == 1 && arr_depth == obj_arr_depth && (state == 0 || (state == 2 && cur_key == "tag_name"))) {
+              str_buf = str_buf s
+            }
             s = ""
           }
           continue
@@ -336,7 +342,7 @@ extract_non_draft_release_tags() {
           }
           s = substr(s, 2)
         } else {
-          if (match(s, /^[^[:space:],}\]]+/)) {
+          if (match(s, /^[0-9A-Za-z_.+-]+/)) {
             tok = substr(s, 1, RLENGTH)
             s = substr(s, RLENGTH + 1)
             if (depth == 1 && arr_depth == obj_arr_depth && state == 2) {
@@ -522,7 +528,7 @@ create_config() {
   esac
   
   if [ ! -f "$config_file" ]; then
-    cat > "$config_file" <<EOF
+    (umask 077 && cat > "$config_file" <<EOF
 {
   "port": $port,
   "xray_config_dir": "/opt/etc/xray/configs",
@@ -539,6 +545,8 @@ create_config() {
   }
 }
 EOF
+    )
+    chmod 600 "$config_file" 2>/dev/null || true
     ok "Конфиг создан: $config_file"
     log_install "Created default config.json with port $port"
   fi
@@ -560,7 +568,7 @@ sync_config_update_channel() {
 
   tmp_file="${config_file}.tmp.$$"
   if grep -q '"update_channel"[[:space:]]*:' "$config_file" 2>/dev/null; then
-    if sed 's/\("update_channel"[[:space:]]*:[[:space:]]*\)"[^"]*"/\1"'"$CHANNEL"'"/' "$config_file" > "$tmp_file"; then
+    if (umask 077 && sed 's/\("update_channel"[[:space:]]*:[[:space:]]*\)"[^"]*"/\1"'"$CHANNEL"'"/' "$config_file" > "$tmp_file"); then
       chmod 600 "$tmp_file" 2>/dev/null || true
       mv -f "$tmp_file" "$config_file"
       return 0
@@ -569,7 +577,7 @@ sync_config_update_channel() {
     return 1
   fi
 
-  if awk -v ch="$CHANNEL" '
+  if (umask 077 && awk -v ch="$CHANNEL" '
     {
       buf = (NR == 1 ? $0 : buf "\n" $0)
     }
@@ -590,7 +598,7 @@ sync_config_update_channel() {
         printf "%s\"update_channel\": \"%s\", %s\n", before, ch, rest
       }
     }
-  ' "$config_file" > "$tmp_file"; then
+  ' "$config_file" > "$tmp_file"); then
     chmod 600 "$tmp_file" 2>/dev/null || true
     mv -f "$tmp_file" "$config_file"
     return 0
@@ -625,7 +633,7 @@ save_panel_backup() {
   clean_ver="${clean_ver#v}"
   clean_ver="${clean_ver%%+*}"
   case "$clean_ver" in
-    ""|"неизвестна"|"неустановлена")
+    ""|"неизвестна"|"неустановлена"|*..*)
       clean_ver=""
       ;;
     *)
@@ -733,9 +741,12 @@ restore_channel_state() {
       case "$prev_file" in
         stable|beta)
           CHANNEL="$prev_file"
-          sync_config_update_channel
+          ;;
+        *)
+          CHANNEL="stable"
           ;;
       esac
+      sync_config_update_channel
       ;;
   esac
 }
@@ -1000,9 +1011,10 @@ do_migration() {
     
     mkdir -p "$INSTALL_DIR"
     if [ -f "$old_dir/config.json" ]; then
-      sed -e 's|/opt/etc/xkeen-control-panel|/opt/etc/xcp|g' \
+      (umask 077 && sed -e 's|/opt/etc/xkeen-control-panel|/opt/etc/xcp|g' \
           -e 's|/opt/bin/xkeen-control-panel|/opt/sbin/xcp|g' \
-          "$old_dir/config.json" > "$INSTALL_DIR/config.json"
+          "$old_dir/config.json" > "$INSTALL_DIR/config.json")
+      chmod 600 "$INSTALL_DIR/config.json" 2>/dev/null || true
       ok "Конфигурация config.json перенесена и обновлена"
       log_install "Migrated config.json with updated paths"
     fi
@@ -1252,7 +1264,10 @@ do_install() {
   if [ -f "$BIN_PATH" ]; then
     prev_version=$(get_version)
     prev_bin_tmp="${BIN_PATH}.prev.$$"
-    cp "$BIN_PATH" "$prev_bin_tmp" 2>/dev/null || prev_bin_tmp=""
+    if ! cp "$BIN_PATH" "$prev_bin_tmp" 2>/dev/null; then
+      rm -f "$prev_bin_tmp"
+      prev_bin_tmp=""
+    fi
   fi
 
   install_binary
@@ -1337,30 +1352,33 @@ do_update() {
   # так существующая установка получает новую остановку и перезапуск службы
   create_init_script
 
-  cp "$BIN_PATH" "${BIN_PATH}.bak"
+  if ! cp "$BIN_PATH" "${BIN_PATH}.bak"; then
+    rm -f "${BIN_PATH}.bak"
+    error "Обновление прервано: не удалось создать резервную копию текущего бинарника"
+    restore_channel_state "$had_channel_file" "$prev_file_channel" "$prev_cfg_channel"
+    return 1
+  fi
   log_install "Created backup of current binary at ${BIN_PATH}.bak"
 
   install_binary
   local install_status=$?
   if [ $install_status -eq 1 ]; then
     error "Обновление прервано: не удалось скачать бинарник"
-    mv -f "${BIN_PATH}.bak" "$BIN_PATH"
+    rm -f "${BIN_PATH}.bak"
     restore_channel_state "$had_channel_file" "$prev_file_channel" "$prev_cfg_channel"
     return 1
   fi
 
   if [ $install_status -eq 2 ]; then
     rm -f "${BIN_PATH}.bak"
-    if [ -f "$INSTALL_DIR/config.json" ] && { [ "$prev_cfg_channel" != "$CHANNEL" ] || [ "${CHANNEL_RESTART_PENDING:-false}" = "true" ]; } && service_uses_install_dir; then
+    if [ -f "$INSTALL_DIR/config.json" ] && { [ "$prev_cfg_channel" != "$CHANNEL" ] || [ "$prev_file_channel" != "$CHANNEL" ]; } && service_uses_install_dir; then
       stop_service && start_service
     fi
-    CHANNEL_RESTART_PENDING="false"
     return 0
   fi
 
   stop_service
   start_service
-  CHANNEL_RESTART_PENDING="false"
 
   local port
   port=$(grep -o '"port":[[:space:]]*[0-9]*' "$INSTALL_DIR/config.json" 2>/dev/null | grep -o '[0-9]*' || echo "$DEFAULT_PORT")
@@ -1955,7 +1973,6 @@ parse_args() {
 INTERACTIVE="true"
 CHANNEL="stable"
 CHANNEL_SET_BY_ARG="false"
-CHANNEL_RESTART_PENDING="false"
 ARG_PORT=""
 ARG_PURGE="false"
 
@@ -2049,25 +2066,27 @@ if [ -f "$BIN_PATH" ]; then
         ;;
       3)
         CHANNEL_SET_BY_ARG="false"
-        switch_channel "true"
-        CHANNEL_RESTART_PENDING="true"
-        if [ "$CHANNEL" = "beta" ]; then
+        if [ "$CHANNEL" = "stable" ]; then
+          _next_ch="beta"
           _ch_label="Предварительный"
         else
+          _next_ch="stable"
           _ch_label="Основной"
         fi
-        printf "\nУстановить актуальную версию канала «%s» сейчас? [Y/n]: " "$_ch_label"
+        printf "\nПереключить канал на «%s» и установить его актуальную версию сейчас? [Y/n]: " "$_ch_label"
         read response < "$TTY_DEV" || response="n"
         case "$response" in
           [Nn]*)
-            if service_uses_install_dir; then
-              stop_service && start_service
-            fi
-            CHANNEL_RESTART_PENDING="false"
+            switch_channel
             ;;
           *)
+            CHANNEL="$_next_ch"
+            if [ "$CHANNEL" = "beta" ]; then
+              ok "Канал переключен на Предварительный (новые версии до выхода в Основной)"
+            else
+              ok "Канал переключен на Основной (проверенные версии)"
+            fi
             do_update
-            CHANNEL_RESTART_PENDING="false"
             ;;
         esac
         ;;
