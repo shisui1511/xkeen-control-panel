@@ -373,42 +373,54 @@
     return post<PingStart>('/api/configlayer/proxies/ping', body);
   }
 
+  async function startLatencyWithConfirm(): Promise<PingStart | null> {
+    try {
+      return await requestPingStart();
+    } catch (err: unknown) {
+      const e = err as { status?: number; code?: string; data?: PingProfile } | null;
+      if (e?.status === 401) {
+        stopLatencyTracking();
+        return null;
+      }
+      const pingLimits = e?.data?.limits?.ping;
+      if (e?.status === 409 && e?.code === 'confirmation_required' && pingLimits) {
+        const confirmed = await showConfirm({
+          variant: 'warning',
+          title: $t('proxies.rt.ping.confirm_title'),
+          message: $t('proxies.rt.ping.confirm_message', {
+            parallel: pingLimits.parallel,
+            mem: pingLimits.mem_need_mb
+          }),
+          consequence: $t('speed.confirm.consequence'),
+          confirmLabel: $t('speed.confirm.confirm')
+        });
+        if (!confirmed || destroyed) {
+          stopLatencyTracking();
+          return null;
+        }
+        return requestPingStart(true);
+      }
+      throw err;
+    }
+  }
+
+  async function loadPingSnapshotResults(): Promise<Record<string, PingResult>> {
+    try {
+      const snap = await apiFetchJSON<PingSnapshot>('/api/configlayer/proxies/results');
+      return snap?.results ?? {};
+    } catch {
+      // Если снимок не прочитался — покажем итог по данным пачки
+      return {};
+    }
+  }
+
   async function handleLatencyTest() {
     if (isTestingLatency) return;
     isTestingLatency = true;
     latencyProgress = null;
     try {
-      let start: PingStart;
-      try {
-        start = await requestPingStart();
-      } catch (err: unknown) {
-        const e = err as { status?: number; code?: string; data?: PingProfile } | null;
-        if (e?.status === 401) {
-          stopLatencyTracking();
-          return;
-        }
-        if (e?.status === 409 && e?.code === 'confirmation_required' && e?.data?.limits?.ping) {
-          const fresh = e.data;
-          const confirmed = await showConfirm({
-            variant: 'warning',
-            title: $t('proxies.rt.ping.confirm_title'),
-            message: $t('proxies.rt.ping.confirm_message', {
-              parallel: fresh.limits.ping.parallel,
-              mem: fresh.limits.ping.mem_need_mb
-            }),
-            consequence: $t('speed.confirm.consequence'),
-            confirmLabel: $t('speed.confirm.confirm')
-          });
-          if (!confirmed || destroyed) {
-            stopLatencyTracking();
-            return;
-          }
-          start = await requestPingStart(true);
-        } else {
-          throw err;
-        }
-      }
-      if (destroyed) return;
+      const start = await startLatencyWithConfirm();
+      if (!start || destroyed) return;
       const batch = start.batch;
       if (!batch) {
         stopLatencyTracking();
@@ -417,13 +429,7 @@
       }
       latencyProgress = { done: batch.done, total: batch.total };
       if (batch.state !== 'running') {
-        let results: Record<string, PingResult> = {};
-        try {
-          const snap = await apiFetchJSON<PingSnapshot>('/api/configlayer/proxies/results');
-          results = snap?.results ?? {};
-        } catch {
-          // Если снимок не прочитался — покажем итог по данным пачки
-        }
+        const results = await loadPingSnapshotResults();
         finishLatencyBatch(batch, results);
         return;
       }

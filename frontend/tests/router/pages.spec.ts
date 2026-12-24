@@ -997,7 +997,7 @@ async function assertDashboardTelemetryAndAbout(
   await expect(resWidget).toBeVisible({ timeout: T.page });
   await expect(resWidget.locator('.res-cell[data-metric]')).toHaveCount(4, { timeout: T.page });
 
-  const resourcesProblems = await resWidget.evaluate((root) => {
+  const textProblems = await resWidget.evaluate((root) => {
     const problems: string[] = [];
     const cells = Array.from(root.querySelectorAll<HTMLElement>('.res-cell[data-metric]'));
     const order = cells.map((c) => c.getAttribute('data-metric') ?? '');
@@ -1033,7 +1033,12 @@ async function assertDashboardTelemetryAndAbout(
         );
       }
     }
+    return problems;
+  });
 
+  const footProblems = await resWidget.evaluate((root) => {
+    const problems: string[] = [];
+    const cells = Array.from(root.querySelectorAll<HTMLElement>('.res-cell[data-metric]'));
     const rows = cells.map((cell) => {
       const foot = cell.querySelector<HTMLElement>('.res-foot');
       return {
@@ -1066,10 +1071,12 @@ async function assertDashboardTelemetryAndAbout(
     if (alignedPairs === 0) {
       problems.push('не найдено ни одной пары соседних ячеек в одном ряду для сверки .res-foot');
     }
-
     return problems;
   });
-  expect(resourcesProblems, `${vpLabel}: SystemResourcesWidget DASH2-03`).toEqual([]);
+
+  expect([...textProblems, ...footProblems], `${vpLabel}: SystemResourcesWidget DASH2-03`).toEqual(
+    []
+  );
 
   const infoWidget = page.getByTestId('system-info-widget');
   await expect(infoWidget).toBeVisible({ timeout: T.page });

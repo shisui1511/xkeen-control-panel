@@ -42,6 +42,21 @@ export function cloneDashboardLayout(state: DashboardLayoutState): DashboardLayo
   };
 }
 
+function extractValidWidgetIds(raw: unknown, allowCritical: boolean): DashboardWidgetId[] {
+  if (!Array.isArray(raw)) return [];
+  const result: DashboardWidgetId[] = [];
+  const seen = new Set<DashboardWidgetId>();
+  const limit = Math.min(raw.length, MAX_LAYOUT_ARRAY_LEN);
+  for (let i = 0; i < limit && seen.size < DASHBOARD_WIDGET_IDS.length; i++) {
+    const item = raw[i];
+    if (!isDashboardWidgetId(item) || seen.has(item)) continue;
+    if (!allowCritical && CRITICAL_WIDGET_IDS.has(item)) continue;
+    seen.add(item);
+    result.push(item);
+  }
+  return result;
+}
+
 /**
  * Идемпотентно приводит произвольное значение к валидной раскладке дашборда:
  * отбрасывает неизвестные ID и дубликаты, дополняет отсутствующие карточки
@@ -53,42 +68,18 @@ export function normalizeDashboardLayout(raw: unknown): DashboardLayoutState {
   }
 
   const record = raw as Record<string, unknown>;
-  const order: DashboardWidgetId[] = [];
-  const seenOrder = new Set<DashboardWidgetId>();
-
   const rawOrder = Object.prototype.hasOwnProperty.call(record, 'order') ? record.order : null;
-  if (Array.isArray(rawOrder)) {
-    const limit = Math.min(rawOrder.length, MAX_LAYOUT_ARRAY_LEN);
-    for (let i = 0; i < limit && seenOrder.size < DASHBOARD_WIDGET_IDS.length; i++) {
-      const item = rawOrder[i];
-      if (isDashboardWidgetId(item) && !seenOrder.has(item)) {
-        seenOrder.add(item);
-        order.push(item);
-      }
-    }
-  }
+  const order = extractValidWidgetIds(rawOrder, true);
+  const seenOrder = new Set<DashboardWidgetId>(order);
 
   for (const id of DASHBOARD_WIDGET_IDS) {
     if (!seenOrder.has(id)) {
-      seenOrder.add(id);
       order.push(id);
     }
   }
 
-  const hidden: DashboardWidgetId[] = [];
-  const seenHidden = new Set<DashboardWidgetId>();
-
   const rawHidden = Object.prototype.hasOwnProperty.call(record, 'hidden') ? record.hidden : null;
-  if (Array.isArray(rawHidden)) {
-    const limit = Math.min(rawHidden.length, MAX_LAYOUT_ARRAY_LEN);
-    for (let i = 0; i < limit && seenHidden.size < DASHBOARD_WIDGET_IDS.length; i++) {
-      const item = rawHidden[i];
-      if (isDashboardWidgetId(item) && !CRITICAL_WIDGET_IDS.has(item) && !seenHidden.has(item)) {
-        seenHidden.add(item);
-        hidden.push(item);
-      }
-    }
-  }
+  const hidden = extractValidWidgetIds(rawHidden, false);
 
   return { order, hidden };
 }
