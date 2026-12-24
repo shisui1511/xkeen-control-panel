@@ -2123,18 +2123,30 @@ for (const lang of ["ru", "en"]) {
 
 const PROXIES_TS = `${SRC}/lib/configProxies.ts`;
 const PROXY_ADAPTER_TS = `${SRC}/lib/proxyRuntimeAdapter.ts`;
+const RUNTIME_PING_CTRL_TS = `${SRC}/lib/runtimePingController.svelte.ts`;
 const PROXIES_PAGE = `${SRC}/ProxiesRuntime.svelte`;
+const PROXIES_CLASH_PAGE = `${SRC}/Proxies.svelte`;
 const PROXIES_DIR = `${SRC}/components/proxies`;
 
-// (а) Клиент «Прокси» и адаптер подключают только страница слоя и её компоненты:
+// (а) Клиент «Прокси», адаптер и контроллер пинга подключают только страница слоя и её компоненты:
 // запросы /api/configlayer/proxies идут только со страницы «Прокси»
 // (import type стирается при сборке и запросов не делает)
 for (const file of walk(SRC, [])) {
-  if (file === PROXIES_TS || file === PROXY_ADAPTER_TS || file === PROXIES_PAGE)
+  if (
+    file === PROXIES_TS ||
+    file === PROXY_ADAPTER_TS ||
+    file === RUNTIME_PING_CTRL_TS ||
+    file === PROXIES_PAGE
+  )
     continue;
   if (file.startsWith(`${PROXIES_DIR}/`)) continue;
   const text = read(file);
-  for (const mod of ["configProxies", "proxyRuntimeAdapter"]) {
+  for (const mod of [
+    "configProxies",
+    "proxyRuntimeAdapter",
+    "runtimePingController.svelte",
+    "runtimePingController",
+  ]) {
     if (
       new RegExp(
         `^\\s*import(?!\\s+type\\b)[^;]*?from '[^']*\\/${mod}'`,
@@ -2398,9 +2410,11 @@ expect(
 );
 
 const proxiesPageText = stripCommentsForCalls(read(PROXIES_PAGE));
+const proxiesClashText = stripCommentsForCalls(read(PROXIES_CLASH_PAGE));
 for (const [file, src] of [
   [APP_SHELL, appShellText],
   [PROXIES_PAGE, proxiesPageText],
+  [PROXIES_CLASH_PAGE, proxiesClashText],
 ]) {
   const dynImports = [
     ...src.matchAll(/\bimport\s*\(\s*['"][^'"]+['"]\s*\)/g),

@@ -113,7 +113,6 @@
     "components/editor/EditorTabs.svelte": 1,
     "components/editor/FileTree.svelte": 6,
     "components/network/ClientExitIpBadge.svelte": 5,
-    "components/proxies/ProxyGroupCard.svelte": 8,
     "components/proxies/QuickSelectPopover.svelte": 1,
     "components/rules/RouteDiagnosticTab.svelte": 5
   },

@@ -25,7 +25,6 @@
   "components/editor/EditorStatusBar.svelte": 6,
   "components/editor/FileTree.svelte": 1,
   "components/network/ClientExitIpBadge.svelte": 8,
-  "components/proxies/ProxyGroupCard.svelte": 20,
   "components/rules/RouteDiagnosticTab.svelte": 1,
   "components/rules/RuleProvidersTab.svelte": 4,
   "components/status/SystemQuickMenu.svelte": 1,
