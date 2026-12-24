@@ -320,6 +320,8 @@
     display: flex;
     flex-direction: column;
     gap: var(--grid-gap);
+    width: 100%;
+    max-width: var(--form-max-w);
     min-width: 0;
   }
 

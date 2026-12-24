@@ -1730,9 +1730,11 @@ expect(
   `${DNS_TS}: параметры перехвата пишутся не в секцию черновика dns_takeover`,
 );
 
-// Клиент перехвата подключают только раздел «Конфигурация», баннер окна, оболочка и
-// настройки: запросы /api/configlayer/dns идут только из этих мест
+// Клиент перехвата подключают только раздел «Конфигурация», его контроллер перехвата,
+// баннер окна, оболочка и настройки: запросы /api/configlayer/dns идут только из этих мест
+const DNS_CTRL_TS = `${SRC}/lib/dnsTakeoverController.svelte.ts`;
 const DNS_CLIENT_EXTRA = new Set([
+  DNS_CTRL_TS,
   `${SRC}/components/DnsConfirmBanner.svelte`,
   `${SRC}/components/shell/AppShell.svelte`,
   `${SRC}/components/shell/SystemBannersSlot.svelte`,
@@ -1745,8 +1747,32 @@ for (const file of walk(SRC, [])) {
     /^\s*import(?!\s+type\b)[^;]*?from '[^']*\/configDns'/m.test(read(file))
   ) {
     errors.push(
-      `${file}: импортирует configDns вне components/config/, DnsConfirmBanner, AppShell, SystemBannersSlot и Settings (запросы перехвата вне допустимых мест)`,
+      `${file}: импортирует configDns вне components/config/, dnsTakeoverController.svelte.ts, DnsConfirmBanner, AppShell, SystemBannersSlot и Settings (запросы перехвата вне допустимых мест)`,
     );
+  }
+}
+
+// Симметричная защита границы контроллера перехвата DNS (аналогично 15а для runtimePingController):
+// не-type импорт dnsTakeoverController.svelte допустим строго внутри components/config/dns/
+for (const file of walk(SRC, [])) {
+  if (file === DNS_CTRL_TS) continue;
+  if (file.startsWith(`${DNS_DIR}/`)) continue;
+  const text = read(file);
+  for (const mod of [
+    "dnsTakeoverController.svelte",
+    "dnsTakeoverController",
+  ]) {
+    const escapedMod = mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (
+      new RegExp(
+        `^\\s*import(?!\\s+type\\b)[^;]*?from\\s+['"][^'"]*\\/${escapedMod}['"]`,
+        "m",
+      ).test(text)
+    ) {
+      errors.push(
+        `${file}: импортирует ${mod} вне components/config/dns/ (контроллер перехвата DNS вне его компонентов, 11. Перехват DNS)`,
+      );
+    }
   }
 }
 

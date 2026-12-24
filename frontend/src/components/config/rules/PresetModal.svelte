@@ -3,6 +3,7 @@
   import { t, tp, currentLang } from '../../../i18n';
   import Modal from '../../Modal.svelte';
   import Button from '../../Button.svelte';
+  import Checkbox from '../../Checkbox.svelte';
   import Select from '../../Select.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import { handleLayerError } from '../../../lib/configLayer';
@@ -423,9 +424,10 @@
       <div class="pm-cards" role="radiogroup" aria-labelledby="{uid}-cards">
         {#each cardIds as id (id)}
           <label
-            class="pm-card"
-            class:pm-selected={selectedId === id}
-            class:pm-disabled={cardDisabled(id)}
+            class={[
+              'pm-card',
+              { 'pm-selected': selectedId === id, 'pm-disabled': cardDisabled(id) }
+            ]}
           >
             <input
               type="radio"
@@ -487,16 +489,15 @@
             data-testid="preset-services"
           >
             {#each serviceList as sv (sv.id)}
-              <label class="pm-check">
-                <input
-                  type="checkbox"
-                  checked={services.includes(sv.id)}
-                  disabled={busy}
-                  data-testid="preset-service-{sv.id}"
-                  onchange={(e) => toggleService(sv.id, e.currentTarget.checked)}
-                />
+              <Checkbox
+                checked={services.includes(sv.id)}
+                disabled={busy}
+                testid="preset-service-{sv.id}"
+                class="pm-check"
+                onchange={(e) => toggleService(sv.id, e.currentTarget.checked)}
+              >
                 <span class="pm-wrap">{serviceName(sv)}</span>
-              </label>
+              </Checkbox>
             {/each}
           </div>
         </div>
@@ -504,46 +505,42 @@
 
       {#if selectedId !== '' && !plain && view !== null}
         <div class="pm-block pm-flags">
-          <label class="pm-check">
-            <input
-              type="checkbox"
-              bind:checked={flagQuic}
-              disabled={busy}
-              data-testid="preset-flag-quic"
-            />
+          <Checkbox
+            bind:checked={flagQuic}
+            disabled={busy}
+            testid="preset-flag-quic"
+            class="pm-check"
+          >
             <span class="pm-wrap">{$t('cfg.preset.flag_quic')}</span>
-          </label>
-          <label class="pm-check">
-            <input
-              type="checkbox"
-              bind:checked={flagTorrent}
-              disabled={busy}
-              data-testid="preset-flag-torrent"
-            />
+          </Checkbox>
+          <Checkbox
+            bind:checked={flagTorrent}
+            disabled={busy}
+            testid="preset-flag-torrent"
+            class="pm-check"
+          >
             <span class="pm-wrap">{$t('cfg.preset.flag_torrent')}</span>
-          </label>
-          <label class="pm-check">
-            <input
-              type="checkbox"
-              checked={adsAvailable && flagAds}
-              disabled={busy || !adsAvailable}
-              data-testid="preset-flag-ads"
-              onchange={(e) => (flagAds = e.currentTarget.checked)}
-            />
+          </Checkbox>
+          <Checkbox
+            checked={adsAvailable && flagAds}
+            disabled={busy || !adsAvailable}
+            testid="preset-flag-ads"
+            class="pm-check"
+            onchange={(e) => (flagAds = e.currentTarget.checked)}
+          >
             <span class="pm-wrap">
               {adsAvailable ? $t('cfg.preset.flag_ads') : $t('cfg.preset.flag_ads_missing')}
             </span>
-          </label>
+          </Checkbox>
           {#if needsServices}
-            <label class="pm-check">
-              <input
-                type="checkbox"
-                bind:checked={flagGroups}
-                disabled={busy}
-                data-testid="preset-flag-service_groups"
-              />
+            <Checkbox
+              bind:checked={flagGroups}
+              disabled={busy}
+              testid="preset-flag-service_groups"
+              class="pm-check"
+            >
               <span class="pm-wrap">{$t('cfg.preset.flag_service_groups')}</span>
-            </label>
+            </Checkbox>
           {/if}
           <p class="pm-note">{$t('cfg.preset.private_note')}</p>
         </div>
@@ -628,8 +625,18 @@
         </div>
       {/if}
     {/if}
+  </div>
 
+  {#snippet footer()}
     <div class="pm-footer">
+      <Button
+        variant="secondary"
+        disabled={busy}
+        data-testid="preset-cancel"
+        onclick={() => void close()}
+      >
+        {$t('app.cancel')}
+      </Button>
       <Button
         variant="primary"
         disabled={!canCreate}
@@ -639,16 +646,8 @@
       >
         {$t(takeMode ? 'cfg.preset.take_and_create' : 'cfg.preset.create')}
       </Button>
-      <Button
-        variant="secondary"
-        disabled={busy}
-        data-testid="preset-cancel"
-        onclick={() => void close()}
-      >
-        {$t('app.cancel')}
-      </Button>
     </div>
-  </div>
+  {/snippet}
 </Modal>
 
 <style>
@@ -691,8 +690,10 @@
     overflow-wrap: anywhere;
   }
 
-  .pm-card:hover:not(.pm-disabled) {
-    background: var(--hover);
+  @media (hover: hover) {
+    .pm-card:hover:not(.pm-disabled) {
+      background: var(--hover);
+    }
   }
 
   .pm-card.pm-selected {
@@ -772,7 +773,7 @@
     border-radius: var(--radius-md);
   }
 
-  .pm-check {
+  .pm-block :global(.pm-check) {
     display: flex;
     align-items: flex-start;
     gap: var(--spacing-2);
@@ -781,12 +782,6 @@
     font-size: var(--font-size-base);
     color: var(--fg-primary);
     cursor: pointer;
-  }
-
-  .pm-check input {
-    flex-shrink: 0;
-    margin-top: var(--spacing-0-5);
-    accent-color: var(--accent);
   }
 
   .pm-wrap {
@@ -873,6 +868,7 @@
   }
 
   .pm-footer {
+    width: 100%;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
@@ -886,13 +882,13 @@
   }
 
   @media (pointer: coarse), (max-width: 768px) {
-    .pm-check {
+    .pm-block :global(.pm-check) {
       min-height: 44px;
       align-items: center;
     }
 
-    .pm-check input {
-      margin-top: 0;
+    .pm-footer :global(button) {
+      min-height: 44px;
     }
   }
 
@@ -901,7 +897,7 @@
       flex-direction: column;
     }
 
-    .pm-footer :global(.btn) {
+    .pm-footer :global(button) {
       width: 100%;
     }
   }

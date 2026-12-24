@@ -6,6 +6,7 @@
   import Section from '../../Section.svelte';
   import Input from '../../Input.svelte';
   import Select from '../../Select.svelte';
+  import Toggle from '../../Toggle.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import { applyRunning, geodataHolder } from '../../../lib/configLayer';
   import {
@@ -102,12 +103,16 @@
       hourNum !== savedHour ||
       minuteNum !== savedMinute
   );
+  const canSaveSched = $derived(dirty && (!enabled || valid) && busyReason === '');
 
   async function saveSched() {
-    if (saving || !dirty || !valid || hourNum === null || minuteNum === null) return;
+    if (saving || !canSaveSched) return;
+    const nextHour = enabled ? hourNum : (hourNum ?? savedHour);
+    const nextMinute = enabled ? minuteNum : (minuteNum ?? savedMinute);
+    if (nextHour === null || nextMinute === null) return;
     saving = true;
     try {
-      await saveSchedule({ enabled, day: Number(day), hour: hourNum, minute: minuteNum });
+      await saveSchedule({ enabled, day: Number(day), hour: nextHour, minute: nextMinute });
       showToast('success', get(t)('cfg.geo.sched_saved'));
     } catch (e) {
       showToast('error', get(t)('cfg.geo.sched_save_failed', { reason: geodataErrorText(e) }));
@@ -197,7 +202,7 @@
     {#snippet meta()}
       <Button
         variant="secondary"
-        class="btn-sm"
+        size="sm"
         loading={starting || ugRunning}
         disabled={busyReason !== ''}
         title={busyReason !== '' ? busyReason : undefined}
@@ -238,84 +243,85 @@
       {/if}
 
       <div class="card-block geo-sched" data-testid="geo-schedule">
-        <label class="toggle-label geo-sched-toggle">
-          <span class="toggle-switch">
-            <input
-              type="checkbox"
-              role="switch"
-              bind:checked={enabled}
-              disabled={saving}
-              data-testid="geo-sched-enabled"
-            />
-            <span class="toggle-slider"></span>
-          </span>
-          <span>{$t('cfg.geo.sched_enable')}</span>
-        </label>
-
-        <div class="geo-sched-fields">
-          <div class="geo-field geo-field-day">
-            <label class="form-label" for="{uid}-day">{$t('cfg.geo.sched_day')}</label>
-            <Select
-              id="{uid}-day"
-              bind:value={day}
-              options={dayOptions}
-              disabled={!enabled || saving}
-              data-testid="geo-sched-day"
-            />
-          </div>
-          <div class="geo-field geo-field-num" data-testid="geo-sched-hour">
-            <Input
-              id="{uid}-hour"
-              type="number"
-              label={$t('cfg.geo.sched_hour')}
-              bind:value={hour}
-              disabled={!enabled || saving}
-            />
-          </div>
-          <div class="geo-field geo-field-num" data-testid="geo-sched-minute">
-            <Input
-              id="{uid}-minute"
-              type="number"
-              label={$t('cfg.geo.sched_minute')}
-              bind:value={minute}
-              disabled={!enabled || saving}
-            />
-          </div>
-          <div class="geo-sched-save">
-            <Button
-              variant="primary"
-              loading={saving}
-              disabled={!dirty || !valid || busyReason !== ''}
-              title={busyReason !== '' ? busyReason : undefined}
-              data-testid="geo-sched-save"
-              onclick={saveSched}
-            >
-              {$t('cfg.geo.sched_save')}
-            </Button>
-          </div>
+        <div class="geo-sched-toggle">
+          <Toggle
+            id="{uid}-sched-enabled"
+            bind:checked={enabled}
+            disabled={saving}
+            data-testid="geo-sched-enabled"
+          />
+          <label class="toggle-label" for="{uid}-sched-enabled">{$t('cfg.geo.sched_enable')}</label>
         </div>
 
-        {#if !valid}
+        {#if enabled || dirty}
+          <div class="geo-sched-fields">
+            {#if enabled}
+              <div class="geo-field geo-field-day">
+                <label class="form-label" for="{uid}-day">{$t('cfg.geo.sched_day')}</label>
+                <Select
+                  id="{uid}-day"
+                  bind:value={day}
+                  options={dayOptions}
+                  disabled={saving}
+                  data-testid="geo-sched-day"
+                />
+              </div>
+              <div class="geo-field geo-field-num" data-testid="geo-sched-hour">
+                <Input
+                  id="{uid}-hour"
+                  type="number"
+                  label={$t('cfg.geo.sched_hour')}
+                  bind:value={hour}
+                  disabled={saving}
+                />
+              </div>
+              <div class="geo-field geo-field-num" data-testid="geo-sched-minute">
+                <Input
+                  id="{uid}-minute"
+                  type="number"
+                  label={$t('cfg.geo.sched_minute')}
+                  bind:value={minute}
+                  disabled={saving}
+                />
+              </div>
+            {/if}
+            <div class="geo-sched-save">
+              <Button
+                variant="primary"
+                loading={saving}
+                disabled={!canSaveSched}
+                title={busyReason !== '' ? busyReason : undefined}
+                data-testid="geo-sched-save"
+                onclick={saveSched}
+              >
+                {$t('cfg.geo.sched_save')}
+              </Button>
+            </div>
+          </div>
+        {/if}
+
+        {#if enabled && !valid}
           <p class="geo-hint geo-hint-error" role="alert">{$t('cfg.geo.err.schedule_invalid')}</p>
         {/if}
         {#if busyReason !== ''}
           <p class="geo-hint">{busyReason}</p>
         {/if}
-        <p class="geo-hint">
-          {$t('cfg.geo.sched_tz_hint', { time: routerClock(view.schedule.now) })}
-        </p>
-        {#if !enabled}
+        {#if enabled}
+          <p class="geo-hint geo-tabular">
+            {$t('cfg.geo.sched_tz_hint', { time: routerClock(view.schedule.now) })}
+          </p>
+        {:else}
           <p class="geo-hint" data-testid="geo-sched-off-hint">{$t('cfg.geo.sched_off_hint')}</p>
         {/if}
         {#if view.schedule.enabled && view.schedule.next}
-          <p class="geo-next" data-testid="geo-next-run">
+          <p class="geo-next geo-tabular" data-testid="geo-next-run">
             {$t('cfg.geo.sched_next', { when: routerWhen(view.schedule.next) })}
           </p>
         {/if}
       </div>
 
       <div class="card-block geo-last">
-        <p class="geo-last-text" role="status" data-testid="geo-last-run">
+        <p class="geo-last-text geo-tabular" role="status" data-testid="geo-last-run">
           {#if lastRun}
             {$t('cfg.geo.last_run', {
               when: localWhen(lastRun.at),
@@ -325,9 +331,9 @@
             {$t('cfg.geo.last_run_none')}
           {/if}
         </p>
-        <button
-          type="button"
-          class="btn btn-secondary btn-sm"
+        <Button
+          variant="secondary"
+          size="sm"
           disabled={!lastRun && !ugRunning}
           aria-expanded={outputOpen}
           aria-controls="{uid}-output"
@@ -336,7 +342,7 @@
         >
           <Icon name={outputOpen ? 'chevron-up' : 'chevron-down'} size={14} />
           {outputOpen ? $t('cfg.geo.output_hide') : $t('cfg.geo.output_show')}
-        </button>
+        </Button>
       </div>
 
       {#if outputOpen}
@@ -398,9 +404,16 @@
   }
 
   .geo-sched-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-2);
     align-self: flex-start;
     font-size: var(--font-size-base);
     color: var(--fg-primary);
+  }
+
+  .geo-tabular {
+    font-variant-numeric: tabular-nums;
   }
 
   .geo-sched-fields {
@@ -427,7 +440,7 @@
     margin: 0;
   }
 
-  .geo-field :global(.input),
+  .geo-field :global(input),
   .geo-field :global(.xcp-select) {
     width: 100%;
     min-width: 0;
@@ -472,8 +485,8 @@
   }
 
   @media (pointer: coarse), (max-width: 768px) {
-    :global([data-testid='geo-update-card'] .btn),
-    .geo-card :global(.input),
+    :global([data-testid='geo-update-card'] button),
+    .geo-card :global(input:not([type='checkbox'])),
     .geo-card :global(.xcp-select select) {
       min-height: 44px;
     }

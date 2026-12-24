@@ -2984,6 +2984,7 @@
   "cfg.list.extended_desc": "Файлы набора скачивает и обновляет XKeen, панель их только читает. Здесь же стандартные наборы XKeen, которых нет на роутере.",
   "cfg.list.add_xkeen": "Включить набор",
   "cfg.list.in_xkeen": "уже в XKeen",
+  "cfg.list.enable_back": "Назад к спискам",
   "cfg.geodata.update_now": "Обновить сейчас: xkeen -ug обновит все базы и перезапустит ядро",
   "cfg.geodata.update_later": "Дождаться ночного обновления по расписанию",
   "cfg.geodata.comments_lost_title": "Комментарии будут потеряны",

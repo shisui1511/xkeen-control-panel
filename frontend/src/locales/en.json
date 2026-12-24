@@ -2984,6 +2984,7 @@
   "cfg.list.extended_desc": "XKeen downloads and updates the set files; the panel only reads them. Standard XKeen sets missing on the router are listed here too.",
   "cfg.list.add_xkeen": "Enable set",
   "cfg.list.in_xkeen": "already in XKeen",
+  "cfg.list.enable_back": "Back to lists",
   "cfg.geodata.update_now": "Update now: xkeen -ug updates all databases and restarts the kernel",
   "cfg.geodata.update_later": "Wait for the scheduled nightly update",
   "cfg.geodata.comments_lost_title": "Comments will be lost",

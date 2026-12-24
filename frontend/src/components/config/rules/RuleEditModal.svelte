@@ -4,6 +4,7 @@
   import Modal from '../../Modal.svelte';
   import Button from '../../Button.svelte';
   import Select from '../../Select.svelte';
+  import Toggle from '../../Toggle.svelte';
   import SegmentedControl from '../../SegmentedControl.svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import { handleLayerError } from '../../../lib/configLayer';
@@ -11,6 +12,7 @@
   import type { ListRef, RawRule, RuleView, Target } from '../../../lib/configRouting';
   import { condTypeKey, condXrayField, targetLabel } from '../../../lib/routingView';
   import ListPickerModal from './ListPickerModal.svelte';
+  import RuleConditionRow, { type CondDraft, type DupHint } from './RuleConditionRow.svelte';
 
   // Диалог правила: условия через «И», цель (группа, DIRECT или REJECT) и «своё правило ядра»
   // в режиме «Эксперт». Клиентская проверка значений — только подсказка формата для мгновенной
@@ -32,17 +34,6 @@
   } = $props();
 
   const uid = $props.id();
-
-  interface CondDraft {
-    key: number;
-    type: string;
-    /** Значения текстом: домены, IP, порты — по одному в строке или через запятую. */
-    text: string;
-    tcp: boolean;
-    udp: boolean;
-    lists: ListRef[];
-    touched: boolean;
-  }
 
   /** Типы условий в порядке списка; у каждого есть cfg.rules.type_<тип>. */
   const COND_TYPES = [
@@ -215,8 +206,25 @@
 
   const okCheck: CondCheck = { ok: true, error: '' };
 
+  function checkTextValues(type: string, values: string[]): CondCheck {
+    if (type === 'domain') {
+      return values.some((v) => !domainOk(v))
+        ? { ok: false, error: $t('cfg.rules.err_domain') }
+        : okCheck;
+    }
+    if (type === 'port') {
+      return values.some((v) => !portOk(v))
+        ? { ok: false, error: $t('cfg.rules.err_port') }
+        : okCheck;
+    }
+    const bad = values.find((v) => !ipOk(v));
+    return bad === undefined
+      ? okCheck
+      : { ok: false, error: $t('cfg.rules.err_cidr', { value: bad }) };
+  }
+
   function check(c: CondDraft): CondCheck {
-    if (c.type === 'bittorrent') return { ok: true, error: '' };
+    if (c.type === 'bittorrent') return okCheck;
     if (c.type === 'network') {
       const ok = c.tcp || c.udp;
       return { ok, error: ok ? '' : $t('cfg.rules.network_min') };
@@ -229,22 +237,7 @@
     if (values.length === 0) {
       return { ok: false, error: c.touched ? $t('cfg.rules.err_values') : '' };
     }
-    if (c.type === 'domain') {
-      return domainsBad(values) ? { ok: false, error: $t('cfg.rules.err_domain') } : okCheck;
-    }
-    if (c.type === 'port') {
-      return values.some((v) => !portOk(v))
-        ? { ok: false, error: $t('cfg.rules.err_port') }
-        : okCheck;
-    }
-    const bad = values.find((v) => !ipOk(v));
-    return bad === undefined
-      ? okCheck
-      : { ok: false, error: $t('cfg.rules.err_cidr', { value: bad }) };
-  }
-
-  function domainsBad(values: string[]): boolean {
-    return values.some((v) => !domainOk(v));
+    return checkTextValues(c.type, values);
   }
 
   const checks = $derived(conds.map(check));
@@ -258,11 +251,6 @@
   function normalizeValue(type: string, v: string): string {
     const low = v.trim().toLowerCase();
     return type === 'domain' && low.startsWith('domain:') ? low.slice(7) : low;
-  }
-
-  interface DupHint {
-    n: number;
-    target: string;
   }
 
   /** Первое другое правило, у которого есть то же значение того же типа условия. */
@@ -331,9 +319,15 @@
     delete serverCondErrors[c.key];
   }
 
-  function onValuesInput(c: CondDraft) {
+  function onValuesInput(c: CondDraft, text: string) {
+    c.text = text;
     c.touched = true;
     saveError = '';
+    delete serverCondErrors[c.key];
+  }
+
+  function onNetworkChange(c: CondDraft, field: 'tcp' | 'udp', checked: boolean) {
+    c[field] = checked;
     delete serverCondErrors[c.key];
   }
 
@@ -487,6 +481,7 @@
   title={$t(rule === null ? 'cfg.rules.modal_new' : 'cfg.rules.modal_edit')}
   maxWidth="720px"
   testid="rule-modal"
+  closeDisabled={saving}
   onclose={close}
 >
   <div class="re-body">
@@ -503,20 +498,16 @@
     {/each}
 
     <div class="re-expert">
-      <label class="re-expert-label">
-        <span class="toggle-switch">
-          <input
-            type="checkbox"
-            role="switch"
-            bind:checked={expert}
-            disabled={saving}
-            data-testid="rule-expert"
-            onchange={onExpert}
-          />
-          <span class="toggle-slider"></span>
-        </span>
-        <span>{$t('cfg.rules.expert')}</span>
-      </label>
+      <div class="re-expert-toggle">
+        <Toggle
+          id="{uid}-expert"
+          bind:checked={expert}
+          disabled={saving}
+          testid="rule-expert"
+          onchange={onExpert}
+        />
+        <label class="re-expert-label" for="{uid}-expert">{$t('cfg.rules.expert')}</label>
+      </div>
       {#if expert}
         <SegmentedControl
           items={segItems}
@@ -545,8 +536,8 @@
           <label class="form-label" for="{uid}-raw-text">{$t('cfg.rules.raw_rule')}</label>
           <textarea
             id="{uid}-raw-text"
-            class="input re-text"
-            class:input-error={!!rawError}
+            name="{uid}-raw-text"
+            class={['input re-text', { 'input-error': !!rawError }]}
             rows="4"
             spellcheck="false"
             autocomplete="off"
@@ -586,158 +577,34 @@
           {#if i > 0}
             <div class="re-and" aria-hidden="true">{$t('cfg.rules.and')}</div>
           {/if}
-          <div class="card re-cond" data-testid="rule-cond-{i}">
-            <div class="re-cond-head">
-              <div class="re-cond-type">
-                <label class="sr-only" for="{uid}-type-{c.key}">{$t('cfg.rules.cond_type')}</label>
-                <Select
-                  id="{uid}-type-{c.key}"
-                  value={c.type}
-                  options={typeOptions[i]}
-                  disabled={saving}
-                  data-testid="rule-cond-type-{i}"
-                  onchange={(e) => setType(c, e.currentTarget.value)}
-                />
-              </div>
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm re-remove"
-                title={$t('cfg.rules.remove_cond')}
-                aria-label={$t('cfg.rules.remove_cond_aria', { n: i + 1 })}
-                disabled={saving}
-                data-testid="rule-cond-remove-{i}"
-                onclick={() => removeCond(i)}
-              >
-                <Icon name="delete" size={14} />
-              </button>
-            </div>
-
-            {#if c.type === 'domain' || c.type === 'ip' || c.type === 'src_ip' || c.type === 'port'}
-              {@const label =
-                c.type === 'domain'
-                  ? 'cfg.rules.domains_label'
-                  : c.type === 'ip'
-                    ? 'cfg.rules.ip_label'
-                    : c.type === 'src_ip'
-                      ? 'cfg.rules.src_ip_label'
-                      : 'cfg.rules.ports_label'}
-              {@const placeholder =
-                c.type === 'domain'
-                  ? 'cfg.rules.domains_placeholder'
-                  : c.type === 'port'
-                    ? 'cfg.rules.ports_placeholder'
-                    : 'cfg.rules.ip_placeholder'}
-              <div class="form-group">
-                <label class="form-label" for="{uid}-values-{c.key}">{$t(label)}</label>
-                <textarea
-                  id="{uid}-values-{c.key}"
-                  class="input re-text"
-                  class:input-error={!!shownError}
-                  rows={c.type === 'port' ? 2 : 4}
-                  spellcheck="false"
-                  autocomplete="off"
-                  autocapitalize="off"
-                  placeholder={$t(placeholder)}
-                  disabled={saving}
-                  aria-invalid={shownError ? 'true' : 'false'}
-                  aria-describedby={shownError ? `${uid}-err-${c.key}` : undefined}
-                  data-testid="rule-cond-values-{i}"
-                  bind:value={c.text}
-                  oninput={() => onValuesInput(c)}
-                  onblur={() => (c.touched = true)}></textarea>
-                {#if c.type === 'domain'}
-                  <p class="re-hint">{$t('cfg.rules.domains_hint')}</p>
-                {/if}
-              </div>
-            {:else if c.type === 'network'}
-              <div class="re-net" role="group" aria-label={$t('cfg.rules.network_label')}>
-                <label class="re-check">
-                  <input
-                    type="checkbox"
-                    bind:checked={c.tcp}
-                    disabled={saving}
-                    data-testid="rule-net-tcp-{i}"
-                  />
-                  <span>{$t('cfg.rules.network_tcp')}</span>
-                </label>
-                <label class="re-check">
-                  <input
-                    type="checkbox"
-                    bind:checked={c.udp}
-                    disabled={saving}
-                    data-testid="rule-net-udp-{i}"
-                  />
-                  <span>{$t('cfg.rules.network_udp')}</span>
-                </label>
-              </div>
-            {:else if c.type === 'bittorrent'}
-              <p class="re-hint">{$t('cfg.rules.bittorrent_hint')}</p>
-            {:else}
-              <div class="re-lists" data-testid="rule-cond-lists-{i}">
-                {#each c.lists as list, li (`${list.file}:${list.tag}`)}
-                  <span class="badge badge-neutral re-list-chip">
-                    <span class="re-mono">{list.file} · {list.tag}</span>
-                    <button
-                      type="button"
-                      class="re-list-remove"
-                      aria-label={$t('cfg.rules.remove_list', {
-                        name: `${list.file} · ${list.tag}`
-                      })}
-                      disabled={saving}
-                      data-testid="rule-list-remove-{i}-{li}"
-                      onclick={() => removeList(c, li)}
-                    >
-                      <Icon name="close" size={12} />
-                    </button>
-                  </span>
-                {/each}
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-sm"
-                  disabled={saving}
-                  data-testid="rule-cond-pick-{i}"
-                  onclick={() => (pickerKey = c.key)}
-                >
-                  <Icon name="add" size={14} />
-                  {$t('cfg.rules.pick_list')}
-                </button>
-              </div>
-            {/if}
-
-            {#if shownError}
-              <span
-                class="error-text re-error"
-                id="{uid}-err-{c.key}"
-                role="alert"
-                data-testid="rule-cond-error-{i}"
-              >
-                {shownError}
-              </span>
-            {/if}
-            {#if dups[i]}
-              <p class="re-dup" data-testid="rule-cond-dup-{i}">
-                <Icon name="info" size={14} />
-                <span>
-                  {$t('cfg.rules.dup_hint', { n: dups[i].n, target: dups[i].target })}
-                </span>
-              </p>
-            {/if}
-            {#if TEXT_TYPES.has(c.type)}
-              <p class="re-hint">{$t('cfg.rules.cond_hint')}</p>
-            {/if}
-          </div>
+          <RuleConditionRow
+            {uid}
+            index={i}
+            cond={c}
+            typeOptions={typeOptions[i]}
+            {shownError}
+            dup={dups[i]}
+            {saving}
+            ontypechange={(type) => setType(c, type)}
+            onvaluesinput={(text) => onValuesInput(c, text)}
+            onvaluesblur={() => (c.touched = true)}
+            onnetworkchange={(field, checked) => onNetworkChange(c, field, checked)}
+            onremovelist={(li) => removeList(c, li)}
+            onpicklist={() => (pickerKey = c.key)}
+            onremove={() => removeCond(i)}
+          />
         {/each}
         <div>
-          <button
-            type="button"
-            class="btn btn-secondary btn-sm"
+          <Button
+            variant="secondary"
+            size="sm"
             disabled={saving || freeType === undefined}
-            data-testid="rule-add-cond"
+            testid="rule-add-cond"
             onclick={addCond}
           >
             <Icon name="add" size={14} />
             {$t('cfg.rules.add_cond')}
-          </button>
+          </Button>
           {#if conds.length >= 2}
             <p class="re-hint" data-testid="rule-cond-field-hint">
               {$t('cfg.rules.cond_field_hint')}
@@ -767,8 +634,13 @@
         <span>{saveError}</span>
       </div>
     {/if}
+  </div>
 
+  {#snippet footer()}
     <div class="re-footer">
+      <Button variant="secondary" disabled={saving} data-testid="rule-cancel" onclick={close}>
+        {$t('cfg.nodes.cancel')}
+      </Button>
       <Button
         variant="primary"
         disabled={!canSave}
@@ -778,11 +650,8 @@
       >
         {$t('cfg.nodes.save_draft')}
       </Button>
-      <Button variant="secondary" disabled={saving} data-testid="rule-cancel" onclick={close}>
-        {$t('cfg.nodes.cancel')}
-      </Button>
     </div>
-  </div>
+  {/snippet}
 </Modal>
 
 <ListPickerModal
@@ -813,7 +682,7 @@
 
   .re-alert :global(.re-alert-icon) {
     flex-shrink: 0;
-    margin-top: 3px;
+    margin-top: var(--spacing-0-5);
   }
 
   .re-expert {
@@ -823,10 +692,13 @@
     gap: var(--spacing-3) var(--spacing-4);
   }
 
-  .re-expert-label {
+  .re-expert-toggle {
     display: inline-flex;
     align-items: center;
     gap: var(--spacing-2);
+  }
+
+  .re-expert-label {
     cursor: pointer;
   }
 
@@ -842,46 +714,6 @@
     font-size: var(--font-size-base);
     font-weight: 600;
     color: var(--fg-primary);
-  }
-
-  .re-cond {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-2);
-    min-width: 0;
-    padding: var(--spacing-3);
-    border: 1px solid var(--border);
-    box-shadow: none;
-  }
-
-  .re-cond-head {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-2);
-  }
-
-  .re-cond-type {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  .re-remove {
-    flex-shrink: 0;
-    min-width: 32px;
-    min-height: 32px;
-    padding: 0 var(--spacing-2);
-    justify-content: center;
-  }
-
-  @media (pointer: coarse), (max-width: 768px) {
-    .re-remove {
-      min-width: 44px;
-      min-height: 44px;
-    }
-
-    .re-footer :global(.btn) {
-      min-height: 44px;
-    }
   }
 
   .re-and {
@@ -906,11 +738,6 @@
     white-space: pre-wrap;
   }
 
-  .re-mono {
-    font-family: var(--font-family-mono);
-    overflow-wrap: anywhere;
-  }
-
   .re-hint {
     margin: var(--spacing-1) 0 0;
     font-size: var(--font-size-xs);
@@ -929,71 +756,18 @@
     color: var(--danger);
   }
 
-  .re-dup {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--spacing-2);
-    margin: 0;
-    font-size: var(--font-size-xs);
-    color: var(--fg-secondary);
-    overflow-wrap: anywhere;
-  }
-
-  .re-dup :global(svg) {
-    flex-shrink: 0;
-    margin-top: var(--spacing-0-5);
-  }
-
-  .re-net {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--spacing-4);
-  }
-
-  .re-check {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-2);
-    min-height: 32px;
-    cursor: pointer;
-  }
-
-  .re-lists {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--spacing-1) var(--spacing-2);
-  }
-
-  .re-list-chip {
-    white-space: normal;
-    max-width: 100%;
-  }
-
-  .re-list-remove {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 24px;
-    min-height: 24px;
-    padding: 0;
-    border: none;
-    background: none;
-    color: inherit;
-    cursor: pointer;
-    border-radius: var(--radius-sm);
-  }
-
-  .re-list-remove:disabled {
-    cursor: not-allowed;
-  }
-
   .re-footer {
+    width: 100%;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--spacing-2);
-    padding-top: var(--spacing-2);
+  }
+
+  @media (pointer: coarse), (max-width: 768px) {
+    .re-footer :global(button) {
+      min-height: 44px;
+    }
   }
 
   @media (max-width: 480px) {
@@ -1001,7 +775,7 @@
       flex-direction: column;
     }
 
-    .re-footer :global(.btn) {
+    .re-footer :global(button) {
       width: 100%;
     }
   }
