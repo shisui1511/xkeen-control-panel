@@ -1,7 +1,6 @@
 {
   "button": {
     "Connections.svelte": 3,
-    "Console.svelte": 2,
     "Editor.svelte": 2,
     "Login.svelte": 1,
     "Logs.svelte": 9,
@@ -29,7 +28,6 @@
     "components/config/sections/forms/XrayInboundsForm.svelte": 2,
     "components/dashboard/UpdateBanner.svelte": 1,
     "components/editor/BackupSidebar.svelte": 2,
-    "components/editor/OutboundGeneratorModal.svelte": 3,
     "components/network/ClientExitIpBadge.svelte": 1
   },
   "input": {
@@ -55,7 +53,6 @@
     "components/config/sections/forms/XrayLogForm.svelte": 3,
     "components/config/sections/forms/XrayPolicyForm.svelte": 1,
     "components/editor/FileTree.svelte": 1,
-    "components/editor/OutboundGeneratorModal.svelte": 5,
     "components/logs/XrayDevicesPanel.svelte": 1,
     "components/proxies/QuickSelectPopover.svelte": 1,
     "components/rules/AllKernelRulesTab.svelte": 1,
@@ -107,7 +104,6 @@
   },
   "svg": {
     "Connections.svelte": 4,
-    "Console.svelte": 4,
     "Logs.svelte": 13,
     "Services.svelte": 17,
     "Settings.svelte": 2,
