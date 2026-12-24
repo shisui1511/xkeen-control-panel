@@ -63,7 +63,8 @@
 
   function protoLabel(proto: string | undefined): string {
     if (!proto) return '';
-    return PROTO_LABELS[proto.toLowerCase()] ?? proto;
+    const key = proto.toLowerCase();
+    return Object.prototype.hasOwnProperty.call(PROTO_LABELS, key) ? PROTO_LABELS[key] : proto;
   }
 
   const autoLike = $derived(groupMode === 'auto' || groupMode === 'fallback');

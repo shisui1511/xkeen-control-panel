@@ -77,30 +77,7 @@ async function settleIpStep(page: Page): Promise<void> {
   }
 }
 
-async function checkTab(
-  page: Page,
-  tab: TabName,
-  theme: 'light' | 'dark',
-  width: 390 | 768 | 1280
-): Promise<void> {
-  const guard = attachConsoleGuard(page);
-  const vp = VIEWPORTS[width];
-  await page.setViewportSize(vp);
-
-  await page
-    .addInitScript((th) => {
-      localStorage.setItem('theme', th);
-    }, theme)
-    .catch(() => {});
-
-  await page.goto(tab === PROXIES ? '/#/proxies' : `/#/config/${tab}`);
-
-  await page.evaluate((th) => {
-    localStorage.setItem('theme', th);
-    document.documentElement.setAttribute('data-theme', th);
-    document.documentElement.setAttribute('data-scheme', th === 'light' ? 'light' : 'dark');
-  }, theme);
-
+async function waitForTabReady(page: Page, tab: TabName): Promise<void> {
   if (tab === PROXIES) {
     await expect(page.getByTestId('proxies-layer-page')).toBeVisible({ timeout: T.page });
     // вид загружен: скелетонов страницы нет
@@ -118,9 +95,13 @@ async function checkTab(
   await page.waitForLoadState('networkidle', { timeout: T.network }).catch(() => {});
   if (tab === SETUP) await settleIpStep(page);
   await page.waitForTimeout(300);
+}
 
-  const problems = await layoutProblems(page);
-
+async function collectExpandedTabProblems(
+  page: Page,
+  tab: TabName,
+  problems: string[]
+): Promise<void> {
   // Мастер: каждый шаг раскрывается по очереди, пункты 2 и 3 повторяются на раскрытом шаге
   if (tab === SETUP) {
     for (let n = 1; n <= 7; n++) {
@@ -130,21 +111,49 @@ async function checkTab(
       await page.waitForTimeout(300);
       for (const p of await layoutProblems(page)) problems.push(`шаг ${n}: ${p}`);
     }
+    return;
   }
 
   // «Прокси»: первая карточка группы раскрывается, пункты 2 и 3 повторяются на раскрытой
   if (tab === PROXIES) {
     const card = page.locator('[data-testid^="proxy-group-"].pc-card').first();
-    if ((await card.count()) > 0) {
-      const head = card.locator('.pc-toggle').first();
-      if ((await head.getAttribute('aria-expanded')) !== 'true') {
-        await card.locator('.pc-name').first().click();
-      }
-      await expect(head).toHaveAttribute('aria-expanded', 'true', { timeout: T.action });
-      await page.waitForTimeout(300);
-      for (const p of await layoutProblems(page)) problems.push(`раскрытая карточка группы: ${p}`);
+    if ((await card.count()) === 0) return;
+    const head = card.locator('.pc-toggle').first();
+    if ((await head.getAttribute('aria-expanded')) !== 'true') {
+      await card.locator('.pc-name').first().click();
     }
+    await expect(head).toHaveAttribute('aria-expanded', 'true', { timeout: T.action });
+    await page.waitForTimeout(300);
+    for (const p of await layoutProblems(page)) problems.push(`раскрытая карточка группы: ${p}`);
   }
+}
+
+async function checkTab(
+  page: Page,
+  tab: TabName,
+  theme: 'light' | 'dark',
+  width: 390 | 768 | 1280
+): Promise<void> {
+  const guard = attachConsoleGuard(page);
+  await page.setViewportSize(VIEWPORTS[width]);
+
+  await page
+    .addInitScript((th) => {
+      localStorage.setItem('theme', th);
+    }, theme)
+    .catch(() => {});
+
+  await page.goto(tab === PROXIES ? '/#/proxies' : `/#/config/${tab}`);
+
+  await page.evaluate((th) => {
+    localStorage.setItem('theme', th);
+    document.documentElement.setAttribute('data-theme', th);
+    document.documentElement.setAttribute('data-scheme', th === 'light' ? 'light' : 'dark');
+  }, theme);
+
+  await waitForTabReady(page, tab);
+  const problems = await layoutProblems(page);
+  await collectExpandedTabProblems(page, tab, problems);
 
   // 4. Полоса вкладок на узком экране не шире окна (у мастера и «Прокси» полосы нет)
   if (width <= 768 && tab !== SETUP && tab !== PROXIES) {

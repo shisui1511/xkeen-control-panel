@@ -786,73 +786,79 @@ test(
       await mPage.goto('/#/dashboard', { timeout: T.page });
       await expect(mPage.locator(HEADING).first()).toBeVisible({ timeout: T.page });
       const dashChecks = await mPage.evaluate(() => {
-        const problems: string[] = [];
-        const density = document.documentElement.getAttribute('data-density');
-        if (density !== 'compact') problems.push(`data-density=${density}, ожидался compact`);
-        const dock = document.querySelector<HTMLElement>('.bottom-dock');
-        if (!dock) {
-          problems.push('.bottom-dock не найден');
-        } else {
+        function checkDockItems(items: HTMLElement[], problems: string[]): void {
+          const expectedHrefs = ['#/dashboard', '#/proxies', '#/config', '#/logs'];
+          for (let i = 0; i < 4; i++) {
+            const href = items[i].getAttribute('href') ?? '';
+            if (href !== expectedHrefs[i]) {
+              problems.push(`.bottom-dock слот ${i}: href=${href}, ожидался ${expectedHrefs[i]}`);
+            }
+          }
+          if (items[4].getAttribute('aria-haspopup') !== 'dialog') {
+            problems.push(
+              `.bottom-dock слот 4: aria-haspopup=${items[4].getAttribute('aria-haspopup')}, ожидался dialog`
+            );
+          }
+          for (const item of items) {
+            const r = item.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) {
+              problems.push(`.bottom-dock .dock-item не виден: ${item.textContent?.trim()}`);
+            }
+            const lbl = item.querySelector<HTMLElement>('.dock-label');
+            if (!lbl || !lbl.textContent?.trim()) {
+              problems.push('.bottom-dock .dock-label отсутствует или пуст');
+            } else if (lbl.scrollWidth > lbl.clientWidth + 1) {
+              problems.push(
+                `.dock-label «${lbl.textContent.trim()}» обрезан: scrollWidth ${lbl.scrollWidth} > clientWidth ${lbl.clientWidth}`
+              );
+            }
+          }
+        }
+
+        function checkBottomDock(problems: string[]): void {
+          const dock = document.querySelector<HTMLElement>('.bottom-dock');
+          if (!dock) {
+            problems.push('.bottom-dock не найден');
+            return;
+          }
           if (getComputedStyle(dock).overflow !== 'hidden') {
             problems.push(`.bottom-dock overflow=${getComputedStyle(dock).overflow}, нужен hidden`);
           }
           const items = Array.from(dock.querySelectorAll<HTMLElement>('.dock-item'));
           if (items.length !== 5) {
             problems.push(`.bottom-dock .dock-item: найдено ${items.length}, ожидалось 5`);
+            return;
+          }
+          checkDockItems(items, problems);
+        }
+
+        function checkCapsuleAndBanners(problems: string[]): void {
+          const capsuleBtn = document.querySelector<HTMLElement>('.capsule-mobile-btn');
+          if (!capsuleBtn) {
+            problems.push('.capsule-mobile-btn не найдена в мобильной шапке');
           } else {
-            const expectedHrefs = ['#/dashboard', '#/proxies', '#/config', '#/logs'];
-            for (let i = 0; i < 4; i++) {
-              const href = items[i].getAttribute('href') ?? '';
-              if (href !== expectedHrefs[i]) {
-                problems.push(`.bottom-dock слот ${i}: href=${href}, ожидался ${expectedHrefs[i]}`);
-              }
-            }
-            if (items[4].getAttribute('aria-haspopup') !== 'dialog') {
+            const r = capsuleBtn.getBoundingClientRect();
+            if (r.width < 43.5 || r.height < 43.5) {
               problems.push(
-                `.bottom-dock слот 4: aria-haspopup=${items[4].getAttribute('aria-haspopup')}, ожидался dialog`
+                `.capsule-mobile-btn: ${Math.round(r.width)}x${Math.round(r.height)}px < 44x44px`
               );
             }
-            for (const item of items) {
-              const r = item.getBoundingClientRect();
-              if (r.width <= 0 || r.height <= 0) {
-                problems.push(`.bottom-dock .dock-item не виден: ${item.textContent?.trim()}`);
-              }
-              const lbl = item.querySelector<HTMLElement>('.dock-label');
-              if (!lbl || !lbl.textContent?.trim()) {
-                problems.push('.bottom-dock .dock-label отсутствует или пуст');
-              } else if (lbl.scrollWidth > lbl.clientWidth + 1) {
-                problems.push(
-                  `.dock-label «${lbl.textContent.trim()}» обрезан: scrollWidth ${lbl.scrollWidth} > clientWidth ${lbl.clientWidth}`
-                );
-              }
+            if (capsuleBtn.getAttribute('aria-haspopup') !== 'menu') {
+              problems.push(
+                `.capsule-mobile-btn aria-haspopup=${capsuleBtn.getAttribute('aria-haspopup')}, нужен menu`
+              );
+            }
+            if (!capsuleBtn.querySelector('.capsule-mobile')) {
+              problems.push('.capsule-mobile-btn не оборачивает .capsule-mobile');
             }
           }
-        }
-        const capsuleBtn = document.querySelector<HTMLElement>('.capsule-mobile-btn');
-        if (!capsuleBtn) {
-          problems.push('.capsule-mobile-btn не найдена в мобильной шапке');
-        } else {
-          const r = capsuleBtn.getBoundingClientRect();
-          if (r.width < 43.5 || r.height < 43.5) {
-            problems.push(
-              `.capsule-mobile-btn: ${Math.round(r.width)}x${Math.round(r.height)}px < 44x44px`
-            );
+          const bannersSlot = document.querySelector<HTMLElement>(
+            '[data-testid="system-banners-slot"]'
+          );
+          if (!bannersSlot) {
+            problems.push('[data-testid="system-banners-slot"] не найден');
+            return;
           }
-          if (capsuleBtn.getAttribute('aria-haspopup') !== 'menu') {
-            problems.push(
-              `.capsule-mobile-btn aria-haspopup=${capsuleBtn.getAttribute('aria-haspopup')}, нужен menu`
-            );
-          }
-          if (!capsuleBtn.querySelector('.capsule-mobile')) {
-            problems.push('.capsule-mobile-btn не оборачивает .capsule-mobile');
-          }
-        }
-        const bannersSlot = document.querySelector<HTMLElement>(
-          '[data-testid="system-banners-slot"]'
-        );
-        if (!bannersSlot) {
-          problems.push('[data-testid="system-banners-slot"] не найден');
-        } else {
           const visibleBanners = Array.from(bannersSlot.children).filter((child) => {
             const el = child as HTMLElement;
             const cs = getComputedStyle(el);
@@ -867,22 +873,34 @@ test(
             );
           }
         }
-        for (const el of document.querySelectorAll<HTMLElement>('.svc-actions .btn, .svc-more')) {
-          const r = el.getBoundingClientRect();
-          if (r.width <= 0 || r.height <= 0) continue;
-          if (r.height < 43.5 || r.width < 43.5) {
-            problems.push(
-              `ServiceCard ${el.className}: ${Math.round(r.width)}x${Math.round(r.height)}px < 44x44px`
-            );
+
+        function checkDashboardTargets(problems: string[]): void {
+          for (const el of document.querySelectorAll<HTMLElement>('.svc-actions .btn, .svc-more')) {
+            const r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) continue;
+            if (r.height < 43.5 || r.width < 43.5) {
+              problems.push(
+                `ServiceCard ${el.className}: ${Math.round(r.width)}x${Math.round(r.height)}px < 44x44px`
+              );
+            }
+          }
+          for (const el of document.querySelectorAll<HTMLElement>('.about-link')) {
+            const r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) continue;
+            if (r.height < 43.5) {
+              problems.push(
+                `SystemInfoWidget .about-link: height ${Math.round(r.height)}px < 44px`
+              );
+            }
           }
         }
-        for (const el of document.querySelectorAll<HTMLElement>('.about-link')) {
-          const r = el.getBoundingClientRect();
-          if (r.width <= 0 || r.height <= 0) continue;
-          if (r.height < 43.5) {
-            problems.push(`SystemInfoWidget .about-link: height ${Math.round(r.height)}px < 44px`);
-          }
-        }
+
+        const problems: string[] = [];
+        const density = document.documentElement.getAttribute('data-density');
+        if (density !== 'compact') problems.push(`data-density=${density}, ожидался compact`);
+        checkBottomDock(problems);
+        checkCapsuleAndBanners(problems);
+        checkDashboardTargets(problems);
         return problems;
       });
       expect(dashChecks, 'Dashboard 393px touch targets & shell invariants').toEqual([]);
@@ -903,49 +921,41 @@ test(
         'on'
       ];
       const settingsChecks = await mPage.evaluate((rawList) => {
-        const raw = new Set(rawList);
+        function checkTapBoxes(selector: string, label: string, problems: string[]): void {
+          let count = 0;
+          for (const el of document.querySelectorAll<HTMLElement>(selector)) {
+            const r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) continue;
+            count++;
+            if (r.width < 43.5 || r.height < 43.5) {
+              problems.push(`${label}: ${Math.round(r.width)}x${Math.round(r.height)}px < 44x44px`);
+            }
+          }
+          if (count === 0) {
+            problems.push(`${label}: не найдено ни одного видимого элемента`);
+          }
+        }
+
+        function checkRadioLabels(raw: Set<string>, problems: string[]): void {
+          let radioCount = 0;
+          for (const radio of document.querySelectorAll<HTMLInputElement>('input[type="radio"]')) {
+            radioCount++;
+            const aria = radio.getAttribute('aria-label')?.trim() ?? '';
+            if (!aria || raw.has(aria) || /^[a-z0-9_.-]+$/.test(aria)) {
+              problems.push(
+                `radio[name=${radio.name}][value=${radio.value}]: некорректный aria-label=${JSON.stringify(aria)}`
+              );
+            }
+          }
+          if (radioCount === 0) {
+            problems.push('input[type="radio"]: не найдено ни одной радиокнопки');
+          }
+        }
+
         const problems: string[] = [];
-        let swatchCount = 0;
-        for (const sw of document.querySelectorAll<HTMLElement>('.accent-swatch')) {
-          const r = sw.getBoundingClientRect();
-          if (r.width <= 0 || r.height <= 0) continue;
-          swatchCount++;
-          if (r.width < 43.5 || r.height < 43.5) {
-            problems.push(
-              `.accent-swatch: ${Math.round(r.width)}x${Math.round(r.height)}px < 44x44px`
-            );
-          }
-        }
-        if (swatchCount === 0) {
-          problems.push('.accent-swatch: не найдено ни одного видимого элемента');
-        }
-        let segCount = 0;
-        for (const seg of document.querySelectorAll<HTMLElement>('.seg-item')) {
-          const r = seg.getBoundingClientRect();
-          if (r.width <= 0 || r.height <= 0) continue;
-          segCount++;
-          if (r.width < 43.5 || r.height < 43.5) {
-            problems.push(
-              `Settings .seg-item: ${Math.round(r.width)}x${Math.round(r.height)}px < 44x44px`
-            );
-          }
-        }
-        if (segCount === 0) {
-          problems.push('Settings .seg-item: не найдено ни одного видимого сегмента');
-        }
-        let radioCount = 0;
-        for (const radio of document.querySelectorAll<HTMLInputElement>('input[type="radio"]')) {
-          radioCount++;
-          const aria = radio.getAttribute('aria-label')?.trim() ?? '';
-          if (!aria || raw.has(aria) || /^[a-z0-9_.-]+$/.test(aria)) {
-            problems.push(
-              `radio[name=${radio.name}][value=${radio.value}]: некорректный aria-label=${JSON.stringify(aria)}`
-            );
-          }
-        }
-        if (radioCount === 0) {
-          problems.push('input[type="radio"]: не найдено ни одной радиокнопки');
-        }
+        checkTapBoxes('.accent-swatch', '.accent-swatch', problems);
+        checkTapBoxes('.seg-item', 'Settings .seg-item', problems);
+        checkRadioLabels(new Set(rawList), problems);
         return problems;
       }, rawTokens);
       expect(settingsChecks, 'Settings 393px swatches & radio aria-label').toEqual([]);

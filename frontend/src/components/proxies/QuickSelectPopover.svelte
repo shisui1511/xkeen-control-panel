@@ -78,47 +78,33 @@
   // 2. fast & mid by delay ascending
   // 3. unchecked alphabetically
   // 4. bad alphabetically
-  let sortedNodes = $derived.by(() => {
-    let list = [...nodes];
-    if (query.trim() !== '') {
-      const q = query.trim().toLowerCase();
-      list = list.filter((n) => n.name.toLowerCase().includes(q));
+  function quickSelectTier(node: QuickSelectNode, current: string): number {
+    if (node.name === current) return 0;
+    if (node.bucket === 'fast' || node.bucket === 'mid') return 1;
+    if (node.bucket === 'unchecked') return 2;
+    if (node.bucket === 'bad') return 4;
+    return 3;
+  }
+
+  function compareQuickSelectNodes(
+    a: QuickSelectNode,
+    b: QuickSelectNode,
+    current: string
+  ): number {
+    const tierA = quickSelectTier(a, current);
+    const tierB = quickSelectTier(b, current);
+    if (tierA !== tierB) return tierA - tierB;
+    if (tierA === 1) {
+      const diff = (a.delay ?? Infinity) - (b.delay ?? Infinity);
+      if (diff !== 0) return diff;
     }
+    return a.name.localeCompare(b.name);
+  }
 
-    list.sort((a, b) => {
-      const aCurrent = a.name === currentNode;
-      const bCurrent = b.name === currentNode;
-      if (aCurrent && !bCurrent) return -1;
-      if (!aCurrent && bCurrent) return 1;
-
-      const aIsFastOrMid = a.bucket === 'fast' || a.bucket === 'mid';
-      const bIsFastOrMid = b.bucket === 'fast' || b.bucket === 'mid';
-
-      if (aIsFastOrMid && bIsFastOrMid) {
-        const delayA = a.delay ?? Infinity;
-        const delayB = b.delay ?? Infinity;
-        if (delayA !== delayB) return delayA - delayB;
-        return a.name.localeCompare(b.name);
-      }
-      if (aIsFastOrMid) return -1;
-      if (bIsFastOrMid) return 1;
-
-      if (a.bucket === 'unchecked' && b.bucket === 'unchecked') {
-        return a.name.localeCompare(b.name);
-      }
-      if (a.bucket === 'unchecked') return -1;
-      if (b.bucket === 'unchecked') return 1;
-
-      if (a.bucket === 'bad' && b.bucket === 'bad') {
-        return a.name.localeCompare(b.name);
-      }
-      if (a.bucket === 'bad') return 1;
-      if (b.bucket === 'bad') return -1;
-
-      return a.name.localeCompare(b.name);
-    });
-
-    return list;
+  let sortedNodes = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    const list = q === '' ? [...nodes] : nodes.filter((n) => n.name.toLowerCase().includes(q));
+    return list.sort((a, b) => compareQuickSelectNodes(a, b, currentNode));
   });
 
   const clampedIndex = $derived(
@@ -216,6 +202,8 @@
       highlightIndex = (clampedIndex - 1 + sortedNodes.length) % sortedNodes.length;
       scrollToHighlighted();
     } else if (e.key === 'Enter') {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('.qs-test-all')) return;
       e.preventDefault();
       if (isSelector && sortedNodes[clampedIndex]) {
         onSelect(sortedNodes[clampedIndex].name);

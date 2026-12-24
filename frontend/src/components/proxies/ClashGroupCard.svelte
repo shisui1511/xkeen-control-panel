@@ -126,18 +126,23 @@
     relay: 'activity'
   };
 
+  function ownLookup<T>(table: Record<string, T>, key: string): T | undefined {
+    return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
+  }
+
   function getProxyTypeLabel(proxy: ClashProxy | undefined): string {
     if (!proxy) return '';
-    return PROTO_LABELS[(proxy.type || '').toLowerCase()] ?? (proxy.type || '');
+    const raw = proxy.type || '';
+    return ownLookup(PROTO_LABELS, raw.toLowerCase()) ?? raw;
   }
 
   function getGroupTypeLabel(type: string): string {
-    const key = GROUP_TYPE_KEYS[(type || '').toLowerCase()];
+    const key = ownLookup(GROUP_TYPE_KEYS, (type || '').toLowerCase());
     return key ? $t(key) : type;
   }
 
   function getGroupTypeIcon(type: string): IconName | null {
-    return GROUP_TYPE_ICONS[(type || '').toLowerCase()] ?? null;
+    return ownLookup(GROUP_TYPE_ICONS, (type || '').toLowerCase()) ?? null;
   }
 
   function getSelectionChain(groupName: string): ChainItem[] {
@@ -161,7 +166,10 @@
     let topProv: string | null = null;
     let topCount = 0;
     for (const nodeName of grp.all) {
-      const prov = proxies[nodeName]?.provider?.trim();
+      const proxy = Object.prototype.hasOwnProperty.call(proxies, nodeName)
+        ? proxies[nodeName]
+        : undefined;
+      const prov = proxy?.provider?.trim();
       if (!prov) continue;
       const next = (counts[prov] ?? 0) + 1;
       counts[prov] = next;

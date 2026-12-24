@@ -40,13 +40,17 @@
   // Порядок строк: исчерпанный, затем достигший порога, затем остальные (выключенные — в конце)
   const RANK: Record<string, number> = { exhausted: 0, threshold: 1, ok: 2, disabled: 3 };
 
+  function rankOf(state: string): number {
+    return Object.prototype.hasOwnProperty.call(RANK, state) ? RANK[state] : 2;
+  }
+
   const rows = $derived.by(() => {
     const list = (limits?.limits ?? []).filter(
       (l) => l.target_type === 'all' || (l.target_type === 'group' && l.target_id === group.id)
     );
     return list
       .map((l, i) => ({ l, i }))
-      .sort((a, b) => (RANK[a.l.state] ?? 2) - (RANK[b.l.state] ?? 2) || a.i - b.i)
+      .sort((a, b) => rankOf(a.l.state) - rankOf(b.l.state) || a.i - b.i)
       .map((x) => x.l);
   });
 

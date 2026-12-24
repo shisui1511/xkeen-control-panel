@@ -102,7 +102,10 @@
   function pResult(m: RuntimeMember): ResultView {
     const v = resultView(panel.results, m.ref, panel.kernel);
     if (v.state !== 'none' || group.mode === 'manual' || !m.ref) return v;
-    return historyView(panel.history[m.ref]);
+    const delay = Object.prototype.hasOwnProperty.call(panel.history, m.ref)
+      ? panel.history[m.ref]
+      : undefined;
+    return historyView(delay);
   }
 
   const pOrdered = $derived.by(() => {
@@ -122,12 +125,12 @@
   const pRendered = $derived(pOrdered.slice(0, renderLimit));
 
   const pHealth = $derived.by(() => {
-    const snaps: Record<string, ReturnType<typeof proxyLike>> = {};
+    const snaps = new Map<string, ReturnType<typeof proxyLike>>();
     for (const m of pSplit.visible) {
-      if (m.kind === 'node') snaps[m.member] = proxyLike(m.name, pResult(m));
+      if (m.kind === 'node') snaps.set(m.member, proxyLike(m.name, pResult(m)));
     }
-    return computeGroupHealthStats(Object.keys(snaps), (name) => {
-      const s = snaps[name];
+    return computeGroupHealthStats([...snaps.keys()], (name) => {
+      const s = snaps.get(name);
       return s && s.delay !== undefined ? s : undefined;
     });
   });

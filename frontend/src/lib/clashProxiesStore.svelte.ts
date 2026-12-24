@@ -38,18 +38,47 @@ export interface ClashProxyGroup {
 const LOAD_TIMEOUT_MS = 10_000;
 const STALE_LATENCY_MS = 300_000;
 const EXIT_IP_REFRESH_DELAY_MS = 1_500;
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const PRIVATE_ICON_HOST_RE =
+  /^(?:localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|0\.0\.0\.0|\[::1?\]|.*\.(?:local|lan))$/i;
+
+function isSafeKey(key: string): boolean {
+  return key !== '' && !UNSAFE_OBJECT_KEYS.has(key);
+}
+
+function ownProxy(map: Record<string, ClashProxy>, key: string): ClashProxy | undefined {
+  return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+}
+
+function safeExternalIconUrl(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    const allowedScheme = u.protocol === 'https:' || u.protocol === 'http:';
+    if (!allowedScheme || u.username !== '' || u.password !== '') return '';
+    const host = u.hostname.toLowerCase();
+    return host !== '' && !PRIVATE_ICON_HOST_RE.test(host) ? u.href : '';
+  } catch {
+    return '';
+  }
+}
 
 function mergeProviderProxies(
   rootProxies: Record<string, ClashProxy>,
   providersMap: Record<string, { proxies?: ClashProxy[] }>
 ): Record<string, ClashProxy> {
-  const merged: Record<string, ClashProxy> = { ...rootProxies };
+  const merged: Record<string, ClashProxy> = Object.create(null);
+  for (const [name, proxy] of Object.entries(rootProxies)) {
+    if (isSafeKey(name) && proxy) merged[name] = proxy;
+  }
   for (const [provName, provData] of Object.entries(providersMap)) {
-    if (!provData || !Array.isArray(provData.proxies)) continue;
+    if (!Array.isArray(provData?.proxies)) continue;
     for (const node of provData.proxies) {
-      if (!node || !node.name) continue;
-      merged[node.name] = merged[node.name]
-        ? { ...merged[node.name], ...node, provider: provName }
+      if (!node || !isSafeKey(node.name)) continue;
+      const prev = ownProxy(merged, node.name);
+      merged[node.name] = prev
+        ? { ...prev, ...node, provider: provName }
         : { ...node, provider: provName };
     }
   }
@@ -67,7 +96,7 @@ function mapAndSortGroups(rootProxies: Record<string, ClashProxy>): ClashProxyGr
       alive: p.alive,
       delay: p.history?.[p.history.length - 1]?.delay,
       history: p.history || [],
-      icon: String((p as { icon?: string }).icon || '').trim()
+      icon: safeExternalIconUrl((p as { icon?: unknown }).icon)
     }));
 
   const groupNames = new Set(mapped.map((g) => g.name));
@@ -129,6 +158,7 @@ export class ClashProxiesStore {
   private readonly batchTester = new BatchLatencyTester();
   private loadTimeoutId: ReturnType<typeof setTimeout> | null = null;
   private exitIpTimeoutId: ReturnType<typeof setTimeout> | null = null;
+  private fetchSeq = 0;
   private disposed = false;
 
   private clearLoadTimeout(): void {
@@ -136,6 +166,36 @@ export class ClashProxiesStore {
       clearTimeout(this.loadTimeoutId);
       this.loadTimeoutId = null;
     }
+  }
+
+  private armLoadTimeout(seq: number): void {
+    this.clearLoadTimeout();
+    this.loadTimeoutId = setTimeout(() => {
+      if (this.loading && !this.disposed && seq === this.fetchSeq) {
+        this.loading = false;
+        this.error = get(t)('ds.empty.load_timeout');
+      }
+    }, LOAD_TIMEOUT_MS);
+  }
+
+  private recordFetchError(err: unknown): void {
+    if (!isIgnorableError(err)) {
+      this.error = messageOf(err, get(t)('proxies.load_error'));
+    }
+  }
+
+  private commitFetchedProxies(
+    rootProxies: Record<string, ClashProxy> | undefined,
+    providersRes: PromiseSettledResult<{ providers: Record<string, { proxies?: ClashProxy[] }> }>,
+    onLoaded?: (groups: ClashProxyGroup[]) => void
+  ): void {
+    const safeRoot = rootProxies ?? {};
+    const providersMap =
+      providersRes.status === 'fulfilled' ? (providersRes.value?.providers ?? {}) : {};
+    const merged = mergeProviderProxies(safeRoot, providersMap);
+    this.proxies = preserveInFlightLatency(merged, this.proxies, this.getProtectedNodeNames());
+    this.groups = mapAndSortGroups(safeRoot);
+    onLoaded?.(this.groups);
   }
 
   private getProtectedNodeNames(): Set<string> {
@@ -155,7 +215,8 @@ export class ClashProxiesStore {
   private applyDelayMap(data: Record<string, unknown>): void {
     const nowIso = currentIso();
     for (const [nodeName, nodeDelay] of Object.entries(data)) {
-      const existing = this.proxies[nodeName];
+      if (!isSafeKey(nodeName)) continue;
+      const existing = ownProxy(this.proxies, nodeName);
       if (!existing) continue;
       const delayNum = typeof nodeDelay === 'number' ? nodeDelay : 0;
       const hist = existing.history ? [...existing.history] : [];
@@ -174,7 +235,8 @@ export class ClashProxiesStore {
     delay: number,
     historyItem?: { time: string; delay: number }
   ): void {
-    const existing = this.proxies[nodeName];
+    if (!isSafeKey(nodeName)) return;
+    const existing = ownProxy(this.proxies, nodeName);
     if (!existing) return;
     const hist = existing.history ? [...existing.history] : [];
     hist.push(historyItem ?? { time: currentIso(), delay });
@@ -191,18 +253,13 @@ export class ClashProxiesStore {
     onLoaded?: (groups: ClashProxyGroup[]) => void
   ): Promise<void> {
     if (this.disposed) return;
+    const seq = ++this.fetchSeq;
     const reqSignal = signal instanceof AbortSignal ? signal : undefined;
     if (Object.keys(this.proxies).length === 0) {
       this.loading = true;
     }
     this.error = '';
-    this.clearLoadTimeout();
-    this.loadTimeoutId = setTimeout(() => {
-      if (this.loading && !this.disposed) {
-        this.loading = false;
-        this.error = get(t)('ds.empty.load_timeout');
-      }
-    }, LOAD_TIMEOUT_MS);
+    this.armLoadTimeout(seq);
 
     try {
       const [proxiesRes, providersRes] = await Promise.allSettled([
@@ -214,28 +271,22 @@ export class ClashProxiesStore {
           { signal: reqSignal }
         )
       ]);
-      if (this.disposed) return;
+      if (this.disposed || seq !== this.fetchSeq) return;
 
-      if (proxiesRes.status === 'rejected' && !isIgnorableError(proxiesRes.reason)) {
-        this.error = messageOf(proxiesRes.reason, get(t)('proxies.load_error'));
+      if (proxiesRes.status === 'rejected') {
+        this.recordFetchError(proxiesRes.reason);
+        return;
       }
-
-      const rootProxies =
-        proxiesRes.status === 'fulfilled' ? (proxiesRes.value?.proxies ?? {}) : {};
-      const providersMap =
-        providersRes.status === 'fulfilled' ? (providersRes.value?.providers ?? {}) : {};
-      const merged = mergeProviderProxies(rootProxies, providersMap);
-
-      this.proxies = preserveInFlightLatency(merged, this.proxies, this.getProtectedNodeNames());
-      this.groups = mapAndSortGroups(rootProxies);
-      onLoaded?.(this.groups);
+      this.commitFetchedProxies(proxiesRes.value?.proxies, providersRes, onLoaded);
     } catch (err) {
-      if (!this.disposed && !isIgnorableError(err)) {
-        this.error = messageOf(err, get(t)('proxies.load_error'));
+      if (!this.disposed && seq === this.fetchSeq) {
+        this.recordFetchError(err);
       }
     } finally {
-      this.clearLoadTimeout();
-      if (!this.disposed) this.loading = false;
+      if (seq === this.fetchSeq) {
+        this.clearLoadTimeout();
+        if (!this.disposed) this.loading = false;
+      }
     }
   }
 
@@ -247,6 +298,7 @@ export class ClashProxiesStore {
     const groupIndex = this.groups.findIndex((g) => g.name === groupName);
     if (groupIndex === -1) return;
 
+    ++this.fetchSeq;
     const oldProxyName = this.groups[groupIndex].now;
     this.groups[groupIndex] = { ...this.groups[groupIndex], now: proxyName };
     const tr = get(t);
@@ -258,21 +310,24 @@ export class ClashProxiesStore {
         body: JSON.stringify({ name: proxyName })
       });
       if (!res.ok) throw new Error(tr('proxies.select_error'));
+      if (this.disposed) return;
       showToast(
         'success',
         tr('proxies.quick_select_success', { group: groupName, node: proxyName })
       );
       await this.fetchProxies(undefined, onLoaded);
+      if (this.disposed) return;
       if (this.exitIpTimeoutId !== null) clearTimeout(this.exitIpTimeoutId);
       this.exitIpTimeoutId = setTimeout(() => {
         this.exitIpTimeoutId = null;
         if (!this.disposed) void fetchClientExitIP(true, get(currentLang));
       }, EXIT_IP_REFRESH_DELAY_MS);
     } catch (err) {
-      if (this.groups[groupIndex]?.name === groupName) {
-        this.groups[groupIndex] = { ...this.groups[groupIndex], now: oldProxyName };
+      const currentIdx = this.groups.findIndex((g) => g.name === groupName);
+      if (currentIdx !== -1 && this.groups[currentIdx]?.now === proxyName) {
+        this.groups[currentIdx] = { ...this.groups[currentIdx], now: oldProxyName };
       }
-      if ((err as { status?: number } | null)?.status === 401) return;
+      if (this.disposed || isIgnorableError(err)) return;
       showToast('error', tr('proxies.select_error'));
     }
   }
@@ -299,13 +354,14 @@ export class ClashProxiesStore {
         }
       }
 
+      if (this.disposed) return;
       if (this.batchTester.isActive()) {
         showToast('info', tr('proxies.test_group_busy'));
         return;
       }
 
       const nodes = uniqueStrings(
-        group.all.filter((node) => node && !isSystemProxy(node, this.proxies[node]?.type))
+        group.all.filter((node) => node && !isSystemProxy(node, ownProxy(this.proxies, node)?.type))
       );
       if (nodes.length === 0) return;
 
@@ -321,7 +377,7 @@ export class ClashProxiesStore {
         }
       });
     } catch (err) {
-      if ((err as { name?: string } | null)?.name !== 'AbortError') {
+      if (!this.disposed && !isIgnorableError(err)) {
         showToast('error', messageOf(err, tr('proxies.test_group_error')));
       }
     } finally {
@@ -345,16 +401,18 @@ export class ClashProxiesStore {
     try {
       const isGroup =
         this.groups.some((g) => g.name === proxyName) ||
-        isProxyGroupType(this.proxies[proxyName]?.type);
+        isProxyGroupType(ownProxy(this.proxies, proxyName)?.type);
       if (isGroup) {
         await this.testSingleGroup(proxyName, targetUrl, timeoutMs, tr);
       } else {
         await this.testSingleNode(proxyName, targetUrl, timeoutMs, tr, onLoaded);
       }
     } catch (err) {
-      showToast('error', messageOf(err, tr('proxies.load_error')));
+      if (!this.disposed && !isIgnorableError(err)) {
+        showToast('error', messageOf(err, tr('proxies.load_error')));
+      }
     } finally {
-      if (!this.disposed) this.testingProxy = '';
+      if (!this.disposed && this.testingProxy === proxyName) this.testingProxy = '';
     }
   }
 
@@ -387,7 +445,7 @@ export class ClashProxiesStore {
       { method: 'GET' }
     );
     if (!res.ok) {
-      const prov = this.proxies[proxyName]?.provider;
+      const prov = ownProxy(this.proxies, proxyName)?.provider;
       if (prov) {
         await apiFetch(
           `/api/mihomo/proxy/providers/proxies/${encodeURIComponent(prov)}/healthcheck?url=${encodeURIComponent(targetUrl)}&timeout=${timeoutMs}`,
@@ -412,7 +470,7 @@ export class ClashProxiesStore {
     const visited: string[] = [];
     while (currentName && !visited.includes(currentName)) {
       visited.push(currentName);
-      const p = this.proxies[currentName];
+      const p = ownProxy(this.proxies, currentName);
       if (!p) break;
       if (isProxyGroupType(p.type) && p.now) {
         if (p.now === currentName) break;
@@ -421,7 +479,7 @@ export class ClashProxiesStore {
       }
       return p;
     }
-    return this.proxies[currentName];
+    return ownProxy(this.proxies, currentName);
   };
 
   getProxyDelay = (proxyName: string): number | undefined => {
@@ -430,7 +488,7 @@ export class ClashProxiesStore {
       const d = getLastDelay(eff);
       if (d !== undefined) return d;
     }
-    const proxy = this.proxies[proxyName];
+    const proxy = ownProxy(this.proxies, proxyName);
     return proxy ? getLastDelay(proxy) : undefined;
   };
 
@@ -448,7 +506,7 @@ export class ClashProxiesStore {
   getProxyHistory = (proxyName: string): { time: string; delay: number }[] => {
     const eff = this.getEffectiveProxy(proxyName);
     if (eff?.history && eff.history.length > 0) return eff.history;
-    return this.proxies[proxyName]?.history ?? [];
+    return ownProxy(this.proxies, proxyName)?.history ?? [];
   };
 
   private getProxyLastTime(proxyName: string): number | null {
@@ -465,7 +523,7 @@ export class ClashProxiesStore {
   }
 
   getLatencyClass = (proxyName: string): string => {
-    const proxy = this.getEffectiveProxy(proxyName) ?? this.proxies[proxyName];
+    const proxy = this.getEffectiveProxy(proxyName) ?? ownProxy(this.proxies, proxyName);
     if (!proxy || isSystemProxy(proxy.name || proxyName, proxy.type)) return 'lat dim';
     const bucket = classifyLatency(this.getProxyDelay(proxyName), isProxyAlive(proxy));
     if (bucket === 'unchecked') return 'lat dim';
@@ -475,7 +533,7 @@ export class ClashProxiesStore {
 
   getLatencyText = (proxyName: string): string => {
     const tr = this.trStore.current;
-    const proxy = this.getEffectiveProxy(proxyName) ?? this.proxies[proxyName];
+    const proxy = this.getEffectiveProxy(proxyName) ?? ownProxy(this.proxies, proxyName);
     if (!proxy || isSystemProxy(proxy.name || proxyName, proxy.type)) return '—';
     const delay = this.getProxyDelay(proxyName);
     const bucket = classifyLatency(delay, isProxyAlive(proxy));
@@ -488,7 +546,7 @@ export class ClashProxiesStore {
   getLatencyTitle = (proxyName: string): string => {
     const tr = this.trStore.current;
     const tpFn = this.tpStore.current;
-    const proxy = this.getEffectiveProxy(proxyName) ?? this.proxies[proxyName];
+    const proxy = this.getEffectiveProxy(proxyName) ?? ownProxy(this.proxies, proxyName);
     const delay = this.getProxyDelay(proxyName);
     const parts: string[] = [];
 

@@ -1,9 +1,9 @@
 <script lang="ts">
   import { pullToRefresh } from './lib/gestures';
   import { motion } from './lib/motion.svelte';
-  import { onMount, onDestroy, untrack, type Snippet } from 'svelte';
+  import { onMount, untrack, type Snippet } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
-  import { SvelteSet } from 'svelte/reactivity';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { t, tp } from './i18n';
   import { usePoller } from './lib/poller';
   import { loadChunk } from './lib/lazyChunk';
@@ -74,11 +74,11 @@
   const collapsedGroups = new SvelteSet<string>();
   let filterQuery = $state('');
   const seenGroups: Record<string, true> = Object.create(null);
-  const pendingTimeouts: ReturnType<typeof setTimeout>[] = [];
+  const pendingTimeouts = new Set<ReturnType<typeof setTimeout>>();
 
   // Core-routing segmentation state (D-01, D-04)
   let pinnedCoreGroups = $state<string[]>(readPinnedCoreGroups());
-  let groupCardEls = $state<Record<string, HTMLElement | null>>({});
+  let groupCardEls = $state<Record<string, HTMLElement | null>>(Object.create(null));
 
   // Interactive observatory filter (D-08)
   let observatoryFilter = $state<ObservatoryFilter>(null);
@@ -106,15 +106,15 @@
 
   // Chunked rendering state (D-20)
   const NODE_RENDER_CHUNK = 50;
-  let nodeRenderLimit = $state<Record<string, number>>({});
+  const nodeRenderLimit = new SvelteMap<string, number>();
 
   function getRenderLimit(groupName: string): number {
-    return nodeRenderLimit[groupName] ?? NODE_RENDER_CHUNK;
+    return nodeRenderLimit.get(groupName) ?? NODE_RENDER_CHUNK;
   }
 
   function increaseRenderLimit(groupName: string, total: number) {
     const current = getRenderLimit(groupName);
-    nodeRenderLimit[groupName] = Math.min(total, current + NODE_RENDER_CHUNK);
+    nodeRenderLimit.set(groupName, Math.min(total, current + NODE_RENDER_CHUNK));
   }
 
   let searchDebouncedQuery = $state('');
@@ -128,19 +128,22 @@
   }
 
   function safeTimeout(fn: () => void | Promise<void>, ms: number): ReturnType<typeof setTimeout> {
-    const id = setTimeout(fn, ms);
-    pendingTimeouts.push(id);
+    const id = setTimeout(() => {
+      pendingTimeouts.delete(id);
+      void fn();
+    }, ms);
+    pendingTimeouts.add(id);
     return id;
   }
 
   function collapseAll() {
     collapsedGroups.clear();
     groups.forEach((g) => collapsedGroups.add(g.name));
-    nodeRenderLimit = {};
+    nodeRenderLimit.clear();
   }
 
   function expandAll() {
-    nodeRenderLimit = {};
+    nodeRenderLimit.clear();
     const groupNames = groups.map((g) => g.name);
     const BATCH_SIZE = 4;
 
@@ -209,12 +212,12 @@
       collapsedGroups.delete(groupName);
     } else {
       collapsedGroups.add(groupName);
-      delete nodeRenderLimit[groupName];
+      nodeRenderLimit.delete(groupName);
     }
   }
 
   function focusGroupCard(name: string) {
-    const el = groupCardEls[name];
+    const el = Object.prototype.hasOwnProperty.call(groupCardEls, name) ? groupCardEls[name] : null;
     if (!el) return;
     el.scrollIntoView({ behavior: motion.reduced ? 'auto' : 'smooth', block: 'center' });
     el.classList.add('flash-highlight');
@@ -224,21 +227,29 @@
   }
 
   type GroupNodeFilter = 'all' | 'working' | 'timeouts' | 'latency';
-  let groupFilters = $state<Record<string, GroupNodeFilter>>({});
+  const groupFilters = new SvelteMap<string, GroupNodeFilter>();
+
+  function ownProxy(name: string) {
+    return Object.prototype.hasOwnProperty.call(proxies, name) ? proxies[name] : undefined;
+  }
 
   function getFilteredGroupNodes(groupName: string, allNodes: string[]): string[] {
-    const filter = groupFilters[groupName] || 'all';
+    const filter = groupFilters.get(groupName) ?? 'all';
     const list = [...allNodes];
     if (filter === 'working') {
       return list.filter((name) => {
         const delay = clashStore.getProxyDelay(name);
-        return delay !== undefined && classifyLatency(delay, isProxyAlive(proxies[name])) !== 'bad';
+        return (
+          delay !== undefined && classifyLatency(delay, isProxyAlive(ownProxy(name))) !== 'bad'
+        );
       });
     }
     if (filter === 'timeouts') {
       return list.filter((name) => {
         const delay = clashStore.getProxyDelay(name);
-        return delay === undefined || classifyLatency(delay, isProxyAlive(proxies[name])) === 'bad';
+        return (
+          delay === undefined || classifyLatency(delay, isProxyAlive(ownProxy(name))) === 'bad'
+        );
       });
     }
     if (filter === 'latency') {
@@ -275,7 +286,8 @@
     return group.all.map((name) => {
       const delay = clashStore.getProxyDelay(name);
       const eff = clashStore.getEffectiveProxy(name);
-      const alive = eff ? isProxyAlive(eff) : proxies[name] ? isProxyAlive(proxies[name]) : true;
+      const raw = ownProxy(name);
+      const alive = eff ? isProxyAlive(eff) : raw ? isProxyAlive(raw) : true;
       return {
         name,
         isGroup: !!groups.find((g) => g.name === name),
@@ -361,14 +373,13 @@
     if (popoverHoverTimeout) clearTimeout(popoverHoverTimeout);
     if (searchTimeoutId) clearTimeout(searchTimeoutId);
     pendingTimeouts.forEach(clearTimeout);
+    pendingTimeouts.clear();
   }
 
   onMount(() => {
     proxiesPoller = usePoller(fetchProxies, 10000, { enabledWhen: mihomoApiReady });
     return cleanup;
   });
-
-  onDestroy(cleanup);
 </script>
 
 <div class="container" {@attach pullToRefresh(() => fetchProxies())}>
@@ -516,7 +527,7 @@
             testingGroup={clashStore.testingGroupNames.has(group.name)}
             testingProxy={clashStore.testingProxy}
             batchProgress={clashStore.batchProgress}
-            groupFilter={groupFilters[group.name] ?? 'all'}
+            groupFilter={groupFilters.get(group.name) ?? 'all'}
             renderLimit={getRenderLimit(group.name)}
             quickSelectGroupName={quickSelect?.groupName}
             bind:cardEl={groupCardEls[group.name]}
@@ -527,7 +538,7 @@
             onTestProxyLatency={(pName) => void clashStore.testProxyLatency(pName, updateCollapsed)}
             onOpenQuickSelect={openQuickSelect}
             onFocusGroupCard={focusGroupCard}
-            onSetGroupFilter={(gName, filter) => (groupFilters[gName] = filter as GroupNodeFilter)}
+            onSetGroupFilter={(gName, filter) => groupFilters.set(gName, filter as GroupNodeFilter)}
             onIncreaseRenderLimit={increaseRenderLimit}
             onBadgeMouseEnter={handleBadgeMouseEnter}
             onBadgeMouseLeave={handleBadgeMouseLeave}

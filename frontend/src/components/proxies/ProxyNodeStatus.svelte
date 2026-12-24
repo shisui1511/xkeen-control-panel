@@ -110,7 +110,9 @@
   );
   const reasonText = $derived.by(() => {
     const code = result.reason ?? result.state;
-    const key = REASON_KEYS[code];
+    const key = Object.prototype.hasOwnProperty.call(REASON_KEYS, code)
+      ? REASON_KEYS[code]
+      : undefined;
     return key ? $t(key) : code;
   });
 

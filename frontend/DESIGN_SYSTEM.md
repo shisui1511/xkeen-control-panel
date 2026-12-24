@@ -345,7 +345,7 @@ passive: true }`, `resize` с `{ passive: true }`, не чаще 1 `requestAnima
   `GroupSchedule.svelte`, `GroupQuota.svelte`):**
   - На `@media (min-width: 1440px)` свёрнутые карточки выстраиваются в две колонки
     (`repeat(auto-fit, minmax(min(100%, 520px), 1fr))`), а раскрытая карточка (`.pc-card.expanded`
-    / `.gc-card.expanded`) занимает всю ширину (`grid-column: 1 / -1`).
+    / `.group-card.expanded`) занимает всю ширину (`grid-column: 1 / -1`).
   - Пустые `GroupSchedule` и `GroupQuota` скрыты за компактными триггерами `+ Расписание` /
     `+ Лимит` (`44×44px` на touch); при наличии правил они рендерятся плоскими секциями внутри
     карточки без вложенных боковых/верхних рамок.

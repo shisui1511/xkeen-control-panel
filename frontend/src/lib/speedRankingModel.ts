@@ -42,12 +42,12 @@ export function changedFingerprint(node: SpeedCatalogNode, result?: SpeedResult)
   );
 }
 
-export function isComparableNode(node: SpeedCatalogNode, result?: SpeedResult): boolean {
+function isComparableNode(node: SpeedCatalogNode, result?: SpeedResult): boolean {
   if (!result || result.status !== 'ok' || changedFingerprint(node, result)) return false;
   return isFiniteMetric(result.mbps);
 }
 
-export function compareBySpeed(a: RankRow, b: RankRow): number {
+function compareBySpeed(a: RankRow, b: RankRow): number {
   const left = a.result?.mbps;
   const right = b.result?.mbps;
   if (!isFiniteMetric(left) || !isFiniteMetric(right) || left !== right) {
@@ -136,19 +136,21 @@ export function buildSourceBlocks(
       }
     ];
   }
-  const groupsOf: Record<string, RankRow[]> = {};
+  const groupsOf = new Map<string, RankRow[]>();
   for (const row of scopeRows) {
     const id = row.node.source_id || row.node.source_name || row.node.ref;
-    (groupsOf[id] ??= []).push(row);
+    const existing = groupsOf.get(id);
+    if (existing) existing.push(row);
+    else groupsOf.set(id, [row]);
   }
   const known = new Set(sources.map((source) => source.id));
   const heads = [
     ...sources.map((source) => ({
       id: source.id,
       title: source.name,
-      rows: groupsOf[source.id] ?? []
+      rows: groupsOf.get(source.id) ?? []
     })),
-    ...Object.entries(groupsOf)
+    ...[...groupsOf.entries()]
       .filter(([id]) => !known.has(id))
       .map(([id, list]) => ({
         id,

@@ -82,7 +82,7 @@
   const ping = createRuntimePingController();
   const view = $derived($runtimeView);
   const loadError = $derived($runtimeLoadError);
-  const pingBlockedTitle = $derived(ping.pingBlockedTitleFor(view?.state === 'stopped'));
+  const pingBlockedTitle = $derived(ping.pingBlockedTitle);
 
   // Активное ядро карточек: при остановленных ядрах — '' (видны узлы обоих ядер)
   const kernel: ActiveKernel = $derived(
@@ -94,7 +94,11 @@
   const groupFilters = new SvelteMap<string, string>();
   const renderLimits = new SvelteMap<string, number>();
   const sortedGroups = new SvelteSet<string>();
-  let cardEls = $state<Record<string, HTMLElement | null>>({});
+  let cardEls = $state<Record<string, HTMLElement | null>>(Object.create(null));
+
+  function ownValue<T>(rec: Record<string, T> | undefined, key: string): T | undefined {
+    return rec && Object.prototype.hasOwnProperty.call(rec, key) ? rec[key] : undefined;
+  }
 
   function toggleCollapse(id: string) {
     if (expanded.has(id)) expanded.delete(id);
@@ -110,7 +114,7 @@
   function measure(g: RuntimeGroup, m: RuntimeMember) {
     const v = resultView(ping.results, m.ref, kernel);
     if (v.state !== 'none' || g.mode === 'manual' || !m.ref) return v;
-    return historyView($runtimeNow?.history[m.ref]);
+    return historyView(ownValue($runtimeNow?.history, m.ref));
   }
 
   // Узлы, которые умеет активное ядро, по ссылкам: сводка и фильтр групп
@@ -261,6 +265,13 @@
     return outcome === 'applied' || outcome === 'restarted' || outcome === 'pending_stopped';
   }
 
+  function scheduleOverrideUntil(g: RuntimeGroup, member: string, v: RuntimeView): string {
+    const hold = g.hold;
+    const isWindowHold = hold?.kind === 'schedule' || hold?.kind === 'override';
+    if (!isWindowHold || !hold?.until || member === holdWindowMember(g)) return '';
+    return formatRouterTime(hold.until, v.clock?.offset ?? 0);
+  }
+
   async function onSelect(g: RuntimeGroup, member: string) {
     const v = view;
     // Квота держит группу (D-05): запрос не отправляется, причина — тостом; сервер всё
@@ -272,17 +283,11 @@
     if (!v || selecting.has(g.id) || lockedBy(g, v)) return;
     const name = memberName(g, member);
     // Группу держит окно, выбран не его узел (D-04): узел ставится сразу, перехват — до конца окна
-    const hold = g.hold;
-    const overrides =
-      (hold?.kind === 'schedule' || hold?.kind === 'override') &&
-      !!hold.until &&
-      member !== holdWindowMember(g);
-    const until =
-      overrides && hold?.until ? formatRouterTime(hold.until, v.clock?.offset ?? 0) : '';
+    const until = scheduleOverrideUntil(g, member, v);
     selecting.set(g.id, member);
     try {
       const res = await selectNode(g.id, member);
-      if (overrides && selectSucceeded(v, res)) {
+      if (until !== '' && selectSucceeded(v, res)) {
         showToast('success', $t('proxies.rt.sched.toast_override', { time: until }));
       } else {
         notifySelect(v, res, name);
@@ -367,7 +372,7 @@
     // или на имя группы (плашка исчезла), если он никуда больше не ушёл
     await tick();
     if (document.activeElement && document.activeElement !== document.body) return;
-    const card = cardEls[id];
+    const card = ownValue(cardEls, id);
     (
       card?.querySelector<HTMLElement>(`[data-testid="proxy-group-retry-${CSS.escape(id)}"]`) ??
       card?.querySelector<HTMLElement>('.pc-toggle')
@@ -385,9 +390,9 @@
   function openHistory(e: MouseEvent, g: RuntimeGroup, ref: string) {
     const el = e.currentTarget as HTMLElement | null;
     if (!el || !ref) return;
-    let history = pingHistory(ping.results[ref]);
+    let history = pingHistory(ownValue(ping.results, ref));
     // Авто и резерв без замера панели — история ядра Mihomo (D-04, D-05)
-    const delay = $runtimeNow?.history[ref];
+    const delay = ownValue($runtimeNow?.history, ref);
     if (history.length === 0 && delay) history = [{ time: delay.at, delay: delay.ms }];
     popover = { name: g.members.find((m) => m.ref === ref)?.name || ref, history, el };
   }
@@ -423,7 +428,7 @@
       obsFilter = null;
     }
     await tick();
-    const el = cardEls[id];
+    const el = ownValue(cardEls, id);
     if (!el) return;
     el.scrollIntoView({ block: 'start', behavior: motion.reduced ? 'auto' : 'smooth' });
     el.querySelector<HTMLElement>('.pc-toggle')?.focus({ preventScroll: true });
@@ -472,7 +477,7 @@
       view: v,
       kernel,
       results: ping.results,
-      now: $runtimeNow?.groups[g.id] ?? null,
+      now: ownValue($runtimeNow?.groups, g.id) ?? null,
       history: $runtimeNow?.history ?? {},
       selecting: selecting.get(g.id) ?? '',
       confirming: confirming.has(g.id),
@@ -560,6 +565,7 @@
     onHash();
     window.addEventListener('hashchange', onHash);
     return () => {
+      ping.dispose();
       detach();
       window.removeEventListener('hashchange', onHash);
       if (kernelTimer !== null) clearTimeout(kernelTimer);

@@ -88,16 +88,17 @@ async function startWithConfirmation(
   tr: ProxiesTFn,
   scope: 'all' | 'group',
   group: string | undefined,
-  confirmed: true | undefined
+  confirmed: true | undefined,
+  isDisposed: () => boolean
 ): Promise<PingStart | undefined> {
   try {
     return await startPing(scope, group, confirmed);
   } catch (err: unknown) {
-    if (confirmed || codeOf(err) !== 'confirmation_required') throw err;
+    if (isDisposed() || confirmed || codeOf(err) !== 'confirmation_required') throw err;
     const fresh = (err as { data?: PingProfile }).data;
     if (!fresh?.limits?.ping) throw err;
     updateSnapshotProfile(fresh);
-    if (!(await confirmWeakPing(tr, fresh))) return undefined;
+    if (!(await confirmWeakPing(tr, fresh)) || isDisposed()) return undefined;
     return await startPing(scope, group, true);
   }
 }
@@ -111,6 +112,7 @@ export class RuntimePingController {
   pingMemoryError = $state<PingMemory | undefined>(undefined);
   retriedBatchId = $state('');
   private startingPing = false;
+  private disposed = false;
 
   readonly batch: PingBatch | undefined = $derived(this.snapshotStore.current?.batch);
   readonly results: Record<string, PingResult> = $derived(
@@ -181,7 +183,7 @@ export class RuntimePingController {
   }
 
   async runPing(scope: 'all' | 'group', group?: string): Promise<void> {
-    if (this.startingPing || this.speedBusy || this.batchRunning) return;
+    if (this.disposed || this.startingPing || this.speedBusy || this.batchRunning) return;
     this.startingPing = true;
     this.pingError = '';
     this.pingMemoryError = undefined;
@@ -191,17 +193,17 @@ export class RuntimePingController {
     try {
       let confirmed: true | undefined;
       if (this.pingProfile && this.weakPingClass) {
-        if (!(await confirmWeakPing(tr, this.pingProfile))) return;
+        if (!(await confirmWeakPing(tr, this.pingProfile)) || this.disposed) return;
         confirmed = true;
       }
-      const res = await startWithConfirmation(tr, scope, group, confirmed);
-      if (!res) return;
+      const res = await startWithConfirmation(tr, scope, group, confirmed, () => this.disposed);
+      if (!res || this.disposed) return;
       this.joined = res.joined;
       setSnapshotBatch(res.batch);
       // Пачка стартовала — окно перезапуска закончилось: прежний 409 не держит строку
       runtimeRestarting.set(false);
     } catch (err) {
-      this.handleStartError(tr, err);
+      if (!this.disposed) this.handleStartError(tr, err);
     } finally {
       this.startingPing = false;
     }
@@ -212,7 +214,7 @@ export class RuntimePingController {
     try {
       setSnapshotBatch(await cancelPing());
     } catch (err) {
-      showToast('error', proxiesErrorText(get(t), codeOf(err)));
+      if (!this.disposed) showToast('error', proxiesErrorText(get(t), codeOf(err)));
     }
   }
 
@@ -225,12 +227,15 @@ export class RuntimePingController {
   }
 
   /** Причина блокировки запуска пинга (при остановленном ядре пинг доступен через временный процесс). */
-  pingBlockedTitleFor(kernelStopped: boolean): string | undefined {
-    void kernelStopped;
+  readonly pingBlockedTitle: string | undefined = $derived.by(() => {
     const tr = this.trStore.current;
     if (this.speedBusy) return tr('proxies.rt.ping.busy_speed');
     if (this.batchRunning) return tr('proxies.rt.ping.busy');
     return undefined;
+  });
+
+  dispose(): void {
+    this.disposed = true;
   }
 }
 

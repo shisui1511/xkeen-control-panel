@@ -509,15 +509,8 @@ test(
 
 async function verifySpeedRowsMobile390(panel: ReturnType<Page['getByTestId']>): Promise<void> {
   const problems = await panel.evaluate((root) => {
-    const rows = Array.from(
-      root.querySelectorAll<HTMLElement>('[data-testid="speed-direct"], [data-testid="speed-row"]')
-    );
-    if (rows.length === 0) return ['не найдено строк speed-direct/speed-row'];
-    const issues: string[] = [];
-    for (const row of rows) {
-      const label = row.getAttribute('data-testid') ?? 'row';
+    function checkRowGeometry(row: HTMLElement, label: string, issues: string[]): void {
       const rect = row.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) continue;
       if (row.scrollWidth > row.clientWidth + 1 || rect.right > window.innerWidth + 1) {
         issues.push(
           `${label}: горизонтальный вылет (${Math.round(rect.right)} > ${window.innerWidth})`
@@ -525,18 +518,20 @@ async function verifySpeedRowsMobile390(panel: ReturnType<Page['getByTestId']>):
       }
       const actions = row.querySelector<HTMLElement>('.speed-actions');
       const metrics = row.querySelector<HTMLElement>('.speed-metrics-line');
-      const extra = row.querySelector<HTMLElement>('.speed-extra');
-      if (actions && metrics) {
-        const aRect = actions.getBoundingClientRect();
-        const mRect = metrics.getBoundingClientRect();
-        if (aRect.top >= mRect.top) {
-          issues.push(`${label}: действия не в 1-м ярусе над метриками`);
-        }
-        const coreHeight = extra ? mRect.bottom - rect.top + 16 : rect.height;
-        if (coreHeight > 120) {
-          issues.push(`${label}: 2-ярусная высота ${Math.round(coreHeight)}px > 120px`);
-        }
+      if (!actions || !metrics) return;
+      const aRect = actions.getBoundingClientRect();
+      const mRect = metrics.getBoundingClientRect();
+      if (aRect.top >= mRect.top) {
+        issues.push(`${label}: действия не в 1-м ярусе над метриками`);
       }
+      const extra = row.querySelector<HTMLElement>('.speed-extra');
+      const coreHeight = extra ? mRect.bottom - rect.top + 16 : rect.height;
+      if (coreHeight > 120) {
+        issues.push(`${label}: 2-ярусная высота ${Math.round(coreHeight)}px > 120px`);
+      }
+    }
+
+    function checkRowButtons(row: HTMLElement, label: string, issues: string[]): void {
       for (const btn of row.querySelectorAll<HTMLElement>('button')) {
         const b = btn.getBoundingClientRect();
         if (b.width <= 0 || b.height <= 0) continue;
@@ -544,6 +539,19 @@ async function verifySpeedRowsMobile390(panel: ReturnType<Page['getByTestId']>):
           issues.push(`${label}: кнопка ${Math.round(b.width)}x${Math.round(b.height)}px < 44px`);
         }
       }
+    }
+
+    const rows = Array.from(
+      root.querySelectorAll<HTMLElement>('[data-testid="speed-direct"], [data-testid="speed-row"]')
+    );
+    if (rows.length === 0) return ['не найдено строк speed-direct/speed-row'];
+    const issues: string[] = [];
+    for (const row of rows) {
+      const rect = row.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      const label = row.getAttribute('data-testid') ?? 'row';
+      checkRowGeometry(row, label, issues);
+      checkRowButtons(row, label, issues);
     }
     return issues;
   });

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import { t } from '../../i18n';
   import { showConfirm, showToast } from '../../stores';
   import Button from '../Button.svelte';
@@ -37,7 +38,7 @@
 
   let showAll = $state(false);
   // Положение переключателя на время запроса: id окна → включено
-  let pendingEnabled = $state<Record<string, boolean>>({});
+  const pendingEnabled = new SvelteMap<string, boolean>();
   // Окно, удаление которого идёт сейчас
   let deleting = $state('');
   // Окно, которое правится в модалке: null — модалка закрыта, 'new' — новое окно
@@ -67,12 +68,12 @@
   }
 
   function enabledOf(w: ScheduleWindowView): boolean {
-    return pendingEnabled[w.id] ?? w.enabled;
+    return pendingEnabled.get(w.id) ?? w.enabled;
   }
 
   async function toggle(w: ScheduleWindowView, enabled: boolean) {
-    if (pendingEnabled[w.id] !== undefined) return;
-    pendingEnabled[w.id] = enabled;
+    if (pendingEnabled.has(w.id)) return;
+    pendingEnabled.set(w.id, enabled);
     try {
       await setScheduleWindowEnabled(group.id, w.id, enabled);
       await loadRuntime();
@@ -81,7 +82,7 @@
         showToast('error', proxiesErrorText($t, errorCode(e), errorParams(e)));
     } finally {
       // Сбой — переключатель возвращается к значению вида; успех — вид уже перечитан
-      delete pendingEnabled[w.id];
+      pendingEnabled.delete(w.id);
     }
   }
 
@@ -184,8 +185,8 @@
           <div class="gs-controls">
             <Toggle
               checked={enabledOf(w)}
-              loading={pendingEnabled[w.id] !== undefined}
-              disabled={pendingEnabled[w.id] !== undefined || deleting === w.id}
+              loading={pendingEnabled.has(w.id)}
+              disabled={pendingEnabled.has(w.id) || deleting === w.id}
               ariaLabel={$t('proxies.rt.sched.toggle_aria', { window: summary })}
               testid="proxy-group-schedule-toggle-{w.id}"
               onchange={(e) => toggle(w, e.currentTarget.checked)}

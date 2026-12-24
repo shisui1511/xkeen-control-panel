@@ -928,6 +928,51 @@ async function verifyTwoColumnGrid1440(page: Page): Promise<void> {
   await expect(firstToggle).toHaveAttribute('aria-expanded', 'false', { timeout: T.action });
 }
 
+async function readHeaderMetrics(page: Page) {
+  return page.evaluate(() => {
+    const header = document.querySelector<HTMLElement>('.page-header');
+    if (!header) {
+      return {
+        headerOverflow: true,
+        headerHeight: 999,
+        actionsOutside: false,
+        actionsWrapped: true
+      };
+    }
+    const headerRect = header.getBoundingClientRect();
+    const titleBox = header.querySelector<HTMLElement>('.page-header-content > div');
+    const actions = header.querySelector<HTMLElement>('.page-header-actions');
+    const titleRect = titleBox?.getBoundingClientRect() ?? null;
+    const actionsRect = actions?.getBoundingClientRect() ?? null;
+    const hasActions = !!actionsRect && actionsRect.width > 0;
+    return {
+      headerOverflow: header.scrollWidth > header.clientWidth + 1,
+      headerHeight: headerRect.height,
+      actionsOutside: hasActions ? actionsRect.right > headerRect.right + 1 : false,
+      actionsWrapped:
+        hasActions && titleRect
+          ? actionsRect.top >= titleRect.bottom - 1 || actionsRect.height > 48
+          : false
+    };
+  });
+}
+
+async function readToolbarMetrics(page: Page) {
+  return page.evaluate(() => {
+    const tb = document.querySelector<HTMLElement>('[data-testid="proxies-toolbar"]');
+    if (!tb) return { toolbarOverflow: true, toolbarRowDiff: 999 };
+    const search = tb.querySelector<HTMLElement>('.filter-toolbar-search');
+    const tbActions = tb.querySelector<HTMLElement>('.filter-toolbar-actions');
+    return {
+      toolbarOverflow: tb.scrollWidth > tb.clientWidth + 1,
+      toolbarRowDiff:
+        search && tbActions
+          ? Math.abs(search.getBoundingClientRect().top - tbActions.getBoundingClientRect().top)
+          : 999
+    };
+  });
+}
+
 async function verifyToolbarAndHeader(page: Page): Promise<void> {
   for (const width of [1024, 1280]) {
     await page.setViewportSize({ width, height: 900 });
@@ -938,46 +983,26 @@ async function verifyToolbarAndHeader(page: Page): Promise<void> {
     const toolbar = page.getByTestId('proxies-toolbar');
     await expect(toolbar, `${width}px: ProxiesToolbar виден`).toBeVisible({ timeout: T.action });
 
-    const metrics = await page.evaluate(() => {
-      const header = document.querySelector<HTMLElement>('.page-header');
-      const h1 = header?.querySelector<HTMLElement>('h1') ?? null;
-      const actions = header?.querySelector<HTMLElement>('.page-header-actions') ?? null;
-      const headerRect = header?.getBoundingClientRect() ?? null;
-      const h1Rect = h1?.getBoundingClientRect() ?? null;
-      const actionsRect = actions?.getBoundingClientRect() ?? null;
-      const tb = document.querySelector<HTMLElement>('[data-testid="proxies-toolbar"]');
-      const search = tb?.querySelector<HTMLElement>('.filter-toolbar-search') ?? null;
-      const tbActions = tb?.querySelector<HTMLElement>('.filter-toolbar-actions') ?? null;
-      return {
-        headerOverflow: header ? header.scrollWidth > header.clientWidth + 1 : true,
-        headerHeight: headerRect?.height ?? 999,
-        actionsOutside:
-          headerRect && actionsRect ? actionsRect.right > headerRect.right + 1 : false,
-        headerRowDiff:
-          h1Rect && actionsRect && actionsRect.width > 0
-            ? Math.abs(h1Rect.top + h1Rect.height / 2 - (actionsRect.top + actionsRect.height / 2))
-            : 0,
-        toolbarOverflow: tb ? tb.scrollWidth > tb.clientWidth + 1 : true,
-        toolbarRowDiff:
-          search && tbActions
-            ? Math.abs(search.getBoundingClientRect().top - tbActions.getBoundingClientRect().top)
-            : 999
-      };
-    });
-    expect(metrics.headerOverflow, `${width}px: .page-header без переполнения`).toBe(false);
+    const headerMetrics = await readHeaderMetrics(page);
+    const toolbarMetrics = await readToolbarMetrics(page);
+    expect(headerMetrics.headerOverflow, `${width}px: .page-header без переполнения`).toBe(false);
     expect(
-      metrics.headerHeight,
+      headerMetrics.headerHeight,
       `${width}px: .page-header без многоэтажного разлома`
     ).toBeLessThanOrEqual(96);
-    expect(metrics.actionsOutside, `${width}px: действия шапки не вылезают за край`).toBe(false);
+    expect(headerMetrics.actionsOutside, `${width}px: действия шапки не вылезают за край`).toBe(
+      false
+    );
     expect(
-      metrics.headerRowDiff,
-      `${width}px: h1 и действия шапки на одной линии`
-    ).toBeLessThanOrEqual(16);
-    expect(metrics.toolbarOverflow, `${width}px: ProxiesToolbar без переполнения`).toBe(false);
+      headerMetrics.actionsWrapped,
+      `${width}px: блок заголовка и действия шапки на одной строке без переноса`
+    ).toBe(false);
+    expect(toolbarMetrics.toolbarOverflow, `${width}px: ProxiesToolbar без переполнения`).toBe(
+      false
+    );
     if (width === 1280) {
       expect(
-        metrics.toolbarRowDiff,
+        toolbarMetrics.toolbarRowDiff,
         '1280px: поиск и действия ProxiesToolbar на одной строке'
       ).toBeLessThanOrEqual(12);
     }

@@ -206,7 +206,7 @@
     if (!manualGroup || !member) return;
     const rowEl = (event.currentTarget as HTMLElement).closest<HTMLElement>('[data-speed-row]');
     onSelect(manualGroup, member.member);
-    if (!rowEl) return;
+    if (isQuotaHeld || isGroupLocked || !rowEl) return;
     rowEl.tabIndex = -1;
     rowEl.focus();
   }
