@@ -34,13 +34,10 @@ import { api } from './lib/nodes-api';
 // на 15–30 мин, а включение длится секунды, поэтому фоновая установка во время теста не начнётся
 // ни при каком поясе стенда.
 //
-// Бюджет обращений панели к GitHub API без токена (60 в час с адреса стенда): каждая загрузка
-// вкладки обновлений и каждое сохранение канала — одно обращение. Счёт за прогон всего спека:
-//   update channels: — 6 (на язык: переход, сохранение канала с повторной проверкой, перезагрузка);
-//   update kinds: — 1;
-//   update auto-status: — 2;
-//   update axe: — 4;
-// итого 13. Новые загрузки вкладки в этот спек добавляются только с пересчётом счёта.
+// Бюджет обращений панели к GitHub API без токена (60 в час с адреса стенда): благодаря
+// общему серверному кешу utils.DefaultGitHubCache (freshTTL = 60 с + If-None-Match 304 +
+// singleflight) реальный расход квоты за весь прогон спека сокращается с ~13 до 1–2 запросов.
+// Тем не менее новые загрузки вкладки обновлений в этот спек не добавляются.
 
 const DICT = Object.fromEntries(
   ['ru', 'en'].map((lang) => [
@@ -151,10 +148,11 @@ function farWindow(): string {
   return `${hm(start)}-${hm(end)}`;
 }
 
-/** Ждёт конца проверки обновлений: виден блок «Доступна версия», «последняя версия» или ошибка. */
+/** Ждёт конца проверки обновлений: виден блок обновления/смены ветки, «последняя версия», «нет пре-релизов» или ошибка. */
 async function waitCheckDone(page: Page, lang: 'ru' | 'en' = 'ru'): Promise<void> {
   const done = page
     .locator('.update-available')
+    .or(page.locator('[data-testid="update-no-prerelease"]'))
     .or(page.getByText(text(lang, 'settings.update_up_to_date'), { exact: true }))
     .or(page.locator('.update-state.state-error'))
     .first();
@@ -222,16 +220,33 @@ async function expectStateText(
   }
 }
 
-/** Блок «Доступна версия»: строка и «Срочное» только у версии и канала из состояния. */
+/** Блок «Доступна версия» или смены ветки: строка и «Срочное» только у версии и канала из состояния. */
 async function expectAvailableBlock(
   page: Page,
   st: UpdateStateApi,
   channel: Channel,
   code: string | null
 ): Promise<void> {
-  const avail = page.locator('.update-available');
   const availAuto = page.locator('[data-testid="update-available-auto"]');
   const urgentBadge = page.locator('[data-testid="update-urgent-badge"]');
+  const switchBlock = page.locator('[data-testid="update-channel-switch"]');
+  if ((await switchBlock.count()) > 0 && (await switchBlock.isVisible())) {
+    await expect(availAuto).toHaveCount(0);
+    await expect(urgentBadge).toHaveCount(0);
+    const switchBtn = switchBlock.locator('[data-testid="update-switch-btn"]');
+    await expect(switchBtn).toBeEnabled();
+    await switchBtn.click();
+    const confirmDialog = page
+      .locator('.modal-container[role="dialog"]')
+      .filter({ has: page.locator('.modal-footer .confirm-actions') });
+    await expect(confirmDialog).toBeVisible({ timeout: T.action });
+    await expect(confirmDialog.locator('.confirm-object')).toBeVisible();
+    await confirmDialog.locator('.modal-footer .confirm-actions .btn-secondary').first().click();
+    await expect(confirmDialog).toHaveCount(0, { timeout: T.action });
+    return;
+  }
+
+  const avail = page.locator('.update-available:not(.update-channel-switch)');
   if ((await avail.count()) === 0 || !(await avail.isVisible())) {
     await expect(availAuto).toHaveCount(0);
     await expect(urgentBadge).toHaveCount(0);
@@ -532,6 +547,26 @@ test('update kinds: бейдж текущей версии', { tag: CORE_TAG }, 
   const cls = { stable: 'badge-success', beta: 'badge-info', alpha: 'badge-warning' }[kind];
   await expect(badge).toHaveClass(new RegExp(`\\b${cls}\\b`));
   await assertSettingsFieldsHaveIdOrName(page, 'updates');
+
+  // Управление резервными копиями панели в уже открытой вкладке (0 доп. запросов к GitHub API).
+  await page.waitForLoadState('networkidle', { timeout: T.network }).catch(() => {});
+  const backupRows = page.locator('[data-testid="panel-backup-row"]');
+  const backupCount = await backupRows.count();
+  for (let i = 0; i < backupCount; i++) {
+    const row = backupRows.nth(i);
+    const deleteBtn = row.locator('[data-testid^="backup-delete-"]');
+    await expect(deleteBtn).toBeVisible({ timeout: T.action });
+    const ariaLabel = ((await deleteBtn.getAttribute('aria-label')) ?? '').trim();
+    expect(ariaLabel, `строка резервной копии #${i}: пустой aria-label кнопки удаления`).not.toBe(
+      ''
+    );
+    const currentBadge = row.locator('[data-testid="backup-current-badge"]');
+    if ((await currentBadge.count()) > 0) {
+      await expect(currentBadge).toBeVisible({ timeout: T.action });
+      const rollbackBtn = row.getByRole('button', { name: text('ru', 'settings.rollback') });
+      await expect(rollbackBtn).toBeDisabled({ timeout: T.action });
+    }
+  }
 
   // Инвариант PRIM-01 / PRIM-03 на остальных вкладках #/settings (без доп. запросов к GitHub API)
   for (const tab of ['general', 'security', 'connection', 'backups', 'about'] as const) {

@@ -716,4 +716,67 @@ func TestRouterKernelVersions(t *testing.T) {
 			t.Errorf("isTrustedGitHubDownloadURL нарушил проверку схемы/домена GitHub")
 		}
 	})
+
+	t.Run("upd2_05_kernel_channels_symmetry", func(t *testing.T) {
+		// 1) Mihomo rolling alpha-сборка на канале stable (latest=1.19.35):
+		// HasUpdate=false, AheadOfLatest=true (симметричный переход preview -> stable).
+		if kernelHasUpdate("1.19.35", "alpha-f103639") {
+			t.Error("kernelHasUpdate(1.19.35, alpha-f103639) = true, ожидалось false")
+		}
+		if !kernelAheadOfLatest("stable", "1.19.35", "alpha-f103639") {
+			t.Error("kernelAheadOfLatest(stable, 1.19.35, alpha-f103639) = false, ожидалось true")
+		}
+		// На канале preview другая плавающая сборка даёт HasUpdate=true, та же — false, AheadOfLatest=false.
+		if !kernelHasUpdate("alpha-abcdef0", "alpha-f103639") {
+			t.Error("kernelHasUpdate(alpha-abcdef0, alpha-f103639) = false, ожидалось true")
+		}
+		if kernelHasUpdate("alpha-f103639", "alpha-f103639") {
+			t.Error("kernelHasUpdate(alpha-f103639, alpha-f103639) = true, ожидалось false")
+		}
+		if kernelAheadOfLatest("preview", "alpha-abcdef0", "alpha-f103639") {
+			t.Error("kernelAheadOfLatest(preview, alpha-abcdef0, alpha-f103639) = true, ожидалось false")
+		}
+
+		// 2) Выбор SemVer пре-релиза на preview: максимум по compareSemver, а не первый элемент среза;
+		// черновики игнорируются.
+		preReleases := []githubKernelRelease{
+			{TagName: "v26.13.0-rc.1", Prerelease: true, Draft: true},
+			{TagName: "v26.12.23-rc.1", Prerelease: true},
+			{TagName: "v26.12.23-rc.3", Prerelease: true},
+			{TagName: "v26.12.23-rc.2", Prerelease: true},
+			{TagName: "v26.12.22", Prerelease: false},
+		}
+		ver, tag, _, noteKind, needFallback := selectPreviewKernelRelease("xray", preReleases)
+		if ver != "26.12.23-rc.3" || tag != "v26.12.23-rc.3" || noteKind != "" || needFallback {
+			t.Errorf("selectPreviewKernelRelease(max semver): ver=%q tag=%q note=%q fallback=%v, ожидались 26.12.23-rc.3/v26.12.23-rc.3/\"\"/false",
+				ver, tag, noteKind, needFallback)
+		}
+
+		// 3) Устаревший пре-релиз ниже актуального stable (26.9.30 при stable 26.12.22):
+		// возвращается 26.12.22 и KernelNoteNoPrereleaseYet без ложного HasUpdate и скрытого отката.
+		stalePreReleases := []githubKernelRelease{
+			{TagName: "v26.9.30", Prerelease: true},
+			{TagName: "v26.12.22", Prerelease: false},
+		}
+		ver, tag, _, noteKind, needFallback = selectPreviewKernelRelease("xray", stalePreReleases)
+		if ver != "26.12.22" || tag != "v26.12.22" || noteKind != KernelNoteNoPrereleaseYet || needFallback {
+			t.Errorf("selectPreviewKernelRelease(stale pre): ver=%q tag=%q note=%q fallback=%v, ожидались 26.12.22/v26.12.22/%s/false",
+				ver, tag, noteKind, needFallback, KernelNoteNoPrereleaseYet)
+		}
+		if kernelHasUpdate(ver, "26.12.22") {
+			t.Errorf("kernelHasUpdate(%s, 26.12.22) = true, ожидалось false (нет ложного обновления)", ver)
+		}
+		if kernelAheadOfLatest("preview", ver, "26.12.22") {
+			t.Errorf("kernelAheadOfLatest(preview, %s, 26.12.22) = true, ожидалось false", ver)
+		}
+
+		// 4) Отсутствие не-черновых релизов в окне -> needStableFallback=true + KernelNoteNoPrereleaseYet.
+		ver, tag, _, noteKind, needFallback = selectPreviewKernelRelease("xray", []githubKernelRelease{
+			{TagName: "v26.12.23-rc.1", Prerelease: true, Draft: true},
+		})
+		if ver != "" || tag != "" || noteKind != KernelNoteNoPrereleaseYet || !needFallback {
+			t.Errorf("selectPreviewKernelRelease(only draft): ver=%q tag=%q note=%q fallback=%v",
+				ver, tag, noteKind, needFallback)
+		}
+	})
 }
