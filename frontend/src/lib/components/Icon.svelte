@@ -31,7 +31,9 @@
     | 'info'
     | 'logout'
     | 'logs'
+    | 'maximize'
     | 'menu'
+    | 'minimize'
     | 'moon'
     | 'more'
     | 'network'
@@ -108,6 +110,8 @@
   import SaveApply from './icons/SaveApply.svelte';
   import Search from './icons/Search.svelte';
   import Menu from './icons/Menu.svelte';
+  import Maximize from './icons/Maximize.svelte';
+  import Minimize from './icons/Minimize.svelte';
   import Activity from './icons/Activity.svelte';
   import More from './icons/More.svelte';
 
@@ -231,6 +235,10 @@
     <Search {size} {color} class={svgClass} />
   {:else if name === 'menu'}
     <Menu {size} {color} class={svgClass} />
+  {:else if name === 'maximize'}
+    <Maximize {size} {color} class={svgClass} />
+  {:else if name === 'minimize'}
+    <Minimize {size} {color} class={svgClass} />
   {:else if name === 'activity'}
     <Activity {size} {color} class={svgClass} />
   {:else if name === 'more'}

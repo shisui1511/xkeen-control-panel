@@ -459,37 +459,7 @@
         ? $translate('editor.exit_fullscreen')
         : $translate('editor.fullscreen')}
     >
-      {#if isFullscreen}
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path
-            d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"
-          />
-        </svg>
-      {:else}
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
-        </svg>
-      {/if}
+      <Icon name={isFullscreen ? 'minimize' : 'maximize'} size={14} />
     </button>
   </div>
 </div>
@@ -516,6 +486,7 @@
     background: var(--cm-bg) !important;
     border-right: 1px solid var(--cm-border) !important;
     color: var(--fg-dim) !important;
+    font-variant-numeric: tabular-nums;
   }
   :global(.cm-gutter) {
     background: var(--cm-bg) !important;
@@ -547,8 +518,10 @@
     background: var(--border);
     border-radius: var(--radius-sm);
   }
-  :global(.cm-scroller::-webkit-scrollbar-thumb:hover) {
-    background: var(--fg-dim);
+  @media (hover: hover) {
+    :global(.cm-scroller::-webkit-scrollbar-thumb:hover) {
+      background: var(--fg-dim);
+    }
   }
 
   /* Schema hover tooltip — modern IDE-grade layout matching Keenetic/Netcraze design system */
@@ -729,9 +702,11 @@
       border-color var(--transition-fast),
       background var(--transition-fast);
   }
-  :global(.cm-schema-tooltip-description li:hover) {
-    border-color: var(--border-strong);
-    background: var(--bg-elevated);
+  @media (hover: hover) {
+    :global(.cm-schema-tooltip-description li:hover) {
+      border-color: var(--border-strong);
+      background: var(--bg-elevated);
+    }
   }
   :global(.cm-schema-tooltip-description li p) {
     margin: 0;
@@ -811,9 +786,11 @@
       opacity var(--transition-fast),
       transform var(--transition-fast);
   }
-  :global(.cm-schema-enum-pill:hover) {
-    border-color: var(--accent);
-    color: var(--accent);
+  @media (hover: hover) {
+    :global(.cm-schema-enum-pill:hover) {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
   }
   :global(.cm-schema-enum-pill.is-default) {
     border-color: color-mix(in srgb, var(--accent) 40%, transparent);

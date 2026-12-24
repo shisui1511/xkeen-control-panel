@@ -1,6 +1,7 @@
 <script lang="ts">
   import { fade, DURATION } from '../../lib/motion.svelte';
   import type { Snippet } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
   import { t } from '../../i18n';
   import Icon from '../../lib/components/Icon.svelte';
   import Button from '../Button.svelte';
@@ -70,9 +71,59 @@
       ? $t('editor.compare_with_backup', { date: formatBackupDate(selectedBackup) })
       : ''
   );
+
+  const drawerLabel = $derived(panelApplies ? $t('cfg.files.applies_title') : $t('editor.backups'));
+
+  const restoreFocusOnClose: Attachment<HTMLDivElement> = (node) => {
+    return () => {
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      const active = document.activeElement;
+      const focusLost =
+        !active || active === document.body || !active.isConnected || node.contains(active);
+      if (!focusLost) return;
+      document
+        .querySelector<HTMLElement>('.editor-statusbar .backups-toggle-btn')
+        ?.focus({ preventScroll: true });
+    };
+  };
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (
+      document.querySelector(
+        '[role="dialog"][aria-modal="true"], [role="menu"], .editor-cm-wrapper.is-fullscreen'
+      )
+    ) {
+      return;
+    }
+    const active = document.activeElement;
+    if (active instanceof Element && active.closest('.cm-panel') !== null) return;
+    if (
+      showDiff &&
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-width: 768px)').matches
+    ) {
+      e.preventDefault();
+      mobileDiffBackup = '';
+      return;
+    }
+    if (onClose) {
+      e.preventDefault();
+      onClose();
+    }
+  }
 </script>
 
-<div class="editor-bottom-drawer" transition:fade={{ duration: DURATION.fast }}>
+<svelte:window onkeydown={handleWindowKeydown} />
+
+<div
+  {@attach restoreFocusOnClose}
+  class="editor-bottom-drawer"
+  role="region"
+  aria-label={drawerLabel}
+  transition:fade={{ duration: DURATION.fast }}
+>
   <div class="drawer-topbar">
     {#if showDiff}
       <Button
@@ -85,9 +136,7 @@
         {$t('app.back')}
       </Button>
     {/if}
-    <span class="drawer-title">
-      {panelApplies ? $t('cfg.files.applies_title') : $t('editor.backups')}
-    </span>
+    <span class="drawer-title">{drawerLabel}</span>
     <Button variant="secondary" size="sm" class="drawer-close-btn" onclick={() => onClose?.()}>
       {$t('app.close')}
     </Button>

@@ -651,6 +651,7 @@
 
   .notice-text {
     min-width: 0;
+    font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
   }
 

@@ -336,7 +336,7 @@
         <span class="group-path" title={dir}>
           {#each breakableParts(dir) as part, i (i)}{part}<wbr />{/each}
         </span>
-        <span class="nav-group-arrow">›</span>
+        <span class="nav-group-arrow" aria-hidden="true">›</span>
       </span>
     </summary>
     <div class="file-list">

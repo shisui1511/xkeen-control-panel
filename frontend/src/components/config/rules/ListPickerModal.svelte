@@ -808,6 +808,12 @@
     .lp-footer :global(button) {
       min-height: 44px;
     }
+
+    .lp-ext-link {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+    }
   }
 
   @media (max-width: 480px) {

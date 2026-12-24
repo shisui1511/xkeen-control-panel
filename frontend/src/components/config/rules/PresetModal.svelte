@@ -803,6 +803,7 @@
   .pm-plan-first {
     margin: 0;
     font-size: var(--font-size-base);
+    font-variant-numeric: tabular-nums;
     color: var(--fg-primary);
     overflow-wrap: anywhere;
   }

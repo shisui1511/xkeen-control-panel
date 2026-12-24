@@ -378,6 +378,7 @@
     gap: var(--spacing-1);
     font-size: var(--font-size-base);
     line-height: 1.5;
+    font-variant-numeric: tabular-nums;
     color: var(--fg-secondary);
   }
 

@@ -465,12 +465,12 @@
               <span class="shortcut-item">
                 <kbd>{isMac ? '⌘' : 'Ctrl'}+S</kbd> <span>{$t('editor.to_save')}</span>
               </span>
-              <span class="shortcut-dot">•</span>
+              <span class="shortcut-dot" aria-hidden="true">•</span>
               <span class="shortcut-item">
                 <kbd>{isMac ? '⌘' : 'Ctrl'}+F</kbd>
                 <span>{$t('editor.shortcut_search')}</span>
               </span>
-              <span class="shortcut-dot">•</span>
+              <span class="shortcut-dot" aria-hidden="true">•</span>
               <span class="shortcut-item">
                 <kbd>{isMac ? '⌘' : 'Ctrl'}+Z</kbd>
                 <span>{$t('editor.shortcut_undo')}</span>

@@ -214,6 +214,7 @@
     gap: var(--spacing-2);
     margin: 0;
     line-height: 1.5;
+    font-variant-numeric: tabular-nums;
     min-width: 0;
     overflow-wrap: anywhere;
   }

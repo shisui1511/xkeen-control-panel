@@ -292,6 +292,7 @@
     gap: var(--spacing-2);
     margin: 0;
     font-size: var(--font-size-xs);
+    font-variant-numeric: tabular-nums;
     color: var(--fg-secondary);
     overflow-wrap: anywhere;
   }
@@ -331,9 +332,33 @@
     color: inherit;
     cursor: pointer;
     border-radius: var(--radius-sm);
+    touch-action: manipulation;
+    transition:
+      background-color var(--transition-fast),
+      color var(--transition-fast);
+  }
+
+  .re-list-remove:active:not(:disabled) {
+    background: var(--surface-tint-strong);
+    color: var(--fg-primary);
   }
 
   .re-list-remove:disabled {
     cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  @media (hover: hover) {
+    .re-list-remove:hover:not(:disabled) {
+      background: var(--surface-tint);
+      color: var(--fg-primary);
+    }
+  }
+
+  @media (pointer: coarse), (max-width: 768px) {
+    .re-list-remove {
+      min-width: 44px;
+      min-height: 44px;
+    }
   }
 </style>

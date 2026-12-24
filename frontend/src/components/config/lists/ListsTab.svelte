@@ -347,6 +347,7 @@
     margin: 0;
     font-size: var(--font-size-base);
     line-height: 1.5;
+    font-variant-numeric: tabular-nums;
     color: var(--fg-secondary);
   }
 </style>

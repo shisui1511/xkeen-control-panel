@@ -343,6 +343,7 @@
 
   .rules-count {
     font-size: var(--font-size-base);
+    font-variant-numeric: tabular-nums;
     color: var(--fg-secondary);
   }
 
