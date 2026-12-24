@@ -323,6 +323,49 @@ passive: true }`, `resize` с `{ passive: true }`, не чаще 1 `requestAnima
   таймера), вытеснение только старейших автозакрываемых тостов и очистка таймеров при закрытии или
   вытеснении.
 
+### Раздел «Прокси» и проверка скорости (Фаза 163)
+
+- **Декомпозиция карточек и контроллеры Svelte 5 runes (`src/components/proxies/`, `src/lib/`):**
+  - Монолит `ProxyGroupCard.svelte` разделён на статический `PanelGroupCard.svelte` (карточка
+    единого слоя панели), `PanelProxyTile.svelte` (плитка узла/подгруппы), общий
+    `GroupNodeFilterChips.svelte` (фильтры и сортировка внутри раскрытой карточки) и лениво
+    загружаемый через `loadChunk()` `ClashGroupCard.svelte` (карточка Clash API в `Proxies.svelte`).
+  - Логика опросов и состояния вынесена в контроллеры `src/lib/runtimePingController.svelte.ts`
+    (пакетный пинг единого слоя, SSE-обновления, подтверждение на слабом профиле и защита от
+    гонок) и `src/lib/clashProxiesStore.svelte.ts` (данные и задержки Clash API).
+- **Шапка, тулбар и свёрнутый обзор (`ProxiesToolbar.svelte`, `ObservatoryPanel.svelte`):**
+  - `PageHeader` раздела «Прокси» разгружен до заголовка, `ClientExitIpBadge` и
+    `MihomoModeSwitch`; поиск, переключение вида, пакетный пинг, раскрытие/сворачивание и
+    обновление объединены в однострочный `ProxiesToolbar.svelte` поверх `FilterToolbar` (удалены
+    `ProxyFilterBar.svelte` и `ProxyPingBar.svelte`).
+  - `ObservatoryPanel.svelte` по умолчанию свёрнут в компактную статус-полосу
+    (`aria-expanded="false"`) с интерактивными счётчиками фильтрации; раскрытая сетка корректно
+    переносит подписи и отделяет 5-ю ячейку на мобильных экранах `375px`.
+- **Сетка свёрнутых групп и Progressive Disclosure (`ProxiesRuntime.svelte`, `Proxies.svelte`,
+  `GroupSchedule.svelte`, `GroupQuota.svelte`):**
+  - На `@media (min-width: 1440px)` свёрнутые карточки выстраиваются в две колонки
+    (`repeat(auto-fit, minmax(min(100%, 520px), 1fr))`), а раскрытая карточка (`.pc-card.expanded`
+    / `.gc-card.expanded`) занимает всю ширину (`grid-column: 1 / -1`).
+  - Пустые `GroupSchedule` и `GroupQuota` скрыты за компактными триггерами `+ Расписание` /
+    `+ Лимит` (`44×44px` на touch); при наличии правил они рендерятся плоскими секциями внутри
+    карточки без вложенных боковых/верхних рамок.
+- **Проверка скорости и мобильные всплывающие слои (`SpeedRanking.svelte`,
+  `SpeedRankingRow.svelte`, `ClientExitIpBadge.svelte`, `QuickSelectPopover.svelte`):**
+  - Повторяющаяся разметка строк `SpeedRanking.svelte` вынесена в единый `SpeedRankingRow.svelte`
+    и чистую модель `src/lib/speedRankingModel.ts` (`import type` без runtime-сторов) с выводом
+    расхода трафика узла (`data-testid="speed-node-traffic"`), 2-ярусной мобильной раскладкой на
+    `<= 768px` (скрытие пустой полосы `.speed-bar`, кнопки `>= 44×44px`) и интеграцией с
+    продуктовым active-core замером узлов для обоих ядер.
+  - Поповер `ClientExitIpBadge.svelte` зажат по `clientWidth` с отступом `12px` и `ResizeObserver`
+    (без обрезания на промежуточных ширинах `480px`/`768px`, закрытие по `Escape`), а
+    `QuickSelectPopover.svelte` на `<= 768px` работает как модальный нижний лист со стековой
+    блокировкой прокрутки (`acquireBodyScrollLock`/`releaseBodyScrollLock`) и возвратом фокуса
+    (`portalFocus`).
+- **Снижение baseline-долга:** `badges-baseline.json` (`-20`) и `controls-baseline.json` (`-11`);
+  все модули `components/proxies/*` (включая `PanelGroupCard`, `PanelProxyTile`,
+  `GroupNodeFilterChips`, `ClashGroupCard`, `ProxiesToolbar`, `ObservatoryPanel`, `SpeedRanking`,
+  `SpeedRankingRow` и `QuickSelectPopover`) имеют `0` отступлений в `scripts/*-baseline.json`.
+
 ## 12 стражей (`frontend/scripts/check-*.cjs`)
 
 | Скрипт                   | Что проверяет                                                                                                                                                                                                                                                                                                                                                                                                                                               |

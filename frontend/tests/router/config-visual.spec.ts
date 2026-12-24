@@ -342,6 +342,41 @@ test(
   }
 );
 
+async function verifyClientIpPopoverClamped(page: Page): Promise<void> {
+  const trigger = page.locator('.client-ip-pill .pill-main').first();
+  if ((await trigger.count()) === 0) return;
+  for (const vp of [
+    { width: 480, height: 800 },
+    { width: 768, height: 1024 }
+  ]) {
+    await page.setViewportSize(vp);
+    await expect(trigger).toBeVisible({ timeout: T.action });
+    await trigger.click();
+    const popover = page.locator('.client-ip-popover').first();
+    await expect(popover, `ClientExitIpBadge поповер на ${vp.width}px`).toBeVisible({
+      timeout: T.action
+    });
+    const bounds = await popover.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        left: r.left,
+        right: r.right,
+        clientWidth: document.documentElement.clientWidth
+      };
+    });
+    expect(
+      bounds.left,
+      `ClientExitIpBadge поповер на ${vp.width}px: left >= 8`
+    ).toBeGreaterThanOrEqual(8);
+    expect(
+      bounds.right,
+      `ClientExitIpBadge поповер на ${vp.width}px: right <= clientWidth - 8`
+    ).toBeLessThanOrEqual(bounds.clientWidth - 8);
+    await page.keyboard.press('Escape');
+    await expect(popover).toHaveCount(0, { timeout: T.action });
+  }
+}
+
 test(
   'config-visual ds3-geometry-and-mobile-393',
   {
@@ -491,6 +526,9 @@ test(
       for (const display of routingCheck.displays) {
         expect(display, 'ClientExitIpBadge .routing-badge скрыт на 393px').toBe('none');
       }
+
+      // 4. 480px и 768px: поповер ClientExitIpBadge целиком вписан в ширину окна (PRX2-05)
+      await verifyClientIpPopoverClamped(page);
 
       await guard.assertClean();
     } finally {

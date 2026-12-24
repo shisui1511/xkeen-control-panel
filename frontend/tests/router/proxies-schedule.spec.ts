@@ -27,18 +27,19 @@ import {
   type RoutingStand
 } from './lib/routing-api';
 
-// Расписание в карточке группы на «Прокси» (фаза 152, SPX-02, D-04, D-08, D-10, D-11, D-17):
-// пустое состояние блока «Расписание», окно, покрывающее время роутера, строка «По расписанию
-// до», конфликт окон, подсказка окна через полночь, удаление с подтверждением, перехват выбором
-// другого узла и «Вернуть расписание», переход «Задать лимит» на «Трафик → Лимиты» и axe блока и
-// модалки в обеих темах. Подготовка одна на спек: два узла «Моих узлов» на портах, где сервер не
-// слушает, ручная группа и группа «авто», взятие маршрутизации и «Применить». Время окон — по
-// часам роутера из вида «Прокси». В конце стенд возвращается: окна удаляются, группы и узлы
-// убираются, маршрутизация отпускается, если не была взята, черновик сбрасывается. Ответы сети
-// не подменяются; в сообщения провалов попадают только testId и коды, без имён узлов.
-// На 390 px axe-тест замеряет цели касания 44 px блока (пустое состояние и шесть неактивных
-// окон) и модалки окна (пробел G-152-1) и то, что зоны касания соседних целей не
-// пересекаются (пробел G-152-4).
+// Расписание в карточке группы на «Прокси» (фазы 152 и 163, SPX-02, PRX2-04):
+// Progressive Disclosure пустых секций расписания/лимитов (компактные триггеры без пустого
+// короба), окно, покрывающее время роутера, строка «По расписанию до», конфликт окон, подсказка
+// окна через полночь, удаление с подтверждением и сворачивание секции, перехват выбором другого
+// узла и «Вернуть расписание», переход «Задать лимит» на «Трафик → Лимиты» и axe карточки,
+// плоской секции расписания и модалки в обеих темах. Подготовка одна на спек: два узла «Моих
+// узлов» на портах, где сервер не слушает, ручная группа и группа «авто», взятие маршрутизации и
+// «Применить». Время окон — по часам роутера из вида «Прокси». В конце стенд возвращается: окна
+// удаляются, группы и узлы убираются, маршрутизация отпускается, если не была взята, черновик
+// сбрасывается. Ответы сети не подменяются; в сообщения провалов попадают только testId и коды,
+// без имён узлов. На 390 px axe-тест замеряет цели касания 44 px раскрытой карточки (включая
+// триггеры `+ Расписание` / `+ Лимит`), плоской секции шести неактивных окон и модалки окна
+// (пробел G-152-1) и то, что зоны касания соседних целей не пересекаются (пробел G-152-4).
 
 const PREFIX = 'RTSC-';
 
@@ -207,42 +208,44 @@ async function setDays(page: Page, days: number[]): Promise<void> {
  */
 async function touchTargetsBelow44(scope: Locator): Promise<string[]> {
   await settleMotion(scope.page());
-  return scope.locator('button, a.btn, select, input, label.toggle-switch').evaluateAll((els) =>
-    els
-      .filter((el) => el.getClientRects().length > 0)
-      .filter(
-        (el) =>
-          !(el instanceof HTMLInputElement && ['checkbox', 'radio', 'hidden'].includes(el.type))
-      )
-      .map((el, i) => {
-        const rect = el.getBoundingClientRect();
-        let h = rect.height;
-        let w = rect.width;
-        const tag = el.tagName.toLowerCase();
-        const target = tag === 'button' || tag === 'a' || el.classList.contains('toggle-switch');
-        if (target) {
-          const zone = getComputedStyle(el, '::after');
-          if (zone.content !== 'none' && zone.position === 'absolute') {
-            const zh = parseFloat(zone.height);
-            const zw = parseFloat(zone.width);
-            if (Number.isFinite(zh)) h = Math.max(h, zh);
-            if (Number.isFinite(zw)) w = Math.max(w, zw);
+  return scope
+    .locator('button, a.btn, a.pc-trigger-link, select, input, label.toggle-switch')
+    .evaluateAll((els) =>
+      els
+        .filter((el) => el.getClientRects().length > 0)
+        .filter(
+          (el) =>
+            !(el instanceof HTMLInputElement && ['checkbox', 'radio', 'hidden'].includes(el.type))
+        )
+        .map((el, i) => {
+          const rect = el.getBoundingClientRect();
+          let h = rect.height;
+          let w = rect.width;
+          const tag = el.tagName.toLowerCase();
+          const target = tag === 'button' || tag === 'a' || el.classList.contains('toggle-switch');
+          if (target) {
+            const zone = getComputedStyle(el, '::after');
+            if (zone.content !== 'none' && zone.position === 'absolute') {
+              const zh = parseFloat(zone.height);
+              const zw = parseFloat(zone.width);
+              if (Number.isFinite(zh)) h = Math.max(h, zh);
+              if (Number.isFinite(zw)) w = Math.max(w, zw);
+            }
           }
-        }
-        const classes = [...el.classList].slice(0, 2);
-        const label =
-          el.getAttribute('data-testid') ??
-          (classes.length ? `.${classes.join('.')}` : `${tag}#${i}`);
-        return {
-          label,
-          h: Math.round(h),
-          w: Math.round(w),
-          low: h < 43.5 || (target && !el.classList.contains('btn') && w < 43.5)
-        };
-      })
-      .filter((b) => b.low)
-      .map(({ label, w, h }) => `${label} ${w}x${h}`)
-  );
+          const classes = [...el.classList].slice(0, 2);
+          const label =
+            el.getAttribute('data-testid') ??
+            (classes.length ? `.${classes.join('.')}` : `${tag}#${i}`);
+          return {
+            label,
+            h: Math.round(h),
+            w: Math.round(w),
+            low: h < 43.5 || (target && !el.classList.contains('btn') && w < 43.5)
+          };
+        })
+        .filter((b) => b.low)
+        .map(({ label, w, h }) => `${label} ${w}x${h}`)
+    );
 }
 
 /**
@@ -257,59 +260,61 @@ async function touchTargetsBelow44(scope: Locator): Promise<string[]> {
  */
 async function touchZonesOverlapping(scope: Locator): Promise<string[]> {
   await settleMotion(scope.page());
-  return scope.locator('button, a.btn, select, input, label.toggle-switch').evaluateAll((els) => {
-    const targets = els
-      .filter((el) => el.getClientRects().length > 0)
-      .filter(
-        (el) =>
-          !(el instanceof HTMLInputElement && ['checkbox', 'radio', 'hidden'].includes(el.type))
-      )
-      .map((el, i) => {
-        const rect = el.getBoundingClientRect();
-        let w = rect.width;
-        let h = rect.height;
-        const tag = el.tagName.toLowerCase();
-        const toggle = el.classList.contains('toggle-switch');
-        if (tag === 'button' || tag === 'a' || toggle) {
-          const zone = getComputedStyle(el, '::after');
-          if (zone.content !== 'none' && zone.position === 'absolute') {
-            const zw = parseFloat(zone.width);
-            const zh = parseFloat(zone.height);
-            if (Number.isFinite(zw)) w = Math.max(w, zw);
-            if (Number.isFinite(zh)) h = Math.max(h, zh);
+  return scope
+    .locator('button, a.btn, a.pc-trigger-link, select, input, label.toggle-switch')
+    .evaluateAll((els) => {
+      const targets = els
+        .filter((el) => el.getClientRects().length > 0)
+        .filter(
+          (el) =>
+            !(el instanceof HTMLInputElement && ['checkbox', 'radio', 'hidden'].includes(el.type))
+        )
+        .map((el, i) => {
+          const rect = el.getBoundingClientRect();
+          let w = rect.width;
+          let h = rect.height;
+          const tag = el.tagName.toLowerCase();
+          const toggle = el.classList.contains('toggle-switch');
+          if (tag === 'button' || tag === 'a' || toggle) {
+            const zone = getComputedStyle(el, '::after');
+            if (zone.content !== 'none' && zone.position === 'absolute') {
+              const zw = parseFloat(zone.width);
+              const zh = parseFloat(zone.height);
+              if (Number.isFinite(zw)) w = Math.max(w, zw);
+              if (Number.isFinite(zh)) h = Math.max(h, zh);
+            }
+          }
+          const cx = rect.left + rect.width / 2;
+          const cy = rect.top + rect.height / 2;
+          const classes = [...el.classList].slice(0, 2);
+          const label =
+            el.getAttribute('data-testid') ??
+            (toggle ? el.querySelector('input')?.getAttribute('data-testid') : null) ??
+            (classes.length ? `.${classes.join('.')}` : `${tag}#${i}`);
+          return {
+            el,
+            label,
+            left: cx - w / 2,
+            right: cx + w / 2,
+            top: cy - h / 2,
+            bottom: cy + h / 2
+          };
+        });
+      const out: string[] = [];
+      for (let a = 0; a < targets.length; a++) {
+        for (let b = a + 1; b < targets.length; b++) {
+          const p = targets[a];
+          const q = targets[b];
+          if (p.el.contains(q.el) || q.el.contains(p.el)) continue;
+          const ox = Math.min(p.right, q.right) - Math.max(p.left, q.left);
+          const oy = Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top);
+          if (ox > 0.5 && oy > 0.5) {
+            out.push(`${p.label} × ${q.label} ${Math.round(ox)}x${Math.round(oy)}`);
           }
         }
-        const cx = rect.left + rect.width / 2;
-        const cy = rect.top + rect.height / 2;
-        const classes = [...el.classList].slice(0, 2);
-        const label =
-          el.getAttribute('data-testid') ??
-          (toggle ? el.querySelector('input')?.getAttribute('data-testid') : null) ??
-          (classes.length ? `.${classes.join('.')}` : `${tag}#${i}`);
-        return {
-          el,
-          label,
-          left: cx - w / 2,
-          right: cx + w / 2,
-          top: cy - h / 2,
-          bottom: cy + h / 2
-        };
-      });
-    const out: string[] = [];
-    for (let a = 0; a < targets.length; a++) {
-      for (let b = a + 1; b < targets.length; b++) {
-        const p = targets[a];
-        const q = targets[b];
-        if (p.el.contains(q.el) || q.el.contains(p.el)) continue;
-        const ox = Math.min(p.right, q.right) - Math.max(p.left, q.left);
-        const oy = Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top);
-        if (ox > 0.5 && oy > 0.5) {
-          out.push(`${p.label} × ${q.label} ${Math.round(ox)}x${Math.round(oy)}`);
-        }
       }
-    }
-    return out;
-  });
+      return out;
+    });
 }
 
 async function prepare(browser: Browser): Promise<void> {
@@ -414,11 +419,10 @@ test(
       await openProxies(page, `#/proxies?group=${manualId}`);
       await expandCard(page, manualId);
       const block = page.getByTestId(`proxy-group-schedule-${manualId}`);
-      await expect(block).toBeVisible({ timeout: T.page });
-      await expect(block).toContainText(say('proxies.rt.sched.empty'), { timeout: T.action });
-      await expect(page.getByTestId(`proxy-group-schedule-clock-${manualId}`)).toContainText(
-        /\d{2}:\d{2}/
-      );
+      const addTrigger = page.getByTestId(`proxy-group-schedule-add-${manualId}`);
+      // PRX2-04: до создания первого окна пустого короба расписания нет — виден только триггер
+      await expect(block).toHaveCount(0);
+      await expect(addTrigger).toBeVisible({ timeout: T.page });
       await expect(page.getByTestId(`proxy-group-state-${manualId}`)).toHaveCount(0);
 
       const { g, clock } = await runtimeView(page, manualId);
@@ -427,7 +431,7 @@ test(
       const cover = coveringWindow(clock);
 
       // «Добавить окно»: узел B, день и время роутера ±1 ч
-      await page.getByTestId(`proxy-group-schedule-add-${manualId}`).click();
+      await addTrigger.click();
       const modal = page.getByTestId('schedule-window-modal');
       await expect(modal).toBeVisible({ timeout: T.action });
       await page.getByTestId('schedule-window-member').selectOption(memberB);
@@ -449,6 +453,10 @@ test(
       expect(saved.length, 'окно в виде группы').toBe(1);
       const first = saved[0].id;
       windows.add(first);
+      await expect(block).toBeVisible({ timeout: T.action });
+      await expect(page.getByTestId(`proxy-group-schedule-clock-${manualId}`)).toContainText(
+        /\d{2}:\d{2}/
+      );
       await expect(page.getByTestId(`proxy-group-schedule-window-${first}`)).toBeVisible({
         timeout: T.action
       });
@@ -511,13 +519,16 @@ test(
       await expect(page.getByTestId(`proxy-group-schedule-window-${first}`)).toHaveCount(0, {
         timeout: T.action
       });
-      await expect(block).toContainText(say('proxies.rt.sched.empty'));
+      // PRX2-04: после удаления последнего окна секция сворачивается обратно в компактный триггер
+      await expect(block).toHaveCount(0, { timeout: T.action });
+      await expect(addTrigger).toBeVisible({ timeout: T.action });
       // Удержания больше нет: строка состояния исчезает
       await expect(state).toHaveCount(0, { timeout: T.save });
 
-      // D-10: у группы «авто» узел выбирает ядро, блока «Расписание» нет
+      // D-10 / PRX2-04: у группы «авто» узел выбирает ядро — нет ни секции расписания, ни триггера
       await expandCard(page, autoId);
       await expect(page.getByTestId(`proxy-group-schedule-${autoId}`)).toHaveCount(0);
+      await expect(page.getByTestId(`proxy-group-schedule-add-${autoId}`)).toHaveCount(0);
       await guard.assertClean();
     } finally {
       await dropWindows(page);
@@ -631,9 +642,11 @@ test(
       'на стенде есть общий лимит: у группы нет ссылки «Задать лимит»'
     );
     await expandCard(page, manualId);
+    // PRX2-04: без лимитов пустого короба GroupQuota нет, отображается компактный триггер
+    await expect(page.getByTestId(`proxy-group-quota-${manualId}`)).toHaveCount(0);
     const set = page.getByTestId(`proxy-group-quota-set-${manualId}`);
     await expect(set).toBeVisible({ timeout: T.page });
-    await expect(set).toHaveText(say('proxies.rt.quota.set'));
+    await expect(set).toHaveText(say('proxies.rt.quota.trigger_add'));
     // уход со страницы обрывает опрос «Прокси» самой панелью: «Прокси» проверяется до перехода,
     // «Трафик» — своим сборщиком после него
     await guard.assertClean();
@@ -659,6 +672,122 @@ test(
   }
 );
 
+async function checkEmptyCardAxe(page: Page, width: number, problems: string[]): Promise<void> {
+  const card = await expandCard(page, manualId);
+  await expect(page.getByTestId(`proxy-group-schedule-${manualId}`)).toHaveCount(0);
+  await expect(page.getByTestId(`proxy-group-schedule-add-${manualId}`)).toBeVisible({
+    timeout: T.page
+  });
+  await expect(card.locator('.skeleton')).toHaveCount(0, { timeout: T.page });
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
+    expect(
+      await page.evaluate(() => document.documentElement.getAttribute('data-theme')),
+      `${width} px, ${theme}: применена тема`
+    ).toBe(theme);
+    if (width === 390) {
+      expect(
+        await page.evaluate(() => document.documentElement.dataset.density),
+        `${theme}: на 390 px авто-плотность compact`
+      ).toBe('compact');
+      for (const v of await touchTargetsBelow44(card)) {
+        problems.push(`390 px ${theme}, касание карточки: ${v}`);
+      }
+      for (const v of await touchZonesOverlapping(card)) {
+        problems.push(`390 px ${theme}, пересечение зон касания карточки: ${v}`);
+      }
+      const wide = await page.evaluate(() => ({
+        scroll: document.documentElement.scrollWidth,
+        inner: window.innerWidth
+      }));
+      if (wide.scroll > wide.inner + 1) {
+        problems.push(`390 px ${theme}: scrollWidth ${wide.scroll} шире окна ${wide.inner}`);
+      }
+    }
+    for (const v of await axeSevere(page, `[data-testid="proxy-group-${manualId}"]`)) {
+      problems.push(`${width} px ${theme}, карточка: ${v}`);
+    }
+  }
+}
+
+async function checkScheduleModalAxe(page: Page, width: number, problems: string[]): Promise<void> {
+  await page.getByTestId(`proxy-group-schedule-add-${manualId}`).click();
+  const modal = page.getByTestId('schedule-window-modal');
+  await expect(modal).toBeVisible({ timeout: T.action });
+  for (const theme of ['dark', 'light'] as const) {
+    await switchThemeInPlace(page, theme);
+    for (const v of await axeSevere(page, '.modal-container[role="dialog"]')) {
+      problems.push(`${width} px ${theme}, модалка: ${v}`);
+    }
+    if (width === 390) {
+      for (const v of await touchTargetsBelow44(page.locator('.modal-container[role="dialog"]'))) {
+        problems.push(`390 px ${theme}, касание модалки окна: ${v}`);
+      }
+      for (const v of await touchZonesOverlapping(
+        page.locator('.modal-container[role="dialog"]')
+      )) {
+        problems.push(`390 px ${theme}, пересечение зон касания модалки окна: ${v}`);
+      }
+    }
+  }
+  await modal.getByRole('button', { name: say('proxies.rt.sched.cancel', true) }).click();
+  await expect(modal).toHaveCount(0, { timeout: T.action });
+}
+
+async function checkSixWindowsListAxe(page: Page, problems: string[]): Promise<void> {
+  // Ветка списка: окон к этому шагу нет (предыдущие тесты их удаляют). Шесть окон на день
+  // «сегодня + 3» по часам роутера (не сегодня, не вчера, не завтра), 01:00–01:30 …
+  // 06:00–06:30: не пересекаются, не идут через полночь и сейчас не действуют — арбитр
+  // узел не выбирает, ядро не перезапускается. Страница открывается заново, замер не
+  // зависит от канала обновлений.
+  try {
+    const { g, clock } = await runtimeView(page, manualId);
+    const member = g.members[nodeIndexes(g)[0]].member;
+    const local = new Date((clock.now + clock.offset) * 1000);
+    const day = (((local.getUTCDay() + 6) % 7) + 3) % 7;
+    for (let h = 1; h <= 6; h++) {
+      await saveWindow(page, member, {
+        days: [day],
+        from: hhmm(h * 60),
+        to: hhmm(h * 60 + 30)
+      });
+    }
+    await openProxies(page, `#/proxies?group=${manualId}`, 390);
+    await expandCard(page, manualId);
+    const listBlock = page.getByTestId(`proxy-group-schedule-${manualId}`);
+    await expect(listBlock).toBeVisible({ timeout: T.page });
+    await expect(page.getByTestId(`proxy-group-schedule-more-${manualId}`)).toBeVisible({
+      timeout: T.page
+    });
+    await expect(listBlock.locator('[data-testid^="proxy-group-schedule-window-"]')).toHaveCount(
+      5,
+      { timeout: T.page }
+    );
+    // PRX2-04: плоская секция внутри карточки без боковой и верхней вложенной рамки
+    const borders = await listBlock.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { left: s.borderLeftWidth, right: s.borderRightWidth, top: s.borderTopWidth };
+    });
+    if (borders.left !== '0px' || borders.right !== '0px' || borders.top !== '0px') {
+      problems.push(
+        `390 px, вложенная рамка блока расписания: left=${borders.left} right=${borders.right} top=${borders.top}`
+      );
+    }
+    for (const v of await axeSevere(page, `[data-testid="proxy-group-schedule-${manualId}"]`)) {
+      problems.push(`390 px, блок с окнами: ${v}`);
+    }
+    for (const v of await touchTargetsBelow44(listBlock)) {
+      problems.push(`390 px, касание блока с окнами: ${v}`);
+    }
+    for (const v of await touchZonesOverlapping(listBlock)) {
+      problems.push(`390 px, пересечение зон касания блока с окнами: ${v}`);
+    }
+  } finally {
+    await dropWindows(page);
+  }
+  expect(windows.size, 'окна замера удалены').toBe(0);
+}
+
 test(
   'proxies-schedule axe: блок расписания и модалка, темы dark и light',
   {
@@ -676,99 +805,10 @@ test(
     const problems: string[] = [];
     for (const width of [390, 1280]) {
       await openProxies(page, `#/proxies?group=${manualId}`, width);
-      await expandCard(page, manualId);
-      const block = page.getByTestId(`proxy-group-schedule-${manualId}`);
-      await expect(block).toBeVisible({ timeout: T.page });
-      await expect(block.locator('.skeleton')).toHaveCount(0, { timeout: T.page });
-      for (const theme of ['dark', 'light'] as const) {
-        await switchThemeInPlace(page, theme);
-        expect(
-          await page.evaluate(() => document.documentElement.getAttribute('data-theme')),
-          `${width} px, ${theme}: применена тема`
-        ).toBe(theme);
-        if (width === 390) {
-          expect(
-            await page.evaluate(() => document.documentElement.dataset.density),
-            `${theme}: на 390 px авто-плотность compact`
-          ).toBe('compact');
-          for (const v of await touchTargetsBelow44(block)) {
-            problems.push(`390 px ${theme}, касание блока: ${v}`);
-          }
-          for (const v of await touchZonesOverlapping(block)) {
-            problems.push(`390 px ${theme}, пересечение зон касания блока: ${v}`);
-          }
-          const wide = await page.evaluate(() => ({
-            scroll: document.documentElement.scrollWidth,
-            inner: window.innerWidth
-          }));
-          if (wide.scroll > wide.inner + 1) {
-            problems.push(`390 px ${theme}: scrollWidth ${wide.scroll} шире окна ${wide.inner}`);
-          }
-        }
-        for (const v of await axeSevere(page, `[data-testid="proxy-group-schedule-${manualId}"]`)) {
-          problems.push(`${width} px ${theme}, блок: ${v}`);
-        }
-      }
-      await page.getByTestId(`proxy-group-schedule-add-${manualId}`).click();
-      const modal = page.getByTestId('schedule-window-modal');
-      await expect(modal).toBeVisible({ timeout: T.action });
-      for (const theme of ['dark', 'light'] as const) {
-        await switchThemeInPlace(page, theme);
-        for (const v of await axeSevere(page, '.modal-container[role="dialog"]')) {
-          problems.push(`${width} px ${theme}, модалка: ${v}`);
-        }
-        if (width === 390) {
-          for (const v of await touchTargetsBelow44(
-            page.locator('.modal-container[role="dialog"]')
-          )) {
-            problems.push(`390 px ${theme}, касание модалки окна: ${v}`);
-          }
-          for (const v of await touchZonesOverlapping(
-            page.locator('.modal-container[role="dialog"]')
-          )) {
-            problems.push(`390 px ${theme}, пересечение зон касания модалки окна: ${v}`);
-          }
-        }
-      }
-      await modal.getByRole('button', { name: say('proxies.rt.sched.cancel', true) }).click();
-      await expect(modal).toHaveCount(0, { timeout: T.action });
+      await checkEmptyCardAxe(page, width, problems);
+      await checkScheduleModalAxe(page, width, problems);
       if (width === 390) {
-        // Ветка списка: окон к этому шагу нет (предыдущие тесты их удаляют). Шесть окон на день
-        // «сегодня + 3» по часам роутера (не сегодня, не вчера, не завтра), 01:00–01:30 …
-        // 06:00–06:30: не пересекаются, не идут через полночь и сейчас не действуют — арбитр
-        // узел не выбирает, ядро не перезапускается. Страница открывается заново, замер не
-        // зависит от канала обновлений.
-        try {
-          const { g, clock } = await runtimeView(page, manualId);
-          const member = g.members[nodeIndexes(g)[0]].member;
-          const local = new Date((clock.now + clock.offset) * 1000);
-          const day = (((local.getUTCDay() + 6) % 7) + 3) % 7;
-          for (let h = 1; h <= 6; h++) {
-            await saveWindow(page, member, {
-              days: [day],
-              from: hhmm(h * 60),
-              to: hhmm(h * 60 + 30)
-            });
-          }
-          await openProxies(page, `#/proxies?group=${manualId}`, 390);
-          await expandCard(page, manualId);
-          const listBlock = page.getByTestId(`proxy-group-schedule-${manualId}`);
-          await expect(page.getByTestId(`proxy-group-schedule-more-${manualId}`)).toBeVisible({
-            timeout: T.page
-          });
-          await expect(
-            listBlock.locator('[data-testid^="proxy-group-schedule-window-"]')
-          ).toHaveCount(5, { timeout: T.page });
-          for (const v of await touchTargetsBelow44(listBlock)) {
-            problems.push(`390 px, касание блока с окнами: ${v}`);
-          }
-          for (const v of await touchZonesOverlapping(listBlock)) {
-            problems.push(`390 px, пересечение зон касания блока с окнами: ${v}`);
-          }
-        } finally {
-          await dropWindows(page);
-        }
-        expect(windows.size, 'окна замера удалены').toBe(0);
+        await checkSixWindowsListAxe(page, problems);
       }
     }
     expect(problems, problems.join('\n')).toEqual([]);

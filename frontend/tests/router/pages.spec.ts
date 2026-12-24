@@ -950,7 +950,7 @@ test(
       }, rawTokens);
       expect(settingsChecks, 'Settings 393px swatches & radio aria-label').toEqual([]);
 
-      // 3. Proxies: дождаться загрузки данных страницы перед замером SegmentedControl и ProxyGroupCard >=44px
+      // 3. Proxies: дождаться загрузки данных страницы перед замером SegmentedControl и PanelGroupCard/ClashGroupCard >=44px
       await mPage.goto('/#/proxies', { timeout: T.page });
       await expect(mPage.getByTestId('proxies-layer-page')).toBeVisible({ timeout: T.page });
       await proxiesReady(mPage);
@@ -970,7 +970,7 @@ test(
           if (r.width <= 0 || r.height <= 0) continue;
           if (r.height < 43.5) {
             problems.push(
-              `ProxyGroupCard ${el.className}: height ${Math.round(r.height)}px < 44px`
+              `PanelGroupCard/ClashGroupCard ${el.className}: height ${Math.round(r.height)}px < 44px`
             );
           }
         }

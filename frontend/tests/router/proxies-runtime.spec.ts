@@ -890,6 +890,156 @@ test(
   }
 );
 
+async function verifyTwoColumnGrid1440(page: Page): Promise<void> {
+  const grid = page.locator('.pr-groups-grid').first();
+  await expect(grid).toBeVisible({ timeout: T.page });
+  const collapsed = grid.locator('.pc-card:not(.expanded)');
+  const count = await collapsed.count();
+  expect(
+    count,
+    'минимум 2 свёрнутые группы для 2-колоночной сетки на 1440px'
+  ).toBeGreaterThanOrEqual(2);
+  const box0 = await collapsed.nth(0).boundingBox();
+  const box1 = await collapsed.nth(1).boundingBox();
+  expect(box0, 'boundingBox первой свёрнутой карточки').not.toBeNull();
+  expect(box1, 'boundingBox второй свёрнутой карточки').not.toBeNull();
+  expect(
+    Math.abs(box0!.y - box1!.y),
+    `1440px: первые две свёрнутые карточки на одной горизонтали (y0=${box0!.y}, y1=${box1!.y})`
+  ).toBeLessThanOrEqual(4);
+  expect(
+    box1!.x,
+    `1440px: вторая карточка правее первой (x0=${box0!.x}, x1=${box1!.x})`
+  ).toBeGreaterThan(box0!.x + 200);
+
+  const firstCard = collapsed.nth(0);
+  const firstToggle = firstCard.locator('.pc-toggle').first();
+  await firstToggle.click();
+  await expect(firstToggle).toHaveAttribute('aria-expanded', 'true', { timeout: T.action });
+  const gridBox = await grid.boundingBox();
+  const expandedBox = await firstCard.boundingBox();
+  expect(gridBox, 'boundingBox сетки групп').not.toBeNull();
+  expect(expandedBox, 'boundingBox раскрытой карточки').not.toBeNull();
+  expect(
+    Math.abs(expandedBox!.width - gridBox!.width),
+    `1440px: раскрытая карточка занимает всю ширину сетки (${expandedBox!.width} vs ${gridBox!.width})`
+  ).toBeLessThanOrEqual(2);
+  await firstToggle.click();
+  await expect(firstToggle).toHaveAttribute('aria-expanded', 'false', { timeout: T.action });
+}
+
+async function verifyToolbarAndHeader(page: Page): Promise<void> {
+  for (const width of [1024, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(
+      page.locator('.page-header [data-testid="proxies-toolbar"]'),
+      `${width}px: ProxiesToolbar вынесен из .page-header`
+    ).toHaveCount(0);
+    const toolbar = page.getByTestId('proxies-toolbar');
+    await expect(toolbar, `${width}px: ProxiesToolbar виден`).toBeVisible({ timeout: T.action });
+
+    const metrics = await page.evaluate(() => {
+      const header = document.querySelector<HTMLElement>('.page-header');
+      const h1 = header?.querySelector<HTMLElement>('h1') ?? null;
+      const actions = header?.querySelector<HTMLElement>('.page-header-actions') ?? null;
+      const headerRect = header?.getBoundingClientRect() ?? null;
+      const h1Rect = h1?.getBoundingClientRect() ?? null;
+      const actionsRect = actions?.getBoundingClientRect() ?? null;
+      const tb = document.querySelector<HTMLElement>('[data-testid="proxies-toolbar"]');
+      const search = tb?.querySelector<HTMLElement>('.filter-toolbar-search') ?? null;
+      const tbActions = tb?.querySelector<HTMLElement>('.filter-toolbar-actions') ?? null;
+      return {
+        headerOverflow: header ? header.scrollWidth > header.clientWidth + 1 : true,
+        headerHeight: headerRect?.height ?? 999,
+        actionsOutside:
+          headerRect && actionsRect ? actionsRect.right > headerRect.right + 1 : false,
+        headerRowDiff:
+          h1Rect && actionsRect && actionsRect.width > 0
+            ? Math.abs(h1Rect.top + h1Rect.height / 2 - (actionsRect.top + actionsRect.height / 2))
+            : 0,
+        toolbarOverflow: tb ? tb.scrollWidth > tb.clientWidth + 1 : true,
+        toolbarRowDiff:
+          search && tbActions
+            ? Math.abs(search.getBoundingClientRect().top - tbActions.getBoundingClientRect().top)
+            : 999
+      };
+    });
+    expect(metrics.headerOverflow, `${width}px: .page-header без переполнения`).toBe(false);
+    expect(
+      metrics.headerHeight,
+      `${width}px: .page-header без многоэтажного разлома`
+    ).toBeLessThanOrEqual(96);
+    expect(metrics.actionsOutside, `${width}px: действия шапки не вылезают за край`).toBe(false);
+    expect(
+      metrics.headerRowDiff,
+      `${width}px: h1 и действия шапки на одной линии`
+    ).toBeLessThanOrEqual(16);
+    expect(metrics.toolbarOverflow, `${width}px: ProxiesToolbar без переполнения`).toBe(false);
+    if (width === 1280) {
+      expect(
+        metrics.toolbarRowDiff,
+        '1280px: поиск и действия ProxiesToolbar на одной строке'
+      ).toBeLessThanOrEqual(12);
+    }
+  }
+}
+
+async function verifyObservatoryStripAndMobile(page: Page): Promise<void> {
+  const toggle = page.getByTestId('observatory-toggle');
+  await expect(toggle, 'ObservatoryPanel по умолчанию свёрнут').toHaveAttribute(
+    'aria-expanded',
+    'false',
+    { timeout: T.action }
+  );
+
+  // Фильтрация по счётчику прямо в свёрнутой статус-полосе и её сброс
+  const metricBtn = page.locator('.obs-strip-metrics .obs-metric-btn').first();
+  await expect(metricBtn).toBeVisible({ timeout: T.action });
+  await metricBtn.click();
+  await expect(metricBtn).toHaveAttribute('aria-pressed', 'true', { timeout: T.action });
+  await metricBtn.click();
+  await expect(metricBtn).toHaveAttribute('aria-pressed', 'false', { timeout: T.action });
+  await expect(page.getByTestId(`proxy-group-${proxyId}`)).toBeVisible({ timeout: T.action });
+
+  // Раскрытие ObservatoryPanel на 375x812: без переполнения, перенос подписей и разделители 5 ячеек
+  await page.setViewportSize({ width: 375, height: 812 });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true', { timeout: T.action });
+
+  const obsCheck = await page.evaluate(() => {
+    const scrollOverflow = document.documentElement.scrollWidth > window.innerWidth + 1;
+    const nowrapSubs = Array.from(document.querySelectorAll<HTMLElement>('.obs-stat-box .res-sub'))
+      .filter((el) => getComputedStyle(el).whiteSpace === 'nowrap')
+      .map((el) => el.className);
+    const grid = document.querySelector<HTMLElement>('.obs-grid');
+    const boxes = grid ? Array.from(grid.querySelectorAll<HTMLElement>('.obs-stat-box')) : [];
+    const missingDivider: number[] = [];
+    if (boxes.length === 5) {
+      for (const idx of [2, 3]) {
+        const bw = parseFloat(getComputedStyle(boxes[idx]).borderBottomWidth);
+        if (!Number.isFinite(bw) || bw < 1) missingDivider.push(idx + 1);
+      }
+    }
+    return { scrollOverflow, nowrapSubs, boxCount: boxes.length, missingDivider };
+  });
+  expect(obsCheck.scrollOverflow, '375px ObservatoryPanel: нет горизонтального переполнения').toBe(
+    false
+  );
+  expect(obsCheck.nowrapSubs, '375px ObservatoryPanel: .res-sub без white-space: nowrap').toEqual(
+    []
+  );
+  expect(obsCheck.boxCount, 'ObservatoryPanel содержит ячейки статистики').toBeGreaterThanOrEqual(
+    4
+  );
+  expect(
+    obsCheck.missingDivider,
+    '375px ObservatoryPanel при 5 ячейках: 3-я и 4-я имеют нижнюю границу'
+  ).toEqual([]);
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: T.action });
+}
+
 test(
   'proxies-runtime: ссылка-звено цепочки и адрес ?group= раскрывают карточку',
   {
@@ -897,12 +1047,15 @@ test(
     annotation: {
       type: ONE_CORE_ANNOTATION,
       description:
-        'раскрытие карточки группы по ссылке-звену и параметру ?group= не зависит от активного ядра; covered-by: routing: взятие и отпускание'
+        'раскрытие карточки группы по ссылке-звену, параметру ?group=, раскладка тулбара/сетки и ObservatoryPanel не зависят от активного ядра; covered-by: routing: взятие и отпускание'
     }
   },
   async ({ page }) => {
     const guard = attachConsoleGuard(page);
     await openProxies(page);
+    // PRX2-03: 2-колоночная сетка свёрнутых групп на 1440x900 и раскрытие на всю ширину
+    await verifyTwoColumnGrid1440(page);
+
     const outerCard = await cardOf(page, outerId);
     const innerHead = page.getByTestId(`proxy-group-${proxyId}`).locator('.pc-toggle').first();
     await expect(innerHead).toHaveAttribute('aria-expanded', 'false', { timeout: T.action });
@@ -927,6 +1080,10 @@ test(
     const outerHead = page.getByTestId(`proxy-group-${outerId}`).locator('.pc-toggle').first();
     await expect(outerHead).toHaveAttribute('aria-expanded', 'true', { timeout: T.page });
     await expect(outerHead).toBeFocused({ timeout: T.action });
+
+    // PRX2-02 / PRX2-03: однострочный ProxiesToolbar вне шапки и ObservatoryPanel
+    await verifyToolbarAndHeader(page);
+    await verifyObservatoryStripAndMobile(page);
     await guard.assertClean();
   }
 );
