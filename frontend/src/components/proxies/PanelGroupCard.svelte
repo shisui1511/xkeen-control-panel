@@ -221,6 +221,7 @@
         variant="ghost"
         size="sm"
         class="pc-trigger-btn"
+        title={$t('proxies.rt.sched.add')}
         testid="proxy-group-schedule-add-{group.id}"
         onclick={openFirstScheduleModal}
       >
@@ -231,6 +232,7 @@
     {#if showQuotaTrigger}
       <a
         class="pc-trigger-link"
+        title={$t('proxies.rt.quota.set')}
         href="#/traffic?tab=limits&new=1&group={encodeURIComponent(group.id)}"
         data-testid="proxy-group-quota-set-{group.id}"
       >

@@ -406,6 +406,11 @@
       justify-content: center;
       touch-action: manipulation;
     }
+
+    .obs-stat-btn {
+      min-height: 44px;
+      touch-action: manipulation;
+    }
   }
 
   @media (max-width: 768px) {

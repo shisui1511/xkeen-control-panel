@@ -5,6 +5,9 @@
   import { showToast, capabilities } from '../../stores';
   import { clientExitIpStore, fetchClientExitIP, type ClientExitIPInfo } from '../../lib/clientIp';
   import { observeViewportReposition, portalFocus, portalToBody } from '../../lib/portal';
+  import Icon from '../../lib/components/Icon.svelte';
+  import Badge from '../Badge.svelte';
+  import Button from '../Button.svelte';
 
   let isOpen = $state(false);
 
@@ -133,8 +136,15 @@
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
+        event.preventDefault();
         isOpen = false;
       }
+    }
+
+    function handleFocusOut(event: FocusEvent) {
+      const next = event.relatedTarget as Node | null;
+      if (!next || popover.contains(next) || wrapperEl?.contains(next)) return;
+      isOpen = false;
     }
 
     let resizeObserver: ResizeObserver | null = null;
@@ -147,12 +157,14 @@
     }
 
     const stopReposition = observeViewportReposition(place);
+    popover.addEventListener('focusout', handleFocusOut);
     window.addEventListener('pointerdown', handlePointerDown, true);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       resizeObserver?.disconnect();
       resizeObserver = null;
       stopReposition();
+      popover.removeEventListener('focusout', handleFocusOut);
       window.removeEventListener('pointerdown', handlePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown);
     };
@@ -236,18 +248,7 @@
       title={$t('app.refresh')}
       aria-label={$t('app.refresh')}
     >
-      <svg
-        width="11"
-        height="11"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2.5"
-        aria-hidden="true"
-      >
-        <path d="M21.5 2v6h-6M2.5 22v-6h6" />
-        <path d="M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2" />
-      </svg>
+      <Icon name="refresh" size={11} />
     </button>
   </div>
 
@@ -265,18 +266,9 @@
         <div class="popover-title-row">
           <span class="popover-title">{$t('net.ip_diag_title')}</span>
           {#if route}
-            <span
-              class={[
-                'badge popover-status-chip',
-                {
-                  'badge-success': route === 'proxy',
-                  'badge-info': route === 'direct',
-                  'badge-neutral': route === 'other'
-                }
-              ]}
-            >
+            <Badge tone={route === 'proxy' ? 'success' : route === 'direct' ? 'info' : 'neutral'}>
               {routeLabel}
-            </span>
+            </Badge>
           {/if}
         </div>
         <p class="popover-subtitle">{$t('net.client_exit_ip_desc')}</p>
@@ -297,18 +289,7 @@
                   title={$t('app.copy')}
                   aria-label={$t('app.copy')}
                 >
-                  <svg
-                    width="11"
-                    height="11"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    aria-hidden="true"
-                  >
-                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                  </svg>
+                  <Icon name="copy" size={11} />
                 </button>
               {/if}
             </div>
@@ -320,7 +301,7 @@
           <div class="detail-row">
             <span class="detail-label">{$t('net.location')}</span>
             <span class="detail-value">
-              {#if info.flag}<span class="flag-icon">{info.flag}</span>{/if}
+              {#if info.flag}<span class="flag-icon" aria-hidden="true">{info.flag}</span>{/if}
               {[info.city, info.countryName || info.countryCode].filter(Boolean).join(', ')}
             </span>
           </div>
@@ -370,19 +351,7 @@
                   <path d="m9 12 2 2 4-4" />
                 </svg>
               {:else}
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  aria-hidden="true"
-                >
-                  <circle cx="12" cy="12" r="10" />
-                  <line x1="12" y1="8" x2="12" y2="12" />
-                  <line x1="12" y1="16" x2="12.01" y2="16" />
-                </svg>
+                <Icon name="info" size={14} />
               {/if}
             </div>
             <div class="explainer-text">
@@ -392,7 +361,7 @@
         {/if}
 
         {#if info.error || info.errorCode}
-          <div class="error-msg">
+          <div class="error-msg" role="alert">
             {info.errorCode === 'ip_detect_unavailable'
               ? $t('net.ip_detect_unavailable')
               : info.errorCode === 'ip_detect_failed'
@@ -403,27 +372,12 @@
       </div>
 
       <div class="popover-footer">
-        <button
-          type="button"
-          class="btn btn-secondary btn-sm popover-refresh-btn"
-          disabled={isLoading}
-          onclick={handleRefresh}
-        >
-          <svg
-            class={{ spinning: isLoading }}
-            width="12"
-            height="12"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.5"
-            aria-hidden="true"
-          >
-            <path d="M21.5 2v6h-6M2.5 22v-6h6" />
-            <path d="M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2" />
-          </svg>
+        <Button variant="secondary" size="xs" loading={isLoading} onclick={handleRefresh}>
+          {#if !isLoading}
+            <Icon name="refresh" size={12} />
+          {/if}
           <span>{isLoading ? $t('net.checking_ip') : $t('app.refresh')}</span>
-        </button>
+        </Button>
       </div>
     </div>
   {/if}
@@ -492,7 +446,6 @@
     font-variant-numeric: tabular-nums;
     font-weight: 600;
     font-size: var(--font-size-xs);
-    letter-spacing: -0.2px;
   }
 
   .pill-label {
@@ -599,12 +552,6 @@
     color: var(--fg-dim);
     margin: var(--spacing-0-5) 0 0;
     line-height: 1.35;
-  }
-
-  .popover-status-chip {
-    padding: var(--spacing-0-5) var(--spacing-2);
-    border-radius: var(--radius-full);
-    font-size: var(--font-size-2xs);
   }
 
   .popover-body {
@@ -731,12 +678,6 @@
     background: var(--surface-tint);
   }
 
-  .popover-refresh-btn {
-    --btn-h: 28px;
-    padding: var(--spacing-1) var(--spacing-2-5);
-    gap: var(--spacing-1-5);
-  }
-
   @media (max-width: 768px), (pointer: coarse) {
     .client-ip-pill {
       --btn-h: 44px;
@@ -751,10 +692,6 @@
       min-height: 44px;
       width: 44px;
       height: 44px;
-    }
-
-    .popover-refresh-btn {
-      --btn-h: max(var(--btn-h-base), 44px);
     }
   }
 

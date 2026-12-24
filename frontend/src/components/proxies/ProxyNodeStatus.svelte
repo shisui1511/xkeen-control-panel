@@ -205,7 +205,7 @@
   };
 </script>
 
-<span class="pns" class:pns-other={other}>
+<span class={['pns', { 'pns-other': other }]}>
   {#if result.state === 'none'}
     <span class="pns-dim">{$t('proxies.rt.node.not_measured')}</span>
   {:else}
@@ -227,8 +227,7 @@
       <button
         bind:this={statusEl}
         type="button"
-        class="pns-fail"
-        class:pns-fail-other={other}
+        class={['pns-fail', { 'pns-fail-other': other }]}
         data-testid="proxy-node-status-{groupId}-{index}"
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -302,14 +301,16 @@
   .pns-age {
     font-size: var(--font-size-xs);
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     color: var(--fg-dim);
   }
   .lat {
     border: none;
     cursor: pointer;
     font-family: var(--font-family-mono);
+    font-variant-numeric: tabular-nums;
     font-size: var(--font-size-xs);
-    font-weight: 400;
+    font-weight: 600;
     line-height: 1.5;
     padding: var(--spacing-1);
     border-radius: var(--radius-sm);
@@ -345,10 +346,15 @@
     font-family: inherit;
   }
   /* Без смены фона: --hover несёт акцентный оттенок, а на метках акцента нет */
-  .pns-tag:hover,
   .pns-tag[aria-expanded='true'] {
     border-color: var(--border-strong);
     color: var(--fg-primary);
+  }
+  @media (hover: hover) {
+    .pns-tag:hover {
+      border-color: var(--border-strong);
+      color: var(--fg-primary);
+    }
   }
   .pns-pop:focus {
     outline: none;

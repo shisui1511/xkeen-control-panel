@@ -1013,7 +1013,7 @@
 
   .proxy-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
     gap: var(--spacing-2);
     padding: var(--spacing-3);
     content-visibility: auto;
@@ -1310,13 +1310,20 @@
   }
 
   @media (max-width: 480px) {
+    .proxy-grid {
+      grid-template-columns: 1fr;
+    }
+
     .cgc-type-label {
       position: absolute;
       width: 1px;
       height: 1px;
+      padding: 0;
+      margin: -1px;
       overflow: hidden;
-      clip: rect(0 0 0 0);
+      clip: rect(0, 0, 0, 0);
       white-space: nowrap;
+      border: 0;
     }
   }
 

@@ -167,6 +167,7 @@
     .gnf-btn {
       min-height: 44px;
       min-width: 44px;
+      touch-action: manipulation;
     }
   }
 </style>

@@ -359,9 +359,9 @@ passive: true }`, `resize` с `{ passive: true }`, не чаще 1 `requestAnima
   - Поповер `ClientExitIpBadge.svelte` зажат по `clientWidth` с отступом `12px` и `ResizeObserver`
     (без обрезания на промежуточных ширинах `480px`/`768px`, закрытие по `Escape`), а
     `QuickSelectPopover.svelte` на `<= 768px` работает как модальный нижний лист со стековой
-    блокировкой прокрутки (`acquireBodyScrollLock`/`releaseBodyScrollLock`) и возвратом фокуса
-    (`portalFocus`).
-- **Снижение baseline-долга:** `badges-baseline.json` (`-20`) и `controls-baseline.json` (`-11`);
+    блокировкой прокрутки (`acquireBodyScrollLock`/`releaseBodyScrollLock`), возвратом фокуса
+    (`portalFocus`) и адаптацией под экранную клавиатуру (`trackVisualViewport`).
+- **Снижение baseline-долга:** `badges-baseline.json` (`-21`) и `controls-baseline.json` (`-15`);
   все модули `components/proxies/*` (включая `PanelGroupCard`, `PanelProxyTile`,
   `GroupNodeFilterChips`, `ClashGroupCard`, `ProxiesToolbar`, `ObservatoryPanel`, `SpeedRanking`,
   `SpeedRankingRow` и `QuickSelectPopover`) имеют `0` отступлений в `scripts/*-baseline.json`.

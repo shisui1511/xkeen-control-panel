@@ -12,6 +12,7 @@
     releaseBodyScrollLock
   } from '../../lib/portal';
   import { swipeToDismiss } from '../../lib/gestures';
+  import { trackVisualViewport } from '../../lib/visualViewport';
   import type { LatencyBucket } from '../../lib/proxyClassification';
   import Input from '../Input.svelte';
   import Icon from '../../lib/components/Icon.svelte';
@@ -67,7 +68,7 @@
     direction: 'down',
     onDismiss: () => onClose(),
     target: () => popoverEl,
-    enabled: () => isBottomSheet
+    enabled: () => isBottomSheet && !popoverEl?.hasAttribute('data-keyboard-open')
   });
 
   let isSelector = $derived(groupType.toLowerCase() === 'selector');
@@ -279,6 +280,7 @@
   {@attach portalToBody}
   {@attach portalFocus(() => anchorEl, { initialFocus: isBottomSheet ? 'container' : 'first' })}
   {@attach popoverPosition}
+  {@attach trackVisualViewport}
   class={['qs-popover', { 'qs-bottom-sheet': isBottomSheet }]}
   style={isBottomSheet ? undefined : `top: ${top}px; left: ${left}px;`}
   role="dialog"
@@ -353,7 +355,7 @@
           role="option"
           tabindex="-1"
           aria-selected={isSelected}
-          aria-disabled={!isSelector}
+          aria-disabled={!isSelector ? 'true' : undefined}
           onclick={() => {
             if (isSelector) {
               onSelect(node.name);
@@ -398,7 +400,7 @@
     bottom: 0 !important;
     top: auto !important;
     width: 100% !important;
-    max-height: 72dvh !important;
+    max-height: min(72dvh, calc(var(--vv-height) - var(--safe-top))) !important;
     padding-left: var(--safe-left);
     padding-right: var(--safe-right);
     border-radius: var(--radius-lg) var(--radius-lg) 0 0 !important;
@@ -408,10 +410,23 @@
     animation: sheetUp var(--duration-move) var(--ease-out);
   }
 
+  .qs-popover.qs-bottom-sheet:global([data-keyboard-open]) {
+    bottom: var(--vv-kb-inset) !important;
+  }
+
+  .qs-popover.qs-bottom-sheet:global([data-keyboard-open]) .qs-drag-bar {
+    opacity: 0;
+    transform: scaleX(0.75);
+  }
+
   /* В листе список занимает всю высоту листа, низ — над полоской «домой» */
   .qs-bottom-sheet .qs-list {
     max-height: none;
     padding-bottom: calc(var(--spacing-1) + var(--safe-bottom));
+  }
+
+  .qs-popover.qs-bottom-sheet:global([data-keyboard-open]) .qs-list {
+    padding-bottom: var(--spacing-1);
   }
 
   .qs-scrim {
@@ -483,8 +498,11 @@
   .qs-drag-bar {
     width: 36px;
     height: 4px;
-    border-radius: var(--radius-xs);
+    border-radius: var(--radius-full);
     background: var(--border-strong);
+    transition:
+      transform var(--transition-fast),
+      opacity var(--transition-fast);
   }
 
   .qs-header {
@@ -551,6 +569,11 @@
   @media (hover: hover) {
     .qs-item:hover {
       background: var(--hover);
+    }
+
+    .qs-test-all:hover:not(:disabled) {
+      background: var(--hover);
+      border-color: var(--accent);
     }
   }
 
