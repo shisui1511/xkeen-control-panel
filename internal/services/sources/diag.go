@@ -28,11 +28,14 @@ type diagHeader struct {
 }
 
 // diagReport — отчёт о разборе ответа: сколько узлов разобрано, сколько из них
-// заглушек и какие прокси пропущены с причинами. Скрытых пропусков нет.
+// уникальных и схлопнутых дублей, сколько заглушек и какие прокси пропущены с
+// причинами. Скрытых пропусков нет.
 type diagReport struct {
-	Parsed  int             `json:"parsed"`
-	Stubs   int             `json:"stubs"`
-	Skipped []nodes.Skipped `json:"skipped"`
+	Parsed    int             `json:"parsed"`
+	Unique    int             `json:"unique"`
+	Collapsed int             `json:"collapsed"`
+	Stubs     int             `json:"stubs"`
+	Skipped   []nodes.Skipped `json:"skipped"`
 }
 
 // diagRecord — диагностика одного запроса подписки под одно ядро (D-07). Хранится
@@ -95,12 +98,22 @@ func (s *Service) writeDiag(id, kernel string, fr fetchResult, pr nodes.ParseRes
 		}
 	}
 
+	deduped := nodes.CollapseDuplicates(pr.Nodes)
+	unique := len(deduped)
+	collapsed := len(pr.Nodes) - unique
+
 	rec := diagRecord{
 		Kernel:     kernel,
 		FetchedAt:  s.d.Now(),
 		HTTPStatus: fr.Status,
 		Headers:    maskHeaders(fr.Header, secrets),
-		Report:     diagReport{Parsed: len(pr.Nodes), Stubs: stubs, Skipped: maskSkipped(pr.Skipped, secrets)},
+		Report: diagReport{
+			Parsed:    len(pr.Nodes),
+			Unique:    unique,
+			Collapsed: collapsed,
+			Stubs:     stubs,
+			Skipped:   maskSkipped(pr.Skipped, secrets),
+		},
 	}
 	body := string(fr.Body)
 	if expanded, extraSecrets, ok := expandDiagVPNBody(fr.Body, pr.Format); ok {

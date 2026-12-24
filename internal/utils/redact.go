@@ -7,6 +7,12 @@ import (
 )
 
 var (
+	// pemPrivateKeyRegex matches PEM private keys and OpenVPN static keys (including truncated blocks).
+	pemPrivateKeyRegex = regexp.MustCompile(`(?is)-----BEGIN\s+(?:[A-Z0-9 ]*PRIVATE KEY|OpenVPN Static key V1)-----[\s\S]*?(?:-----END\s+(?:[A-Z0-9 ]*PRIVATE KEY|OpenVPN Static key V1)-----|$)`)
+
+	// openvpnXMLTagOpenRegex matches opening OpenVPN XML secret tags (<key>, <tls-auth>, <tls-crypt>, <tls-crypt-v2>).
+	openvpnXMLTagOpenRegex = regexp.MustCompile(`(?i)<(key|tls-auth|tls-crypt|tls-crypt-v2)\b[^>]*>`)
+
 	// urlUserinfoRegex matches scheme://userinfo@host credentials in URLs.
 	urlUserinfoRegex = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)([^\s"'<>/@]+)@`)
 
@@ -739,11 +745,57 @@ func redactSensitiveUnquotedKV(s string) string {
 	return b.String()
 }
 
+func findClosingTagCaseFold(s string, from int, closeTag string) int {
+	lower := strings.ToLower(s[from:])
+	if rel := strings.Index(lower, closeTag); rel >= 0 {
+		return from + rel
+	}
+	return -1
+}
+
+// redactOpenVPNAndPEM redacts OpenVPN XML secret blocks (<key>, <tls-auth>,
+// <tls-crypt>, <tls-crypt-v2>) and PEM private/static key blocks (fail-closed
+// for truncated blocks).
+func redactOpenVPNAndPEM(s string) string {
+	idx := openvpnXMLTagOpenRegex.FindAllStringSubmatchIndex(s, -1)
+	out := s
+	if len(idx) > 0 {
+		var b strings.Builder
+		b.Grow(len(s))
+		last := 0
+		for _, m := range idx {
+			if m[0] < last {
+				continue
+			}
+			tagName := strings.ToLower(s[m[2]:m[3]])
+			closeTag := "</" + tagName + ">"
+			b.WriteString(s[last:m[1]])
+			b.WriteString("[REDACTED]")
+			closePos := findClosingTagCaseFold(s, m[1], closeTag)
+			if closePos < 0 {
+				b.WriteString(closeTag)
+				last = len(s)
+				break
+			}
+			b.WriteString(s[closePos : closePos+len(closeTag)])
+			last = closePos + len(closeTag)
+		}
+		if last < len(s) {
+			b.WriteString(s[last:])
+		}
+		out = b.String()
+	}
+	return pemPrivateKeyRegex.ReplaceAllString(out, "[REDACTED_PEM]")
+}
+
 func redactSensitiveText(s string, maskLAN bool) string {
 	// 1. Strip ANSI and carriage returns
 	cleaned := StripANSI(s)
 	cleaned = StripCarriageReturns(cleaned)
 	cleaned = NormalizeTimestamps(cleaned)
+
+	// 1.5. Redact OpenVPN XML secret blocks and PEM private/static keys
+	cleaned = redactOpenVPNAndPEM(cleaned)
 
 	// 2. Redact proxy share links and URL credentials/tokens
 	cleaned = redactProxyShareLinks(cleaned)

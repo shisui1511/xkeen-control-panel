@@ -179,10 +179,37 @@ func normProtocol(p string) string {
 		return "shadowsocks"
 	case "socks5":
 		return "socks"
-	case "wg":
+	case "wg", "awg", "amneziawg":
 		return "wireguard"
 	}
 	return p
+}
+
+// IsAWG сообщает, является ли узел конфигурацией AmneziaWG (есть опции или
+// версия AWG, либо протокол явно указан как amneziawg/awg).
+func (n Node) IsAWG() bool {
+	if n.WG != nil && (len(n.WG.AWG) > 0 || strings.TrimSpace(n.WG.AWGVersion) != "") {
+		return true
+	}
+	p := strings.ToLower(strings.TrimSpace(n.Protocol))
+	return p == "amneziawg" || p == "awg"
+}
+
+// DisplayProtocol возвращает имя протокола для внешних витрин API и UI:
+// "amneziawg" для узлов AmneziaWG, иначе внутренний n.Protocol.
+// Внутренние Identity()/Key()/DupKey() и эмиттеры ядер сохраняют "wireguard".
+func (n Node) DisplayProtocol() string {
+	if n.IsAWG() {
+		return "amneziawg"
+	}
+	return n.Protocol
+}
+
+// CollapseDuplicates схлопывает полные дубли по идентичности и отпечатку
+// транспорта (как Uniq и Recognize), сохраняя первые экземпляры в порядке ввода.
+func CollapseDuplicates(list []Node) []Node {
+	out, _ := dedupeNodes(list)
+	return out
 }
 
 // Identity — протокол|адрес|порт|Hash8(учётные данные) без источника.

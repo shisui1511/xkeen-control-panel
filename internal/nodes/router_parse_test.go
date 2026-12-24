@@ -1025,6 +1025,205 @@ func TestRouterParseClashErrors(t *testing.T) {
 			rtMustCode(t, merr, CodeTooLarge)
 		}
 	})
+
+	t.Run("awg2_06_identity_keepalive_wrappers", func(t *testing.T) {
+		rtTestAWG206IdentityAndDialects(t)
+		rtTestAWG206KeepAliveAllSix(t)
+		rtTestAWG206VPNWrappers51(t)
+	})
+}
+
+func rtTestAWG206IdentityAndDialects(t *testing.T) {
+	t.Helper()
+	const privKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	const pubKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+	plain := Node{
+		Protocol: "wireguard", Host: "198.51.100.10", Port: 51820,
+		WG: &WireGuard{PrivateKey: privKey, PeerPublicKey: pubKey},
+	}
+	awg := Node{
+		Protocol: "wireguard", Host: "198.51.100.10", Port: 51820,
+		WG: &WireGuard{PrivateKey: privKey, PeerPublicKey: pubKey, AWG: map[string]any{"jc": 4}, AWGVersion: "3.0"},
+	}
+	if plain.IsAWG() || plain.DisplayProtocol() != "wireguard" {
+		t.Errorf("plain WG: IsAWG=%v Display=%q", plain.IsAWG(), plain.DisplayProtocol())
+	}
+	if !awg.IsAWG() || awg.DisplayProtocol() != "amneziawg" {
+		t.Errorf("AWG: IsAWG=%v Display=%q", awg.IsAWG(), awg.DisplayProtocol())
+	}
+	if plain.Identity() != awg.Identity() {
+		t.Errorf("Identity изменилась между WG (%s) и AWG (%s)", plain.Identity(), awg.Identity())
+	}
+	if normProtocol("amneziawg") != "wireguard" || normProtocol("awg") != "wireguard" {
+		t.Errorf("normProtocol не приводит amneziawg/awg к wireguard")
+	}
+	if got := TunnelPeerName("198.51.100.10", 0, 1, true); got != "AmneziaWG-198.51.100.10" {
+		t.Errorf("TunnelPeerName AWG: got %q", got)
+	}
+	if got := TunnelPeerName("198.51.100.10", 1, 2, false); got != "WireGuard-198.51.100.10-2" {
+		t.Errorf("TunnelPeerName WG multi: got %q", got)
+	}
+	jc := 4
+	rt := true
+	if got := DetectWireGuardDialect(&AWGOptions{Version: "3.0", Jc: &jc}); got != Dialect30 {
+		t.Errorf("Dialect30: got %s", got)
+	}
+	if got := DetectWireGuardDialect(&AWGOptions{Version: "3.0", Jc: &jc, RandomTrailers: &rt}); got != Dialect31 {
+		t.Errorf("Dialect31 with RandomTrailers: got %s", got)
+	}
+	px, err := ClashProxy(awg, "AWG-30")
+	if err != nil {
+		t.Fatalf("ClashProxy AWG 3.0: %v", err)
+	}
+	opt, _ := px["amnezia-wg-option"].(map[string]any)
+	if v, ok := opt["version"].(int); !ok || v != 3 {
+		t.Errorf("AWG 3.0 в Mihomo должен давать version=3, получено %T(%v)", opt["version"], opt["version"])
+	}
+}
+
+func rtTestAWG206KeepAliveAllSix(t *testing.T) {
+	t.Helper()
+	rtTestAWG206KeepAliveParsers(t)
+	rtTestAWG206KeepAliveClashAndSingbox(t)
+}
+
+func rtTestAWG206KeepAliveParsers(t *testing.T) {
+	t.Helper()
+	const privKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	const pubKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+	for _, bad := range []any{"40-20", "0-10", "abc", -1, 70000} {
+		if _, ok := parseWGKeepAlive(bad); ok {
+			t.Errorf("parseWGKeepAlive(%v) должен вернуть ok=false", bad)
+		}
+	}
+	if ka, ok := parseWGKeepAlive("25-35"); !ok || ka != 25 {
+		t.Fatalf("parseWGKeepAlive(25-35): ka=%d ok=%v", ka, ok)
+	}
+	// 1. wgquick.go
+	conf := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.8.1.2/32\nJc = 4\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = 198.51.100.10:51820\nPersistentKeepalive = 25-35\n"
+	wgNodes, err := ParseWgQuickConf(conf)
+	if err != nil || len(wgNodes) != 1 || wgNodes[0].WG.KeepAlive != 25 || wgNodes[0].Name != "AmneziaWG-198.51.100.10" {
+		t.Fatalf("1) ParseWgQuickConf 25-35: nodes=%+v err=%v", wgNodes, err)
+	}
+	// 2. parse_vpn.go
+	vpnJSON := `{"containers":[{"container":"amnezia-awg","awg":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"198.51.100.10","port":51820,"client_ip":"10.8.1.2/32","Jc":4,"persistent_keep_alive":"25-35"}}}]}`
+	vpnRes, _, _, err := ParseVPN(vpnJSON, MaxInputBytes)
+	if err != nil || len(vpnRes.Nodes) != 1 || vpnRes.Nodes[0].WG.KeepAlive != 25 {
+		t.Fatalf("2) ParseVPN 25-35: nodes=%+v err=%v", vpnRes.Nodes, err)
+	}
+	// 3. parse_link.go (+ negative)
+	link := "awg://" + url.PathEscape(privKey) + "@198.51.100.10:51820?publickey=" + url.QueryEscape(pubKey) + "&jc=4&persistentkeepalive=25-35"
+	lnkNode, err := ParseLink(link)
+	if err != nil || lnkNode.WG.KeepAlive != 25 || lnkNode.Name != "AmneziaWG-198.51.100.10" {
+		t.Fatalf("3) ParseLink 25-35: node=%+v err=%v", lnkNode, err)
+	}
+	if _, lerr := ParseLink(strings.Replace(link, "25-35", "40-20", 1)); lerr == nil {
+		t.Errorf("3) ParseLink с диапазоном 40-20 должен отклоняться")
+	}
+}
+
+func rtTestAWG206KeepAliveClashAndSingbox(t *testing.T) {
+	t.Helper()
+	const privKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	const pubKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+	// 4 & 6. parse_clash.go + emit_clash.go (normalizeRawClashWG на корне и peers[])
+	clashYAML := "proxies:\n  - name: AWG-Clash\n    type: wireguard\n    server: 198.51.100.10\n    port: 51820\n    private-key: " + privKey + "\n    public-key: " + pubKey + "\n    ip: 10.8.1.2/32\n    persistent-keepalive: \"25-35\"\n    peers:\n      - server: 198.51.100.10\n        port: 51820\n        public-key: " + pubKey + "\n        persistent-keepalive: \"25-35\"\n    amnezia-wg-option:\n      jc: 4\n"
+	cRes, err := ParseClash([]byte(clashYAML))
+	if err != nil || len(cRes.Nodes) != 1 || cRes.Nodes[0].WG.KeepAlive != 25 {
+		t.Fatalf("4) ParseClash 25-35: nodes=%+v err=%v", cRes.Nodes, err)
+	}
+	px, err := ClashProxy(cRes.Nodes[0], "AWG-Clash")
+	if err != nil {
+		t.Fatalf("6) ClashProxy OriginClash 25-35: %v", err)
+	}
+	if ka, ok := px["persistent-keepalive"].(int); !ok || ka != 25 {
+		t.Errorf("6) normalizeRawClashWG root: got %T(%v), want int(25)", px["persistent-keepalive"], px["persistent-keepalive"])
+	}
+	if peers, _ := px["peers"].([]any); len(peers) != 1 || mapOf(peers[0])["persistent-keepalive"] != 25 {
+		t.Errorf("6) normalizeRawClashWG peers[0]: got %+v", px["peers"])
+	}
+	// 5. parse_singbox.go
+	sbJSON := `{"outbounds":[{"type":"wireguard","tag":"sb-awg","server":"198.51.100.10","server_port":51820,"private_key":"` + privKey + `","peer_public_key":"` + pubKey + `","local_address":["10.8.1.2/32"],"persistent_keepalive_interval":"25-35","jc":4}]}`
+	sbRes, err := ParseSingbox([]byte(sbJSON))
+	if err != nil || len(sbRes.Nodes) != 1 || sbRes.Nodes[0].WG.KeepAlive != 25 {
+		t.Fatalf("5) ParseSingbox 25-35: nodes=%+v err=%v", sbRes.Nodes, err)
+	}
+}
+
+func rtTestAWG206VPNWrappers51(t *testing.T) {
+	t.Helper()
+	uncompVPN := rtTestAWG206VPNWrappersPositive(t)
+	rtTestAWG206VPNWrappersNegative(t, uncompVPN)
+}
+
+func rtTestAWG206VPNWrappersPositive(t *testing.T) string {
+	t.Helper()
+	const privKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	const pubKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+
+	// Несжатый Base64 vpn:// с INI и KeepAlive 25-35.
+	iniRaw := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 10.8.1.2/32\nJc = 4\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = 198.51.100.10:51820\nPersistentKeepalive = 25-35\n"
+	uncompVPN := "vpn://" + base64.RawURLEncoding.EncodeToString([]byte(iniRaw))
+	rINI, _, _, err := ParseVPN(uncompVPN, MaxInputBytes)
+	if err != nil || len(rINI.Nodes) != 1 || rINI.Nodes[0].WG.KeepAlive != 25 || rINI.Nodes[0].DisplayProtocol() != "amneziawg" {
+		t.Fatalf("uncompressed vpn:// INI: nodes=%+v err=%v", rINI.Nodes, err)
+	}
+
+	// Обёртка {"serverConfig": {"outbounds": [...]}}.
+	scDoc := `{"name":"XrayWrap","serverConfig":{"outbounds":[{"protocol":"vless","tag":"p","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none"}]}]}}]}}`
+	rSC, _, _, err := ParseVPN(rtPackVPN(t, uint32(len(scDoc)), []byte(scDoc)), MaxInputBytes)
+	if err != nil || len(rSC.Nodes) != 1 || rSC.Nodes[0].Protocol != "vless" {
+		t.Fatalf("vpn:// serverConfig Xray: nodes=%+v err=%v", rSC.Nodes, err)
+	}
+
+	// Многосерверный бэкап Servers/serversList (строковый JSON-массив).
+	srvA := `{"description":"NL-Srv","containers":[{"container":"amnezia-awg","awg":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"198.51.100.20","port":51820,"client_ip":"10.8.1.2/32","Jc":4}}}]}`
+	srvB := `{"description":"DE-Srv","containers":[{"container":"amnezia-awg2","awg":{"last_config":{"client_priv_key":"` + privKey + `","server_pub_key":"` + pubKey + `","hostName":"198.51.100.21","port":51821,"client_ip":"10.8.1.3/32","protocol_version":"3.1","cascade_endpoint":"203.0.113.9","cascade_port":443,"Jc":4}}}]}`
+	backupDoc := `{"Servers/serversList":` + rtJSONQuote("["+srvA+","+srvB+"]") + `}`
+	rBak, _, _, err := ParseVPN(rtPackVPN(t, 0x000000ff, []byte(backupDoc)), MaxInputBytes)
+	if err != nil || len(rBak.Nodes) != 2 {
+		t.Fatalf("vpn:// Servers/serversList: nodes=%d err=%v", len(rBak.Nodes), err)
+	}
+	if rBak.Nodes[1].Host != "203.0.113.9" || rBak.Nodes[1].Port != 443 || rBak.Nodes[1].WG.AWGVersion != "3.1" {
+		t.Errorf("protocol_version + cascade_endpoint: host=%s port=%d ver=%s", rBak.Nodes[1].Host, rBak.Nodes[1].Port, rBak.Nodes[1].WG.AWGVersion)
+	}
+	if px, perr := ClashProxy(rBak.Nodes[1], "DE-Srv"); perr != nil {
+		t.Fatalf("ClashProxy protocol_version 3.1: %v", perr)
+	} else if opt := mapOf(px["amnezia-wg-option"]); opt["version"] != 3 || opt["protocol_version"] != nil {
+		t.Errorf("ClashProxy protocol_version leak: %+v", opt)
+	}
+	return uncompVPN
+}
+
+func rtTestAWG206VPNWrappersNegative(t *testing.T, uncompVPN string) {
+	t.Helper()
+	// Облачный токен 0x000000ff без открытого api_endpoint -> CodeVPNCloudActivationRequired.
+	cloudClosed := `{"config_version":2,"api_config":{"service_type":"amnezia_premium"},"auth_data":{"token":"secret_cloud_tok"}}`
+	if _, _, _, cerr := ParseVPN(rtPackVPN(t, 0x000000ff, []byte(cloudClosed)), MaxInputBytes); cerr == nil {
+		t.Errorf("ожидался %s для закрытого 0x000000ff токена", CodeVPNCloudActivationRequired)
+	} else {
+		rtMustCode(t, cerr, CodeVPNCloudActivationRequired)
+	}
+
+	// Сырой OpenVPN внутри vpn:// -> CodeVPNUnsupportedContainer(type=openvpn).
+	ovpn := "client\ndev tun\nremote 198.51.100.30 1194\n<key>\n-----BEGIN PRIVATE KEY-----\nOVPN_SECRET_KEY_MATERIAL\n-----END PRIVATE KEY-----\n</key>\n"
+	if _, _, _, oerr := ParseVPN("vpn://"+base64.RawURLEncoding.EncodeToString([]byte(ovpn)), MaxInputBytes); oerr == nil {
+		t.Errorf("ожидался %s для сырого OpenVPN", CodeVPNUnsupportedContainer)
+	} else {
+		rtMustCode(t, oerr, CodeVPNUnsupportedContainer)
+		var se *SourceError
+		if !errors.As(oerr, &se) || se.Params["type"] != "openvpn" {
+			t.Errorf("params.type=%v, want openvpn", oerr)
+		}
+	}
+
+	// Негативный тест: вложенный vpn:// в списке ссылок не рекурсируется.
+	nestedList := "vpn://" + base64.RawURLEncoding.EncodeToString([]byte(uncompVPN+"\n"))
+	if _, _, _, nerr := ParseVPN(nestedList, MaxInputBytes); nerr == nil {
+		t.Errorf("вложенный vpn:// внутри списка ссылок должен отклоняться без рекурсии")
+	} else {
+		rtMustCode(t, nerr, CodeUnrecognized)
+	}
 }
 
 // rtPackVPN упаковывает payload в vpn://<raw-url-base64(4B header + zlib(payload))>.

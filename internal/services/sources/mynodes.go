@@ -168,7 +168,11 @@ func (s *Service) NodeRaw(entryID string) (NodeRawView, error) {
 		return NodeRawView{}, ErrNodeNotFound
 	}
 	e := cfg.Entries[i]
-	return NodeRawView{EntryID: e.ID, Name: e.Name, Format: e.Format, Raw: e.Raw}, nil
+	name := e.Name
+	if n, serr := s.parseRaw(e.Raw); serr == nil {
+		name = normalizeMyEntryName(e.Name, n)
+	}
+	return NodeRawView{EntryID: e.ID, Name: name, Format: e.Format, Raw: e.Raw}, nil
 }
 
 // writeMy записывает секцию src_my в черновик.

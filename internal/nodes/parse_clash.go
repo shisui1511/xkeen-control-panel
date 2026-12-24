@@ -501,12 +501,20 @@ func clashWireGuardIR(raw map[string]any) (*WireGuard, *SourceError) {
 		DNS:                     strListOf(raw["dns"]),
 		MTU:                     intOf(raw["mtu"]),
 		AllowedIPs:              strListOf(src["allowed-ips"]),
-		KeepAlive:               intOf(pickAny(src, "persistent-keepalive", "keepalive")),
 		RemoteDNSResolve:        truthyOf(raw["remote-dns-resolve"]),
 		RefreshServerIPInterval: intOf(raw["refresh-server-ip-interval"]),
 	}
+	if rawKA := pickAny(src, "persistent-keepalive", "keepalive"); rawKA != nil {
+		if ka, ok := parseWGKeepAlive(rawKA); ok && ka > 0 {
+			wg.KeepAlive = ka
+		}
+	}
 	if wg.KeepAlive == 0 {
-		wg.KeepAlive = intOf(pickAny(raw, "persistent-keepalive", "keepalive"))
+		if rawKA := pickAny(raw, "persistent-keepalive", "keepalive"); rawKA != nil {
+			if ka, ok := parseWGKeepAlive(rawKA); ok && ka > 0 {
+				wg.KeepAlive = ka
+			}
+		}
 	}
 	if wg.PeerPublicKey == "" {
 		wg.PeerPublicKey = normWGKeyStdBase64(strOf(raw["public-key"]))
@@ -550,6 +558,9 @@ func awgVersionOf(opt map[string]any) string {
 		}
 	}
 	if v := strings.TrimSpace(strOf(norm["version"])); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(strOf(norm["protocolversion"])); v != "" {
 		return v
 	}
 	hasNonEmpty := func(keys ...string) bool {

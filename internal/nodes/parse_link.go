@@ -869,8 +869,8 @@ func parseWireGuard(line string) (Node, error) {
 		wg.MTU = v
 	}
 	if ka := pick(q, "persistentkeepalive", "keepalive"); ka != "" {
-		v, err := strconv.Atoi(ka)
-		if err != nil || v < 0 {
+		v, ok := parseWGKeepAlive(ka)
+		if !ok {
 			return Node{}, NewError(CodeUnrecognized)
 		}
 		wg.KeepAlive = v
@@ -925,7 +925,7 @@ func parseWireGuard(line string) (Node, error) {
 
 	n := Node{Name: name, Protocol: "wireguard", Host: host, Port: port, WG: wg}
 	if n.Name == "" {
-		n.Name = defaultName(host, port)
+		n.Name = TunnelPeerName(host, 0, 1, n.IsAWG())
 	}
 	return n, nil
 }

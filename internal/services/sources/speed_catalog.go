@@ -170,7 +170,7 @@ func (s *Service) speedNodes(mode configlayer.SourceKind, kernel, id string, raw
 	out := make([]speedKeyed, 0, len(keyed))
 	for _, k := range keyed {
 		out = append(out, speedKeyed{
-			ref: nodes.Ref(id, k.id8), display: k.name, protocol: strings.ToLower(strings.TrimSpace(k.node.Protocol)), node: k.node,
+			ref: nodes.Ref(id, k.id8), display: k.name, protocol: strings.ToLower(strings.TrimSpace(k.node.DisplayProtocol())), node: k.node,
 		})
 	}
 	return out, nil

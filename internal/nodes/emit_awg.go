@@ -32,7 +32,7 @@ func clashAWGOptions(opt map[string]any, awgVersion string) (map[string]any, err
 	out := make(map[string]any, len(opt))
 	for k, v := range opt {
 		nk := normAWGKey(k)
-		if nk == "version" {
+		if nk == "version" || nk == "protocolversion" {
 			continue
 		}
 		target := k

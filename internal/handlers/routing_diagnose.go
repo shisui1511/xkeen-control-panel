@@ -981,7 +981,7 @@ func (a *API) diagnoseNodeXray(
 
 	step.NodeRef = target.Ref
 	step.NodeName = firstNonEmpty(target.Node.Name, step.NodeName, target.Ref)
-	step.Protocol = firstNonEmpty(target.Node.Protocol, step.Protocol)
+	step.Protocol = firstNonEmpty(target.Node.DisplayProtocol(), step.Protocol)
 
 	// Пробуем полную туннельную пробу через proxyping.Runner.Probe.
 	if a.ping != nil {
@@ -1004,7 +1004,7 @@ func (a *API) diagnoseNodeXray(
 
 	// Фоллбек: прямая TLS/TCP-проба хоста узла, если раннер занят или не подключён.
 	// Для UDP-протоколов (WireGuard/AmneziaWG/Hysteria2/TUIC) TCP/TLS-рукопожатие неприменимо.
-	if diagnoseNodeOverUDP(target.Node.Protocol) {
+	if diagnoseNodeOverUDP(target.Node.DisplayProtocol()) {
 		step.Status = "skipped"
 		step.Method = "none"
 		step.ReasonCode = "udp_direct_unsupported"
@@ -1079,7 +1079,7 @@ func probeDiagnoseNodeDirect(ctx context.Context, n nodes.Node) (latencyMs int, 
 	}
 
 	dest := net.JoinHostPort(n.Host, strconv.Itoa(n.Port))
-	if n.TLS == nil && n.Reality == nil && !diagnoseNodeOverUDP(n.Protocol) {
+	if n.TLS == nil && n.Reality == nil && !diagnoseNodeOverUDP(n.DisplayProtocol()) {
 		start := time.Now()
 		var d net.Dialer
 		conn, dialErr := d.DialContext(ctx, "tcp", dest)
@@ -1124,7 +1124,7 @@ func probeDiagnoseNodeDirect(ctx context.Context, n nodes.Node) (latencyMs int, 
 
 func diagnoseNodeOverUDP(protocol string) bool {
 	switch strings.ToLower(protocol) {
-	case "hysteria2", "hysteria", "tuic", "wireguard", "awg":
+	case "hysteria2", "hysteria", "tuic", "wireguard", "awg", "amneziawg":
 		return true
 	}
 	return false

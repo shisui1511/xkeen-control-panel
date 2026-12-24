@@ -165,6 +165,30 @@ type keyedNode struct {
 	node nodes.Node
 }
 
+// normalizeMyEntryName выполняет stateless-нормализацию старого автоимени
+// "WireGuard-<host>" (или "WireGuard-<host>-<N>") в "AmneziaWG-<host>..."
+// для узлов AmneziaWG, не трогая пользовательские имена и не мутируя state.json.
+func normalizeMyEntryName(savedName string, n nodes.Node) string {
+	trimmed := strings.TrimSpace(savedName)
+	if trimmed == "" {
+		return entryName(n)
+	}
+	if !n.IsAWG() || n.Host == "" {
+		return savedName
+	}
+	oldBase := "WireGuard-" + n.Host
+	if trimmed == oldBase {
+		return "AmneziaWG-" + n.Host
+	}
+	if strings.HasPrefix(trimmed, oldBase+"-") {
+		suffix := trimmed[len(oldBase)+1:]
+		if idx, err := strconv.Atoi(suffix); err == nil && idx > 0 {
+			return "AmneziaWG-" + n.Host + "-" + suffix
+		}
+	}
+	return savedName
+}
+
 // myNodes разбирает записи «Моих узлов» в упорядоченный список. Запись, которая
 // не даёт ровно один узел, и запись с повреждённым id пропускаются: причина
 // (только код) идёт в журнал один раз на разбор, секция остаётся как есть.
@@ -184,10 +208,7 @@ func (s *Service) myNodes(cfg MySourceConfig) []keyedNode {
 			log.Printf("[sources] запись %s источника %s пропущена: %s", utils.SanitizeLogInput(e.ID), MySourceID, utils.SanitizeLogInput(serr.Code))
 			continue
 		}
-		name := e.Name
-		if name == "" {
-			name = entryName(n)
-		}
+		name := normalizeMyEntryName(e.Name, n)
 		// Ключ уникален в секции: узлы с одной идентичностью и разным транспортом
 		// (CDN-фронты) иначе получили бы одинаковый ключ, а интерфейс использует его
 		// как ключ keyed-блока.

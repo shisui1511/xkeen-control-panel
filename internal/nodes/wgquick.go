@@ -3,6 +3,7 @@ package nodes
 import (
 	"bufio"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net"
 	"regexp"
@@ -55,8 +56,9 @@ func ParseWgQuickConf(content string) ([]Node, error) {
 			}
 			wg.AWG = opt
 		}
+		isAWG := len(wg.AWG) > 0 || strings.TrimSpace(wg.AWGVersion) != ""
 		out = append(out, Node{
-			Name:     orDefault(peer.Name, WgQuickPeerName(host, i, len(peers))),
+			Name:     orDefault(peer.Name, TunnelPeerName(host, i, len(peers), isAWG)),
 			Protocol: "wireguard",
 			Host:     host,
 			Port:     port,
@@ -69,9 +71,14 @@ func ParseWgQuickConf(content string) ([]Node, error) {
 	return out, nil
 }
 
-// WgQuickPeerName строит имя для пира без комментария.
-func WgQuickPeerName(host string, index, total int) string {
+// TunnelPeerName строит дефолтное имя безымянного пира WireGuard/AmneziaWG:
+// "AmneziaWG-<host>" при isAWG == true и "WireGuard-<host>" иначе
+// (с суффиксом "-<index+1>" при total > 1).
+func TunnelPeerName(host string, index, total int, isAWG bool) string {
 	name := "WireGuard"
+	if isAWG {
+		name = "AmneziaWG"
+	}
 	if host != "" {
 		name += "-" + host
 	}
@@ -79,6 +86,72 @@ func WgQuickPeerName(host string, index, total int) string {
 		name += "-" + strconv.Itoa(index+1)
 	}
 	return name
+}
+
+// WgQuickPeerName строит имя для обычного пира WireGuard без комментария.
+func WgQuickPeerName(host string, index, total int) string {
+	return TunnelPeerName(host, index, total, false)
+}
+
+func parseWGKeepAliveInt(v int64) (int, bool) {
+	if v < 0 || v > 65535 {
+		return 0, false
+	}
+	return int(v), true
+}
+
+func parseWGKeepAliveString(raw string) (int, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, true
+	}
+	if loStr, hiStr, ok := strings.Cut(s, "-"); ok {
+		lo, err1 := strconv.Atoi(strings.TrimSpace(loStr))
+		hi, err2 := strconv.Atoi(strings.TrimSpace(hiStr))
+		if err1 != nil || err2 != nil || lo < 1 || hi < lo || hi > 65535 {
+			return 0, false
+		}
+		return lo, true
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 || n > 65535 {
+		return 0, false
+	}
+	return n, true
+}
+
+// parseWGKeepAlive разбирает PersistentKeepalive (число, целую строку или
+// диапазон "A-B" вида "25-35" из amnezia-client 5.1.x). Для диапазона
+// 1 <= A <= B <= 65535 возвращает нижнюю границу A; для nil/""/0 — (0, true).
+func parseWGKeepAlive(raw any) (int, bool) {
+	switch v := raw.(type) {
+	case nil:
+		return 0, true
+	case int:
+		return parseWGKeepAliveInt(int64(v))
+	case int64:
+		return parseWGKeepAliveInt(v)
+	case uint64:
+		if v > 65535 {
+			return 0, false
+		}
+		return int(v), true
+	case float64:
+		n := int64(v)
+		if float64(n) != v {
+			return 0, false
+		}
+		return parseWGKeepAliveInt(n)
+	case json.Number:
+		if i, err := v.Int64(); err == nil {
+			return parseWGKeepAliveInt(i)
+		}
+		return 0, false
+	case string:
+		return parseWGKeepAliveString(v)
+	default:
+		return 0, false
+	}
 }
 
 // WgQuickPeer содержит параметры пира, включая общие настройки интерфейса.
@@ -259,6 +332,7 @@ const (
 	DialectClassic WireGuardDialect = "classic"
 	Dialect15      WireGuardDialect = "1.5"
 	Dialect20      WireGuardDialect = "2.0"
+	Dialect30      WireGuardDialect = "3.0"
 	Dialect31      WireGuardDialect = "3.1"
 )
 
@@ -303,7 +377,7 @@ func classifyAWGConflictEntry(k string, v any) (ver string, v3Only, v15Only bool
 		return "", false, false
 	}
 	nk := normAWGKey(k)
-	if nk == "version" {
+	if nk == "version" || nk == "protocolversion" {
 		return strings.TrimSpace(strOf(v)), false, false
 	}
 	if _, ok := awgV3OnlyStringKeys[nk]; ok {
@@ -380,6 +454,12 @@ func DetectWireGuardDialect(awg *AWGOptions) WireGuardDialect {
 
 	// Явная версия в AWGOptions (если указана)
 	ver := strings.ToLower(strings.TrimSpace(awg.Version))
+	if strings.HasPrefix(ver, "3.0") || strings.HasPrefix(ver, "v3.0") {
+		if awg.RandomTrailers != nil || awg.DisableCookies != nil {
+			return Dialect31
+		}
+		return Dialect30
+	}
 	if strings.HasPrefix(ver, "3") || strings.HasPrefix(ver, "v3") {
 		return Dialect31
 	}
@@ -393,11 +473,11 @@ func DetectWireGuardDialect(awg *AWGOptions) WireGuardDialect {
 		return DialectClassic
 	}
 
-	// 1. Параметры диалекта 3.1 (строго v3-поля; I1..I5 относятся к 1.5+)
-	if awg.HeaderProtectionKey != "" ||
+	// 1. Параметры диалекта 3.1 (RandomTrailers/DisableCookies — строго 3.1;
+	// остальные v3-поля без явной версии относятся к 3.1, оба эмитят version: 3).
+	if awg.RandomTrailers != nil || awg.DisableCookies != nil ||
+		awg.HeaderProtectionKey != "" ||
 		awg.ContentPaddingAddition != "" ||
-		awg.RandomTrailers != nil ||
-		awg.DisableCookies != nil ||
 		awg.RekeyAfterTime != "" ||
 		awg.RekeyTimeout != "" ||
 		awg.RejectAfterTime != "" ||
@@ -440,6 +520,8 @@ func InferAWGVersion(awg *AWGOptions) string {
 	switch DetectWireGuardDialect(awg) {
 	case Dialect31:
 		return "3.1"
+	case Dialect30:
+		return "3.0"
 	case Dialect20:
 		return "2.0"
 	case Dialect15:
@@ -546,7 +628,7 @@ func (awg *AWGOptions) Set(key, val string) bool {
 	case "i5":
 		awg.I5 = NormalizeAWGInitPacket(val)
 		return true
-	case "version":
+	case "version", "protocolversion":
 		awg.Version = val
 		return true
 	case "headerprotectionkey":
@@ -704,7 +786,7 @@ func applyWgPeerField(peer *parsedWgPeer, key, lowerKey, val string) {
 	case "allowedips":
 		peer.allowedIPs = appendWgCSV(peer.allowedIPs, val)
 	case "persistentkeepalive", "keepalive":
-		if n, err := strconv.Atoi(val); err == nil && n > 0 {
+		if n, ok := parseWGKeepAlive(val); ok && n > 0 {
 			peer.keepAlive = n
 		}
 	case "ipstack":

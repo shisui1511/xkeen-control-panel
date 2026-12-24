@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 )
 
@@ -98,6 +99,11 @@ func describeMy(appliedRaw, draftRaw json.RawMessage) []configlayer.ChangeRow {
 	var out []configlayer.ChangeRow
 	row := func(kind string, e MyEntry) {
 		label := e.Name
+		if strings.HasPrefix(strings.TrimSpace(label), "WireGuard-") && e.Raw != "" {
+			if n, serr := singleNode(nodes.RecognizeNode(e.Raw)); serr == nil {
+				label = normalizeMyEntryName(label, n)
+			}
+		}
 		if strings.TrimSpace(label) == "" {
 			label = e.ID
 		}

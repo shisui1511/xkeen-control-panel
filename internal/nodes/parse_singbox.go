@@ -422,12 +422,20 @@ func singboxWireGuardIR(ob map[string]any) (wg *WireGuard, host string, port int
 		MTU:                     intOf(ob["mtu"]),
 		Address:                 strListOf(pickAny(ob, "local_address", "address")),
 		AllowedIPs:              strListOf(src["allowed_ips"]),
-		KeepAlive:               intOf(pickAny(src, "persistent_keepalive_interval", "persistent_keepalive", "keepalive")),
 		RemoteDNSResolve:        truthyOf(pickAny(ob, "remote_dns_resolve", "remote-dns-resolve")),
 		RefreshServerIPInterval: intOf(pickAny(ob, "refresh_server_ip_interval", "refresh-server-ip-interval")),
 	}
+	if rawKA := pickAny(src, "persistent_keepalive_interval", "persistent_keepalive", "keepalive"); rawKA != nil {
+		if ka, ok := parseWGKeepAlive(rawKA); ok && ka > 0 {
+			wg.KeepAlive = ka
+		}
+	}
 	if wg.KeepAlive == 0 {
-		wg.KeepAlive = intOf(pickAny(ob, "persistent_keepalive_interval", "persistent_keepalive", "keepalive"))
+		if rawKA := pickAny(ob, "persistent_keepalive_interval", "persistent_keepalive", "keepalive"); rawKA != nil {
+			if ka, ok := parseWGKeepAlive(rawKA); ok && ka > 0 {
+				wg.KeepAlive = ka
+			}
+		}
 	}
 	rawStack := pickAny(ob, "ip_stack", "ip-stack")
 	if sm := mapOf(rawStack); sm != nil {

@@ -484,10 +484,15 @@ func (a *API) xkeenStoplistBlock(r *http.Request, cleanPath string) (word string
 }
 
 // stoplistConflict отвечает 409 xkeen_stoplist_name: в тексте только базовое
-// имя файла и совпавшее слово, без абсолютного пути.
+// имя файла и совпавшее слово (либо шаблон круглых скобок), без абсолютного пути.
 func (a *API) stoplistConflict(w http.ResponseWriter, r *http.Request, cleanPath, word string) {
-	JSONErrorCode(w, http.StatusConflict, "xkeen_stoplist_name",
-		fmt.Sprintf(a.t(r, "config.xkeen_stoplist_name"), filepath.Base(cleanPath), word))
+	var msg string
+	if word == utils.XKeenParenWord {
+		msg = fmt.Sprintf(a.t(r, "config.xkeen_stoplist_parens"), filepath.Base(cleanPath))
+	} else {
+		msg = fmt.Sprintf(a.t(r, "config.xkeen_stoplist_name"), filepath.Base(cleanPath), word)
+	}
+	JSONErrorCode(w, http.StatusConflict, "xkeen_stoplist_name", msg)
 }
 
 func (a *API) ConfigCreate(w http.ResponseWriter, r *http.Request) {

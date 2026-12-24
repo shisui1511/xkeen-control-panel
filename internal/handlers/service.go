@@ -435,7 +435,10 @@ func (a *API) serviceApply(w http.ResponseWriter, r *http.Request) {
 func (a *API) applyKernelLocked(targets ...string) services.ApplyResult {
 	if a.kernelApplier == nil {
 		log.Printf("apply: kernel applier is not configured, restart skipped")
-		res := services.ApplyResult{Outcome: services.ApplySavedKernelStopped}
+		res := services.ApplyResult{
+			Outcome: services.ApplyRestartFailed,
+			Error:   "kernel applier is not configured",
+		}
 		if len(targets) > 0 {
 			res.Kernel = targets[0]
 		}

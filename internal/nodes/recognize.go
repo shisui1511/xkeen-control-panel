@@ -85,7 +85,90 @@ var (
 	// yamlClashKeyRE — верхние ключи Clash-конфига: документ разбирает ParseClash.
 	yamlClashKeyRE = regexp.MustCompile(`(?m)^(?:proxy-groups|proxy-providers|rules|mixed-port|allow-lan)\s*:`)
 	schemeRE       = regexp.MustCompile(`^[a-z][a-z0-9+.-]*$`)
+	shortLocCodeRE = regexp.MustCompile(`^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8})?$`)
 )
+
+// genericFileStems — технические имена файлов, которые не несут локации и не
+// должны подменяться вместо дефолтного имени узла.
+var genericFileStems = map[string]bool{
+	"wg": true, "wg0": true, "wg1": true,
+	"awg": true, "awg0": true, "awg1": true,
+	"config": true, "client": true, "tunnel": true,
+	"vpn": true, "peer": true, "amnezia": true,
+}
+
+func isDefaultTunnelPeerName(n Node) bool {
+	if normProtocol(n.Protocol) != "wireguard" || n.WG == nil {
+		return false
+	}
+	name := strings.TrimSpace(n.Name)
+	if name == "" {
+		return true
+	}
+	for _, prefix := range []string{"AmneziaWG", "WireGuard"} {
+		base := prefix
+		if n.Host != "" {
+			base += "-" + n.Host
+		}
+		if name == base {
+			return true
+		}
+		if strings.HasPrefix(name, base+"-") {
+			if idx, err := strconv.Atoi(name[len(base)+1:]); err == nil && idx > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func extractFileStemForNaming(fileName string) string {
+	s := strings.TrimSpace(fileName)
+	if idx := strings.LastIndexAny(s, `/\`); idx >= 0 {
+		s = s[idx+1:]
+	}
+	for _, ext := range []string{".conf", ".vpn", ".wg", ".txt"} {
+		if len(s) > len(ext) && strings.EqualFold(s[len(s)-len(ext):], ext) {
+			s = s[:len(s)-len(ext)]
+			break
+		}
+	}
+	s = strings.TrimSpace(s)
+	if s == "" || genericFileStems[strings.ToLower(s)] {
+		return ""
+	}
+	if shortLocCodeRE.MatchString(s) {
+		return strings.ToUpper(strings.ReplaceAll(s, "_", "-"))
+	}
+	return s
+}
+
+func applyFileStemNames(file string, nodes []Node) {
+	if file == "" || len(nodes) == 0 {
+		return
+	}
+	stem := extractFileStemForNaming(file)
+	if stem == "" {
+		return
+	}
+	var targets []int
+	for i := range nodes {
+		if isDefaultTunnelPeerName(nodes[i]) {
+			targets = append(targets, i)
+		}
+	}
+	for k, idx := range targets {
+		protoLabel := "WireGuard"
+		if nodes[idx].IsAWG() {
+			protoLabel = "AmneziaWG"
+		}
+		name := stem + " — " + protoLabel
+		if len(targets) > 1 && k > 0 {
+			name += " #" + strconv.Itoa(k+1)
+		}
+		nodes[idx].Name = name
+	}
+}
 
 // Recognize разбирает ввод целиком. Нераспознанное не блокирует остальное:
 // каждая строка или документ даёт URL, узел или ошибку с кодом и номером строки.
@@ -120,7 +203,9 @@ func Recognize(in Input) Recognition {
 
 	r := &recognizer{res: &res}
 	for _, d := range docs {
+		from := len(r.nodes)
 		r.document(d.file, d.content, 0)
+		applyFileStemNames(d.file, r.nodes[from:])
 	}
 	res.Nodes, res.Collapsed = dedupeNodes(r.nodes)
 	return res

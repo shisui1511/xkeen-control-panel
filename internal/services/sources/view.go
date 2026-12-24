@@ -540,7 +540,7 @@ func nodeViewOf(n nodes.Node, key, ref, entryID string, caps nodes.Caps) NodeVie
 		Ref:      ref,
 		EntryID:  entryID,
 		Name:     displayName(n),
-		Protocol: n.Protocol,
+		Protocol: n.DisplayProtocol(),
 		Address:  net.JoinHostPort(n.Host, strconv.Itoa(n.Port)),
 		CredMask: mask,
 		Support: SupportView{
