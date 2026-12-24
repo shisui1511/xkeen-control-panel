@@ -262,11 +262,11 @@
   const navLocked = $derived(busy || reconnecting);
 
   // Замораживаем обновление бокового меню на время установки/отката и ожидания
-  // перезапуска; cleanup $effect гарантирует снятие замка и при размонтировании.
-  $effect(() => {
+  // перезапуска; cleanup attachment гарантирует снятие замка и при размонтировании.
+  function syncNavLock() {
     if (!navLocked) return;
     return lockNav();
-  });
+  }
 
   function kindTone(kind: ReleaseKind): BadgeTone {
     return kind === 'stable' ? 'success' : kind === 'beta' ? 'info' : 'warning';
@@ -495,11 +495,12 @@
 
   async function confirmAndInstall() {
     if (!info) return;
+    const targetVer = normalizePanelVersion(info.latest_version) || info.latest_version;
     const ok = await showConfirm({
       title: $t('settings.update_confirm_title'),
-      objectName: info.latest_version,
+      objectName: `v${targetVer}`,
       message: $t('settings.update_confirm_text', {
-        version: info.latest_version,
+        version: targetVer,
         size: info.download_size ? formatBytes(info.download_size) : '—'
       }),
       confirmLabel: $t('settings.update_install_btn'),
@@ -558,12 +559,15 @@
   }
 
   async function rollback(backup: Backup) {
-    const target = backup.version || $t('settings.backup_unknown_version');
+    const cleanVer = normalizePanelVersion(backup.version);
+    const targetVer = cleanVer || $t('settings.backup_unknown_version');
+    const targetObj = cleanVer ? `v${cleanVer}` : targetVer;
     const ok = await showConfirm({
       title: $t('settings.rollback_confirm_title'),
-      objectName: target,
-      message: $t('settings.rollback_confirm_text', { version: target }),
+      objectName: targetObj,
+      message: $t('settings.rollback_confirm_text', { version: targetVer }),
       confirmLabel: $t('settings.rollback_confirm_btn'),
+      cancelLabel: $t('app.cancel'),
       variant: 'warning'
     });
     if (!ok) return;
@@ -634,7 +638,7 @@
   });
 </script>
 
-<div class="page-sections">
+<div class="page-sections" {@attach syncNavLock}>
   <Section title={$t('settings.update')}>
     <Card variant="rows">
       <div class="field-group">
@@ -890,7 +894,7 @@
 
         {#if auto.last_auto_install}
           {@const last = auto.last_auto_install}
-          <div class="update-state {last.ok ? 'state-ok' : 'state-error'}">
+          <div class={['update-state', last.ok ? 'state-ok' : 'state-error']} role="status">
             {last.ok
               ? $t('settings.update_auto_last_ok', {
                   from: last.from,
@@ -913,15 +917,17 @@
   {/if}
 
   {#if notes.length > 0 && !busy}
-    {@const from = info?.current_version || version}
+    {@const rawFrom = info?.current_version || version}
+    {@const from = normalizePanelVersion(rawFrom)}
+    {@const latestVer = normalizePanelVersion(notes[0].version) || notes[0].version}
     <Section
       title={$t('settings.update_whats_new')}
-      description={notes.length > 1 && from && from !== '...'
+      description={notes.length > 1 && from && rawFrom !== '...'
         ? $tp('settings.update_whats_new_range', notes.length, {
             from: `v${from}`,
-            to: `v${notes[0].version}`
+            to: `v${latestVer}`
           })
-        : $t('settings.update_whats_new_single', { version: `v${notes[0].version}` })}
+        : $t('settings.update_whats_new_single', { version: `v${latestVer}` })}
       testid="update-whats-new"
     >
       <Card variant="rows" class="whats-new">
@@ -982,7 +988,7 @@
                     </span>
                     {#if item.commit}
                       <a
-                        class="commit-link"
+                        class="commit-link tap-zone-44"
                         href={item.commit.url}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -1015,7 +1021,12 @@
 
         {#if compareUrl}
           <div class="digest-footer">
-            <a class="release-link" href={compareUrl} target="_blank" rel="noopener noreferrer">
+            <a
+              class="release-link tap-zone-44"
+              href={compareUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               {notes.length > 1
                 ? $t('settings.update_compare_link')
                 : $t('settings.update_release_page')}
@@ -1143,6 +1154,7 @@
     line-height: var(--leading-normal);
     color: var(--fg-dim);
     margin-top: var(--spacing-0-5);
+    font-variant-numeric: tabular-nums;
   }
 
   .version-val {
@@ -1252,6 +1264,7 @@
     font-size: var(--font-size-xs);
     line-height: var(--leading-normal);
     color: var(--fg-secondary);
+    font-variant-numeric: tabular-nums;
   }
 
   .available-auto {
@@ -1488,8 +1501,10 @@
     display: none;
   }
 
-  .group-head:hover {
-    background: var(--hover);
+  @media (hover: hover) {
+    .group-head:hover {
+      background: var(--hover);
+    }
   }
 
   .group-head:focus-visible {
@@ -1560,6 +1575,9 @@
   :global(.whats-new) code {
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
+    line-height: var(--leading-mono);
+    font-variant-ligatures: none;
+    hyphens: none;
     padding: 1px var(--spacing-1-5);
     border-radius: var(--radius-xs);
     background: var(--surface-tint);
@@ -1569,6 +1587,9 @@
     flex: none;
     font-family: var(--font-family-mono);
     font-size: var(--font-size-2xs);
+    line-height: var(--leading-mono);
+    font-variant-ligatures: none;
+    hyphens: none;
     color: var(--fg-dim);
     text-decoration: none;
     font-variant-numeric: tabular-nums;
@@ -1576,13 +1597,20 @@
     border-radius: var(--radius-xs);
   }
 
-  .commit-link:hover,
   .commit-link:focus-visible,
-  .release-link:hover,
   .release-link:focus-visible {
     color: var(--accent-text);
     text-decoration: underline;
     text-underline-offset: 3px;
+  }
+
+  @media (hover: hover) {
+    .commit-link:hover,
+    .release-link:hover {
+      color: var(--accent-text);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
   }
 
   .digest-more {

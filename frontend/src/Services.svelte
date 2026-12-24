@@ -17,7 +17,9 @@
   import { anyKernelInstalled } from './lib/navCaps';
   import { usePoller } from './lib/poller';
   import Skeleton from './components/Skeleton.svelte';
+  import Badge from './components/Badge.svelte';
   import Button from './components/Button.svelte';
+  import Card from './components/Card.svelte';
   import PageHeader from './PageHeader.svelte';
   import StatusBadge from './components/StatusBadge.svelte';
   import SegmentedControl from './components/SegmentedControl.svelte';
@@ -113,7 +115,34 @@
   let xkeenSetupIncomplete = $state(false);
   let actionLoading = $state<Record<string, boolean>>({});
   let pendingRestartKernel = $state<string | null>(null);
-  let fileInputRefs: Record<string, HTMLInputElement | null> = {};
+
+  function openKernelUpload(name: 'mihomo' | 'xray') {
+    (document.getElementById(`svc-upload-${name}`) as HTMLInputElement | null)?.click();
+  }
+
+  function handleRadioKeydown(event: KeyboardEvent, target: KernelName) {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      void handleSwitchKernel(target);
+      return;
+    }
+    if (
+      event.key === 'ArrowDown' ||
+      event.key === 'ArrowRight' ||
+      event.key === 'ArrowUp' ||
+      event.key === 'ArrowLeft'
+    ) {
+      event.preventDefault();
+      const group = (event.currentTarget as HTMLElement).closest('[role="radiogroup"]');
+      if (!group) return;
+      const radios = Array.from(group.querySelectorAll<HTMLElement>('[role="radio"]'));
+      const idx = radios.indexOf(event.currentTarget as HTMLElement);
+      if (idx === -1 || radios.length < 2) return;
+      const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1;
+      radios[(idx + step + radios.length) % radios.length]?.focus();
+    }
+  }
 
   let kernels = $state<Kernel[]>([]);
   let kernelsLoaded = $state(false);
@@ -740,11 +769,13 @@
     const version = formatKernelVersion(k.latest_version);
     const ok = await showConfirm({
       title: $t('svc.install_stable_confirm_title', { name: displayName }),
+      objectName: `${displayName} ${version}`,
       message: $t('svc.install_stable_confirm_msg', {
         current: formatKernelVersion(k.current_version),
         version
       }),
       confirmLabel: $t('svc.install_stable_confirm', { version }),
+      cancelLabel: $t('app.cancel'),
       variant: 'warning'
     });
     if (ok) await installKernel(name);
@@ -909,7 +940,7 @@
   const installerShown = $derived(
     xkeenInstalled === false || xkeenSetupIncomplete || xkeenInstallOpen
   );
-  $effect(() => {
+  function autoCheckStableXray() {
     if (
       installerShown &&
       xray &&
@@ -919,9 +950,11 @@
       !stableCheckRequested
     ) {
       stableCheckRequested = true;
-      untrack(() => checkKernelUpdate('xray'));
+      untrack(() => {
+        void checkKernelUpdate('xray');
+      });
     }
-  });
+  }
 
   onMount(() => {
     fetchRestartLog();
@@ -938,7 +971,7 @@
   });
 </script>
 
-<div class="container" {@attach pullToRefresh(handleRefreshStatus)}>
+<div class="container" {@attach pullToRefresh(handleRefreshStatus)} {@attach autoCheckStableXray}>
   <PageHeader title={$t('svc.h1')} subtitle={$t('svc.h1_sub')}>
     <Button
       variant="secondary"
@@ -947,16 +980,9 @@
       title={$t('svc.refresh_status')}
       onclick={handleRefreshStatus}
     >
-      <svg
-        width="14"
-        height="14"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-      >
-        <path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5" />
-      </svg>
+      {#if !refreshingStatus}
+        <Icon name="refresh" size={14} />
+      {/if}
       {$t('svc.refresh_status')}
     </Button>
     <!-- Пока XKeen не установлен, главное действие страницы — установка в карточке ниже,
@@ -971,16 +997,9 @@
         checkKernelUpdate('mihomo');
       }}
     >
-      <svg
-        width="14"
-        height="14"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-      >
-        <polyline points="5 12 10 17 20 7" />
-      </svg>
+      {#if !($isKernelChecking || isAnyKernelChecking)}
+        <Icon name="check" size={14} />
+      {/if}
       {$t('svc.check_updates')}
     </Button>
   </PageHeader>
@@ -1036,7 +1055,7 @@
           {/if}
         </div>
       {/snippet}
-      <div class="card card-rows hero-card">
+      <Card variant="rows" class="hero-card">
         <!-- Mutual Exclusive Radio Selector (SRV-02) -->
         <div class="core-radio-wrap">
           <div
@@ -1046,27 +1065,25 @@
             aria-busy={switchingKernelTo !== null}
           >
             <!-- Mihomo Option -->
-            <div class="kernel-card-row" class:active={activeKernel === 'mihomo'}>
+            <div class={['kernel-card-row', { active: activeKernel === 'mihomo' }]}>
               <div
                 role="radio"
                 aria-checked={activeKernel === 'mihomo'}
                 aria-disabled={cardsLocked}
                 title={$isConflict ? $t('kernel.conflict_blocked') : undefined}
                 tabindex="0"
-                class="core-radio-card kernel-card"
-                class:active={activeKernel === 'mihomo'}
-                class:switching={switchingKernelTo === 'mihomo'}
-                onclick={() => handleSwitchKernel('mihomo')}
-                onkeydown={(e) => {
-                  if (e.target !== e.currentTarget) return;
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    handleSwitchKernel('mihomo');
+                class={[
+                  'core-radio-card kernel-card',
+                  {
+                    active: activeKernel === 'mihomo',
+                    switching: switchingKernelTo === 'mihomo'
                   }
-                }}
+                ]}
+                onclick={() => handleSwitchKernel('mihomo')}
+                onkeydown={(e) => handleRadioKeydown(e, 'mihomo')}
               >
                 <div class="radio-indicator">
-                  <span class="radio-dot" class:checked={activeKernel === 'mihomo'}></span>
+                  <span class={['radio-dot', { checked: activeKernel === 'mihomo' }]}></span>
                 </div>
                 <div class="radio-body k-body">
                   <div class="radio-name">
@@ -1077,7 +1094,7 @@
                       </span>
                     {/if}
                     {#if activeKernel === 'mihomo'}
-                      <span class="active-pill">{$t('svc.active_label')}</span>
+                      <Badge tone="emphasis" variant="soft">{$t('svc.active_label')}</Badge>
                     {/if}
                   </div>
                   <div class="radio-desc k-meta">
@@ -1112,55 +1129,53 @@
                   {#if ($capabilities?.mihomo?.process_running || mihomo?.process_status === 'running') && $capabilities?.mihomo?.reachable && !$capabilities?.mihomo?.api_reachable}
                     <a
                       href={editorHash()}
-                      class="badge badge--tag badge-warning mihomo-api-badge-link"
+                      class="badge badge--status badge-warning tap-zone-44"
+                      data-status="warning"
                       title={$t('svc.mihomo_api_unavailable_title')}
                     >
-                      <StatusBadge variant="warning" label={$t('svc.mihomo_api_unavailable')} />
+                      <span class="badge-dot" aria-hidden="true"></span>
+                      {$t('svc.mihomo_api_unavailable')}
                     </a>
                   {/if}
                   {#if !isRunning && kernelInstalled(mihomo?.current_version, 'mihomo')}
-                    <button
-                      type="button"
-                      class="btn btn-primary btn-sm"
+                    <Button
+                      variant="primary"
+                      size="sm"
                       onclick={() => controlService('start')}
                       disabled={cardsLocked}
                       title={$isConflict ? $t('kernel.conflict_blocked') : $t('svc.action_start')}
-                      aria-label={$isConflict
+                      ariaLabel={$isConflict
                         ? `${$t('svc.action_start')}: ${$t('kernel.conflict_blocked')}`
                         : undefined}
                     >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                        <polygon points="5 3 19 12 5 21 5 3" />
-                      </svg>
+                      <Icon name="play" size={12} />
                       {$t('svc.action_start')}
-                    </button>
+                    </Button>
                   {/if}
                 </div>
               {/if}
             </div>
 
             <!-- Xray Option -->
-            <div class="kernel-card-row" class:active={activeKernel === 'xray'}>
+            <div class={['kernel-card-row', { active: activeKernel === 'xray' }]}>
               <div
                 role="radio"
                 aria-checked={activeKernel === 'xray'}
                 aria-disabled={cardsLocked}
                 title={$isConflict ? $t('kernel.conflict_blocked') : undefined}
                 tabindex="0"
-                class="core-radio-card kernel-card"
-                class:active={activeKernel === 'xray'}
-                class:switching={switchingKernelTo === 'xray'}
-                onclick={() => handleSwitchKernel('xray')}
-                onkeydown={(e) => {
-                  if (e.target !== e.currentTarget) return;
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    handleSwitchKernel('xray');
+                class={[
+                  'core-radio-card kernel-card',
+                  {
+                    active: activeKernel === 'xray',
+                    switching: switchingKernelTo === 'xray'
                   }
-                }}
+                ]}
+                onclick={() => handleSwitchKernel('xray')}
+                onkeydown={(e) => handleRadioKeydown(e, 'xray')}
               >
                 <div class="radio-indicator">
-                  <span class="radio-dot" class:checked={activeKernel === 'xray'}></span>
+                  <span class={['radio-dot', { checked: activeKernel === 'xray' }]}></span>
                 </div>
                 <div class="radio-body k-body">
                   <div class="radio-name">
@@ -1171,7 +1186,7 @@
                       </span>
                     {/if}
                     {#if activeKernel === 'xray'}
-                      <span class="active-pill">{$t('svc.active_label')}</span>
+                      <Badge tone="emphasis" variant="soft">{$t('svc.active_label')}</Badge>
                     {/if}
                   </div>
                   <div class="radio-desc k-meta">
@@ -1192,28 +1207,25 @@
               </div>
               {#if !isRunning && kernelInstalled(xray?.current_version, 'xray')}
                 <div class="kernel-card-actions">
-                  <button
-                    type="button"
-                    class="btn btn-primary btn-sm"
+                  <Button
+                    variant="primary"
+                    size="sm"
                     onclick={() => controlService('start')}
                     disabled={cardsLocked}
                     title={$isConflict ? $t('kernel.conflict_blocked') : $t('svc.action_start')}
-                    aria-label={$isConflict
+                    ariaLabel={$isConflict
                       ? `${$t('svc.action_start')}: ${$t('kernel.conflict_blocked')}`
                       : undefined}
                   >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                      <polygon points="5 3 19 12 5 21 5 3" />
-                    </svg>
+                    <Icon name="play" size={12} />
                     {$t('svc.action_start')}
-                  </button>
+                  </Button>
                 </div>
               {/if}
             </div>
           </div>
           <p
-            class="switch-wait-note"
-            class:active={switchingKernelTo !== null}
+            class={['switch-wait-note', { active: switchingKernelTo !== null }]}
             data-testid="kernel-switching-wait"
             aria-live="polite"
           >
@@ -1231,22 +1243,20 @@
         <div class="process-meta-box">
           <div class="meta-item">
             <span class="meta-lbl">{$t('svc.service_label')}:</span>
-            <span class="meta-val">XKeen Supervisor</span>
+            <span class="meta-val">{$t('svc.service_value')}</span>
           </div>
           <div class="meta-item">
             <span class="meta-lbl">PID:</span>
             <span class="meta-val monospace">{xkeenInfo.pid || activeKernelObj?.pid || '—'}</span>
           </div>
           <div class="meta-item">
-            <span class="meta-lbl">
-              {$t('svc.uptime_label', { time: '' }).replace(':', '').trim()}:
-            </span>
+            <span class="meta-lbl">{$t('svc.uptime_title')}:</span>
             <span class="meta-val monospace">
               {activeKernelObj?.uptime || xkeenInfo.uptime || '—'}
             </span>
           </div>
           <div class="meta-item">
-            <span class="meta-lbl">API / Socket:</span>
+            <span class="meta-lbl">{$t('svc.api_socket_label')}:</span>
             <span class="meta-val monospace">
               {apiSocketLabel}
             </span>
@@ -1256,132 +1266,85 @@
         <!-- Actions Toolbar -->
         <div class="card-footer hero-actions">
           {#if isRunning}
-            <button
-              class="btn btn-danger-soft"
-              onclick={() => controlService('stop')}
+            <Button
+              variant="danger-soft"
+              loading={actionLoading['xkeen-stop']}
               disabled={actionLoading['xkeen-stop'] || switchingKernelTo !== null}
               title={$t('svc.action_stop')}
+              onclick={() => controlService('stop')}
             >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-              >
-                <rect x="6" y="5" width="4" height="14" rx="1" /><rect
-                  x="14"
-                  y="5"
-                  width="4"
-                  height="14"
-                  rx="1"
-                />
-              </svg>
+              {#if !actionLoading['xkeen-stop']}
+                <Icon name="stop" size={14} />
+              {/if}
               {$t('svc.action_stop')}
-            </button>
-            <button
-              class="btn btn-secondary"
-              onclick={() => controlService('restart')}
+            </Button>
+            <Button
+              variant="secondary"
+              loading={actionLoading['xkeen-restart']}
               disabled={actionLoading['xkeen-restart'] || cardsLocked}
-              class:btn-loading={actionLoading['xkeen-restart']}
               title={$isConflict ? $t('kernel.conflict_blocked') : $t('svc.action_restart')}
-              aria-label={$isConflict
+              ariaLabel={$isConflict
                 ? `${$t('svc.action_restart')}: ${$t('kernel.conflict_blocked')}`
                 : undefined}
+              onclick={() => controlService('restart')}
             >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-              >
-                <path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5" />
-              </svg>
+              {#if !actionLoading['xkeen-restart']}
+                <Icon name="restart" size={14} />
+              {/if}
               {$t('svc.action_restart')}
-            </button>
+            </Button>
           {:else}
-            <button
-              class="btn btn-primary"
-              data-testid="hero-start"
-              onclick={() => controlService('start')}
+            <Button
+              variant="primary"
+              testid="hero-start"
+              loading={actionLoading['xkeen-start']}
               disabled={actionLoading['xkeen-start'] || !!startBlockedReason || cardsLocked}
-              class:btn-loading={actionLoading['xkeen-start']}
               title={startDisabledReason ?? $t('svc.action_start')}
-              aria-label={startDisabledReason
+              ariaLabel={startDisabledReason
                 ? `${$t('svc.action_start')}: ${startDisabledReason}`
                 : undefined}
+              onclick={() => controlService('start')}
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                <polygon points="5 3 19 12 5 21 5 3" />
-              </svg>
+              {#if !actionLoading['xkeen-start']}
+                <Icon name="play" size={14} />
+              {/if}
               {$t('svc.action_start')}
-            </button>
+            </Button>
           {/if}
 
           {#if activeKernel === 'mihomo'}
-            <button
-              class="btn btn-secondary"
-              onclick={() => onSwitchTab('proxies')}
+            <Button
+              variant="secondary"
               title={$t('svc.api_test')}
+              onclick={() => onSwitchTab('proxies')}
             >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-              >
-                <circle cx="12" cy="12" r="9" /><path d="M12 3a14 14 0 0 1 0 18" />
-              </svg>
+              <Icon name="proxies" size={14} />
               {$t('svc.api_test')}
-            </button>
+            </Button>
           {/if}
 
-          <button
-            class="btn btn-secondary"
-            onclick={() => onSwitchTab('logs')}
-            title={$t('svc.logs')}
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline
-                points="14 2 14 8 20 8"
-              /><line x1="16" y1="13" x2="8" y2="13" /><line
-                x1="16"
-                y1="17"
-                x2="8"
-                y2="17"
-              /><polyline points="10 9 9 9 8 9" />
-            </svg>
+          <Button variant="secondary" title={$t('svc.logs')} onclick={() => onSwitchTab('logs')}>
+            <Icon name="logs" size={14} />
             {$t('svc.logs')}
-          </button>
+          </Button>
 
           {#if activeKernel === 'mihomo' && $capabilities?.mihomo?.is_insecure_lan}
-            <button
-              class="btn btn-warning-soft"
-              onclick={() => (window.location.hash = constructorHash())}
+            <Button
+              variant="warning-soft"
               title={$t('mihomo.migrate_banner_body')}
+              onclick={() => (window.location.hash = constructorHash())}
             >
-              ⚠ {$t('mihomo.controller_mode_insecure')}
-            </button>
+              <Icon name="warning" size={14} />
+              {$t('mihomo.controller_mode_insecure')}
+            </Button>
           {/if}
         </div>
-      </div>
+      </Card>
     </Section>
 
     <!-- Updates & Channels Card (35%) -->
     <Section title={$t('svc.updates_title')} description={$t('svc.updates_desc')}>
-      <div class="card card-rows updates-card">
+      <Card variant="rows" class="updates-card">
         <!-- Channel Selector -->
         <div class="channel-row">
           <span class="channel-lbl">{$t('svc.channel_label')}</span>
@@ -1408,26 +1371,17 @@
         {#if pendingRestartKernel}
           <div class="kernel-restart-banner">
             <div class="banner-content">
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-              >
-                <circle cx="12" cy="12" r="10" />
-                <line x1="12" y1="8" x2="12" y2="12" />
-                <line x1="12" y1="16" x2="12.01" y2="16" />
-              </svg>
+              <Icon name="info" size={15} />
               <span>
                 {$t('svc.restart_needed_banner', {
                   name: pendingRestartKernel === 'xray' ? 'Xray' : 'Mihomo'
                 })}
               </span>
             </div>
-            <button
-              class="btn btn-sm btn-primary"
+            <Button
+              variant="primary"
+              size="sm"
+              loading={actionLoading['xkeen-restart']}
               onclick={async () => {
                 await controlService('restart');
                 pendingRestartKernel = null;
@@ -1436,7 +1390,7 @@
               title={$isConflict ? $t('kernel.conflict_blocked') : undefined}
             >
               {$t('svc.restart_now')}
-            </button>
+            </Button>
           </div>
         {/if}
 
@@ -1459,7 +1413,7 @@
                 {/if}
               </div>
               {#if kernelsLoaded && (mihomo?.message || mihomo?.note_kind) && (mihomo.status === 'failed' || mihomo.status === 'idle')}
-                <p class="update-hint" class:update-hint-error={mihomo.status === 'failed'}>
+                <p class={['update-hint', { 'update-hint-error': mihomo.status === 'failed' }]}>
                   {kernelHint(mihomo)}
                 </p>
               {/if}
@@ -1479,64 +1433,59 @@
             </div>
             <div class="update-actions">
               {#if mihomo && showInstallStable(mihomo)}
-                <button
-                  class="btn btn-sm btn-secondary"
-                  data-testid="install-stable-mihomo"
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  testid="install-stable-mihomo"
                   onclick={() => installStable('mihomo')}
                   title={$t('svc.install_stable')}
                 >
                   {$t('svc.install_stable')}
-                </button>
+                </Button>
               {/if}
               {#if mihomo?.has_update}
-                <button
-                  class="btn btn-sm btn-primary"
+                <Button
+                  variant="primary"
+                  size="sm"
                   onclick={() => installKernel('mihomo')}
                   disabled={mihomo.status === 'downloading' || mihomo.status === 'installing'}
                   title={$t('svc.install_update')}
                 >
                   {$t(stageLabelKey(mihomo) ?? 'svc.install_update')}
-                </button>
+                </Button>
               {:else if !mihomo?.current_version || mihomo.current_version === 'not installed'}
-                <button
-                  class="btn btn-sm btn-primary"
+                <Button
+                  variant="primary"
+                  size="sm"
                   onclick={() => installKernel('mihomo')}
                   disabled={mihomo?.status === 'downloading' || mihomo?.status === 'installing'}
                   title={$t('svc.install_kernel')}
                 >
                   {$t((mihomo ? stageLabelKey(mihomo) : null) ?? 'svc.install_kernel')}
-                </button>
+                </Button>
               {:else if !mihomo || !showInstallStable(mihomo)}
                 {@const busyLabel = stageLabelKey(mihomo)}
-                <button
-                  class={['btn btn-sm btn-secondary', { 'btn-icon-only': !busyLabel }]}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  iconOnly={!busyLabel}
                   onclick={() => installKernel('mihomo')}
                   disabled={mihomo?.status === 'downloading' || mihomo?.status === 'installing'}
                   title={$t(busyLabel ?? 'svc.reinstall_tooltip')}
-                  aria-label={$t(busyLabel ?? 'svc.reinstall')}
+                  ariaLabel={$t(busyLabel ?? 'svc.reinstall')}
                 >
-                  <svg
-                    width="13"
-                    height="13"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                  >
-                    <path d="M21 2v6h-6" />
-                    <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-                    <path d="M3 22v-6h6" />
-                    <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
-                  </svg>
+                  <Icon name="refresh" size={13} />
                   {#if busyLabel}{$t(busyLabel)}{/if}
-                </button>
+                </Button>
               {/if}
 
               {#if mihomo && rollbackVisible(mihomo)}
                 {@const rollback = rollbackLabel(mihomo)}
-                <button
-                  class="btn btn-sm btn-secondary"
-                  data-testid="rollback-mihomo"
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  testid="rollback-mihomo"
+                  loading={actionLoading['rollback-mihomo']}
                   onclick={() => rollbackKernel('mihomo')}
                   disabled={mihomo.status === 'downloading' ||
                     mihomo.status === 'installing' ||
@@ -1546,54 +1495,39 @@
                         version: formatKernelVersion(mihomo.backup_version)
                       })
                     : $t('svc.rollback_tooltip')}
-                  aria-label={$t(rollback.key, rollback.params)}
+                  ariaLabel={$t(rollback.key, rollback.params)}
                 >
-                  <svg
-                    width="13"
-                    height="13"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                  >
-                    <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-                    <path d="M3 3v5h5" />
-                  </svg>
+                  {#if !actionLoading['rollback-mihomo']}
+                    <Icon name="restart" size={13} />
+                  {/if}
                   {$t(rollback.key, rollback.params)}
-                </button>
+                </Button>
               {/if}
 
               <input
                 id="svc-upload-mihomo"
                 name="svc_upload_mihomo"
                 type="file"
-                bind:this={fileInputRefs['mihomo']}
                 hidden
                 onchange={(e) => handleUploadSelected('mihomo', e)}
                 accept=".gz,.zip,application/octet-stream,*"
               />
-              <button
-                class="btn btn-sm btn-secondary btn-icon-only"
-                onclick={() => fileInputRefs['mihomo']?.click()}
+              <Button
+                variant="secondary"
+                size="sm"
+                iconOnly
+                loading={actionLoading['upload-mihomo']}
+                onclick={() => openKernelUpload('mihomo')}
                 disabled={mihomo?.status === 'downloading' ||
                   mihomo?.status === 'installing' ||
                   actionLoading['upload-mihomo']}
                 title={$t('svc.upload_kernel_tooltip')}
-                aria-label={$t('svc.upload_kernel')}
+                ariaLabel={$t('svc.upload_kernel')}
               >
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                >
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="17 8 12 3 7 8" />
-                  <line x1="12" y1="3" x2="12" y2="15" />
-                </svg>
-              </button>
+                {#if !actionLoading['upload-mihomo']}
+                  <Icon name="upload" size={13} />
+                {/if}
+              </Button>
             </div>
           </div>
 
@@ -1614,7 +1548,7 @@
                 {/if}
               </div>
               {#if kernelsLoaded && (xray?.message || xray?.note_kind) && (xray.status === 'failed' || xray.status === 'idle')}
-                <p class="update-hint" class:update-hint-error={xray.status === 'failed'}>
+                <p class={['update-hint', { 'update-hint-error': xray.status === 'failed' }]}>
                   {kernelHint(xray)}
                 </p>
               {/if}
@@ -1634,64 +1568,59 @@
             </div>
             <div class="update-actions">
               {#if xray && showInstallStable(xray)}
-                <button
-                  class="btn btn-sm btn-secondary"
-                  data-testid="install-stable-xray"
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  testid="install-stable-xray"
                   onclick={() => installStable('xray')}
                   title={$t('svc.install_stable')}
                 >
                   {$t('svc.install_stable')}
-                </button>
+                </Button>
               {/if}
               {#if xray?.has_update}
-                <button
-                  class="btn btn-sm btn-primary"
+                <Button
+                  variant="primary"
+                  size="sm"
                   onclick={() => installKernel('xray')}
                   disabled={xray.status === 'downloading' || xray.status === 'installing'}
                   title={$t('svc.install_update')}
                 >
                   {$t(stageLabelKey(xray) ?? 'svc.install_update')}
-                </button>
+                </Button>
               {:else if !xray?.current_version || xray.current_version === 'not installed'}
-                <button
-                  class="btn btn-sm btn-primary"
+                <Button
+                  variant="primary"
+                  size="sm"
                   onclick={() => installKernel('xray')}
                   disabled={xray?.status === 'downloading' || xray?.status === 'installing'}
                   title={$t('svc.install_kernel')}
                 >
                   {$t((xray ? stageLabelKey(xray) : null) ?? 'svc.install_kernel')}
-                </button>
+                </Button>
               {:else if !xray || !showInstallStable(xray)}
                 {@const busyLabel = stageLabelKey(xray)}
-                <button
-                  class={['btn btn-sm btn-secondary', { 'btn-icon-only': !busyLabel }]}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  iconOnly={!busyLabel}
                   onclick={() => installKernel('xray')}
                   disabled={xray?.status === 'downloading' || xray?.status === 'installing'}
                   title={$t(busyLabel ?? 'svc.reinstall_tooltip')}
-                  aria-label={$t(busyLabel ?? 'svc.reinstall')}
+                  ariaLabel={$t(busyLabel ?? 'svc.reinstall')}
                 >
-                  <svg
-                    width="13"
-                    height="13"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                  >
-                    <path d="M21 2v6h-6" />
-                    <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-                    <path d="M3 22v-6h6" />
-                    <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
-                  </svg>
+                  <Icon name="refresh" size={13} />
                   {#if busyLabel}{$t(busyLabel)}{/if}
-                </button>
+                </Button>
               {/if}
 
               {#if xray && rollbackVisible(xray)}
                 {@const rollback = rollbackLabel(xray)}
-                <button
-                  class="btn btn-sm btn-secondary"
-                  data-testid="rollback-xray"
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  testid="rollback-xray"
+                  loading={actionLoading['rollback-xray']}
                   onclick={() => rollbackKernel('xray')}
                   disabled={xray.status === 'downloading' ||
                     xray.status === 'installing' ||
@@ -1701,58 +1630,43 @@
                         version: formatKernelVersion(xray.backup_version)
                       })
                     : $t('svc.rollback_tooltip')}
-                  aria-label={$t(rollback.key, rollback.params)}
+                  ariaLabel={$t(rollback.key, rollback.params)}
                 >
-                  <svg
-                    width="13"
-                    height="13"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                  >
-                    <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-                    <path d="M3 3v5h5" />
-                  </svg>
+                  {#if !actionLoading['rollback-xray']}
+                    <Icon name="restart" size={13} />
+                  {/if}
                   {$t(rollback.key, rollback.params)}
-                </button>
+                </Button>
               {/if}
 
               <input
                 id="svc-upload-xray"
                 name="svc_upload_xray"
                 type="file"
-                bind:this={fileInputRefs['xray']}
                 hidden
                 onchange={(e) => handleUploadSelected('xray', e)}
                 accept=".gz,.zip,application/octet-stream,*"
               />
-              <button
-                class="btn btn-sm btn-secondary btn-icon-only"
-                onclick={() => fileInputRefs['xray']?.click()}
+              <Button
+                variant="secondary"
+                size="sm"
+                iconOnly
+                loading={actionLoading['upload-xray']}
+                onclick={() => openKernelUpload('xray')}
                 disabled={xray?.status === 'downloading' ||
                   xray?.status === 'installing' ||
                   actionLoading['upload-xray']}
                 title={$t('svc.upload_kernel_tooltip')}
-                aria-label={$t('svc.upload_kernel')}
+                ariaLabel={$t('svc.upload_kernel')}
               >
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                >
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="17 8 12 3 7 8" />
-                  <line x1="12" y1="3" x2="12" y2="15" />
-                </svg>
-              </button>
+                {#if !actionLoading['upload-xray']}
+                  <Icon name="upload" size={13} />
+                {/if}
+              </Button>
             </div>
           </div>
         </div>
-      </div>
+      </Card>
     </Section>
   </div>
 
@@ -1777,7 +1691,7 @@
           <StatusBadge variant={watchdogBadge.variant} label={$t(watchdogBadge.labelKey)} />
         {/if}
       {/snippet}
-      <div class="card watchdog-card">
+      <Card class="watchdog-card">
         {#if statusPollError}
           <p class="card-subtitle watchdog-stale-text">{$t('watchdog.stale_note')}</p>
         {/if}
@@ -1799,8 +1713,10 @@
           {:else}
             <div class="watchdog-content">
               <div
-                class="watchdog-row"
-                class:watchdog-interception-alert={watchdogStatus.interception_active}
+                class={[
+                  'watchdog-row',
+                  { 'watchdog-interception-alert': watchdogStatus.interception_active }
+                ]}
               >
                 <span class="watchdog-label">
                   {$t(
@@ -1840,7 +1756,7 @@
         {:else}
           <p class="card-subtitle">{$t('watchdog.unavailable')}</p>
         {/if}
-      </div>
+      </Card>
     </Section>
   </div>
 
@@ -1858,37 +1774,26 @@
       )}
     >
       {#snippet meta()}
-        {#if restartLog.length > 0}
-          <button
-            class="btn btn-sm btn-secondary"
+        {#if restartLog.length > 5}
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-expanded={restartLogExpanded}
+            aria-controls="svc-restart-log"
             onclick={() => (restartLogExpanded = !restartLogExpanded)}
           >
             {restartLogExpanded ? $t('svc.log_collapse') : $t('svc.log_expand')}
-          </button>
+          </Button>
         {/if}
       {/snippet}
-      <div class="card card-rows restart-card">
+      <Card variant="rows" class="restart-card">
         {#if restartLog.length === 0}
-          <div class="empty-state">
-            <svg
-              width="32"
-              height="32"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-            >
-              <circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" />
-            </svg>
-            <p>{$t('svc.restart_log_empty')}</p>
-          </div>
+          <div class="card-empty">{$t('svc.restart_log_empty')}</div>
         {:else}
-          <div class="restart-log">
+          <div id="svc-restart-log" class="restart-log">
             {#each Array.isArray(restartLog) ? (restartLogExpanded ? restartLog : restartLog.slice(0, 5)) : [] as entry, i (i)}
               <div
-                class="log-entry"
-                class:log-success={entry.success}
-                class:log-fail={!entry.success}
+                class={['log-entry', { 'log-success': entry.success, 'log-fail': !entry.success }]}
               >
                 <div class="log-meta">
                   <span class="log-action">{formatAction(entry.action)}</span>
@@ -1910,12 +1815,12 @@
             {/each}
           </div>
         {/if}
-      </div>
+      </Card>
     </Section>
 
     <!-- Entware System Services Status (SRV-03) -->
     <Section title={$t('svc.entware_services')} description={$t('svc.entware_desc')}>
-      <div class="card card-rows entware-card">
+      <Card variant="rows" class="entware-card">
         <div class="entware-list">
           <div class="entware-item">
             <div class="entware-info">
@@ -1936,7 +1841,7 @@
             />
           </div>
         </div>
-      </div>
+      </Card>
     </Section>
   </div>
 </div>
@@ -1970,11 +1875,6 @@
     padding-left: var(--spacing-5);
   }
 
-  .mihomo-api-badge-link {
-    display: inline-flex;
-    text-decoration: none;
-  }
-
   /* 2-Section Grid Layout (SRV-01) */
   .services-top-grid {
     display: grid;
@@ -2001,7 +1901,7 @@
   }
 
   /* Hero: секция «Активное ядро» — список ядер, полоса процесса, подвал действий */
-  .hero-card {
+  .services-top-grid :global(.hero-card) {
     display: flex;
     flex-direction: column;
   }
@@ -2040,8 +1940,9 @@
     gap: var(--spacing-3);
     padding: var(--spacing-3-5) var(--card-pad);
     cursor: pointer;
+    touch-action: manipulation;
     text-align: left;
-    transition: background var(--transition-fast);
+    transition: background-color var(--transition-fast);
     font-family: inherit;
   }
 
@@ -2059,8 +1960,10 @@
     flex-shrink: 0;
   }
 
-  .core-radio-card:hover:not([aria-disabled='true']) {
-    background: var(--hover);
+  @media (hover: hover) {
+    .core-radio-card:hover:not([aria-disabled='true']) {
+      background: var(--hover);
+    }
   }
 
   .core-radio-card:focus-visible {
@@ -2127,34 +2030,31 @@
   .radio-name {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: var(--spacing-2);
     font-size: var(--font-size-base);
     font-weight: 600;
+    line-height: var(--leading-tight);
     color: var(--fg-primary);
-  }
-
-  .active-pill {
-    font-size: var(--font-size-xs);
-    font-weight: 600;
-    padding: 1px var(--spacing-2);
-    border-radius: var(--radius-full);
-    background: var(--accent-soft);
-    color: var(--accent-text);
   }
 
   .radio-desc {
     font-size: var(--font-size-xs);
+    line-height: var(--leading-mono);
     color: var(--fg-secondary);
     margin-top: var(--spacing-0-5);
     font-family: var(--font-family-mono);
+    font-variant-numeric: tabular-nums;
+    font-variant-ligatures: none;
+    hyphens: none;
   }
 
   /* Process Meta Box */
-  /* Полоса метаданных процесса: ячейки с тонкими разделителями вместо
-     вложенной панели с рамкой. */
+  /* Полоса метаданных процесса: сетка 2×2 (или 4 в ряд на широких экранах >=1440px)
+     с чистыми разделителями без рваного переноса 3+1 и лишних линий у левого края. */
   .process-meta-box {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .meta-item {
@@ -2163,21 +2063,40 @@
     gap: var(--spacing-0-5);
     min-width: 0;
     padding: var(--spacing-3) var(--card-pad);
+  }
+
+  .meta-item:nth-child(even) {
     border-left: 1px solid var(--border);
   }
 
-  .meta-item:first-child {
-    border-left: 0;
+  .meta-item:nth-child(n + 3) {
+    border-top: 1px solid var(--border);
+  }
+
+  @media (min-width: 1440px) {
+    .process-meta-box {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .meta-item:nth-child(n + 3) {
+      border-top: 0;
+    }
+
+    .meta-item + .meta-item {
+      border-left: 1px solid var(--border);
+    }
   }
 
   .meta-lbl {
     font-size: var(--font-size-xs);
     font-weight: 500;
+    line-height: var(--leading-normal);
     color: var(--fg-secondary);
   }
 
   .meta-val {
     font-size: var(--font-size-sm);
+    line-height: var(--leading-tight);
     color: var(--fg-primary);
     font-weight: 600;
     overflow-wrap: anywhere;
@@ -2185,6 +2104,9 @@
 
   .monospace {
     font-family: var(--font-family-mono);
+    font-variant-numeric: tabular-nums;
+    font-variant-ligatures: none;
+    hyphens: none;
   }
 
   /* Hero Actions */
@@ -2193,7 +2115,7 @@
   }
 
   /* Updates Card */
-  .updates-card {
+  .services-top-grid :global(.updates-card) {
     min-width: 0;
   }
 
@@ -2219,6 +2141,7 @@
   .channel-lbl {
     font-size: var(--font-size-sm);
     font-weight: 500;
+    line-height: var(--leading-tight);
     color: var(--fg-primary);
   }
 
@@ -2226,6 +2149,7 @@
     margin: calc(-1 * var(--spacing-1)) 0 0;
     padding: 0 var(--card-pad) var(--spacing-3);
     font-size: var(--font-size-xs);
+    line-height: var(--leading-normal);
     color: var(--warning);
   }
 
@@ -2233,6 +2157,7 @@
     margin: var(--spacing-0-5) 0 0;
     padding: 0;
     font-size: var(--font-size-xs);
+    line-height: var(--leading-normal);
     color: var(--fg-secondary);
     /* Ошибка проверки обновлений несёт URL без пробелов: без переноса он шире 390 px */
     overflow-wrap: anywhere;
@@ -2246,11 +2171,13 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: var(--spacing-3);
     padding: var(--spacing-2-5) var(--card-pad);
     background: var(--accent-soft);
     border-top: 1px solid var(--border);
     font-size: var(--font-size-sm);
+    line-height: var(--leading-normal);
   }
 
   .banner-content {
@@ -2283,20 +2210,26 @@
   .update-name {
     font-size: var(--font-size-base);
     font-weight: 600;
+    line-height: var(--leading-tight);
     color: var(--fg-primary);
   }
 
   .update-version {
     font-size: var(--font-size-xs);
+    line-height: var(--leading-mono);
     color: var(--fg-secondary);
     margin-top: var(--spacing-0-5);
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: var(--spacing-1-5);
   }
 
   .update-version > span:first-child {
     font-family: var(--font-family-mono);
+    font-variant-numeric: tabular-nums;
+    font-variant-ligatures: none;
+    hyphens: none;
   }
 
   .update-actions {
@@ -2307,17 +2240,6 @@
   }
 
   /* Restart Log & Entware Section */
-  .empty-state {
-    padding: var(--spacing-8) var(--spacing-4);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    color: var(--fg-dim);
-    gap: var(--spacing-2);
-    font-size: var(--font-size-sm);
-  }
-
   .restart-log {
     display: flex;
     flex-direction: column;
@@ -2341,25 +2263,32 @@
   .log-meta {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: var(--spacing-2);
   }
 
   .log-action {
     font-weight: 600;
     font-size: var(--font-size-sm);
+    line-height: var(--leading-tight);
     color: var(--fg-primary);
   }
 
   .log-ts {
     font-size: var(--font-size-xs);
+    line-height: var(--leading-mono);
     color: var(--fg-dim);
     margin-left: auto;
   }
 
   .log-output {
     margin: var(--spacing-1-5) 0 0;
+    font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
-    color: var(--fg-dim);
+    line-height: var(--leading-mono);
+    font-variant-ligatures: none;
+    hyphens: none;
+    color: var(--fg-secondary);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     max-height: 120px;
@@ -2394,11 +2323,13 @@
     overflow-wrap: anywhere;
     font-size: var(--font-size-sm);
     font-weight: 600;
+    line-height: var(--leading-mono);
     color: var(--fg-primary);
   }
 
   .entware-desc {
     font-size: var(--font-size-xs);
+    line-height: var(--leading-normal);
     color: var(--fg-secondary);
     margin-top: var(--spacing-0-5);
   }
@@ -2431,6 +2362,8 @@
 
   .watchdog-row {
     font-size: var(--font-size-sm);
+    line-height: var(--leading-normal);
+    font-variant-numeric: tabular-nums;
     color: var(--fg-primary);
   }
 
@@ -2442,6 +2375,9 @@
   .watchdog-error-row {
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
+    line-height: var(--leading-mono);
+    font-variant-ligatures: none;
+    hyphens: none;
     color: var(--danger);
     word-break: break-word;
     white-space: pre-wrap;
@@ -2480,7 +2416,12 @@
 
   /* Версия ядра рядом с названием в выборе активного ядра */
   .k-ver {
+    font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
     font-weight: 400;
+    line-height: var(--leading-mono);
+    font-variant-numeric: tabular-nums;
+    font-variant-ligatures: none;
+    hyphens: none;
   }
 </style>
