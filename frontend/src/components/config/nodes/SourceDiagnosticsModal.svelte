@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { t } from '../../../i18n';
   import { showToast } from '../../../stores';
+  import Button from '../../Button.svelte';
   import Modal from '../../Modal.svelte';
   import Tabs from '../../Tabs.svelte';
   import SegmentedControl from '../../SegmentedControl.svelte';
@@ -159,14 +160,15 @@
       <div class="alert alert-error dg-alert" role="alert" data-testid="nodes-diag-error">
         <Icon name="warning" size={16} class="dg-alert-icon" />
         <span>{$t('cfg.nodes.diag_error')}</span>
-        <button
-          type="button"
-          class="btn btn-secondary btn-sm dg-retry"
-          data-testid="nodes-diag-retry"
+        <Button
+          variant="secondary"
+          size="sm"
+          class="dg-retry"
+          testid="nodes-diag-retry"
           onclick={() => void load()}
         >
           {$t('cfg.nodes.retry')}
-        </button>
+        </Button>
       </div>
     {:else if diag === null || diag.empty}
       <p class="dg-empty" data-testid="nodes-diag-empty">{$t('cfg.nodes.diag_empty')}</p>
@@ -188,6 +190,14 @@
               skipped: skipped.length
             })}
           </p>
+          {#if (diag.report.collapsed ?? 0) > 0}
+            <p class="dg-hint" data-testid="nodes-diag-collapsed">
+              {$t('cfg.nodes.diag_unique_collapsed', {
+                unique: diag.report.unique,
+                collapsed: diag.report.collapsed
+              })}
+            </p>
+          {/if}
           {#if !responded}
             <p class="dg-hint" data-testid="nodes-diag-no-response">
               {$t('cfg.nodes.diag_no_response')}
@@ -221,14 +231,14 @@
             </table>
             {#if skipped.length > limit}
               <div>
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-sm"
-                  data-testid="nodes-diag-more"
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  testid="nodes-diag-more"
                   onclick={() => (limit += PAGE_STEP)}
                 >
                   {$t('cfg.nodes.show_more', { n: PAGE_STEP })}
-                </button>
+                </Button>
               </div>
             {/if}
           {/if}
@@ -245,15 +255,15 @@
               tabindex="0"
               aria-label={$t('cfg.nodes.diag_headers_label')}>{headersText}</pre>
             <div>
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                data-testid="nodes-diag-copy"
+              <Button
+                variant="secondary"
+                size="sm"
+                testid="nodes-diag-copy"
                 onclick={() => void copy(headersText)}
               >
                 <Icon name="copy" size={14} />
                 {$t('cfg.nodes.copy')}
-              </button>
+              </Button>
             </div>
           {/if}
         </div>
@@ -274,15 +284,15 @@
               </p>
             {/if}
             <div>
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                data-testid="nodes-diag-copy"
+              <Button
+                variant="secondary"
+                size="sm"
+                testid="nodes-diag-copy"
                 onclick={() => void copy(bodyText)}
               >
                 <Icon name="copy" size={14} />
                 {$t('cfg.nodes.copy')}
-              </button>
+              </Button>
             </div>
           {/if}
         </div>
@@ -328,7 +338,7 @@
     flex-shrink: 0;
   }
 
-  .dg-retry {
+  .dg-alert :global(.dg-retry) {
     margin-left: auto;
   }
 
@@ -337,6 +347,7 @@
   .dg-meta {
     margin: 0;
     font-size: var(--font-size-base);
+    font-variant-numeric: tabular-nums;
     color: var(--fg-dim);
     overflow-wrap: anywhere;
   }
@@ -355,6 +366,7 @@
   .dg-summary {
     margin: 0;
     font-size: var(--font-size-base);
+    font-variant-numeric: tabular-nums;
     color: var(--fg-secondary);
     overflow-wrap: anywhere;
   }
@@ -395,6 +407,7 @@
 
   .dg-col-line {
     width: 56px;
+    font-variant-numeric: tabular-nums;
   }
 
   .dg-col-reason {

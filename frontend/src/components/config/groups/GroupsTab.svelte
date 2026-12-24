@@ -302,9 +302,16 @@
   }
 
   .groups-list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--grid-gap);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--spacing-3);
+    align-items: start;
     min-width: 0;
+  }
+
+  @media (min-width: 1440px) {
+    .groups-list {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr));
+    }
   }
 </style>

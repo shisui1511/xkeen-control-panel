@@ -5,6 +5,7 @@
   import { cleanLegacy, legacyErrorReason } from '../../lib/configLegacy';
   import {
     visibleNotices,
+    mergedVisibleNotices,
     mergeTwinNotices,
     dismissNotice,
     handleLayerError,
@@ -116,18 +117,29 @@
     if (n.id.startsWith('source_network:')) {
       // Рабочий снимок упоминается, только если он был (у нового источника его нет)
       const snapshot = p.date ? ' ' + $t('cfg.notice.network_snapshot', { date: day }) : '';
+      const isServerError = p.code === 'server_error';
       // Обновление выключено: повтора не будет, срок не обещается
       if (p.no_retry) {
         return {
           notice: n,
           tone: 'warning',
-          text: $t('cfg.notice.source_network_no_retry', { name }) + snapshot
+          text:
+            $t(
+              isServerError
+                ? 'cfg.notice.source_server_error_no_retry'
+                : 'cfg.notice.source_network_no_retry',
+              { name }
+            ) + snapshot
         };
       }
       return {
         notice: n,
         tone: 'warning',
-        text: $t('cfg.notice.source_network', { name, in: inText(retryMinutes(p)) }) + snapshot
+        text:
+          $t(isServerError ? 'cfg.notice.source_server_error' : 'cfg.notice.source_network', {
+            name,
+            in: inText(retryMinutes(p))
+          }) + snapshot
       };
     }
     if (n.id.startsWith('source_kernel_refused:')) {
@@ -430,14 +442,14 @@
   }
 
   // Уведомления о связи и об отказе провайдера сервер ведёт по одному на ядро, а в тексте
-  // ядра нет: mergeTwinNotices сливает совпадающие записи в одну группу (как и badgeTotal),
+  // ядра нет: $mergedVisibleNotices сливает совпадающие записи в одну группу (как и badgeTotal),
   // а крестик закрытия снимает все ids группы разом
   const shown = $derived.by(() => {
-    const base = filtered
-      ? $visibleNotices.filter((n) => prefixes?.some((p) => n.id.startsWith(p)))
-      : $visibleNotices;
+    const groups = filtered
+      ? mergeTwinNotices($visibleNotices.filter((n) => prefixes?.some((p) => n.id.startsWith(p))))
+      : $mergedVisibleNotices;
     const out: Shown[] = [];
-    for (const group of mergeTwinNotices(base)) {
+    for (const group of groups) {
       const d = describe(group.notice);
       if (d === null) continue;
       out.push({ ...d, ids: group.ids });

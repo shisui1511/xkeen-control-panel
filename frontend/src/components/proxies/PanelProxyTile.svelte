@@ -58,7 +58,9 @@
     anytls: 'AnyTLS',
     socks5: 'Socks5',
     http: 'HTTP',
-    wireguard: 'WG'
+    wireguard: 'WG',
+    amneziawg: 'AWG',
+    awg: 'AWG'
   };
 
   function protoLabel(proto: string | undefined): string {

@@ -525,7 +525,7 @@
     }
   }
 
-  @media (min-width: 1024px) {
+  @media (min-width: 769px) {
     .setup-page {
       max-width: 720px;
       margin-inline: auto;

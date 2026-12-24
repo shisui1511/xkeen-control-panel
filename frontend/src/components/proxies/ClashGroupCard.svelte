@@ -107,7 +107,9 @@
     anytls: 'AnyTLS',
     socks5: 'Socks5',
     http: 'HTTP',
-    wireguard: 'WG'
+    wireguard: 'WG',
+    amneziawg: 'AWG',
+    awg: 'AWG'
   };
 
   const GROUP_TYPE_KEYS: Record<string, string> = {

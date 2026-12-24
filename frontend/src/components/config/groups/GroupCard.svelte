@@ -182,7 +182,7 @@
 </script>
 
 <article
-  class="card card-rows group-card"
+  class={['card card-rows group-card', { expanded }]}
   aria-labelledby="{uid}-title"
   data-testid="group-card-{group.id}"
 >
@@ -347,6 +347,10 @@
 <style>
   .group-card {
     min-width: 0;
+  }
+
+  .group-card.expanded {
+    grid-column: 1 / -1;
   }
 
   .gc-top {

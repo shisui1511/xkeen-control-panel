@@ -371,11 +371,29 @@
     min-width: 0;
   }
 
-  .cores-skeleton,
-  .cores-sections {
+  .cores-skeleton {
     display: flex;
     flex-direction: column;
     gap: var(--grid-gap);
     min-width: 0;
+  }
+
+  .cores-sections {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--spacing-3);
+    align-items: start;
+    min-width: 0;
+  }
+
+  @media (min-width: 1440px) {
+    .cores-sections {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr));
+    }
+
+    .cores-sections :global(.sc:has(.sc-toggle[aria-expanded='true'])),
+    .cores-sections :global([data-testid='dns-takeover-card']) {
+      grid-column: 1 / -1;
+    }
   }
 </style>

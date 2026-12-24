@@ -231,6 +231,8 @@ export interface DiagView {
   truncated: boolean;
   report: {
     parsed: number;
+    unique: number;
+    collapsed: number;
     stubs: number;
     skipped: DiagSkipped[];
   };

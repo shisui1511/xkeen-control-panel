@@ -248,6 +248,14 @@ export const applyRunning: Readable<boolean> = derived(
   layerSnapshot,
   (s) => s?.apply.running ?? false
 );
+/** Последнее применение завершилось с ошибкой (оставляет DraftBar на экране). */
+export const applyFailed: Readable<boolean> = derived(layerSnapshot, (s) => {
+  const a = s?.apply;
+  if (!a || a.running) return false;
+  if (a.result && a.result.ok === false) return true;
+  if (a.steps.some((st) => st.state === 'failed')) return true;
+  return (a.restart ?? []).some((r) => r.outcome.startsWith('failed_'));
+});
 
 /** Подпись бейджа меню: '' (скрыт) | '1'…'99' | '99+'. */
 export function formatBadgeCount(n: number): string {
@@ -368,6 +376,7 @@ function twinSignature(prefix: (typeof TWIN_PREFIXES)[number], n: LayerNotice): 
     prefix,
     sourceId,
     name,
+    p.code ?? '',
     day,
     p.no_retry ? 'no_retry' : 'retry',
     p.no_retry ? '' : retryKey
