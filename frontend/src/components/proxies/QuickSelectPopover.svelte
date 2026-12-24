@@ -154,7 +154,7 @@
     const last = focusable[focusable.length - 1];
     const active = document.activeElement as HTMLElement | null;
     if (e.shiftKey) {
-      if (!active || active === first || !popoverEl.contains(active)) {
+      if (!active || active === popoverEl || active === first || !popoverEl.contains(active)) {
         e.preventDefault();
         last.focus({ preventScroll: true });
       }

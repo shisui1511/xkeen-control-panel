@@ -522,6 +522,9 @@ test(
       // PRX2-04: после удаления последнего окна секция сворачивается обратно в компактный триггер
       await expect(block).toHaveCount(0, { timeout: T.action });
       await expect(addTrigger).toBeVisible({ timeout: T.action });
+      await expect(addTrigger, 'возврат фокуса на триггер + Расписание').toBeFocused({
+        timeout: T.action
+      });
       // Удержания больше нет: строка состояния исчезает
       await expect(state).toHaveCount(0, { timeout: T.save });
 

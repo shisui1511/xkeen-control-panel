@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { test, expect, type Browser, type Page, type Request } from '@playwright/test';
+import { axeSevere } from './lib/axe';
 import { attachConsoleGuard } from './lib/console';
 import { RT, T } from './lib/env';
 import {
@@ -1698,6 +1699,7 @@ test(
 const NOSOCK_PREFIX = 'rtpx-nosock-';
 const NOSOCK_NONE = `${NOSOCK_PREFIX}none`;
 const NOSOCK_TCP = `${NOSOCK_PREFIX}tcp`;
+const NOSOCK_UNIX = `${NOSOCK_PREFIX}unix`;
 const NOSOCK_PARK = `${NOSOCK_PREFIX}park`;
 const MIHOMO_PROFILES_DIR = '/opt/etc/mihomo/profiles';
 /** Строки контроллера верхнего уровня: TCP и Unix. */
@@ -1839,6 +1841,144 @@ async function createNoSocketProfile(
   const back = await readProfile(page, name);
   expect(back.includes('external-controller-unix'), `у профиля ${name} нет сокета`).toBe(false);
   return back;
+}
+
+/**
+ * Профиль пользователя с сокетом external-controller-unix и двумя локальными группами select
+ * без внешней сети — для проверки ленивого ClashGroupCard (PRX2-01) и мобильного
+ * модального листа QuickSelectPopover (PRX2-05).
+ */
+async function createUnixSocketProfile(page: Page, name: string): Promise<void> {
+  const created = await api(page, 'POST', '/api/mihomo/profiles/create', {
+    name,
+    template: 'global-proxy.yaml'
+  });
+  expect(created.status, `создание профиля ${name}`).toBe(200);
+  const portA = randomPort();
+  const portB = portA === 59999 ? portA - 1 : portA + 1;
+  const customBlock = [
+    'proxies:',
+    '  - name: "rtpx-local-a"',
+    '    type: socks5',
+    '    server: 127.0.0.1',
+    `    port: ${portA}`,
+    '  - name: "rtpx-local-b"',
+    '    type: socks5',
+    '    server: 127.0.0.1',
+    `    port: ${portB}`,
+    '',
+    'proxy-groups:',
+    '  - name: "Proxy"',
+    '    type: select',
+    '    proxies:',
+    '      - "rtpx-local-a"',
+    '      - "rtpx-local-b"',
+    '      - DIRECT',
+    '  - name: "Auto"',
+    '    type: select',
+    '    proxies:',
+    '      - "rtpx-local-b"',
+    '      - "rtpx-local-a"',
+    '      - DIRECT',
+    '',
+    'rules:',
+    '  - MATCH,Proxy'
+  ].join('\n');
+  const text = (await readProfile(page, name))
+    .replace(/^mode:\s*global$/m, 'mode: rule')
+    .replace(/proxy-providers:\s*\{\}[\s\S]*?- MATCH,Proxy/, customBlock);
+  const q = encodeURIComponent(profilePath(name));
+  const saved = await rawText(page, 'POST', `/api/config/save?path=${q}`, text);
+  expect(saved.status, `запись профиля ${name}`).toBe(200);
+  const back = await readProfile(page, name);
+  expect(back.includes('external-controller-unix'), `у профиля ${name} есть unix-сокет`).toBe(true);
+}
+
+async function verifyClashCards1440(page: Page): Promise<void> {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/#/proxies', { timeout: T.page, waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('proxies-runtime-notice')).toHaveAttribute(
+    'data-kind',
+    'user_profile',
+    { timeout: T.page }
+  );
+  await expect(page.getByTestId('chunk-error-state')).toHaveCount(0);
+  const clashCards = page.locator('.core-grid .group-card:not(.expanded)');
+  await expect(clashCards).toHaveCount(2, { timeout: T.page });
+  const c0 = await clashCards.nth(0).boundingBox();
+  const c1 = await clashCards.nth(1).boundingBox();
+  expect(c0, 'boundingBox первой ClashGroupCard').not.toBeNull();
+  expect(c1, 'boundingBox второй ClashGroupCard').not.toBeNull();
+  expect(Math.abs(c0!.y - c1!.y), '1440px ClashGroupCard: 2 колонки').toBeLessThanOrEqual(4);
+  expect(c1!.x, '1440px ClashGroupCard: вторая правее первой').toBeGreaterThan(c0!.x + 200);
+}
+
+async function verifyQuickSelectBottomSheet390(page: Page): Promise<void> {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const trigger = page.locator('.core-grid .group-card .gc-now-trigger').first();
+  await expect(trigger).toBeVisible({ timeout: T.action });
+  await trigger.click();
+
+  const sheet = page.locator('.qs-popover.qs-bottom-sheet[role="dialog"]').first();
+  await expect(sheet, 'мобильный нижний лист QuickSelectPopover').toBeVisible({
+    timeout: T.action
+  });
+  await expect(sheet).toHaveAttribute('aria-modal', 'true');
+  expect(
+    await page.evaluate(() => document.body.classList.contains('drawer-locked')),
+    'scroll-lock body.drawer-locked при открытом QuickSelectPopover'
+  ).toBe(true);
+  expect(
+    await axeSevere(page, '.qs-popover.qs-bottom-sheet'),
+    'axe нижнего листа QuickSelectPopover'
+  ).toEqual([]);
+
+  // Shift+Tab с контейнера переводит фокус на последний элемент листа, Tab возвращает на первый
+  await page.keyboard.press('Shift+Tab');
+  expect(
+    await sheet.evaluate(
+      (el) => el.contains(document.activeElement) && el !== document.activeElement
+    ),
+    'Shift+Tab удерживает фокус внутри QuickSelectPopover'
+  ).toBe(true);
+  await page.keyboard.press('Tab');
+  const testAllBtn = sheet.locator('.qs-test-all').first();
+  await expect(testAllBtn, 'Tab с последнего элемента переводит фокус на .qs-test-all').toBeFocused(
+    { timeout: T.action }
+  );
+
+  // Enter на .qs-test-all запускает проверку группы, не закрывая модальный лист
+  await page.keyboard.press('Enter');
+  await expect(sheet, 'Enter на .qs-test-all не закрывает лист').toBeVisible({
+    timeout: T.action
+  });
+
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0, { timeout: T.action });
+  expect(
+    await page.evaluate(() => document.body.classList.contains('drawer-locked')),
+    'снятие scroll-lock body.drawer-locked после Escape'
+  ).toBe(false);
+  await expect(trigger, 'возврат фокуса на триггер после закрытия листа').toBeFocused({
+    timeout: T.action
+  });
+}
+
+async function verifyUserProfileClashAndQuickSelect(
+  page: Page,
+  profileName: string
+): Promise<void> {
+  await activateProfile(page, profileName);
+  await expectNoSocketState(
+    page,
+    'caps 200 no_socket=false | view 200 user_profile no_socket=false',
+    `${profileName}: свой профиль с unix-сокетом`
+  );
+  const guard = attachConsoleGuard(page);
+  await verifyClashCards1440(page);
+  await verifyQuickSelectBottomSheet390(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await guard.assertClean();
 }
 
 /** «Сделать активным» настоящим API; занятость ядра и конвейера пережидается. */
@@ -2018,6 +2158,10 @@ test(
         }
         const noneBytes = await createNoSocketProfile(page, NOSOCK_NONE, null);
         const tcpBytes = await createNoSocketProfile(page, NOSOCK_TCP, tcpPort);
+        await createUnixSocketProfile(page, NOSOCK_UNIX);
+
+        // Свой профиль с unix-сокетом: ленивый ClashGroupCard на 1440px и модальный QuickSelectPopover на 390px
+        await verifyUserProfileClashAndQuickSelect(page, NOSOCK_UNIX);
 
         // Контроллера нет совсем: признак на сервере и подсказка на «Прокси»
         await activateProfile(page, NOSOCK_NONE);
