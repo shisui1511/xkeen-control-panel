@@ -49,7 +49,7 @@
   import QuickSelectPopover, {
     type QuickSelectNode
   } from './components/proxies/QuickSelectPopover.svelte';
-  import ProxyFilterBar from './components/proxies/ProxyFilterBar.svelte';
+  import ProxiesToolbar from './components/proxies/ProxiesToolbar.svelte';
   import ClientExitIpBadge from './components/network/ClientExitIpBadge.svelte';
   import MihomoModeSwitch from './components/proxies/MihomoModeSwitch.svelte';
   import { createClashProxiesStore, type ClashProxyGroup } from './lib/clashProxiesStore.svelte';
@@ -374,23 +374,8 @@
 <div class="container" {@attach pullToRefresh(() => fetchProxies())}>
   <PageHeader title={$t('proxies.title')} subtitle={$t('proxies.subtitle')}>
     <ClientExitIpBadge />
-    {#if mihomoOffline}
-      <!-- No groups to filter, expand or refresh: the empty state below explains why. -->
-    {:else}
+    {#if !mihomoOffline}
       <MihomoModeSwitch onchanged={() => fetchProxies()} />
-      <ProxyFilterBar
-        bind:filterQuery
-        bind:viewMode={() => viewMode, setViewMode}
-        {loading}
-        shownCount={groupSections.core.length +
-          groupSections.service.length +
-          groupSections.system.length}
-        totalCount={groups.length}
-        onSearchInput={handleSearchInput}
-        onExpandAll={expandAll}
-        onCollapseAll={collapseAll}
-        onRefresh={() => fetchProxies()}
-      />
     {/if}
   </PageHeader>
   {#if notice}{@render notice()}{/if}
@@ -439,6 +424,25 @@
         activeFilter={observatoryFilter}
         onFilterChange={(f) => (observatoryFilter = f)}
       />
+    {/if}
+
+    {#if !mihomoOffline}
+      <div class="proxies-toolbar-slot">
+        <ProxiesToolbar
+          bind:filterQuery
+          bind:viewMode={() => viewMode, setViewMode}
+          showViewMode={true}
+          {loading}
+          shownCount={groupSections.core.length +
+            groupSections.service.length +
+            groupSections.system.length}
+          totalCount={groups.length}
+          onSearchInput={handleSearchInput}
+          onExpandAll={expandAll}
+          onCollapseAll={collapseAll}
+          onRefresh={() => fetchProxies()}
+        />
+      </div>
     {/if}
 
     {#if (loading || $mihomoApiState === 'unknown') && groups.length === 0}
@@ -634,6 +638,10 @@
 {/if}
 
 <style>
+  .proxies-toolbar-slot {
+    margin-bottom: var(--spacing-4);
+  }
+
   .group-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));

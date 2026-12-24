@@ -18,11 +18,10 @@
   import LatencyHistoryPopover from './components/LatencyHistoryPopover.svelte';
   import ClientExitIpBadge from './components/network/ClientExitIpBadge.svelte';
   import PanelGroupCard from './components/proxies/PanelGroupCard.svelte';
-  import ProxyFilterBar from './components/proxies/ProxyFilterBar.svelte';
+  import ProxiesToolbar from './components/proxies/ProxiesToolbar.svelte';
   import ObservatoryPanel from './components/proxies/ObservatoryPanel.svelte';
   import MihomoModeSwitch from './components/proxies/MihomoModeSwitch.svelte';
   import ProxyRuntimeNotice from './components/proxies/ProxyRuntimeNotice.svelte';
-  import ProxyPingBar from './components/proxies/ProxyPingBar.svelte';
   import SourceDiagnosticsModal from './components/config/nodes/SourceDiagnosticsModal.svelte';
   import {
     runtimeView,
@@ -71,7 +70,6 @@
   } from './lib/configLayer';
   import { loadLimits } from './lib/trafficLimits';
   import { formatRouterTime } from './lib/scheduleWindows';
-  import type { ProxiesViewMode } from './lib/proxyViewPrefs';
   import type { SelectResult } from './lib/configRouting';
   import type { KernelName } from './lib/configSources';
 
@@ -105,8 +103,6 @@
 
   // --- Поиск и фильтр сводки (D-04) ---
   let filterQuery = $state('');
-  // Карточка панели всегда сеткой: режим вида влияет только на прежнюю страницу
-  let viewMode = $state<ProxiesViewMode>('grid');
   let obsFilter = $state<ObservatoryFilter>(null);
   let refreshing = $state(false);
 
@@ -655,19 +651,6 @@
         {#if showModeSwitch}
           <MihomoModeSwitch onchanged={() => void loadRuntime()} />
         {/if}
-        {#if activeTab === 'groups' && !noSocket}
-          <ProxyFilterBar
-            bind:filterQuery
-            bind:viewMode
-            showViewMode={false}
-            loading={refreshing}
-            shownCount={shownGroups.length}
-            totalCount={(view?.groups ?? []).length}
-            onExpandAll={() => shownGroups.forEach((g) => expanded.add(g.id))}
-            onCollapseAll={() => expanded.clear()}
-            onRefresh={() => void reload()}
-          />
-        {/if}
       </PageHeader>
 
       <div class="pr-body" data-testid="proxies-runtime-tabs">
@@ -724,18 +707,28 @@
                   onFilterChange={(f) => (obsFilter = f)}
                 />
 
-                <ProxyPingBar
-                  batch={ping.batch}
-                  lastAt={ping.lastAt}
-                  joined={ping.joined}
-                  weakClass={ping.weakPingClass}
-                  speedBusy={ping.speedBusy}
-                  memoryError={ping.memoryError}
-                  errorReason={ping.errorReason}
-                  restarting={$runtimeRestarting}
-                  kernel={kernelLabel(kernel)}
-                  onpingall={() => void ping.runPing('all')}
-                  oncancel={() => ping.stopPing()}
+                <ProxiesToolbar
+                  bind:filterQuery
+                  showViewMode={false}
+                  loading={refreshing}
+                  shownCount={shownGroups.length}
+                  totalCount={view.groups.length}
+                  ping={{
+                    batch: ping.batch,
+                    lastAt: ping.lastAt,
+                    joined: ping.joined,
+                    weakClass: ping.weakPingClass,
+                    speedBusy: ping.speedBusy,
+                    memoryError: ping.memoryError,
+                    errorReason: ping.errorReason,
+                    restarting: $runtimeRestarting,
+                    kernel: kernelLabel(kernel),
+                    onpingall: () => void ping.runPing('all'),
+                    oncancel: () => ping.stopPing()
+                  }}
+                  onExpandAll={() => shownGroups.forEach((g) => expanded.add(g.id))}
+                  onCollapseAll={() => expanded.clear()}
+                  onRefresh={() => void reload()}
                 />
 
                 {#if view.groups.length > 0 && shownGroups.length === 0 && (filterQuery.trim() !== '' || obsFilter !== null)}
@@ -752,7 +745,7 @@
                     }}
                   />
                 {:else}
-                  <div class="pr-stack">
+                  <div class="pr-groups-grid">
                     {#each shownGroups as g (g.id)}
                       <PanelGroupCard
                         group={g}
@@ -861,6 +854,17 @@
     gap: var(--spacing-4);
   }
 
+  .pr-groups-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--spacing-4);
+    align-items: start;
+  }
+
+  .pr-groups-grid > :global(.pc-card.expanded) {
+    grid-column: 1 / -1;
+  }
+
   /* ObservatoryPanel несёт свой нижний отступ на прежней странице */
   .pr-body :global(.obs-card) {
     margin-bottom: 0;
@@ -869,6 +873,12 @@
   @media (min-width: 769px) {
     .pr-body {
       gap: var(--spacing-6);
+    }
+  }
+
+  @media (min-width: 1440px) {
+    .pr-groups-grid {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr));
     }
   }
 </style>
