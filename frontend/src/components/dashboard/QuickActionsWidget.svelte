@@ -718,6 +718,7 @@
     font-size: var(--font-size-xs);
     color: var(--fg-dim);
     line-height: var(--leading-normal);
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

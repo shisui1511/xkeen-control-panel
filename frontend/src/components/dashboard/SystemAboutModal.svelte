@@ -215,13 +215,14 @@
   }
 
   .diag-section {
-    background: var(--surface-tint-faint);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    padding: var(--spacing-4);
     display: flex;
     flex-direction: column;
     gap: var(--spacing-3);
+  }
+
+  .diag-section + .diag-section {
+    padding-top: var(--spacing-5);
+    border-top: 1px solid var(--border-light);
   }
 
   .section-head {
@@ -241,7 +242,7 @@
     font-size: var(--font-size-xs);
     color: var(--fg-secondary);
     margin: calc(-1 * var(--spacing-1-5)) 0 var(--spacing-1);
-    line-height: 1.4;
+    line-height: var(--leading-normal);
   }
 
   .diag-grid {
@@ -280,6 +281,7 @@
     font-size: var(--font-size-sm);
     font-weight: 600;
     color: var(--fg-primary);
+    font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
   }
 

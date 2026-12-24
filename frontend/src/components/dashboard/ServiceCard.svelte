@@ -340,6 +340,7 @@
     white-space: nowrap;
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
+    font-variant-numeric: tabular-nums;
     color: var(--fg-dim);
   }
 
@@ -450,14 +451,29 @@
       background: var(--bg-elevated);
       color: var(--fg-secondary);
       cursor: pointer;
+      transition:
+        background-color var(--transition-fast),
+        border-color var(--transition-fast),
+        color var(--transition-fast);
+    }
+
+    .svc-more:active:not(:disabled) {
+      background: var(--surface-tint-strong);
     }
 
     .svc-more:disabled {
       opacity: 0.5;
+      cursor: not-allowed;
     }
   }
 
   @media (max-width: 768px), (pointer: coarse) {
+    .install-link {
+      min-width: 44px;
+      min-height: 44px;
+      touch-action: manipulation;
+    }
+
     .svc-more {
       width: var(--btn-h);
       height: var(--btn-h);
@@ -487,6 +503,32 @@
     font: inherit;
     text-align: left;
     cursor: pointer;
+    touch-action: manipulation;
+    transition:
+      background-color var(--transition-fast),
+      border-color var(--transition-fast);
+  }
+
+  @media (hover: hover) {
+    .svc-more:hover:not(:disabled) {
+      background: var(--hover);
+      border-color: var(--border-strong);
+      color: var(--fg-primary);
+    }
+
+    .sheet-action:hover:not(:disabled) {
+      background: var(--hover);
+      border-color: var(--border-strong);
+    }
+
+    .sheet-action.is-danger:hover:not(:disabled) {
+      background: var(--danger-soft);
+      border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+    }
+  }
+
+  .sheet-action:active:not(:disabled) {
+    background: var(--surface-tint-strong);
   }
 
   .sheet-action:disabled {

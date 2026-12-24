@@ -3944,5 +3944,13 @@
   "dash.layout.problems_empty_hint": "Сейчас активных замечаний нет — блок появится автоматически при предупреждениях или сбоях.",
   "dash.layout.save_success": "Раскладка дашборда сохранена",
   "dash.layout.reset_success": "Раскладка дашборда сброшена по умолчанию",
-  "dash.layout.save_error": "Не удалось сохранить раскладку дашборда"
+  "dash.layout.save_error": "Не удалось сохранить раскладку дашборда",
+  "dash.svc_toast_xkeen_starting": "Запуск службы XKeen…",
+  "dash.svc_toast_xkeen_started": "Служба XKeen запущена",
+  "dash.svc_toast_xkeen_restarted": "Служба XKeen перезапущена",
+  "dash.svc_toast_xkeen_stopped": "Служба XKeen остановлена",
+  "dash.svc_toast_kernel_starting": "Запуск ядра {kernel}…",
+  "dash.svc_toast_kernel_started": "Ядро {kernel} запущено",
+  "dash.svc_toast_kernel_restarted": "Ядро {kernel} перезапущено",
+  "dash.svc_toast_kernel_stopped": "Ядро {kernel} остановлено"
 }

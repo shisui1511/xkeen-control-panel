@@ -191,7 +191,7 @@
   .pulse-title {
     margin: 0;
     font-size: var(--font-size-xl);
-    line-height: 1.25;
+    line-height: var(--leading-tight);
   }
 
   .pulse-sub {
@@ -233,12 +233,34 @@
     font: inherit;
     font-weight: 600;
     cursor: pointer;
+    touch-action: manipulation;
+    transition:
+      background-color var(--transition-fast),
+      border-color var(--transition-fast),
+      color var(--transition-fast),
+      transform var(--transition-fast);
   }
 
   .pulse-action.is-primary {
     border-color: transparent;
     background: var(--accent);
     color: var(--btn-primary-text);
+  }
+
+  @media (hover: hover) {
+    .pulse-action:hover {
+      background: var(--hover);
+      border-color: var(--accent-line);
+    }
+
+    .pulse-action.is-primary:hover {
+      background: var(--accent-hover);
+      border-color: transparent;
+    }
+
+    .pulse-problems:hover {
+      background: var(--warning-soft);
+    }
   }
 
   .pulse-action:active,
@@ -260,8 +282,13 @@
     font: inherit;
     font-size: var(--font-size-sm);
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     text-align: left;
     cursor: pointer;
+    touch-action: manipulation;
+    transition:
+      background-color var(--transition-fast),
+      transform var(--transition-fast);
   }
 
   .pulse-problems span {

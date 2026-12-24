@@ -139,9 +139,23 @@
     }
   }
 
+  async function exitCustomizeMode(forceFocusTrigger = false) {
+    const active = document.activeElement;
+    const focusInsideCustomize =
+      active instanceof HTMLElement &&
+      (active.closest('.dash-customize-bar') !== null ||
+        active.closest('.dashboard-edit-stack') !== null);
+    isCustomizing = false;
+    reorderAnnouncement = '';
+    if (forceFocusTrigger || focusInsideCustomize) {
+      await tick();
+      document.querySelector<HTMLButtonElement>('[data-testid="dash-customize-btn"]')?.focus();
+    }
+  }
+
   function toggleCustomize() {
     if (isCustomizing) {
-      if (!isSavingLayout) cancelCustomize();
+      if (!isSavingLayout) void cancelCustomize();
       return;
     }
     draftLayout = cloneDashboardLayout(savedLayout);
@@ -149,11 +163,25 @@
     isCustomizing = true;
   }
 
-  function cancelCustomize() {
+  async function cancelCustomize(forceFocusTrigger = false) {
     if (isSavingLayout) return;
-    isCustomizing = false;
     draftLayout = cloneDashboardLayout(savedLayout);
-    reorderAnnouncement = '';
+    await exitCustomizeMode(forceFocusTrigger);
+  }
+
+  function handleCustomizeKeydown(event: KeyboardEvent) {
+    if (!isCustomizing || isSavingLayout || event.key !== 'Escape' || event.defaultPrevented) {
+      return;
+    }
+    if (
+      document.querySelector(
+        '.modal-backdrop > .modal-container[aria-modal="true"], [role="dialog"][aria-modal="true"], [role="menu"]'
+      )
+    ) {
+      return;
+    }
+    event.preventDefault();
+    void cancelCustomize(true);
   }
 
   function toggleWidgetVisible(id: DashboardWidgetId, visible: boolean) {
@@ -217,8 +245,7 @@
       const next = await saveServerDashboardLayout(draftLayout);
       savedLayout = next;
       draftLayout = cloneDashboardLayout(next);
-      isCustomizing = false;
-      reorderAnnouncement = '';
+      await exitCustomizeMode();
       showToast('success', $t('dash.layout.save_success'));
     } catch (err: unknown) {
       const message = err instanceof Error && err.message ? err.message : '';
@@ -236,8 +263,7 @@
       const next = await saveServerDashboardLayout(null);
       savedLayout = next;
       draftLayout = cloneDashboardLayout(next);
-      isCustomizing = false;
-      reorderAnnouncement = '';
+      await exitCustomizeMode();
       showToast('success', $t('dash.layout.reset_success'));
     } catch (err: unknown) {
       const message = err instanceof Error && err.message ? err.message : '';
@@ -247,6 +273,8 @@
     }
   }
 </script>
+
+<svelte:window onkeydown={handleCustomizeKeydown} />
 
 {#snippet renderWidget(id: DashboardWidgetId)}
   {#if id === 'problems'}
@@ -388,7 +416,7 @@
         <Button
           variant="secondary"
           size="sm"
-          onclick={cancelCustomize}
+          onclick={() => cancelCustomize()}
           disabled={isSavingLayout}
           testid="dash-layout-cancel"
         >

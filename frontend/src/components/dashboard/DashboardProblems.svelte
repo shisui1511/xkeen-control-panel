@@ -381,7 +381,7 @@
 
   .problem-desc {
     font-size: var(--font-size-base);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
     color: var(--fg-secondary);
   }
 
@@ -443,7 +443,7 @@
     }
 
     .dash-alerts {
-      scroll-margin-top: calc(var(--mhdr-h) + env(safe-area-inset-top) + 12px);
+      scroll-margin-top: calc(var(--mhdr-total) + var(--spacing-3));
     }
 
     .problem-cta {

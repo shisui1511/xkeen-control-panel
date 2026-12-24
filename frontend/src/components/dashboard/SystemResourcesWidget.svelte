@@ -171,7 +171,7 @@
                   </svg>
                 </div>
               {:else}
-                <div class="res-bar">
+                <div class="res-bar" aria-hidden="true">
                   <div
                     class="res-bar-fill"
                     style="width: {loadBarPct.toFixed(1)}%; background: {loadBarColor};"
@@ -197,7 +197,7 @@
               {$t('dash.ram_of_total', { total: ramTotalMb })}
             </div>
             <div class="res-foot">
-              <div class="res-bar">
+              <div class="res-bar" aria-hidden="true">
                 <div
                   class="res-bar-fill"
                   style="width: {Math.min(ramUsedPct, 100).toFixed(1)}%; background: {ramBarColor};"
@@ -233,7 +233,7 @@
                 })}
               </div>
               <div class="res-foot">
-                <div class="res-bar">
+                <div class="res-bar" aria-hidden="true">
                   <div
                     class="res-bar-fill"
                     style="width: {Math.min(diskUsedPct, 100).toFixed(
@@ -248,7 +248,7 @@
               </div>
               <div class="res-value">—</div>
               <div class="res-foot">
-                <div class="res-bar"></div>
+                <div class="res-bar" aria-hidden="true"></div>
               </div>
             {/if}
           </div>
@@ -362,12 +362,12 @@
     font-size: var(--font-size-xs);
     color: var(--fg-dim);
     line-height: 1.4;
+    font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
   }
 
   .res-note-mono {
     font-family: var(--font-family-mono);
-    font-variant-numeric: tabular-nums;
   }
 
   .res-foot {
@@ -431,6 +431,7 @@
     font-size: var(--font-size-xs);
     color: var(--fg-dim);
     line-height: 1.3;
+    font-variant-numeric: tabular-nums;
     min-width: 0;
   }
 
