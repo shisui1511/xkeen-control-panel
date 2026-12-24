@@ -126,6 +126,9 @@ func TestRouterSetupChannel(t *testing.T) {
 		if !strings.Contains(out, "stable/beta") {
 			t.Errorf("справка не называет каналы stable/beta: %s", out)
 		}
+		if !strings.Contains(out, "--switch-channel") {
+			t.Errorf("справка не содержит флаг --switch-channel: %s", out)
+		}
 		if strings.Contains(strings.ToLower(out), "prerelease") {
 			t.Errorf("справка упоминает прежний канал: %s", out)
 		}
@@ -230,6 +233,172 @@ func TestRouterSetupChannel(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("switch-channel-and-config-sync", func(t *testing.T) {
+		script := routertest.SetupScript(t)
+		runSwitch := func(t *testing.T, dir string, args ...string) (string, int) {
+			t.Helper()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			argv := []string{
+				"XCP_BINARY=xcp-rt-noop",
+				"XCP_INSTALL_DIR=" + dir,
+				"XCP_BIN_PATH=" + filepath.Join(dir, "xcp"),
+				"XCP_INIT_SCRIPT=" + filepath.Join(dir, "S99xcp"),
+				"sh", script,
+			}
+			argv = append(argv, args...)
+			stdout, stderr, code := routertest.Exec(ctx, "env", argv...)
+			return stdout + stderr, code
+		}
+
+		// 1) Старый config.json без ключа update_channel: --switch-channel без -c
+		// переключает дефолтный stable на противоположный beta и вставляет ключ в JSON.
+		dir := t.TempDir()
+		cfgPath := filepath.Join(dir, "config.json")
+		legacyCfg := "{\n  \"data_dir\": \"" + dir + "\",\n  \"https\": {\n    \"enabled\": true\n  }\n}\n"
+		if err := os.WriteFile(cfgPath, []byte(legacyCfg), 0o600); err != nil {
+			t.Fatalf("запись старого config.json: %v", err)
+		}
+
+		if out, code := runSwitch(t, dir, "--switch-channel"); code != 0 {
+			t.Fatalf("--switch-channel (stable->beta): код %d, вывод: %s", code, out)
+		}
+		if got := rtSetupChannelFile(t, dir); got != "beta" {
+			t.Errorf("файл channel после первого --switch-channel = %q, ожидался beta", got)
+		}
+		if loaded, err := config.Load(cfgPath); err != nil {
+			t.Fatalf("config.Load после вставки update_channel: %v", err)
+		} else if loaded.UpdateChannel != "beta" {
+			t.Errorf("config.UpdateChannel после вставки = %q, ожидался beta", loaded.UpdateChannel)
+		}
+
+		// Повторный --switch-channel без -c возвращает на противоположный stable.
+		if out, code := runSwitch(t, dir, "--switch-channel"); code != 0 {
+			t.Fatalf("--switch-channel (beta->stable): код %d, вывод: %s", code, out)
+		}
+		if got := rtSetupChannelFile(t, dir); got != "stable" {
+			t.Errorf("файл channel после второго --switch-channel = %q, ожидался stable", got)
+		}
+		if loaded, err := config.Load(cfgPath); err != nil || loaded.UpdateChannel != "stable" {
+			t.Errorf("config.UpdateChannel после второго --switch-channel = %q (err=%v), ожидался stable", loaded.UpdateChannel, err)
+		}
+
+		// Явный -c beta --switch-channel задаёт beta.
+		if out, code := runSwitch(t, dir, "-c", "beta", "--switch-channel"); code != 0 {
+			t.Fatalf("-c beta --switch-channel: код %d, вывод: %s", code, out)
+		}
+		if got := rtSetupChannelFile(t, dir); got != "beta" {
+			t.Errorf("файл channel после -c beta --switch-channel = %q, ожидался beta", got)
+		}
+		if loaded, err := config.Load(cfgPath); err != nil || loaded.UpdateChannel != "beta" {
+			t.Errorf("config.UpdateChannel после -c beta --switch-channel = %q (err=%v), ожидался beta", loaded.UpdateChannel, err)
+		}
+
+		// 2) Пустой объект {} в config.json: вставка update_channel без висячей запятой.
+		emptyDir := t.TempDir()
+		emptyCfgPath := filepath.Join(emptyDir, "config.json")
+		if err := os.WriteFile(emptyCfgPath, []byte("{}\n"), 0o600); err != nil {
+			t.Fatalf("запись пустого config.json: %v", err)
+		}
+		if out, code := runSwitch(t, emptyDir, "--switch-channel"); code != 0 {
+			t.Fatalf("--switch-channel на пустом {}: код %d, вывод: %s", code, out)
+		}
+		rawEmpty, err := os.ReadFile(emptyCfgPath)
+		if err != nil {
+			t.Fatalf("чтение обновлённого {}: %v", err)
+		}
+		var parsed map[string]any
+		if err := json.Unmarshal(rawEmpty, &parsed); err != nil {
+			t.Fatalf("невалидный JSON после вставки в {}: %v (%s)", err, string(rawEmpty))
+		}
+		if parsed["update_channel"] != "beta" {
+			t.Errorf("update_channel в {} = %v, ожидался beta (%s)", parsed["update_channel"], string(rawEmpty))
+		}
+	})
+
+	t.Run("panel-backup-save-and-prune", func(t *testing.T) {
+		script := routertest.SetupScript(t)
+		dir := t.TempDir()
+		srcBin := filepath.Join(dir, "xcp-sample")
+		if err := os.WriteFile(srcBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatalf("запись фиктивного бинарника: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		shCmd := `. "$1"; ` +
+			`for v in v0.34.0+g1111111 v0.34.1+g2222222 v0.34.2+g3333333 v0.34.3+g4444444 v0.34.4+g5555555 v0.34.5+g6666666 v0.34.6+g7777777; do ` +
+			`  save_panel_backup "$2" "$v" || exit 1; ` +
+			`done; ` +
+			`prune_panel_backups 5`
+		stdout, stderr, code := routertest.Exec(ctx, "env",
+			"SETUP_TEST_MODE=1",
+			"XCP_BINARY=xcp-rt-noop",
+			"XCP_INSTALL_DIR="+dir,
+			"XCP_BIN_PATH="+filepath.Join(dir, "xcp"),
+			"XCP_INIT_SCRIPT="+filepath.Join(dir, "S99xcp"),
+			"sh", "-c", shCmd, "--", script, srcBin,
+		)
+		if code != 0 {
+			t.Fatalf("save_panel_backup/prune_panel_backups: код %d, вывод: %s%s", code, stdout, stderr)
+		}
+		backups, err := listBackups(filepath.Join(dir, "backup"))
+		if err != nil {
+			t.Fatalf("listBackups: %v", err)
+		}
+		if len(backups) != 5 {
+			t.Fatalf("ожидалось ровно 5 резервных копий после ротации, получено %d: %+v", len(backups), backups)
+		}
+		wantVersions := []string{"0.34.6", "0.34.5", "0.34.4", "0.34.3", "0.34.2"}
+		for i, want := range wantVersions {
+			if backups[i].Version != want {
+				t.Errorf("backups[%d].Version = %q, ожидалось %q (name=%q)", i, backups[i].Version, want, backups[i].Name)
+			}
+			if strings.Contains(backups[i].Name, "+") {
+				t.Errorf("backups[%d].Name содержит build-метаданные '+': %q", i, backups[i].Name)
+			}
+		}
+
+		// Проверка extract_non_draft_release_tags на роутерном BusyBox awk и
+		// отката restore_channel_state при изначально отсутствующем update_channel.
+		sampleJSON := `[{"tag_name":"v0.35.0-beta.2","draft":true,"body":"draft"},{"tag_name":"v0.35.0-beta.1","draft":false,"author":{"draft":true},"body":"text with \"draft\": true"},{"tag_name":"v0.34.0","draft":false}]`
+		draftCtx, draftCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer draftCancel()
+		draftCmd := `. "$1"; printf '%s\n' "$2" | extract_non_draft_release_tags`
+		dOut, dErr, dCode := routertest.Exec(draftCtx, "env",
+			"SETUP_TEST_MODE=1",
+			"XCP_INSTALL_DIR="+dir,
+			"sh", "-c", draftCmd, "--", script, sampleJSON,
+		)
+		if dCode != 0 {
+			t.Fatalf("extract_non_draft_release_tags: код %d, вывод: %s%s", dCode, dOut, dErr)
+		}
+		gotTags := strings.Fields(strings.TrimSpace(dOut))
+		if len(gotTags) != 2 || gotTags[0] != "v0.35.0-beta.1" || gotTags[1] != "v0.34.0" {
+			t.Errorf("extract_non_draft_release_tags = %v, ожидались [v0.35.0-beta.1 v0.34.0]", gotTags)
+		}
+
+		restoreDir := t.TempDir()
+		restoreCfgPath := filepath.Join(restoreDir, "config.json")
+		if err := os.WriteFile(restoreCfgPath, []byte("{\"port\":8090}\n"), 0o600); err != nil {
+			t.Fatalf("запись config.json для restore_channel_state: %v", err)
+		}
+		restoreCmd := `. "$1"; CHANNEL="beta"; sync_config_update_channel || exit 1; restore_channel_state "false" "" ""`
+		rOut, rErr, rCode := routertest.Exec(draftCtx, "env",
+			"SETUP_TEST_MODE=1",
+			"XCP_INSTALL_DIR="+restoreDir,
+			"sh", "-c", restoreCmd, "--", script,
+		)
+		if rCode != 0 {
+			t.Fatalf("restore_channel_state: код %d, вывод: %s%s", rCode, rOut, rErr)
+		}
+		if fi, err := os.Stat(restoreCfgPath); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("права config.json после sync/restore = %v (err=%v), ожидались 0600", fi, err)
+		}
+		if loaded, err := config.Load(restoreCfgPath); err != nil || loaded.UpdateChannel != "stable" {
+			t.Errorf("UpdateChannel после restore_channel_state(false, \"\", \"\") = %q (err=%v), ожидался stable", loaded.UpdateChannel, err)
+		}
+	})
 
 	t.Run("config-load-channel-migration", func(t *testing.T) {
 		writeCfg := func(t *testing.T, dir, channelBody string) *config.Config {

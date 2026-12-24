@@ -4,7 +4,7 @@
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { t, tp, currentLang } from '../../i18n';
   import { apiFetch, apiFetchJSON } from '../../lib/api';
-  import { showToast, showConfirm } from '../../stores';
+  import { showToast, showConfirm, lockNav } from '../../stores';
   import { formatBytes } from '../../lib/format';
   import {
     parseRelease,
@@ -44,6 +44,9 @@
     current_version: string;
     latest_version: string;
     has_update: boolean;
+    channel_switch?: boolean;
+    ahead_of_channel?: boolean;
+    no_prerelease_yet?: boolean;
     channel: string;
     download_size?: number;
     prerelease?: boolean;
@@ -79,8 +82,29 @@
   let reconnecting = $state(false);
   let reconnectAttempt = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let expectedTargetVersion = '';
+  let preUpdateVersion = '';
+  let sawServerDown = false;
   const RECONNECT_INTERVAL_MS = 1500;
   const RECONNECT_MAX_ATTEMPTS = 40; // 40 × 1.5 с = 60 с
+  const ACTIVE_UPDATE_STATUSES = [
+    'checking',
+    'downloading',
+    'installing',
+    'restarting',
+    'restoring'
+  ];
+
+  function normalizePanelVersion(v: string | undefined): string {
+    if (!v) return '';
+    return v.trim().replace(/^v/, '').split('+')[0];
+  }
+
+  function isCurrentBackup(b: Backup): boolean {
+    const bv = normalizePanelVersion(b.version);
+    const cur = normalizePanelVersion(info?.current_version || version);
+    return Boolean(bv && cur && bv === cur);
+  }
 
   const channelItems: SegmentItem[] = $derived([
     { value: 'stable', label: $t('settings.channel_stable') },
@@ -92,7 +116,7 @@
   const notes = $derived(
     (info?.releases?.length
       ? info.releases
-      : info?.has_update && info.changelog
+      : (info?.has_update || info?.channel_switch) && info.changelog
         ? [
             {
               version: info.latest_version,
@@ -235,6 +259,14 @@
   const busy = $derived(
     installing || (!!status && !['idle', 'done', 'failed'].includes(status.status))
   );
+  const navLocked = $derived(busy || reconnecting);
+
+  // Замораживаем обновление бокового меню на время установки/отката и ожидания
+  // перезапуска; cleanup attachment гарантирует снятие замка и при размонтировании.
+  function syncNavLock() {
+    if (!navLocked) return;
+    return lockNav();
+  }
 
   function kindTone(kind: ReleaseKind): BadgeTone {
     return kind === 'stable' ? 'success' : kind === 'beta' ? 'info' : 'warning';
@@ -283,7 +315,7 @@
         body: JSON.stringify({ channel: next })
       });
       showToast('success', $t('settings.channel_saved'));
-      checkUpdate();
+      checkUpdate(false);
     } catch (e: any) {
       channel = prev;
       if (e?.status === 401) return;
@@ -292,12 +324,13 @@
     }
   }
 
-  async function checkUpdate() {
+  async function checkUpdate(force = false) {
     checking = true;
     checkError = '';
     checkErrorDetail = '';
     try {
-      info = await apiFetchJSON<UpdateInfo>(`/api/update/check?channel=${channel}`);
+      const url = `/api/update/check?channel=${channel}${force ? '&force=1' : ''}`;
+      info = await apiFetchJSON<UpdateInfo>(url);
       checkedAt = new Date();
       // Ручная проверка обновляет и уведомления (точка в меню, баннер)
       refreshUpdateState();
@@ -343,22 +376,69 @@
 
   function pollVersion() {
     reconnectTimer = setTimeout(async () => {
+      if (!reconnecting) return;
       reconnectAttempt++;
       try {
-        const res = await apiFetch('/api/version', { cache: 'no-store' });
-        if (res.ok) {
+        const res = await apiFetch('/api/version', { cache: 'no-store', timeoutMs: 4000 });
+        if (!reconnecting) return;
+        if (!res.ok) {
+          sawServerDown = true;
+        } else {
+          const body = await res.json();
+          if (!reconnecting) return;
+          const data = (body?.data ?? body) as { panel_version?: string } | null;
+          const liveVersion = normalizePanelVersion(data?.panel_version);
+          const st = await apiFetchJSON<UpdateStatusPayload>('/api/update/status', {
+            cache: 'no-store',
+            timeoutMs: 4000
+          });
+          if (!reconnecting) return;
+          if (st.status === 'failed') {
+            stopReconnectPolling();
+            installing = false;
+            expectedTargetVersion = '';
+            status = st;
+            fetchBackups();
+            return;
+          }
+          if (st.status === 'done' && st.message_code === 'up_to_date') {
+            stopReconnectPolling();
+            installing = false;
+            expectedTargetVersion = '';
+            status = st;
+            checkUpdate(false);
+            return;
+          }
+          if (!ACTIVE_UPDATE_STATUSES.includes(st.status)) {
+            const targetReached =
+              expectedTargetVersion !== ''
+                ? liveVersion === expectedTargetVersion
+                : sawServerDown || (liveVersion !== '' && liveVersion !== preUpdateVersion);
+            if (targetReached) {
+              stopReconnectPolling();
+              window.location.reload();
+              return;
+            }
+          }
+        }
+      } catch (e: any) {
+        if (!reconnecting) return;
+        if (e?.status === 401) {
           stopReconnectPolling();
-          window.location.reload();
+          installing = false;
+          expectedTargetVersion = '';
           return;
         }
-      } catch (_: any) {
-        // сервер ещё не поднялся
+        // сервер ещё не поднялся или оборвал соединение во время перезапуска
+        sawServerDown = true;
       }
+      if (!reconnecting) return;
       if (reconnectAttempt < RECONNECT_MAX_ATTEMPTS) {
         pollVersion();
       } else {
         stopReconnectPolling();
         installing = false;
+        expectedTargetVersion = '';
         status = {
           status: 'failed',
           message: $t('settings.update_reconnect_timeout'),
@@ -387,9 +467,15 @@
         } else if (state.status === 'done') {
           installing = false;
           closeSSE();
-          window.location.reload();
+          if (state.message_code === 'up_to_date') {
+            expectedTargetVersion = '';
+            checkUpdate(false);
+          } else {
+            window.location.reload();
+          }
         } else if (state.status === 'failed') {
           installing = false;
+          expectedTargetVersion = '';
           closeSSE();
           fetchBackups();
         }
@@ -409,30 +495,63 @@
 
   async function confirmAndInstall() {
     if (!info) return;
+    const targetVer = normalizePanelVersion(info.latest_version) || info.latest_version;
     const ok = await showConfirm({
       title: $t('settings.update_confirm_title'),
-      objectName: info.latest_version,
+      objectName: `v${targetVer}`,
       message: $t('settings.update_confirm_text', {
-        version: info.latest_version,
+        version: targetVer,
         size: info.download_size ? formatBytes(info.download_size) : '—'
       }),
       confirmLabel: $t('settings.update_install_btn'),
       cancelLabel: $t('app.cancel'),
       variant: 'primary'
     });
-    if (ok) await installUpdate();
+    if (ok) {
+      await installUpdate({ version: info.latest_version, switchChannel: false });
+    }
   }
 
-  async function installUpdate() {
+  async function confirmAndSwitchChannel() {
+    if (!info) return;
+    const ok = await showConfirm({
+      title: $t('settings.update_switch_confirm_title'),
+      objectName: `v${info.latest_version}`,
+      message: $t('settings.update_switch_confirm_text', {
+        current: info.current_version || version,
+        version: info.latest_version,
+        size: info.download_size ? formatBytes(info.download_size) : '—'
+      }),
+      consequence: $t('settings.update_switch_confirm_consequence'),
+      confirmLabel: $t('settings.update_switch_btn', { version: info.latest_version }),
+      cancelLabel: $t('app.cancel'),
+      variant: 'warning'
+    });
+    if (ok) {
+      await installUpdate({ version: info.latest_version, switchChannel: true });
+    }
+  }
+
+  async function installUpdate(opts: { version: string; switchChannel: boolean }) {
+    expectedTargetVersion = normalizePanelVersion(opts.version);
+    preUpdateVersion = normalizePanelVersion(info?.current_version || version);
+    sawServerDown = false;
     installing = true;
     try {
       await apiFetchJSON(`/api/update/install?channel=${channel}`, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          channel,
+          version: opts.version,
+          switch_channel: opts.switchChannel
+        }),
         timeoutMs: 120_000
       });
       startStatusSSE();
     } catch (e: any) {
       installing = false;
+      expectedTargetVersion = '';
       if (e?.status === 401) return;
       const view = apiErrorView(e);
       showToast('error', view ? $t(view.key) : e instanceof Error ? e.message : String(e));
@@ -440,15 +559,21 @@
   }
 
   async function rollback(backup: Backup) {
-    const target = backup.version || $t('settings.backup_unknown_version');
+    const cleanVer = normalizePanelVersion(backup.version);
+    const targetVer = cleanVer || $t('settings.backup_unknown_version');
+    const targetObj = cleanVer ? `v${cleanVer}` : targetVer;
     const ok = await showConfirm({
       title: $t('settings.rollback_confirm_title'),
-      objectName: target,
-      message: $t('settings.rollback_confirm_text', { version: target }),
+      objectName: targetObj,
+      message: $t('settings.rollback_confirm_text', { version: targetVer }),
       confirmLabel: $t('settings.rollback_confirm_btn'),
+      cancelLabel: $t('app.cancel'),
       variant: 'warning'
     });
     if (!ok) return;
+    expectedTargetVersion = normalizePanelVersion(backup.version);
+    preUpdateVersion = normalizePanelVersion(info?.current_version || version);
+    sawServerDown = false;
     installing = true;
     try {
       await apiFetchJSON('/api/update/rollback', {
@@ -460,6 +585,33 @@
       startStatusSSE();
     } catch (e: any) {
       installing = false;
+      expectedTargetVersion = '';
+      if (e?.status === 401) return;
+      const view = apiErrorView(e);
+      showToast('error', view ? $t(view.key) : e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function deleteBackup(backup: Backup) {
+    const target = backup.version ? `v${backup.version}` : backup.name;
+    const ok = await showConfirm({
+      title: $t('settings.panel_backup_delete_title'),
+      objectName: target,
+      message: $t('settings.panel_backup_delete_confirm', { version: target }),
+      confirmLabel: $t('app.delete'),
+      cancelLabel: $t('app.cancel'),
+      variant: 'danger'
+    });
+    if (!ok) return;
+    try {
+      await apiFetchJSON('/api/update/backups', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: backup.name })
+      });
+      await fetchBackups();
+      showToast('success', $t('settings.panel_backup_deleted'));
+    } catch (e: any) {
       if (e?.status === 401) return;
       const view = apiErrorView(e);
       showToast('error', view ? $t(view.key) : e instanceof Error ? e.message : String(e));
@@ -471,9 +623,12 @@
     fetchBackups();
     refreshUpdateState();
     if (status && !['idle', 'done', 'failed'].includes(status.status)) {
+      preUpdateVersion = normalizePanelVersion(version);
+      expectedTargetVersion = '';
+      sawServerDown = false;
       startStatusSSE();
     } else {
-      checkUpdate();
+      checkUpdate(false);
     }
   });
 
@@ -483,7 +638,7 @@
   });
 </script>
 
-<div class="page-sections">
+<div class="page-sections" {@attach syncNavLock}>
   <Section title={$t('settings.update')}>
     <Card variant="rows">
       <div class="field-group">
@@ -508,6 +663,7 @@
               items={channelItems}
               value={channel}
               ariaLabel={$t('settings.update_channel')}
+              disabled={busy}
               onchange={saveChannel}
             />
           </div>
@@ -612,6 +768,44 @@
               {$t('settings.install_update')}
             </Button>
           </div>
+        {:else if info?.channel_switch}
+          {@const kind = releaseKind(info.latest_version)}
+          <div class="update-available update-channel-switch" data-testid="update-channel-switch">
+            <div class="available-head">
+              <span class="available-title">
+                {$t('settings.update_switch_title', { version: info.latest_version })}
+              </span>
+              <Badge variant="tag" tone={kindTone(kind)}>
+                {$t(`settings.update_kind_${kind}`)}
+              </Badge>
+            </div>
+            <div class="switch-desc">
+              {$t('settings.update_switch_desc', {
+                current: info.current_version || version,
+                version: info.latest_version
+              })}
+            </div>
+            <div class="available-meta">
+              {#if info.published_at}<span>{formatDate(info.published_at)}</span>{/if}
+              {#if info.download_size}<span>
+                  {$t('settings.update_download_size', {
+                    size: formatBytes(info.download_size)
+                  })}
+                </span>{/if}
+            </div>
+            <Button
+              variant="warning-soft"
+              class="switch-action"
+              onclick={confirmAndSwitchChannel}
+              testid="update-switch-btn"
+            >
+              {$t('settings.update_switch_btn', { version: info.latest_version })}
+            </Button>
+          </div>
+        {:else if info?.no_prerelease_yet}
+          <div class="update-state state-info" role="status" data-testid="update-no-prerelease">
+            {$t('settings.update_no_prerelease_yet', { version: info.latest_version })}
+          </div>
         {:else if info}
           <div class="update-state state-ok" role="status">
             {$t('settings.update_up_to_date')}
@@ -623,7 +817,7 @@
         <Button
           variant="secondary"
           loading={checking}
-          onclick={checkUpdate}
+          onclick={() => checkUpdate(true)}
           disabled={checking || busy}
         >
           {checking ? $t('settings.checking') : $t('settings.check_update')}
@@ -700,7 +894,7 @@
 
         {#if auto.last_auto_install}
           {@const last = auto.last_auto_install}
-          <div class="update-state {last.ok ? 'state-ok' : 'state-error'}">
+          <div class={['update-state', last.ok ? 'state-ok' : 'state-error']} role="status">
             {last.ok
               ? $t('settings.update_auto_last_ok', {
                   from: last.from,
@@ -723,15 +917,17 @@
   {/if}
 
   {#if notes.length > 0 && !busy}
-    {@const from = info?.current_version || version}
+    {@const rawFrom = info?.current_version || version}
+    {@const from = normalizePanelVersion(rawFrom)}
+    {@const latestVer = normalizePanelVersion(notes[0].version) || notes[0].version}
     <Section
       title={$t('settings.update_whats_new')}
-      description={notes.length > 1 && from && from !== '...'
+      description={notes.length > 1 && from && rawFrom !== '...'
         ? $tp('settings.update_whats_new_range', notes.length, {
             from: `v${from}`,
-            to: `v${notes[0].version}`
+            to: `v${latestVer}`
           })
-        : $t('settings.update_whats_new_single', { version: `v${notes[0].version}` })}
+        : $t('settings.update_whats_new_single', { version: `v${latestVer}` })}
       testid="update-whats-new"
     >
       <Card variant="rows" class="whats-new">
@@ -792,7 +988,7 @@
                     </span>
                     {#if item.commit}
                       <a
-                        class="commit-link"
+                        class="commit-link tap-zone-44"
                         href={item.commit.url}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -825,7 +1021,12 @@
 
         {#if compareUrl}
           <div class="digest-footer">
-            <a class="release-link" href={compareUrl} target="_blank" rel="noopener noreferrer">
+            <a
+              class="release-link tap-zone-44"
+              href={compareUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               {notes.length > 1
                 ? $t('settings.update_compare_link')
                 : $t('settings.update_release_page')}
@@ -846,23 +1047,55 @@
       {:else}
         <div class="field-group">
           {#each backups as backup (backup.name)}
-            <div class="field-row">
+            {@const current = isCurrentBackup(backup)}
+            {@const bKind = backup.version ? releaseKind(backup.version) : null}
+            <div class="field-row backup-row" data-testid="panel-backup-row">
               <div>
-                <span class="field-row-name mono">
-                  {backup.version ? `v${backup.version}` : $t('settings.backup_unknown_version')}
-                </span>
+                <div class="backup-head">
+                  <span class="field-row-name mono">
+                    {backup.version ? `v${backup.version}` : $t('settings.backup_unknown_version')}
+                  </span>
+                  {#if bKind}
+                    <Badge variant="tag" tone={kindTone(bKind)}>
+                      {$t(`settings.update_kind_${bKind}`)}
+                    </Badge>
+                  {/if}
+                  {#if current}
+                    <Badge variant="soft" tone="neutral" testid="backup-current-badge">
+                      {$t('settings.backup_current_badge')}
+                    </Badge>
+                  {/if}
+                </div>
                 <div class="field-row-desc">
                   {formatDate(backup.created_at)} · {formatBytes(backup.size)}
                 </div>
               </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                onclick={() => rollback(backup)}
-                disabled={busy}
-              >
-                {$t('settings.rollback')}
-              </Button>
+              <div class="backup-actions">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  class="backup-rollback-action"
+                  onclick={() => rollback(backup)}
+                  disabled={busy || current}
+                  title={current ? $t('settings.backup_current_disabled_hint') : undefined}
+                >
+                  {$t('settings.rollback')}
+                </Button>
+                <Button
+                  variant="danger-soft"
+                  size="sm"
+                  iconOnly
+                  ariaLabel={$t('settings.panel_backup_delete_aria', {
+                    version: backup.version ? `v${backup.version}` : backup.name
+                  })}
+                  title={$t('settings.panel_backup_delete_title')}
+                  onclick={() => deleteBackup(backup)}
+                  disabled={busy}
+                  testid={`backup-delete-${backup.name}`}
+                >
+                  <Icon name="trash" size={15} />
+                </Button>
+              </div>
             </div>
           {/each}
         </div>
@@ -921,6 +1154,7 @@
     line-height: var(--leading-normal);
     color: var(--fg-dim);
     margin-top: var(--spacing-0-5);
+    font-variant-numeric: tabular-nums;
   }
 
   .version-val {
@@ -984,6 +1218,31 @@
     gap: var(--spacing-2);
   }
 
+  .update-channel-switch {
+    background: color-mix(in srgb, var(--warning) 6%, var(--bg-elevated));
+  }
+
+  .switch-desc {
+    font-size: var(--font-size-sm);
+    line-height: var(--leading-normal);
+    color: var(--fg-secondary);
+    overflow-wrap: anywhere;
+  }
+
+  .backup-head {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-2);
+    flex-wrap: wrap;
+  }
+
+  .backup-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-2);
+    flex-shrink: 0;
+  }
+
   .available-head {
     display: flex;
     align-items: center;
@@ -1005,6 +1264,7 @@
     font-size: var(--font-size-xs);
     line-height: var(--leading-normal);
     color: var(--fg-secondary);
+    font-variant-numeric: tabular-nums;
   }
 
   .available-auto {
@@ -1241,8 +1501,10 @@
     display: none;
   }
 
-  .group-head:hover {
-    background: var(--hover);
+  @media (hover: hover) {
+    .group-head:hover {
+      background: var(--hover);
+    }
   }
 
   .group-head:focus-visible {
@@ -1313,6 +1575,9 @@
   :global(.whats-new) code {
     font-family: var(--font-family-mono);
     font-size: var(--font-size-xs);
+    line-height: var(--leading-mono);
+    font-variant-ligatures: none;
+    hyphens: none;
     padding: 1px var(--spacing-1-5);
     border-radius: var(--radius-xs);
     background: var(--surface-tint);
@@ -1322,6 +1587,9 @@
     flex: none;
     font-family: var(--font-family-mono);
     font-size: var(--font-size-2xs);
+    line-height: var(--leading-mono);
+    font-variant-ligatures: none;
+    hyphens: none;
     color: var(--fg-dim);
     text-decoration: none;
     font-variant-numeric: tabular-nums;
@@ -1329,13 +1597,20 @@
     border-radius: var(--radius-xs);
   }
 
-  .commit-link:hover,
   .commit-link:focus-visible,
-  .release-link:hover,
   .release-link:focus-visible {
     color: var(--accent-text);
     text-decoration: underline;
     text-underline-offset: 3px;
+  }
+
+  @media (hover: hover) {
+    .commit-link:hover,
+    .release-link:hover {
+      color: var(--accent-text);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
   }
 
   .digest-more {
@@ -1450,6 +1725,24 @@
 
     .highlight-list li {
       font-size: var(--font-size-base);
+    }
+
+    .backup-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--spacing-2-5);
+    }
+
+    .backup-actions {
+      justify-content: flex-end;
+    }
+
+    :global(.backup-rollback-action) {
+      flex: 1 1 auto;
+    }
+
+    :global(.switch-action) {
+      width: 100%;
     }
   }
 </style>

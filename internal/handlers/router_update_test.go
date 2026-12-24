@@ -5,16 +5,30 @@
 package handlers
 
 import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/shisui1511/xkeen-control-panel/internal/config"
 	"github.com/shisui1511/xkeen-control-panel/internal/routertest"
+	"github.com/shisui1511/xkeen-control-panel/internal/rtenv"
+	"github.com/shisui1511/xkeen-control-panel/internal/server"
 	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
@@ -87,6 +101,7 @@ func rtUpdIsAlpha(version string) bool {
 // rtUpdRelease — релиз GitHub, прочитанный устройством напрямую.
 type rtUpdRelease struct {
 	TagName     string `json:"tag_name"`
+	Draft       bool   `json:"draft"`
 	Prerelease  bool   `json:"prerelease"`
 	PublishedAt string `json:"published_at"`
 	Body        string `json:"body"`
@@ -167,10 +182,13 @@ func rtUpdSemver(a, b string) int {
 	return 0
 }
 
-// rtUpdReleases читает список релизов; второе значение — причина недоступности
-// GitHub (лимит 403, сеть, 5xx), пустая при успехе.
+// rtUpdReleases читает список релизов (?per_page=50, отбрасывая черновики и с
+// фолбэком на /releases/latest, если в окне нет ни одного стабильного релиза);
+// второе значение — причина недоступности GitHub (лимит 403, сеть, 5xx), пустая
+// при успехе.
 func rtUpdReleases() ([]rtUpdRelease, string) {
-	resp, err := utils.SafeHTTPClient(20 * time.Second).Get(githubAPIReleases + "?per_page=30")
+	client := utils.SafeHTTPClient(20 * time.Second)
+	resp, err := client.Get(githubAPIReleases + "?per_page=50")
 	if err != nil {
 		return nil, "GitHub недоступен: " + err.Error()
 	}
@@ -178,11 +196,44 @@ func rtUpdReleases() ([]rtUpdRelease, string) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, "GitHub недоступен: статус " + resp.Status
 	}
-	var rels []rtUpdRelease
-	if err := json.NewDecoder(resp.Body).Decode(&rels); err != nil {
+	var raw []rtUpdRelease
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
 		return nil, "GitHub: ответ не разобран: " + err.Error()
 	}
+	rels := make([]rtUpdRelease, 0, len(raw))
+	hasStable := false
+	for _, r := range raw {
+		if r.Draft || r.TagName == "" {
+			continue
+		}
+		if !r.Prerelease {
+			hasStable = true
+		}
+		rels = append(rels, r)
+	}
+	if !hasStable {
+		if latestResp, lErr := client.Get(githubAPIReleases + "/latest"); lErr == nil {
+			defer latestResp.Body.Close()
+			if latestResp.StatusCode == http.StatusOK {
+				var latest rtUpdRelease
+				if json.NewDecoder(latestResp.Body).Decode(&latest) == nil && !latest.Draft && !latest.Prerelease && latest.TagName != "" {
+					rels = append(rels, latest)
+				}
+			}
+		}
+	}
 	return rels, ""
+}
+
+// rtUpdHasRegressionLine проверяет наличие пометки стенда о регрессии в теле
+// релиза (независимо от продуктового hasRegressionLine).
+func rtUpdHasRegressionLine(body string) bool {
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "> На стенде найдена регрессия") {
+			return true
+		}
+	}
+	return false
 }
 
 // rtUpdMarkerRe — блок xcp-release первой строки тела (формат — шапка
@@ -371,6 +422,9 @@ func rtUpdExpect(st rtUpdState, rels []rtUpdRelease, hold bool, channel string, 
 	}
 	var ready, next *cand
 	for _, r := range rels {
+		if r.Draft || r.TagName == "" {
+			continue
+		}
 		if r.Prerelease && channel != "beta" {
 			continue
 		}
@@ -378,7 +432,10 @@ func rtUpdExpect(st rtUpdState, rels []rtUpdRelease, hold bool, channel string, 
 		if rtUpdSemver(v, st.CurrentVersion) <= 0 {
 			continue
 		}
-		urgent, _ := rtUpdBlock(r.Body)
+		urgent, relHold := rtUpdBlock(r.Body)
+		if relHold || rtUpdHasRegressionLine(r.Body) {
+			continue
+		}
 		c := &cand{version: v, urgent: urgent}
 		if published, err := time.Parse(time.RFC3339, r.PublishedAt); err == nil {
 			c.due, c.dated = published.Add(168*time.Hour), true
@@ -452,6 +509,590 @@ func TestRouterUpdateChannels(t *testing.T) {
 	if got := readChannel(); got != before {
 		t.Errorf("после отказа канал стал %q, был %q", got, before)
 	}
+
+	// Изолированные in-place проверки UPD2-01..UPD2-04 в t.TempDir() без
+	// вмешательства в боевой процесс панели (версии строго <= 0.38.0).
+	newLocalUpdateAPI := func(t *testing.T, dir, version string) (*API, *config.Config, *server.Server) {
+		t.Helper()
+		cfg := &config.Config{
+			DataDir:             dir,
+			ConfigPath:          filepath.Join(dir, "config.json"),
+			UpdateChannel:       "stable",
+			UpdateAutoCheck:     true,
+			UpdateInstallWindow: "03:00-05:00",
+			AllowedRoots:        []string{dir},
+		}
+		if err := config.Save(cfg.ConfigPath, cfg); err != nil {
+			t.Fatalf("config.Save: %v", err)
+		}
+		srv, err := server.New(&server.Config{DataDir: dir}, version, os.DirFS(dir))
+		if err != nil {
+			t.Fatalf("server.New: %v", err)
+		}
+		t.Cleanup(func() {
+			if authSvc := srv.GetAuthService(); authSvc != nil {
+				authSvc.Stop()
+			}
+		})
+		return NewAPI(cfg, srv), cfg, srv
+	}
+
+	t.Run("upd2_01_channel_switch_and_many_prereleases", func(t *testing.T) {
+		origFetcher := releasesFetcher
+		origState := getUpdateState()
+		t.Cleanup(func() {
+			releasesFetcher = origFetcher
+			setUpdateState(origState)
+		})
+		setUpdateState(UpdateStatus{Status: "idle"})
+
+		arch := releaseArch()
+		const stableDigest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		const betaDigest = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+		manyRels := make([]githubRelease, 0, 36)
+		// Черновик с более высокой версией должен игнорироваться.
+		manyRels = append(manyRels, githubRelease{
+			TagName:     "v0.38.0",
+			Draft:       true,
+			Prerelease:  false,
+			PublishedAt: "2026-10-20T12:00:00Z",
+			Body:        "draft release",
+		})
+		// >= 30 пре-релизов вехи (0.35.0-beta.1 .. 0.35.0-beta.32) перед стабильным 0.34.0.
+		for i := 32; i >= 1; i-- {
+			ver := fmt.Sprintf("0.35.0-beta.%d", i)
+			binName := fmt.Sprintf("xcp_v%s_%s", ver, arch)
+			manyRels = append(manyRels, githubRelease{
+				TagName:     "v" + ver,
+				Prerelease:  true,
+				PublishedAt: "2026-10-15T12:00:00Z",
+				HTMLURL:     "https://github.com/shisui1511/xkeen-control-panel/releases/tag/v" + ver,
+				Body:        "beta notes " + ver,
+				Assets: []githubReleaseAsset{
+					{Name: binName + ".gz", Size: 2100000, Digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+					{Name: binName, Size: 6100000, Digest: "sha256:" + betaDigest},
+				},
+			})
+		}
+		stableBin := fmt.Sprintf("xcp_v0.34.0_%s", arch)
+		manyRels = append(manyRels, githubRelease{
+			TagName:     "v0.34.0",
+			Prerelease:  false,
+			PublishedAt: "2026-10-01T12:00:00Z",
+			HTMLURL:     "https://github.com/shisui1511/xkeen-control-panel/releases/tag/v0.34.0",
+			Body:        "stable notes 0.34.0",
+			Assets: []githubReleaseAsset{
+				{Name: stableBin + ".gz", Size: 2000000, Digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+				{Name: stableBin, Size: 6000000, Digest: "sha256:" + stableDigest},
+			},
+		})
+		releasesFetcher = func() ([]githubRelease, error) {
+			return manyRels, nil
+		}
+
+		checkCase := func(t *testing.T, currentVer, channel string) UpdateInfo {
+			t.Helper()
+			localAPI, _, _ := newLocalUpdateAPI(t, t.TempDir(), currentVer)
+			req := httptest.NewRequest(http.MethodGet, "/api/update/check?channel="+channel, nil)
+			rec := httptest.NewRecorder()
+			localAPI.UpdateCheck(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("UpdateCheck(%s, %s): статус %d, тело %s", currentVer, channel, rec.Code, rec.Body.String())
+			}
+			var env rtUpdEnv[UpdateInfo]
+			if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || !env.Success {
+				t.Fatalf("UpdateCheck(%s, %s): разбор ответа %v, тело %s", currentVer, channel, err, rec.Body.String())
+			}
+			return env.Data
+		}
+
+		// 1) beta -> stable (при >= 30 пре-релизах вехи).
+		gotBetaToStable := checkCase(t, "0.35.0-beta.1", "stable")
+		if gotBetaToStable.HasUpdate || !gotBetaToStable.ChannelSwitch || !gotBetaToStable.AheadOfChannel {
+			t.Errorf("beta->stable: has_update=%v channel_switch=%v ahead=%v, ожидались false/true/true",
+				gotBetaToStable.HasUpdate, gotBetaToStable.ChannelSwitch, gotBetaToStable.AheadOfChannel)
+		}
+		if gotBetaToStable.LatestVersion != "0.34.0" || gotBetaToStable.DownloadURL == "" || gotBetaToStable.DownloadSize != 2000000 {
+			t.Errorf("beta->stable: latest=%q url=%q size=%d", gotBetaToStable.LatestVersion, gotBetaToStable.DownloadURL, gotBetaToStable.DownloadSize)
+		}
+		if len(gotBetaToStable.Releases) != 1 || gotBetaToStable.Releases[0].Version != "0.34.0" {
+			t.Errorf("beta->stable: releases=%+v, ожидался releases[0]=0.34.0", gotBetaToStable.Releases)
+		}
+
+		// 2) alpha -> stable и alpha -> beta.
+		for _, tc := range []struct {
+			ch   string
+			want string
+		}{
+			{"stable", "0.34.0"},
+			{"beta", "0.35.0-beta.32"},
+		} {
+			got := checkCase(t, "0.38.0-alpha.1+g1234567", tc.ch)
+			if got.HasUpdate || !got.ChannelSwitch || !got.AheadOfChannel || got.LatestVersion != tc.want {
+				t.Errorf("alpha->%s: has=%v switch=%v ahead=%v latest=%q, ожидались false/true/true/%s",
+					tc.ch, got.HasUpdate, got.ChannelSwitch, got.AheadOfChannel, got.LatestVersion, tc.want)
+			}
+			if got.DownloadURL == "" || got.DownloadSize == 0 || len(got.Releases) != 1 || got.Releases[0].Version != tc.want {
+				t.Errorf("alpha->%s: неполные метаданные смены ветки: url=%q size=%d releases=%+v",
+					tc.ch, got.DownloadURL, got.DownloadSize, got.Releases)
+			}
+		}
+
+		// 3) Выход с отозванного тега (0.38.0 есть только как Draft, среди опубликованных его нет).
+		gotRevoked := checkCase(t, "0.38.0", "stable")
+		if gotRevoked.HasUpdate || !gotRevoked.ChannelSwitch || !gotRevoked.AheadOfChannel || gotRevoked.LatestVersion != "0.34.0" {
+			t.Errorf("отозванный тег->stable: has=%v switch=%v ahead=%v latest=%q",
+				gotRevoked.HasUpdate, gotRevoked.ChannelSwitch, gotRevoked.AheadOfChannel, gotRevoked.LatestVersion)
+		}
+
+		// 4) stable -> beta без новых пре-релизов (no_prerelease_yet=true).
+		releasesFetcher = func() ([]githubRelease, error) {
+			return []githubRelease{
+				{TagName: "v0.34.0", Prerelease: false, PublishedAt: "2026-10-01T12:00:00Z"},
+				{TagName: "v0.34.0-beta.1", Prerelease: true, PublishedAt: "2026-09-25T12:00:00Z"},
+			}, nil
+		}
+		gotNoPre := checkCase(t, "0.34.0", "beta")
+		if !gotNoPre.NoPrereleaseYet || gotNoPre.ChannelSwitch || gotNoPre.HasUpdate || gotNoPre.LatestVersion != "0.34.0" {
+			t.Errorf("stable->beta без новых пре-релизов: no_prerelease=%v switch=%v has=%v latest=%q",
+				gotNoPre.NoPrereleaseYet, gotNoPre.ChannelSwitch, gotNoPre.HasUpdate, gotNoPre.LatestVersion)
+		}
+
+		// 5) POST /api/update/install: валидация switch_channel и защита от скрытого даунгрейда.
+		releasesFetcher = func() ([]githubRelease, error) {
+			return manyRels, nil
+		}
+		installAPI, _, _ := newLocalUpdateAPI(t, t.TempDir(), "0.35.0-beta.1")
+
+		callInstall := func(body string) (int, rtUpdEnv[json.RawMessage]) {
+			req := httptest.NewRequest(http.MethodPost, "/api/update/install", bytes.NewBufferString(body))
+			rec := httptest.NewRecorder()
+			installAPI.UpdateInstall(rec, req)
+			var env rtUpdEnv[json.RawMessage]
+			_ = json.Unmarshal(rec.Body.Bytes(), &env)
+			return rec.Code, env
+		}
+
+		if code, env := callInstall(`{"channel":"stable","switch_channel":true}`); code != http.StatusBadRequest || env.Code != "update_version_required" {
+			t.Errorf("switch_channel без version: статус %d code=%q, ожидались 400/update_version_required", code, env.Code)
+		}
+		if code, env := callInstall(`{"channel":"stable","version":"../x","switch_channel":true}`); code != http.StatusBadRequest || env.Code != "invalid_request_body" {
+			t.Errorf("невалидная version ../x: статус %d code=%q, ожидались 400/invalid_request_body", code, env.Code)
+		}
+		if code, _ := callInstall(`{"channel":"stable"}`); code != http.StatusOK {
+			t.Fatalf("install без switch_channel на версии выше канала: статус %d, ожидался 200", code)
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		var finalSt UpdateStatus
+		for time.Now().Before(deadline) {
+			finalSt = getUpdateState()
+			if finalSt.Status == "done" || finalSt.Status == "failed" {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if finalSt.Status != "done" || finalSt.MessageCode != "up_to_date" {
+			t.Errorf("install без switch_channel на версии выше канала: status=%q code=%q, ожидались done/up_to_date",
+				finalSt.Status, finalSt.MessageCode)
+		}
+	})
+
+	t.Run("upd2_03_ghcache_digest_and_statfs", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("net.Listen: %v", err)
+		}
+		var totalCalls, notModifiedCalls atomic.Int32
+		const etag = `"xcp-etag-v1"`
+		const payload = `[{"tag_name":"v0.34.0"}]`
+		httpSrv := &http.Server{
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/slow-releases" {
+					time.Sleep(60 * time.Millisecond)
+					w.Header().Set("ETag", etag)
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(payload))
+					return
+				}
+				n := totalCalls.Add(1)
+				if r.Header.Get("If-None-Match") == etag {
+					notModifiedCalls.Add(1)
+					w.Header().Set("ETag", etag)
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+				if n == 1 {
+					time.Sleep(50 * time.Millisecond)
+				}
+				w.Header().Set("ETag", etag)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(payload))
+			}),
+		}
+		go func() { _ = httpSrv.Serve(ln) }()
+		t.Cleanup(func() {
+			_ = httpSrv.Close()
+			_ = ln.Close()
+		})
+
+		url := "http://" + ln.Addr().String() + "/releases"
+		client := &http.Client{Timeout: 5 * time.Second}
+		cache := utils.NewGitHubCache(30*time.Second, 8, 1<<20)
+
+		// Коалесцирование 6 параллельных запросов через singleflight в 1 сетевой вызов.
+		const workers = 6
+		startCh := make(chan struct{})
+		var wg sync.WaitGroup
+		errCh := make(chan error, workers)
+		for i := 0; i < workers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-startCh
+				body, status, gErr := cache.Get(context.Background(), client, url, false, 1<<20)
+				if gErr != nil || status != http.StatusOK || string(body) != payload {
+					errCh <- fmt.Errorf("status=%d err=%v body=%q", status, gErr, string(body))
+				}
+			}()
+		}
+		close(startCh)
+		wg.Wait()
+		close(errCh)
+		for gErr := range errCh {
+			t.Errorf("параллельный GitHubCache.Get: %v", gErr)
+		}
+		if got := totalCalls.Load(); got != 1 {
+			t.Errorf("singleflight: сетевых вызовов %d, ожидался 1", got)
+		}
+
+		// Чтение внутри freshTTL -> 0 сетевых вызовов.
+		body, status, err := cache.Get(context.Background(), client, url, false, 1<<20)
+		if err != nil || status != http.StatusOK || string(body) != payload {
+			t.Errorf("freshTTL hit: status=%d err=%v body=%q", status, err, string(body))
+		}
+		if got := totalCalls.Load(); got != 1 {
+			t.Errorf("freshTTL: сетевых вызовов стало %d, ожидался 1", got)
+		}
+
+		// forceRefresh=true -> условная валидация If-None-Match -> 304 Not Modified -> 200 OK с телом.
+		body, status, err = cache.Get(context.Background(), client, url, true, 1<<20)
+		if err != nil || status != http.StatusOK || string(body) != payload {
+			t.Errorf("forceRefresh 304: status=%d err=%v body=%q", status, err, string(body))
+		}
+		if totalCalls.Load() != 2 || notModifiedCalls.Load() != 1 {
+			t.Errorf("forceRefresh 304: totalCalls=%d notModifiedCalls=%d, ожидались 2 и 1",
+				totalCalls.Load(), notModifiedCalls.Load())
+		}
+
+		// Отмена контекста лидера singleflight не должна обрывать параллельных ведомых с живым контекстом.
+		slowURL := "http://" + ln.Addr().String() + "/slow-releases"
+		leaderCtx, leaderCancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+		defer leaderCancel()
+		followerDone := make(chan error, 1)
+		go func() {
+			time.Sleep(3 * time.Millisecond)
+			fBody, fStatus, fErr := cache.Get(context.Background(), client, slowURL, false, 1<<20)
+			if fErr != nil || fStatus != http.StatusOK || string(fBody) != payload {
+				followerDone <- fmt.Errorf("follower status=%d err=%v body=%q", fStatus, fErr, string(fBody))
+				return
+			}
+			followerDone <- nil
+		}()
+		if _, _, lErr := cache.Get(leaderCtx, client, slowURL, false, 1<<20); lErr == nil {
+			t.Error("лидер с отменённым контекстом 10ms не вернул ошибку контекста")
+		}
+		if fErr := <-followerDone; fErr != nil {
+			t.Errorf("ведомый вызов сорвался после отмены лидера: %v", fErr)
+		}
+
+		// Извлечение ExpectedSHA256 строго из несжатого ассета (не .gz).
+		binName := fmt.Sprintf("xcp_v0.34.0_%s", releaseArch())
+		const gzHash = "1111111111111111111111111111111111111111111111111111111111111111"
+		const plainHash = "2222222222222222222222222222222222222222222222222222222222222222"
+		dlSize, plainSize, gotSHA := releaseAssetMeta([]githubRelease{{
+			TagName: "v0.34.0",
+			Assets: []githubReleaseAsset{
+				{Name: binName + ".gz", Size: 1500000, Digest: "sha256:" + gzHash},
+				{Name: binName, Size: 5000000, Digest: "sha256:" + strings.ToUpper(plainHash)},
+			},
+		}}, "0.34.0", binName)
+		if dlSize != 1500000 || plainSize != 5000000 || gotSHA != plainHash {
+			t.Errorf("releaseAssetMeta: dl=%d plain=%d sha=%q, ожидались 1500000/5000000/%s",
+				dlSize, plainSize, gotSHA, plainHash)
+		}
+
+		// syscall.Statfs: отказ при запросе размера заведомо больше доступного места на ФС и при переполнении downloadSize.
+		spaceDir := t.TempDir()
+		if err := checkUpdateDiskSpace(spaceDir, spaceDir, 1<<60, 0, 1024); err == nil {
+			t.Error("checkUpdateDiskSpace не вернул ошибку при запросе 1 EiB")
+		}
+		if err := checkUpdateDiskSpace(spaceDir, spaceDir, 0, 1<<60, 1024); err == nil {
+			t.Error("checkUpdateDiskSpace не отклонил downloadSize > maxBinarySize")
+		}
+		if err := checkUpdateDiskSpace(spaceDir, spaceDir, 1024, 512, 1024); err != nil {
+			t.Errorf("checkUpdateDiskSpace отклонил малый размер (1 KiB): %v", err)
+		}
+
+		// downloadAndVerifyUpdateBinary + writeLimitedStreamAtomic: constant-time сверка SHA-256
+		// по ExpectedSHA256 и гарантированная очистка временных файлов atomic-xcp-* на ветках ошибок.
+		dlDir := t.TempDir()
+		sampleBin := []byte("#!/bin/sh\necho xcp\n")
+		sum := sha256.Sum256(sampleBin)
+		realSHA := hex.EncodeToString(sum[:])
+
+		origDlFn := downloadBinaryFn
+		t.Cleanup(func() { downloadBinaryFn = origDlFn })
+		downloadBinaryFn = func(_ string, destPath string, _ progressFunc) error {
+			var gzBuf bytes.Buffer
+			zw := gzip.NewWriter(&gzBuf)
+			if _, wErr := zw.Write(sampleBin); wErr != nil {
+				return wErr
+			}
+			if cErr := zw.Close(); cErr != nil {
+				return cErr
+			}
+			zr, rErr := gzip.NewReader(&gzBuf)
+			if rErr != nil {
+				return rErr
+			}
+			zr.Multistream(false)
+			defer zr.Close()
+			return writeLimitedStreamAtomic(zr, destPath, 1024)
+		}
+
+		// Несовпадение SHA-256 -> checksum_failed и 0 оставшихся временных файлов.
+		_, badCode, _ := downloadAndVerifyUpdateBinary(dlDir, &UpdateInfo{
+			LatestVersion:  "0.34.0",
+			ExpectedSHA256: gzHash,
+		})
+		if badCode != "checksum_failed" {
+			t.Errorf("downloadAndVerifyUpdateBinary(mismatch): code=%q, ожидался checksum_failed", badCode)
+		}
+		if entries, rErr := os.ReadDir(dlDir); rErr != nil || len(entries) != 0 {
+			t.Errorf("после checksum_failed остались временные файлы в %s: %v (err=%v)", dlDir, entries, rErr)
+		}
+
+		// Превышение лимита потока в writeLimitedStreamAtomic -> ошибка и 0 оставшихся atomic-xcp-dl-*.
+		if wErr := writeLimitedStreamAtomic(bytes.NewReader(bytes.Repeat([]byte("a"), 64)), filepath.Join(dlDir, "over"), 32); wErr == nil {
+			t.Error("writeLimitedStreamAtomic не отклонил поток больше лимита")
+		}
+		if entries, rErr := os.ReadDir(dlDir); rErr != nil || len(entries) != 0 {
+			t.Errorf("после переполнения writeLimitedStreamAtomic остались файлы в %s: %v (err=%v)", dlDir, entries, rErr)
+		}
+
+		// Совпадение SHA-256 -> успешный возврат исполняемого файла 0755.
+		okPath, okCode, okMsg := downloadAndVerifyUpdateBinary(dlDir, &UpdateInfo{
+			LatestVersion:  "0.34.0",
+			ExpectedSHA256: realSHA,
+		})
+		if okCode != "" || okPath == "" {
+			t.Fatalf("downloadAndVerifyUpdateBinary(valid): code=%q msg=%q", okCode, okMsg)
+		}
+		if fi, sErr := os.Stat(okPath); sErr != nil || fi.Mode().Perm() != 0o755 {
+			t.Errorf("права проверенного бинарника = %v (err=%v), ожидались 0755", fi, sErr)
+		}
+		_ = os.Remove(okPath)
+	})
+
+	t.Run("upd2_02_03_04_scheduler_result_sse_and_backups", func(t *testing.T) {
+		origState := getUpdateState()
+		t.Cleanup(func() { setUpdateState(origState) })
+		setUpdateState(UpdateStatus{Status: "idle"})
+
+		// 1) Фильтрация REGRESSION_LINE и индивидуального hold:true в channelReleasesAbove и autoTarget.
+		now := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
+		oldPub := now.Add(-10 * 24 * time.Hour).Format(time.RFC3339)
+		rels := []githubRelease{
+			{TagName: "v0.38.0", PublishedAt: oldPub, Body: "<!-- xcp-release: {\"urgent\":false,\"hold\":false} -->\n\n> На стенде найдена регрессия: сбой запуска"},
+			{TagName: "v0.35.0", PublishedAt: oldPub, Body: "<!-- xcp-release: {\"urgent\":false,\"hold\":true} -->\nрелиз на удержании"},
+			{TagName: "v0.34.0", PublishedAt: oldPub, Body: "<!-- xcp-release: {\"urgent\":false,\"hold\":false} -->\nстабильный релиз"},
+		}
+		above := channelReleasesAbove(rels, "stable", "0.33.0")
+		if len(above) != 1 || above[0].Version != "0.34.0" {
+			t.Fatalf("channelReleasesAbove = %+v, ожидался только 0.34.0", above)
+		}
+		target, ready, _, ok := autoTarget(above, "stable", now)
+		if !ok || !ready || target.Version != "0.34.0" {
+			t.Errorf("autoTarget: ok=%v ready=%v version=%q, ожидались true/true/0.34.0", ok, ready, target.Version)
+		}
+
+		// 2) InvalidateChannel при UpdateChannelSet + авто-сброс FailedVersion при current >= FailedVersion.
+		dir := t.TempDir()
+		localAPI, _, _ := newLocalUpdateAPI(t, dir, "0.34.0")
+		sched := NewUpdateScheduler(localAPI)
+		localAPI.SetUpdateScheduler(sched)
+		sched.Record("beta", "0.34.0", &UpdateInfo{
+			LatestVersion: "0.35.0-beta.1",
+			HasUpdate:     true,
+			Prerelease:    true,
+		}, nil)
+		chReq := httptest.NewRequest(http.MethodPost, "/api/update/channel", bytes.NewBufferString(`{"channel":"stable"}`))
+		chRec := httptest.NewRecorder()
+		localAPI.UpdateChannelSet(chRec, chReq)
+		if chRec.Code != http.StatusOK {
+			t.Fatalf("UpdateChannelSet(stable): статус %d, тело %s", chRec.Code, chRec.Body.String())
+		}
+		stAfterSwitch := sched.State()
+		if stAfterSwitch.Channel != "stable" || stAfterSwitch.HasUpdate || stAfterSwitch.LatestVersion != "" {
+			t.Errorf("InvalidateChannel не очистил снимок прежней ветки: %+v", stAfterSwitch)
+		}
+		if rawCh, err := os.ReadFile(filepath.Join(dir, "channel")); err != nil || strings.TrimSpace(string(rawCh)) != "stable" {
+			t.Errorf("файл channel не синхронизирован: err=%v raw=%q", err, string(rawCh))
+		}
+
+		sched.mu.Lock()
+		sched.journal.FailedVersion = "0.34.0"
+		sched.mu.Unlock()
+		sched.version = func() string { return "0.33.0" }
+		if got := sched.State().FailedVersion; got != "0.34.0" {
+			t.Errorf("FailedVersion при current < FailedVersion = %q, ожидалось 0.34.0", got)
+		}
+		sched.version = func() string { return "0.34.0" }
+		sched.mu.Lock()
+		sched.state.CurrentVersion = "0.34.0"
+		sched.mu.Unlock()
+		if got := sched.State().FailedVersion; got != "" {
+			t.Errorf("FailedVersion не сбросился при current >= FailedVersion: %q", got)
+		}
+
+		// 3) rtenv.Active() при наличии переменной XCP_RT_* блокирует запуск фоновой автоустановки в tick().
+		t.Setenv("XCP_RT_UPD2_CHECK", "1")
+		if !rtenv.Active() {
+			t.Error("rtenv.Active() вернул false при установленной XCP_RT_UPD2_CHECK=1")
+		}
+		rtDir := t.TempDir()
+		rtAPI, rtCfg, _ := newLocalUpdateAPI(t, rtDir, "0.33.0")
+		rtCfg.Lock()
+		rtCfg.UpdateAutoCheck = true
+		rtCfg.UpdateAutoInstall = true
+		rtCfg.UpdateInstallWindow = "03:00-05:00"
+		rtCfg.Unlock()
+		rtSched := NewUpdateScheduler(rtAPI)
+		rtSched.now = func() time.Time { return time.Date(2026, 10, 20, 3, 30, 0, 0, time.Local) }
+		var rtInstallCalls atomic.Int32
+		rtSched.check = func(ch, cur string) (*UpdateInfo, error) {
+			return &UpdateInfo{
+				CurrentVersion: cur,
+				LatestVersion:  "0.34.0",
+				Channel:        ch,
+				HasUpdate:      true,
+				PublishedAt:    oldPub,
+				AutoReleases:   []autoRelease{{Version: "0.34.0", PublishedAt: oldPub}},
+			}, nil
+		}
+		rtSched.install = func(_, _ string) bool {
+			rtInstallCalls.Add(1)
+			return true
+		}
+		rtSched.tick()
+		if got := rtInstallCalls.Load(); got != 0 {
+			t.Errorf("UpdateScheduler.tick() вызвал install %d раз при активном XCP_RT_*, ожидалось 0", got)
+		}
+		if !rtSched.State().HasUpdate {
+			t.Error("UpdateScheduler.tick() при XCP_RT_* не обновил состояние фоновой проверки")
+		}
+
+		// 4) update-last-result.json: одноразовое чтение auto_rollback_done в NewAPI и игнор просроченного (> 5 мин).
+		resDir := t.TempDir()
+		saveLastUpdateResult(resDir, makeUpdateStatus("failed", 0, "auto_rollback_done", nil, "auto rollback"))
+		setUpdateState(UpdateStatus{Status: "idle"})
+		_, _, _ = newLocalUpdateAPI(t, resDir, "0.34.0")
+		gotRolled := getUpdateState()
+		if gotRolled.Status != "failed" || gotRolled.MessageCode != "auto_rollback_done" {
+			t.Errorf("NewAPI не восстановил auto_rollback_done: status=%q code=%q", gotRolled.Status, gotRolled.MessageCode)
+		}
+		if _, err := os.Stat(lastUpdateResultPath(resDir)); !os.IsNotExist(err) {
+			t.Errorf("update-last-result.json не удалён после одноразового чтения: err=%v", err)
+		}
+		// Просроченный файл (> 5 мин) игнорируется и удаляется.
+		expired := makeUpdateStatus("failed", 0, "auto_rollback_done", nil, "expired")
+		expired.Timestamp = time.Now().Unix() - lastUpdateResultTTL - 120
+		saveLastUpdateResult(resDir, expired)
+		setUpdateState(UpdateStatus{Status: "idle"})
+		_, _, _ = newLocalUpdateAPI(t, resDir, "0.34.0")
+		if st := getUpdateState(); st.Status != "idle" {
+			t.Errorf("просроченный update-last-result.json не был проигнорирован: status=%q code=%q", st.Status, st.MessageCode)
+		}
+		if _, err := os.Stat(lastUpdateResultPath(resDir)); !os.IsNotExist(err) {
+			t.Errorf("просроченный update-last-result.json не удалён: err=%v", err)
+		}
+
+		// 5) Отсутствие wildcard CORS Access-Control-Allow-Origin: * на /api/update/events.
+		setUpdateState(UpdateStatus{Status: "done", Progress: 100})
+		sseCtx, sseCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer sseCancel()
+		sseReq := httptest.NewRequest(http.MethodGet, "/api/update/events", nil).WithContext(sseCtx)
+		sseRec := httptest.NewRecorder()
+		localAPI.UpdateEventsSSE(sseRec, sseReq)
+		if gotCORS := sseRec.Header().Get("Access-Control-Allow-Origin"); gotCORS != "" {
+			t.Errorf("/api/update/events выставил заголовок Access-Control-Allow-Origin=%q, ожидалось отсутствие", gotCORS)
+		}
+		if ct := sseRec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+			t.Errorf("/api/update/events Content-Type=%q, ожидался text/event-stream", ct)
+		}
+		setUpdateState(UpdateStatus{Status: "idle"})
+
+		// 6) DELETE /api/update/backups: позитивный и негативные сценарии.
+		bakDir := filepath.Join(dir, "backup")
+		if err := os.MkdirAll(bakDir, 0o755); err != nil {
+			t.Fatalf("MkdirAll backup: %v", err)
+		}
+		validBak := "xcp.bak.1700000001.0.34.0"
+		validBakPath := filepath.Join(bakDir, validBak)
+		if err := os.WriteFile(validBakPath, []byte("bin"), 0o755); err != nil {
+			t.Fatalf("WriteFile backup: %v", err)
+		}
+		symBak := "xcp.bak.1700000002.0.34.0"
+		if err := os.Symlink(filepath.Join(dir, "config.json"), filepath.Join(bakDir, symBak)); err != nil {
+			t.Fatalf("Symlink backup: %v", err)
+		}
+
+		callDeleteBackup := func(query string) (int, rtUpdEnv[json.RawMessage]) {
+			req := httptest.NewRequest(http.MethodDelete, "/api/update/backups"+query, nil)
+			rec := httptest.NewRecorder()
+			localAPI.UpdateBackups(rec, req)
+			var env rtUpdEnv[json.RawMessage]
+			_ = json.Unmarshal(rec.Body.Bytes(), &env)
+			return rec.Code, env
+		}
+
+		// 400 пустое имя.
+		if code, env := callDeleteBackup(""); code != http.StatusBadRequest || env.Code != "invalid_request_body" {
+			t.Errorf("DELETE без имени: статус %d code=%q, ожидались 400/invalid_request_body", code, env.Code)
+		}
+		// 400 path traversal.
+		if code, env := callDeleteBackup("?name=../config.json"); code != http.StatusBadRequest || env.Code != "update_backup_invalid" {
+			t.Errorf("DELETE traversal: статус %d code=%q, ожидались 400/update_backup_invalid", code, env.Code)
+		}
+		// 400 симлинк.
+		if code, env := callDeleteBackup("?name=" + symBak); code != http.StatusBadRequest || env.Code != "update_backup_invalid" {
+			t.Errorf("DELETE симлинк: статус %d code=%q, ожидались 400/update_backup_invalid", code, env.Code)
+		}
+		// 404 отсутствующий файл.
+		if code, env := callDeleteBackup("?name=xcp.bak.1700000099.0.34.0"); code != http.StatusNotFound || env.Code != "update_no_backup" {
+			t.Errorf("DELETE отсутствующего файла: статус %d code=%q, ожидались 404/update_no_backup", code, env.Code)
+		}
+		// 409 при активной операции обновления.
+		setUpdateState(UpdateStatus{Status: "downloading", Progress: 30})
+		if code, env := callDeleteBackup("?name=" + validBak); code != http.StatusConflict || env.Code != "update_in_progress" {
+			t.Errorf("DELETE во время обновления: статус %d code=%q, ожидались 409/update_in_progress", code, env.Code)
+		}
+		setUpdateState(UpdateStatus{Status: "idle"})
+		// 200 удаление валидной копии.
+		if code, _ := callDeleteBackup("?name=" + validBak); code != http.StatusOK {
+			t.Errorf("DELETE валидной копии: статус %d, ожидался 200", code)
+		}
+		if _, err := os.Stat(validBakPath); !os.IsNotExist(err) {
+			t.Errorf("валидная копия не удалена: err=%v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil {
+			t.Errorf("config.json пострадал при негативных проверках DELETE: %v", err)
+		}
+		// 403 без X-CSRF-Token на живой панели.
+		if code, _, err := p.Request(http.MethodDelete, "/api/update/backups?name=xcp.bak.1700000099.0.34.0", nil, routertest.AuthNoCSRF); err != nil || code != http.StatusForbidden {
+			t.Errorf("DELETE /api/update/backups без X-CSRF-Token: статус %d err=%v, ожидался 403", code, err)
+		}
+	})
 }
 
 // rtUpdStatus — GET /api/update/status.

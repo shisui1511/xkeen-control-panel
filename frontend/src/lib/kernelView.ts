@@ -19,6 +19,8 @@ export interface KernelLike {
   result_version?: string;
   /** Код причины status=failed от бэкенда; перевод собирает фронтенд. */
   error_kind?: string;
+  /** Код заметки состояния канала при status=idle (например, no_prerelease_yet). */
+  note_kind?: string;
   message?: string;
 }
 
@@ -102,6 +104,15 @@ export function failureMessage(k: KernelLike): I18nRef | null {
   const message = k.message ?? '';
   const sep = message.indexOf(': ');
   return { key, params: { detail: sep >= 0 ? message.slice(sep + 2).trim() : '' } };
+}
+
+/** Заметка состояния канала при status=idle (например, отсутствие нового пре-релиза). */
+export function kernelNote(k: KernelLike): I18nRef | null {
+  if (k.status !== 'idle') return null;
+  if (k.note_kind === 'no_prerelease_yet' || k.message?.startsWith('No prerelease found')) {
+    return { key: 'svc.kernel_no_prerelease_yet' };
+  }
+  return null;
 }
 
 /** Значения current_version, когда версия не определилась (сбой запуска бинарника). */

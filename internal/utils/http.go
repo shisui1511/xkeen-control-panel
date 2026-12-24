@@ -71,6 +71,22 @@ func SafeHTTPClient(timeout time.Duration) *http.Client {
 	}
 }
 
+// SafeHTTPSClient возвращает SafeHTTPClient с дополнительной защитой редиректов:
+// не более 10 переходов и запрет понижения схемы с HTTPS на HTTP.
+func SafeHTTPSClient(timeout time.Duration) *http.Client {
+	c := SafeHTTPClient(timeout)
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if len(via) > 0 && strings.EqualFold(via[0].URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+			return errors.New("HTTPS downgrade redirect blocked")
+		}
+		return nil
+	}
+	return c
+}
+
 // isPrivateIP — адрес, соединение с которым не должно уйти наружу: частные сети,
 // петля, link-local, multicast и неуказанный адрес. В Linux соединение с 0.0.0.0
 // (и с ::) уходит на локальный хост, а DNS-блокировщики отвечают 0.0.0.0 на
