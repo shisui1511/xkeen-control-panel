@@ -11,6 +11,7 @@ import (
 
 	"github.com/shisui1511/xkeen-control-panel/internal/services/configlayer"
 	"github.com/shisui1511/xkeen-control-panel/internal/services/routing/lists"
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 // Виды операций записи (WriteOp.Kind), которые идут сразу (D-18).
@@ -453,11 +454,17 @@ func (s *Service) Preview(op WriteOp) (PreviewView, error) {
 	if err != nil {
 		// Запись для уборки уже нет: нечего убирать, показывается пустая правка.
 		if plan.finish != "" && lists.ErrorCode(err) == lists.ErrEntryNotFound.Code && p.Before != "" {
-			return PreviewView{Before: p.Before, After: p.Before, CommentsKept: true, Base: p.Base}, nil
+			masked := utils.RedactSensitiveTextPreservePrivate(p.Before)
+			return PreviewView{Before: masked, After: masked, CommentsKept: true, Base: p.Base}, nil
 		}
 		return PreviewView{}, err
 	}
-	return PreviewView{Before: p.Before, After: p.After, CommentsKept: p.CommentsKept, Base: p.Base}, nil
+	return PreviewView{
+		Before:       utils.RedactSensitiveTextPreservePrivate(p.Before),
+		After:        utils.RedactSensitiveTextPreservePrivate(p.After),
+		CommentsKept: p.CommentsKept,
+		Base:         p.Base,
+	}, nil
 }
 
 // Write выполняет операцию сразу (D-18): проверка условий, при add и set_url —

@@ -253,7 +253,7 @@ func TestRouterArbiter(t *testing.T) {
 		proxyA, hitsA := rtxaConnectProxy(t, u.Host)
 		proxyB, hitsB := rtxaConnectProxy(t, u.Host)
 		proxyC, hitsC := rtxaConnectProxy(t, u.Host)
-		version := rtxaRun(t, "version")
+		version := rtxsVersion(rtxaRun(t, "version"))
 		apiPort := rtFreePort(t)
 		e := rtNewEnv(t, rtWithKernels(rtXrayOnly), rtarWithClock(clk), rtWithDeps(func(d *Deps) {
 			d.XrayAPIPort = func() int { return apiPort }

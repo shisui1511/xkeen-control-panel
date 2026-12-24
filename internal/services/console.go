@@ -20,15 +20,17 @@ const (
 	defaultConsoleTimeout = 60 * time.Second
 	// longConsoleTimeout — расширенный таймаут для команд обновления и бэкапа/восстановления XKeen (180 с).
 	longConsoleTimeout = 180 * time.Second
+	// maxConsoleOutputBytes — верхний предел буферизации stdout/stderr команды консоли (512 КиБ).
+	maxConsoleOutputBytes = 512 << 10
 )
 
 // longConsoleCommands — команды обновления/бэкапа/восстановления XKeen, которым
 // требуется расширенный таймаут (180 с) на загрузку архивов и запись на флеш.
 var longConsoleCommands = map[string]bool{
-	"-uk":      true,
+	"-uk auto": true,
 	"-ug":      true,
-	"-ux":      true,
-	"-um":      true,
+	"-ux auto": true,
+	"-um auto": true,
 	"-channel": true,
 	"-kb":      true,
 	"-kbr":     true,
@@ -53,10 +55,11 @@ type CommandCategory struct {
 
 // CommandDef represents a single console command
 type CommandDef struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Command     string `json:"command"`
-	Dangerous   bool   `json:"dangerous"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Command     string   `json:"command"`
+	Dangerous   bool     `json:"dangerous"`
+	args        []string `json:"-"`
 }
 
 // diagCmd holds a hardcoded diagnostic command (binary + fixed args).
@@ -87,8 +90,9 @@ var kernelLifecycleCommands = map[string]bool{
 	"-dns":     true,
 	"-ipv6":    true,
 	"-tp":      true,
-	"-ux":      true,
-	"-um":      true,
+	"-uk auto": true,
+	"-ux auto": true,
+	"-um auto": true,
 	// -ug перезапускает ядро и правит dat-файлы: не должна идти параллельно с
 	// «Применить» и операциями ядра (в панели запуск из менеджера geodata идёт под
 	// замком применения; консольная команда мимо менеджера берёт замок ядра).
@@ -126,53 +130,61 @@ func (s *ConsoleService) GetCommands() []CommandCategory {
 		{
 			Name: "service",
 			Commands: []CommandDef{
-				{Name: "Start", Description: "Запуск прокси-клиента", Command: "-start"},
-				{Name: "Stop", Description: "Остановка прокси-клиента", Command: "-stop", Dangerous: true},
-				{Name: "Restart", Description: "Перезапуск прокси-клиента", Command: "-restart"},
-				{Name: "Status", Description: "Статус работы", Command: "-status"},
-				{Name: "Toggle Auto", Description: "Вкл/Выкл автозапуск", Command: "-auto"},
-				{Name: "Diag", Description: "Выполнить диагностику", Command: "-diag"},
-				{Name: "Switch Xray", Description: "Переключить на ядро Xray", Command: "-xray", Dangerous: true},
-				{Name: "Switch Mihomo", Description: "Переключить на ядро Mihomo", Command: "-mihomo", Dangerous: true},
+				{Name: "Start", Description: "Запуск прокси-клиента", Command: "-start", args: []string{"-start"}},
+				{Name: "Stop", Description: "Остановка прокси-клиента", Command: "-stop", Dangerous: true, args: []string{"-stop"}},
+				{Name: "Restart", Description: "Перезапуск прокси-клиента", Command: "-restart", args: []string{"-restart"}},
+				{Name: "Status", Description: "Статус работы", Command: "-status", args: []string{"-status"}},
+				{Name: "Toggle Auto", Description: "Вкл/Выкл автозапуск", Command: "-auto", args: []string{"-auto"}},
+				{Name: "Diag", Description: "Выполнить диагностику", Command: "-diag", args: []string{"-diag"}},
+				{Name: "Test Xray Config", Description: "Проверка конфигурации Xray", Command: "-xtest", args: []string{"-xtest"}},
+				{Name: "Test Mihomo Config", Description: "Проверка конфигурации Mihomo", Command: "-mtest", args: []string{"-mtest"}},
+				{Name: "Speed Balancer", Description: "Статус балансировщика скорости", Command: "-sb status", args: []string{"-sb", "status"}},
+				{Name: "Switch Xray", Description: "Переключить на ядро Xray", Command: "-xray", Dangerous: true, args: []string{"-xray"}},
+				{Name: "Switch Mihomo", Description: "Переключить на ядро Mihomo", Command: "-mihomo", Dangerous: true, args: []string{"-mihomo"}},
 			},
 		},
 		{
 			Name: "update",
 			Commands: []CommandDef{
-				{Name: "Update XKeen", Description: "Обновление XKeen", Command: "-uk", Dangerous: true},
-				{Name: "Update Geo", Description: "Обновление GeoFile/GeoIPSET", Command: "-ug", Dangerous: true},
-				{Name: "Update Xray", Description: "Обновление Xray", Command: "-ux", Dangerous: true},
-				{Name: "Update Mihomo", Description: "Обновление Mihomo", Command: "-um", Dangerous: true},
-				{Name: "Channel", Description: "Переключить канал (Stable/Dev)", Command: "-channel", Dangerous: true},
+				{Name: "Update XKeen", Description: "Обновление XKeen (auto)", Command: "-uk auto", Dangerous: true, args: []string{"-uk", "auto"}},
+				{Name: "Update Geo", Description: "Обновление GeoFile/GeoIPSET", Command: "-ug", Dangerous: true, args: []string{"-ug"}},
+				{Name: "Update Xray", Description: "Обновление Xray (auto)", Command: "-ux auto", Dangerous: true, args: []string{"-ux", "auto"}},
+				{Name: "Update Mihomo", Description: "Обновление Mihomo (auto)", Command: "-um auto", Dangerous: true, args: []string{"-um", "auto"}},
+				{Name: "Channel", Description: "Переключить канал (Stable/Dev)", Command: "-channel", Dangerous: true, args: []string{"-channel"}},
 			},
 		},
 		{
 			Name: "backup",
 			Commands: []CommandDef{
-				{Name: "Backup XKeen", Description: "Создать резервную копию XKeen", Command: "-kb"},
-				{Name: "Restore XKeen", Description: "Восстановить XKeen", Command: "-kbr", Dangerous: true},
-				{Name: "Backup Xray", Description: "Создать резервную копию Xray", Command: "-xb"},
-				{Name: "Restore Xray", Description: "Восстановить Xray", Command: "-xbr", Dangerous: true},
-				{Name: "Backup Mihomo", Description: "Создать резервную копию Mihomo", Command: "-mb"},
-				{Name: "Restore Mihomo", Description: "Восстановить Mihomo", Command: "-mbr", Dangerous: true},
+				{Name: "Backup XKeen", Description: "Создать резервную копию XKeen", Command: "-kb", args: []string{"-kb"}},
+				{Name: "Restore XKeen", Description: "Восстановить XKeen", Command: "-kbr", Dangerous: true, args: []string{"-kbr"}},
+				{Name: "Backup Xray", Description: "Создать резервную копию Xray", Command: "-xb", args: []string{"-xb"}},
+				{Name: "Restore Xray", Description: "Восстановить Xray", Command: "-xbr", Dangerous: true, args: []string{"-xbr"}},
+				{Name: "Backup Mihomo", Description: "Создать резервную копию Mihomo", Command: "-mb", args: []string{"-mb"}},
+				{Name: "Restore Mihomo", Description: "Восстановить Mihomo", Command: "-mbr", Dangerous: true, args: []string{"-mbr"}},
 			},
 		},
 		{
 			Name: "network",
 			Commands: []CommandDef{
-				{Name: "Ports & Gateway", Description: "Порты, шлюз и протокол", Command: "-tp"},
-				{Name: "Toggle IPv6", Description: "Вкл/Выкл протокол IPv6", Command: "-ipv6", Dangerous: true},
-				{Name: "Toggle DNS", Description: "Вкл/Выкл перенаправление DNS", Command: "-dns", Dangerous: true},
-				{Name: "View Ports", Description: "Посмотреть проксируемые порты", Command: "-cp"},
-				{Name: "View Excl. Ports", Description: "Посмотреть исключенные порты", Command: "-cpe"},
+				{Name: "Ports & Gateway", Description: "Порты, шлюз и протокол", Command: "-tp", args: []string{"-tp"}},
+				{Name: "Toggle IPv6", Description: "Вкл/Выкл протокол IPv6", Command: "-ipv6", Dangerous: true, args: []string{"-ipv6"}},
+				{Name: "Toggle DNS", Description: "Вкл/Выкл перенаправление DNS", Command: "-dns", Dangerous: true, args: []string{"-dns"}},
+				{Name: "View Ports", Description: "Посмотреть проксируемые порты", Command: "-cp", args: []string{"-cp"}},
+				{Name: "View Excl. Ports", Description: "Посмотреть исключенные порты", Command: "-cpe", args: []string{"-cpe"}},
+				{Name: "PBR Status", Description: "Статус маршрутизации PBR", Command: "-pbr status", args: []string{"-pbr", "status"}},
+				{Name: "PBR Codes", Description: "Коды и таблицы PBR", Command: "-pbr codes", args: []string{"-pbr", "codes"}},
+				{Name: "Killswitch Status", Description: "Статус Killswitch", Command: "-killswitch status", args: []string{"-killswitch", "status"}},
 			},
 		},
 		{
 			Name: "system",
 			Commands: []CommandDef{
-				{Name: "Version", Description: "Версия XKeen", Command: "-v"},
-				{Name: "Help", Description: "Справка XKeen", Command: "-h"},
-				{Name: "About", Description: "О программе", Command: "-about"},
+				{Name: "Version", Description: "Версия XKeen", Command: "-v", args: []string{"-v"}},
+				{Name: "Help", Description: "Справка XKeen", Command: "-h", args: []string{"-h"}},
+				{Name: "About", Description: "О программе", Command: "-about", args: []string{"-about"}},
+				{Name: "Entware Health", Description: "Проверка окружения Entware", Command: "-health", args: []string{"-health"}},
+				{Name: "Open FDs", Description: "Открытые файловые дескрипторы", Command: "-cfd", args: []string{"-cfd"}},
 			},
 		},
 		{
@@ -192,11 +204,11 @@ func (s *ConsoleService) Execute(command string) (*CommandResult, error) {
 	return s.ExecuteContext(context.Background(), command)
 }
 
-// optBinTarPath — путь к GNU tar из Entware; если существует, для `xkeen -uk`
+// optBinTarPath — путь к GNU tar из Entware; если существует, для `xkeen -uk auto`
 // каталог /opt/bin ставится перед /opt/usr/bin в PATH, чтобы избежать сбоя BusyBox tar.
 var optBinTarPath = "/opt/bin/tar"
 
-const busyboxTarHint = "Подсказка: распаковка архива завершилась с ошибкой BusyBox tar. Установите GNU tar командой `opkg update && opkg install tar` и повторите обновление XKeen (-uk)."
+const busyboxTarHint = "Подсказка: распаковка архива завершилась с ошибкой BusyBox tar. Установите GNU tar командой `opkg update && opkg install tar` и повторите обновление XKeen (-uk auto)."
 
 func consoleEnvWithOptBinFirst(baseEnv []string) []string {
 	out := make([]string, 0, len(baseEnv)+1)
@@ -230,13 +242,70 @@ func hasBusyboxTarArchiveError(text string) bool {
 		strings.Contains(lower, "нет ожидаемых xkeen/_xkeen")
 }
 
+type limitedConsoleBuffer struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (b *limitedConsoleBuffer) Write(p []byte) (int, error) {
+	total := len(p)
+	rem := b.limit - b.buf.Len()
+	if rem <= 0 {
+		b.truncated = true
+		return total, nil
+	}
+	if len(p) > rem {
+		_, _ = b.buf.Write(p[:rem])
+		b.truncated = true
+		return total, nil
+	}
+	_, _ = b.buf.Write(p)
+	return total, nil
+}
+
+func (b *limitedConsoleBuffer) String() string {
+	s := b.buf.String()
+	if b.truncated {
+		return strings.TrimRight(s, "\n") + "\n...[output truncated]"
+	}
+	return s
+}
+
+type resolvedConsoleExec struct {
+	binary        string
+	args          []string
+	isXKeen       bool
+	prioritizeTar bool
+}
+
+func (s *ConsoleService) resolveConsoleExec(command string) (resolvedConsoleExec, bool) {
+	if dc, ok := diagnosticCommands[command]; ok {
+		return resolvedConsoleExec{
+			binary: dc.binary,
+			args:   append([]string(nil), dc.args...),
+		}, true
+	}
+	args, ok := s.resolveXKeenArgs(command)
+	if !ok {
+		return resolvedConsoleExec{}, false
+	}
+	return resolvedConsoleExec{
+		binary:        s.xkeenPath,
+		args:          args,
+		isXKeen:       true,
+		prioritizeTar: command == "-uk auto",
+	}, true
+}
+
 // ExecuteContext запускает разрешённую команду XKeen или диагностики в
 // собственной группе процессов (Setpgid: true) с таймаутом (60 с для обычных
 // команд, 180 с для команд обновления/бэкапа). При таймауте или отмене ctx
 // принудительно завершает всю группу процессов (-pgid, SIGKILL) и не держит
 // мьютекс консоли навечно.
 func (s *ConsoleService) ExecuteContext(ctx context.Context, command string) (*CommandResult, error) {
-	if !s.isAllowedCommand(command) {
+	spec, ok := s.resolveConsoleExec(command)
+	if !ok {
 		return &CommandResult{
 			Success: false,
 			Error:   fmt.Sprintf("command %q is not allowed", command),
@@ -260,10 +329,11 @@ func (s *ConsoleService) ExecuteContext(ctx context.Context, command string) (*C
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := s.buildConsoleCommand(cmdCtx, command)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd := buildConsoleCommand(cmdCtx, spec)
+	stdout := &limitedConsoleBuffer{limit: maxConsoleOutputBytes}
+	stderr := &limitedConsoleBuffer{limit: maxConsoleOutputBytes}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 
 	err := cmd.Run()
 	result := formatConsoleCommandResult(cmdCtx, command, timeout, stdout.String(), stderr.String(), err)
@@ -271,17 +341,18 @@ func (s *ConsoleService) ExecuteContext(ctx context.Context, command string) (*C
 	return result, nil
 }
 
-func (s *ConsoleService) buildConsoleCommand(cmdCtx context.Context, command string) *exec.Cmd {
-	var cmd *exec.Cmd
-	if dc, ok := diagnosticCommands[command]; ok {
-		cmd = exec.CommandContext(cmdCtx, dc.binary, dc.args...)
-	} else {
-		cmd = exec.CommandContext(cmdCtx, s.xkeenPath, command)
-		if command == "-uk" {
+func buildConsoleCommand(cmdCtx context.Context, spec resolvedConsoleExec) *exec.Cmd {
+	// INVARIANT: binary и args берутся исключительно из фиксированного белого списка
+	// diagnosticCommands / GetCommands(), без shell-интерполяции ("sh -c").
+	cmd := exec.CommandContext(cmdCtx, spec.binary, spec.args...)
+	if spec.isXKeen {
+		var baseEnv []string
+		if spec.prioritizeTar {
 			if _, statErr := os.Stat(optBinTarPath); statErr == nil {
-				cmd.Env = consoleEnvWithOptBinFirst(os.Environ())
+				baseEnv = consoleEnvWithOptBinFirst(os.Environ())
 			}
 		}
+		cmd.Env = envWithXKeenForeground(baseEnv)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 2 * time.Second
@@ -295,18 +366,20 @@ func (s *ConsoleService) buildConsoleCommand(cmdCtx context.Context, command str
 }
 
 func formatConsoleCommandResult(cmdCtx context.Context, command string, timeout time.Duration, stdout, stderr string, err error) *CommandResult {
+	cleanOut := utils.RedactSensitiveTextPreservePrivate(utils.StripANSI(stdout))
+	cleanErr := utils.RedactSensitiveTextPreservePrivate(utils.StripANSI(stderr))
 	result := &CommandResult{
-		Output: utils.StripANSI(stdout),
+		Output: cleanOut,
 	}
 	if err == nil {
 		result.Success = true
-		if stderr != "" {
-			result.Output += "\n" + utils.StripANSI(stderr)
+		if cleanErr != "" {
+			result.Output += "\n" + cleanErr
 		}
 		return result
 	}
 	result.Success = false
-	result.Error = utils.StripANSI(formatConsoleExecError(cmdCtx.Err(), command, timeout, stderr, err))
+	result.Error = utils.RedactSensitiveTextPreservePrivate(utils.StripANSI(formatConsoleExecError(cmdCtx.Err(), command, timeout, cleanErr, err)))
 	return result
 }
 
@@ -327,7 +400,7 @@ func formatConsoleExecError(ctxErr error, command string, timeout time.Duration,
 }
 
 func appendBusyboxTarHint(command string, result *CommandResult) {
-	if command != "-uk" || !hasBusyboxTarArchiveError(result.Output+"\n"+result.Error) {
+	if command != "-uk auto" || !hasBusyboxTarArchiveError(result.Output+"\n"+result.Error) {
 		return
 	}
 	if result.Error != "" {
@@ -340,14 +413,22 @@ func appendBusyboxTarHint(command string, result *CommandResult) {
 	}
 }
 
-// isAllowedCommand checks if a command is in the whitelist
-func (s *ConsoleService) isAllowedCommand(command string) bool {
+func (s *ConsoleService) resolveXKeenArgs(command string) ([]string, bool) {
 	for _, cat := range s.GetCommands() {
 		for _, cmd := range cat.Commands {
-			if cmd.Command == command {
-				return true
+			if cmd.Command == command && len(cmd.args) > 0 {
+				return append([]string(nil), cmd.args...), true
 			}
 		}
 	}
-	return false
+	return nil, false
+}
+
+// isAllowedCommand checks if a command is in the whitelist
+func (s *ConsoleService) isAllowedCommand(command string) bool {
+	if _, ok := diagnosticCommands[command]; ok {
+		return true
+	}
+	_, ok := s.resolveXKeenArgs(command)
+	return ok
 }

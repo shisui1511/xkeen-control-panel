@@ -50,7 +50,7 @@ func TestRouterSpeedtestXrayGate(t *testing.T) {
 	blobURL := target.URL + rtlmBlobPath
 	proxyA, hitsA := rtxaConnectProxy(t, u.Host)
 	proxyB, hitsB := rtxaConnectProxy(t, u.Host)
-	version := rtxaRun(t, "version")
+	version := rtxsVersion(rtxaRun(t, "version"))
 	apiPort := rtFreePort(t)
 	var apiOverride atomic.Int64
 	apiOverride.Store(int64(apiPort))
@@ -514,11 +514,7 @@ func (g *rtxspGate) idleBlackhole(t *testing.T) bool {
 	doc := g.e.xrayDoc(t, xrayGroupsFile)
 	obs := rtxOutbounds(t, doc)
 	slot := obs[speedXrayOutboundTag]
-	if slot == nil {
-		return false
-	}
-	proto, _ := slot["protocol"].(string)
-	return proto == "blackhole"
+	return rtxIsBlockOutbound(slot, g.e.svc.xrayFreedomBlock())
 }
 
 func (g *rtxspGate) reject(t *testing.T, user, pass string) {

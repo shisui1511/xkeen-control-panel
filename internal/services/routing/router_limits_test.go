@@ -676,7 +676,7 @@ func TestRouterLimitsXray(t *testing.T) {
 	}
 	blobURL := target.URL + rtlmBlobPath
 	proxyA, hitsA := rtxaConnectProxy(t, u.Host)
-	version := rtxaRun(t, "version")
+	version := rtxsVersion(rtxaRun(t, "version"))
 	apiPort := rtFreePort(t)
 	core := rtNewMihomoCore(t)
 	e := rtNewEnv(t, rtWithMihomoCore(core), rtWithDeps(func(d *Deps) {

@@ -604,4 +604,97 @@ func TestRouterCoresMihomoSeedRoundTrip(t *testing.T) {
 		}
 		rtMihomoSeedKernelCheck(t, prof)
 	})
+
+	// KRN2-04: inbound_lan_no_auth, сохранение allow-lan: false в SeedMihomo,
+	// tun.dns-mode и dns.fake-ip-disable-mapping.
+	t.Run("krn2_04_inbound_lan_no_auth_and_mihomo_fields", func(t *testing.T) {
+		// 1. SeedMihomo на профиле с mixed-port без allow-lan сохраняет allow-lan: false.
+		const loopbackProfile = "mode: rule\nmixed-port: 7890\nproxies: []\nrules:\n  - MATCH,DIRECT\n"
+		seededLoop, err := SeedMihomo([]byte(loopbackProfile), configlayer.MihomoPorts{})
+		if err != nil {
+			t.Fatalf("SeedMihomo loopback: %v", err)
+		}
+		mainLoop := rtMihomoSeedObject(t, seededLoop["main"])
+		if v, ok := mainLoop.Get("allow-lan"); !ok || string(v) != "false" {
+			t.Fatalf("SeedMihomo не сохранил allow-lan: false для mixed-port без allow-lan: %s", seededLoop["main"])
+		}
+		if issues := CheckMihomo(configlayer.Input{Sections: rtMihomoSeedSections(t, seededLoop, rtMihomoSeedAll...)}, configlayer.InstalledKernels{Mihomo: true}); len(issues) != 0 {
+			t.Fatalf("CheckMihomo для allow-lan: false + mixed-port дал ошибки: %+v", issues)
+		}
+
+		// 2. Save (MihomoValueIssues) поля mixed-port в черновик проходит без блокировки,
+		// а CheckMihomo блокирует allow-lan: true + mixed-port > 0 без authentication
+		// и LAN listeners[] без users/authentication.
+		draftMain := json.RawMessage(`{"allow-lan":true,"mixed-port":7890}`)
+		if valIssues := MihomoValueIssues("main", draftMain); len(valIssues) != 0 {
+			t.Fatalf("MihomoValueIssues(main) для черновика mixed-port: %+v", valIssues)
+		}
+		checkNoAuth := CheckMihomo(configlayer.Input{
+			Sections: rtMihomoSeedSections(t, map[string]json.RawMessage{"main": draftMain}, "main"),
+		}, configlayer.InstalledKernels{Mihomo: true})
+		if len(checkNoAuth) != 1 || checkNoAuth[0].Code != configlayer.IssueInboundLANNoAuth || checkNoAuth[0].Params["key"] != "mixed-port" {
+			t.Fatalf("CheckMihomo allow-lan+mixed-port без auth: %+v", checkNoAuth)
+		}
+
+		// С authentication в другой секции (other) -> 0 проблем.
+		checkWithAuth := CheckMihomo(configlayer.Input{
+			Sections: rtMihomoSeedSections(t, map[string]json.RawMessage{
+				"main":  draftMain,
+				"other": json.RawMessage(`{"authentication":["u:p"]}`),
+			}, "main", "other"),
+		}, configlayer.InstalledKernels{Mihomo: true})
+		if len(checkWithAuth) != 0 {
+			t.Fatalf("CheckMihomo с authentication в other: %+v", checkWithAuth)
+		}
+		// skip-auth-prefixes вне loopback отключает authentication для LAN -> inbound_lan_no_auth.
+		checkSkipAuth := CheckMihomo(configlayer.Input{
+			Sections: rtMihomoSeedSections(t, map[string]json.RawMessage{
+				"main":  draftMain,
+				"other": json.RawMessage(`{"authentication":["u:p"],"skip-auth-prefixes":["0.0.0.0/0"]}`),
+			}, "main", "other"),
+		}, configlayer.InstalledKernels{Mihomo: true})
+		if len(checkSkipAuth) != 1 || checkSkipAuth[0].Code != configlayer.IssueInboundLANNoAuth {
+			t.Fatalf("CheckMihomo skip-auth-prefixes 0.0.0.0/0 не отклонён: %+v", checkSkipAuth)
+		}
+
+		// LAN listener (socks/http/mixed) без собственного users (даже при наличии корневого authentication) -> inbound_lan_no_auth.
+		lanInbounds := json.RawMessage(`{"listeners":[{"name":"lan-socks","type":"socks","port":1080,"listen":"0.0.0.0"}]}`)
+		checkLanListener := CheckMihomo(configlayer.Input{
+			Sections: rtMihomoSeedSections(t, map[string]json.RawMessage{
+				"inbounds": lanInbounds,
+				"other":    json.RawMessage(`{"authentication":["u:p"]}`),
+			}, "inbounds", "other"),
+		}, configlayer.InstalledKernels{Mihomo: true})
+		if len(checkLanListener) != 1 || checkLanListener[0].Code != configlayer.IssueInboundLANNoAuth {
+			t.Fatalf("CheckMihomo LAN listener без собственного users: %+v", checkLanListener)
+		}
+		// Loopback listener и LAN listener с users -> 0 проблем.
+		okListeners := json.RawMessage(`{"listeners":[{"name":"loop-socks","type":"socks","port":1080,"listen":"127.0.0.1"},{"name":"lan-mixed","type":"mixed","port":1081,"listen":"0.0.0.0","users":[{"username":"u","password":"p"}]}]}`)
+		if got := CheckMihomo(configlayer.Input{
+			Sections: rtMihomoSeedSections(t, map[string]json.RawMessage{"inbounds": okListeners}, "inbounds"),
+		}, configlayer.InstalledKernels{Mihomo: true}); len(got) != 0 {
+			t.Fatalf("CheckMihomo loopback + LAN listener с users: %+v", got)
+		}
+
+		// 3. tun.dns-mode и dns.fake-ip-disable-mapping.
+		for _, mode := range []string{"disabled", "native", "hijack", ""} {
+			if got := MihomoValueIssues("inbounds", json.RawMessage(`{"tun":{"enable":true,"dns-mode":"`+mode+`"}}`)); len(got) != 0 {
+				t.Errorf("tun.dns-mode=%q отклонён: %+v", mode, got)
+			}
+		}
+		badTun := MihomoValueIssues("inbounds", json.RawMessage(`{"tun":{"enable":true,"dns-mode":"bogus"}}`))
+		if len(badTun) != 1 || badTun[0].Key != "tun.dns-mode" || badTun[0].Code != configlayer.IssueCoreSectionInvalid {
+			t.Errorf("tun.dns-mode=bogus: %+v", badTun)
+		}
+
+		for _, rawBool := range []string{"true", "false"} {
+			if got := MihomoValueIssues("dns", json.RawMessage(`{"enable":true,"fake-ip-disable-mapping":`+rawBool+`}`)); len(got) != 0 {
+				t.Errorf("fake-ip-disable-mapping=%s отклонён: %+v", rawBool, got)
+			}
+		}
+		badFake := MihomoValueIssues("dns", json.RawMessage(`{"enable":true,"fake-ip-disable-mapping":"yes"}`))
+		if len(badFake) != 1 || badFake[0].Key != "fake-ip-disable-mapping" || badFake[0].Code != configlayer.IssueCoreSectionInvalid {
+			t.Errorf("fake-ip-disable-mapping=\"yes\": %+v", badFake)
+		}
+	})
 }

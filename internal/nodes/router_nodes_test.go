@@ -90,6 +90,7 @@ func rtXrayCaps(t *testing.T) Caps {
 	caps.XrayFinalmask.OK = ge(26, 2, 6)
 	caps.XrayMKCPLegacy.OK = ge(26, 6, 22)
 	caps.XrayHysteria2.OK = ge(26, 11, 9)
+	caps.XrayFlatOutbound.OK = ge(25, 10, 15)
 	return caps
 }
 

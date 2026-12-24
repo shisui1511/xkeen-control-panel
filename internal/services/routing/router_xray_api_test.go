@@ -81,7 +81,7 @@ func rtxaRun(t *testing.T, args ...string) string {
 	cmd.Env = utils.XrayAssetEnv(os.Environ(), "")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("xray %v: %v: %s", args[:2], err, rtRedact(string(out)))
+		t.Fatalf("xray %v: %v: %s", args[:min(2, len(args))], err, rtRedact(string(out)))
 	}
 	return string(out)
 }
@@ -172,7 +172,7 @@ func TestRouterXrayAPIBlock(t *testing.T) {
 		}
 		proxyA, hitsA := rtxaConnectProxy(t, u.Host)
 		proxyB, hitsB := rtxaConnectProxy(t, u.Host)
-		version := rtxaRun(t, "version")
+		version := rtxsVersion(rtxaRun(t, "version"))
 		e := rtNewEnv(t, rtWithKernels(rtXrayOnly), rtWithDeps(func(d *Deps) {
 			d.XrayAPIPort = func() int { return apiPort }
 			d.XrayBin = func() string { return rtXrayBin }
@@ -685,7 +685,7 @@ func rtxsGroupBodies(t *testing.T, apiPort int) {
 	proxyA, hitsA := rtxaConnectProxy(t, u.Host)
 	proxyB, hitsB := rtxaConnectProxy(t, u.Host)
 	proxyC, _ := rtxaConnectProxy(t, u.Host)
-	version := rtxaRun(t, "version")
+	version := rtxsVersion(rtxaRun(t, "version"))
 	e := rtNewEnv(t, rtWithKernels(rtXrayOnly), rtWithDeps(func(d *Deps) {
 		d.XrayAPIPort = func() int { return apiPort }
 		d.XrayBin = func() string { return rtXrayBin }
@@ -1028,6 +1028,7 @@ func rtxsBalancerOverride(t *testing.T, apiPort int) {
 	dataURL := target.URL + rtxsDataPath
 	proxy1, hits1 := rtxaConnectProxy(t, u.Host)
 	proxy2, hits2 := rtxaConnectProxy(t, u.Host)
+	xrayVer := rtxsVersion(rtxaRun(t, "version"))
 	httpOut := func(tag, proxyURL string) map[string]any {
 		t.Helper()
 		pu, err := url.Parse(proxyURL)
@@ -1038,7 +1039,7 @@ func rtxsBalancerOverride(t *testing.T, apiPort int) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return map[string]any{"tag": tag, "protocol": "http", "settings": map[string]any{"servers": []any{map[string]any{"address": pu.Hostname(), "port": port}}}}
+		return map[string]any{"tag": tag, "protocol": "http", "settings": rtxProxySettings(xrayVer, pu.Hostname(), port)}
 	}
 	const n1, n2, balancer = "rt-bo-n1", "rt-bo-n2", "rt-bo-b1"
 	inPort := rtFreePort(t)

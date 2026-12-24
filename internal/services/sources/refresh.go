@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -651,12 +652,54 @@ func (s *Service) settleKernel(kl *KernelLive, kernel string, ref Ref, sr settle
 	}
 }
 
-// maskReason — причина отказа ядра без секретов: учётные данные узлов
-// кандидатов и части адреса подписки заменяются маской, адреса сокращаются до
-// домена, текст не длиннее 200 символов (D-29, D-33).
+var (
+	// reasonFatalMarker находит финальную фатальную ошибку старта/панику ядра,
+	// чтобы ни стартовый баннер, ни ранние [Warning] не вытесняли суть отказа из 200 рун.
+	reasonFatalMarker    = regexp.MustCompile(`(?i)(?:failed to start:|panic:)`)
+	reasonFallbackMarker = regexp.MustCompile(`(?i)(?:failed to |error:)`)
+	// bracketedPathsRe находит пути файлов конфигурации внутри квадратных скобок
+	// вывода Xray (`[/.../configs/<file>]`) для сворачивания к имени файла.
+	bracketedPathsRe = regexp.MustCompile(`\[[^\]]*/[^\]]+\]`)
+	absPathTokenRe   = regexp.MustCompile(`/(?:[^\s,\]]+/)*([^\s,\]/]+)`)
+)
+
+// compactKernelReason отсекает стартовый пролог до первой содержательной ошибки,
+// сворачивает абсолютные пути конфигов в квадратных скобках до имени файла (не
+// затрагивая URL со схемой `://`) и сокращает повторяющиеся префиксы `> infra/conf: `.
+func compactKernelReason(msg string) string {
+	orig := strings.TrimSpace(msg)
+	if orig == "" {
+		return ""
+	}
+	s := orig
+	if loc := reasonFatalMarker.FindStringIndex(s); loc != nil {
+		s = s[loc[0]:]
+	} else if loc := reasonFallbackMarker.FindStringIndex(s); loc != nil {
+		s = s[loc[0]:]
+	}
+	s = bracketedPathsRe.ReplaceAllStringFunc(s, func(block string) string {
+		if strings.Contains(block, "://") {
+			return block
+		}
+		return absPathTokenRe.ReplaceAllString(block, "$1")
+	})
+	s = strings.ReplaceAll(s, "> infra/conf: ", "> ")
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return orig
+	}
+	return s
+}
+
+// maskReason — причина отказа ядра без секретов: пролог до сути ошибки и пути
+// конфигов сокращаются, учётные данные узлов кандидатов и части адреса подписки
+// заменяются маской, адреса сокращаются до домена, текст не длиннее 200 символов
+// (D-29, D-33).
 func (s *Service) maskReason(message, code string, cfg SubscriptionConfig, cands map[string]Ref) string {
 	if strings.TrimSpace(message) == "" {
 		message = code
+	} else {
+		message = compactKernelReason(message)
 	}
 	var secrets []string
 	if u, err := url.Parse(cfg.URL); err == nil {

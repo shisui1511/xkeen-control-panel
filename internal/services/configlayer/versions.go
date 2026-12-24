@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/nodes"
 )
 
 // Минимальные версии ядер и XKeen (D-20). Единственное место в Go, где они
@@ -66,7 +68,15 @@ const (
 	// истории коммитов Xray и не бисектован (A9): проверка на роутере в 145-16.
 	FeatureXraySessionIDFields Feature = "xray_xhttp_session_id"
 	// FeatureXrayHysteria2 — нативная поддержка исходящего Hysteria2 в Xray-core >= 26.11.9.
-	FeatureXrayHysteria2    Feature = "xray_hysteria2"
+	FeatureXrayHysteria2 Feature = "xray_hysteria2"
+	// FeatureXrayFlatOutbound — плоский формат settings proxy outbounds Xray
+	// (введён в 25.10.15, вложенные vnext/servers удалены в 26.12.22).
+	FeatureXrayFlatOutbound Feature = "xray_flat_outbound"
+	// FeatureXrayFreedomBlock — блокировка трафика через freedom.firewall вместо
+	// депрекейтнутого blackhole (Xray >= 26.12.22).
+	FeatureXrayFreedomBlock Feature = "xray_freedom_block"
+	// FeatureXrayListRules — команда xray api lsrules (Xray >= 26.1.23).
+	FeatureXrayListRules    Feature = "xray_list_rules"
 	FeatureMihomoXHTTP      Feature = "mihomo_xhttp"
 	FeatureMihomoXHTTPReuse Feature = "mihomo_xhttp_reuse"
 	FeatureMihomoAWG        Feature = "mihomo_awg"
@@ -75,6 +85,11 @@ const (
 	FeatureMihomoAWG3       Feature = "mihomo_awg_3"
 	// FeatureMihomoAnyTLS — поддержка исходящего AnyTLS в Mihomo >= 1.19.15.
 	FeatureMihomoAnyTLS Feature = "mihomo_anytls"
+	// FeatureMihomoTunDNSMode — параметр tun.dns-mode в Mihomo >= 1.19.33.
+	FeatureMihomoTunDNSMode Feature = "mihomo_tun_dns_mode"
+	// FeatureMihomoFakeIPDisableMapping — параметр dns.fake-ip-disable-mapping
+	// в Mihomo >= 1.19.35.
+	FeatureMihomoFakeIPDisableMapping Feature = "mihomo_fake_ip_disable_mapping"
 )
 
 // featureThreshold — ядро, к которому относится функция, и первая версия,
@@ -103,24 +118,64 @@ var featureThresholds = map[Feature]featureThreshold{
 	FeatureXKeenUserGeodata:     {kernelXKeen, "2.0.1"},
 	FeatureMihomoGroups:         {kernelMihomo, "1.19.27"},
 
-	FeatureXrayXHTTP:           {kernelXray, "24.11.21"},
-	FeatureXrayFinalmask:       {kernelXray, "26.2.6"},
-	FeatureXrayMKCPLegacy:      {kernelXray, "26.6.22"},
-	FeatureXraySessionIDFields: {kernelXray, "26.6.22"},
-	FeatureXrayHysteria2:       {kernelXray, "26.11.9"},
-	FeatureMihomoXHTTP:         {kernelMihomo, "1.19.22"},
-	FeatureMihomoXHTTPReuse:    {kernelMihomo, "1.19.23"},
-	FeatureMihomoAWG:           {kernelMihomo, "1.18.9"},
-	FeatureMihomoAWG15:         {kernelMihomo, "1.19.13"},
-	FeatureMihomoAWG20:         {kernelMihomo, "1.19.14"},
-	FeatureMihomoAWG3:          {kernelMihomo, "1.19.30"},
-	FeatureMihomoAnyTLS:        {kernelMihomo, "1.19.15"},
+	FeatureXrayXHTTP:                  {kernelXray, "24.11.21"},
+	FeatureXrayFinalmask:              {kernelXray, "26.2.6"},
+	FeatureXrayMKCPLegacy:             {kernelXray, "26.6.22"},
+	FeatureXraySessionIDFields:        {kernelXray, "26.6.22"},
+	FeatureXrayHysteria2:              {kernelXray, "26.11.9"},
+	FeatureXrayFlatOutbound:           {kernelXray, "25.10.15"},
+	FeatureXrayFreedomBlock:           {kernelXray, "26.12.22"},
+	FeatureXrayListRules:              {kernelXray, "26.1.23"},
+	FeatureMihomoXHTTP:                {kernelMihomo, "1.19.22"},
+	FeatureMihomoXHTTPReuse:           {kernelMihomo, "1.19.23"},
+	FeatureMihomoAWG:                  {kernelMihomo, "1.18.9"},
+	FeatureMihomoAWG15:                {kernelMihomo, "1.19.13"},
+	FeatureMihomoAWG20:                {kernelMihomo, "1.19.14"},
+	FeatureMihomoAWG3:                 {kernelMihomo, "1.19.30"},
+	FeatureMihomoAnyTLS:               {kernelMihomo, "1.19.15"},
+	FeatureMihomoTunDNSMode:           {kernelMihomo, "1.19.33"},
+	FeatureMihomoFakeIPDisableMapping: {kernelMihomo, "1.19.35"},
 }
 
 // FeatureMinVersion — минимальная версия ядра, на которой работает функция;
 // неизвестная функция — пустая строка.
 func FeatureMinVersion(f Feature) string {
 	return featureThresholds[f].min
+}
+
+func nodeGate(kernel, ver string, f Feature) nodes.Gate {
+	return nodes.Gate{
+		OK:  FeatureAvailable(kernel, ver, f) != Unavailable,
+		Min: FeatureMinVersion(f),
+	}
+}
+
+// XrayNodeCaps возвращает версионные ворота узлов по версии Xray (ворота Mihomo
+// заполнены значениями по умолчанию — «последняя версия»).
+func XrayNodeCaps(xrayVer string) nodes.Caps {
+	return NodeCaps(xrayVer, "")
+}
+
+// NodeCaps формирует канонический набор версионных ворот функций узлов обоих
+// ядер. Неустановленное ядро (пустая версия) и нераспознанная версия (включая
+// Alpha) трактуются как Undetermined (Gate.OK == true), чтобы не отключать
+// возможности ложно (T-144-05).
+func NodeCaps(xrayVer, mihomoVer string) nodes.Caps {
+	return nodes.Caps{
+		XrayXHTTP:        nodeGate(kernelXray, xrayVer, FeatureXrayXHTTP),
+		XrayFinalmask:    nodeGate(kernelXray, xrayVer, FeatureXrayFinalmask),
+		XrayMKCPLegacy:   nodeGate(kernelXray, xrayVer, FeatureXrayMKCPLegacy),
+		XraySessionID:    nodeGate(kernelXray, xrayVer, FeatureXraySessionIDFields),
+		XrayHysteria2:    nodeGate(kernelXray, xrayVer, FeatureXrayHysteria2),
+		XrayFlatOutbound: nodeGate(kernelXray, xrayVer, FeatureXrayFlatOutbound),
+		MihomoXHTTP:      nodeGate(kernelMihomo, mihomoVer, FeatureMihomoXHTTP),
+		MihomoXHTTPReuse: nodeGate(kernelMihomo, mihomoVer, FeatureMihomoXHTTPReuse),
+		MihomoAWG:        nodeGate(kernelMihomo, mihomoVer, FeatureMihomoAWG),
+		MihomoAWG15:      nodeGate(kernelMihomo, mihomoVer, FeatureMihomoAWG15),
+		MihomoAWG20:      nodeGate(kernelMihomo, mihomoVer, FeatureMihomoAWG20),
+		MihomoAWG3:       nodeGate(kernelMihomo, mihomoVer, FeatureMihomoAWG3),
+		MihomoAnyTLS:     nodeGate(kernelMihomo, mihomoVer, FeatureMihomoAnyTLS),
+	}
 }
 
 // Version — числовая версия ядра.
@@ -149,9 +204,9 @@ const (
 // отсутствующая патч-часть читается как 0 («2.0» → 2.0.0).
 var versionRe = regexp.MustCompile(`^v?(\d+)\.(\d+)(?:\.(\d+))?`)
 
-// xkeenPrefixRe снимает ведущий префикс «XKeen » / «Версия XKeen » / «Version XKeen »
-// из вывода `xkeen -v` (например, «XKeen 2.2 Stable» → «2.2 Stable»).
-var xkeenPrefixRe = regexp.MustCompile(`(?i)^(?:(?:Версия|Version)\s+)?XKeen\s+`)
+// xkeenPrefixRe снимает ведущий префикс имени бинарника/службы («XKeen »,
+// «Версия XKeen », «Xray », «Mihomo Meta » и т. п.) из сырого вывода версии.
+var xkeenPrefixRe = regexp.MustCompile(`(?i)^(?:(?:(?:Версия|Version)\s+)?XKeen|Xray|Mihomo(?:\s+Meta)?)\s+`)
 
 // ParseKernelVersion разбирает сырую строку версии. Пустая строка, Alpha-сборка
 // Mihomo («alpha-<хэш>») и всё нераспознанное («unknown», «error») дают

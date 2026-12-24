@@ -341,10 +341,14 @@ func TestRouterParseClashRoundTripXray(t *testing.T) {
 	if !reflect.DeepEqual(rtStrings(rtDig(ob2, "streamSettings", "tlsSettings", "alpn")), rtStrings(rtDig(n.Raw, "streamSettings", "tlsSettings", "alpn"))) {
 		t.Errorf("круг Xray→Clash→Xray: alpn изменился")
 	}
-	vn, _ := listOf(rtDig(ob2, "settings", "vnext"))[0].(map[string]any)
-	user, _ := listOf(vn["users"])[0].(map[string]any)
-	if strOf(user["flow"]) != "" {
-		t.Errorf("круг Xray→Clash→Xray: flow %v", user["flow"])
+	if rtDig(ob2, "settings", "vnext") != nil {
+		t.Errorf("круг Xray→Clash→Xray: ожидался плоский settings без vnext: %#v", ob2["settings"])
+	}
+	if strOf(rtDig(ob2, "settings", "address")) != n.Host || strOf(rtDig(ob2, "settings", "id")) != n.UUID {
+		t.Errorf("круг Xray→Clash→Xray: плоские address/id: %#v", ob2["settings"])
+	}
+	if strOf(rtDig(ob2, "settings", "flow")) != "" {
+		t.Errorf("круг Xray→Clash→Xray: flow %v", rtDig(ob2, "settings", "flow"))
 	}
 	src := mapOf(rtDig(n.Raw, "streamSettings", "xhttpSettings"))
 	dst := mapOf(rtDig(ob2, "streamSettings", "xhttpSettings"))
@@ -354,6 +358,120 @@ func TestRouterParseClashRoundTripXray(t *testing.T) {
 	for _, k := range []string{"maxConcurrency", "maxConnections"} {
 		rtEqField(t, "круг Xray→Clash→Xray: xmux."+k, rtDig(src, "xmux", k), rtDig(dst, "xmux", k))
 	}
+
+	// Двусторонняя нормализация XrayOutboundWithCaps для OriginXrayJSON (KRN2-05).
+	t.Run("krn2_05_raw_flat_normalization", func(t *testing.T) {
+		flatCaps := CapsLatest()
+		legacyCaps := CapsLatest()
+		legacyCaps.XrayFlatOutbound = Gate{OK: false, Min: "25.10.15"}
+
+		// 1. Разворачивание legacy vnext/servers в плоский settings (включая socks/http users[0],
+		// удаление alterId у vmess и flow у trojan, сохранение settings.multiplex).
+		legacyBody := `{"outbounds":[
+			{"tag":"vl","protocol":"vless","settings":{"vnext":[{"address":"node1.example","port":443,"users":[{"id":"11111111-1111-4111-8111-111111111111","encryption":"none","flow":"xtls-rprx-vision"}]}],"multiplex":{"maxInnerConns":4,"xudpMaxInnerConns":8}}},
+			{"tag":"vm","protocol":"vmess","settings":{"vnext":[{"address":"node2.example","port":443,"users":[{"id":"22222222-2222-4222-8222-222222222222","alterId":16,"security":"auto"}]}]}},
+			{"tag":"tr","protocol":"trojan","settings":{"servers":[{"address":"node3.example","port":443,"password":"tr-pw","flow":"xtls-rprx-vision"}]}},
+			{"tag":"sk","protocol":"socks","settings":{"servers":[{"address":"node5.example","port":1080,"users":[{"user":"u-sk","pass":"p-sk"}]}]}},
+			{"tag":"ht","protocol":"http","settings":{"servers":[{"address":"node6.example","port":8080,"users":[{"user":"u-ht","pass":"p-ht"}]}]}}
+		]}`
+		prLegacy, err := ParseXray([]byte(legacyBody))
+		if err != nil || len(prLegacy.Nodes) != 5 {
+			t.Fatalf("ParseXray legacy: узлов %d, err=%v", len(prLegacy.Nodes), err)
+		}
+		vlFlat, err := XrayOutboundWithCaps(prLegacy.Nodes[0], "xcp-vl", flatCaps)
+		if err != nil {
+			t.Fatalf("XrayOutboundWithCaps vless flat: %v", err)
+		}
+		if rtDig(vlFlat, "settings", "vnext") != nil || strOf(rtDig(vlFlat, "settings", "address")) != "node1.example" ||
+			strOf(rtDig(vlFlat, "settings", "id")) != "11111111-1111-4111-8111-111111111111" ||
+			strOf(rtDig(vlFlat, "settings", "multiplex", "maxInnerConns")) != "4" {
+			t.Errorf("vless flat normalization: %#v", vlFlat["settings"])
+		}
+		vmFlat, err := XrayOutboundWithCaps(prLegacy.Nodes[1], "xcp-vm", flatCaps)
+		if err != nil {
+			t.Fatalf("XrayOutboundWithCaps vmess flat: %v", err)
+		}
+		if rtDig(vmFlat, "settings", "vnext") != nil || rtDig(vmFlat, "settings", "alterId") != nil ||
+			strOf(rtDig(vmFlat, "settings", "address")) != "node2.example" {
+			t.Errorf("vmess flat normalization (без alterId): %#v", vmFlat["settings"])
+		}
+		trFlat, err := XrayOutboundWithCaps(prLegacy.Nodes[2], "xcp-tr", flatCaps)
+		if err != nil {
+			t.Fatalf("XrayOutboundWithCaps trojan flat: %v", err)
+		}
+		if rtDig(trFlat, "settings", "servers") != nil || rtDig(trFlat, "settings", "flow") != nil ||
+			strOf(rtDig(trFlat, "settings", "password")) != "tr-pw" {
+			t.Errorf("trojan flat normalization (без flow): %#v", trFlat["settings"])
+		}
+		skFlat, err := XrayOutboundWithCaps(prLegacy.Nodes[3], "xcp-sk", flatCaps)
+		if err != nil {
+			t.Fatalf("XrayOutboundWithCaps socks flat: %v", err)
+		}
+		if rtDig(skFlat, "settings", "servers") != nil || rtDig(skFlat, "settings", "users") != nil ||
+			strOf(rtDig(skFlat, "settings", "user")) != "u-sk" || strOf(rtDig(skFlat, "settings", "pass")) != "p-sk" {
+			t.Errorf("socks flat normalization: %#v", skFlat["settings"])
+		}
+		htFlat, err := XrayOutboundWithCaps(prLegacy.Nodes[4], "xcp-ht", flatCaps)
+		if err != nil {
+			t.Fatalf("XrayOutboundWithCaps http flat: %v", err)
+		}
+		if rtDig(htFlat, "settings", "servers") != nil || rtDig(htFlat, "settings", "users") != nil ||
+			strOf(rtDig(htFlat, "settings", "user")) != "u-ht" || strOf(rtDig(htFlat, "settings", "pass")) != "p-ht" {
+			t.Errorf("http flat normalization: %#v", htFlat["settings"])
+		}
+
+		// 2. Обратное сворачивание плоского settings -> vnext/servers при XrayFlatOutbound.OK == false.
+		prFlat, err := ParseXray(rtInput(t, "xray_flat_outbounds.json"))
+		if err != nil || len(prFlat.Nodes) != 6 {
+			t.Fatalf("ParseXray flat: узлов %d, err=%v", len(prFlat.Nodes), err)
+		}
+		for _, fn := range prFlat.Nodes {
+			obOld, err := XrayOutboundWithCaps(fn, "xcp-old-"+fn.Protocol, legacyCaps)
+			if err != nil {
+				t.Fatalf("XrayOutboundWithCaps(%s, legacy): %v", fn.Protocol, err)
+			}
+			s := mapOf(obOld["settings"])
+			if _, hasAddr := s["address"]; hasAddr {
+				t.Errorf("%s legacy wrap оставил верхнеуровневый address: %#v", fn.Protocol, s)
+			}
+			if fn.Protocol == "vless" || fn.Protocol == "vmess" {
+				vn := listOf(s["vnext"])
+				if len(vn) != 1 || strOf(mapOf(vn[0])["address"]) != fn.Host {
+					t.Errorf("%s legacy wrap vnext: %#v", fn.Protocol, s)
+				}
+			} else {
+				sv := listOf(s["servers"])
+				if len(sv) != 1 || strOf(mapOf(sv[0])["address"]) != fn.Host {
+					t.Errorf("%s legacy wrap servers: %#v", fn.Protocol, s)
+				}
+				if fn.Protocol == "socks" || fn.Protocol == "http" {
+					us := listOf(mapOf(sv[0])["users"])
+					if len(us) != 1 || strOf(mapOf(us[0])["user"]) != fn.UUID || strOf(mapOf(us[0])["pass"]) != fn.Password {
+						t.Errorf("%s legacy wrap users: %#v", fn.Protocol, sv[0])
+					}
+				}
+			}
+		}
+
+		// 3. Негативный тест: намеренно повреждённый "servers": "rejected" не трогается нормализатором.
+		corruptNode := Node{
+			Origin:   OriginXrayJSON,
+			Protocol: "socks",
+			Host:     "node5.example",
+			Port:     1080,
+			Raw: map[string]any{
+				"protocol": "socks",
+				"settings": map[string]any{"servers": "rejected"},
+			},
+		}
+		obCorrupt, err := XrayOutboundWithCaps(corruptNode, "xcp-bad", flatCaps)
+		if err != nil {
+			t.Fatalf("XrayOutboundWithCaps corrupt: %v", err)
+		}
+		if rtDig(obCorrupt, "settings", "servers") != "rejected" {
+			t.Errorf("намеренно повреждённый servers был изменён: %#v", obCorrupt["settings"])
+		}
+	})
 
 	work := rtParseWork(t)
 	redact := rtRedactNodes(n)

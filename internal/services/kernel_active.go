@@ -3,6 +3,8 @@ package services
 import (
 	"strings"
 	"time"
+
+	"github.com/shisui1511/xkeen-control-panel/internal/utils"
 )
 
 // Переменные, а не константы: тесты подменяют их (с восстановлением через Cleanup).
@@ -79,7 +81,16 @@ func idleKernel(freshRaw func() (string, bool), configured func() string) string
 		// Только свежий снимок: устаревший хранит прежнее ядро (после switch_kernel
 		// или при зависшем опросе). Оба слова в тексте — ядро по нему не выбирается.
 		if raw, fresh := freshRaw(); fresh && raw != "" {
-			lower := strings.ToLower(raw)
+			lower := strings.ToLower(utils.StripANSI(raw))
+			// Явная формулировка статуса XKeen 2.1/2.2 («на ядре Xray» / «на ядре Mihomo»).
+			explicitXray := strings.Contains(lower, "на ядре xray")
+			explicitMihomo := strings.Contains(lower, "на ядре mihomo")
+			if explicitXray && !explicitMihomo {
+				return "xray"
+			}
+			if explicitMihomo && !explicitXray {
+				return "mihomo"
+			}
 			hasXray := strings.Contains(lower, "xray")
 			hasMihomo := strings.Contains(lower, "mihomo")
 			if hasXray && !hasMihomo {

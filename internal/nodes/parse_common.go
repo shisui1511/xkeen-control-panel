@@ -432,7 +432,7 @@ var credentialKeys = map[string]bool{
 	"pass": true, "passwd": true, "password": true, "pwd": true,
 	"auth": true, "authstr": true, "authpayload": true, "authdata": true,
 	"authentication": true,
-	"token":          true, "accesstoken": true, "secret": true, "secretkey": true,
+	"token":          true, "accesstoken": true, "rcitoken": true, "xndmatkn": true, "secret": true, "secretkey": true,
 	"apikey": true, "vpnkey": true,
 	"psk": true, "pskkey": true, "presharedkey": true,
 	"privatekey": true, "clientprivkey": true, "clientprivatekey": true,

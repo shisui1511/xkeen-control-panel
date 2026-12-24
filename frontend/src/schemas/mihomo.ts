@@ -924,6 +924,14 @@ export const mihomoSchema = {
             en: 'DNS server addresses whose queries get intercepted and answered by Mihomo\'s own DNS instead. "any:53" hijacks all DNS traffic regardless of destination.'
           }
         },
+        'dns-mode': {
+          type: 'string',
+          enum: ['disabled', 'native', 'hijack'],
+          description: {
+            ru: `Режим обработки DNS-запросов внутри TUN (Mihomo >= 1.19.33): "disabled" — отключить обработку DNS в TUN, "native" — передавать через системный DNS-контур, "hijack" — перехватывать согласно dns-hijack.`,
+            en: 'TUN DNS handling mode (Mihomo >= 1.19.33): "disabled" turns off TUN DNS handling, "native" passes queries natively, "hijack" intercepts queries via dns-hijack.'
+          }
+        },
         'auto-route': {
           type: 'boolean',
           description: {
@@ -1121,6 +1129,13 @@ export const mihomoSchema = {
           description: {
             ru: `"blacklist": fake-ip применяется ко всем доменам, кроме перечисленных в fake-ip-filter. "whitelist": fake-ip применяется только к доменам из fake-ip-filter, остальные резолвятся обычным образом.`,
             en: '"blacklist": fake-ip applies to everything except domains in fake-ip-filter. "whitelist": fake-ip applies only to domains listed in fake-ip-filter, everything else resolves normally.'
+          }
+        },
+        'fake-ip-disable-mapping': {
+          type: 'boolean',
+          description: {
+            ru: `Отключить хранение обратного сопоставления fake-ip → домен (Mihomo >= 1.19.35). Уменьшает расход памяти на роутерах с ограниченной RAM, когда домен восстанавливается только через sniffer.`,
+            en: 'Disable storing the reverse fake-ip → domain mapping (Mihomo >= 1.19.35). Reduces memory footprint on constrained routers when domains are recovered via sniffer only.'
           }
         },
         nameserver: {

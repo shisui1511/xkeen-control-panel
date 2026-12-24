@@ -347,6 +347,21 @@ func TestRouterCoresXraySectionsGenerate(t *testing.T) {
 				`[` + redirectTproxy + `,` + strings.Replace(socks, "10808", "70000", 1) + `]`,
 				configlayer.IssueInboundPort, "socks-in.port"},
 			{"значение не того типа", configlayer.SectionXrayPolicy, `[1]`, configlayer.IssueCoreSectionInvalid, ""},
+			{"открытый в LAN socks без пароля", configlayer.SectionXrayInbounds,
+				`[` + redirectTproxy + `,{"tag":"lan-socks","listen":"0.0.0.0","port":10808,"protocol":"socks","settings":{"auth":"noauth"}}]`,
+				configlayer.IssueInboundLANNoAuth, "lan-socks.settings.auth"},
+			{"открытый в LAN http без accounts", configlayer.SectionXrayInbounds,
+				`[` + redirectTproxy + `,{"tag":"lan-http","port":10809,"protocol":"http","settings":{}}]`,
+				configlayer.IssueInboundLANNoAuth, "lan-http.settings.auth"},
+			{"открытый в LAN http с фиктивным settings.users вместо accounts", configlayer.SectionXrayInbounds,
+				`[` + redirectTproxy + `,{"tag":"lan-http-users","listen":"0.0.0.0","port":10809,"protocol":"http","settings":{"users":[{"user":"u","pass":"p"}]}}]`,
+				configlayer.IssueInboundLANNoAuth, "lan-http-users.settings.auth"},
+			{"открытый в LAN mixed без пароля", configlayer.SectionXrayInbounds,
+				`[` + redirectTproxy + `,{"tag":"lan-mixed","listen":"::","port":10810,"protocol":"mixed","settings":{"auth":"password","accounts":[{"user":"u","pass":""}]}}]`,
+				configlayer.IssueInboundLANNoAuth, "lan-mixed.settings.auth"},
+			{"небулевый sockopt.mptcp", configlayer.SectionXrayInbounds,
+				`[` + redirectTproxy + `,{"tag":"socks-mptcp","listen":"127.0.0.1","port":10808,"protocol":"socks","settings":{"auth":"noauth"},"streamSettings":{"sockopt":{"mptcp":"yes"}}}]`,
+				configlayer.IssueCoreSectionInvalid, "socks-mptcp.streamSettings.sockopt.mptcp"},
 		}
 		for _, c := range cases {
 			sections := rtXraySecGood(t, keep)
@@ -361,5 +376,18 @@ func TestRouterCoresXraySectionsGenerate(t *testing.T) {
 				t.Errorf("%s: нет проблемы %s по ключу %q в секции %s", c.name, c.code, c.key, c.section)
 			}
 		}
+
+		// Позитивные проверки KRN2-04: LAN-прокси с паролем и булевый sockopt.mptcp принимаются.
+		t.Run("LAN с паролем и sockopt.mptcp", func(t *testing.T) {
+			sections := rtXraySecGood(t, keep)
+			sections[configlayer.SectionXrayInbounds] = rtXraySecSectionKeep(t,
+				`[`+redirectTproxy+`,`+
+					`{"tag":"lan-socks-ok","listen":"0.0.0.0","port":10808,"protocol":"socks","settings":{"auth":"password","accounts":[{"user":"u","pass":"p"}]},"streamSettings":{"sockopt":{"mptcp":true}}},`+
+					`{"tag":"loop-http-ok","listen":"127.0.0.1","port":10809,"protocol":"http","settings":{},"streamSettings":{"sockopt":{"mptcp":false}}}`+
+					`]`, keep)
+			if issues := CheckXray(configlayer.Input{Sections: sections, Mode: configlayer.SourceDraft}, installed); len(issues) != 0 {
+				t.Fatalf("LAN-прокси с паролем и булевый mptcp отклонены: %+v", issues)
+			}
+		})
 	})
 }

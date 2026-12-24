@@ -89,5 +89,9 @@ func (a *API) decodeXKeenSettingsRequest(w http.ResponseWriter, r *http.Request)
 		JSONError(w, http.StatusBadRequest, services.ErrUnknownXKeenSetting.Error())
 		return req, false
 	}
+	if len(req.Content) > services.MaxXKeenSettingsSize {
+		JSONError(w, http.StatusRequestEntityTooLarge, "content exceeds 512 KiB limit")
+		return req, false
+	}
 	return req, true
 }

@@ -7,6 +7,7 @@ package configlayer
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -180,6 +181,12 @@ func TestRouterFeatureThresholdsNodes(t *testing.T) {
 		{"xray", "26.6.22", FeatureXraySessionIDFields, Available},
 		{"xray", "26.11.8", FeatureXrayHysteria2, Unavailable},
 		{"xray", "26.11.9", FeatureXrayHysteria2, Available},
+		{"xray", "25.10.14", FeatureXrayFlatOutbound, Unavailable},
+		{"xray", "25.10.15", FeatureXrayFlatOutbound, Available},
+		{"xray", "26.12.21", FeatureXrayFreedomBlock, Unavailable},
+		{"xray", "26.12.22", FeatureXrayFreedomBlock, Available},
+		{"xray", "26.1.22", FeatureXrayListRules, Unavailable},
+		{"xray", "26.1.23", FeatureXrayListRules, Available},
 		{"mihomo", "1.19.14", FeatureMihomoAnyTLS, Unavailable},
 		{"mihomo", "1.19.15", FeatureMihomoAnyTLS, Available},
 		{"mihomo", "1.19.22", FeatureMihomoXHTTPReuse, Unavailable},
@@ -192,6 +199,10 @@ func TestRouterFeatureThresholdsNodes(t *testing.T) {
 		{"mihomo", "1.19.14", FeatureMihomoAWG20, Available},
 		{"mihomo", "1.19.29", FeatureMihomoAWG3, Unavailable},
 		{"mihomo", "1.19.30", FeatureMihomoAWG3, Available},
+		{"mihomo", "1.19.32", FeatureMihomoTunDNSMode, Unavailable},
+		{"mihomo", "1.19.33", FeatureMihomoTunDNSMode, Available},
+		{"mihomo", "1.19.34", FeatureMihomoFakeIPDisableMapping, Unavailable},
+		{"mihomo", "1.19.35", FeatureMihomoFakeIPDisableMapping, Available},
 		// Функция ядра, которого здесь нет, недоступна.
 		{"xray", "26.9.9", FeatureMihomoXHTTP, Unavailable},
 	}
@@ -208,16 +219,73 @@ func TestRouterFeatureThresholdsNodes(t *testing.T) {
 	}
 
 	features := FeatureMap([]KernelVersionInput{
-		{Name: "xray", Installed: true, Version: "26.11.9"},
-		{Name: "mihomo", Installed: true, Version: "1.19.31"},
+		{Name: "xray", Installed: true, Version: "26.12.22"},
+		{Name: "mihomo", Installed: true, Version: "1.19.35"},
 	})
 	for _, f := range []Feature{
 		FeatureXrayXHTTP, FeatureXrayFinalmask, FeatureXrayMKCPLegacy, FeatureXraySessionIDFields, FeatureXrayHysteria2,
+		FeatureXrayFlatOutbound, FeatureXrayFreedomBlock, FeatureXrayListRules,
 		FeatureMihomoXHTTP, FeatureMihomoXHTTPReuse, FeatureMihomoAnyTLS,
 		FeatureMihomoAWG, FeatureMihomoAWG15, FeatureMihomoAWG20, FeatureMihomoAWG3,
+		FeatureMihomoTunDNSMode, FeatureMihomoFakeIPDisableMapping,
 	} {
 		if features[f] != Available {
 			t.Errorf("FeatureMap[%s] = %q на свежих ядрах", f, features[f])
 		}
+	}
+
+	// KRN2-05: канонические конструкторы XrayNodeCaps и NodeCaps.
+	if c := XrayNodeCaps("25.10.14"); c.XrayFlatOutbound.OK || c.XrayFlatOutbound.Min != "25.10.15" {
+		t.Errorf("XrayNodeCaps(25.10.14): %+v", c.XrayFlatOutbound)
+	}
+	for _, ver := range []string{"25.10.15", "26.12.22", "", "alpha-test"} {
+		if c := XrayNodeCaps(ver); !c.XrayFlatOutbound.OK {
+			t.Errorf("XrayNodeCaps(%q): XrayFlatOutbound.OK = false", ver)
+		}
+	}
+	nc := NodeCaps("25.10.14", "1.19.29")
+	if nc.XrayFlatOutbound.OK || nc.MihomoAWG3.OK {
+		t.Errorf("NodeCaps(25.10.14, 1.19.29): flat=%v awg3=%v", nc.XrayFlatOutbound.OK, nc.MihomoAWG3.OK)
+	}
+
+	// KRN2-02: редактирование rci_token и X-Ndma-Tkn в configlayer/mask.go.
+	const (
+		oldRCI = "OldRci._~+/=-Token11"
+		newRCI = "NewRci._~+/=-Token22"
+		hdrTkn = "NdmaHdr._~+/=-Secret33"
+	)
+	before := `{"rci_token":"` + oldRCI + `","X-Ndma-Tkn":"` + hdrTkn + `"}`
+	after := `{"rci_token":"` + newRCI + `","X-Ndma-Tkn":"` + hdrTkn + `"}`
+	mb, ma, changed := maskPair(before, after)
+	for _, leak := range []string{oldRCI, newRCI, hdrTkn} {
+		if strings.Contains(mb, leak) || strings.Contains(ma, leak) {
+			t.Errorf("maskPair оставил секрет %q…", leak[:6])
+		}
+	}
+	if changed != 1 || !strings.Contains(ma, SecretMaskChanged) {
+		t.Errorf("maskPair: changed=%d after=%s", changed, ma)
+	}
+
+	// KRN2-05: condenseOutput вырезает стартовый баннер Xray и сохраняет фолбэк.
+	bannerOut := strings.Join([]string{
+		"Xray 26.12.22 (Xray, Penetrates Everything.) cb0b20e (go1.27.5 linux/arm64)",
+		"A unified platform for anti-censorship.",
+		"2026/12/23 17:10:58.197665 Using confdir from arg: /opt/etc/xray/configs",
+		"2026/12/23 17:10:58.198000 Reading config: /opt/etc/xray/configs/04_outbounds.json",
+		`2026/12/23 17:10:58.200100 Failed to start: main: unknown field "vnext"`,
+	}, "\n")
+	condensed := condenseOutput(bannerOut)
+	for _, noise := range []string{"Xray 26.12.22", "A unified platform", "Using confdir", "Reading config:"} {
+		if strings.Contains(condensed, noise) {
+			t.Errorf("condenseOutput оставил шум %q: %s", noise, condensed)
+		}
+	}
+	if !strings.Contains(condensed, `Failed to start: main: unknown field "vnext"`) {
+		t.Errorf("condenseOutput потерял ошибку: %s", condensed)
+	}
+	// Фолбэк: если после фильтрации ничего не осталось, вывод возвращается целиком.
+	onlyBanner := "Xray 26.12.22 (Xray, Penetrates Everything.)"
+	if got := condenseOutput(onlyBanner); got != onlyBanner {
+		t.Errorf("condenseOutput фолбэк при одном баннере: %q", got)
 	}
 }

@@ -207,6 +207,7 @@
   "configlayer.cores.foreign_mixed": "The file contains more than this section: only Release can resolve it",
   "configlayer.cores.group_not_found": "There is no such group among the routing groups",
   "configlayer.cores.inbound_duplicate": "Inbound tags or ports are repeated: each inbound needs its own",
+  "configlayer.cores.inbound_lan_no_auth": "Proxy inbound is exposed to the LAN without authentication: configure credentials or restrict listen to 127.0.0.1",
   "configlayer.cores.inbound_port_invalid": "Inbound port is outside the 1-65535 range",
   "configlayer.cores.inbounds_mixed": "Inbounds share a file with other sections: split the file or leave the section to XKeen",
   "configlayer.cores.invalid_input": "Invalid value in the request",

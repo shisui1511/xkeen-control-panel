@@ -79,6 +79,7 @@ func IsReservedProfileName(name string) bool { return isReservedProfileName(name
 
 const profileMinimalConfig = `# Mihomo profile created by XKeen Control Panel
 mixed-port: 7890
+allow-lan: false
 mode: rule
 log-level: info
 proxies: []

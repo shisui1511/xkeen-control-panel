@@ -158,6 +158,39 @@ func rtxEqualStrings(a, b []string) bool {
 	return true
 }
 
+// rtxIsBlockOutbound проверяет, что исходящий соответствует блокирующему слоту
+// для текущей версии Xray: при freedomBlock == true (>= 26.12.22, PR #7281) —
+// protocol == "freedom" с settings.firewall[0] == {"action":"block","logLevel":"none"},
+// иначе — классический protocol == "blackhole".
+func rtxIsBlockOutbound(ob map[string]any, freedomBlock bool) bool {
+	if ob == nil {
+		return false
+	}
+	proto, _ := ob["protocol"].(string)
+	if !freedomBlock {
+		return proto == "blackhole"
+	}
+	if proto != "freedom" {
+		return false
+	}
+	settings, _ := ob["settings"].(map[string]any)
+	fw, _ := settings["firewall"].([]any)
+	if len(fw) != 1 {
+		return false
+	}
+	rule, _ := fw[0].(map[string]any)
+	return rule["action"] == "block" && rule["logLevel"] == "none"
+}
+
+// rtxProxySettings строит settings для локального тестового socks/http outbound
+// с учётом версии Xray (плоский формат >= 25.10.15, вложенный servers < 25.10.15).
+func rtxProxySettings(version, addr string, port int) map[string]any {
+	if configlayer.FeatureAvailable(configlayer.KernelXray, version, configlayer.FeatureXrayFlatOutbound) != configlayer.Unavailable {
+		return map[string]any{"address": addr, "port": port}
+	}
+	return map[string]any{"servers": []any{map[string]any{"address": addr, "port": port}}}
+}
+
 // rtxXrayTags — отсортированные теги узлов Xray каталога.
 func rtxXrayTags(e *rtEnv, t *testing.T) []string {
 	t.Helper()
@@ -217,7 +250,7 @@ func TestRouterXrayGroupsMaterialize(t *testing.T) {
 	} else if mark := direct["streamSettings"].(map[string]any)["sockopt"].(map[string]any)["mark"]; mark != float64(255) {
 		t.Errorf("метка xcp-direct %v, ожидалась 255", mark)
 	}
-	if block := outs[TagBlock]; block == nil || block["protocol"] != "blackhole" {
+	if block := outs[TagBlock]; !rtxIsBlockOutbound(block, e.svc.xrayFreedomBlock()) {
 		t.Errorf("xcp-block: %v", block)
 	}
 	for _, g := range []Group{proxyG, svcGroup} {
@@ -762,8 +795,8 @@ func TestRouterXrayRulesTranslate(t *testing.T) {
 		if err := json.Unmarshal(byName[xrayRoutingFile], &routingDoc); err != nil {
 			t.Fatal(err)
 		}
-		if ob := rtxOutbounds(t, groupsDoc)[GroupTag(m.ID)]; ob == nil || ob["protocol"] != "blackhole" {
-			t.Errorf("пустая ручная группа: %v (ожидался blackhole под тегом группы)", ob)
+		if ob := rtxOutbounds(t, groupsDoc)[GroupTag(m.ID)]; !rtxIsBlockOutbound(ob, e.svc.xrayFreedomBlock()) {
+			t.Errorf("пустая ручная группа: %v (ожидался блокирующий outbound под тегом группы)", ob)
 		}
 		routing := rtxRouting(t, routingDoc)
 		for _, b := range routing["balancers"].([]any) {
@@ -892,6 +925,96 @@ func TestRouterXrayRulesTranslate(t *testing.T) {
 			if first["type"] != tc.wantType {
 				t.Errorf("%s: finalmask.udp[0].type = %v, ожидался %s (%#v)", curVer, first["type"], tc.wantType, udp)
 			}
+		}
+	})
+
+	t.Run("freedom_firewall_and_speed_forbidden", func(t *testing.T) {
+		// KRN2-04: версионный блокирующий слот (blackhole для < 26.12.22,
+		// freedom.firewall с logLevel: "none" для >= 26.12.22).
+		for _, tc := range []struct {
+			ver         string
+			wantFreedom bool
+		}{
+			{"26.12.21", false},
+			{"26.12.22", true},
+		} {
+			curVer := tc.ver
+			e := rtNewEnv(t, rtWithKernels(rtXrayOnly), rtWithDeps(func(d *Deps) {
+				d.KernelVersion = func(kernel string) string {
+					if kernel == configlayer.KernelXray {
+						return curVer
+					}
+					return ""
+				}
+			}))
+			e.addMyLinks(t, "vless_ws")
+			const noMatch = "нет-такого-узла-xyz"
+			_, emptyM, err := e.svc.SaveGroup(e.rev(t), Group{Name: "Пустая", Mode: ModeManual, Sources: GroupSources{All: true}, Include: []string{noMatch}})
+			if err != nil {
+				t.Fatalf("%s SaveGroup: %v", curVer, err)
+			}
+			if _, err := e.svc.Take(e.rev(t)); err != nil {
+				t.Fatalf("%s Take: %v", curVer, err)
+			}
+			files, err := e.svc.Generators()[0].Generate(inputOf(e.state(t)), e.installed)
+			if err != nil {
+				t.Fatalf("%s Generate: %v", curVer, err)
+			}
+			var groupsDoc map[string]any
+			for _, f := range files {
+				if f.RelPath == xrayGroupsFile {
+					if err := json.Unmarshal(f.Content, &groupsDoc); err != nil {
+						t.Fatalf("%s unmarshal: %v", curVer, err)
+					}
+				}
+			}
+			outs := rtxOutbounds(t, groupsDoc)
+			if !rtxIsBlockOutbound(outs[TagBlock], tc.wantFreedom) {
+				t.Errorf("%s xcp-block: %#v (wantFreedom=%v)", curVer, outs[TagBlock], tc.wantFreedom)
+			}
+			if !rtxIsBlockOutbound(outs[GroupTag(emptyM.ID)], tc.wantFreedom) {
+				t.Errorf("%s пустая ручная группа: %#v (wantFreedom=%v)", curVer, outs[GroupTag(emptyM.ID)], tc.wantFreedom)
+			}
+		}
+
+		// KRN2-04: отказ speedXrayForbidden на активный settings.multiplex и network: "xdrive".
+		muxActive := map[string]any{
+			"protocol": "vless",
+			"settings": map[string]any{
+				"address": "node1.example", "port": 443,
+				"multiplex": map[string]any{"maxInnerConns": 4},
+			},
+		}
+		if !speedXrayForbidden(muxActive) {
+			t.Errorf("speedXrayForbidden пропустил активный settings.multiplex (maxInnerConns)")
+		}
+		xudpMux := map[string]any{
+			"protocol": "vless",
+			"settings": map[string]any{
+				"address": "node1.example", "port": 443,
+				"multiplex": map[string]any{"xudpMaxInnerConns": 8},
+			},
+		}
+		if !speedXrayForbidden(xudpMux) {
+			t.Errorf("speedXrayForbidden пропустил активный settings.multiplex (xudpMaxInnerConns)")
+		}
+		muxInactive := map[string]any{
+			"protocol": "vless",
+			"settings": map[string]any{
+				"address": "node1.example", "port": 443,
+				"multiplex": map[string]any{"maxInnerConns": 0, "xudpMaxInnerConns": 0},
+			},
+		}
+		if speedXrayForbidden(muxInactive) {
+			t.Errorf("speedXrayForbidden ложно отверг неактивный settings.multiplex")
+		}
+		xdriveOb := map[string]any{
+			"protocol":       "vless",
+			"settings":       map[string]any{"address": "node1.example", "port": 443},
+			"streamSettings": map[string]any{"network": "xdrive"},
+		}
+		if !speedXrayForbidden(xdriveOb) {
+			t.Errorf("speedXrayForbidden пропустил streamSettings.network=xdrive")
 		}
 	})
 }

@@ -650,6 +650,37 @@ test(
         expect(terminalCheck.xtermOverflowX, '.xterm-viewport overflow-x').toBe('hidden');
       }
 
+      // 1b. #/console вкладка «Команды» (чтение GET /api/console/commands без запуска команд):
+      // семантика tabpanel + region, наличие неинтерактивных и диагностических плиток XKeen 2.1+,
+      // отсутствие интерактивных -uk/-ux/-um без auto и выведенного -modules.
+      await page.locator('#console-tab-commands').click({ timeout: T.action });
+      const commandsPanel = page.locator('#console-panel-commands[role="tabpanel"]');
+      await expect(commandsPanel).toBeVisible({ timeout: T.action });
+      await expect(commandsPanel.locator('.term-output[role="region"]')).toBeVisible({
+        timeout: T.action
+      });
+      await expect(commandsPanel.locator('.cmd-tile').first()).toBeVisible({ timeout: T.page });
+      const tileTitles = await commandsPanel.locator('.cmd-tile .tile-name span').allTextContents();
+      const trimmedTitles = tileTitles.map((s) => s.trim());
+      for (const wantCmd of [
+        'xkeen -uk auto',
+        'xkeen -ux auto',
+        'xkeen -um auto',
+        'xkeen -xtest',
+        'xkeen -mtest',
+        'xkeen -health',
+        'xkeen -cfd',
+        'xkeen -pbr status',
+        'xkeen -pbr codes',
+        'xkeen -killswitch status',
+        'xkeen -sb status'
+      ]) {
+        expect(trimmedTitles, `плитка ${wantCmd} присутствует в консоли`).toContain(wantCmd);
+      }
+      for (const removedCmd of ['xkeen -uk', 'xkeen -ux', 'xkeen -um', 'xkeen -modules']) {
+        expect(trimmedTitles, `устаревшая плитка ${removedCmd} удалена`).not.toContain(removedCmd);
+      }
+
       // 2. Поля поиска в #/connections (на Mihomo) и #/logs на 1920px имеют ширину >= 260px
       const searchRoutes =
         RT.core === 'mihomo' ? (['connections', 'logs'] as const) : (['logs'] as const);

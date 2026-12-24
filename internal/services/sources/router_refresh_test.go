@@ -862,6 +862,35 @@ func TestRouterMaskReason(t *testing.T) {
 	if empty := e.svc.maskReason("  ", "write_failed", cfg, nil); empty != "write_failed" {
 		t.Errorf("пустая причина заменяется кодом: %q", empty)
 	}
+
+	// KRN2-05: многострочный вывод Xray 26.12.22 со стартовым баннером, ранним [Warning], URL в скобках и длинным путём.
+	xrayBannerMsg := strings.Join([]string{
+		"Xray 26.12.22 (Xray, Penetrates Everything.) cb0b20e (go1.27.5 linux/arm64)",
+		"A unified platform for anti-censorship.",
+		"2026/12/23 17:10:58.197665 Using confdir from arg: /opt/etc/xray/configs",
+		"2026/12/23 17:10:58.198100 [Warning] core: failed to preload optional cache",
+		`2026/12/23 17:10:58.200100 Failed to start: main: failed to load config files: [/opt/etc/xray/configs/04_outbounds.xcp-a1b2c3d4.tail.json] [https://sub.example/sub/SecretSubPathToken99] > infra/conf: unknown field "vnext"`,
+	}, "\n")
+	gotBanner := e.svc.maskReason(xrayBannerMsg, "validation_failed", cfg, nil)
+	for _, noise := range []string{"Xray 26.12.22", "A unified platform", "Using confdir", "failed to preload", "/opt/etc/xray/configs/", "> infra/conf: ", "SecretSubPathToken99"} {
+		if strings.Contains(gotBanner, noise) {
+			t.Errorf("maskReason оставил баннер или длинный путь %q: %s", noise, gotBanner)
+		}
+	}
+	for _, wantPart := range []string{"[04_outbounds.xcp-a1b2c3d4.tail.json]", `unknown field "vnext"`} {
+		if !strings.Contains(gotBanner, wantPart) {
+			t.Errorf("maskReason потерял %q: %s", wantPart, gotBanner)
+		}
+	}
+	if n := len([]rune(gotBanner)); n > maxReasonRunes {
+		t.Errorf("причина после сжатия длиннее %d рун: %d (%s)", maxReasonRunes, n, gotBanner)
+	}
+
+	// Негативный фолбэк: нестандартная строка без маркера Failed to start: не обнуляется.
+	const customMsg = "нестандартный отказ ядра без стандартного префикса"
+	if gotCustom := e.svc.maskReason(customMsg, "validation_failed", cfg, nil); gotCustom != customMsg {
+		t.Errorf("фолбэк maskReason без маркера: %q", gotCustom)
+	}
 }
 
 // Stop дожидается цикла и фоновых горутин, повторный Stop безопасен; после Stop

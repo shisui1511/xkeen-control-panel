@@ -414,4 +414,32 @@ func TestRouterMask(t *testing.T) {
 	if !strings.Contains(redactedDeep, `{"tok":"vpn://[REDACTED]"}`) {
 		t.Errorf("RedactSensitiveText повредил закрывающую пунктуацию после wrapped vpn://: %s", redactedDeep)
 	}
+
+	// KRN2-02: редактирование rci_token (со спецсимволами ._~+/=-) и HTTP-заголовка
+	// X-Ndma-Tkn в utils.RedactSensitiveText, utils.RedactSensitiveTextPreservePrivate и nodes.MaskText.
+	const (
+		rciTokVal = "Ab12._~+/=-SecretRciToken99"
+		ndmaHdr   = "Ndma._~+/=-SecretHeader88"
+	)
+	rciInput := strings.Join([]string{
+		`{"xkeen":{"rci_token":"` + rciTokVal + `","verify_downloads":"strict"}}`,
+		`{"headers":{"X-Ndma-Tkn":["` + ndmaHdr + `"]},"authentication":["admin:SecretAuthPass77"]}`,
+		"rci_token: " + rciTokVal,
+		"X-Ndma-Tkn: " + ndmaHdr,
+		"x-ndma-tkn=" + ndmaHdr + " lan=192.168.1.1",
+	}, "\n")
+	for name, out := range map[string]string{
+		"RedactSensitiveText":                utils.RedactSensitiveText(rciInput),
+		"RedactSensitiveTextPreservePrivate": utils.RedactSensitiveTextPreservePrivate(rciInput),
+		"MaskText":                           MaskText(rciInput, nil),
+	} {
+		for _, leak := range []string{rciTokVal, "SecretRciToken99", ndmaHdr, "SecretHeader88", "SecretAuthPass77"} {
+			if strings.Contains(out, leak) {
+				t.Errorf("%s оставил секрет %q…: %s", name, leak[:min(8, len(leak))], out)
+			}
+		}
+		if name != "RedactSensitiveText" && !strings.Contains(out, "192.168.1.1") {
+			t.Errorf("%s затёр частный LAN-адрес 192.168.1.1: %s", name, out)
+		}
+	}
 }

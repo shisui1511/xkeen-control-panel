@@ -172,14 +172,7 @@ func xrayOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceError)
 			n.Method = strOf(srv["method"])
 			n.Password = strOf(srv["password"])
 		default:
-			user := srv
-			if users := listOf(srv["users"]); len(users) > 0 {
-				if u := mapOf(users[0]); u != nil {
-					user = u
-				}
-			}
-			n.UUID = pickStr(user, "user", "username")
-			n.Password = pickStr(user, "pass", "password")
+			n.UUID, n.Password = parseXraySocksHTTPCreds(srv)
 		}
 	case "wireguard":
 		n.Protocol = proto
@@ -228,6 +221,24 @@ func xrayOutboundNode(ob map[string]any) (n Node, ignore bool, err *SourceError)
 		n.Notes = append(n.Notes, CodeNoteChainRemoved)
 	}
 	return n, false, nil
+}
+
+func parseXraySocksHTTPCreds(srv map[string]any) (string, string) {
+	user := srv
+	if users := listOf(srv["users"]); len(users) > 0 {
+		if u := mapOf(users[0]); u != nil {
+			user = u
+		}
+	}
+	uName := pickStr(user, "user", "username")
+	if uName == "" {
+		uName = pickStr(srv, "user", "username")
+	}
+	uPass := pickStr(user, "pass", "password")
+	if uPass == "" {
+		uPass = pickStr(srv, "pass", "password")
+	}
+	return uName, uPass
 }
 
 // removeXrayChain удаляет proxySettings и streamSettings.sockopt.dialerProxy из

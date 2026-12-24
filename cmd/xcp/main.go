@@ -794,6 +794,7 @@ func main() {
 					Mihomo:       api.MihomoService(),
 					TLSPing:      pingNodeTLS,
 					XrayBin:      func() string { return installedKernelBinary(kernelSvc, "xray") },
+					XrayCaps:     func() nodes.Caps { return configlayer.XrayNodeCaps(kernelVersion("xray")) },
 					Fingerprints: routingSvc.NodeFingerprints,
 					KernelHelper: services.TryAcquireKernelHelper,
 					Profile:      profileSvc.Snapshot,

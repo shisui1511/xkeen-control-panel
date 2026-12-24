@@ -58,6 +58,8 @@ var sensitiveDiagNormKeys = map[string]bool{
 	"serverprivatekey":    true,
 	"token":               true,
 	"accesstoken":         true,
+	"rcitoken":            true,
+	"xndmatkn":            true,
 	"apikey":              true,
 	"vpnkey":              true,
 	"echkey":              true,

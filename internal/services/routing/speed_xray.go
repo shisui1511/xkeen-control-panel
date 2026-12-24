@@ -184,18 +184,17 @@ func (s *Service) xrayNodeCaps() nodes.Caps {
 	if s.d.KernelVersion != nil {
 		ver = s.d.KernelVersion(configlayer.KernelXray)
 	}
-	gate := func(f configlayer.Feature) nodes.Gate {
-		return nodes.Gate{
-			OK:  configlayer.FeatureAvailable(configlayer.KernelXray, ver, f) != configlayer.Unavailable,
-			Min: configlayer.FeatureMinVersion(f),
-		}
+	return configlayer.XrayNodeCaps(ver)
+}
+
+// xrayFreedomBlock сообщает, что установленный Xray гарантированно поддерживает
+// блокировку через freedom.firewall (строго >= 26.12.22; для < 26.12.22 и
+// неопределённой версии возвращает false, сохраняя совместимый blackhole).
+func (s *Service) xrayFreedomBlock() bool {
+	if s.d.KernelVersion == nil {
+		return false
 	}
-	return nodes.Caps{
-		XrayXHTTP:      gate(configlayer.FeatureXrayXHTTP),
-		XrayFinalmask:  gate(configlayer.FeatureXrayFinalmask),
-		XrayMKCPLegacy: gate(configlayer.FeatureXrayMKCPLegacy),
-		XraySessionID:  gate(configlayer.FeatureXraySessionIDFields),
-	}
+	return configlayer.FeatureAvailable(configlayer.KernelXray, s.d.KernelVersion(configlayer.KernelXray), configlayer.FeatureXrayFreedomBlock) == configlayer.Available
 }
 
 func (s *Service) acquireXraySlot(ctx context.Context) error {
@@ -346,7 +345,7 @@ func (s *Service) speedXrayResetBlackhole(port int) {
 	if port > 0 && speedXrayBindOf(port).Loopback == 0 {
 		return
 	}
-	bh, err := json.Marshal(blackholeOutbound(speedXrayOutboundTag))
+	bh, err := json.Marshal(blockOutbound(speedXrayOutboundTag, s.xrayFreedomBlock()))
 	if err != nil {
 		return
 	}
@@ -592,7 +591,7 @@ func (s *Service) syncSpeedXray(groups []Group, catalog []sources.CatalogNode, i
 	s.pendingSpeedXray = &pendingSpeedXray{state: st}
 	return speedXrayEmit{
 		Generation: generation, InboundTag: st.InboundTag, OutboundTag: st.OutboundTag,
-		Port: port, User: user, Pass: pass, Outbound: blackholeOutbound(speedXrayOutboundTag),
+		Port: port, User: user, Pass: pass, Outbound: blockOutbound(speedXrayOutboundTag, s.xrayFreedomBlock()),
 	}
 }
 
@@ -607,7 +606,7 @@ func (s *Service) syncSpeedXrayPreserved(onDisk bool, diskPort int, diskUser, di
 		Port:        diskPort,
 		User:        diskUser,
 		Pass:        diskPass,
-		Outbound:    blackholeOutbound(speedXrayOutboundTag),
+		Outbound:    blockOutbound(speedXrayOutboundTag, s.xrayFreedomBlock()),
 	}
 }
 
@@ -723,15 +722,57 @@ func speedXrayPrefixClash(tags []string) bool {
 	return false
 }
 
+func speedXrayPositiveNumber(v any) bool {
+	switch n := v.(type) {
+	case int:
+		return n > 0
+	case int64:
+		return n > 0
+	case uint:
+		return n > 0
+	case uint64:
+		return n > 0
+	case float64:
+		return n > 0
+	case json.Number:
+		if f, err := n.Float64(); err == nil {
+			return f > 0
+		}
+	}
+	return false
+}
+
+// speedXrayMultiplexActive сообщает, включён ли перенесённый в settings.multiplex
+// режим мультиплексирования Xray >= 26.12.22 (PR #7364).
+func speedXrayMultiplexActive(v any) bool {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	return speedXrayPositiveNumber(m["maxInnerConns"]) || speedXrayPositiveNumber(m["xudpMaxInnerConns"])
+}
+
+func speedXrayForbiddenEntry(k string, child any) bool {
+	switch k {
+	case "mux", "proxySettings", "dialerProxy":
+		return true
+	case "multiplex":
+		return speedXrayMultiplexActive(child)
+	case "streamSettings":
+		if ss, ok := child.(map[string]any); ok {
+			if netName, ok := ss["network"].(string); ok {
+				return strings.EqualFold(strings.TrimSpace(netName), "xdrive")
+			}
+		}
+	}
+	return false
+}
+
 func speedXrayForbidden(v any) bool {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, child := range x {
-			switch k {
-			case "mux", "proxySettings", "dialerProxy":
-				return true
-			}
-			if speedXrayForbidden(child) {
+			if speedXrayForbiddenEntry(k, child) || speedXrayForbidden(child) {
 				return true
 			}
 		}

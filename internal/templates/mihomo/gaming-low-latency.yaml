@@ -5,7 +5,6 @@
 # не перехватываются игровые UDP-порты (TMPL-03).
 # Требует Mihomo Meta >= 1.15 (поддержка include-all: true, format: mrs).
 # ==============================================================================
-mixed-port: 7890
 redir-port: 5000
 tproxy-port: 5001
 routing-mark: 255

@@ -386,6 +386,7 @@ func (s *XKeenFlagsService) execXKeenArgs(ctx context.Context, timeout time.Dura
 	// INVARIANT: аргументы приходят исключительно из жёсткого белого списка
 	// resolveXKeenFlagArgs / readSpeedBalancerState, без shell ("sh -c").
 	cmd := exec.CommandContext(cmdCtx, s.binaryPath, args...)
+	cmd.Env = envWithXKeenForeground(nil)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Cancel = func() error {

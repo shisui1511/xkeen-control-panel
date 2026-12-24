@@ -273,17 +273,9 @@ func SeedMihomo(profile []byte, ports configlayer.MihomoPorts) (map[string]json.
 	// База дополняет только отсутствующие ключи (D-06).
 	listeners, _ := inbounds.Get("listeners")
 	transparent := mihomoHasTransparentListener(listeners)
+	preserveLoopbackAllowLAN := shouldPreserveLoopbackAllowLAN(root != nil && top.Len() > 0, mainObj, other, transparent)
 	if preset, err := configlayer.ParseOrderedObject(MihomoPreset(mihomoMain, ports)); err == nil {
-		for _, k := range preset.Keys() {
-			if _, has := mainObj.Get(k); has {
-				continue
-			}
-			if transparent && (k == "redir-port" || k == "tproxy-port") {
-				continue
-			}
-			v, _ := preset.Get(k)
-			mainObj.Set(k, v)
-		}
+		fillMihomoMainFromPreset(mainObj, preset, transparent, preserveLoopbackAllowLAN)
 	}
 	if profileRest.Len() > 0 {
 		mainObj.Set("profile", mihomoObjectRaw(profileRest))
@@ -302,6 +294,42 @@ func SeedMihomo(profile []byte, ports configlayer.MihomoPorts) (map[string]json.
 		mihomoSniffer:  snifferVal,
 		mihomoOther:    mihomoObjectRaw(other),
 	}, nil
+}
+
+// shouldPreserveLoopbackAllowLAN определяет, работал ли исходный непустой профиль
+// Mihomo без явного allow-lan в дефолтном петлевом режиме (allow-lan: false) с
+// ненулевым прокси-портом без authentication и без прозрачных портов.
+func shouldPreserveLoopbackAllowLAN(nonEmpty bool, mainObj, other *configlayer.OrderedObject, transparent bool) bool {
+	if !nonEmpty || transparent {
+		return false
+	}
+	if _, hasAllowLAN := mainObj.Get("allow-lan"); hasAllowLAN {
+		return false
+	}
+	if !mihomoObjHasPositivePort(mainObj, "mixed-port", "port", "socks-port") {
+		return false
+	}
+	if mihomoRootAuthValid(other, mainObj) {
+		return false
+	}
+	return !mihomoObjHasPositivePort(mainObj, "redir-port", "tproxy-port")
+}
+
+func fillMihomoMainFromPreset(mainObj, preset *configlayer.OrderedObject, transparent, preserveLoopbackAllowLAN bool) {
+	for _, k := range preset.Keys() {
+		if _, has := mainObj.Get(k); has {
+			continue
+		}
+		if transparent && (k == "redir-port" || k == "tproxy-port") {
+			continue
+		}
+		if k == "allow-lan" && preserveLoopbackAllowLAN {
+			mainObj.Set(k, json.RawMessage("false"))
+			continue
+		}
+		v, _ := preset.Get(k)
+		mainObj.Set(k, v)
+	}
 }
 
 // mihomoSectionValue возвращает значение секции для профиля: взятое под
