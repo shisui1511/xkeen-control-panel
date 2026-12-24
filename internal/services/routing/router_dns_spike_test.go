@@ -411,7 +411,7 @@ func rtdsAccepted(errLine string) string {
 // rtdsXrayConfig — конфиг Xray с тегами перехвата из пространства панели
 // (как их выпустит генератор): DNS-входящий без прозрачного перенаправления,
 // исходящий dns, прямой исходящий с меткой 255 и группа — socks на порт узла.
-func rtdsXrayConfig(readyPort, dnsPort, nodePort int, localDomain string) map[string]any {
+func rtdsXrayConfig(readyPort, dnsPort, nodePort int, localDomain, xrayVersion string) map[string]any {
 	return map[string]any{
 		"log": map[string]any{"loglevel": "warning"},
 		"dns": map[string]any{
@@ -448,7 +448,7 @@ func rtdsXrayConfig(readyPort, dnsPort, nodePort int, localDomain string) map[st
 			},
 			map[string]any{
 				"tag": "xcp-g-rt", "protocol": "socks",
-				"settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": nodePort}}},
+				"settings": rtxProxySettings(xrayVersion, "127.0.0.1", nodePort),
 			},
 		},
 		"routing": map[string]any{
@@ -535,10 +535,11 @@ func TestRouterDNSCoreFacts(t *testing.T) {
 
 	t.Run("xray", func(t *testing.T) {
 		rtNeedBins(t, rtXrayBin)
+		xrayVer := rtxaRun(t, "version")
 		nodePort, accessLog := rtStartNode(t)
 		readyPort, dnsPort := rtFreePort(t), rtFreePort(t)
 		dir := rtWorkSubdir(t, "rt-dns-x-")
-		rtdsWriteJSON(t, filepath.Join(dir, "config.json"), rtdsXrayConfig(readyPort, dnsPort, nodePort, localDomain))
+		rtdsWriteJSON(t, filepath.Join(dir, "config.json"), rtdsXrayConfig(readyPort, dnsPort, nodePort, localDomain, xrayVer))
 		env := utils.XrayAssetEnv(os.Environ(), "")
 
 		errLine := rtdsCheck(rtXrayBin, []string{"run", "-test", "-confdir", dir}, env)

@@ -7,6 +7,8 @@ package services
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -389,5 +391,201 @@ func TestRouterKernelVersions(t *testing.T) {
 		routertest.Verdict(t, code == 0, routertest.KnownMark{}, "%s %v: код %d: %s", bin, args, code, rtShort(stderr))
 		routertest.Verdict(t, valid && strings.Contains(stdout, info.CurrentVersion), routertest.KnownMark{},
 			"версия ядра %s в панели %q не найдена в выводе ядра", core, info.CurrentVersion)
+	})
+
+	// Контракты KRN2-01..KRN2-04: XKEEN_FOREGROUND=1, парсер версий XKeen 2.2 с ANSI,
+	// полная схема ValidateXKeenJSON, белый список ConsoleService, фильтр Prerelease-Alpha и парсеры SHA-256.
+	t.Run("krn2_01_foreground_and_version_parser", func(t *testing.T) {
+		orig := []string{"PATH=/opt/sbin:/usr/bin", "XKEEN_FOREGROUND=0"}
+		got := envWithXKeenForeground(orig)
+		if orig[1] != "XKEEN_FOREGROUND=0" {
+			t.Errorf("envWithXKeenForeground изменил исходный срез: %v", orig)
+		}
+		found := 0
+		for _, kv := range got {
+			if kv == "XKEEN_FOREGROUND=1" {
+				found++
+			}
+			if kv == "XKEEN_FOREGROUND=0" {
+				t.Errorf("envWithXKeenForeground оставил XKEEN_FOREGROUND=0: %v", got)
+			}
+		}
+		if found != 1 {
+			t.Errorf("ожидался ровно один XKEEN_FOREGROUND=1, получено %d: %v", found, got)
+		}
+
+		// Парсер XKeen 2.2 с ANSI-цветами без слова «Версия».
+		if v := parseXKeenVersion("\x1b[32mXKeen 2.2 (2026-12-20)\x1b[0m\n"); v != "2.2" {
+			t.Errorf("parseXKeenVersion(XKeen 2.2 ANSI) = %q, ожидалось 2.2", v)
+		}
+		if v := parseXKeenVersion("  Версия XKeen 2.0.1 (время сборки: 2025-01-01)\n"); v != "2.0.1" {
+			t.Errorf("parseXKeenVersion(legacy) = %q, ожидалось 2.0.1", v)
+		}
+
+		// Реальный запуск через GetVersionContext со скриптом во временном каталоге.
+		dir := t.TempDir()
+		bin := filepath.Join(dir, "xkeen-ver.sh")
+		script := "#!/bin/sh\nprintf '\\033[32mXKeen 2.2 (2026-12-20)\\033[0m\\n'\n"
+		if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		svc := NewXKeenService(bin, dir)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if v := svc.GetVersionContext(ctx); v != "2.2" {
+			t.Errorf("GetVersionContext = %q, ожидалось 2.2", v)
+		}
+	})
+
+	t.Run("krn2_02_validate_xkeen_json", func(t *testing.T) {
+		// Официальный шаблон XKeen 2.2 с пустыми строками "" и неизвестным будущим ключом -> 0 ошибок.
+		officialTemplate := `{
+			// Комментарий шаблона XKeen 2.2
+			"xkeen": {
+				"rci_token": "",
+				"verify_downloads": "strict",
+				"retries_download": "",
+				"retry_delay_download": "",
+				"gh_proxy": "",
+				"backups_dir": "",
+				"killswitch": "",
+				"policy_name": "xkeen",
+				"policy_full_name": "xkeen_full",
+				"policy": [{"name": "xkeen", "pbr": true}],
+				"xray": {
+					"geofile_update": true,
+					"geofile_symlinks": "",
+					"geodata": [{"file": "geosite.dat", "url": "https://example.test/geosite.dat"}],
+					"speed_balancer": {"enabled": false, "interval": "", "max_time": "", "hysteresis": "", "test_url": "", "routing_file": "", "outbounds_file": ""}
+				},
+				"mihomo": {
+					"gomemlimit_percent": "",
+					"gomemlimit_mb": ""
+				},
+				"future_unknown_flag": true
+			}
+		}`
+		if _, issues := ValidateXKeenJSON(officialTemplate); len(issues) != 0 {
+			t.Errorf("официальный шаблон XKeen 2.2 дал проблемы: %+v", issues)
+		}
+
+		// Негативные кейсы: rci_token (без эха секрета!), verify_downloads, geodata, pbr+port, speed_balancer.
+		const secretRCI = "Bad RciSecretValue99!"
+		badJSON := `{
+			"xkeen": {
+				"rci_token": "` + secretRCI + `",
+				"verify_downloads": "never",
+				"policy": [{"name": "p1", "pbr": true, "port": "443"}],
+				"xray": {
+					"geodata": [{"file": "../escape.dat", "url": "ftp://example.test/a"}],
+					"speed_balancer": {"interval": 0, "test_url": "not-a-url", "routing_file": "../05_routing.json"}
+				}
+			}
+		}`
+		_, issues := ValidateXKeenJSON(badJSON)
+		codes := map[string]bool{}
+		for _, is := range issues {
+			codes[is.Code] = true
+			if is.Code == "rci_token_invalid" && is.Value != "" {
+				t.Errorf("rci_token_invalid утекло значение секрета в Issue.Value: %q", is.Value)
+			}
+			if strings.Contains(is.Value, "RciSecretValue99") {
+				t.Errorf("в Issue.Value попал секретный rci_token: %+v", is)
+			}
+		}
+		for _, want := range []string{"rci_token_invalid", "verify_downloads_value", "policy_pbr_ports_ignored", "geodata_entry_invalid", "speed_balancer_value"} {
+			if !codes[want] {
+				t.Errorf("ValidateXKeenJSON не вернул код %q (получены: %+v)", want, issues)
+			}
+		}
+	})
+
+	t.Run("krn2_03_console_whitelist_and_args", func(t *testing.T) {
+		cs := NewConsoleService(rtXKeenBinary)
+		allowed := map[string][]string{
+			"-uk auto":           {"-uk", "auto"},
+			"-ux auto":           {"-ux", "auto"},
+			"-um auto":           {"-um", "auto"},
+			"-xtest":             {"-xtest"},
+			"-mtest":             {"-mtest"},
+			"-health":            {"-health"},
+			"-cfd":               {"-cfd"},
+			"-pbr status":        {"-pbr", "status"},
+			"-pbr codes":         {"-pbr", "codes"},
+			"-killswitch status": {"-killswitch", "status"},
+			"-sb status":         {"-sb", "status"},
+		}
+		for cmd, wantArgs := range allowed {
+			if !cs.isAllowedCommand(cmd) {
+				t.Errorf("команда %q должна быть разрешена", cmd)
+			}
+			gotArgs, ok := cs.resolveXKeenArgs(cmd)
+			if !ok || !reflect.DeepEqual(gotArgs, wantArgs) {
+				t.Errorf("resolveXKeenArgs(%q) = %v (%v), ожидалось %v", cmd, gotArgs, ok, wantArgs)
+			}
+		}
+		for _, denied := range []string{"-uk", "-ux", "-um", "-modules", "-modules status", "-killswitch on", "-pbr on", "rm -rf /"} {
+			if cs.isAllowedCommand(denied) {
+				t.Errorf("запрещённая/интерактивная команда %q прошла isAllowedCommand", denied)
+			}
+		}
+	})
+
+	t.Run("krn2_04_kernel_release_filter_and_sha256_parsers", func(t *testing.T) {
+		// Фильтрация Prerelease-Alpha, draft, prerelease и не-SemVer на канале stable.
+		releases := []githubKernelRelease{
+			{TagName: "Prerelease-Alpha", Prerelease: false},
+			{TagName: "v1.19.36-beta.1", Prerelease: true},
+			{TagName: "v1.19.99", Draft: true},
+			{TagName: "v1.19.34"},
+			{TagName: "v1.19.35"},
+			{TagName: "nightly"},
+		}
+		if isValidStableRelease(githubKernelRelease{TagName: "Prerelease-Alpha", Prerelease: false}) {
+			t.Errorf("Prerelease-Alpha не должен проходить isValidStableRelease")
+		}
+		best, ok := selectBestStableRelease(releases)
+		if !ok || best.TagName != "v1.19.35" {
+			t.Errorf("selectBestStableRelease = %q (%v), ожидалось v1.19.35", best.TagName, ok)
+		}
+		if _, ok := selectBestStableRelease([]githubKernelRelease{{TagName: "Prerelease-Alpha"}, {TagName: "v2.0.0", Draft: true}}); ok {
+			t.Errorf("selectBestStableRelease не должен выбирать релиз при отсутствии стабильных")
+		}
+
+		// Парсеры SHA-256: assets[].digest, .dgst Xray и checksums.txt Mihomo (с префиксом ./ и *).
+		const validHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		if h, present, valid := parseAssetDigest("sha256:" + strings.ToUpper(validHash)); !present || !valid || h != validHash {
+			t.Errorf("parseAssetDigest(valid): h=%q present=%v valid=%v", h, present, valid)
+		}
+		if _, present, valid := parseAssetDigest(""); present || valid {
+			t.Errorf("parseAssetDigest(empty): present=%v valid=%v", present, valid)
+		}
+		if _, present, valid := parseAssetDigest("sha256:short"); !present || valid {
+			t.Errorf("parseAssetDigest(short): present=%v valid=%v", present, valid)
+		}
+		if _, present, valid := parseAssetDigest("md5:" + validHash); present || valid {
+			t.Errorf("parseAssetDigest(md5): present=%v valid=%v", present, valid)
+		}
+
+		dgstData := []byte("MD5= 0000\nSHA1= 1111\nSHA2-256= " + strings.ToUpper(validHash) + "\n")
+		if h, err := parseXrayDgst(dgstData); err != nil || h != validHash {
+			t.Errorf("parseXrayDgst(valid): h=%q err=%v", h, err)
+		}
+		if _, err := parseXrayDgst([]byte("MD5= 0000\nSHA2-256= badhash\n")); err == nil {
+			t.Errorf("parseXrayDgst(bad) должен вернуть ошибку")
+		}
+
+		checksums := []byte("# comment\n" +
+			strings.ToUpper(validHash) + "  ./mihomo-linux-arm64-v1.19.35.gz\n" +
+			validHash + " *mihomo-linux-mipsle-softfloat-v1.19.35.gz\n")
+		if h, err := parseChecksumsTxt(checksums, "mihomo-linux-arm64-v1.19.35.gz"); err != nil || h != validHash {
+			t.Errorf("parseChecksumsTxt(./ prefix): h=%q err=%v", h, err)
+		}
+		if h, err := parseChecksumsTxt(checksums, "mihomo-linux-mipsle-softfloat-v1.19.35.gz"); err != nil || h != validHash {
+			t.Errorf("parseChecksumsTxt(* prefix): h=%q err=%v", h, err)
+		}
+		if _, err := parseChecksumsTxt(checksums, "missing.gz"); err == nil {
+			t.Errorf("parseChecksumsTxt(missing) должен вернуть ошибку")
+		}
 	})
 }

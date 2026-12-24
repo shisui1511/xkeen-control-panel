@@ -514,11 +514,7 @@ func (g *rtxspGate) idleBlackhole(t *testing.T) bool {
 	doc := g.e.xrayDoc(t, xrayGroupsFile)
 	obs := rtxOutbounds(t, doc)
 	slot := obs[speedXrayOutboundTag]
-	if slot == nil {
-		return false
-	}
-	proto, _ := slot["protocol"].(string)
-	return proto == "blackhole"
+	return rtxIsBlockOutbound(slot, g.e.svc.xrayFreedomBlock())
 }
 
 func (g *rtxspGate) reject(t *testing.T, user, pass string) {

@@ -104,6 +104,20 @@ func TestRouterParseXrayForms(t *testing.T) {
 	}
 	nodes = append(nodes, res.Nodes...)
 
+	// Плоский формат всех 6 proxy outbounds (PR #7505, #7364) + служебный freedom.firewall.
+	res, err = ParseXray(rtInput(t, "xray_flat_outbounds.json"))
+	if err != nil || len(res.Nodes) != 6 || len(res.Skipped) != 0 || res.FullConfig || res.Format != "xray_json" {
+		t.Fatalf("xray_flat_outbounds: узлов %d, пропусков %d, full %v, format %s, ошибка %v",
+			len(res.Nodes), len(res.Skipped), res.FullConfig, res.Format, err)
+	}
+	if res.Nodes[4].Protocol != "socks" || res.Nodes[4].UUID != "socks-user" || res.Nodes[4].Password != "socks-pass" {
+		t.Errorf("плоский socks IR: %+v", res.Nodes[4])
+	}
+	if res.Nodes[5].Protocol != "http" || res.Nodes[5].UUID != "http-user" || res.Nodes[5].Password != "http-pass" {
+		t.Errorf("плоский http IR: %+v", res.Nodes[5])
+	}
+	nodes = append(nodes, res.Nodes...)
+
 	// Родные узлы уходят Xray оригиналом, Mihomo — результатом эмиттера.
 	obs, px := rtEmitAll(t, nodes, nil, nil)
 	if len(obs) != len(nodes) || len(px) != len(nodes) {

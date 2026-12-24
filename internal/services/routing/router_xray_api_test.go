@@ -1028,6 +1028,7 @@ func rtxsBalancerOverride(t *testing.T, apiPort int) {
 	dataURL := target.URL + rtxsDataPath
 	proxy1, hits1 := rtxaConnectProxy(t, u.Host)
 	proxy2, hits2 := rtxaConnectProxy(t, u.Host)
+	xrayVer := rtxaRun(t, "version")
 	httpOut := func(tag, proxyURL string) map[string]any {
 		t.Helper()
 		pu, err := url.Parse(proxyURL)
@@ -1038,7 +1039,7 @@ func rtxsBalancerOverride(t *testing.T, apiPort int) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return map[string]any{"tag": tag, "protocol": "http", "settings": map[string]any{"servers": []any{map[string]any{"address": pu.Hostname(), "port": port}}}}
+		return map[string]any{"tag": tag, "protocol": "http", "settings": rtxProxySettings(xrayVer, pu.Hostname(), port)}
 	}
 	const n1, n2, balancer = "rt-bo-n1", "rt-bo-n2", "rt-bo-b1"
 	inPort := rtFreePort(t)

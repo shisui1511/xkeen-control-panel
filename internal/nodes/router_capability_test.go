@@ -137,6 +137,75 @@ func TestRouterCapabilityTracer(t *testing.T) {
 	old.XraySessionID = Gate{OK: false, Min: "26.6.22"}
 	rtCapExpect(t, "xhttp-session/xray", Support(withMux, "xray", old), false, CodeNeedsXray, map[string]string{"kernel_min": "26.6.22"})
 	rtCapExpect(t, "xhttp-session/xray-plain", Support(plain, "xray", old), true, "", nil)
+
+	// KRN2-05: версионная эмиссия EmitXrayWithCaps всех 6 proxy-протоколов при
+	// XrayFlatOutbound.OK == true (>= 25.10.15) и false (< 25.10.15).
+	t.Run("xray_flat_outbound_caps", func(t *testing.T) {
+		flat := CapsLatest()
+		legacy := CapsLatest()
+		legacy.XrayFlatOutbound = Gate{OK: false, Min: "25.10.15"}
+
+		protoNodes := []Node{
+			{Protocol: "vless", Host: "node1.example", Port: 443, UUID: "11111111-1111-4111-8111-111111111111", Encryption: "none", Flow: "xtls-rprx-vision", Transport: Transport{Network: "tcp"}},
+			{Protocol: "vmess", Host: "node2.example", Port: 443, UUID: "22222222-2222-4222-8222-222222222222", AlterID: 16, Security: "auto", Transport: Transport{Network: "tcp"}},
+			{Protocol: "trojan", Host: "node3.example", Port: 443, Password: "tr-pw", Flow: "ignored", Transport: Transport{Network: "tcp"}},
+			{Protocol: "shadowsocks", Host: "node4.example", Port: 8388, Method: "aes-256-gcm", Password: "ss-pw", Transport: Transport{Network: "tcp"}},
+			{Protocol: "socks", Host: "node5.example", Port: 1080, UUID: "sk-user", Password: "sk-pass", Transport: Transport{Network: "tcp"}},
+			{Protocol: "http", Host: "node6.example", Port: 8080, UUID: "ht-user", Password: "ht-pass", Transport: Transport{Network: "tcp"}},
+		}
+		for _, pn := range protoNodes {
+			obFlat, err := EmitXrayWithCaps(pn, flat)
+			if err != nil {
+				t.Fatalf("EmitXrayWithCaps(%s, flat): %v", pn.Protocol, err)
+			}
+			sf := mapOf(obFlat["settings"])
+			if sf["vnext"] != nil || sf["servers"] != nil || strOf(sf["address"]) != pn.Host || intOf(sf["port"]) != pn.Port {
+				t.Errorf("%s flat settings: %#v", pn.Protocol, sf)
+			}
+			switch pn.Protocol {
+			case "vless":
+				if sf["id"] != pn.UUID || sf["encryption"] != "none" || sf["flow"] != "xtls-rprx-vision" {
+					t.Errorf("vless flat fields: %#v", sf)
+				}
+			case "vmess":
+				if sf["id"] != pn.UUID || sf["security"] != "auto" || sf["alterId"] != nil {
+					t.Errorf("vmess flat fields (без alterId): %#v", sf)
+				}
+			case "trojan":
+				if sf["password"] != pn.Password || sf["flow"] != nil {
+					t.Errorf("trojan flat fields (без flow): %#v", sf)
+				}
+			case "shadowsocks":
+				if sf["method"] != pn.Method || sf["password"] != pn.Password {
+					t.Errorf("shadowsocks flat fields: %#v", sf)
+				}
+			case "socks", "http":
+				if sf["user"] != pn.UUID || sf["pass"] != pn.Password || sf["users"] != nil {
+					t.Errorf("%s flat fields (скалярные user/pass): %#v", pn.Protocol, sf)
+				}
+			}
+
+			obOld, err := EmitXrayWithCaps(pn, legacy)
+			if err != nil {
+				t.Fatalf("EmitXrayWithCaps(%s, legacy): %v", pn.Protocol, err)
+			}
+			so := mapOf(obOld["settings"])
+			if so["address"] != nil {
+				t.Errorf("%s legacy settings не должны содержать плоский address: %#v", pn.Protocol, so)
+			}
+			if pn.Protocol == "vless" || pn.Protocol == "vmess" {
+				vn := listOf(so["vnext"])
+				if len(vn) != 1 || strOf(mapOf(vn[0])["address"]) != pn.Host {
+					t.Errorf("%s legacy vnext: %#v", pn.Protocol, so)
+				}
+			} else {
+				sv := listOf(so["servers"])
+				if len(sv) != 1 || strOf(mapOf(sv[0])["address"]) != pn.Host {
+					t.Errorf("%s legacy servers: %#v", pn.Protocol, so)
+				}
+			}
+		}
+	})
 }
 
 // TestRouterCapabilityConsistent: вердикт ядра совпадает с эмиттером — если
@@ -959,6 +1028,7 @@ func TestRouterCapabilityRawPins(t *testing.T) {
 			v := Support(n, "xray", latest)
 
 			ob := deepCopyMap(n.Raw)
+			normalizeXrayRawOutbound(ob, rtXrayCaps(t))
 			ob["tag"] = rtNodeTag(i)
 			setSockoptMark(ob)
 			file, err := XrayFile([]map[string]any{ob, {"protocol": "freedom", "tag": "direct"}})
