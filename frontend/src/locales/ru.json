@@ -3926,5 +3926,22 @@
   "traffic.timeframe_aria": "Период графика трафика",
   "cfg.dns.load_retry_aria": "Повторить загрузку состояния DNS",
   "cfg.dns.stale_retry_aria": "Повторить обновление состояния DNS",
-  "cfg.setup.load_retry_aria": "Повторить загрузку мастера настройки"
+  "cfg.setup.load_retry_aria": "Повторить загрузку мастера настройки",
+  "dash.layout.customize_btn": "Настроить дашборд",
+  "dash.layout.region_aria": "Настройка раскладки дашборда",
+  "dash.layout.bar_hint": "Меняйте порядок карточек кнопками вверх и вниз и скрывайте второстепенные блоки. Замечания и статус сервисов всегда остаются видимыми.",
+  "dash.layout.reset_btn": "Сбросить по умолчанию",
+  "dash.layout.cancel_btn": "Отмена",
+  "dash.layout.save_btn": "Сохранить",
+  "dash.layout.show_widget": "Показывать",
+  "dash.layout.required_badge": "Обязательный",
+  "dash.layout.hidden_badge": "Скрыт",
+  "dash.layout.widget_problems": "Замечания и предупреждения",
+  "dash.layout.move_up_aria": "Переместить «{widget}» выше",
+  "dash.layout.move_down_aria": "Переместить «{widget}» ниже",
+  "dash.layout.moved_status": "«{widget}»: позиция {pos} из {total}",
+  "dash.layout.problems_empty_hint": "Сейчас активных замечаний нет — блок появится автоматически при предупреждениях или сбоях.",
+  "dash.layout.save_success": "Раскладка дашборда сохранена",
+  "dash.layout.reset_success": "Раскладка дашборда сброшена по умолчанию",
+  "dash.layout.save_error": "Не удалось сохранить раскладку дашборда"
 }

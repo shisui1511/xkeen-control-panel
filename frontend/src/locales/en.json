@@ -3926,5 +3926,22 @@
   "traffic.timeframe_aria": "Traffic chart timeframe",
   "cfg.dns.load_retry_aria": "Retry loading DNS state",
   "cfg.dns.stale_retry_aria": "Retry refreshing DNS state",
-  "cfg.setup.load_retry_aria": "Retry loading setup wizard"
+  "cfg.setup.load_retry_aria": "Retry loading setup wizard",
+  "dash.layout.customize_btn": "Customize dashboard",
+  "dash.layout.region_aria": "Dashboard layout customization",
+  "dash.layout.bar_hint": "Reorder cards with the up and down buttons and hide secondary blocks. Alerts and service status always stay visible.",
+  "dash.layout.reset_btn": "Reset to default",
+  "dash.layout.cancel_btn": "Cancel",
+  "dash.layout.save_btn": "Save",
+  "dash.layout.show_widget": "Show",
+  "dash.layout.required_badge": "Required",
+  "dash.layout.hidden_badge": "Hidden",
+  "dash.layout.widget_problems": "Alerts & warnings",
+  "dash.layout.move_up_aria": "Move “{widget}” up",
+  "dash.layout.move_down_aria": "Move “{widget}” down",
+  "dash.layout.moved_status": "“{widget}”: position {pos} of {total}",
+  "dash.layout.problems_empty_hint": "No active alerts right now — this block appears automatically when warnings or issues occur.",
+  "dash.layout.save_success": "Dashboard layout saved",
+  "dash.layout.reset_success": "Dashboard layout reset to default",
+  "dash.layout.save_error": "Failed to save dashboard layout"
 }
