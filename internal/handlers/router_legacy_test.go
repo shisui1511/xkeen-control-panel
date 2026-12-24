@@ -313,6 +313,29 @@ func TestRouterLegacyAPI(t *testing.T) {
 		}
 	})
 
+	t.Run("diagnostics_redact_rci_token", func(t *testing.T) {
+		const (
+			rciSecret  = "DiagRci._~+/=-SecretToken44"
+			ndmaSecret = "DiagNdma._~+/=-SecretHdr66"
+		)
+		jsoncSample := []byte("// шаблон XKeen 2.2\n{\n  \"xkeen\": {\n    \"rci_token\": \"" + rciSecret + "\",\n    \"X-Ndma-Tkn\": \"" + ndmaSecret + "\",\n    \"verify_downloads\": \"strict\",\n  },\n}\n")
+		yamlSample := []byte("xkeen:\n  rci_token: \"" + rciSecret + "\"\nheaders:\n  X-Ndma-Tkn: \"" + ndmaSecret + "\"\n")
+		brokenJSONSample := []byte("{\"rci_token\": \"" + rciSecret + "\", broken")
+
+		for name, out := range map[string][]byte{
+			"xkeen.json":  sanitizeDiagnosticFile("xkeen.json", jsoncSample),
+			"config.yaml": sanitizeDiagnosticFile("config.yaml", yamlSample),
+			"broken.json": sanitizeDiagnosticFile("broken.json", brokenJSONSample),
+		} {
+			s := string(out)
+			for _, leak := range []string{rciSecret, "SecretToken44", ndmaSecret, "SecretHdr66"} {
+				if strings.Contains(s, leak) {
+					t.Errorf("sanitizeDiagnosticFile(%s) оставил секрет %q: %s", name, leak, s)
+				}
+			}
+		}
+	})
+
 	events, stopEvents := rtLegacyEvents(t, second)
 	defer stopEvents()
 	rtLegacyNextEvent(t, events, configlayer.EventSnapshot)

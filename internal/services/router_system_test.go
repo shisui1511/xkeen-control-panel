@@ -435,6 +435,30 @@ func TestRouterKernelVersions(t *testing.T) {
 		if v := svc.GetVersionContext(ctx); v != "2.2" {
 			t.Errorf("GetVersionContext = %q, ожидалось 2.2", v)
 		}
+
+		// Разбор цветного ANSI-статуса XKeen 2.1/2.2 в watchdog и kernel_active.
+		if !IsKernelStatusHealthy("\x1b[32mПрокси-клиент запущен на ядре xray\x1b[0m\n") {
+			t.Errorf("IsKernelStatusHealthy ложно отверг ANSI-статус запущенного ядра")
+		}
+		if IsKernelStatusHealthy("\x1b[31mПрокси-клиент не запущен\x1b[0m\n") {
+			t.Errorf("IsKernelStatusHealthy принял остановленный ANSI-статус за здоровый")
+		}
+		if got := idleKernel(
+			func() (string, bool) {
+				return "\x1b[36mXKeen (xray/mihomo)\x1b[0m\n\x1b[32mПрокси-клиент запущен на ядре mihomo\x1b[0m", true
+			},
+			func() string { return "xray" },
+		); got != "mihomo" {
+			t.Errorf("idleKernel(ANSI «на ядре mihomo») = %q, ожидалось mihomo", got)
+		}
+		if got := idleKernel(
+			func() (string, bool) {
+				return "\x1b[36mXKeen (xray/mihomo)\x1b[0m\n\x1b[32mПрокси-клиент запущен на ядре xray\x1b[0m", true
+			},
+			func() string { return "mihomo" },
+		); got != "xray" {
+			t.Errorf("idleKernel(ANSI «на ядре xray») = %q, ожидалось xray", got)
+		}
 	})
 
 	t.Run("krn2_02_validate_xkeen_json", func(t *testing.T) {
@@ -469,12 +493,20 @@ func TestRouterKernelVersions(t *testing.T) {
 			t.Errorf("официальный шаблон XKeen 2.2 дал проблемы: %+v", issues)
 		}
 
-		// Негативные кейсы: rci_token (без эха секрета!), verify_downloads, geodata, pbr+port, speed_balancer.
+		// Негативные кейсы: rci_token (без эха секрета!), verify_downloads, retries/delay,
+		// дубли имён политик (xkeen_full), backups_dir, gh_proxy, killswitch, geodata, pbr+port, speed_balancer.
 		const secretRCI = "Bad RciSecretValue99!"
 		badJSON := `{
 			"xkeen": {
 				"rci_token": "` + secretRCI + `",
 				"verify_downloads": "never",
+				"retries_download": 0,
+				"retry_delay_download": -1,
+				"gh_proxy": "http:///no-host",
+				"backups_dir": "/opt/etc",
+				"killswitch": "maybe",
+				"policy_name": "XKeen_Full",
+				"policy_full_name": "xkeen_full",
 				"policy": [{"name": "p1", "pbr": true, "port": "443"}],
 				"xray": {
 					"geodata": [{"file": "../escape.dat", "url": "ftp://example.test/a"}],
@@ -493,10 +525,32 @@ func TestRouterKernelVersions(t *testing.T) {
 				t.Errorf("в Issue.Value попал секретный rci_token: %+v", is)
 			}
 		}
-		for _, want := range []string{"rci_token_invalid", "verify_downloads_value", "policy_pbr_ports_ignored", "geodata_entry_invalid", "speed_balancer_value"} {
+		for _, want := range []string{
+			"rci_token_invalid", "verify_downloads_value", "retries_download_range",
+			"retry_delay_download_range", "gh_proxy_invalid", "backups_dir_invalid",
+			"killswitch_value", "policy_names_duplicate", "policy_pbr_ports_ignored",
+			"geodata_entry_invalid", "speed_balancer_value",
+		} {
 			if !codes[want] {
 				t.Errorf("ValidateXKeenJSON не вернул код %q (получены: %+v)", want, issues)
 			}
+		}
+
+		// Все поддерживаемые значения killswitch ("on", "off", true, false, "") принимаются.
+		for _, ks := range []string{`"on"`, `"off"`, `true`, `false`, `""`} {
+			if _, ksIssues := ValidateXKeenJSON(`{"xkeen":{"killswitch":` + ks + `}}`); len(ksIssues) != 0 {
+				t.Errorf("killswitch=%s отклонён: %+v", ks, ksIssues)
+			}
+		}
+
+		// DoS-лимиты безопасности: глубина вложенности > 64 и размер > 512 КиБ.
+		deepJSON := strings.Repeat(`{"a":`, 70) + "1" + strings.Repeat("}", 70)
+		if _, deepIssues := ValidateXKeenJSON(deepJSON); len(deepIssues) != 1 || deepIssues[0].Code != "invalid_json" {
+			t.Errorf("глубокий JSON (>64) не отклонён кодом invalid_json: %+v", deepIssues)
+		}
+		hugeJSON := `{"xkeen":{"gh_proxy":"` + strings.Repeat("a", maxXKeenSettingsSize+16) + `"}}`
+		if _, hugeIssues := ValidateXKeenJSON(hugeJSON); len(hugeIssues) != 1 || hugeIssues[0].Code != "invalid_structure" {
+			t.Errorf("огромный JSON (>512 КиБ) не отклонён кодом invalid_structure: %+v", hugeIssues)
 		}
 
 		// Защита прав доступа: xkeen.json записывается с 0600 (защита rci_token).
@@ -543,6 +597,29 @@ func TestRouterKernelVersions(t *testing.T) {
 			if cs.isAllowedCommand(denied) {
 				t.Errorf("запрещённая/интерактивная команда %q прошла isAllowedCommand", denied)
 			}
+		}
+
+		// Реальный запуск составной команды через ConsoleService: раздельные аргументы ($#=2),
+		// XKEEN_FOREGROUND=1 в окружении и редактирование секретного rci_token в выводе.
+		fakeDir := t.TempDir()
+		fakeXKeen := filepath.Join(fakeDir, "xkeen-console.sh")
+		const leakedTok = "ConsoleRci._~+/=-Secret55"
+		fakeScript := "#!/bin/sh\nprintf 'argc=%d arg1=%s arg2=%s fg=%s rci_token=%s\\n' \"$#\" \"$1\" \"$2\" \"$XKEEN_FOREGROUND\" '" + leakedTok + "'\n"
+		if err := os.WriteFile(fakeXKeen, []byte(fakeScript), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		execCS := NewConsoleService(fakeXKeen)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		res, execErr := execCS.ExecuteContext(ctx, "-pbr status")
+		if execErr != nil || res == nil || !res.Success {
+			t.Fatalf("ExecuteContext(-pbr status) неуспешен: execErr=%v res=%+v", execErr, res)
+		}
+		if !strings.Contains(res.Output, "argc=2 arg1=-pbr arg2=status fg=1") {
+			t.Errorf("ExecuteContext не передал раздельные аргументы или XKEEN_FOREGROUND=1: %q", res.Output)
+		}
+		if strings.Contains(res.Output, leakedTok) || strings.Contains(res.Output, "Secret55") {
+			t.Errorf("ExecuteContext оставил незамаскированный rci_token в выводе: %q", res.Output)
 		}
 	})
 
