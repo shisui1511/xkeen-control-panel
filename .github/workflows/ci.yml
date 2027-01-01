@@ -89,7 +89,7 @@ jobs:
         run: go mod download
 
       - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.14.0 # точный пин релиза golangci-lint; совместим с Go 1.27
           install-mode: binary
